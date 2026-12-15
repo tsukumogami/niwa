@@ -38,6 +38,8 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the fake forge answers a read of pull request (\d+) with status (\d+)$`, theFakeForgeAnswersPullWithStatus)
 	ctx.Step(`^I note the commit of branch "([^"]*)" of repo "([^"]*)" in the dispatch instance$`, iNoteTheCommit)
 	ctx.Step(`^the output contains the noted commit$`, theOutputContainsTheNotedCommit)
+	ctx.Step(`^pull request (\d+) is merged into main with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head, pushed to the forge$`, pullRequestIsMergedWithBranchAsHead)
+	ctx.Step(`^the fake forge saw no request$`, theFakeForgeSawNoRequest)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		if f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge); ok {
 			f.srv.Close()
@@ -518,5 +520,51 @@ func theFakeForgeAnswersPullWithStatus(ctx context.Context, n, status int) error
 	f.mu.Lock()
 	f.pullStatus[n] = status
 	f.mu.Unlock()
+	return nil
+}
+
+// pullRequestIsMergedWithBranchAsHead adds a merged pull request into main
+// whose last head is the branch's tip, pushed to the forge's
+// refs/pull/<n>/head so its compare calls know the commit, and whose base is
+// main's tip.
+func pullRequestIsMergedWithBranchAsHead(ctx context.Context, n int, branch, repo string) (context.Context, error) {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	head, err := proofGit(dir, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return ctx, err
+	}
+	head = strings.TrimSpace(head)
+	if _, err := proofGit(dir, "push", "-q", "file://"+f.bare, fmt.Sprintf("%s:refs/pull/%d/head", head, n)); err != nil {
+		return ctx, err
+	}
+	base, err := proofGit(f.bare, "rev-parse", "refs/heads/main")
+	if err != nil {
+		return ctx, err
+	}
+	f.mu.Lock()
+	f.pulls[n] = fakePull{merged: true, baseSHA: strings.TrimSpace(base), headSHA: head}
+	f.mu.Unlock()
+	return ctx, nil
+}
+
+// theFakeForgeSawNoRequest checks the forge's request log, from its last
+// reset, is empty.
+func theFakeForgeSawNoRequest(ctx context.Context) error {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.log) != 0 {
+		return fmt.Errorf("the fake forge saw requests:\n%s", strings.Join(f.log, "\n"))
+	}
 	return nil
 }

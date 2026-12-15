@@ -288,6 +288,53 @@ func Put(home, workspaceRoot, instance string, created time.Time, r Release) err
 	})
 }
 
+// Withdraw drops the release of it from the instance's release file and
+// reports whether there was one. Only a file Load would read as niwa's own,
+// bound to instance and created, is changed: every other release keeps its
+// stored bytes, the rewrite goes through the same temp file, fsync and
+// rename Put uses, and the file is removed once no release is left in it.
+// No release of it, or a file that isn't niwa's own, writes nothing and
+// returns false.
+func Withdraw(home, workspaceRoot, instance string, created time.Time, it Item) (bool, error) {
+	if home == "" || !validInstance(instance) || created.IsZero() {
+		return false, nil
+	}
+	p := FilePath(home, workspaceRoot, instance)
+	f, ok := readFile(p)
+	if !ok || f.Instance != instance || !f.Created.Equal(created) {
+		return false, nil
+	}
+	found := false
+	left := 0
+	var kept []json.RawMessage
+	for _, raw := range f.Releases {
+		var e entry
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&e) == nil {
+			if r, valid := e.release(); valid {
+				if r.Item == it {
+					found = true
+					continue
+				}
+				left++
+			}
+		}
+		kept = append(kept, raw)
+	}
+	if !found {
+		return false, nil
+	}
+	if left == 0 {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return true, err
+		}
+		return true, syncDir(filepath.Dir(p))
+	}
+	f.Releases = kept
+	return true, writeFile(home, workspaceRoot, instance, f)
+}
+
 func writeFile(home, workspaceRoot, instance string, f file) error {
 	dir := hostdir.ReleasesDir(home, workspaceRoot)
 	if err := ensureStoreDir(home, workspaceRoot, dir); err != nil {

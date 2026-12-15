@@ -58,7 +58,7 @@ names the pull request that holds the commits; niwa asks the forge whether it
 merged into the default branch with the branch's commit in it, and records the
 release only when the forge confirms it.`,
 	}
-	cmd.AddCommand(newReleaseAddCmd(), newReleaseLogCmd())
+	cmd.AddCommand(newReleaseAddCmd(), newReleaseListCmd(), newReleaseWithdrawCmd(), newReleaseLogCmd())
 	return cmd
 }
 
@@ -95,6 +95,41 @@ later call, and it never turns a contradicted proof into a release.`,
 	return cmd
 }
 
+func newReleaseListCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "list <instance>",
+		Short: "List the releases an instance holds and whether each still applies",
+		Long: `List every release the instance holds, one line each: the repository, the
+branch, the commit the release is pinned to, the proof, whether the forge
+checked it, and whether it still applies. A release applies only while the
+branch points at the commit it was pinned to; a branch that moved on or was
+deleted shows as not applying, and a removal judges it as if it had no
+release. Listing asks the forge nothing.`,
+		Args: cobra.ExactArgs(1),
+		RunE: runReleaseList,
+	}
+	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
+	return cmd
+}
+
+func newReleaseWithdrawCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "withdraw <instance> --repo <repo> --branch <branch>",
+		Short: "Withdraw one release of an instance",
+		Long: `Withdraw the release of one branch, whether or not it still applies. A
+later removal judges the branch as it would with no release. The instance's
+other releases are left as they were, and the forge isn't asked anything.
+Withdrawing a release the instance doesn't hold is refused with
+release-item-unknown.`,
+		Args: cobra.ExactArgs(1),
+		RunE: runReleaseWithdraw,
+	}
+	cmd.Flags().String(releaseRepoFlag, "", "repository path inside the instance")
+	cmd.Flags().String(releaseBranchFlag, "", "branch whose release to withdraw")
+	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
+	return cmd
+}
+
 func newReleaseLogCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "log [<instance>]",
@@ -111,13 +146,19 @@ outlive the instance they name.`,
 
 // releaseRefusal is a release command that refused, with its reason word.
 type releaseRefusal struct {
+	// Verb is what couldn't be done, "release" when empty.
+	Verb   string
 	Target string
 	Word   string
 	Detail string
 }
 
 func (e *releaseRefusal) Error() string {
-	return fmt.Sprintf("niwa: error: cannot release %q: %s: %s", e.Target, e.Word, e.Detail)
+	verb := e.Verb
+	if verb == "" {
+		verb = "release"
+	}
+	return fmt.Sprintf("niwa: error: cannot %s %q: %s: %s", verb, e.Target, e.Word, e.Detail)
 }
 
 func (e *releaseRefusal) RefusalReason() string { return e.Word }
@@ -380,6 +421,130 @@ func releaseAttribution(root string) release.Attribution {
 		r.Evidence = append(r.Evidence, a.Evidence)
 	}
 	return r
+}
+
+func runReleaseList(cmd *cobra.Command, args []string) error {
+	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
+	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	root, err := sessionWorkspaceRoot(verbRelease+" list", releaseWorkspaceFlag, wsSet, wsValue)
+	if err != nil {
+		return err
+	}
+	dir, err := releaseInstancePath(root, args[0])
+	if err != nil {
+		return err
+	}
+	instance := filepath.Base(dir)
+	home := userHomeDir()
+	// An instance with no creation time can hold no release: Load binds
+	// every release file to it.
+	created, _ := removal.InstanceCreated(dir)
+	set := release.Load(home, root, instance, created)
+	if set.Len() == 0 {
+		writeReleaseList(cmd.OutOrStdout(), instance, set, nil)
+		return nil
+	}
+	// The tips are read as release add reads them. The forge isn't asked
+	// anything, so no token is resolved.
+	env := newRemovalEnv(root, home, os.Getenv("PATH"))
+	defer env.Close()
+	branches, err := env.ReadBranches(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("niwa: error: the branches of instance %s couldn't be read, so whether its releases apply isn't known: %w", instance, err)
+	}
+	writeReleaseList(cmd.OutOrStdout(), instance, set, branches)
+	return nil
+}
+
+// writeReleaseList prints one line per release in set, saying whether it
+// applies to the branch's tip in branches. A branch branches doesn't hold
+// was deleted, and its release applies to nothing.
+func writeReleaseList(w io.Writer, instance string, set release.Set, branches []removal.BasisBranch) {
+	if set.Len() == 0 {
+		fmt.Fprintf(w, "niwa: instance %s holds no release\n", instance)
+		return
+	}
+	for _, rel := range set.All() {
+		tip := ""
+		if rel.Item.Kind == release.KindBranch {
+			for _, b := range branches {
+				if b.Repo == rel.Item.Repo && b.Name == rel.Item.Name {
+					tip = b.Head
+					break
+				}
+			}
+		}
+		check := "checked"
+		if !rel.Checked {
+			check = "unchecked (" + rel.Cause + ")"
+		}
+		applies := "doesn't apply"
+		if _, ok := set.Applies(rel.Item.Repo, rel.Item, tip); ok {
+			applies = "applies"
+		}
+		fmt.Fprintf(w, "%s %s %s at %s  %s  %s  %s\n",
+			rel.Item.Repo, rel.Item.Kind, rel.Item.Name, rel.Commit, rel.Proof, check, applies)
+	}
+}
+
+func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
+	repo, _ := cmd.Flags().GetString(releaseRepoFlag)
+	branch, _ := cmd.Flags().GetString(releaseBranchFlag)
+	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
+	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
+	if repo == "" || branch == "" {
+		return usageError("niwa: error: release withdraw needs --%s and --%s", releaseRepoFlag, releaseBranchFlag)
+	}
+	root, err := sessionWorkspaceRoot(verbRelease+" withdraw", releaseWorkspaceFlag, wsSet, wsValue)
+	if err != nil {
+		return err
+	}
+	dir, err := releaseInstancePath(root, args[0])
+	if err != nil {
+		return err
+	}
+	item := release.Item{Repo: path.Clean(filepath.ToSlash(repo)), Kind: release.KindBranch, Name: branch}
+	if err := releaseWithdraw(userHomeDir(), root, dir, item); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "niwa: withdrew the release of branch %s in %s of instance %s; a removal judges the branch again\n",
+		item.Name, item.Repo, filepath.Base(dir))
+	return nil
+}
+
+// releaseWithdraw drops the release of item from the instance at dir under
+// the instance lock. It asks the forge nothing. An item the instance holds
+// no release for, including one whose release file isn't niwa's own, is
+// refused with release-item-unknown and nothing is written.
+func releaseWithdraw(home, root, dir string, item release.Item) error {
+	instance := filepath.Base(dir)
+	refuse := func(word, format string, args ...any) error {
+		return &releaseRefusal{Verb: "withdraw a release of", Target: instance, Word: word, Detail: fmt.Sprintf(format, args...)}
+	}
+	if err := release.ValidateItem(item); err != nil {
+		return refuse(releaseItemUnknown, "%v", err)
+	}
+	unlock, err := takeInstanceLock(dir, "release withdraw")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	created, err := removal.InstanceCreated(dir)
+	if err != nil {
+		return refuse(releaseItemUnknown, "instance %s records no creation time, so it holds no release", instance)
+	}
+	found, err := release.Withdraw(home, root, instance, created, item)
+	if err != nil {
+		return refuse(releaseUnwritten, "the release file couldn't be rewritten: %v", err)
+	}
+	if !found {
+		return refuse(releaseItemUnknown, "instance %s holds no release of branch %s in repository %s; nothing was changed", instance, item.Name, item.Repo)
+	}
+	return nil
 }
 
 func runReleaseLog(cmd *cobra.Command, args []string) error {

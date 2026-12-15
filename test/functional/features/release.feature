@@ -356,3 +356,99 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the output contains "tools/myapp branch feature"
     And the output contains "https://github.com/acme/myapp/pull/11"
     And the output contains "unchecked (not-found)"
+
+  # list and withdraw ask the forge nothing. A release applies only while the
+  # branch points at the commit it was pinned to: a branch that moved on or
+  # was deleted lists as not applying, and a second release add for the same
+  # branch replaces the first. Pull request 13's head is the moved branch's
+  # tip.
+  Scenario: releases are listed, replaced and withdrawn, and stop applying when the branch moves
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+
+    When I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "holds no release"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
+    Then the exit code is 0
+    And the fake forge saw a read of pull request 7 and 2 compare calls
+    When I note the commit of branch "feature" of repo "tools/myapp" in the dispatch instance
+    And I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "tools/myapp branch feature at"
+    And the output contains the noted commit
+    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+
+    When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
+    And I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "https://github.com/acme/myapp/pull/7  checked  doesn't apply"
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the error output contains "branch feature"
+    And the error output does not contain "would let go"
+    And the worker's instance directory and session record exist
+
+    When pull request 13 is merged into main with branch "feature" of repo "tools/myapp" in the dispatch instance as its head, pushed to the forge
+    And I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 13" on the worker
+    Then the exit code is 0
+    And the fake forge saw a read of pull request 13 and 2 compare calls
+    When I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "https://github.com/acme/myapp/pull/13  checked  applies"
+    And the output does not contain "pull/7"
+
+    # Withdrawing the release that applies puts the branch back under the
+    # unpushed-work check.
+    When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" on the worker
+    Then the exit code is 0
+    And the output contains "withdrew the release of branch feature"
+    When I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "holds no release"
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the error output contains "branch feature"
+    And the error output does not contain "would let go"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 13" on the worker
+    Then the exit code is 0
+    And the fake forge saw a read of pull request 13 and 2 compare calls
+    When branch "feature" of repo "tools/myapp" in the dispatch instance is deleted, with "main" checked out
+    And I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "https://github.com/acme/myapp/pull/13  checked  doesn't apply"
+    When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" on the worker
+    Then the exit code is 0
+    When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" on the worker
+    Then the exit code is 1
+    And the error output contains "release-item-unknown"
+    And the error output contains "nothing was changed"
+    When I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "holds no release"
+    And the fake forge saw no request

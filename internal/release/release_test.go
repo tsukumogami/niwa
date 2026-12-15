@@ -500,3 +500,114 @@ func TestVerifyContradictionsNameThePullRequest(t *testing.T) {
 		t.Fatalf("a compare answered 500 gave %+v, %v; want cause %s", v, err, CauseForgeError)
 	}
 }
+
+// releaseEntries returns the stored bytes of each entry in the instance's
+// release file.
+func releaseEntries(t *testing.T, p string) []json.RawMessage {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Releases []json.RawMessage `json:"releases"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	return f.Releases
+}
+
+func TestWithdrawDropsOneReleaseAndKeepsTheOthersAsStored(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, name := range []string{"first", "feature", "last"} {
+		if err := Put(home, root, "inst", created, sample(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := FilePath(home, root, "inst")
+	before := releaseEntries(t, p)
+
+	found, err := Withdraw(home, root, "inst", created, sample("feature").Item)
+	if err != nil || !found {
+		t.Fatalf("Withdraw = %v, %v; want true", found, err)
+	}
+	after := releaseEntries(t, p)
+	if len(after) != 2 || string(after[0]) != string(before[0]) || string(after[1]) != string(before[2]) {
+		t.Fatalf("the other releases changed:\nbefore %s\nafter %s", before, after)
+	}
+	s := Load(home, root, "inst", created)
+	if _, ok := s.Applies("tools/app", sample("feature").Item, commitA); ok || s.Len() != 2 {
+		t.Fatalf("after Withdraw the set is %+v", s.All())
+	}
+	if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("rewritten file mode = %v, %v; want 0600", info, err)
+	}
+
+	// A second withdraw of the same item finds nothing and writes nothing.
+	data, _ := os.ReadFile(p)
+	found, err = Withdraw(home, root, "inst", created, sample("feature").Item)
+	if err != nil || found {
+		t.Fatalf("a second Withdraw = %v, %v; want false", found, err)
+	}
+	if again, _ := os.ReadFile(p); string(again) != string(data) {
+		t.Fatal("a Withdraw that found nothing rewrote the file")
+	}
+
+	// The last release going removes the file.
+	for _, name := range []string{"first", "last"} {
+		if found, err := Withdraw(home, root, "inst", created, sample(name).Item); err != nil || !found {
+			t.Fatalf("Withdraw %s = %v, %v", name, found, err)
+		}
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Fatalf("the release file is still there after its last release went: %v", err)
+	}
+	if found, err := Withdraw(home, root, "inst", created, sample("first").Item); err != nil || found {
+		t.Fatalf("Withdraw with no file = %v, %v; want false", found, err)
+	}
+}
+
+func TestWithdrawLeavesAFileNotNiwasOwnUntouched(t *testing.T) {
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		created time.Time
+		spoil   func(t *testing.T, p string)
+	}{
+		{"wider mode", created, func(t *testing.T, p string) {
+			if err := os.Chmod(p, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"unknown field", created, func(t *testing.T, p string) {
+			data, _ := os.ReadFile(p)
+			data = []byte(strings.Replace(string(data), `"schema"`, `"extra": 1, "schema"`, 1))
+			if err := os.WriteFile(p, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"an earlier instance of the same name", created.Add(time.Hour), func(*testing.T, string) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := Put(home, "/ws", "inst", created, sample("feature")); err != nil {
+				t.Fatal(err)
+			}
+			p := FilePath(home, "/ws", "inst")
+			tc.spoil(t, p)
+			before, _ := os.ReadFile(p)
+			infoBefore, _ := os.Stat(p)
+			found, err := Withdraw(home, "/ws", "inst", tc.created, sample("feature").Item)
+			if err != nil || found {
+				t.Fatalf("Withdraw = %v, %v; want false", found, err)
+			}
+			after, err := os.ReadFile(p)
+			infoAfter, _ := os.Stat(p)
+			if err != nil || string(after) != string(before) || infoAfter.Mode() != infoBefore.Mode() {
+				t.Fatalf("a file not niwa's own was changed: %v", err)
+			}
+		})
+	}
+}

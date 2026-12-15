@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 func TestReleaseRefusalNamesItsWord(t *testing.T) {
@@ -467,5 +470,167 @@ func TestWriteReleaseLogPrintsAnUncheckedReleaseWithItsCause(t *testing.T) {
 	}})
 	if !strings.Contains(b.String(), "unchecked (not-found)") {
 		t.Fatalf("log line %q doesn't say unchecked (not-found)", b.String())
+	}
+}
+
+func TestWriteReleaseListSaysWhetherEachReleaseApplies(t *testing.T) {
+	var b bytes.Buffer
+	writeReleaseList(&b, "inst", release.Set{}, nil)
+	if b.String() != "niwa: instance inst holds no release\n" {
+		t.Fatalf("empty list = %q", b.String())
+	}
+
+	rel := func(name, proof, cause string) release.Release {
+		return release.Release{
+			Item:    release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: name},
+			Commit:  stubItemCommit,
+			Proof:   proof,
+			Checked: cause == "",
+			Cause:   cause,
+		}
+	}
+	set := release.NewSet(
+		rel("applying", "https://github.com/o/app/pull/7", ""),
+		rel("moved", "https://github.com/o/app/pull/8", ""),
+		rel("deleted", "https://github.com/o/app/pull/9", ""),
+		// A bare-number proof, recorded unchecked off github.com, prints as
+		// stored.
+		rel("offsite", "12", release.CauseNotGitHub),
+	)
+	branches := []removal.BasisBranch{
+		{Repo: "tools/app", Name: "applying", Head: stubItemCommit},
+		{Repo: "tools/app", Name: "moved", Head: stubHeadCommit},
+		{Repo: "tools/app", Name: "offsite", Head: stubItemCommit},
+		// The same branch name in another repository is another branch.
+		{Repo: "tools/other", Name: "deleted", Head: stubItemCommit},
+	}
+	b.Reset()
+	writeReleaseList(&b, "inst", set, branches)
+	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	want := []string{
+		"tools/app branch applying at " + stubItemCommit + "  https://github.com/o/app/pull/7  checked  applies",
+		"tools/app branch moved at " + stubItemCommit + "  https://github.com/o/app/pull/8  checked  doesn't apply",
+		"tools/app branch deleted at " + stubItemCommit + "  https://github.com/o/app/pull/9  checked  doesn't apply",
+		"tools/app branch offsite at " + stubItemCommit + "  12  unchecked (not-github)  applies",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("list =\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// withdrawInstance makes an instance directory with a creation time and
+// three releases, and returns the directory, the home and the creation
+// time.
+func withdrawInstance(t *testing.T) (string, string, time.Time) {
+	t.Helper()
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	dir := filepath.Join(t.TempDir(), "inst")
+	if err := os.MkdirAll(filepath.Join(dir, ".niwa"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".niwa", "instance.json"), []byte(`{"created":"2026-11-01T00:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := removal.InstanceCreated(dir); err != nil || !got.Equal(created) {
+		t.Fatalf("instance creation time = %v, %v", got, err)
+	}
+	home := t.TempDir()
+	for _, name := range []string{"first", "feature", "last"} {
+		r := release.Release{
+			Item: release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: name}, Commit: stubItemCommit,
+			Proof: "https://github.com/o/app/pull/7", Checked: true,
+			ReleasedBy: release.Attribution{Kind: release.AttributionPerson}, NiwaVersion: "dev", ReleasedAt: created.Add(time.Hour),
+		}
+		if err := release.Put(home, "/ws", "inst", created, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir, home, created
+}
+
+func TestReleaseWithdrawRemovesOneReleaseUnderTheLockAndAsksNoForge(t *testing.T) {
+	prevForge := releaseForge
+	t.Cleanup(func() { releaseForge = prevForge })
+	releaseForge = func(func() string) release.Forge {
+		t.Error("withdraw built a forge")
+		return newStubReleaseForge()
+	}
+	dir, home, created := withdrawInstance(t)
+	p := release.FilePath(home, "/ws", "inst")
+	item := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
+	before, _ := os.ReadFile(p)
+
+	lock := &fakeInstanceLock{}
+	acquired := 0
+	lock.onAcquire = func(string) {
+		// Nothing is written before the lock is held.
+		acquired++
+		if now, _ := os.ReadFile(p); acquired == 1 && !bytes.Equal(now, before) {
+			t.Error("the release file changed before the lock was taken")
+		}
+	}
+	installFakeInstanceLock(t, lock)
+	if err := releaseWithdraw(home, "/ws", dir, item); err != nil {
+		t.Fatal(err)
+	}
+	if lock.attempts[filepath.Clean(dir)] != 1 || lock.releases != 1 {
+		t.Fatalf("lock attempts %v, releases %d; want the instance's lock taken and released once", lock.attempts, lock.releases)
+	}
+	s := release.Load(home, "/ws", "inst", created)
+	if s.Len() != 2 {
+		t.Fatalf("after withdraw the instance holds %+v", s.All())
+	}
+	if _, ok := s.Applies("tools/app", item, stubItemCommit); ok {
+		t.Fatal("the withdrawn release still applies")
+	}
+
+	// A second withdraw of the same item is refused and writes nothing.
+	mid, _ := os.ReadFile(p)
+	err := releaseWithdraw(home, "/ws", dir, item)
+	var rr refusalReasoner
+	if !errors.As(err, &rr) || rr.RefusalReason() != releaseItemUnknown {
+		t.Fatalf("a second withdraw = %v; want %s", err, releaseItemUnknown)
+	}
+	if !strings.Contains(err.Error(), "cannot withdraw a release of") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("refusal = %q", err.Error())
+	}
+	if after, _ := os.ReadFile(p); !bytes.Equal(after, mid) {
+		t.Fatal("a refused withdraw rewrote the release file")
+	}
+
+	// A held lock refuses before anything is read or written.
+	held := &fakeInstanceLock{errFor: func(string) error { return workspace.ErrLockHeld }}
+	installFakeInstanceLock(t, held)
+	other := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "first"}
+	if err := releaseWithdraw(home, "/ws", dir, other); !errors.Is(err, workspace.ErrLockHeld) {
+		t.Fatalf("withdraw under a held lock = %v", err)
+	}
+	if after, _ := os.ReadFile(p); !bytes.Equal(after, mid) {
+		t.Fatal("a withdraw that couldn't take the lock rewrote the release file")
+	}
+}
+
+func TestReleaseWithdrawRefusesAFileNotNiwasOwn(t *testing.T) {
+	dir, home, _ := withdrawInstance(t)
+	installFakeInstanceLock(t, &fakeInstanceLock{})
+	p := release.FilePath(home, "/ws", "inst")
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(p)
+	err := releaseWithdraw(home, "/ws", dir, release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"})
+	var rr refusalReasoner
+	if !errors.As(err, &rr) || rr.RefusalReason() != releaseItemUnknown {
+		t.Fatalf("withdraw against a 0644 file = %v; want %s", err, releaseItemUnknown)
+	}
+	after, _ := os.ReadFile(p)
+	info, _ := os.Stat(p)
+	if !bytes.Equal(after, before) || info.Mode().Perm() != 0o644 {
+		t.Fatal("withdraw rewrote a file that isn't niwa's own")
+	}
+	var b bytes.Buffer
+	writeReleaseList(&b, "inst", release.Load(home, "/ws", "inst", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)), nil)
+	if !strings.Contains(b.String(), "holds no release") {
+		t.Fatalf("a file not niwa's own listed as %q", b.String())
 	}
 }
