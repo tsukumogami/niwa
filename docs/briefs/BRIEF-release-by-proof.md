@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   niwa refuses to remove a finished instance when one of its branches reads as
   unpushed, even when that branch's work reached the default branch through a
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -146,10 +146,3 @@ removal's record names it, and anything else unique in the unit still keeps.
 - Checking pull requests on forges other than GitHub. They can be named,
   and what happens when niwa can't check them is part of this work, but no
   other forge's API is added here.
-
-## Open Questions
-
-- Is a release whose proof niwa can't check allowed at all, and if so, how
-  does its record say so?
-- Does a release outlive a change to the branch it names, or does it cover
-  only the commit it was made for?
