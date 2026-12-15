@@ -40,6 +40,7 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the fake forge answers a read of pull request (\d+) with status (\d+)$`, theFakeForgeAnswersPullWithStatus)
 	ctx.Step(`^I note the commit of branch "([^"]*)" of repo "([^"]*)" in the dispatch instance$`, iNoteTheCommit)
 	ctx.Step(`^the output contains the noted commit$`, theOutputContainsTheNotedCommit)
+	ctx.Step(`^the output is one "([^"]*)" document whose "([^"]*)" is "([^"]*)"$`, theOutputIsOneDocumentWhose)
 	ctx.Step(`^pull request (\d+) is merged into main with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head, pushed to the forge$`, pullRequestIsMergedWithBranchAsHead)
 	ctx.Step(`^the fake forge saw no request$`, theFakeForgeSawNoRequest)
 	ctx.Step(`^I run "([^"]*)" in the worker's instance$`, iRunInTheWorkersInstance)
@@ -519,6 +520,42 @@ func theOutputContainsTheNotedCommit(ctx context.Context) error {
 	}
 	if !strings.Contains(s.stdout, oid) {
 		return fmt.Errorf("the output doesn't hold commit %s:\n%s", oid, s.stdout)
+	}
+	return nil
+}
+
+// theOutputIsOneDocumentWhose checks that standard output is one JSON
+// document of schema kind, and that the value at path, dot-separated keys
+// with a number indexing an array, prints as want.
+func theOutputIsOneDocumentWhose(ctx context.Context, kind, path, want string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil {
+		return fmt.Errorf("the output isn't one JSON document: %v\n%s", err, s.stdout)
+	}
+	if doc["schema"] != kind {
+		return fmt.Errorf("schema = %v; want %s:\n%s", doc["schema"], kind, s.stdout)
+	}
+	var v any = doc
+	for _, key := range strings.Split(path, ".") {
+		switch node := v.(type) {
+		case map[string]any:
+			v = node[key]
+		case []any:
+			i, err := strconv.Atoi(key)
+			if err != nil || i < 0 || i >= len(node) {
+				return fmt.Errorf("%s: no element %s:\n%s", path, key, s.stdout)
+			}
+			v = node[i]
+		default:
+			return fmt.Errorf("%s: %s isn't in the document:\n%s", path, key, s.stdout)
+		}
+	}
+	if got := fmt.Sprint(v); got != want {
+		return fmt.Errorf("%s = %s; want %s:\n%s", path, got, want, s.stdout)
 	}
 	return nil
 }

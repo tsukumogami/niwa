@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -98,7 +99,7 @@ var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error
 // removalRecordUnwritten is the word every removal path reports when it
 // kept the instance because the removal record of its released items
 // couldn't be written.
-const removalRecordUnwritten = "removal-record-unwritten"
+const removalRecordUnwritten = clidoc.ReasonRemovalRecordUnwritten
 
 // writeRemovalRecord writes the removal record of r and returns its name,
 // the one write every removal path makes before it removes anything a
@@ -643,6 +644,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	_ = removal.NewLedgerStore(userHomeDir(), a.root).Remove(filepath.Base(t.InstancePath))
 
 	out.reaped = true
+	out.outcome.Released = v.Released
 	switch {
 	case marked:
 		out.outcome.Kind = outcomeReapedOnMark

@@ -69,6 +69,17 @@ const (
 	// KindStatePath is the session-state file a session should read, printed
 	// by niwa instance state-path.
 	KindStatePath = "niwa.instance.statepath/v1"
+
+	// The results of niwa release add, list, withdraw and log.
+	KindReleaseAdd      = "niwa.release.add/v1"
+	KindReleaseList     = "niwa.release.list/v1"
+	KindReleaseWithdraw = "niwa.release.withdraw/v1"
+	KindReleaseLog      = "niwa.release.log/v1"
+
+	// KindDestroy is the result of niwa destroy of one instance, and
+	// KindWorktreeDestroy that of niwa worktree destroy of one worktree.
+	KindDestroy         = "niwa.destroy/v1"
+	KindWorktreeDestroy = "niwa.worktree.destroy/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -95,6 +106,12 @@ func Kinds() []string {
 		KindRetire,
 		KindWatchStaged,
 		KindStatePath,
+		KindReleaseAdd,
+		KindReleaseList,
+		KindReleaseWithdraw,
+		KindReleaseLog,
+		KindDestroy,
+		KindWorktreeDestroy,
 	}
 }
 

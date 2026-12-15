@@ -564,12 +564,23 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     Then the exit code is 0
     And the output contains "tools/myapp detached myapp-wt at"
     And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    When I run "niwa release list {instance} --json" on the worker
+    Then the exit code is 0
+    And the output is one "niwa.release.list/v1" document whose "releases.0.kind" is "detached"
+    And the output is one "niwa.release.list/v1" document whose "releases.0.name" is "myapp-wt"
+    And the output is one "niwa.release.list/v1" document whose "releases.0.check" is "checked"
+    And the output is one "niwa.release.list/v1" document whose "releases.0.applies" is "true"
 
     Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to "removal-record"
     And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to "exit 1"
     When I run "niwa cleanup {instance}" on the worker
     Then the exit code is 1
     And the error output contains "removal-record-unwritten"
+    And the worker's instance directory and session record exist
+    When I run "niwa cleanup {instance} --json" on the worker
+    Then the exit code is 1
+    And the output is one "niwa.refusal/v1" document whose "reason" is "removal-record-unwritten"
+    And the output is one "niwa.refusal/v1" document whose "command" is "cleanup"
     And the worker's instance directory and session record exist
     When I run "niwa release log" on the worker
     Then the exit code is 0

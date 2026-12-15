@@ -81,7 +81,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make` and `niwa workspace retry`: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 
 Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
@@ -188,6 +188,12 @@ marked unverified.
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.watch.staged/v1` | `niwa watch staged --json` |
 | `niwa.instance.statepath/v1` | `niwa instance state-path --json` |
+| `niwa.release.add/v1` | `niwa release add --json` |
+| `niwa.release.list/v1` | `niwa release list --json` |
+| `niwa.release.withdraw/v1` | `niwa release withdraw --json` |
+| `niwa.release.log/v1` | `niwa release log --json` |
+| `niwa.destroy/v1` | `niwa destroy --json`, destroying one instance |
+| `niwa.worktree.destroy/v1` | `niwa worktree destroy --json`, destroying one worktree |
 | `niwa.refusal/v1` | Every command above but `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
@@ -491,6 +497,24 @@ for another session (`short-id-shared`).
 | `session` | The session cleaned up |
 | `records` | One entry for each record cleanup removes, finds gone or keeps (below) |
 | `losses` | Present when `--discard-unpushed` let unpushed work go: one entry per piece of work lost (below) |
+| `released` | Present when a release let a branch or detached HEAD go: one entry per item, in the released shape (below). A released item is never also in `losses` |
+
+Each `released` entry, here and in every document that lists what a release
+let go (`niwa.verdicts/v1`, `niwa.retire/v1`, `niwa.destroy/v1`,
+`niwa.worktree.destroy/v1` and the `niwa release` documents):
+
+| Field | Value |
+|---|---|
+| `repo` | The repository's path inside the instance |
+| `kind` | `branch` or `detached` |
+| `name` | The branch, or for `detached` the worktree, relative to the instance, whose detached HEAD it is |
+| `commit` | The commit the release was pinned to |
+| `proof` | The pull request the release names, as recorded |
+| `check` | `checked` when the forge confirmed the proof, `unchecked` when it was recorded with `--unchecked` |
+| `cause` | For `unchecked`, why niwa couldn't check it: `not-github`, `access-denied`, `not-found` or `forge-error`. Left out otherwise |
+
+An item with a value niwa can't print safely is left out of the list. See
+[release-by-proof.md](release-by-proof.md) for what a release is.
 
 Each `records` entry:
 
@@ -889,6 +913,7 @@ Each unit:
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
 | `over` | Always `null` in this release. It is the one field this page's rule against `null` doesn't cover |
+| `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
 
 Each check:
 
@@ -966,6 +991,7 @@ units no pass has reached first, then the ones reached longest ago.
 | `kept_reason` | Why the unit was kept when no check kept it: an acting step's refusal, or that the removal didn't reach it. Left out otherwise |
 | `disagreement` | A step after the rule that refused the removal on the mark: `step`, `message` and `at`. Left out when there was none |
 | `attribution` | Who marked the unit, from the mark retire wrote (see [Attribution](#attribution)). Left out when the mark carries none |
+| `released` | When the instance was removed, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
 
 A kept unit is a success, exit 0: retire did what it does, which is write the
 mark and try. The strings in `kept_by`, `kept_reason` and `disagreement` came
@@ -1089,12 +1115,89 @@ The list prints no refusal document: outside a workspace it prints an error
 line on standard error and exits 1, and with nothing staged it prints an
 empty `sessions` (or `nothing staged` without `--json`) and exits 0.
 
+### niwa.release.add/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.release.add/v1` |
+| `instance` | The instance the release was recorded for, its directory name |
+| `release` | The release recorded, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)) |
+
+`niwa release add` records a release only after every check passed; a
+refusal records nothing. See [release-by-proof.md](release-by-proof.md) for
+the checks and their reason words.
+
+### niwa.release.list/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.release.list/v1` |
+| `instance` | The instance listed |
+| `releases` | Every release the instance holds, in the released shape with one more field, `applies`. Present, and empty when there is none |
+
+`applies` is `true` when the release still applies to its item's current
+commit: the branch's tip, or the worktree's HEAD while it is still detached,
+is the commit the release was pinned to. A branch that moved or was deleted,
+or a worktree back on a branch, gives `false`. Listing reads only, takes no
+lock and asks the forge nothing, so it runs from inside an instance too.
+
+### niwa.release.withdraw/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.release.withdraw/v1` |
+| `instance` | The instance whose release was withdrawn |
+| `withdrawn` | The item named: `repo`, `kind` (`branch` or `detached`) and `name` |
+
+### niwa.release.log/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.release.log/v1` |
+| `removals` | One entry per removal record, newest first. Present, and empty when there is none |
+
+Each removal:
+
+| Field | Value |
+|---|---|
+| `removed_at` | When the removal ran (RFC 3339, UTC) |
+| `instance` | The instance it removed from |
+| `released` | Every item a release let go there, in the released shape with one more field, `released_by`: `person`, `agent` or `unknown`, the kind of caller who recorded the release |
+
+Removal records are kept for 30 days. With an instance argument the log
+holds that instance's records only.
+
+### niwa.destroy/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.destroy/v1` |
+| `instance_name` | The instance destroyed, its directory name |
+| `instance_path` | Its absolute path |
+| `released` | Every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
+
+`--json` replaces the `Destroyed instance:` line; the other lines destroy
+prints, including a landing path, go where they went before. It covers
+destroying one instance only: given with `--workspace`, or at the root of a
+workspace with no instance, it is a usage refusal.
+
+### niwa.worktree.destroy/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.worktree.destroy/v1` |
+| `session_id` | The worktree session destroyed |
+| `released` | When a forced destroy of a worktree whose directory was already gone let its branch go on a release, that item, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out otherwise |
+
+`--json` covers one worktree, named by its id or `--by-path`. With a session
+id or handle, which can name several, it is a usage refusal.
+
 ### niwa.refusal/v1
 
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `retire`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `retire`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set`, `wait clear`, `release add`, `release list`, `release withdraw`, `release log`, `destroy` or `worktree destroy` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -1118,6 +1221,9 @@ The keys each command puts in `request`, every value a string:
 | `workspace retry` | `instance` and `repo`, the arguments |
 | `wait set` | none; the reason is never echoed |
 | `wait clear` | `session`, the `--session` value, when the flag was given |
+| `release add`, `release list`, `release withdraw`, `release log` | `instance`, the argument; `repo`, `branch`, `detached`, `pr` and `workspace`, each the flag's value, when the flag was given; `unchecked`, always `"true"`, when `--unchecked` was given |
+| `destroy` | `instance`, the argument; `force`, always `"true"`, when `--force` was given |
+| `worktree destroy` | `target`, the argument; `by_path`, the `--by-path` value, when the flag was given; `force`, always `"true"`, when `--force` was given |
 
 A key is left out when its argument wasn't given, as in a usage refusal for a
 missing target. A flag error niwa reports before it reads the arguments (an
@@ -1533,6 +1639,17 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `repo-unknown` | workspace retry | The instance's configuration lists no repository of that name |
 | `repo-cloned` | workspace retry | The repository is already cloned |
 | `repo-path-occupied` | workspace retry | The repository's directory exists and isn't empty, or it or its group directory is a symlink |
+| `release-not-merged` | release add | The pull request the proof names isn't merged; nothing was recorded |
+| `release-commit-not-in-pr` | release add | The item's commit isn't in the history of the pull request's last head, the forge doesn't know it, or it was already in the pull request's base; nothing was recorded |
+| `release-wrong-base` | release add | The pull request was merged into a branch other than its repository's default branch; nothing was recorded |
+| `release-other-repository` | release add | The pull request was merged into a repository that is neither the one the workspace configuration names for the item nor its fork parent; nothing was recorded |
+| `release-proof-invalid` | release add | `--pr` is neither a pull request URL nor a pull request number; nothing was recorded |
+| `release-unchecked` | release add | niwa couldn't check the proof (the cause is `not-github`, `access-denied`, `not-found` or `forge-error`), or the workspace configuration can't be read; nothing was recorded. `--unchecked` records the release as unchecked for the one item named |
+| `release-item-unknown` | release add, release list, release withdraw | The target names no instance, or the instance has no such branch or detached HEAD, holds no release of it to withdraw, or records no creation time, or the item's names aren't ones niwa takes |
+| `release-not-authorized` | release add | The release authorizer refused the caller before the forge was asked; nothing was recorded |
+| `release-inside-instance` | release add, release withdraw | release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed |
+| `release-unwritten` | release add, release withdraw | The instance's release file couldn't be written; the releases it held before are as they were |
+| `removal-record-unwritten` | destroy, cleanup, worktree destroy | The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch |
 
 The name grammar, for a workspace name, a repository name and a group: letters,
 digits, `.`, `_` and `-`, starting with a letter or a digit, and never `.git`

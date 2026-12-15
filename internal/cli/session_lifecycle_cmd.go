@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/mirror"
@@ -95,7 +96,12 @@ Exit codes (destroy's own; attach and detach use 3 and 4 for other things):
   1  a guard refused at least one worktree, or the session cannot be torn down
   2  usage error, including --force with a session
   3  the target matched no worktree and no session
-  4  the target is ambiguous; the message names the matches`,
+  4  the target is ambiguous; the message names the matches
+
+--json, for one worktree (a worktree id or --by-path), prints a
+niwa.worktree.destroy/v1 document in place of the destroyed line, listing
+every item a release let go, or a niwa.refusal/v1 document when destroy
+refuses. It isn't taken with a session target.`,
 	// Same reasoning as sessionCreateCmd: RunE handles missing-arg with a
 	// usage string and exit code 2 via *sessionattach.ExitCodeError.
 	Args:              cobra.MaximumNArgs(1),
@@ -123,8 +129,17 @@ func completeSessionCreateArgs(cmd *cobra.Command, args []string, toComplete str
 var (
 	sessionDestroyForce  bool
 	sessionDestroyByPath string
+	sessionDestroyJSON   bool
 	sessionCreateJSON    bool
 )
+
+// worktreeDestroyDoc is the niwa.worktree.destroy/v1 document: the worktree
+// session destroyed and every item a release let go with it.
+type worktreeDestroyDoc struct {
+	Schema    string            `json:"schema"`
+	SessionID string            `json:"session_id,omitempty"`
+	Released  []clidoc.Released `json:"released,omitempty"`
+}
 
 // defaultSessionPurpose is used when `niwa worktree create` is run without an
 // explicit <purpose>. It mirrors the create-flow's existing freeform purpose
@@ -134,6 +149,7 @@ const defaultSessionPurpose = "session"
 func init() {
 	sessionDestroyCmd.Flags().BoolVar(&sessionDestroyForce, "force", false, "Destroy even with uncommitted changes, and delete the branch regardless of merge status")
 	sessionDestroyCmd.Flags().StringVar(&sessionDestroyByPath, "by-path", "", "Resolve the worktree at this path to its session and destroy it (instead of passing a session id)")
+	sessionDestroyCmd.Flags().BoolVar(&sessionDestroyJSON, "json", false, "For one worktree, print a niwa.worktree.destroy/v1 document, or a niwa.refusal/v1 document on a refusal")
 	sessionCreateCmd.Flags().BoolVar(&sessionCreateJSON, "json", false, "Print a JSON object with the worktree path and session id instead of the human-readable summary")
 }
 
@@ -581,21 +597,38 @@ func canonicalizeWorktreePath(path string) string {
 }
 
 func runSessionDestroy(cmd *cobra.Command, args []string) error {
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["target"] = args[0]
+	}
+	if sessionDestroyByPath != "" {
+		request["by_path"] = sessionDestroyByPath
+	}
+	if sessionDestroyForce {
+		request["force"] = "true"
+	}
+	return emitRefusalIfJSON(sessionDestroyJSON, cmd.OutOrStdout(), "worktree destroy", request, sessionDestroy(cmd, args))
+}
+
+// sessionDestroy is niwa worktree destroy's body; runSessionDestroy prints
+// the refusal document for the error it returns under --json. Its usage
+// errors exit 2 and have the reason usage.
+func sessionDestroy(cmd *cobra.Command, args []string) error {
 	// Exactly one identifier is required: either a positional <session-id> OR
 	// --by-path <path>, but not both and not neither.
 	if sessionDestroyByPath != "" && len(args) >= 1 {
-		return &sessionattach.ExitCodeError{
+		return &usageRefusal{err: &sessionattach.ExitCodeError{
 			Code: 2,
 			Msg: "niwa: usage: niwa worktree destroy takes either <session-id> or --by-path <path>, not both. " +
 				"Run `niwa worktree list` to discover existing worktrees.",
-		}
+		}}
 	}
 	if sessionDestroyByPath == "" && len(args) != 1 {
-		return &sessionattach.ExitCodeError{
+		return &usageRefusal{err: &sessionattach.ExitCodeError{
 			Code: 2,
 			Msg: "niwa: usage: niwa worktree destroy <session-id> [--force]. " +
 				"Run `niwa worktree list` to discover existing worktrees.",
-		}
+		}}
 	}
 	// --by-path names a directory, not an id, so it keeps its own resolution.
 	// It still needs an instance to resolve against, which at a multi-instance
@@ -635,10 +668,16 @@ func runSessionDestroy(cmd *cobra.Command, args []string) error {
 		// mistyped or prefix-matched id that forced its way through would
 		// discard every uncommitted change and unmerged branch in the instance.
 		if sessionDestroyForce {
-			return &sessionattach.ExitCodeError{
+			return &usageRefusal{err: &sessionattach.ExitCodeError{
 				Code: 2,
 				Msg:  "niwa: error: --force applies to one worktree; pass a worktree id or --by-path <worktree path>",
-			}
+			}}
+		}
+		if sessionDestroyJSON {
+			return &usageRefusal{err: &sessionattach.ExitCodeError{
+				Code: 2,
+				Msg:  "niwa: error: --json applies to one worktree; pass a worktree id or --by-path <worktree path>",
+			}}
 		}
 		instanceDir, gone, checkErr := checkSessionInstance(scope.workspaceRoot, *target.mapping, mappings)
 		if checkErr != nil {
@@ -714,6 +753,13 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 	}
 
 	// Issue 10: destroy success on stdout, matching create.
+	if sessionDestroyJSON {
+		return clidoc.Encode(cmd.OutOrStdout(), worktreeDestroyDoc{
+			Schema:    clidoc.KindWorktreeDestroy,
+			SessionID: cleanOrEmpty(sessionID),
+			Released:  releasedDocs(judged.released),
+		})
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s\n", sessionID)
 	return nil
 }

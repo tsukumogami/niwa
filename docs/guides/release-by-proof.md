@@ -1,0 +1,155 @@
+# Releasing work on a merged pull request's proof
+
+A squash merge lands a branch's changes on the default branch as one new
+commit. The branch's own commits end up in no remote branch, and the default
+branch may not match them by content either, so niwa's unpushed-work check
+can't tell they were merged. It keeps the instance: a reap leaves it, cleanup
+refuses with `unpushed-work`, and destroy asks for `--force`.
+
+A release says those commits are safe to lose. It names one branch, or one
+worktree's detached HEAD, pins it to the commit it points at now, and names the
+merged pull request that holds that commit. niwa asks the forge whether the
+proof holds before it records anything. A later removal lets the item go
+instead of keeping the instance for it, and writes down what it let go.
+
+## The commands
+
+```
+niwa release add <instance> --repo <repo> --branch <branch> --pr <url-or-number> [--unchecked]
+niwa release add <instance> --repo <repo> --detached <worktree> --pr <url-or-number> [--unchecked]
+niwa release list <instance>
+niwa release withdraw <instance> --repo <repo> (--branch <branch> | --detached <worktree>)
+niwa release log [<instance>]
+```
+
+Every command takes `--workspace` (`-w`), a workspace root or a registered
+name, and `--json`. Without `--workspace` it acts on the workspace the working
+directory is in.
+
+`--repo` is the repository's path inside the instance, the way `niwa cleanup`
+names it. `--branch` names a local branch of that repository. `--detached`
+names a worktree by its path relative to the instance, and the repository has
+to list that worktree with a detached HEAD; a worktree on a branch is refused,
+and you release the branch instead. The two can't be given together.
+
+`--pr` is the pull request's URL on github.com, or its number in the item's
+repository.
+
+## What the forge has to confirm
+
+`niwa release add` reads the pull request and two compare answers from GitHub.
+It records the release only when all of these hold:
+
+- The pull request is merged (`release-not-merged` otherwise).
+- It was merged into its repository's default branch (`release-wrong-base`).
+- That repository is the one the workspace configuration names for the item,
+  or that repository's fork parent (`release-other-repository`).
+- The item's commit is in the history of the pull request's last head and
+  wasn't already in its base (`release-commit-not-in-pr`). A commit the forge
+  doesn't know gets the same word.
+
+A `--pr` value that is neither a pull request URL nor a number is refused with
+`release-proof-invalid`. Each of these refusals records nothing, whatever
+flags were given.
+
+## When niwa can't check
+
+When niwa can't ask the forge at all, the release is refused with
+`release-unchecked` and one of four causes:
+
+| Cause | When |
+|---|---|
+| `not-github` | The repository or the pull request isn't on github.com |
+| `access-denied` | The forge refused niwa's request |
+| `not-found` | The forge doesn't find the pull request |
+| `forge-error` | The forge failed to answer |
+
+A workspace configuration niwa can't read gives `release-unchecked` too,
+since the item's repository on the forge isn't known.
+
+`--unchecked` accepts that for the one item the command names. The release is
+recorded as unchecked, with its cause, and `niwa release list`, the removal
+record and `niwa release log` all say so. niwa never remembers the
+acknowledgement for another item or a later call, and it never turns a proof
+the forge contradicted into a release.
+
+## Where a release can be made from
+
+`release add` and `release withdraw` run from outside the workspace's
+instances. niwa refuses them with `release-inside-instance` when the working
+directory is inside an instance, when `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` is
+set (a dispatched session, or a reap's on-reap command), when a process the
+command runs under has its working directory inside one, and when it can't
+tell: the process listing, the instance list or the working directory can't be
+read. The check runs before anything else, so a refused call asks the forge
+nothing and changes nothing. The point is that a session can't release its own
+work.
+
+`release list` and `release log` only read, so they run from anywhere.
+
+Before the forge is asked, `release add` asks the release authorizer. A
+refusal there is `release-not-authorized`, and nothing is recorded. This
+release ships an authorizer that allows every caller; it is the place a later
+policy plugs in.
+
+## When a release stops applying
+
+A release applies only while its item still points at the commit it was
+pinned to. A branch that moved on or was deleted, or a worktree that went back
+to a branch, is judged as if it had no release, and `niwa release list` shows
+the release as not applying. Release the new commit again if it is merged too.
+
+A detached release lets go only the worktree it names. Another worktree whose
+HEAD is detached at the same commit is judged on its own, and keeps the
+instance unless something holds it.
+
+A release is bound to the instance's creation time. An instance destroyed and
+made again under the same name doesn't inherit the old instance's releases.
+
+`niwa release withdraw` removes one release, whether or not it still applies,
+and leaves the others. Withdrawing a release the instance doesn't hold is
+refused with `release-item-unknown`.
+
+## What a removal does with a release
+
+The reap, `niwa cleanup`, `niwa retire`, `niwa destroy` of one instance and a
+forced `niwa worktree destroy` of a worktree whose directory is already gone
+all read the instance's releases. An item a release covers keeps nothing; it
+is listed as released, never as a loss. `niwa destroy --workspace` doesn't
+read releases yet, so it judges each instance as if it had none.
+
+Before it deletes anything, the removal writes a removal record naming every
+item a release let go. When that record can't be written, nothing is removed:
+destroy, cleanup and the reap keep the instance, worktree destroy keeps the
+branch, and the refusal word is `removal-record-unwritten`. When the removal
+then fails and deletes nothing, the record is taken back, so the log names no
+removal that didn't happen.
+
+`niwa release log` lists the records, newest first, one line per released
+item: the instance, the item, its commit, the proof, whether it was checked,
+and who released it. A record is kept for 30 days after its removal, and it
+outlives the instance it names. With an instance argument the log shows that
+instance's records only.
+
+## Where releases live
+
+Releases are kept in niwa's host store, one file per instance under
+`~/.niwa/w-<key>/releases/`, and removal records under
+`~/.niwa/w-<key>/removals/`. Nothing goes into the instance. An agent that can
+write those directories can release work or rewrite the log, so deny agent
+writes there; [ephemeral-session-instances.md](ephemeral-session-instances.md)
+has the full list of such places.
+
+A release file that can't be written refuses `release add` or `withdraw` with
+`release-unwritten`, and the releases the file held before are left as they
+were.
+
+## Machine-readable output
+
+With `--json` each command prints one document: `niwa.release.add/v1`,
+`niwa.release.list/v1`, `niwa.release.withdraw/v1` or `niwa.release.log/v1`,
+or a `niwa.refusal/v1` document when it refuses. The documents that report a
+removal (`niwa.cleanup/v1`, `niwa.verdicts/v1`, `niwa.retire/v1`,
+`niwa.destroy/v1` and `niwa.worktree.destroy/v1`) carry a `released` list of
+what a release let go. [program-results.md](program-results.md) has every
+field and the full table of reason words.

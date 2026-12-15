@@ -29,6 +29,8 @@ func init() {
 		"with --workspace, the workspace name, given up front instead of typed at the prompt (for non-interactive use)")
 	destroyCmd.Flags().BoolVar(&destroyKeepSession, "keep-session", false,
 		"keep the Claude Code background session that owns the instance instead of removing it")
+	destroyCmd.Flags().BoolVar(&destroyJSON, "json", false,
+		"when destroying one instance, print a niwa.destroy/v1 document, or a niwa.refusal/v1 document on a refusal")
 	destroyCmd.ValidArgsFunction = completeInstanceNames
 }
 
@@ -37,7 +39,17 @@ var (
 	destroyWorkspace   bool
 	destroyConfirm     string
 	destroyKeepSession bool
+	destroyJSON        bool
 )
+
+// destroyDoc is the niwa.destroy/v1 document: the instance destroyed and
+// every item a release let go with it.
+type destroyDoc struct {
+	Schema       string            `json:"schema"`
+	InstanceName string            `json:"instance_name,omitempty"`
+	InstancePath string            `json:"instance_path,omitempty"`
+	Released     []clidoc.Released `json:"released,omitempty"`
+}
 
 var destroyCmd = &cobra.Command{
 	Use:   "destroy [instance]",
@@ -126,12 +138,30 @@ run no command.
 
 Non-TTY behavior: the picker and typed-confirmation prompt require a
 terminal on stdin. In CI or scripted environments, pass an explicit
-instance name, or --workspace --confirm <workspace-name>.`,
+instance name, or --workspace --confirm <workspace-name>.
+
+--json, when destroying one instance, prints a niwa.destroy/v1 document in
+place of the "Destroyed instance" line, listing every item a release let go,
+or a niwa.refusal/v1 document when destroy refuses. It isn't taken with
+--workspace, or at the root of a workspace with no instance.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runDestroy,
 }
 
 func runDestroy(cmd *cobra.Command, args []string) error {
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["instance"] = args[0]
+	}
+	if destroyForce {
+		request["force"] = "true"
+	}
+	return emitRefusalIfJSON(destroyJSON, cmd.OutOrStdout(), "destroy", request, destroyCommand(cmd, args))
+}
+
+// destroyCommand is niwa destroy's body; runDestroy prints the refusal
+// document for the error it returns under --json.
+func destroyCommand(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("getting working directory: %w", err)
@@ -165,6 +195,9 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--confirm only applies to --workspace")
 	}
 	if destroyWorkspace {
+		if destroyJSON {
+			return &usageRefusal{err: usageError("--json applies to destroying one instance, not to --workspace")}
+		}
 		if class.Class != workspace.CwdAtWorkspaceRoot {
 			return fmt.Errorf("--workspace is only valid at the workspace root")
 		}
@@ -254,6 +287,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// nothing, so it lets go of nothing by a release either.
 	var (
 		created      time.Time
+		released     []clidoc.Released
 		releasedRels []release.Release
 	)
 	if !force {
@@ -298,7 +332,6 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			return err
 		}
 		scan.Repos = append(scan.Repos, findings...)
-		var released []clidoc.Released
 		released, releasedRels = cleanupReleased(scan)
 		for _, r := range released {
 			fmt.Fprintln(cmd.ErrOrStderr(), cleanupReleasedLine("lets go", r))
@@ -375,7 +408,18 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		return err
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
+	if destroyJSON {
+		if err := clidoc.Encode(cmd.OutOrStdout(), destroyDoc{
+			Schema:       clidoc.KindDestroy,
+			InstanceName: cleanOrEmpty(filepath.Base(instanceDir)),
+			InstancePath: cleanOrEmpty(instanceDir),
+			Released:     released,
+		}); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
+	}
 
 	if landingPath != "" {
 		if err := writeLandingPath(landingPath); err != nil {
@@ -423,7 +467,11 @@ func runDestroyAtRoot(cmd *cobra.Command, workspaceRoot, nameArg string, force b
 	switch len(instances) {
 	case 0:
 		// Empty workspace: delete the whole thing without --force, lands
-		// at the workspace parent.
+		// at the workspace parent. --json describes one instance, so it
+		// isn't taken here.
+		if destroyJSON {
+			return &usageRefusal{err: usageError("--json applies to destroying one instance, and the workspace has none")}
+		}
 		return runDestroyEmptyWorkspace(cmd, workspaceRoot)
 	case 1:
 		// Single-instance shortcut: skip the picker.

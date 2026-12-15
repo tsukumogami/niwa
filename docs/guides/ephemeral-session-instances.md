@@ -596,7 +596,12 @@ Bash gets past it.
   owner and mode before each use and keeps the unit when a check fails, but
   an agent that can write there can plant a store or a file between checks.
   The record ledger and the kept set that later releases add live under
-  `~/.niwa/` too.
+  `~/.niwa/` too, and so do the releases a person records with
+  `niwa release add`, in `~/.niwa/w-<key>/releases/`, and the removal records
+  of what a release let go, in `~/.niwa/w-<key>/removals/`. An agent that can
+  write the first can make a reap delete a branch no merged pull request
+  holds; one that can write the second can rewrite what `niwa release log`
+  says was removed. See [release-by-proof.md](release-by-proof.md).
 - **The workspace root's `.niwa/`.** Its `workspace.toml` holds the clone
   URLs and the `[session.removal]` `proof_remotes` prefixes, which decide
   which hosts count as proof that a commit is pushed and which hosts get the

@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -31,15 +32,17 @@ const (
 	releasePRFlag        = "pr"
 	releaseUncheckedFlag = "unchecked"
 	releaseWorkspaceFlag = "workspace"
+	releaseJSONFlag      = "json"
 
 	// The words a release add refuses with that aren't the forge's
-	// contradictions (release.Reason*).
-	releaseItemUnknown    = "release-item-unknown"
-	releaseProofInvalid   = "release-proof-invalid"
-	releaseUnchecked      = "release-unchecked"
-	releaseUnwritten      = "release-unwritten"
-	releaseInsideInstance = "release-inside-instance"
-	releaseNotAuthorized  = "release-not-authorized"
+	// contradictions (release.Reason*). Every one is in clidoc's closed
+	// set, so a --json refusal carries it rather than failed.
+	releaseItemUnknown    = clidoc.ReasonReleaseItemUnknown
+	releaseProofInvalid   = clidoc.ReasonReleaseProofInvalid
+	releaseUnchecked      = clidoc.ReasonReleaseUnchecked
+	releaseUnwritten      = clidoc.ReasonReleaseUnwritten
+	releaseInsideInstance = clidoc.ReasonReleaseInsideInstance
+	releaseNotAuthorized  = clidoc.ReasonReleaseNotAuthorized
 )
 
 func init() {
@@ -96,8 +99,11 @@ to answer), the release is refused with release-unchecked and its cause.
 --unchecked acknowledges that for the one branch this command names: the
 release is recorded as unchecked, with its cause, and the removal record and
 niwa release log say so. It is never remembered for another branch or a
-later call, and it never turns a contradicted proof into a release.`,
-		Args: cobra.ExactArgs(1),
+later call, and it never turns a contradicted proof into a release.
+
+--json prints one niwa.release.add/v1 document, or a niwa.refusal/v1 document
+on a refusal.`,
+		Args: cobra.ArbitraryArgs,
 		RunE: runReleaseAdd,
 	}
 	cmd.Flags().String(releaseRepoFlag, "", "repository path inside the instance")
@@ -106,7 +112,114 @@ later call, and it never turns a contradicted proof into a release.`,
 	cmd.Flags().String(releasePRFlag, "", "the merged pull request that holds the branch's commits: its URL or number")
 	cmd.Flags().Bool(releaseUncheckedFlag, false, "record the release as unchecked when niwa can't check the proof; this branch only")
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
+	releaseJSONFlags(cmd, clidoc.KindReleaseAdd)
 	return cmd
+}
+
+// releaseJSONFlags gives a release command its --json flag, printing a
+// document of kind, and makes a flag error a usage refusal that prints its
+// document when --json came first.
+func releaseJSONFlags(cmd *cobra.Command, kind string) {
+	cmd.Flags().Bool(releaseJSONFlag, false, "print a "+kind+" document, or a niwa.refusal/v1 document on a refusal")
+	cmd.SetFlagErrorFunc(usageFlagError(releaseCommandName(cmd), releaseJSONFlag))
+}
+
+// releaseCommandName is the command field of a release command's refusal:
+// "release add", "release list", "release withdraw" or "release log".
+func releaseCommandName(cmd *cobra.Command) string {
+	return verbRelease + " " + cmd.Name()
+}
+
+// releaseRequest is the request a release command's refusal echoes: the
+// instance argument, when given, and each flag the caller set, under its
+// own name. --unchecked is "true" when given.
+func releaseRequest(cmd *cobra.Command, args []string) map[string]string {
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["instance"] = args[0]
+	}
+	for _, name := range []string{releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag, releasePRFlag, releaseWorkspaceFlag} {
+		if f := cmd.Flags().Lookup(name); f != nil && f.Changed {
+			request[name] = f.Value.String()
+		}
+	}
+	if unchecked, err := cmd.Flags().GetBool(releaseUncheckedFlag); err == nil && unchecked {
+		request[releaseUncheckedFlag] = "true"
+	}
+	return request
+}
+
+// releaseUsage is a release command's usage refusal: exit 2, and reason
+// usage under --json.
+func releaseUsage(format string, args ...any) error {
+	return &usageRefusal{err: usageError(format, args...)}
+}
+
+// releaseDocEntry is rel as a release document lists it, in the shape of a
+// released entry, and false when a value doesn't pass clidoc.Clean.
+func releaseDocEntry(rel release.Release) (clidoc.Released, bool) {
+	docs := releasedDocs([]release.Release{rel})
+	if len(docs) != 1 {
+		return clidoc.Released{}, false
+	}
+	return docs[0], true
+}
+
+// releaseAddDoc is the niwa.release.add/v1 document: the release recorded.
+type releaseAddDoc struct {
+	Schema   string          `json:"schema"`
+	Instance string          `json:"instance"`
+	Release  clidoc.Released `json:"release"`
+}
+
+// releaseListEntry is one release in a niwa.release.list/v1 document, and
+// whether it still applies to the item's current commit.
+type releaseListEntry struct {
+	clidoc.Released
+	Applies bool `json:"applies"`
+}
+
+// releaseListDoc is the niwa.release.list/v1 document. Releases is never
+// null.
+type releaseListDoc struct {
+	Schema   string             `json:"schema"`
+	Instance string             `json:"instance"`
+	Releases []releaseListEntry `json:"releases"`
+}
+
+// releaseItemDoc is the item a withdraw named.
+type releaseItemDoc struct {
+	Repo string `json:"repo"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// releaseWithdrawDoc is the niwa.release.withdraw/v1 document.
+type releaseWithdrawDoc struct {
+	Schema    string         `json:"schema"`
+	Instance  string         `json:"instance"`
+	Withdrawn releaseItemDoc `json:"withdrawn"`
+}
+
+// releaseLogItem is one released item of a removal record, and the kind of
+// caller who made its release.
+type releaseLogItem struct {
+	clidoc.Released
+	ReleasedBy string `json:"released_by"`
+}
+
+// releaseLogRemoval is one removal record in a niwa.release.log/v1 document.
+type releaseLogRemoval struct {
+	RemovedAt string           `json:"removed_at"`
+	Instance  string           `json:"instance"`
+	Released  []releaseLogItem `json:"released"`
+}
+
+// releaseLogDoc is the niwa.release.log/v1 document, newest removal first.
+// Removals is never null.
+type releaseLogDoc struct {
+	Schema   string              `json:"schema"`
+	Removals []releaseLogRemoval `json:"removals"`
 }
 
 func newReleaseListCmd() *cobra.Command {
@@ -118,11 +231,15 @@ branch, the commit the release is pinned to, the proof, whether the forge
 checked it, and whether it still applies. A release applies only while the
 branch points at the commit it was pinned to; a branch that moved on or was
 deleted shows as not applying, and a removal judges it as if it had no
-release. Listing asks the forge nothing.`,
-		Args: cobra.ExactArgs(1),
+release. Listing asks the forge nothing.
+
+--json prints one niwa.release.list/v1 document, or a niwa.refusal/v1 document
+on a refusal.`,
+		Args: cobra.ArbitraryArgs,
 		RunE: runReleaseList,
 	}
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
+	releaseJSONFlags(cmd, clidoc.KindReleaseList)
 	return cmd
 }
 
@@ -136,14 +253,18 @@ item as it would with no release. The instance's
 other releases are left as they were, and the forge isn't asked anything.
 Withdrawing a release the instance doesn't hold is refused with
 release-item-unknown. Like release add, it is refused with
-release-inside-instance when run from inside an instance.`,
-		Args: cobra.ExactArgs(1),
+release-inside-instance when run from inside an instance.
+
+--json prints one niwa.release.withdraw/v1 document, or a niwa.refusal/v1
+document on a refusal.`,
+		Args: cobra.ArbitraryArgs,
 		RunE: runReleaseWithdraw,
 	}
 	cmd.Flags().String(releaseRepoFlag, "", "repository path inside the instance")
 	cmd.Flags().String(releaseBranchFlag, "", "branch whose release to withdraw")
 	cmd.Flags().String(releaseDetachedFlag, "", "worktree, relative to the instance, whose detached HEAD's release to withdraw")
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
+	releaseJSONFlags(cmd, clidoc.KindReleaseWithdraw)
 	return cmd
 }
 
@@ -153,11 +274,15 @@ func newReleaseLogCmd() *cobra.Command {
 		Short: "List the removals that let released work go",
 		Long: `List the record of every removal that let released work go, newest first,
 one line per released item. Records are kept for 30 days after the removal and
-outlive the instance they name.`,
-		Args: cobra.MaximumNArgs(1),
+outlive the instance they name.
+
+--json prints one niwa.release.log/v1 document, or a niwa.refusal/v1 document
+on a refusal.`,
+		Args: cobra.ArbitraryArgs,
 		RunE: runReleaseLog,
 	}
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
+	releaseJSONFlags(cmd, clidoc.KindReleaseLog)
 	return cmd
 }
 
@@ -338,7 +463,33 @@ func releaseItemCommit(ctx context.Context, env *removal.Env, dir, instance stri
 	return "", releaseRefuse(instance, releaseItemUnknown, "instance %s has no branch %s in repository %s", instance, item.Name, item.Repo)
 }
 
+// runRelease runs a release command's body and, under --json, prints the
+// refusal document for the error it returns. A wrong number of arguments
+// is a usage refusal: at most max, and at least min.
+func runRelease(cmd *cobra.Command, args []string, min, max int, body func(cmd *cobra.Command, args []string, jsonOut bool) error) error {
+	jsonOut, _ := cmd.Flags().GetBool(releaseJSONFlag)
+	var err error
+	if len(args) < min || len(args) > max {
+		err = releaseUsage("niwa: error: %s takes %s, got %d", releaseCommandName(cmd), releaseArgsWord(min, max), len(args))
+	} else {
+		err = body(cmd, args, jsonOut)
+	}
+	return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), releaseCommandName(cmd), releaseRequest(cmd, args), err)
+}
+
+// releaseArgsWord says how many instance arguments a release command takes.
+func releaseArgsWord(min, max int) string {
+	if min == max {
+		return "one instance argument"
+	}
+	return "at most one instance argument"
+}
+
 func runReleaseAdd(cmd *cobra.Command, args []string) error {
+	return runRelease(cmd, args, 1, 1, releaseAdd)
+}
+
+func releaseAdd(cmd *cobra.Command, args []string, jsonOut bool) error {
 	proof, _ := cmd.Flags().GetString(releasePRFlag)
 	unchecked, _ := cmd.Flags().GetBool(releaseUncheckedFlag)
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
@@ -347,7 +498,7 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 
 	item, ok := releaseItemFlags(cmd)
 	if !ok || proof == "" {
-		return usageError("niwa: error: release add needs --%s, one of --%s or --%s, and --%s", releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag, releasePRFlag)
+		return releaseUsage("niwa: error: release add needs --%s, one of --%s or --%s, and --%s", releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag, releasePRFlag)
 	}
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -405,12 +556,23 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if jsonOut {
+		doc := releaseAddDoc{Schema: clidoc.KindReleaseAdd, Instance: cleanOrEmpty(instance)}
+		doc.Release, _ = releaseDocEntry(rel)
+		return clidoc.Encode(cmd.OutOrStdout(), doc)
+	}
 	check := "checked"
 	if !rel.Checked {
 		check = "unchecked (" + rel.Cause + ")"
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released %s in %s of instance %s at %s on %s, %s\n", releaseItemLabel(item), item.Repo, instance, commit, rel.Proof, check)
 	return nil
+}
+
+// cleanOrEmpty is s when it passes clidoc.Clean, and "" otherwise.
+func cleanOrEmpty(s string) string {
+	c, _ := clidoc.Clean(s)
+	return c
 }
 
 // releaseCheck is what release add's check and write act on: where the
@@ -519,6 +681,16 @@ func releaseAttribution(root string) release.Attribution {
 }
 
 func runReleaseList(cmd *cobra.Command, args []string) error {
+	return runRelease(cmd, args, 1, 1, releaseList)
+}
+
+func releaseList(cmd *cobra.Command, args []string, jsonOut bool) error {
+	write := writeReleaseList
+	if jsonOut {
+		write = func(w io.Writer, instance string, set release.Set, branches []removal.BasisBranch, heads []removal.WorktreeHead) {
+			_ = clidoc.Encode(w, releaseListDocument(instance, set, branches, heads))
+		}
+	}
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
 	ctx := cmd.Context()
@@ -540,7 +712,7 @@ func runReleaseList(cmd *cobra.Command, args []string) error {
 	created, _ := removal.InstanceCreated(dir)
 	set := release.Load(home, root, instance, created)
 	if set.Len() == 0 {
-		writeReleaseList(cmd.OutOrStdout(), instance, set, nil, nil)
+		write(cmd.OutOrStdout(), instance, set, nil, nil)
 		return nil
 	}
 	// The tips are read as release add reads them. The forge isn't asked
@@ -560,44 +732,66 @@ func runReleaseList(cmd *cobra.Command, args []string) error {
 			break
 		}
 	}
-	writeReleaseList(cmd.OutOrStdout(), instance, set, branches, heads)
+	write(cmd.OutOrStdout(), instance, set, branches, heads)
 	return nil
 }
 
+// releaseListDocument is the niwa.release.list/v1 document for set: each
+// release, in the order writeReleaseList prints them, with whether it
+// applies. A release with a value that doesn't pass clidoc.Clean is left
+// out.
+func releaseListDocument(instance string, set release.Set, branches []removal.BasisBranch, heads []removal.WorktreeHead) releaseListDoc {
+	doc := releaseListDoc{Schema: clidoc.KindReleaseList, Instance: cleanOrEmpty(instance), Releases: []releaseListEntry{}}
+	for _, rel := range set.All() {
+		entry, ok := releaseDocEntry(rel)
+		if !ok {
+			continue
+		}
+		doc.Releases = append(doc.Releases, releaseListEntry{Released: entry, Applies: releaseApplies(set, rel, branches, heads)})
+	}
+	return doc
+}
+
+// releaseApplies reports whether rel applies to its item's current commit:
+// a branch's tip in branches, or the HEAD of its worktree in heads while
+// that HEAD is still detached. An item neither holds was deleted, or is back
+// on a branch, and its release applies to nothing.
+func releaseApplies(set release.Set, rel release.Release, branches []removal.BasisBranch, heads []removal.WorktreeHead) bool {
+	tip := ""
+	switch rel.Item.Kind {
+	case release.KindBranch:
+		for _, b := range branches {
+			if b.Repo == rel.Item.Repo && b.Name == rel.Item.Name {
+				tip = b.Head
+				break
+			}
+		}
+	case release.KindDetached:
+		for _, h := range heads {
+			if h.Repo == rel.Item.Repo && h.Path == rel.Item.Name && h.Detached {
+				tip = h.Head
+				break
+			}
+		}
+	}
+	_, ok := set.Applies(rel.Item.Repo, rel.Item, tip)
+	return ok
+}
+
 // writeReleaseList prints one line per release in set, saying whether it
-// applies: a branch's to its tip in branches, a detached HEAD's to the HEAD
-// of its worktree in heads while that HEAD is still detached. An item
-// neither holds was deleted, or is back on a branch, and its release
-// applies to nothing.
+// applies (releaseApplies).
 func writeReleaseList(w io.Writer, instance string, set release.Set, branches []removal.BasisBranch, heads []removal.WorktreeHead) {
 	if set.Len() == 0 {
 		fmt.Fprintf(w, "niwa: instance %s holds no release\n", instance)
 		return
 	}
 	for _, rel := range set.All() {
-		tip := ""
-		switch rel.Item.Kind {
-		case release.KindBranch:
-			for _, b := range branches {
-				if b.Repo == rel.Item.Repo && b.Name == rel.Item.Name {
-					tip = b.Head
-					break
-				}
-			}
-		case release.KindDetached:
-			for _, h := range heads {
-				if h.Repo == rel.Item.Repo && h.Path == rel.Item.Name && h.Detached {
-					tip = h.Head
-					break
-				}
-			}
-		}
 		check := "checked"
 		if !rel.Checked {
 			check = "unchecked (" + rel.Cause + ")"
 		}
 		applies := "doesn't apply"
-		if _, ok := set.Applies(rel.Item.Repo, rel.Item, tip); ok {
+		if releaseApplies(set, rel, branches, heads) {
 			applies = "applies"
 		}
 		fmt.Fprintf(w, "%s %s %s at %s  %s  %s  %s\n",
@@ -606,11 +800,15 @@ func writeReleaseList(w io.Writer, instance string, set release.Set, branches []
 }
 
 func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
+	return runRelease(cmd, args, 1, 1, releaseWithdrawCommand)
+}
+
+func releaseWithdrawCommand(cmd *cobra.Command, args []string, jsonOut bool) error {
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
 	item, ok := releaseItemFlags(cmd)
 	if !ok {
-		return usageError("niwa: error: release withdraw needs --%s and one of --%s or --%s", releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag)
+		return releaseUsage("niwa: error: release withdraw needs --%s and one of --%s or --%s", releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag)
 	}
 	root, err := sessionWorkspaceRoot(verbRelease+" withdraw", releaseWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
@@ -629,6 +827,17 @@ func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
 	}
 	if err := releaseWithdraw(userHomeDir(), root, dir, item); err != nil {
 		return err
+	}
+	if jsonOut {
+		return clidoc.Encode(cmd.OutOrStdout(), releaseWithdrawDoc{
+			Schema:   clidoc.KindReleaseWithdraw,
+			Instance: cleanOrEmpty(filepath.Base(dir)),
+			Withdrawn: releaseItemDoc{
+				Repo: cleanOrEmpty(item.Repo),
+				Kind: string(item.Kind),
+				Name: cleanOrEmpty(item.Name),
+			},
+		})
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "niwa: withdrew the release of %s in %s of instance %s; a removal judges it again\n",
 		releaseItemLabel(item), item.Repo, filepath.Base(dir))
@@ -667,6 +876,10 @@ func releaseWithdraw(home, root, dir string, item release.Item) error {
 }
 
 func runReleaseLog(cmd *cobra.Command, args []string) error {
+	return runRelease(cmd, args, 0, 1, releaseLog)
+}
+
+func releaseLog(cmd *cobra.Command, args []string, jsonOut bool) error {
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
 	root, err := sessionWorkspaceRoot(verbRelease+" log", releaseWorkspaceFlag, wsSet, wsValue)
@@ -681,8 +894,34 @@ func runReleaseLog(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("niwa: error: reading the removal records: %w", err)
 	}
+	if jsonOut {
+		return clidoc.Encode(cmd.OutOrStdout(), releaseLogDocument(recs))
+	}
 	writeReleaseLog(cmd.OutOrStdout(), recs)
 	return nil
+}
+
+// releaseLogDocument is the niwa.release.log/v1 document for recs, in the
+// order writeReleaseLog prints them. An item with a value that doesn't pass
+// clidoc.Clean is left out.
+func releaseLogDocument(recs []release.Removal) releaseLogDoc {
+	doc := releaseLogDoc{Schema: clidoc.KindReleaseLog, Removals: []releaseLogRemoval{}}
+	for _, r := range recs {
+		rec := releaseLogRemoval{
+			RemovedAt: r.RemovedAt.UTC().Format(time.RFC3339),
+			Instance:  cleanOrEmpty(r.Instance),
+			Released:  []releaseLogItem{},
+		}
+		for _, rel := range r.Released {
+			entry, ok := releaseDocEntry(rel)
+			if !ok {
+				continue
+			}
+			rec.Released = append(rec.Released, releaseLogItem{Released: entry, ReleasedBy: cleanOrEmpty(rel.ReleasedBy.Kind)})
+		}
+		doc.Removals = append(doc.Removals, rec)
+	}
+	return doc
 }
 
 // writeReleaseLog prints one line per released item of every record, newest

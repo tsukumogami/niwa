@@ -26,7 +26,24 @@ type goneJudgement struct {
 	// record is the removal record written for the items a release let go,
 	// in the store of the workspace at root; empty when none was.
 	root, record string
+	// released is every item a release let go, which the record names.
+	released []release.Release
 }
+
+// goneKeepRefusal is a keep of judgeGoneWorktree that has a reason word of
+// its own for the niwa.refusal/v1 document. Its text and exit code are the
+// wrapped error's.
+type goneKeepRefusal struct {
+	err  error
+	word string
+}
+
+func (e *goneKeepRefusal) Error() string { return e.err.Error() }
+
+func (e *goneKeepRefusal) Unwrap() error { return e.err }
+
+// RefusalReason is the word emitRefusalIfJSON puts in the document.
+func (e *goneKeepRefusal) RefusalReason() string { return e.word }
 
 // judgeGoneWorktree runs before a forced `niwa worktree destroy` of one
 // session, on the --by-path route too. It acts only when the destroy is
@@ -142,9 +159,13 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 			Released:      released,
 		}, instanceRoot)
 		if err != nil {
-			return goneJudgement{}, keep(removalRecordUnwritten + ": the removal record of the released items couldn't be written: " + err.Error())
+			reason := removalRecordUnwritten + ": the removal record of the released items couldn't be written: " + err.Error()
+			return goneJudgement{}, &goneKeepRefusal{
+				err:  keep(reason),
+				word: removalRecordUnwritten,
+			}
 		}
-		judged.root, judged.record = class.WorkspaceRoot, rec
+		judged.root, judged.record, judged.released = class.WorkspaceRoot, rec, released
 		for _, r := range released {
 			fmt.Fprintf(stderr, "worktree %s for session %s is already gone; released %s %s in %s at %s on %s\n",
 				path, id, r.Item.Kind, removal.ScrubEvidence(r.Item.Name, 200), removal.ScrubEvidence(r.Item.Repo, 200), r.Commit, removal.ScrubEvidence(r.Proof, 400))

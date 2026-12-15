@@ -86,6 +86,9 @@ type verdictUnitJSON struct {
 	Checks   []verdictCheckJSON `json:"checks"`
 	Paths    []verdictPathJSON  `json:"paths"`
 	Over     *struct{}          `json:"over"`
+	// Released is every item a release let go in the rule's judgement,
+	// which a reap of the unit would record; left out when there is none.
+	Released []clidoc.Released `json:"released,omitempty"`
 }
 
 // verdictCheckJSON is one keeping check. Review is when a person should look
@@ -143,6 +146,7 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 					Notice: string(pc.Notice),
 				})
 			}
+			out.Released = releasedDocs(u.Verdict.Released)
 		}
 		doc.Units = append(doc.Units, out)
 	}

@@ -277,26 +277,34 @@ func cleanupReleasedLine(verb string, r clidoc.Released) string {
 // out. rels returns the releases themselves, for the removal record.
 func cleanupReleased(scan workspace.InstanceScan) (docs []clidoc.Released, rels []release.Release) {
 	for _, r := range scan.Repos {
-		for _, rel := range r.Released {
-			d := clidoc.Released{
-				Repo:   rel.Item.Repo,
-				Kind:   string(rel.Item.Kind),
-				Name:   rel.Item.Name,
-				Commit: rel.Commit,
-				Proof:  rel.Proof,
-				Check:  "checked",
-			}
-			if !rel.Checked {
-				d.Check, d.Cause = "unchecked", rel.Cause
-			}
-			rels = append(rels, rel)
-			if !cleanReleased(d) {
-				continue
-			}
+		rels = append(rels, r.Released...)
+	}
+	return releasedDocs(rels), rels
+}
+
+// releasedDocs is rels as the released entries a document lists, in order,
+// an entry whose values don't pass clidoc.Clean left out. Every removal
+// command that lets a released item go lists them the same way: cleanup,
+// retire, the reap's preview, destroy and the gone-worktree destroy.
+func releasedDocs(rels []release.Release) []clidoc.Released {
+	var docs []clidoc.Released
+	for _, rel := range rels {
+		d := clidoc.Released{
+			Repo:   rel.Item.Repo,
+			Kind:   string(rel.Item.Kind),
+			Name:   rel.Item.Name,
+			Commit: rel.Commit,
+			Proof:  rel.Proof,
+			Check:  "checked",
+		}
+		if !rel.Checked {
+			d.Check, d.Cause = "unchecked", rel.Cause
+		}
+		if cleanReleased(d) {
 			docs = append(docs, d)
 		}
 	}
-	return docs, rels
+	return docs
 }
 
 // cleanReleased reports whether every value of d passes clidoc.Clean.
@@ -733,8 +741,6 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if err != nil {
 			instance.Outcome = cleanupFailed
 			instance.Reason = "the removal record of the released items couldn't be written, so the instance was kept"
-			// The text names the word too: until the program-results
-			// page lists it, the --json document carries it as failed.
 			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released items couldn't be written: %v", c.InstanceName, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
