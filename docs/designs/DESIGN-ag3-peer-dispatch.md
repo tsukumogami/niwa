@@ -632,9 +632,12 @@ these amendments. Each entry names the line as it stands and the change.
    or asking." Replace it with: "With no dispatching coordinator, or when
    started as a peer, a manager records the person who started it as its
    escalation target without inferring the row or asking."
-6. Acceptance criteria, after "A dispatch with `--role coordinator` and no
-   prompt text, run from a parent session ... names ... its parent's session
-   name as escalation target". Add: "A dispatch with `--peer` and `--role
+6. Acceptance criteria. Insert a new criterion immediately after the one
+   that reads "A dispatch with `--role coordinator` and no prompt text, run
+   from a parent session, launches a Claude session whose received context
+   names its principal, its parent's session name as escalation target, its
+   level, its launch permission mode and each held authority with its reason
+   (R3)." The new criterion: "A dispatch with `--peer` and `--role
    coordinator`, run from a parent session, launches a session whose received
    context names a person as escalation target and the launching session's
    name only as the session that started it (R3)."
@@ -654,25 +657,33 @@ these amendments. Each entry names the line as it stands and the change.
 2. Issue 2, criterion "Every interpolated value (reason, principal name,
    parent session name) goes through one sanitiser". Change to: "(reason,
    principal name, parent session name, launcher session name)".
-3. Issue 2, criterion "A dispatch with `--role coordinator`, run from a
-   parent session, delivers a block naming ... the parent's session name as
-   escalation target". Add a sibling criterion: "A dispatch with `--peer` and
+3. Issue 2. Insert a new criterion immediately after the one beginning "A
+   dispatch with `--role coordinator`, run from a parent session, delivers a
+   block naming the principal, the parent's session name as escalation
+   target". The new criterion: "A dispatch with `--peer` and
    `--role coordinator` delivers a block whose escalation target is a person
    and whose launcher name appears only in the started-as-a-peer clause."
-4. Issue 2, the hostile-input golden test. Add the criterion: "The golden
+4. Issue 2. Insert a new criterion immediately after the one beginning "A
+   hostile-input golden test feeds quotes, newlines, ANSI escapes". The new
+   criterion: "The golden
    test also feeds a hostile launcher session name and shows it rendered
    through the sanitiser in the started-as-a-peer clause."
-5. Issue 2, dependencies. Add the criterion, which holds whichever lands
-   first: "An answer with no `parent` and a `launcher` member renders the
+5. Issue 2. Insert a new criterion immediately after the one beginning
+   "The hostile-input fixture is exported from the test package" (so after
+   the criterion amendment 4 adds), which holds whichever lands first: "An answer with no `parent` and a `launcher` member renders the
    escalation target as `a person (started as a peer by session <name>)`,
    never the launcher's name as target; an answer with no `launcher` member
    renders as today." The renderer then needs no dependency on peer dispatch.
-6. Issue 3 (`niwa instance context`). Add the criterion: "Renders the
+6. Issue 3 (`niwa instance context`). Insert a new criterion immediately
+   after the one beginning "The hostile-input golden case (quotes, newlines,
+   ANSI and bidirectional-override characters": "Renders the
    escalation target with the same rule as Issue 2, including the
    started-as-a-peer form."
-7. Issue 4 (the guide), after the line "a step the session can't take goes
-   to its escalation target". Add: "For a session started as a peer, that
-   target is a person; the session that launched it is named only as the
+7. Issue 4 (the guide). Insert a new criterion immediately after the one
+   beginning "The section states the five rule statements in the block's own
+   order" (whose fourth statement is "a step the session can't take goes to
+   its escalation target"). The new criterion: "For a session started as a
+   peer, that target is a person; the session that launched it is named only as the
    session that started it, and takes no steps for it."
 8. Issue 6, "Decider `dispatcher` or author exclusion on sends the step to
    the escalation target". No change: a peer's answer never carries decider

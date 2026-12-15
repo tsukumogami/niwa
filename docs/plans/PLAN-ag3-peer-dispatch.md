@@ -63,6 +63,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] The same three commands run by a person at a terminal (no caller session) against the peer succeed.
 - [ ] When the session mapping names L as `parent_session_id` of a session but the root authority record and lineage entry both say `relation: "peer"`, `Links.NamedChildren(L)` omits that session. A unit test in `internal/callerplace` builds exactly this mismatch and asserts it; a second asserts that `Subtree(L)` and `Children(L)`, which read lineage edges only, leave the peer out.
 - [ ] `go doc ./internal/callerplace Links.NamedChildren` says that peers are left out and why: a peer reports to a person, so its launcher's `niwa wait` hold doesn't wait for it, while a child the launcher dispatched still holds it as today.
+- [ ] The doc comment on `liveDependants` in `internal/cli/wait.go` says a peer is deliberately not held for, and still says a child that a hold misses would be stranded.
 - [ ] A unit test asserts that when the two root copies disagree (one says peer, one doesn't), the session is still read as a child and stays in L's subtree, matching `IsPeer`'s all-copies rule.
 - [ ] A unit test asserts that a missing or unparseable root record leaves the edge in place, so a peer mark that can't be read never hides a child from a refusal that depends on `NamedChildren`.
 
@@ -70,7 +71,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 **Dependencies**: Step 1
 
-**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `workspace.IsPeer` (built in Step 1), the `NamedChildren` doc comment, `internal/cli/mode_test.go`, `internal/cli/wait_test.go`, `internal/cli/retire_test.go`, `test/functional/features/`
+**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `workspace.IsPeer` (built in Step 1), the `NamedChildren` doc comment, the `liveDependants` doc comment in `internal/cli/wait.go`, `internal/cli/mode_test.go`, `internal/cli/wait_test.go`, `internal/cli/retire_test.go`, `test/functional/features/`
 
 ### Step 3: a peer's workflow questions reach a person
 
