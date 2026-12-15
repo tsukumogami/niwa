@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The bound lookup that `niwa authority check`, the gate hook and `niwa gate
   explain` share builds a bound session's point answers from the level its
@@ -8,14 +8,32 @@ problem: |
   named after a grant the session lacks is answered from the level alone, and
   a machine, overlay or workspace level lowered after dispatch never reaches
   the session, although the grant ceiling already does.
+decision: |
+  Fix both issues in the bound lookup the check, gate hook, gate explain and
+  observe-unstick share. `bindToRecord` narrows the record's level to the
+  current effective level ceiling (the existing `NoRecordLevel`) when that is
+  stricter, from the same policy load as the grant. `CheckBound` answers a
+  point named `merge-pr`, `close-issue`, `cut-release`, `merge`, `close` or
+  `release` whose authority the live grant lacks as person, author exclusion
+  on, with the gate's `holds ...; needs ...` text, which moves into
+  `internal/authority` so the gate reuses it. The gate's verdict table is
+  unchanged.
+rationale: |
+  The lookup is the only place every reader meets, so fixing it there makes
+  disagreement impossible by construction rather than by keeping callers in
+  step. Reusing `NoRecordLevel` avoids an interface change, one load keeps the
+  grant and level on one snapshot, and a shared text helper avoids an import
+  cycle and a second copy of the gate's words. For #787 the check moves to the
+  gate; for #930 both move together.
 upstream: docs/prds/PRD-ag1-check-matches-gate.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: ag1-check-matches-gate
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
