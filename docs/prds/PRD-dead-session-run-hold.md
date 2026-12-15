@@ -126,8 +126,9 @@ Three terms carry through the requirements:
   mapped session is ended. A path with no mapped session, or with any
   mapped session live, resumable or unreadable, gets no finding.
 - **R5. A quiet but resumable session still keeps its run.** A session
-  that is stopped but still resumable, which niwa's facts read as live,
-  keeps its instance and its run as it does today.
+  that is stopped but still resumable is one whose agent record still
+  lists it, so the first of niwa's three facts reads it live. It keeps its
+  instance and its run as it does today.
 - **R6. A live session still refuses removal by name.** While a session
   mapped to the instance is alive, removal is refused and the refusal names
   that session, exactly as today.
@@ -140,8 +141,8 @@ Three terms carry through the requirements:
 - **R8. Which steps give the finding.** The reap, its age backstop, a
   person's retire of one unit, cleanup and destroy give the finding when,
   for that removal, they have read the three facts and found every mapped
-  session ended. A coordinator's teardown goes through one of these steps
-  and gets the same treatment. A step that doesn't read all three facts for
+  session ended. A coordinator's teardown runs retire or cleanup, so it gets
+  the same treatment. A step that doesn't read all three facts for
   the path, such as the worktree sweep or the discard of a staged review,
   gives no finding.
 - **R9. The run survives its instance.** Removing the instance doesn't
@@ -186,14 +187,16 @@ on disk after the step.
 - [ ] The same setup with a process whose working directory is in the
   instance is kept.
 - [ ] An instance with two mapped sessions, one ended and one live, is
-  kept; so is an instance with an unfinished run and no mapped session.
+  kept; so is one with an ended session and a session whose state can't
+  be read, and one with an unfinished run and no mapped session.
 - [ ] An instance holding two unfinished runs and one finished run, with
   its session ended, is removed, and all three runs are listed afterwards.
 - [ ] With the session ended and koto unable to judge the instance, the
   instance is kept, and the kept line carries koto's reason, in each of
   these cases: the session store's directory is unreadable; one run's log
-  file is unreadable; one run's header is unreadable; koto takes longer
-  than the gate's timeout. The kept line is identical with and without the
+  file is unreadable; one run's header is unreadable; one run's template
+  can't be read; one run's record of being continued elsewhere can't be
+  read; koto takes longer than the gate's configured timeout. The kept line is identical with and without the
   finding.
 - [ ] A value of the finding's name and its valid value, placed in the
   environment niwa runs in, in the workspace's gate pass-through list, or
@@ -202,18 +205,23 @@ on disk after the step.
 - [ ] Handed to koto with no finding, an empty value, a value in the wrong
   case, a value with trailing whitespace, an unknown value, or the valid
   value given twice, koto gives the same answer as with no finding.
-- [ ] The worktree sweep, given an instance holding an unfinished run,
-  gives koto's answer as before the change.
+- [ ] The worktree sweep and the discard of a staged review, each given a
+  path holding an unfinished run, give koto's answer as before the change.
+- [ ] The age backstop and a person's retire of one unit each remove an
+  instance holding an unfinished run whose session is ended and which has
+  no process in it, and each keeps it while the session is live.
+- [ ] With a gate command that doesn't pass the finding on, cleanup of an
+  instance whose session is still running is refused naming the session.
 - [ ] With the workspace's currently pinned koto release (which predates
   the change), or with a gate command that doesn't pass the finding on, an
   instance holding an unfinished run is kept.
 - [ ] koto's line for a path kept by an unfinished run, with no finding,
   contains "unfinished" or "non-terminal", doesn't contain "is running",
   and names a koto command that releases the run.
-- [ ] An instance with an ended session is kept when, in turn, its
+- [ ] An instance holding an unfinished run is kept when, in turn, its
   session's own record still reads live, a worker is rooted in it, or a
-  process is in it; with all three reading gone it is removed. No fourth
-  condition changes that outcome.
+  process is in it, and is removed when all three read gone. The liveness
+  step's unit tests assert that it consults exactly these three facts.
 - [ ] With the finding, a reap makes the same number of process listings
   and session reads as without it, counted with niwa's test doubles.
 - [ ] Two reaps in a row over an unchanged kept instance print the same
