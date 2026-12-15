@@ -9,7 +9,7 @@ Feature: a person arms the session watcher's acting, and the watcher disarms it 
   caller.
 
   Every arm runs at a terminal (a pty), since niwa places a caller with no
-  controlling terminal as unknown, never as a person.
+  controlling terminal as unknown, never as a person. disarm needs none.
 
   The record is seeded with 200 finished stops, enough to pass. Planting a
   case on a session that never stopped regresses it: the planted condition
@@ -49,7 +49,8 @@ Feature: a person arms the session watcher's acting, and the watcher disarms it 
     And the output contains "arm the session watcher"
     And the session watcher's armed marker is in place, readable by its owner only
     And the session watcher's armed marker records a person as who armed it
-    When I run "niwa observe disarm" at a terminal, typing any code it shows
+    # disarm runs without a terminal: it is open to every caller.
+    When I run "niwa observe disarm" from the workspace root
     Then the exit code is 0
     And the session watcher's armed marker is absent
     When I run "niwa observe disarm" at a terminal, typing any code it shows

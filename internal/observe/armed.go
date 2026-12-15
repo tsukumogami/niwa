@@ -142,7 +142,7 @@ func Arm(home string, guardAck bool, by ArmedBy, confirm func() error, now time.
 		return Armed{}, errors.New("acting stays off: niwa can't name the user arming the host, and every act names who armed it")
 	}
 	if !by.Attribution.IsPerson() {
-		return Armed{}, errors.New("acting stays off: only a person at a terminal arms the host")
+		return Armed{}, errors.New("acting stays off: only a person at a terminal arms the host; nothing was written")
 	}
 	s, err := ReadSummary(home)
 	if err != nil {
