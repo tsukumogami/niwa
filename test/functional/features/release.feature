@@ -124,7 +124,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And I run "niwa stop {instance}" on the worker
     Then the exit code is 0
 
-    When I run "niwa retire {instance}" on the worker
+    When I run "niwa retire {instance}" on the worker under a pty
     Then the exit code is 0
     And the output contains "pushed but not matched by content: branch feature"
     And the output contains "niwa release add"
@@ -136,13 +136,13 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I note the commit of branch "feature" of repo "tools/myapp" in the dispatch instance
     When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
     And branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
-    And I run "niwa retire {instance}" on the worker
+    And I run "niwa retire {instance}" on the worker under a pty
     Then the exit code is 0
     And the output contains "pushed but not matched by content: branch feature"
     And the worker's instance directory and session record exist
 
     When branch "feature" of repo "tools/myapp" in the dispatch instance moves back one commit
-    And I run "niwa retire {instance}" on the worker
+    And I run "niwa retire {instance}" on the worker under a pty
     Then the exit code is 0
     And the output contains "and removed it"
     And the worker's instance directory and session record are gone
@@ -190,7 +190,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     # destroy refuses before it removes anything.
     Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to "removal-record"
     And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to "touch $NIWA_PLANT_INSTANCE_PATH/.niwa/workspace.toml"
-    When I run "niwa retire {instance}" on the worker
+    When I run "niwa retire {instance}" on the worker under a pty
     Then the exit code is 0
     And the output contains "removing it failed"
     And the worker's instance directory and session record exist
