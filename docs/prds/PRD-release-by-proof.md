@@ -212,11 +212,16 @@ the repository's remotes, whether or not that remote branch still exists.
   refuses for another reason (an unreachable clone URL, a dirty work tree, a
   stash, untracked files, another unsaved item) still does, naming that
   reason.
-- **R9. Only niwa-written releases count.** When niwa writes a release
-  record, it also writes, in a place outside the instance that the instance's
-  agent can't write to (outside the instance directory), an entry holding the
-  record's hash. A release record
-  with no matching entry releases nothing, and the item is judged as before.
+- **R9. Only niwa-written releases count.** niwa holds release records in
+  its own host store, outside the instance directory. Nothing the released
+  session, or the session whose instance is being removed, can write may
+  create, alter or forge a release record or a removal record: niwa's write
+  guard refuses such a write, and `niwa release add` and
+  `niwa release withdraw` refuse with `release-inside-instance` when run from
+  inside the instance they name or from a dispatched session. A file placed
+  anywhere inside the instance releases nothing, and a record niwa can't read
+  as its own (malformed, for another instance, or for an earlier instance of
+  the same name) releases nothing; the item is judged as before.
 - **R10. The release names who made it.** The release record holds
   `released_by`, in the attribution form niwa uses for facts that loosen
   removal: a kind of `person`, `agent` or `unknown`, the session when niwa
@@ -389,8 +394,15 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] The forced destroy of a dispatched session whose worktree is gone, whose
       branch is released, removes the session without refusing for that
       branch.
-- [ ] A release record copied into the instance by hand, with no matching
-      entry niwa wrote, releases nothing: `niwa cleanup` still refuses naming
+- [ ] `niwa release add` and `niwa release withdraw` run with the working
+      directory inside the named instance, or with `NIWA_DISPATCH_ID` set,
+      are refused with `release-inside-instance` and write nothing.
+- [ ] niwa's write guard, asked about a write to the release store or the
+      removal store from a dispatched session, refuses it.
+- [ ] A release store entry left from an earlier instance of the same name
+      releases nothing for the new instance.
+- [ ] A release record in the release store's format, placed inside the
+      instance by hand, releases nothing: `niwa cleanup` still refuses naming
       the branch.
 - [ ] For the squash-merged branch of the first criterion, the reap's kept
       line and `niwa retire`'s refusal both carry "pushed but not matched by
@@ -456,6 +468,10 @@ github.com and a fake forge, unless it says otherwise.
   repository's pull request, which niwa can't tell apart from a pull request
   that doesn't exist. Both read as `release-unchecked` with cause
   `not-found` (R6).
+- A process running as the same user that neither niwa's write guard nor a
+  sandbox write rule covers can write niwa's host store, as it can write
+  every other record niwa keeps there. The guarantee in R9 holds for
+  sessions launched under the guard or the documented sandbox rules.
 - Who released an item is only as reliable as niwa's attribution of its
   caller. Until niwa places its caller beyond its environment, an agent that
   hides its identity can be recorded as a person.
