@@ -506,6 +506,9 @@ safe when sourced.
   shorten the pauses through `RETRY_DOWNLOAD_PAUSES` (a space-separated list);
   workflows never set it.
 - Reads `CI_INJECT_DOWNLOAD_FAILURE`; only the exact value `true` injects.
+- Escapes `%`, CR and LF in the tool and version before printing them in a
+  workflow command, as GitHub's workflow-command encoding requires, so a
+  caller-supplied version can't forge another command.
 - Has a test beside it, `retry-download_test.sh`, that stubs the command and
   checks attempt counts, pauses as passed to a stubbed `sleep`, the three
   message forms, exit status, the happy path's silence, and injection.
@@ -527,6 +530,8 @@ shirabe: the existing `setup-suites` and `setup-floor-koto` actions.
   shell steps through `env:`, never as `${{ }}` inside a script.
 - Steps that call `tsuku install` or install-action set
   `GITHUB_TOKEN: ${{ github.token }}` in their own `env`.
+  A koto job that gains the token and has no `permissions` block
+  (static-checks, release-suites) declares `permissions: contents: read`.
 - shirabe's setup-suites changes its existing pairs to this five-step shape,
   replaces its inline `if ! ...; then sleep 10; ...; fi` blocks with helper
   calls, and gains one input, `tools`: newline-separated `tsuku install`
@@ -683,7 +688,8 @@ Deliverables:
   inputs) and its helper, with `scripts/ci/retry-download_test.sh`.
 - `.github/workflows/validate.yml`: the triggers, the input and the switch;
   install-action steps and setup-tsuku (moved to 2e84519) through the action;
-  the new cargo-audit step.
+  the new cargo-audit step; `permissions: contents: read` on
+  static-checks and release-suites.
 - `scripts/ci/floor-koto.sh` through `retry_download`; `scripts/ci/audit.sh`;
   the `audit` entry in `scripts/ci/static-checks.list` and the pins in
   `scripts/ci/run-suites_test.sh`.
@@ -718,7 +724,57 @@ after the other two even though its work is done first.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Downloaded executables stay verified.** The design retries downloads of
+executables (tsuku, older koto releases, yq, cargo-audit, niwa, Infisical,
+shirabe) and a clone of the RustSec advisory database. Each attempt is the
+whole fetch-and-verify unit: setup-tsuku's committed checksum,
+install-action's recorded SHA-256, floor-koto's recorded SHA-256 for the
+installer and the asset, setup-suites' yq SHA-256. A mismatch fails the
+attempt and, if it persists, the step. No retry path skips a check.
+
+**Printed values can't forge workflow commands.** The helper prints the tool
+and version inside `::warning` and `::error` lines. In koto's
+check-template-freshness.yml the version comes from a consuming repository's
+`koto-version` input, and a value holding a newline or `%` could otherwise
+emit a second workflow command. The helper and its inline copy escape `%`, CR
+and LF in those values, as GitHub's workflow-command encoding requires, and
+every such value reaches shell through `env:`, never through `${{ }}` inside a
+script body.
+
+**The token reaches more steps, read-only.** niwa's recipe-install step,
+koto's install-action, setup-tsuku and audit paths, and the composite actions'
+install steps now hold `GITHUB_TOKEN`, so the commands they run (tsuku,
+install-action, cargo-audit, git) can see it. niwa's test.yml already limits
+the token to `contents: read`, as do koto's tests and debug-suites jobs. koto's
+static-checks and release-suites jobs set no `permissions` and would inherit
+the repository default, so each declares `permissions: contents: read`. Pull
+requests from forks get a read-only token regardless. The helper never runs
+`set -x` or prints environment values, and GitHub masks the token in logs.
+
+**Injection can't be turned on from a pull request.** The switch is `true`
+only on `workflow_dispatch`, which needs write access to trigger. A pull
+request that edits the expression changes only its own run's first attempts
+and gains nothing.
+
+**The proof workflow holds broad permissions briefly.** Its `permissions`
+block is the union its callees need, which in shirabe includes
+`actions: write` for cancel-closed-pr-macos-runs. It runs only when someone
+with write access dispatches it, and the cancel step is gated to
+`pull_request` events, so a proof run cancels nothing. `secrets: inherit`
+passes the repository's own secrets to the repository's own workflows, on a
+branch the dispatcher already controls.
+
+**The trust root for cargo-audit moves.** koto stops building cargo-audit
+from crates.io source and installs the release binary checked against the
+SHA-256 in taiki-e/install-action's manifest at the pinned ref. koto already
+trusts that manifest for cargo-llvm-cov and cargo-nextest. koto's setup-tsuku
+pin moves from d45bd52 to 2e84519, a commit niwa and shirabe already use,
+still pinned by SHA. The advisory database clone stays unpinned, as
+`cargo audit`'s own fetch was.
+
+**Residual risk.** A compromised install-action manifest entry would deliver a
+bad cargo-audit binary: the same exposure koto already accepts for two other
+tools, and not one this design widens enough to escalate.
 
 ## Consequences
 
