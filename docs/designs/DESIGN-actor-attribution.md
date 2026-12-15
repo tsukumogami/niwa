@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   niwa records whether a person or an agent did something by looking at
   environment variables the caller controls. An agent that unsets them is
@@ -44,7 +44,7 @@ rationale: |
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
