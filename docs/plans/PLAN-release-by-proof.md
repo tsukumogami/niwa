@@ -155,7 +155,25 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 7: Detached HEADs, the gone-worktree destroy and a failed record write
 
---detached releases, the gone-worktree destroy and workspace destroy honour releases and write the record, a failed record write keeps with removal-record-unwritten, and niwa create clears a stale file.
+**Goal**: A release can name a worktree's detached HEAD, every removal path that can lose released work honours releases and writes the removal record, and a record that can't be written keeps the instance with its own word. `niwa release add` gains `--detached <worktree-path>` (mutually exclusive with `--branch`): the path is relative to the instance and must name a worktree the repository lists, read through `removal.Env`'s hardened git; the release is a `release.KindDetached` item pinned to that HEAD and checked against the proof as a branch is. Step 6's guard and authorizer already run in front of add; the `--detached` form goes through the same `releaseGuard`, `releaseAuthorizer` and `releaseCheckAndPut`, and the gate's built-in `niwa release add` rule already matches it. `niwa release withdraw` takes `--detached` too, and `niwa release list` resolves a detached item's tip from its worktree's HEAD (step 5 left it listing as not applying). The removal rule and the unpushed-work scan honour a detached release (`checkHeld` and `scanDetachedOrphan` let go of a HEAD at the pinned commit). The gone-worktree destroy (`internal/cli/worktree_destroy_gone.go`, which calls `removal.Env.BranchHeld`) and `niwa destroy` (`internal/cli/destroy.go`, through `internal/workspace/destroy.go`) load the instance's releases, honour them and write the removal record right before deletion, as cleanup does through `workspace.WithRemovalRecord`. Every path whose record write fails (cleanup, reap, retire, destroy, gone-worktree destroy) keeps the instance and reports `removal-record-unwritten`. `niwa create` removes `releases/<name>.json` for the new instance; a failure only warns.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa release add <instance> --repo <repo> --detached <worktree> --pr <n>` records a detached release pinned to the worktree's HEAD when the forge confirms it; `--detached` naming no listed worktree, or given with `--branch`, is refused with `release-item-unknown` or a usage error and writes nothing.
+- [ ] After that release, `niwa cleanup` (and the reap) lets the detached HEAD go and its removal record names the item as `detached` with the worktree path; a HEAD moved to another commit keeps the instance again.
+- [ ] `niwa release list` shows a detached release as applying while the worktree's HEAD is at the pinned commit, and `niwa release withdraw --detached` drops it.
+- [ ] The gone-worktree destroy and `niwa destroy` let a released branch go, write the removal record before deleting, and `niwa release log` shows it; an unreleased squash-merged branch still keeps.
+- [ ] A forced failure of the record write (the `removal-record` test-hook stage) keeps the instance on cleanup, retire, destroy and the gone-worktree destroy, each reporting `removal-record-unwritten`, with no record left behind.
+- [ ] `niwa create` of an instance whose name had a leftover release file removes it, so the new instance lists no release; a removal failure warns and the create goes on.
+- [ ] `release add --detached` and `release withdraw --detached` from inside the instance are refused with `release-inside-instance` as the branch forms are.
+- [ ] The release guard's ancestor walk refuses `add` and `withdraw` when a parent process is missing from the listing, instead of stopping without a verdict; `retire`'s guard is unchanged.
+- [ ] The gate's mention fallback in `internal/shellops/interp.go` covers `niwa release add` and `niwa release withdraw` as it covers the other denied niwa commands, with a test.
+
+**Check**: Unit tests in `internal/cli/release_test.go` for `--detached` (stub forge, worktree resolution, refusal cases, guard), in `internal/removal` and `internal/workspace` for a released detached HEAD, and for the destroy paths' record write and its forced failure. Functional `release.feature` scenarios: a detached worktree released and removed by cleanup with the record logged; `niwa destroy` and the gone-worktree destroy honouring a release; a forced record-write failure keeping the instance with `removal-record-unwritten`; `niwa create` over a stale release file.
+
+**Dependencies**: Step 6
+
+**Files**: `internal/cli/release.go`, `internal/cli/release_test.go`, `internal/release/store.go`, `internal/release/removals.go`, `internal/removal/held.go`, `internal/removal/branch_held.go`, `internal/workspace/scan.go`, `internal/workspace/durable.go`, `internal/workspace/destroy.go`, `internal/cli/destroy.go`, `internal/cli/worktree_destroy_gone.go`, `internal/cli/cleanup.go`, `internal/cli/pass_act.go`, `internal/cli/retire.go`, `internal/cli/create.go`, `internal/cli/guard.go`, `internal/shellops/interp.go`, `internal/clidoc/`, `test/functional/features/release.feature`, `test/functional/release_steps_test.go`
 
 ### Step 8: Programs and people can read it all
 
