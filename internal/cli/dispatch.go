@@ -549,6 +549,21 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if _, err := lookAgentBinary(spec.Binary); err != nil {
 		return fmt.Errorf("niwa: error: %s binary not found in PATH; install it before dispatching", spec.Binary)
 	}
+	// (3') A launch that isn't foreground finds its worker's session by
+	// reading the agent's record store, and destroys the instance when it
+	// can't. A store niwa can't find -- the agent's home variable set to a
+	// path that isn't absolute, or no home directory -- would make that
+	// capture fail every time, leaving a worker nobody can stop beside an
+	// instance rolled back from under it. So it refuses here, before anything
+	// is created or launched.
+	if spec.Runner.ModeFor(dispatchDetach) != agentplan.LaunchForeground {
+		if why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv); why != "" {
+			if removal.HomeOverrideRefused(spec.Records, os.Getenv) {
+				why += fmt.Sprintf("; set %s to an absolute path or unset it", spec.Records.HomeEnv)
+			}
+			return fmt.Errorf("niwa: error: can't dispatch a %s worker: %s", dispatchedAgent, why)
+		}
+	}
 	// (3a) koto, when it is installed, has to be one that keeps the worker's
 	// dispatcher. Checked with the binary, before anything is created, so a
 	// refusal leaves no instance, launch record or worker behind.

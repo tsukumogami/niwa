@@ -579,7 +579,14 @@ func userSettingsAttributes(spec agentplan.LaunchSpec, home string, getenv func(
 	}
 	dir := ""
 	if spec.Lineage.SettingsHomeEnv != "" {
-		dir = getenv(spec.Lineage.SettingsHomeEnv)
+		// A value that isn't an absolute path is read as unset, the rule the
+		// shared Claude Code directory helper (claudeconfig.Dir) applies:
+		// taken as given it would resolve against niwa's own working
+		// directory, which names nothing the agent wrote. A blank value is
+		// unset too.
+		if v := strings.TrimSpace(getenv(spec.Lineage.SettingsHomeEnv)); filepath.IsAbs(v) {
+			dir = filepath.Clean(v)
+		}
 	}
 	if dir == "" {
 		if home == "" || len(spec.Lineage.SettingsHomePath) == 0 {

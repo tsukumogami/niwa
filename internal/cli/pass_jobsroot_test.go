@@ -136,7 +136,9 @@ func TestPassJobsRoot_KeepsEveryUnitWhenTheHomeDirectoryCantBeResolved(t *testin
 }
 
 func TestPassJobsRoot_KeepsEveryUnitOnARelativeOrUncleanConfigDir(t *testing.T) {
-	for _, value := range []string{"relative/claude", "~/claude", "/tmp/../claude", "/tmp/claude/"} {
+	// A trailing separator isn't here: it names the same directory and is
+	// accepted (niwa#983). A repeated one inside the path still isn't.
+	for _, value := range []string{"relative/claude", "~/claude", "/tmp/../claude", "/tmp//claude"} {
 		t.Run(value, func(t *testing.T) {
 			f := newPassFixture(t)
 			t.Setenv("HOME", canonicalTempDir(t))

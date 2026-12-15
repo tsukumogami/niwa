@@ -845,8 +845,13 @@ per pass, as Claude Code does:
   in that directory. Deny `~/.claude/jobs/` as well: the reap's worktree
   sweep reads it whatever `CLAUDE_CONFIG_DIR` says.
 - A relative value, one starting with `~`, or one that isn't already in its
-  clean form (a `..`, a `.`, or a repeated or trailing separator) makes niwa
-  keep every unit, since it can't tell which sessions are live.
+  clean form (a `..`, a `.`, or a repeated separator) makes niwa keep every
+  unit, since it can't tell which sessions are live. A trailing separator is
+  fine: `/srv/claude/` names the same directory as `/srv/claude`.
+- The same goes for `CODEX_HOME`: set to a relative value or one starting
+  with `~`, niwa can't find the Codex session store, so every rooted-worker
+  check spares the instance and says why, and a detached dispatch refuses
+  before it creates anything.
 
 **What isn't read.** ssh follows `Include`, so an included file is as much a
 part of the configuration as `~/.ssh/config` itself. niwa's credential-helper
