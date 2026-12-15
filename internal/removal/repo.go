@@ -213,6 +213,20 @@ type repoTarget struct {
 	releases    release.Set
 }
 
+// releaseWorktree is the name a detached release gives the worktree at p:
+// its path inside the instance, slash-separated. A worktree outside the
+// instance, or a repository judged apart from a walk, has none.
+func (t repoTarget) releaseWorktree(p string) string {
+	if t.walk == nil {
+		return ""
+	}
+	rel, ok := t.walk.instanceRel(p)
+	if !ok {
+		return ""
+	}
+	return rel
+}
+
 // display names a path in evidence: relative to the instance or
 // "job:"-prefixed when the walk covers it, as given otherwise.
 func (t repoTarget) display(p string) string {
@@ -401,7 +415,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 			res.worktrees, res.listed = entries, true
 		}
 		for _, h := range headsOf(entries) {
-			refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h)})
+			refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h), Worktree: t.releaseWorktree(h.Path)})
 		}
 		var judged []ref
 		for _, rf := range refs {
@@ -772,6 +786,7 @@ type worktreeEntry struct {
 	Main     bool
 	Bare     bool
 	Prunable bool
+	Detached bool
 }
 
 // headsOf returns every entry's HEAD that names a commit. A HEAD on an
@@ -844,7 +859,9 @@ func parseWorktreeEntries(out []byte) ([]worktreeEntry, error) {
 				en.Bare = true
 			case "prunable":
 				en.Prunable = true
-			case "branch", "detached", "locked":
+			case "detached":
+				en.Detached = true
+			case "branch", "locked":
 			default:
 				return nil, fmt.Errorf("worktree listing has a field that does not parse: %q", f)
 			}

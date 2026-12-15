@@ -719,8 +719,40 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// Claude Code keeps an entry while the worktree path it recorded exists,
 	// so each linked worktree cleanup will remove itself is moved aside for
 	// the length of the call and put back however it returns.
+	//
+	// The removal record of the released items is written before that first
+	// removal, so no released work goes unrecorded: a write that fails
+	// keeps everything, the agent's entry included, and refuses with its
+	// own word. A claude rm that stops cleanup before anything in the
+	// instance is removed takes the record back; once the worktrees' or the
+	// directory's removal has started, the record stays, since released
+	// work may already be gone.
+	var record string
+	if p.onDisk && len(releasedRels) > 0 {
+		name, err := writeRemovalRecord(root, release.Removal{
+			Instance:      filepath.Base(dir),
+			Created:       created,
+			WorkspaceRoot: root,
+			RemovedAt:     time.Now(),
+			Released:      releasedRels,
+		}, dir)
+		if err != nil {
+			instance.Outcome = cleanupFailed
+			instance.Reason = "the removal record of the released items couldn't be written, so the instance was kept"
+			// The text names the word too: until the program-results
+			// page lists it, the --json document carries it as failed.
+			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released items couldn't be written: %v", c.InstanceName, err)
+			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
+		}
+		record = name
+	}
 	if p.removeEntry {
 		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, records); err != nil {
+			if record != "" {
+				if derr := release.DropRemoval(home, root, record); derr != nil {
+					fmt.Fprintf(errOut, "niwa: warning: the removal record %s couldn't be taken back: %v\n", record, derr)
+				}
+			}
 			return cleanupResult{}, err
 		}
 	}
@@ -732,23 +764,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
-		opts := []workspace.DestroyOption{workspace.WithDestroyReporter(workspace.NewReporter(errOut))}
-		if len(releasedRels) > 0 {
-			// The removal record lists every released item this removal
-			// lets go. It is written right before the directory is
-			// removed, and a write that fails keeps the instance.
-			rec := release.Removal{Instance: filepath.Base(dir), Created: created, WorkspaceRoot: root, Released: releasedRels}
-			opts = append(opts, workspace.WithRemovalRecord(func() error {
-				rec.RemovedAt = time.Now()
-				_, err := release.WriteRemoval(home, root, rec)
-				return err
-			}))
-		}
-		if err := workspace.DestroyInstance(root, dir, opts...); err != nil {
-			var unwritten *workspace.UnwrittenRemovalRecordError
-			if errors.As(err, &unwritten) {
-				return incomplete(&instance, "the removal record of the released items couldn't be written, so the instance was kept")
-			}
+		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {
 			return incomplete(&instance, "the instance directory couldn't be removed")
 		}
 		instance.Outcome = cleanupRemoved
@@ -892,8 +908,9 @@ func cleanupStoredPath(p string) string {
 // The scan reads such a worktree through its repository's worktree list,
 // under the worktree's path; handed the worktree as a repository of its own
 // too, it would read it a second time, and the repository's branches,
-// stashes and other worktrees with it, so cleanup would list the same work
-// twice. Destroy's own walk is left as it is.
+// stashes and other worktrees with it, so cleanup and an unforced destroy
+// would list the same work twice, and a detached HEAD a release lets go
+// would still be listed under the worktree's own name.
 //
 // Everything is matched by file identity, so the spelling of a path doesn't
 // matter. An entry is dropped only when it is the same tree as the worktree

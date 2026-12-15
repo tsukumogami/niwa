@@ -175,7 +175,9 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 
 // releasedOf splits pending into the refs still unheld and the releases
 // that let the rest go: a local branch whose repository, name and current
-// commit a release in t.releases names. Two refs go with it when they point
+// commit a release in t.releases names, and a worktree's HEAD whose
+// repository, worktree path and current commit a detached release names.
+// Two refs go with a released branch when they point
 // at the released commit, since they name no commit the release doesn't
 // already cover: the branch's own upstream remote-tracking ref, and a
 // worktree's HEAD (the HEAD of a worktree with the branch checked out). A
@@ -196,6 +198,15 @@ func releasedOf(t repoTarget, pending []ref) (still []ref, released []release.Re
 				if rf.Upstream != "" {
 					upstreams[rf.Upstream] = rf.OID
 				}
+				continue
+			}
+		}
+		// A worktree's HEAD a detached release names, by the worktree's
+		// path inside the instance, at the commit it was pinned to.
+		if isHeadLabel(rf.Name) && rf.Worktree != "" {
+			if r, ok := t.releases.Applies(t.releaseRepo, release.Item{Repo: t.releaseRepo, Kind: release.KindDetached, Name: rf.Worktree}, rf.OID); ok {
+				released = append(released, r)
+				commits[rf.OID] = true
 				continue
 			}
 		}

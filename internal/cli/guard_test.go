@@ -67,6 +67,18 @@ func TestInsideInstanceFailsOpenAndStrictFailsClosed(t *testing.T) {
 		{name: "working directory unreadable", setup: func(*testing.T, string, string) {
 			guardGetwd = func() (string, error) { return "", errors.New("gone") }
 		}, unreadable: true},
+		// A parent the listing doesn't hold breaks the walk: retire's guard
+		// stops there, the strict one can't place the run.
+		{name: "parent missing from the listing", setup: func(*testing.T, string, string) {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 9, PPID: 1, Cwd: "/"}}}
+			}
+		}, unreadable: true},
+		{name: "grandparent missing from the listing", setup: func(*testing.T, string, string) {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
+			}
+		}, unreadable: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

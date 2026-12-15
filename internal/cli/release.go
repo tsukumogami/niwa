@@ -27,6 +27,7 @@ const (
 
 	releaseRepoFlag      = "repo"
 	releaseBranchFlag    = "branch"
+	releaseDetachedFlag  = "detached"
 	releasePRFlag        = "pr"
 	releaseUncheckedFlag = "unchecked"
 	releaseWorkspaceFlag = "workspace"
@@ -66,11 +67,16 @@ release only when the forge confirms it.`,
 
 func newReleaseAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "add <instance> --repo <repo> --branch <branch> --pr <url-or-number> [--unchecked]",
+		Use:   "add <instance> --repo <repo> (--branch <branch> | --detached <worktree>) --pr <url-or-number> [--unchecked]",
 		Short: "Release one branch of an instance on a merged pull request's proof",
 		Long: `Release one branch of an instance, pinned to the commit it points at now.
 
 --repo is the repository's path inside the instance, as niwa cleanup names it.
+--detached releases a worktree's detached HEAD instead of a branch: its value
+is the worktree's path relative to the instance, and it must name a worktree
+the repository lists. The release is pinned to that HEAD's commit and checked
+against the proof as a branch's is. --branch and --detached can't be given
+together.
 --pr is the pull request's URL on github.com or its number in that repository.
 niwa reads the pull request and two compare answers from GitHub: the pull
 request must be merged into the repository's default branch, and the branch's
@@ -96,6 +102,7 @@ later call, and it never turns a contradicted proof into a release.`,
 	}
 	cmd.Flags().String(releaseRepoFlag, "", "repository path inside the instance")
 	cmd.Flags().String(releaseBranchFlag, "", "branch to release")
+	cmd.Flags().String(releaseDetachedFlag, "", "worktree, relative to the instance, whose detached HEAD to release")
 	cmd.Flags().String(releasePRFlag, "", "the merged pull request that holds the branch's commits: its URL or number")
 	cmd.Flags().Bool(releaseUncheckedFlag, false, "record the release as unchecked when niwa can't check the proof; this branch only")
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
@@ -121,10 +128,11 @@ release. Listing asks the forge nothing.`,
 
 func newReleaseWithdrawCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "withdraw <instance> --repo <repo> --branch <branch>",
+		Use:   "withdraw <instance> --repo <repo> (--branch <branch> | --detached <worktree>)",
 		Short: "Withdraw one release of an instance",
-		Long: `Withdraw the release of one branch, whether or not it still applies. A
-later removal judges the branch as it would with no release. The instance's
+		Long: `Withdraw the release of one branch, or with --detached of one worktree's
+detached HEAD, whether or not it still applies. A later removal judges the
+item as it would with no release. The instance's
 other releases are left as they were, and the forge isn't asked anything.
 Withdrawing a release the instance doesn't hold is refused with
 release-item-unknown. Like release add, it is refused with
@@ -134,6 +142,7 @@ release-inside-instance when run from inside an instance.`,
 	}
 	cmd.Flags().String(releaseRepoFlag, "", "repository path inside the instance")
 	cmd.Flags().String(releaseBranchFlag, "", "branch whose release to withdraw")
+	cmd.Flags().String(releaseDetachedFlag, "", "worktree, relative to the instance, whose detached HEAD's release to withdraw")
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
 	return cmd
 }
@@ -270,17 +279,75 @@ func releaseInstancePath(root, arg string) (string, error) {
 	return c.InstancePath, nil
 }
 
-func runReleaseAdd(cmd *cobra.Command, args []string) error {
+// releaseItemFlags reads the item release add and withdraw name: --repo with
+// either --branch or --detached, never both. ok is false when neither, or
+// both, was given; the item's paths are slash-separated and cleaned.
+func releaseItemFlags(cmd *cobra.Command) (release.Item, bool) {
 	repo, _ := cmd.Flags().GetString(releaseRepoFlag)
 	branch, _ := cmd.Flags().GetString(releaseBranchFlag)
+	detached, _ := cmd.Flags().GetString(releaseDetachedFlag)
+	if repo == "" || (branch == "") == (detached == "") {
+		return release.Item{}, false
+	}
+	item := release.Item{Repo: path.Clean(filepath.ToSlash(repo)), Kind: release.KindBranch, Name: branch}
+	if detached != "" {
+		item.Kind, item.Name = release.KindDetached, path.Clean(filepath.ToSlash(detached))
+	}
+	return item, true
+}
+
+// releaseItemLabel names an item in release's messages: "branch feature" or
+// "the detached HEAD of worktree tools/app-wt".
+func releaseItemLabel(item release.Item) string {
+	if item.Kind == release.KindDetached {
+		return "the detached HEAD of worktree " + item.Name
+	}
+	return "branch " + item.Name
+}
+
+// releaseItemCommit finds the commit item points at now in the instance at
+// dir, as git reports it through env: a branch's tip, or the HEAD of a
+// worktree the repository lists, which must be detached. It returns a
+// refusal when the item isn't there.
+func releaseItemCommit(ctx context.Context, env *removal.Env, dir, instance string, item release.Item) (string, error) {
+	if item.Kind == release.KindDetached {
+		heads, err := env.ReadWorktreeHeads(ctx, dir)
+		if err != nil {
+			return "", releaseRefuse(instance, releaseItemUnknown, "the worktrees of instance %s couldn't be read: %v", instance, err)
+		}
+		for _, h := range heads {
+			if h.Repo != item.Repo || h.Path != item.Name {
+				continue
+			}
+			if !h.Detached {
+				return "", releaseRefuse(instance, releaseItemUnknown, "worktree %s of repository %s is on a branch, not a detached HEAD; release the branch with --%s", item.Name, item.Repo, releaseBranchFlag)
+			}
+			return h.Head, nil
+		}
+		return "", releaseRefuse(instance, releaseItemUnknown, "repository %s of instance %s lists no worktree %s", item.Repo, instance, item.Name)
+	}
+	branches, err := env.ReadBranches(ctx, dir)
+	if err != nil {
+		return "", releaseRefuse(instance, releaseItemUnknown, "the branches of instance %s couldn't be read: %v", instance, err)
+	}
+	for _, b := range branches {
+		if b.Repo == item.Repo && b.Name == item.Name {
+			return b.Head, nil
+		}
+	}
+	return "", releaseRefuse(instance, releaseItemUnknown, "instance %s has no branch %s in repository %s", instance, item.Name, item.Repo)
+}
+
+func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	proof, _ := cmd.Flags().GetString(releasePRFlag)
 	unchecked, _ := cmd.Flags().GetBool(releaseUncheckedFlag)
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
 	target := args[0]
 
-	if repo == "" || branch == "" || proof == "" {
-		return usageError("niwa: error: release add needs --%s, --%s and --%s", releaseRepoFlag, releaseBranchFlag, releasePRFlag)
+	item, ok := releaseItemFlags(cmd)
+	if !ok || proof == "" {
+		return usageError("niwa: error: release add needs --%s, one of --%s or --%s, and --%s", releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag, releasePRFlag)
 	}
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -298,7 +365,6 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	instance := filepath.Base(dir)
-	item := release.Item{Repo: path.Clean(filepath.ToSlash(repo)), Kind: release.KindBranch, Name: branch}
 	if err := release.ValidateItem(item); err != nil {
 		return releaseRefuse(instance, releaseItemUnknown, "%v", err)
 	}
@@ -317,19 +383,9 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	home := userHomeDir()
 	env := newRemovalEnv(root, home, os.Getenv("PATH"))
 	defer env.Close()
-	branches, err := env.ReadBranches(ctx, dir)
+	commit, err := releaseItemCommit(ctx, env, dir, instance, item)
 	if err != nil {
-		return releaseRefuse(instance, releaseItemUnknown, "the branches of instance %s couldn't be read: %v", instance, err)
-	}
-	commit := ""
-	for _, b := range branches {
-		if b.Repo == item.Repo && b.Name == item.Name {
-			commit = b.Head
-			break
-		}
-	}
-	if commit == "" {
-		return releaseRefuse(instance, releaseItemUnknown, "instance %s has no branch %s in repository %s", instance, item.Name, item.Repo)
+		return err
 	}
 
 	// The repository on the forge is the one the workspace configuration
@@ -353,7 +409,7 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	if !rel.Checked {
 		check = "unchecked (" + rel.Cause + ")"
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released branch %s in %s of instance %s at %s on %s, %s\n", item.Name, item.Repo, instance, commit, rel.Proof, check)
+	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released %s in %s of instance %s at %s on %s, %s\n", releaseItemLabel(item), item.Repo, instance, commit, rel.Proof, check)
 	return nil
 }
 
@@ -436,7 +492,7 @@ func releaseVerdictAllows(instance string, verdict release.Verdict, unchecked bo
 	}
 	if !unchecked {
 		return "", releaseRefuse(instance, releaseUnchecked,
-			"%s: niwa couldn't check pull request %s: %s; nothing was recorded. To release this branch anyway, run the command again with --%s, which records it as unchecked with that cause",
+			"%s: niwa couldn't check pull request %s: %s; nothing was recorded. To release it anyway, run the command again with --%s, which records it as unchecked with that cause",
 			verdict.Cause, verdict.Proof, verdict.Detail, releaseUncheckedFlag)
 	}
 	return verdict.Cause, nil
@@ -484,7 +540,7 @@ func runReleaseList(cmd *cobra.Command, args []string) error {
 	created, _ := removal.InstanceCreated(dir)
 	set := release.Load(home, root, instance, created)
 	if set.Len() == 0 {
-		writeReleaseList(cmd.OutOrStdout(), instance, set, nil)
+		writeReleaseList(cmd.OutOrStdout(), instance, set, nil, nil)
 		return nil
 	}
 	// The tips are read as release add reads them. The forge isn't asked
@@ -495,24 +551,43 @@ func runReleaseList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("niwa: error: the branches of instance %s couldn't be read, so whether its releases apply isn't known: %w", instance, err)
 	}
-	writeReleaseList(cmd.OutOrStdout(), instance, set, branches)
+	var heads []removal.WorktreeHead
+	for _, rel := range set.All() {
+		if rel.Item.Kind == release.KindDetached {
+			if heads, err = env.ReadWorktreeHeads(ctx, dir); err != nil {
+				return fmt.Errorf("niwa: error: the worktrees of instance %s couldn't be read, so whether its releases apply isn't known: %w", instance, err)
+			}
+			break
+		}
+	}
+	writeReleaseList(cmd.OutOrStdout(), instance, set, branches, heads)
 	return nil
 }
 
 // writeReleaseList prints one line per release in set, saying whether it
-// applies to the branch's tip in branches. A branch branches doesn't hold
-// was deleted, and its release applies to nothing.
-func writeReleaseList(w io.Writer, instance string, set release.Set, branches []removal.BasisBranch) {
+// applies: a branch's to its tip in branches, a detached HEAD's to the HEAD
+// of its worktree in heads while that HEAD is still detached. An item
+// neither holds was deleted, or is back on a branch, and its release
+// applies to nothing.
+func writeReleaseList(w io.Writer, instance string, set release.Set, branches []removal.BasisBranch, heads []removal.WorktreeHead) {
 	if set.Len() == 0 {
 		fmt.Fprintf(w, "niwa: instance %s holds no release\n", instance)
 		return
 	}
 	for _, rel := range set.All() {
 		tip := ""
-		if rel.Item.Kind == release.KindBranch {
+		switch rel.Item.Kind {
+		case release.KindBranch:
 			for _, b := range branches {
 				if b.Repo == rel.Item.Repo && b.Name == rel.Item.Name {
 					tip = b.Head
+					break
+				}
+			}
+		case release.KindDetached:
+			for _, h := range heads {
+				if h.Repo == rel.Item.Repo && h.Path == rel.Item.Name && h.Detached {
+					tip = h.Head
 					break
 				}
 			}
@@ -531,12 +606,11 @@ func writeReleaseList(w io.Writer, instance string, set release.Set, branches []
 }
 
 func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
-	repo, _ := cmd.Flags().GetString(releaseRepoFlag)
-	branch, _ := cmd.Flags().GetString(releaseBranchFlag)
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
-	if repo == "" || branch == "" {
-		return usageError("niwa: error: release withdraw needs --%s and --%s", releaseRepoFlag, releaseBranchFlag)
+	item, ok := releaseItemFlags(cmd)
+	if !ok {
+		return usageError("niwa: error: release withdraw needs --%s and one of --%s or --%s", releaseRepoFlag, releaseBranchFlag, releaseDetachedFlag)
 	}
 	root, err := sessionWorkspaceRoot(verbRelease+" withdraw", releaseWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
@@ -553,12 +627,11 @@ func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	item := release.Item{Repo: path.Clean(filepath.ToSlash(repo)), Kind: release.KindBranch, Name: branch}
 	if err := releaseWithdraw(userHomeDir(), root, dir, item); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "niwa: withdrew the release of branch %s in %s of instance %s; a removal judges the branch again\n",
-		item.Name, item.Repo, filepath.Base(dir))
+	fmt.Fprintf(cmd.OutOrStdout(), "niwa: withdrew the release of %s in %s of instance %s; a removal judges it again\n",
+		releaseItemLabel(item), item.Repo, filepath.Base(dir))
 	return nil
 }
 
@@ -588,7 +661,7 @@ func releaseWithdraw(home, root, dir string, item release.Item) error {
 		return refuse(releaseUnwritten, "the release file couldn't be rewritten: %v", err)
 	}
 	if !found {
-		return refuse(releaseItemUnknown, "instance %s holds no release of branch %s in repository %s; nothing was changed", instance, item.Name, item.Repo)
+		return refuse(releaseItemUnknown, "instance %s holds no release of %s in repository %s; nothing was changed", instance, releaseItemLabel(item), item.Repo)
 	}
 	return nil
 }

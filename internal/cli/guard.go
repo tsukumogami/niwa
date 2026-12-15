@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -48,7 +49,8 @@ func insideInstance(ctx context.Context, workspaceRoot string) (bool, string) {
 // closed, such as niwa release add and withdraw: an instance list that can't
 // be enumerated, a working directory that can't be read and a process
 // listing that can't be read each count as inside, with the reason saying
-// what couldn't be read.
+// what couldn't be read, and so does a process the walk up the tree reaches
+// that the listing doesn't hold. The fail-open form stops its walk there.
 func insideInstanceStrict(ctx context.Context, workspaceRoot string) (bool, string) {
 	return insideInstanceCheck(ctx, workspaceRoot, true)
 }
@@ -100,6 +102,12 @@ func insideInstanceCheck(ctx context.Context, workspaceRoot string, strict bool)
 		seen[pid] = true
 		p, ok := byPID[pid]
 		if !ok {
+			// A process this command runs under that the listing doesn't
+			// hold could be inside an instance: the strict guard can't place
+			// the run, so it counts as inside.
+			if strict {
+				return true, fmt.Sprintf("process %d this command runs under isn't in the process listing, so niwa can't tell it runs outside the instances", pid)
+			}
 			break
 		}
 		if p.Cwd != "" {

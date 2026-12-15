@@ -136,6 +136,98 @@ func TestReleaseCoversABranchCheckedOutInALinkedWorktreeOnce(t *testing.T) {
 	}
 }
 
+func detachedReleaseOf(repo, worktree, commit string) release.Release {
+	r := releaseOf(repo, worktree, commit)
+	r.Item.Kind = release.KindDetached
+	return r
+}
+
+// TestReleaseLetsADetachedHeadGoByItsWorktree: a squash-merged commit only a
+// linked worktree's detached HEAD holds is kept with no release, and let go
+// by a detached release naming that worktree's path inside the instance at
+// that commit. A release naming another worktree, or the branch of the same
+// name, doesn't apply, and neither does one once HEAD moves. The primary
+// clone's detached HEAD is named by the repository's own path.
+func TestReleaseLetsADetachedHeadGoByItsWorktree(t *testing.T) {
+	h := newHeldFixture(t)
+	tip := squashMerged(t, h, "feature")
+	wt := filepath.Join(h.instance, "wt")
+	gitRun(t, h.clone, "worktree", "add", "-q", "--detach", wt, tip)
+	gitRun(t, h.clone, "branch", "-q", "-D", "feature")
+	// The remote branch is gone too; a stale remote-tracking ref would be an
+	// item of its own, which a detached release doesn't name.
+	gitRun(t, h.clone, "fetch", "-q", "--prune", "origin")
+
+	v := Evaluate(context.Background(), h.unit(), h.policy(t))
+	if v.Kind != Keep || len(v.Released) != 0 {
+		t.Fatalf("verdict %s, released %+v; want the detached HEAD kept with no release", v.Kind, v.Released)
+	}
+
+	for name, r := range map[string]release.Release{
+		"another worktree":    detachedReleaseOf("tools/app", "tools/app", tip),
+		"the branch kind":     releaseOf("tools/app", "wt", tip),
+		"another repository":  detachedReleaseOf("tools/other", "wt", tip),
+		"another commit":      detachedReleaseOf("tools/app", "wt", "0123456789012345678901234567890123456789"),
+		"an absolute path":    detachedReleaseOf("tools/app", wt, tip),
+		"an unclean spelling": detachedReleaseOf("tools/app", "./wt", tip),
+	} {
+		u := h.unit()
+		u.Releases = release.NewSet(r)
+		v := Evaluate(context.Background(), u, h.policy(t))
+		if v.Kind != Keep || len(v.Released) != 0 {
+			t.Errorf("%s: verdict %s, released %+v; want kept", name, v.Kind, v.Released)
+		}
+	}
+
+	u := h.unit()
+	u.Releases = release.NewSet(detachedReleaseOf("tools/app", "wt", tip))
+	v = Evaluate(context.Background(), u, h.policy(t))
+	if v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want the released detached HEAD let go", v.Kind, v.Checks)
+	}
+	if len(v.Released) != 1 || v.Released[0].Item.Kind != release.KindDetached || v.Released[0].Item.Name != "wt" || v.Released[0].Commit != tip {
+		t.Fatalf("released %+v, want the detached HEAD of wt at %s", v.Released, tip)
+	}
+
+	// The primary clone, detached at the same commit, is named tools/app.
+	gitRun(t, h.clone, "checkout", "-q", "--detach", tip)
+	gitRun(t, wt, "checkout", "-q", "--detach", "main")
+	u.Releases = release.NewSet(detachedReleaseOf("tools/app", "tools/app", tip))
+	v = Evaluate(context.Background(), u, h.policy(t))
+	if v.Kind != Reap || len(v.Released) != 1 || v.Released[0].Item.Name != "tools/app" {
+		t.Fatalf("verdict %s, released %+v; want the primary's detached HEAD let go", v.Kind, v.Released)
+	}
+
+	// HEAD moves past the release: it is judged again.
+	commitFile(t, h.clone, "later.txt", "later\n", "later work")
+	v = Evaluate(context.Background(), u, h.policy(t))
+	if v.Kind != Keep || len(v.Released) != 0 {
+		t.Fatalf("verdict %s, released %+v; want a moved HEAD kept", v.Kind, v.Released)
+	}
+}
+
+// TestReadWorktreeHeadsNamesEachWorktreeInsideTheInstance: every worktree a
+// repository lists inside the instance comes back with its path there, its
+// HEAD and whether that HEAD is detached.
+func TestReadWorktreeHeadsNamesEachWorktreeInsideTheInstance(t *testing.T) {
+	h := newHeldFixture(t)
+	wt := filepath.Join(h.instance, "wt")
+	gitRun(t, h.clone, "worktree", "add", "-q", "--detach", wt)
+	heads, err := h.policy(t).Env.ReadWorktreeHeads(context.Background(), h.instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(heads) != 2 {
+		t.Fatalf("heads %+v; want the clone and wt", heads)
+	}
+	if heads[0].Repo != "tools/app" || heads[0].Path != "tools/app" || heads[0].Detached || heads[0].Head == "" {
+		t.Errorf("first head %+v; want the clone on its branch", heads[0])
+	}
+	if heads[1].Repo != "tools/app" || heads[1].Path != "wt" || !heads[1].Detached || heads[1].Head != heads[0].Head {
+		t.Errorf("second head %+v; want wt detached at the clone's HEAD", heads[1])
+	}
+}
+
 func TestReleaseNeedsAProofRemoteThatAnswered(t *testing.T) {
 	h := newHeldFixture(t)
 	tip := squashMerged(t, h, "feature")

@@ -94,6 +94,48 @@ var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error
 	return release.WriteRemoval(userHomeDir(), root, r)
 }
 
+// removalRecordUnwritten is the word every removal path reports when it
+// kept the instance because the removal record of its released items
+// couldn't be written.
+const removalRecordUnwritten = "removal-record-unwritten"
+
+// writeRemovalRecord writes the removal record of r and returns its name,
+// the one write every removal path makes before it removes anything a
+// release let go: cleanup, destroy, the gone-worktree destroy, reap and
+// retire. It then runs the removal-record test hook at path; when the test
+// build forces the write to fail there, the record is taken back and the
+// write reports failure, so no record is left behind. The caller keeps the
+// instance on any error and reports removalRecordUnwritten.
+func writeRemovalRecord(root string, r release.Removal, path string) (string, error) {
+	name, err := writeRemovalRecordFunc(root, r)
+	if err != nil {
+		return "", err
+	}
+	if testhook.RemovalAfterRecord(path) {
+		if derr := release.DropRemoval(userHomeDir(), root, name); derr != nil {
+			return "", fmt.Errorf("the test build forced the write to fail, and the record couldn't be taken back: %v", derr)
+		}
+		return "", errors.New("the test build forced the write to fail")
+	}
+	return name, nil
+}
+
+// removalRecordWriter is the record write of an instance's destroy, run
+// before its first removal: it writes the record of released, stamped with
+// the time of the write, through writeRemovalRecord.
+func removalRecordWriter(root, dir string, created time.Time, released []release.Release) func() error {
+	return func() error {
+		_, err := writeRemovalRecord(root, release.Removal{
+			Instance:      filepath.Base(dir),
+			Created:       created,
+			WorkspaceRoot: root,
+			RemovedAt:     time.Now(),
+			Released:      released,
+		}, dir)
+		return err
+	}
+}
+
 // removeTombstoneFunc removes a unit's tombstone through the destroy the
 // pass prepared on the instance's own path. A variable so a test can stand
 // in for the removal.
@@ -513,18 +555,17 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// clone.
 	recordName := ""
 	if len(v.Released) > 0 {
-		name, err := writeRemovalRecordFunc(a.root, release.Removal{
+		name, err := writeRemovalRecord(a.root, release.Removal{
 			Instance:      filepath.Base(t.InstancePath),
 			Created:       created,
 			WorkspaceRoot: a.root,
 			RemovedAt:     time.Now(),
 			Released:      v.Released,
-		})
+		}, tomb)
 		if err != nil {
-			return renameBack("the removal record of the released items couldn't be written: " + err.Error())
+			return renameBack(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error())
 		}
 		recordName = name
-		testhook.RemovalAfterRecord(tomb)
 	}
 	takeBack := func(reason string) string {
 		if recordName == "" {

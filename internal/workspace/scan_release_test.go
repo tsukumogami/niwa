@@ -113,6 +113,89 @@ func TestScanInstanceReleaseOfOneBranchKeepsAnother(t *testing.T) {
 	}
 }
 
+// detachedCommit commits once on a detached HEAD in treeDir, a commit no
+// branch holds, and returns it.
+func detachedCommit(t *testing.T, treeDir, file string) string {
+	t.Helper()
+	gitRun(t, treeDir, "checkout", "-q", "--detach")
+	if err := os.WriteFile(filepath.Join(treeDir, file), []byte(file+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, treeDir, "add", file)
+	gitRun(t, treeDir, "commit", "-q", "-m", "detached work")
+	out, err := exec.Command("git", "-C", treeDir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestScanInstanceLetsAReleasedDetachedHeadGoOnlyAtItsCommit: a detached
+// HEAD whose commits no branch or remote holds is a loss, unless a detached
+// release names its worktree (the repository's own path for the primary, the
+// linked worktree's path inside the instance otherwise) at that HEAD. A
+// release of another worktree, or a HEAD moved past the release, is a loss
+// again.
+func TestScanInstanceLetsAReleasedDetachedHeadGoOnlyAtItsCommit(t *testing.T) {
+	instanceDir, repoDir := setupInstanceWithRepo(t, "alpha", "myrepo")
+	wt := filepath.Join(instanceDir, "myrepo-wt")
+	gitRun(t, repoDir, "worktree", "add", "-q", "--detach", wt)
+	linked := detachedCommit(t, wt, "linked.txt")
+	primary := detachedCommit(t, repoDir, "primary.txt")
+
+	detachedLosses := func(scan InstanceScan) int {
+		n := 0
+		for _, r := range scan.Repos {
+			for _, l := range r.Losses {
+				if l.Kind == LossDetachedOrphan {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	scan, err := ScanInstance(instanceDir, withPlainGit())
+	if err != nil {
+		t.Fatalf("ScanInstance: %v", err)
+	}
+	if detachedLosses(scan) != 2 {
+		t.Fatalf("with no release the two detached HEADs aren't both losses: %+v", scan)
+	}
+
+	rel := func(name, commit string) release.Release {
+		return release.Release{Item: release.Item{Repo: "myrepo", Kind: release.KindDetached, Name: name}, Commit: commit, Checked: true}
+	}
+	set := release.NewSet(rel("myrepo-wt", linked), rel("myrepo", primary))
+	scan, err = ScanInstance(instanceDir, withPlainGit(), WithReleases(set))
+	if err != nil {
+		t.Fatalf("ScanInstance: %v", err)
+	}
+	if detachedLosses(scan) != 0 || len(scan.Repos) != 1 || len(scan.Repos[0].Released) != 2 {
+		t.Fatalf("the released detached HEADs weren't let go: %+v", scan)
+	}
+
+	// Each release names its own worktree: swapped, neither applies.
+	swapped := release.NewSet(rel("myrepo", linked), rel("myrepo-wt", primary))
+	scan, err = ScanInstance(instanceDir, withPlainGit(), WithReleases(swapped))
+	if err != nil {
+		t.Fatalf("ScanInstance: %v", err)
+	}
+	if detachedLosses(scan) != 2 || len(scan.Repos[0].Released) != 0 {
+		t.Fatalf("a release of one worktree let another go: %+v", scan)
+	}
+
+	// A commit after the release makes the linked worktree's HEAD a loss
+	// again.
+	detachedCommit(t, wt, "more.txt")
+	scan, err = ScanInstance(instanceDir, withPlainGit(), WithReleases(set))
+	if err != nil {
+		t.Fatalf("ScanInstance: %v", err)
+	}
+	if detachedLosses(scan) != 1 || len(scan.Repos[0].Released) != 1 {
+		t.Fatalf("a detached HEAD moved past its release was let go: %+v", scan)
+	}
+}
+
 func TestDestroyKeepsTheInstanceWhenTheRemovalRecordFails(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := destroySetupWorkspace(t)

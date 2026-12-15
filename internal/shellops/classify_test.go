@@ -174,6 +174,15 @@ func TestMerges(t *testing.T) {
 		// change that closes it updates these rows.
 		{cmd: `python3 -c 'import subprocess; subprocess.run(["g"+"h","pr","merge","12"])'`, want: ""},
 		{cmd: `python3 -c 'import subprocess; subprocess.run(["ls"])'`, want: ""},
+		// niwa release add and withdraw are denied commands with no catalog
+		// kind, so code that mentions one and reaches out names the whole
+		// catalog, as a mention of niwa reap does. list and log only read.
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["niwa","release","add","inst","--repo","r","--branch","b","--pr","7"])'`, want: all},
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["niwa","release","withdraw","inst","--repo","r","--detached","r-wt"])'`, want: all},
+		{cmd: `node -e 'require("child_process").execSync("niwa release add inst --repo r --detached wt --pr 7")'`, want: all},
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["niwa","reap"])'`, want: all},
+		{cmd: `python3 -c 'import subprocess; subprocess.run(["niwa","release","list","inst"])'`, want: ""},
+		{cmd: `python3 -c 'print("niwa release add")'`, want: ""},
 		{cmd: `git push origin HEAD:main`, want: "protected-push"},
 		{cmd: `GH_PAGER='gh pr merge 1' gh pr view 1`, want: "pr-merge"},
 		{cmd: `sudo -u x gh pr merge 1`, want: "pr-merge"},

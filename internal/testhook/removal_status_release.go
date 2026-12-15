@@ -11,5 +11,5 @@ func RemovalBeforeStatus(stage, gitDir, workTree string) {}
 func RemovalAtTombstoneLock(instancePath string) {}
 
 // RemovalAfterRecord does nothing: a release build never runs a command
-// after the removal record is written.
-func RemovalAfterRecord(tombstone string) {}
+// after the removal record is written, and never forces the write to fail.
+func RemovalAfterRecord(path string) bool { return false }

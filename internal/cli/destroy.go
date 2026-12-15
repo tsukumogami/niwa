@@ -7,9 +7,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/tui"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -213,12 +217,12 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// the session, say) can act on the instance between the running-session
 	// check below and the `claude rm` and removal that follow it. --force
 	// overrides what the checks find, never another command's hold.
-	release, err := takeInstanceLock(instanceDir, "destroy")
+	unlock, err := takeInstanceLock(instanceDir, "destroy")
 	if err != nil {
 		return fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
 			filepath.Base(instanceDir), instanceLockReason(err))
 	}
-	defer release()
+	defer unlock()
 
 	// Every claude call destroy makes runs from an empty directory under
 	// ~/.niwa/w-<key>/scratch/, and every claude rm waits on the vet of the
@@ -244,6 +248,13 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, force)
 	defer worktrees.close()
 
+	// What the instance's releases let go, for the removal record written
+	// right before the directory is removed. A forced destroy reads
+	// nothing, so it lets go of nothing by a release either.
+	var (
+		created      time.Time
+		releasedRels []release.Release
+	)
 	if !force {
 		// The scan starts git only through the removal pass's command
 		// builder, from its own removal environment: the filtered PATH, the
@@ -260,9 +271,22 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		// repository is read with its own status.
 		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 		defer scanEnv.Close()
+		// The instance's releases, read once under the lock and bound to
+		// the creation time its state records. One that can't be read is
+		// no release, so the scan lists what it finds.
+		var releases release.Set
+		if c, err := removal.InstanceCreated(instanceDir); err == nil {
+			created = c
+			releases = release.Load(userHomeDir(), workspaceRoot, filepath.Base(instanceDir), created)
+		}
 		scan, err := workspace.ScanInstance(instanceDir,
+			workspace.WithReleases(releases),
 			workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
-			workspace.WithRepositoryWalk(destroyScanWalk(scanEnv)),
+			// Each linked worktree is read once, through its repository's
+			// worktree list, as cleanup reads it: read again as a repository
+			// of its own, a detached HEAD a release lets go would still be
+			// listed as unpushed work under the worktree's own name.
+			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(scanEnv), worktrees.found)),
 			workspace.WithGitCommand(scanEnv.ScanCommand),
 			workspace.WithRemoteFetch(scanEnv.ScanFetch))
 		if err != nil {
@@ -273,6 +297,11 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			return err
 		}
 		scan.Repos = append(scan.Repos, findings...)
+		var released []clidoc.Released
+		released, releasedRels = cleanupReleased(scan)
+		for _, r := range released {
+			fmt.Fprintln(cmd.ErrOrStderr(), cleanupReleasedLine("lets go", r))
+		}
 		if scan.HasLoss() {
 			workspace.FormatScans([]workspace.InstanceScan{scan}, cmd.ErrOrStderr(), scan.InstanceName)
 
@@ -304,7 +333,25 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// and a fresh status are read again before the first removal, then each
 	// goes through the no-follow walk with no git call in between. A worktree
 	// the walk won't remove goes with the instance directory.
-	if err := worktrees.remove(ctx, cmd.ErrOrStderr()); err != nil {
+	if err := worktrees.recheck(ctx); err != nil {
+		return err
+	}
+
+	// The removal record of the released items is written after the last
+	// read and before the first removal, so no released work goes
+	// unrecorded; a write that fails keeps the instance, its worktrees and
+	// its sessions. Once the removals have started the record stays, since
+	// released work may already be gone.
+	if len(releasedRels) > 0 {
+		if err := removalRecordWriter(workspaceRoot, instanceDir, created, releasedRels)(); err != nil {
+			return &releaseRefusal{
+				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
+				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
+			}
+		}
+	}
+
+	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 
@@ -313,8 +360,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		removeOwningSessionsListed(ctx, reporter, workspaceRoot, []string{instanceDir}, listSessions, false)
 	}
 
-	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
-		workspace.WithDestroyReporter(reporter)); err != nil {
+	if err := workspace.DestroyInstance(workspaceRoot, instanceDir, workspace.WithDestroyReporter(reporter)); err != nil {
 		return err
 	}
 

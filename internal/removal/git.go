@@ -1100,11 +1100,14 @@ func gitTrue(v string) bool {
 
 // ref is one ref for-each-ref lists. Upstream is the upstream a local
 // branch's configuration names, as a full refname, empty for a branch with
-// none and for every other ref.
+// none and for every other ref. Worktree is set only on a worktree's HEAD:
+// the worktree's path inside the instance, slash-separated, as a detached
+// release names it, and empty for a worktree outside the instance.
 type ref struct {
 	OID      string
 	Name     string
 	Upstream string
+	Worktree string
 }
 
 // parseRefs reads for-each-ref output in the format

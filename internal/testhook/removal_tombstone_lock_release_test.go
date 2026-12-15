@@ -27,8 +27,14 @@ func TestRelease_RemovalAfterRecordRunsNothing(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "planted")
 	t.Setenv("NIWA_TEST_REMOVAL_PLANT_CMD", "touch "+marker)
 	t.Setenv("NIWA_TEST_REMOVAL_PLANT_AT", StageRemovalRecord)
-	RemovalAfterRecord("/workspace/instance")
+	if RemovalAfterRecord("/workspace/instance") {
+		t.Error("a release build forced the record write to fail")
+	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a release build ran the plant command after the removal record")
+	}
+	t.Setenv("NIWA_TEST_REMOVAL_PLANT_CMD", "exit 1")
+	if RemovalAfterRecord("/workspace/instance") {
+		t.Error("a release build forced the record write to fail on a failing plant command")
 	}
 }

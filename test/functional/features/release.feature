@@ -513,3 +513,168 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     Then the exit code is 0
     And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
     And the fake forge saw no request
+
+  # A squash-merged commit can be left on a worktree's detached HEAD alone,
+  # with its branch deleted. release add --detached names the worktree by its
+  # path inside the instance and pins the release to its HEAD. A removal
+  # record that can't be written keeps the instance with
+  # removal-record-unwritten and leaves no record; once it can, cleanup lets
+  # the detached HEAD go and the log names it.
+  @critical
+  Scenario: a released detached HEAD lets cleanup remove the instance, and an unwritten record keeps it
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is left only on the detached HEAD of worktree "myapp-wt"
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the worker's instance directory and session record exist
+
+    When I run "niwa release add {instance} --repo tools/myapp --detached myapp-wt --branch feature --pr 7" on the worker
+    Then the exit code is not 0
+    And the error output contains "one of --branch or --detached"
+    When I run "niwa release add {instance} --repo tools/myapp --detached myapp-wt --pr 7" on the worker
+    Then the exit code is 0
+    And the output contains "released the detached HEAD of worktree myapp-wt in tools/myapp"
+    And the fake forge saw a read of pull request 7 and 2 compare calls
+    When I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "tools/myapp detached myapp-wt at"
+    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+
+    Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to "removal-record"
+    And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to "exit 1"
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the error output contains "removal-record-unwritten"
+    And the worker's instance directory and session record exist
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output contains "no removal let released work go"
+
+    Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to ""
+    And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to ""
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 0
+    And the worker's instance directory and session record are gone
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output names the worker's instance
+    And the output contains "tools/myapp detached myapp-wt"
+    And the output contains "https://github.com/acme/myapp/pull/7"
+
+  # A session's worktree whose directory is already gone is judged by its
+  # branch before a forced destroy deletes it: a branch only a release holds
+  # is deleted, with the removal record written first. The branch is judged
+  # against an https copy of the forge's branches under a proof_remotes
+  # prefix, as the retire scenario does. niwa destroy honours the instance's
+  # releases the same way.
+  Scenario: the gone-worktree destroy and niwa destroy honour a release and log the removal
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And a worktree of repo "myapp" in the dispatch instance is made at the tip of branch "feature" of repo "tools/myapp" and its directory removed
+    And an https git server is running
+    And the https git server serves "acme/myapp.git" holding the fake forge's branches
+    And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
+    And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+
+    When I run "niwa worktree destroy {worktree-id} --force" in the worker's instance, naming the gone worktree
+    Then the exit code is 1
+    And the error output contains "is already gone; keeping branch"
+    When I run "niwa release add {instance} --repo tools/myapp --branch {worktree-branch} --pr 7" on the worker, naming the gone worktree
+    Then the exit code is 0
+    And the fake forge saw a read of pull request 7 and 2 compare calls
+    When I run "niwa worktree destroy {worktree-id} --force" in the worker's instance, naming the gone worktree
+    Then the exit code is 0
+    And the error output contains "is already gone; released branch"
+    And the output contains "session: destroyed"
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output names the worker's instance
+    And the output contains "tools/myapp branch session/"
+
+    Given branch "feature" of repo "tools/myapp" in the dispatch instance is left only on the detached HEAD of worktree "myapp-wt"
+    When I run "niwa destroy {instance}" on the worker
+    Then the exit code is not 0
+    And the worker's instance directory and session record exist
+    When I run "niwa release add {instance} --repo tools/myapp --detached myapp-wt --pr 7" on the worker
+    Then the exit code is 0
+    When I run "niwa destroy {instance}" on the worker
+    Then the exit code is 0
+    And the error output contains "lets go"
+    And the worker's instance directory is gone
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output contains "tools/myapp detached myapp-wt"
+
+  # A release file an earlier instance of the same name left is bound to that
+  # instance's creation time and never applies to a new one; niwa create
+  # removes it, so the new instance starts with no release.
+  Scenario: niwa create removes the release file a removed instance of the same name left
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a stale release file is left for instance "myws+fresh"
+    When I run "niwa create --name fresh" from the workspace root
+    Then the exit code is 0
+    And the release file of instance "myws+fresh" is gone
+    And the error output does not contain "couldn't be removed"

@@ -475,7 +475,7 @@ func TestWriteReleaseLogPrintsAnUncheckedReleaseWithItsCause(t *testing.T) {
 
 func TestWriteReleaseListSaysWhetherEachReleaseApplies(t *testing.T) {
 	var b bytes.Buffer
-	writeReleaseList(&b, "inst", release.Set{}, nil)
+	writeReleaseList(&b, "inst", release.Set{}, nil, nil)
 	if b.String() != "niwa: instance inst holds no release\n" {
 		t.Fatalf("empty list = %q", b.String())
 	}
@@ -497,6 +497,16 @@ func TestWriteReleaseListSaysWhetherEachReleaseApplies(t *testing.T) {
 		// stored.
 		rel("offsite", "12", release.CauseNotGitHub),
 	)
+	detached := func(name string) release.Release {
+		r := rel(name, "https://github.com/o/app/pull/7", "")
+		r.Item.Kind = release.KindDetached
+		return r
+	}
+	set = release.NewSet(append(set.All(),
+		detached("tools/app-wt"),
+		detached("tools/app-moved"),
+		detached("tools/app-attached"),
+		detached("tools/app-gone"))...)
 	branches := []removal.BasisBranch{
 		{Repo: "tools/app", Name: "applying", Head: stubItemCommit},
 		{Repo: "tools/app", Name: "moved", Head: stubHeadCommit},
@@ -504,14 +514,27 @@ func TestWriteReleaseListSaysWhetherEachReleaseApplies(t *testing.T) {
 		// The same branch name in another repository is another branch.
 		{Repo: "tools/other", Name: "deleted", Head: stubItemCommit},
 	}
+	heads := []removal.WorktreeHead{
+		{Repo: "tools/app", Path: "tools/app-wt", Head: stubItemCommit, Detached: true},
+		{Repo: "tools/app", Path: "tools/app-moved", Head: stubHeadCommit, Detached: true},
+		// A worktree back on a branch at the same commit holds no detached
+		// HEAD for the release to apply to.
+		{Repo: "tools/app", Path: "tools/app-attached", Head: stubItemCommit},
+		// A worktree of another repository is another worktree.
+		{Repo: "tools/other", Path: "tools/app-gone", Head: stubItemCommit, Detached: true},
+	}
 	b.Reset()
-	writeReleaseList(&b, "inst", set, branches)
+	writeReleaseList(&b, "inst", set, branches, heads)
 	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
 	want := []string{
 		"tools/app branch applying at " + stubItemCommit + "  https://github.com/o/app/pull/7  checked  applies",
 		"tools/app branch moved at " + stubItemCommit + "  https://github.com/o/app/pull/8  checked  doesn't apply",
 		"tools/app branch deleted at " + stubItemCommit + "  https://github.com/o/app/pull/9  checked  doesn't apply",
 		"tools/app branch offsite at " + stubItemCommit + "  12  unchecked (not-github)  applies",
+		"tools/app detached tools/app-wt at " + stubItemCommit + "  https://github.com/o/app/pull/7  checked  applies",
+		"tools/app detached tools/app-moved at " + stubItemCommit + "  https://github.com/o/app/pull/7  checked  doesn't apply",
+		"tools/app detached tools/app-attached at " + stubItemCommit + "  https://github.com/o/app/pull/7  checked  doesn't apply",
+		"tools/app detached tools/app-gone at " + stubItemCommit + "  https://github.com/o/app/pull/7  checked  doesn't apply",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("list =\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
@@ -629,7 +652,7 @@ func TestReleaseWithdrawRefusesAFileNotNiwasOwn(t *testing.T) {
 		t.Fatal("withdraw rewrote a file that isn't niwa's own")
 	}
 	var b bytes.Buffer
-	writeReleaseList(&b, "inst", release.Load(home, "/ws", "inst", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)), nil)
+	writeReleaseList(&b, "inst", release.Load(home, "/ws", "inst", time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)), nil, nil)
 	if !strings.Contains(b.String(), "holds no release") {
 		t.Fatalf("a file not niwa's own listed as %q", b.String())
 	}

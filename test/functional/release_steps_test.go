@@ -3,6 +3,7 @@ package functional
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/cucumber/godog"
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // registerReleaseSteps wires the steps the release scenarios use: a branch
@@ -42,6 +44,13 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the fake forge saw no request$`, theFakeForgeSawNoRequest)
 	ctx.Step(`^I run "([^"]*)" in the worker's instance$`, iRunInTheWorkersInstance)
 	ctx.Step(`^I run "([^"]*)" on the worker with "([^"]*)" set to "([^"]*)"$`, iRunOnTheWorkerWithEnv)
+	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is left only on the detached HEAD of worktree "([^"]*)"$`, branchIsLeftOnADetachedHead)
+	ctx.Step(`^a worktree of repo "([^"]*)" in the dispatch instance is made at the tip of branch "([^"]*)" of repo "([^"]*)" and its directory removed$`, aGoneWorktreeAtTheTipOf)
+	ctx.Step(`^I run "([^"]*)" on the worker, naming the gone worktree$`, iRunOnTheWorkerNamingTheGoneWorktree)
+	ctx.Step(`^I run "([^"]*)" in the worker's instance, naming the gone worktree$`, iRunInTheWorkersInstanceNamingTheGoneWorktree)
+	ctx.Step(`^the worker's instance directory is gone$`, theWorkersInstanceDirectoryIsGone)
+	ctx.Step(`^a stale release file is left for instance "([^"]*)"$`, aStaleReleaseFileIsLeft)
+	ctx.Step(`^the release file of instance "([^"]*)" is gone$`, theReleaseFileIsGone)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		if f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge); ok {
 			f.srv.Close()
@@ -601,4 +610,162 @@ func iRunOnTheWorkerWithEnv(ctx context.Context, command, name, value string) (c
 		}
 	}()
 	return ctx, runNiwa(s, s.workspaceRoot, fillWorkerPlaceholders(rs, command))
+}
+
+// branchIsLeftOnADetachedHead adds a linked worktree at <instance>/<wt>
+// detached at the branch's tip, then deletes the branch and prunes the
+// remote-tracking refs of branches the remote no longer has, so that
+// worktree's detached HEAD alone holds the commit.
+func branchIsLeftOnADetachedHead(ctx context.Context, branch, repo, wt string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	inst, err := dispatchInstanceForStep(s)
+	if err != nil {
+		return ctx, err
+	}
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	tip, err := proofGit(dir, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return ctx, err
+	}
+	for _, args := range [][]string{
+		{"worktree", "add", "-q", "--detach", filepath.Join(inst, filepath.FromSlash(wt)), tip},
+		{"checkout", "-q", "main"},
+		{"branch", "-q", "-D", branch},
+		{"remote", "prune", "origin"},
+	} {
+		if _, err := proofGit(dir, args...); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+type goneWorktreeKey struct{}
+
+// goneWorktree is the session worktree aGoneWorktreeAtTheTipOf made: the
+// id niwa worktree create printed and its branch.
+type goneWorktree struct {
+	id, branch string
+}
+
+// aGoneWorktreeAtTheTipOf creates a session worktree of repo in the dispatch
+// instance with niwa worktree create, moves its branch to the tip of branch
+// in repo dir, and removes its directory by hand, leaving its record Active.
+func aGoneWorktreeAtTheTipOf(ctx context.Context, repo, branch, dirRepo string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	inst, err := dispatchInstanceForStep(s)
+	if err != nil {
+		return ctx, err
+	}
+	dir, err := instanceRepo(ctx, dirRepo)
+	if err != nil {
+		return ctx, err
+	}
+	tip, err := proofGit(dir, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return ctx, err
+	}
+	if err := runNiwa(s, inst, fmt.Sprintf("niwa worktree create %s release-gone", repo)); err != nil {
+		return ctx, err
+	}
+	if s.exitCode != 0 {
+		return ctx, fmt.Errorf("niwa worktree create exit=%d\nstdout:\n%s\nstderr:\n%s", s.exitCode, s.stdout, s.stderr)
+	}
+	m := sessionCreateRE.FindStringSubmatch(s.stdout)
+	if m == nil {
+		return ctx, fmt.Errorf("could not parse worktree create output: %q", s.stdout)
+	}
+	id, wt := strings.TrimSpace(m[1]), strings.TrimSpace(m[2])
+	if _, err := proofGit(wt, "reset", "-q", "--hard", tip); err != nil {
+		return ctx, err
+	}
+	name, err := proofGit(wt, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ctx, err
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, goneWorktreeKey{}, goneWorktree{id: id, branch: name}), nil
+}
+
+// fillGoneWorktree fills {worktree-id} and {worktree-branch} with the gone
+// worktree's id and branch, and the worker's placeholders.
+func fillGoneWorktree(ctx context.Context, rs *retaskScenario, command string) (string, error) {
+	g, ok := ctx.Value(goneWorktreeKey{}).(goneWorktree)
+	if !ok {
+		return "", fmt.Errorf("no gone worktree was made")
+	}
+	command = strings.NewReplacer("{worktree-id}", g.id, "{worktree-branch}", g.branch).Replace(command)
+	return fillWorkerPlaceholders(rs, command), nil
+}
+
+func iRunOnTheWorkerNamingTheGoneWorktree(ctx context.Context, command string) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	cmd, err := fillGoneWorktree(ctx, rs, command)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, runNiwa(s, s.workspaceRoot, cmd)
+}
+
+func iRunInTheWorkersInstanceNamingTheGoneWorktree(ctx context.Context, command string) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	cmd, err := fillGoneWorktree(ctx, rs, command)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, runNiwa(s, rs.instancePath, cmd)
+}
+
+func theWorkersInstanceDirectoryIsGone(ctx context.Context) error {
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(rs.instancePath); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s should be gone (stat: %v)", rs.instancePath, err)
+	}
+	return nil
+}
+
+// aStaleReleaseFileIsLeft writes a release file for instance in niwa's host
+// store, as an earlier instance of that name would have left it.
+func aStaleReleaseFileIsLeft(ctx context.Context, instance string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	p := release.FilePath(s.homeDir, s.workspaceRoot, instance)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(`{"schema":"stale"}`+"\n"), 0o600)
+}
+
+func theReleaseFileIsGone(ctx context.Context, instance string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	p := release.FilePath(s.homeDir, s.workspaceRoot, instance)
+	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("release file %s should be gone (stat: %v)", p, err)
+	}
+	return nil
 }
