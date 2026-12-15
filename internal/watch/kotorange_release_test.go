@@ -3,15 +3,10 @@ package watch
 import (
 	"context"
 	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 )
-
-// kotoRepoURL is where koto's release tags are read from.
-const kotoRepoURL = "https://github.com/tsukumogami/koto.git"
 
 // releaseTagRef matches one `git ls-remote --tags --refs` line for a release
 // tag, `<sha>\trefs/tags/vX.Y.Z`. A tag with a suffix (a pre-release) is not
@@ -60,32 +55,26 @@ func TestNewestReleaseTag(t *testing.T) {
 
 // newestKotoRelease is koto's newest release for
 // TestKotoRangeCoversNewestRelease: KOTO_NEWEST_RELEASE when it is set,
-// otherwise read from koto's tags over the network, but only in CI outside a
-// pull request. Anywhere else the test skips, so an ordinary `go test ./...`
-// never reaches the network.
+// otherwise the newest release tag in the file KOTO_TAGS_FILE names, which
+// holds `git ls-remote --tags --refs` output for koto. With neither set the
+// test skips: it never reads the network itself, so no suite run depends on
+// koto publishing.
 func newestKotoRelease(t *testing.T) string {
 	t.Helper()
 	if v := strings.TrimPrefix(strings.TrimSpace(os.Getenv("KOTO_NEWEST_RELEASE")), "v"); v != "" {
 		return v
 	}
-	if os.Getenv("CI") == "" {
-		t.Skip("not in CI and KOTO_NEWEST_RELEASE is unset; set it to koto's newest release to run this check")
+	path := os.Getenv("KOTO_TAGS_FILE")
+	if path == "" {
+		t.Skip("KOTO_NEWEST_RELEASE and KOTO_TAGS_FILE are unset; the nightly koto-range workflow sets KOTO_TAGS_FILE")
 	}
-	switch ev := os.Getenv("GITHUB_EVENT_NAME"); ev {
-	case "pull_request", "pull_request_target":
-		t.Skipf("skipped on %s events: a koto release must not turn unrelated pull requests red; the check runs on pushes to main and on the release's dispatch", ev)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--tags", "--refs", kotoRepoURL)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.Output()
+	out, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("reading koto's release tags from %s: %v", kotoRepoURL, err)
+		t.Fatalf("reading koto's release tags: %v", err)
 	}
 	v, ok := newestReleaseTag(string(out))
 	if !ok {
-		t.Fatalf("no vX.Y.Z release tag in %s", kotoRepoURL)
+		t.Fatalf("no vX.Y.Z release tag in %s", path)
 	}
 	return v
 }
@@ -94,11 +83,13 @@ func newestKotoRelease(t *testing.T) string {
 // [KotoMinVersion, KotoMaxVersion), so a koto release the document source
 // would refuse can't go unnoticed (niwa#986).
 //
-// Where it runs: in the Tests workflow on a push to main and on the
-// workflow_dispatch the release runs at its release commit, where the Test
-// checks must be green, so a stale range can't be released. It skips on pull
-// requests, which a koto release must not turn red, and outside CI. Set
-// KOTO_NEWEST_RELEASE=X.Y.Z to run it anywhere without the network.
+// Where it runs: only in the nightly koto-range workflow
+// (.github/workflows/koto-range.yml), which passes koto's tags in
+// KOTO_TAGS_FILE. In every other run it skips, so pushes, pull requests and
+// releases never depend on koto publishing. When the release is outside the
+// range, the test writes its version to the file KOTO_RANGE_REPORT names, and
+// the workflow opens or updates one issue naming it. Set
+// KOTO_NEWEST_RELEASE=X.Y.Z to run the check locally.
 //
 // When it fails: check the new koto's source, at its release tag, for where it
 // keeps each of KotoStoreDeniedNames and any new trust or identity file under
@@ -109,7 +100,14 @@ func TestKotoRangeCoversNewestRelease(t *testing.T) {
 	prev := KotoVersionFunc
 	t.Cleanup(func() { KotoVersionFunc = prev })
 	KotoVersionFunc = func(context.Context) (string, error) { return "koto " + newest, nil }
-	if err := CheckKotoVersion(context.Background()); err != nil {
-		t.Fatalf("koto's newest release %s is outside the supported range: %v", newest, err)
+	err := CheckKotoVersion(context.Background())
+	if err == nil {
+		return
 	}
+	if report := os.Getenv("KOTO_RANGE_REPORT"); report != "" {
+		if werr := os.WriteFile(report, []byte(newest+"\n"), 0o644); werr != nil {
+			t.Errorf("writing %s: %v", report, werr)
+		}
+	}
+	t.Fatalf("koto's newest release %s is outside the supported range: %v", newest, err)
 }

@@ -36,8 +36,11 @@ var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host
 // identity somewhere new would leave that file writable. Every koto release in
 // the range (0.49.0, 0.50.0, 0.51.0) was checked against the list in koto's
 // source at its tag, so KotoMaxVersion stops just past the newest of them.
-// Before raising it, check the new release the same way;
-// TestKotoRangeCoversNewestRelease fails in CI once koto releases past it.
+// The range would also admit a later patch of an older minor, such as 0.50.1,
+// which nobody has checked; that gap is accepted, since koto releases forward
+// from its newest version. Before raising KotoMaxVersion, check the new
+// release the same way. The nightly koto-range workflow opens an issue once
+// koto releases past it.
 const (
 	KotoMinVersion = "0.49.0"
 	KotoMaxVersion = "0.51.1"

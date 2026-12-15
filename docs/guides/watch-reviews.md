@@ -770,7 +770,10 @@ the sandbox doesn't honor the `.host-id.*` glob, so a temp file of that name
 can be written there; the link that would put it in place as `host-id` is
 refused. The deny list names koto's files as koto 0.49 through 0.51 keep them, so staging
 refuses when the installed koto is outside the supported range, naming both
-versions, before anything is created.
+versions, before anything is created. A nightly workflow,
+`.github/workflows/koto-range.yml`, opens one issue naming koto's newest
+release when it falls outside the range, and updates that issue when a newer
+release is out.
 
 **The prompt carries identifiers only.** The session's prompt is fixed text
 plus `/scope <topic>`, the repository, the path and the commit at which the
