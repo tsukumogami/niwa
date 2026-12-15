@@ -112,8 +112,9 @@ func buildLaunchPlugins(entries []string, trees []agentplan.PluginTree, niwaRoot
 // staged document session's prompt runs a plugin's command, and the launch
 // has to carry that plugin itself: what Claude Code installs from the
 // instance's enabledPlugins is best effort and can arrive after the prompt
-// runs. The list is still kept off other instances, since dispatch reads a
-// list it finds as the setting being on.
+// runs. The list is still kept off other instances: when dispatch can't read
+// an instance's state file, it takes a list it finds there as the setting
+// being on.
 //
 // Nothing here writes outside the instance, so unlike deliverNiwaPlugin it
 // doesn't wait on a developer home.
