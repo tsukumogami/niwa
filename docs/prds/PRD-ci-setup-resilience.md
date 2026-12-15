@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   Pull requests and main runs in koto, niwa and shirabe go red when a tool the
   CI job downloads can't be fetched on the first try, or when a setup or
@@ -20,7 +20,7 @@ source_issue: 556
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
