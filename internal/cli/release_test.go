@@ -634,3 +634,231 @@ func TestReleaseWithdrawRefusesAFileNotNiwasOwn(t *testing.T) {
 		t.Fatalf("a file not niwa's own listed as %q", b.String())
 	}
 }
+
+// releaseGuardFixture is a registered workspace with one instance holding a
+// release of tools/app feature, the command placed outside the instance with
+// no dispatch variables and a readable process listing, and a forge that
+// fails the test if anything asks it.
+type releaseGuardFixture struct {
+	passFixture
+	home, file string
+	before     []byte
+}
+
+func newReleaseGuardFixture(t *testing.T) releaseGuardFixture {
+	t.Helper()
+	f := releaseGuardFixture{passFixture: newPassFixture(t)}
+	f.home = lockTestHome(t)
+	prevHome, prevForge := userHomeDir, releaseForge
+	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, listProcessesFunc, guardEnumerate
+	t.Cleanup(func() {
+		userHomeDir, releaseForge = prevHome, prevForge
+		guardGetwd, guardParentPID, listProcessesFunc, guardEnumerate = prevCwd, prevPPID, prevProcs, prevEnum
+	})
+	userHomeDir = func() string { return f.home }
+	releaseForge = func(func() string) release.Forge {
+		t.Error("a guarded release command built a forge")
+		return newStubReleaseForge()
+	}
+	probeRegistry(t, probeEntry("ws", f.root))
+	t.Setenv("NIWA_DISPATCH_ID", "")
+	t.Setenv("NIWA_REAP_KEY", "")
+	guardGetwd = func() (string, error) { return filepath.Dir(f.root), nil }
+	guardParentPID = func() int { return 700 }
+	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 1, Cwd: "/"}}}
+	}
+
+	st, err := workspace.LoadState(f.inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	st.Created = created
+	if err := workspace.SaveState(f.inst, st); err != nil {
+		t.Fatal(err)
+	}
+	r := release.Release{
+		Item: release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}, Commit: stubItemCommit,
+		Proof: stubPriorProof, Checked: true,
+		ReleasedBy: release.Attribution{Kind: release.AttributionPerson}, NiwaVersion: "dev", ReleasedAt: created.Add(time.Hour),
+	}
+	if err := release.Put(f.home, f.root, filepath.Base(f.inst), created, r); err != nil {
+		t.Fatal(err)
+	}
+	f.file = release.FilePath(f.home, f.root, filepath.Base(f.inst))
+	if f.before, err = os.ReadFile(f.file); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// run runs niwa release with args against the fixture's workspace.
+func (f releaseGuardFixture) run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := newReleaseCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetArgs(append(args, "--workspace", f.root))
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// unchanged fails the test unless the release file is byte for byte as the
+// fixture wrote it.
+func (f releaseGuardFixture) unchanged(t *testing.T, what string) {
+	t.Helper()
+	after, err := os.ReadFile(f.file)
+	if err != nil || !bytes.Equal(after, f.before) {
+		t.Errorf("%s changed the release file (%v)", what, err)
+	}
+}
+
+// TestReleaseAddAndWithdrawRefuseInsideAnInstance: release add and
+// withdraw run from a dispatched session, a reap's command, a working
+// directory inside the instance or under a process inside it are refused
+// with release-inside-instance, and so are runs where the guard can't read
+// the process listing, the instance list or the working directory. None
+// asks the forge, and the release file is left byte for byte as it was.
+// With nothing inside, withdraw then goes ahead on the same file.
+func TestReleaseAddAndWithdrawRefuseInsideAnInstance(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, f releaseGuardFixture)
+		want  string
+	}{
+		{"dispatch id", func(t *testing.T, _ releaseGuardFixture) { t.Setenv("NIWA_DISPATCH_ID", "d-1") }, "NIWA_DISPATCH_ID is set"},
+		{"reap key", func(t *testing.T, _ releaseGuardFixture) { t.Setenv("NIWA_REAP_KEY", "k") }, "NIWA_REAP_KEY is set"},
+		{"working directory", func(_ *testing.T, f releaseGuardFixture) {
+			guardGetwd = func() (string, error) { return filepath.Join(f.inst, "tools", "app"), nil }
+		}, "the working directory is inside instance"},
+		{"ancestor", func(_ *testing.T, f releaseGuardFixture) {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}, {PID: 701, PPID: 1, Cwd: f.inst}}}
+			}
+		}, "a process this command runs under is inside instance"},
+		{"listing unreadable", func(*testing.T, releaseGuardFixture) {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Err: errors.New("ps failed")}
+			}
+		}, "the process listing couldn't be read"},
+		{"instances unlisted", func(*testing.T, releaseGuardFixture) {
+			guardEnumerate = func(string) ([]string, error) { return nil, errors.New("root unreadable") }
+		}, "the workspace's instances couldn't be listed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReleaseGuardFixture(t)
+			tc.setup(t, f)
+			inst := filepath.Base(f.inst)
+			for _, args := range [][]string{
+				{"add", inst, "--repo", "tools/app", "--branch", "main", "--pr", "7"},
+				{"add", inst, "--repo", "tools/app", "--branch", "main", "--pr", "7", "--unchecked"},
+				{"withdraw", inst, "--repo", "tools/app", "--branch", "feature"},
+			} {
+				_, err := f.run(t, args...)
+				var rr *releaseRefusal
+				if !errors.As(err, &rr) || rr.Word != releaseInsideInstance || !strings.Contains(rr.Detail, tc.want) {
+					t.Errorf("release %v = %v; want %s naming %q", args, err, releaseInsideInstance, tc.want)
+				}
+				f.unchanged(t, "a refused release "+args[0])
+			}
+		})
+	}
+
+	t.Run("control", func(t *testing.T) {
+		f := newReleaseGuardFixture(t)
+		if _, err := f.run(t, "withdraw", filepath.Base(f.inst), "--repo", "tools/app", "--branch", "feature"); err != nil {
+			t.Fatalf("withdraw outside the instance: %v", err)
+		}
+		if _, err := os.Stat(f.file); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("withdraw outside the instance left the release file (%v)", err)
+		}
+	})
+}
+
+// TestReleaseListAndLogAreNotGuarded: list and log only read, so a
+// dispatched session inside the instance runs both.
+func TestReleaseListAndLogAreNotGuarded(t *testing.T) {
+	f := newReleaseGuardFixture(t)
+	t.Setenv("NIWA_DISPATCH_ID", "d-1")
+	guardGetwd = func() (string, error) { return f.inst, nil }
+	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		return &removal.Listing{Err: errors.New("ps failed")}
+	}
+	out, err := f.run(t, "list", filepath.Base(f.inst))
+	if err != nil || !strings.Contains(out, "tools/app branch feature") {
+		t.Fatalf("release list = %q, %v; want the release listed", out, err)
+	}
+	if out, err := f.run(t, "log"); err != nil || !strings.Contains(out, "no removal") {
+		t.Fatalf("release log = %q, %v", out, err)
+	}
+	f.unchanged(t, "list and log")
+}
+
+// TestReleaseAddRefusedByTheAuthorizer: an authorizer that refuses makes
+// release add fail with release-not-authorized before the forge is asked
+// anything, writing no release and leaving one already in place as it was.
+// It is asked with the item, the commit, the proof as given, the
+// acknowledgement and released_by.
+func TestReleaseAddRefusedByTheAuthorizer(t *testing.T) {
+	prevPlace, prevAuth := releasePlace, releaseAuthorizer
+	t.Cleanup(func() { releasePlace, releaseAuthorizer = prevPlace, prevAuth })
+	releasePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: "test"}
+	}
+	var asked []release.Request
+	releaseAuthorizer = func(_ context.Context, req release.Request) error {
+		asked = append(asked, req)
+		return errors.New("this caller may not release")
+	}
+	home := t.TempDir()
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	prior := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
+	if err := release.Put(home, "/ws", "inst", created, release.Release{
+		Item: prior, Commit: stubItemCommit, Proof: stubPriorProof, Checked: true,
+		ReleasedBy: release.Attribution{Kind: release.AttributionPerson}, NiwaVersion: "dev", ReleasedAt: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := release.FilePath(home, "/ws", "inst")
+	before, _ := os.ReadFile(p)
+
+	forge := newStubReleaseForge()
+	for _, item := range []release.Item{prior, {Repo: "tools/app", Kind: release.KindBranch, Name: "other"}} {
+		_, err := releaseCheckAndPut(context.Background(), releaseCheck{
+			Forge: forge, Home: home, Root: "/ws", Instance: "inst", Created: created,
+			Item: item, Commit: stubItemCommit, CloneURL: "https://github.com/o/app", Proof: "7", Unchecked: true,
+		})
+		var rr *releaseRefusal
+		if !errors.As(err, &rr) || rr.Word != releaseNotAuthorized || !strings.Contains(rr.Detail, "this caller may not release") {
+			t.Fatalf("release %s = %v; want %s", item.Name, err, releaseNotAuthorized)
+		}
+	}
+	if forge.calls != 0 {
+		t.Errorf("the forge was asked %d times; want none", forge.calls)
+	}
+	if after, _ := os.ReadFile(p); !bytes.Equal(after, before) {
+		t.Error("a refused release changed the release file")
+	}
+	if len(asked) != 2 {
+		t.Fatalf("the authorizer was asked %d times, want 2", len(asked))
+	}
+	got := asked[0]
+	if got.Item != prior || got.Commit != stubItemCommit || got.Proof != "7" || !got.Unchecked ||
+		got.ReleasedBy.Kind != release.AttributionPerson || len(got.ReleasedBy.Evidence) != 1 {
+		t.Errorf("the authorizer was asked %+v", got)
+	}
+
+	// The default allows: the same call releases.
+	releaseAuthorizer = release.AllowAll
+	if _, err := releaseCheckAndPut(context.Background(), releaseCheck{
+		Forge: forge, Home: home, Root: "/ws", Instance: "inst", Created: created,
+		Item: prior, Commit: stubItemCommit, CloneURL: "https://github.com/o/app", Proof: "7",
+	}); err != nil {
+		t.Fatalf("the default authorizer refused: %v", err)
+	}
+}

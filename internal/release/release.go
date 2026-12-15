@@ -17,10 +17,30 @@
 package release
 
 import (
+	"context"
 	"path"
 	"strings"
 	"time"
 )
+
+// Request is what release add asks an Authorizer about, before the forge is
+// asked anything: the item, the commit it would be pinned to, the proof as
+// the caller gave it, whether the caller acknowledged a proof niwa can't
+// check, and who is making the release.
+type Request struct {
+	Item       Item
+	Commit     string
+	Proof      string
+	Unchecked  bool
+	ReleasedBy Attribution
+}
+
+// Authorizer decides whether a release may be made. A non-nil error refuses
+// it, and nothing is checked or written.
+type Authorizer func(ctx context.Context, req Request) error
+
+// AllowAll is the default Authorizer: every caller may release.
+func AllowAll(context.Context, Request) error { return nil }
 
 // Kind is what an item is: a local branch, or a worktree's detached HEAD.
 type Kind string

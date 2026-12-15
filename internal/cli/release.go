@@ -33,10 +33,12 @@ const (
 
 	// The words a release add refuses with that aren't the forge's
 	// contradictions (release.Reason*).
-	releaseItemUnknown  = "release-item-unknown"
-	releaseProofInvalid = "release-proof-invalid"
-	releaseUnchecked    = "release-unchecked"
-	releaseUnwritten    = "release-unwritten"
+	releaseItemUnknown    = "release-item-unknown"
+	releaseProofInvalid   = "release-proof-invalid"
+	releaseUnchecked      = "release-unchecked"
+	releaseUnwritten      = "release-unwritten"
+	releaseInsideInstance = "release-inside-instance"
+	releaseNotAuthorized  = "release-not-authorized"
 )
 
 func init() {
@@ -76,6 +78,11 @@ commit must be in the history of its last head and not already in its base.
 When the forge confirms all of that the release is recorded and a later
 removal lets the branch go, as long as it still points at the same commit.
 When the forge contradicts it, nothing is recorded, whatever flags are given.
+
+A release is made from outside the workspace's instances: run from inside one,
+from a dispatched session or a reap's command, or under a process whose working
+directory is inside one, it is refused with release-inside-instance, and so is
+a run where niwa can't tell.
 
 When niwa can't check the proof (the repository or the pull request isn't on
 github.com, the forge denies access, doesn't find the pull request, or fails
@@ -120,7 +127,8 @@ func newReleaseWithdrawCmd() *cobra.Command {
 later removal judges the branch as it would with no release. The instance's
 other releases are left as they were, and the forge isn't asked anything.
 Withdrawing a release the instance doesn't hold is refused with
-release-item-unknown.`,
+release-item-unknown. Like release add, it is refused with
+release-inside-instance when run from inside an instance.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runReleaseWithdraw,
 	}
@@ -166,6 +174,28 @@ func (e *releaseRefusal) RefusalReason() string { return e.Word }
 func releaseRefuse(target, word, format string, args ...any) error {
 	return &releaseRefusal{Target: target, Word: word, Detail: fmt.Sprintf(format, args...)}
 }
+
+// releaseGuard refuses release add and withdraw from inside an instance of
+// the workspace at root, with release-inside-instance. It runs before the
+// instance is resolved, its lock taken or the forge asked anything, and it
+// fails closed (insideInstanceStrict): a session must never release, or
+// drop a release of, the work it holds, and a run niwa can't place is
+// treated as one. verb is the refusal's verb, release when empty.
+func releaseGuard(ctx context.Context, root, target, verb string) error {
+	inside, why := insideInstanceStrict(ctx, root)
+	if !inside {
+		return nil
+	}
+	return &releaseRefusal{
+		Verb: verb, Target: target, Word: releaseInsideInstance,
+		Detail: fmt.Sprintf("a release is made from outside the workspace's instances; run it from a shell outside them (%s); nothing was changed", why),
+	}
+}
+
+// releaseAuthorizer decides whether release add may make a release, before
+// the forge is asked anything. A variable so a test, or a later policy, can
+// replace it; the default allows every caller.
+var releaseAuthorizer release.Authorizer = release.AllowAll
 
 // releaseForge is the forge release add checks proofs against. A variable
 // so tests can hand it a fake; the real one is the GitHub API, with the
@@ -260,6 +290,9 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := releaseGuard(ctx, root, target, ""); err != nil {
+		return err
+	}
 	dir, err := releaseInstancePath(root, target)
 	if err != nil {
 		return err
@@ -348,6 +381,12 @@ type releaseCheck struct {
 // instance's release set as it was, a release already in place for the item
 // included, since nothing is written before the verdict allows it.
 func releaseCheckAndPut(ctx context.Context, in releaseCheck) (release.Release, error) {
+	releasedBy := releaseAttribution(in.Root)
+	if err := releaseAuthorizer(ctx, release.Request{
+		Item: in.Item, Commit: in.Commit, Proof: in.Proof, Unchecked: in.Unchecked, ReleasedBy: releasedBy,
+	}); err != nil {
+		return release.Release{}, releaseRefuse(in.Instance, releaseNotAuthorized, "%v; nothing was recorded", err)
+	}
 	verdict, err := release.Verify(ctx, in.Forge, in.CloneURL, in.Proof, in.Commit)
 	if err != nil {
 		if errors.Is(err, release.ErrProofInvalid) {
@@ -367,7 +406,7 @@ func releaseCheckAndPut(ctx context.Context, in releaseCheck) (release.Release, 
 		APIBase:     os.Getenv("NIWA_GITHUB_API_URL"),
 		Checked:     cause == "",
 		Cause:       cause,
-		ReleasedBy:  releaseAttribution(in.Root),
+		ReleasedBy:  releasedBy,
 		NiwaVersion: buildinfo.Version(),
 		ReleasedAt:  time.Now().UTC(),
 	}
@@ -501,6 +540,13 @@ func runReleaseWithdraw(cmd *cobra.Command, args []string) error {
 	}
 	root, err := sessionWorkspaceRoot(verbRelease+" withdraw", releaseWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := releaseGuard(ctx, root, args[0], "withdraw a release of"); err != nil {
 		return err
 	}
 	dir, err := releaseInstancePath(root, args[0])
