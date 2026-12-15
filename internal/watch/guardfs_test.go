@@ -122,6 +122,174 @@ func TestGuardFSDecision_SymlinkEscape(t *testing.T) {
 	}
 }
 
+// TestGuardFSDecision_SettingsCaseVariantRoot covers a case-insensitive
+// volume: the root spelled in another case still names the instance, so its
+// .claude/ is a hard deny in both postures, never the outside ask.
+func TestGuardFSDecision_SettingsCaseVariantRoot(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "inst")
+	if err := os.MkdirAll(filepath.Join(root, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		filepath.Join(parent, "INST", ".claude", "settings.json"),
+		filepath.Join(parent, "Inst", ".MCP.json"),
+	} {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
+		if got := decide(t, root, string(b)); got != 2 {
+			t.Errorf("a Write to %s = %d; want 2", p, got)
+		}
+		if got, out := decideAsk(t, root, string(b)); got != 2 || out != "" {
+			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny", p, got, out)
+		}
+	}
+}
+
+// TestGuardFSDecision_RelativeToPayloadCwd covers a relative target when the
+// session's working directory has moved below the instance root (a Bash cd):
+// the tool resolves it against that directory, so with cwd at <root>/.claude
+// a Write to settings.json is the instance's own settings, a hard deny in
+// both postures, and with cwd at <root>/sub a write to ../.claude/x is too.
+// A working directory that isn't absolute can't be resolved and is denied.
+func TestGuardFSDecision_RelativeToPayloadCwd(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{".claude", "sub"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	payload := func(cwd, p string) string {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "cwd": cwd, "tool_input": map[string]any{"file_path": p}})
+		return string(b)
+	}
+	for _, c := range []struct{ cwd, path string }{
+		{filepath.Join(root, ".claude"), "settings.json"},
+		{filepath.Join(root, "sub"), "../.claude/settings.json"},
+		{filepath.Join(root, "sub"), "../.mcp.json"},
+	} {
+		if got := decide(t, root, payload(c.cwd, c.path)); got != 2 {
+			t.Errorf("cwd %s: a Write to %s = %d; want 2", c.cwd, c.path, got)
+		}
+		if got, out := decideAsk(t, root, payload(c.cwd, c.path)); got != 2 || out != "" {
+			t.Errorf("ask posture, cwd %s: a Write to %s = %d with %q; want a hard deny", c.cwd, c.path, got, out)
+		}
+	}
+	if got := decide(t, root, payload("relative/dir", "x.txt")); got != 2 {
+		t.Errorf("a relative working directory = %d; want 2", got)
+	}
+	// A legitimate write from a working directory inside the instance goes on.
+	if got := decide(t, root, payload(filepath.Join(root, "sub"), "notes.md")); got != 0 {
+		t.Errorf("cwd sub: a Write to notes.md = %d; want 0", got)
+	}
+}
+
+// TestGuardFSDecision_TildeDotDot covers a ".." after "~/": it must reach
+// both spellings, not be cleaned away when the "~" is expanded. With
+// <root>/l -> <root>/.claude/sub, ~/inst/l/../settings.json reads lexically
+// as <root>/settings.json, an allowed write, but the kernel opens
+// <root>/.claude/settings.json, the instance's own settings.
+func TestGuardFSDecision_TildeDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink semantics differ on Windows; guard targets Linux/macOS")
+	}
+	home := t.TempDir()
+	root := filepath.Join(home, "inst")
+	sub := filepath.Join(root, ".claude", "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sub, filepath.Join(root, "l")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	b, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": "~/inst/l/../settings.json"}})
+	if got := decide(t, root, string(b)); got != 2 {
+		t.Errorf("a Write to ~/inst/l/../settings.json = %d; want 2", got)
+	}
+	if got, out := decideAsk(t, root, string(b)); got != 2 || out != "" {
+		t.Errorf("ask posture: a Write to ~/inst/l/../settings.json = %d with %q; want a hard deny", got, out)
+	}
+}
+
+// TestGuardFSDecision_DotDotAfterSymlink covers a ".." after an in-instance
+// symlink: root/sub -> outside/inner, so root/sub/../x opens outside/x though
+// a lexical clean reads it as root/x. Both the absolute and the relative
+// spelling must be denied, and a ".." through a real directory still allowed.
+func TestGuardFSDecision_DotDotAfterSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink semantics differ on Windows; guard targets Linux/macOS")
+	}
+	root := t.TempDir()
+	outside := t.TempDir()
+	inner := filepath.Join(outside, "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inner, filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := func(p string) string {
+		b, _ := json.Marshal(map[string]any{"tool_name": "Write", "tool_input": map[string]any{"file_path": p}})
+		return string(b)
+	}
+	for _, p := range []string{root + "/sub/../.bashrc", "sub/../.bashrc", "sub/../../x"} {
+		if got := decide(t, root, payload(p)); got != 2 {
+			t.Errorf("a Write to %s climbing out of a symlink = %d; want 2", p, got)
+		}
+		// In the ask posture an outside write asks the operator; it must
+		// never come back as an allow decision.
+		if _, out := decideAsk(t, root, payload(p)); strings.Contains(out, `"allow"`) {
+			t.Errorf("ask posture: a Write to %s climbing out of a symlink was allowed: %s", p, out)
+		}
+	}
+	// The other direction: root/l -> root/a/b/c, so root/l/../../../x walks
+	// physically to root/x, inside, while a lexical clean (the tool may open
+	// the path that way) reads it as root's parent/x. And root/l/../../../
+	// <base>/.claude/settings.json reads lexically as the instance's own
+	// settings. Each is refused.
+	deep := filepath.Join(root, "a", "b", "c")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(deep, filepath.Join(root, "l")); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Base(root)
+	for _, p := range []string{
+		root + "/l/../../../x",
+		"l/../../../x",
+		"l/../../../" + base + "/.claude/settings.json",
+		"l/../../../" + base + "/.mcp.json",
+	} {
+		if got := decide(t, root, payload(p)); got != 2 {
+			t.Errorf("a Write to %s whose lexical spelling is refused = %d; want 2", p, got)
+		}
+	}
+	// A link that points outside, then "..": root/out/../.claude/settings.json
+	// walks physically to outside's parent (an outside write, an ask in the
+	// operator-approval posture) while it reads lexically as the instance's
+	// own settings, a hard deny. The hard deny wins in both postures.
+	if err := os.Symlink(outside, filepath.Join(root, "out")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"out/../.claude/settings.json", root + "/out/../.mcp.json"} {
+		if got := decide(t, root, payload(p)); got != 2 {
+			t.Errorf("a Write to %s = %d; want 2", p, got)
+		}
+		if got, out := decideAsk(t, root, payload(p)); got != 2 || out != "" {
+			t.Errorf("ask posture: a Write to %s = %d with %q; want a hard deny (2, no decision)", p, got, out)
+		}
+	}
+	for _, p := range []string{"real/../ok.txt", root + "/real/../ok.txt"} {
+		if got := decide(t, root, payload(p)); got != 0 {
+			t.Errorf("a Write to %s through a real directory = %d; want 0", p, got)
+		}
+	}
+}
+
 // TestGuardFSDecision_AskOutside_AllowsInstanceWithDecision verifies that in the
 // operator-approval posture an in-instance write is emitted as an explicit "allow"
 // decision on stdout (so a non-bypass mode auto-approves it) and exits 0.

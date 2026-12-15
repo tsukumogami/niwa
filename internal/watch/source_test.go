@@ -37,8 +37,35 @@ func TestSourceOf(t *testing.T) {
 }
 
 func TestSourceNames(t *testing.T) {
-	if got := SourceNames(); !slices.Equal(got, []string{"github"}) {
+	if got := SourceNames(); !slices.Equal(got, []string{"documents", "github"}) {
 		t.Fatalf("SourceNames = %v", got)
+	}
+}
+
+// A document record is the documents source's, whatever its Source field
+// says, and its identity is the document's key, never a pull request's.
+func TestSourceOf_DocumentRecord(t *testing.T) {
+	doc := StagedRecord{Kind: RecordKindDocument, Owner: "acme", Repo: "app", Path: "docs/briefs/BRIEF-a.md"}
+	for _, src := range []string{"", SourceGitHub, SourceDocuments} {
+		rec := doc
+		rec.Source = src
+		if got := SourceOf(rec); got != SourceDocuments {
+			t.Errorf("SourceOf(document, Source=%q) = %q, want documents", src, got)
+		}
+	}
+	if got := RequestIdentity(doc); got != "acme/app:docs/briefs/BRIEF-a.md" {
+		t.Fatalf("RequestIdentity(document) = %q", got)
+	}
+	s, ok := LookupSource(SourceDocuments)
+	if !ok || s.HasDraft || !s.DiscardsSession {
+		t.Fatalf("documents source = %+v, ok=%v", s, ok)
+	}
+	recs := []StagedRecord{{Handle: "r", Owner: "acme", Repo: "api", Number: 1}, func() StagedRecord { d := doc; d.Handle = "d"; return d }()}
+	if got := RecordsOf(recs, SourceGitHub); len(got) != 1 || got[0].Handle != "r" {
+		t.Fatalf("RecordsOf github = %+v", got)
+	}
+	if got := RecordsOf(recs, SourceDocuments); len(got) != 1 || got[0].Handle != "d" {
+		t.Fatalf("RecordsOf documents = %+v", got)
 	}
 }
 
