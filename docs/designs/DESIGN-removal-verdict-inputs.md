@@ -171,6 +171,11 @@ a package writer that defaults to `os.Stderr`. Values at or above the floor
 are returned as given; unparseable, zero and negative values return the
 default without a warning. Tests that need a short grace lower
 `reapIdleGraceFloor` and set the variable, restoring both with `t.Cleanup`.
+Because a `sync.Once` can't be reset, `idleGraceFloorWarning` is a package
+variable (`*sync.Once`) that a warning test replaces with a fresh one and
+restores the same way. The printed value has already parsed as a duration,
+so it holds only digits, a sign, a decimal point and unit letters, and can't
+carry a newline or an escape sequence into the line.
 
 Clamping at the one function every reader calls covers all four readers.
 `sync.Once` follows the pattern already in
@@ -265,11 +270,12 @@ Three independent changes, each in the code that reads one input.
   `runConfiguredCommand`: new `configuredCommandPATH(root string)
   string`, applying `config.DefaultAnswerPath` when the filtered value is
   empty.
-- **`internal/cli/on_reap.go`**: `onReapEnv(declared, r, path)` adds
-  `PATH=path` first; the `os.LookupEnv("PATH")` copy goes. `HOME` is copied
+- **`internal/cli/on_reap.go`**: `onReapEnv(declared, r, commandPATH)` adds
+  `PATH=<commandPATH>` first; the `os.LookupEnv("PATH")` copy goes. `HOME` is copied
   as today. The caller passes `configuredCommandPATH(s.workspaceRoot)`.
 - **`internal/cli/removal_gate.go`**: `removalGateEnv(declared, path, step,
-  sessionIDs, pathEnv)` changes the same way; `exec` passes
+  sessionIDs, commandPATH)` changes the same way (`path` there stays the
+  removal path behind `NIWA_REMOVE_PATH`); `exec` passes
   `configuredCommandPATH(g.workspaceRoot)`.
 - **`internal/cli/reap.go`**: `reapIdleGrace` clamps to `reapIdleGraceFloor`
   and warns once through `idleGraceFloorWarning` (a `sync.Once`) to
@@ -400,18 +406,43 @@ workspace root on the person's `PATH` (for example a per-user program
 directory) from the person's own; an agent running as the person can still
 plant a program there. The guide keeps its advice to deny agent writes to
 those directories. The fallback directories are system locations an agent
-running as an ordinary user normally can't write. A check-then-remove race
-remains in the teardown: an agent that swaps a path component for a link
-between `ResolveRecorded` and the removal could redirect it; the window is
-microseconds and the agent would already need write access inside the
-instance, where it can delete the lock directly. Other inherited settings
-(`HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and the `[session.over]`
-command's `PATH` aren't changed here and stay open for their own issues. No
-residual risk needs escalation beyond those issues.
+running as an ordinary user normally can't write. A program inside an
+outside directory that is itself a link into the root would still be run by
+the shell, which doesn't apply the pass's per-program link check; planting it
+needs the same write access to an outside directory as above.
 
-**Data exposure.** No new data is read or sent. The warnings name a session
-id and the idle-grace value the person or agent set, both already visible to
-whoever runs niwa.
+Other values niwa copies from its own environment stay as they are: `HOME`,
+and each name a workspace lists in a command's `env`. A workspace that lists a
+loader or shell variable such as `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`,
+`BASH_ENV` or `ENV` hands an agent-set value to its command; that list is the
+workspace's own choice, and narrowing it, along with the `[session.over]`
+command's `PATH` and the inherited `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, is
+left for separate issues. Readers shouldn't take this design as closing them.
+
+The lock check bounds the release to the instance's worktrees directory, not
+to the session's own worktree: a record for one session naming a sibling
+session's worktree inside the same instance still passes, as it does for
+worktree removal today. Writing that record already needs write access inside
+the instance.
+
+A check-then-remove race remains: an agent that swaps a path component for a
+link between `ResolveRecorded` and the removal could redirect the delete. The
+window is microseconds, the swap needs write access inside the instance, and
+the most it can remove is one file named `attach.state`. The implementation
+narrows it further by removing the path `ResolveRecorded` returned,
+immediately after the check.
+
+A very large `NIWA_REAP_IDLE_GRACE` is still used as given, so an agent can
+keep its own session's instance from being reaped. That only keeps more,
+which the stricter-only rule allows; the person can remove it with
+`niwa destroy`.
+
+No residual risk needs escalation beyond those separate issues.
+
+**Data exposure.** No new data is read or sent. The idle-grace warning prints
+a value that has already parsed as a duration, so it can't carry control
+characters. The release warning prints the session id the teardown's
+existing warnings already print, which the record read checks is well formed.
 
 ## Consequences
 
@@ -435,7 +466,9 @@ whoever runs niwa.
   observing the activity-record rule by hand takes a day.
 - A refused lock release leaves the worktree attached, so `DestroySession`
   keeps a worktree it might otherwise have removed. That's the intended
-  direction, but the person has to clean it up by hand.
+  direction, but the person has to clean it up by hand. Because
+  `ResolveRecorded` also refuses a component on another device, a worktree
+  mounted from another filesystem below the instance keeps its lock too.
 - Tests that exercised short graces now depend on a package variable.
 
 ### Mitigations
