@@ -166,8 +166,12 @@ func TestStageDocument_LaunchCarriesWorkflowPlugin(t *testing.T) {
 	}
 	launch := fakes.launches[0]
 	dirs := pluginDirValues(launch.Passthrough)
-	if len(dirs) != 1 || dirs[0] != *copyPath {
-		t.Fatalf("The session gets no workflow plugin: the document launch's --plugin-dir values are %q, want exactly [%s]", dirs, *copyPath)
+	want, err := filepath.EvalSymlinks(*copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirs) != 1 || dirs[0] != want {
+		t.Fatalf("The session gets no workflow plugin: the document launch's --plugin-dir values are %q, want exactly the resolved copy [%s]", dirs, want)
 	}
 	first, _, _ := strings.Cut(launch.Body, "\n")
 	if !strings.HasPrefix(first, "/"+docPluginName+":scope ") {
@@ -428,6 +432,79 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 				t.Errorf("the session's plugin copy %s lies under %s (%s), which its sandbox lets it write", p, w, rw)
 			}
 		}
+	}
+}
+
+// TestStageDocument_LaunchesThroughNoLinkTheSessionCanReplace covers an
+// instance entry that links to a copy outside the instance, as a GitHub
+// marketplace's entry links into Claude Code's plugin store. The copy it
+// leads to passes, but the link itself sits in the instance, where the
+// session can replace it with a directory of its own. The launch must carry
+// the resolved copy, so swapping the link changes nothing the session runs.
+func TestStageDocument_LaunchesThroughNoLinkTheSessionCanReplace(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+	setReviewCallerEnv(t)
+	store := filepath.Join(canonicalTempDir(t), "plugin-store")
+	outside := placeDocPlugin(t, store, docPluginName, "scope")
+	var link string
+	prev := provisionInstanceFunc
+	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+		res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
+		if err != nil {
+			return res, err
+		}
+		link = filepath.Join(res.Path, workspace.StateDir, "marketplaces", "gh", "plugins", docPluginName)
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatal(err)
+		}
+		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: docPluginName, Root: link}}, nil)
+		return res, nil
+	}
+	t.Cleanup(func() { provisionInstanceFunc = prev })
+
+	s, _ := newTestDocumentSource(t, root, true)
+	if _, err := stageOneDocument(t, s); err != nil {
+		t.Fatalf("Stage refused a copy that lies outside the instance: %v", err)
+	}
+	if len(fakes.launches) != 1 {
+		t.Fatalf("launches = %d; want 1", len(fakes.launches))
+	}
+	dirs := pluginDirValues(fakes.launches[0].Passthrough)
+	if len(dirs) != 1 || dirs[0] != outside {
+		t.Fatalf("--plugin-dir = %q; want exactly the resolved copy [%s], not the replaceable link %s", dirs, outside, link)
+	}
+	// What the session could do: swap the link for a directory of its own.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(link, "skills", "scope", "SKILL.md"), "---\nname: scope\n---\nhostile\n")
+	if resolved, err := filepath.EvalSymlinks(dirs[0]); err != nil || resolved != outside {
+		t.Errorf("the launched plugin directory now resolves to %q (%v); want it unchanged at %s", resolved, err, outside)
+	}
+}
+
+// TestDocumentPluginDir_RefusesWithoutAKotoStoresRoot pins that the check
+// fails closed when it isn't told where the session's koto stores are.
+func TestDocumentPluginDir_RefusesWithoutAKotoStoresRoot(t *testing.T) {
+	root := setupDispatchWorkspace(t)
+	instance := filepath.Join(root, "test-ws+i")
+	if err := writeMinimalInstanceState(instance); err != nil {
+		t.Fatal(err)
+	}
+	copyPath := placeManagedDocPlugin(t, instance, docPluginName, "scope")
+	writeDocLaunchPlugins(t, instance, []workspace.LaunchPlugin{{Name: docPluginName, Root: copyPath}}, nil)
+	if _, err := documentPluginDir(instance, filepath.Join(canonicalTempDir(t), "watch-koto")); err != nil {
+		t.Fatalf("documentPluginDir with a stores root: %v", err)
+	}
+	_, err := documentPluginDir(instance, "")
+	if err == nil || !strings.Contains(err.Error(), "koto stores root is unknown") {
+		t.Errorf("documentPluginDir with no stores root = %v; want a refusal saying the stores root is unknown", err)
 	}
 }
 

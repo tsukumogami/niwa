@@ -46,8 +46,11 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 // (storesRoot, KotoStore.StoresRoot). The workspace root's managed copy of a
 // repo: marketplace does, and so does an in-instance marketplace entry that
 // links into Claude Code's plugin store; a marketplace fetched into the
-// instance as a real directory doesn't, and is refused. Nothing here
-// changes the instance's settings or what the sandbox allows.
+// instance as a real directory doesn't, and is refused. The path returned is
+// the resolved one these checks ran on, never the listed one: a link inside
+// the instance is the session's to replace, so the launch mustn't go through
+// it. Nothing here changes the instance's settings or what the sandbox
+// allows.
 //
 // Only this one plugin is passed. Every failure is an
 // *errDocumentPluginUnavailable naming the plugin, and the caller refuses
@@ -96,15 +99,22 @@ func documentPluginDir(instancePath, storesRoot string) (string, error) {
 	if !underInstance(instancePath, root) && !underManagedMarketplace(instancePath, root, instanceRepos) {
 		return refuse("its copy %s is outside the instance and the workspace's managed copies of its repos", quoteEntry(root))
 	}
-	if err := checkEnvironmentDir(root); err != nil {
-		return refuse("its copy %s %v", quoteEntry(root), err)
+	if storesRoot == "" {
+		return refuse("the session's koto stores root is unknown, so its copy %s can't be checked against what the session can write", quoteEntry(root))
 	}
+	// From here on only the resolved path is used: the listed one may run
+	// through a link inside the instance, which the session could replace
+	// after this check with a directory of its own.
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return refuse("its copy %s can't be resolved: %v", quoteEntry(root), err)
 	}
 	if area, ok := sessionWritableArea(instancePath, storesRoot, resolved); ok {
-		return refuse("its copy %s resolves to %s, inside %s, where the session can write it; declare the plugin through a repo: marketplace, whose copy the workspace root keeps", quoteEntry(root), quoteEntry(resolved), area)
+		return refuse("its copy %s resolves to %s, inside %s, where the session can write it; the copy has to live outside the instance, as a repo: marketplace's copy at the workspace root does in a workspace of several instances", quoteEntry(root), quoteEntry(resolved), area)
+	}
+	root = resolved
+	if err := checkEnvironmentDir(root); err != nil {
+		return refuse("its copy %s %v", quoteEntry(root), err)
 	}
 	manifestName, err := readPluginName(root)
 	if err != nil {

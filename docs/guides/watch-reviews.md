@@ -805,7 +805,9 @@ path through every link and refuses a copy that lands inside the instance or
 under the koto stores in `~/.niwa/w-<key>/watch-koto/`. A `repo:` marketplace
 passes, since a workspace with several instances keeps its copy at the
 workspace root, in `.niwa/marketplaces/<repo>/`. So does a GitHub marketplace
-whose instance entry links into Claude Code's plugin store. A marketplace
+whose instance entry links into Claude Code's plugin store; the launch then
+names the resolved directory, never the link, since the session could swap a
+link inside its instance for a directory of its own. A marketplace
 fetched into the instance as a plain directory, or the instance's own clone
 of a `repo:` marketplace in a single-instance layout, is refused. Nothing
 about the sandbox or the guard changes to make room for the plugin.
