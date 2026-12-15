@@ -63,6 +63,10 @@ const (
 	// KindRetire is the result of niwa retire: the unit was marked and either
 	// removed or kept.
 	KindRetire = "niwa.retire/v1"
+
+	// KindStatePath is the session-state file a session should read, printed
+	// by niwa instance state-path.
+	KindStatePath = "niwa.instance.statepath/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -88,6 +92,7 @@ func Kinds() []string {
 		KindVerdicts,
 		KindRetire,
 		KindWatchStaged,
+		KindStatePath,
 	}
 }
 

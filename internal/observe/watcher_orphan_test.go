@@ -356,7 +356,7 @@ func TestOrphanUnreadableStateIsSaidOnce(t *testing.T) {
 func TestOrphanStartsNoActOnAnArmedHost(t *testing.T) {
 	home := testHome(t, sessA)
 	seedRecord(t, home, orphanStart.Add(-time.Hour), 0)
-	if _, err := Arm(home, true, testArmedBy, orphanStart.Add(-time.Hour)); err != nil {
+	if _, err := Arm(home, true, testArmedBy, nil, orphanStart.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	var acts atomic.Int32

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -344,7 +345,7 @@ const ancestryProbeMarkerEnv = "NIWA_TEST_ANCESTRY_PROBE_MARKER"
 const ancestryProbeReady = "niwa-ancestry-probe-ready"
 
 // ancestryReaderSeesEnv starts path with args and the probe marker set,
-// waits for it to print ancestryProbeReady, then reads it with readProcInfo,
+// waits for it to print ancestryProbeReady, then reads it with callerplace.ReadProc,
 // the reader the ancestry walk uses, and reports whether the marker's name is
 // among the environment names it got. An error means the probe couldn't run
 // or the process couldn't be read at all, not that the reader is blind.
@@ -379,7 +380,7 @@ func ancestryReaderSeesEnv(t *testing.T, path string, args ...string) (bool, err
 	if !ready {
 		return false, fmt.Errorf("%s exited before it was ready", path)
 	}
-	info, err := readProcInfo(cmd.Process.Pid)
+	info, err := callerplace.ReadProc(cmd.Process.Pid)
 	if err != nil {
 		return false, err
 	}

@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -82,5 +85,38 @@ func TestActivityCheckpointBusyLockWarns(t *testing.T) {
 	refreshActivityCheckpoint(t.Context(), c, &stderr)
 	if !strings.Contains(stderr.String(), "could not save the activity checkpoint") {
 		t.Errorf("stderr = %q, want the warning", stderr.String())
+	}
+}
+
+// A state file of a newer schema costs the checkpoint silently: the
+// command's own write already refused it, and the file is left as it was.
+func TestActivityCheckpointNewerSchemaIsSilent(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	start := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	f.writeTranscript(t, transcriptTurn(start.Format(time.RFC3339Nano), "human", "go"))
+	path, err := workspace.SessionStatePath(f.root, modeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"schema":"niwa.session-state/v2","session_id":"` + modeTestSession + `",` +
+		`"ledger":[{"at":"2026-12-01T09:30:00Z","kind":"outside-resume"}]}`)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stderr strings.Builder
+	c, err := resolveDispatchedSession(f.root, "test", modeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshActivityCheckpoint(t.Context(), c, &stderr)
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing", stderr.String())
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, data) {
+		t.Errorf("the state file changed: %q, %v", after, err)
 	}
 }
