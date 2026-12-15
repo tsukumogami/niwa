@@ -133,7 +133,8 @@ Feature: a released squash-merged branch lets cleanup remove its instance
 
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
     Then the exit code is 0
-    When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
+    When I note the commit of branch "feature" of repo "tools/myapp" in the dispatch instance
+    And branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
     And branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
     And I run "niwa retire {instance}" on the worker
     Then the exit code is 0
@@ -149,6 +150,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     Then the exit code is 0
     And the output names the worker's instance
     And the output contains "tools/myapp branch feature"
+    And the output contains the noted commit
     And the output contains "https://github.com/acme/myapp/pull/7"
 
   Scenario: a retire that keeps the instance after writing the removal record takes the record back
@@ -195,3 +197,73 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release log" on the worker
     Then the exit code is 0
     And the output contains "no removal let released work go"
+
+  # Each proof the forge contradicts is refused with its own word, and
+  # nothing is recorded: the release log stays empty and cleanup still keeps
+  # the instance. The commit-not-in-pull-request word covers a head that
+  # doesn't hold the branch's commit and a compare the forge answers 422
+  # because it doesn't know the commit at all.
+  Scenario: a proof the forge contradicts is refused with its word and records nothing
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And pull request 8 is open with branch "feature" of repo "tools/myapp" in the dispatch instance as its head
+    And pull request 9 is merged into branch "release" with branch "feature" of repo "tools/myapp" in the dispatch instance as its head
+    And pull request 10 is merged into main with main as its head
+    And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 8" on the worker
+    Then the exit code is 1
+    And the error output contains "release-not-merged"
+    And the error output contains "https://github.com/acme/myapp/pull/8"
+    And the error output contains "nothing was recorded"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 9" on the worker
+    Then the exit code is 1
+    And the error output contains "release-wrong-base"
+    And the error output contains "https://github.com/acme/myapp/pull/9"
+    And the error output contains "nothing was recorded"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 10" on the worker
+    Then the exit code is 1
+    And the error output contains "release-commit-not-in-pr"
+    And the error output contains "https://github.com/acme/myapp/pull/10"
+    And the error output contains "nothing was recorded"
+
+    Given the fake forge answers a compare naming a commit it doesn't know with 422
+    When I run "niwa release add {instance} --repo tools/myapp --branch unreleased --pr 7" on the worker
+    Then the exit code is 1
+    And the error output contains "release-commit-not-in-pr"
+    And the error output contains "doesn't know commit"
+    And the error output contains "nothing was recorded"
+
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output contains "no removal let released work go"
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the error output contains "branch feature"
+    And the error output does not contain "would let go"
+    And the worker's instance directory and session record exist

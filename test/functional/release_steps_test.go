@@ -32,6 +32,11 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the https git server serves "([^"]*)" holding the fake forge's branches$`, theServerServesTheForgesBranches)
 	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance moves on by one commit$`, branchMovesOn)
 	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance moves back one commit$`, branchMovesBack)
+	ctx.Step(`^pull request (\d+) is merged into branch "([^"]*)" with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head$`, pullRequestIsMergedInto)
+	ctx.Step(`^pull request (\d+) is merged into main with main as its head$`, pullRequestIsMergedWithMainAsHead)
+	ctx.Step(`^the fake forge answers a compare naming a commit it doesn't know with 422$`, theFakeForgeAnswers422)
+	ctx.Step(`^I note the commit of branch "([^"]*)" of repo "([^"]*)" in the dispatch instance$`, iNoteTheCommit)
+	ctx.Step(`^the output contains the noted commit$`, theOutputContainsTheNotedCommit)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		if f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge); ok {
 			f.srv.Close()
@@ -52,12 +57,18 @@ type fakeForge struct {
 	mu    sync.Mutex
 	pulls map[int]fakePull
 	log   []string
+	// unknown422 answers a compare naming a commit the bare repository
+	// doesn't hold with 422, as GitHub does for some unknown commits,
+	// instead of 404.
+	unknown422 bool
 }
 
 type fakePull struct {
 	merged  bool
 	baseSHA string
 	headSHA string
+	// baseRef is the branch the pull request merged into; empty is main.
+	baseRef string
 }
 
 func forgeFrom(ctx context.Context) (*fakeForge, error) {
@@ -87,11 +98,15 @@ func (f *fakeForge) handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 			return
 		}
+		baseRef := p.baseRef
+		if baseRef == "" {
+			baseRef = "main"
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": n,
 			"merged": p.merged,
 			"base": map[string]any{
-				"ref": "main",
+				"ref": baseRef,
 				"sha": p.baseSHA,
 				"repo": map[string]any{
 					"full_name":      f.fullName,
@@ -104,12 +119,18 @@ func (f *fakeForge) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if m := forgeCompareRe.FindStringSubmatch(r.URL.Path); m != nil && m[1] == f.fullName {
 		base, head := m[2], m[3]
+		f.mu.Lock()
+		unknownStatus, unknownBody := http.StatusNotFound, `{"message":"Not Found"}`
+		if f.unknown422 {
+			unknownStatus, unknownBody = http.StatusUnprocessableEntity, `{"message":"No common ancestor"}`
+		}
+		f.mu.Unlock()
 		if _, err := proofGit(f.bare, "cat-file", "-e", base+"^{commit}"); err != nil {
-			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			http.Error(w, unknownBody, unknownStatus)
 			return
 		}
 		if _, err := proofGit(f.bare, "cat-file", "-e", head+"^{commit}"); err != nil {
-			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			http.Error(w, unknownBody, unknownStatus)
 			return
 		}
 		status := "diverged"
@@ -388,4 +409,94 @@ func branchMovesBack(ctx context.Context, branch, repo string) (context.Context,
 		}
 	}
 	return ctx, nil
+}
+
+// pullRequestIsMergedInto adds a merged pull request whose base is
+// baseRef, not the repository's default branch, and whose last head is the
+// branch's tip.
+func pullRequestIsMergedInto(ctx context.Context, n int, baseRef, branch, repo string) (context.Context, error) {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	head, err := proofGit(dir, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return ctx, err
+	}
+	base, err := proofGit(f.bare, "rev-parse", "refs/heads/main~1")
+	if err != nil {
+		return ctx, err
+	}
+	f.mu.Lock()
+	f.pulls[n] = fakePull{merged: true, baseSHA: base, headSHA: head, baseRef: baseRef}
+	f.mu.Unlock()
+	return ctx, nil
+}
+
+// pullRequestIsMergedWithMainAsHead adds a merged pull request into main
+// whose last head is main's tip and whose base is main's parent. A
+// squash-merged branch's own commit isn't in that head's history.
+func pullRequestIsMergedWithMainAsHead(ctx context.Context, n int) (context.Context, error) {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	head, err := proofGit(f.bare, "rev-parse", "refs/heads/main")
+	if err != nil {
+		return ctx, err
+	}
+	base, err := proofGit(f.bare, "rev-parse", "refs/heads/main~1")
+	if err != nil {
+		return ctx, err
+	}
+	f.mu.Lock()
+	f.pulls[n] = fakePull{merged: true, baseSHA: base, headSHA: head}
+	f.mu.Unlock()
+	return ctx, nil
+}
+
+func theFakeForgeAnswers422(ctx context.Context) error {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.unknown422 = true
+	f.mu.Unlock()
+	return nil
+}
+
+type notedCommitKey struct{}
+
+// iNoteTheCommit keeps the branch's commit for a later output check, which
+// can run after the instance holding the branch is gone.
+func iNoteTheCommit(ctx context.Context, branch, repo string) (context.Context, error) {
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	oid, err := proofGit(dir, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, notedCommitKey{}, strings.TrimSpace(oid)), nil
+}
+
+func theOutputContainsTheNotedCommit(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	oid, ok := ctx.Value(notedCommitKey{}).(string)
+	if !ok || oid == "" {
+		return fmt.Errorf("no commit was noted")
+	}
+	if !strings.Contains(s.stdout, oid) {
+		return fmt.Errorf("the output doesn't hold commit %s:\n%s", oid, s.stdout)
+	}
+	return nil
 }
