@@ -134,7 +134,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
     Then the exit code is 0
     When I note the commit of branch "feature" of repo "tools/myapp" in the dispatch instance
-    And branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
+    When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
     And branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
     And I run "niwa retire {instance}" on the worker
     Then the exit code is 0
