@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,7 +8,55 @@ import (
 	"testing"
 )
 
+// noClaudeConfigDir clears CLAUDE_CONFIG_DIR for the test, so the claude dir
+// discovery reads is the fixture home's .claude.
+func noClaudeConfigDir(t *testing.T) {
+	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+}
+
+// writeSessionFile writes the session file Claude Code keeps for this test
+// process's parent under claudeDir/sessions, the first level of the walk.
+func writeSessionFile(t *testing.T, claudeDir string, sf claudeSessionFile) {
+	t.Helper()
+	sessionsDir := filepath.Join(claudeDir, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(sf)
+	path := filepath.Join(sessionsDir, fmt.Sprintf("%d.json", os.Getppid()))
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeTranscript writes a transcript named sessionID in the project
+// directory Claude Code keeps cwd's sessions in under claudeDir.
+func writeTranscript(t *testing.T, claudeDir, projectDirName, sessionID string) {
+	t.Helper()
+	projectDir := filepath.Join(claudeDir, "projects", projectDirName)
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, sessionID+".jsonl"), []byte(`{"event":"test"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dashEncoded is Claude Code's project directory name for cwd, spelled out
+// here rather than through the encoder so the test pins the rule.
+func dashEncoded(cwd string) string {
+	b := []byte(cwd)
+	for i, c := range b {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			b[i] = '-'
+		}
+	}
+	return string(b)
+}
+
 func TestDiscoverClaudeSessionID_Tier1_EnvVar(t *testing.T) {
+	noClaudeConfigDir(t)
 	t.Setenv("CLAUDE_SESSION_ID", "valid-session-id-abc1")
 
 	got := DiscoverClaudeSessionID(t.TempDir(), t.TempDir())
@@ -19,6 +66,7 @@ func TestDiscoverClaudeSessionID_Tier1_EnvVar(t *testing.T) {
 }
 
 func TestDiscoverClaudeSessionID_Tier1_InvalidEnvVar_FallsThrough(t *testing.T) {
+	noClaudeConfigDir(t)
 	t.Setenv("CLAUDE_SESSION_ID", "bad!")
 
 	// Should fall through all tiers and return "" since no fixtures exist.
@@ -29,47 +77,47 @@ func TestDiscoverClaudeSessionID_Tier1_InvalidEnvVar_FallsThrough(t *testing.T) 
 }
 
 func TestDiscoverClaudeSessionID_Tier2_PPIDWalk(t *testing.T) {
-	homeDir := t.TempDir()
-	cwd := t.TempDir()
+	t.Setenv("CLAUDE_SESSION_ID", "")
+	t.Run("CLAUDE_CONFIG_DIR unset", func(t *testing.T) {
+		noClaudeConfigDir(t)
+		homeDir, cwd := t.TempDir(), t.TempDir()
+		writeSessionFile(t, filepath.Join(homeDir, ".claude"), claudeSessionFile{SessionID: "tier2-session-id-abcdef", CWD: cwd})
 
-	// The test process's PPID is what DiscoverClaudeSessionID will look up
-	// at the first iteration of the walk: pid = os.Getpid() → ppid = os.Getppid().
-	ppid := os.Getppid()
-	sessionsDir := filepath.Join(homeDir, ".claude", "sessions")
-	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != "tier2-session-id-abcdef" {
+			t.Errorf("got %q, want %q", got, "tier2-session-id-abcdef")
+		}
+	})
+	t.Run("CLAUDE_CONFIG_DIR set", func(t *testing.T) {
+		homeDir, cwd, config := t.TempDir(), t.TempDir(), t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", config)
+		writeSessionFile(t, config, claudeSessionFile{SessionID: "tier2-config-dir-abcdef", CWD: cwd})
+		// A session file under home's .claude is not the one Claude Code
+		// keeps while CLAUDE_CONFIG_DIR is set.
+		writeSessionFile(t, filepath.Join(homeDir, ".claude"), claudeSessionFile{SessionID: "tier2-home-dir-abcdef", CWD: cwd})
 
-	sf := claudeSessionFile{SessionID: "tier2-session-id-abcdef", CWD: cwd}
-	data, _ := json.Marshal(sf)
-	path := filepath.Join(sessionsDir, fmt.Sprintf("%d.json", ppid))
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != "tier2-config-dir-abcdef" {
+			t.Errorf("got %q, want %q", got, "tier2-config-dir-abcdef")
+		}
+	})
+	t.Run("CLAUDE_CONFIG_DIR relative reads as unset", func(t *testing.T) {
+		homeDir, cwd := t.TempDir(), t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", "relative/config")
+		writeSessionFile(t, filepath.Join(homeDir, ".claude"), claudeSessionFile{SessionID: "tier2-relative-abcdef", CWD: cwd})
 
-	got := DiscoverClaudeSessionID(homeDir, cwd)
-	if got != "tier2-session-id-abcdef" {
-		t.Errorf("got %q, want %q", got, "tier2-session-id-abcdef")
-	}
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != "tier2-relative-abcdef" {
+			t.Errorf("got %q, want %q", got, "tier2-relative-abcdef")
+		}
+	})
 }
 
 func TestDiscoverClaudeSessionID_Tier2_CwdMismatch_FallsThrough(t *testing.T) {
+	noClaudeConfigDir(t)
+	t.Setenv("CLAUDE_SESSION_ID", "")
 	homeDir := t.TempDir()
 	cwd := t.TempDir()
 
-	ppid := os.Getppid()
-	sessionsDir := filepath.Join(homeDir, ".claude", "sessions")
-	if err := os.MkdirAll(sessionsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	// Write file with wrong cwd.
-	sf := claudeSessionFile{SessionID: "tier2-session-id-abcdef", CWD: "/wrong/path"}
-	data, _ := json.Marshal(sf)
-	path := filepath.Join(sessionsDir, fmt.Sprintf("%d.json", ppid))
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeSessionFile(t, filepath.Join(homeDir, ".claude"), claudeSessionFile{SessionID: "tier2-session-id-abcdef", CWD: "/wrong/path"})
 
 	// No tier 3 fixtures, so should return "".
 	got := DiscoverClaudeSessionID(homeDir, cwd)
@@ -79,28 +127,64 @@ func TestDiscoverClaudeSessionID_Tier2_CwdMismatch_FallsThrough(t *testing.T) {
 }
 
 func TestDiscoverClaudeSessionID_Tier3_ProjectScan(t *testing.T) {
+	t.Setenv("CLAUDE_SESSION_ID", "")
+	const sessionID = "tier3sessionidabcdef"
+	t.Run("CLAUDE_CONFIG_DIR unset", func(t *testing.T) {
+		noClaudeConfigDir(t)
+		homeDir, cwd := t.TempDir(), t.TempDir()
+		writeTranscript(t, filepath.Join(homeDir, ".claude"), dashEncoded(cwd), sessionID)
+
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != sessionID {
+			t.Errorf("got %q, want %q", got, sessionID)
+		}
+	})
+	t.Run("CLAUDE_CONFIG_DIR set", func(t *testing.T) {
+		homeDir, cwd, config := t.TempDir(), t.TempDir(), t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", config)
+		writeTranscript(t, config, dashEncoded(cwd), sessionID)
+
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != sessionID {
+			t.Errorf("got %q, want %q", got, sessionID)
+		}
+	})
+	t.Run("CLAUDE_CONFIG_DIR set ignores home", func(t *testing.T) {
+		homeDir, cwd, config := t.TempDir(), t.TempDir(), t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", config)
+		writeTranscript(t, filepath.Join(homeDir, ".claude"), dashEncoded(cwd), sessionID)
+
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != "" {
+			t.Errorf("got %q from home's .claude, want empty", got)
+		}
+	})
+	t.Run("CLAUDE_CONFIG_DIR relative reads as unset", func(t *testing.T) {
+		homeDir, cwd := t.TempDir(), t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", "relative/config")
+		writeTranscript(t, filepath.Join(homeDir, ".claude"), dashEncoded(cwd), sessionID)
+
+		if got := DiscoverClaudeSessionID(homeDir, cwd); got != sessionID {
+			t.Errorf("got %q, want %q", got, sessionID)
+		}
+	})
+}
+
+// The scan reads the project directory Claude Code names with its dash
+// encoding (the one transcript paths use), not a base64 encoding of the cwd.
+func TestDiscoverClaudeSessionID_Tier3_ProjectDirEncoding(t *testing.T) {
+	noClaudeConfigDir(t)
+	t.Setenv("CLAUDE_SESSION_ID", "")
 	homeDir := t.TempDir()
-	cwd := t.TempDir()
+	cwd := filepath.Join(t.TempDir(), "my.repo_dir")
+	const sessionID = "tier3encodingabcdef"
+	writeTranscript(t, filepath.Join(homeDir, ".claude"), dashEncoded(cwd), sessionID)
 
-	encoded := base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString([]byte(cwd))
-	projectDir := filepath.Join(homeDir, ".claude", "projects", encoded)
-	if err := os.MkdirAll(projectDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	sessionID := "tier3sessionidabcdef"
-	jsonlPath := filepath.Join(projectDir, sessionID+".jsonl")
-	if err := os.WriteFile(jsonlPath, []byte(`{"event":"test"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	got := DiscoverClaudeSessionID(homeDir, cwd)
-	if got != sessionID {
+	if got := DiscoverClaudeSessionID(homeDir, cwd); got != sessionID {
 		t.Errorf("got %q, want %q", got, sessionID)
 	}
 }
 
 func TestDiscoverClaudeSessionID_NoFixture_ReturnsEmpty(t *testing.T) {
+	noClaudeConfigDir(t)
+	t.Setenv("CLAUDE_SESSION_ID", "")
 	got := DiscoverClaudeSessionID(t.TempDir(), t.TempDir())
 	if got != "" {
 		t.Errorf("expected empty, got %q", got)

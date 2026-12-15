@@ -191,13 +191,74 @@ func TestInstall_ReadOnlyHomeFailsGracefully(t *testing.T) {
 // component.
 func TestInstallPath_ComputedFromHomeOnly(t *testing.T) {
 	home := t.TempDir()
-	got, err := InstallPath(home)
+	got, err := InstallPath(home, nil)
 	if err != nil {
 		t.Fatalf("InstallPath: %v", err)
 	}
 	if want := installPathUnder(home); got != want {
 		t.Errorf("InstallPath = %q, want %q", got, want)
 	}
+}
+
+// configDirEnv is an environment holding only CLAUDE_CONFIG_DIR=v.
+func configDirEnv(v string) func(string) string {
+	return func(name string) string {
+		if name == "CLAUDE_CONFIG_DIR" {
+			return v
+		}
+		return ""
+	}
+}
+
+// TestInstallPath_FollowsClaudeConfigDir: the plugin lands in Claude
+// Code's config directory, which is CLAUDE_CONFIG_DIR when it is an
+// absolute path and home's .claude when it is unset or relative.
+func TestInstallPath_FollowsClaudeConfigDir(t *testing.T) {
+	home := t.TempDir()
+	config := t.TempDir()
+	cases := []struct {
+		name, config, want string
+	}{
+		{"unset", "", installPathUnder(home)},
+		{"set", config, filepath.Join(config, "plugins", "marketplaces", "niwa")},
+		{"relative", "relative/config", installPathUnder(home)},
+	}
+	for _, c := range cases {
+		got, err := InstallPath(home, configDirEnv(c.config))
+		if err != nil {
+			t.Fatalf("%s: InstallPath: %v", c.name, err)
+		}
+		if got != c.want {
+			t.Errorf("%s: InstallPath = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestInstall_UnderClaudeConfigDir installs through os.Getenv, the way
+// the CLI wires it, with CLAUDE_CONFIG_DIR set and unset.
+func TestInstall_UnderClaudeConfigDir(t *testing.T) {
+	t.Run("set", func(t *testing.T) {
+		home := t.TempDir()
+		config := t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", config)
+		action, err := Install(home, InstallOpts{Getenv: os.Getenv})
+		if err != nil || action != Installed {
+			t.Fatalf("Install = %v, %v; want Installed", action, err)
+		}
+		readManifestAt(t, filepath.Join(config, "plugins", "marketplaces", "niwa"))
+		if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
+			t.Errorf("home's .claude was touched with CLAUDE_CONFIG_DIR set: %v", err)
+		}
+	})
+	t.Run("unset", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		action, err := Install(home, InstallOpts{Getenv: os.Getenv})
+		if err != nil || action != Installed {
+			t.Fatalf("Install = %v, %v; want Installed", action, err)
+		}
+		readManifestAt(t, installPathUnder(home))
+	})
 }
 
 // TestMaterializeTo_WritesTheEmbeddedTree pins the export the

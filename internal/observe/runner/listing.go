@@ -9,13 +9,21 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 )
 
-// DaemonLog is the runner's daemon log under home. The watcher reads it, and
-// this package is the one that names the runner's own files, so the path is
-// spelled here.
-func DaemonLog(home string) string {
-	return filepath.Join(home, ".claude", "daemon.log")
+// DaemonLog is the runner's daemon log in Claude Code's config directory:
+// $CLAUDE_CONFIG_DIR, read through getenv, when it is an absolute path, and
+// home's .claude otherwise (claudeconfig.Dir). The watcher reads it, and this
+// package is the one that names the runner's own files, so the file name is
+// spelled here. It is "" when there is no directory to name it under.
+func DaemonLog(home string, getenv func(string) string) string {
+	dir := claudeconfig.Dir(home, getenv)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "daemon.log")
 }
 
 // Row is one session of the runner's listing, reduced to the fields the

@@ -34,7 +34,9 @@ var pluginsInstallCmd = &cobra.Command{
 	Use:   "install",
 	Short: "Install the embedded niwa Claude Code plugin",
 	Long: `Install the embedded niwa Claude Code plugin under
-~/.claude/plugins/marketplaces/niwa/.
+~/.claude/plugins/marketplaces/niwa/, or under
+$CLAUDE_CONFIG_DIR/plugins/marketplaces/niwa/ when CLAUDE_CONFIG_DIR
+is set to an absolute path.
 
 Use this when you previously opted out of the auto-install path
 (via --no-install-plugins or auto_install_plugins = false) and
@@ -50,7 +52,7 @@ func runPluginsInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("installing niwa plugin: resolving the home directory: %w", err)
 	}
-	action, err := plugin.Install(home, plugin.InstallOpts{SkipInstall: false})
+	action, err := plugin.Install(home, plugin.InstallOpts{SkipInstall: false, Getenv: os.Getenv})
 	if err != nil {
 		return fmt.Errorf("installing niwa plugin: %w", err)
 	}

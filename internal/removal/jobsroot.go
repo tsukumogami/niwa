@@ -33,5 +33,9 @@ func ResolveJobsRoot(lookup func(string) (string, bool), home string) (string, e
 	if home == "" || !filepath.IsAbs(home) {
 		return "", errors.New("the home directory can't be resolved, so the jobs root is unknown")
 	}
+	// Not claudeconfig.Dir: that reads a relative CLAUDE_CONFIG_DIR as unset,
+	// and a removal pass that fell back to ~/.claude/jobs would find no job
+	// entry for a session living elsewhere and take it for gone. The checks
+	// above refuse such a value instead.
 	return filepath.Join(home, ".claude", "jobs"), nil
 }

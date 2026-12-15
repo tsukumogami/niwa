@@ -509,6 +509,8 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 // (see recordReviewSettings), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
 func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
+	// The instance's project .claude, not Claude Code's config directory, so
+	// CLAUDE_CONFIG_DIR doesn't apply.
 	claudeDir := filepath.Join(instancePath, ".claude")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
 	settings := map[string]any{}
@@ -936,6 +938,7 @@ func checkLocalSettingsSource(claudeDir string) error {
 // it stops the review session, so a re-apply that would refuse never costs
 // the session its process.
 func CheckReviewSettingsSources(instancePath string) error {
+	// The instance's project .claude, as in ApplyReviewSettings.
 	claudeDir := filepath.Join(instancePath, ".claude")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
 	if data, err := os.ReadFile(settingsPath); err == nil {
