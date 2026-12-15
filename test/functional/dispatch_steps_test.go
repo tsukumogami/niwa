@@ -42,7 +42,10 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 //     instead of using the pinned one, so several concurrent launches produce
 //     several distinct sessions (see dispatchFakeClaudeMintedSession);
 //   - "launch-fail": --bg exits non-zero, writing nothing (the induced launch
-//     failure that must roll the instance back).
+//     failure that must roll the instance back);
+//   - "refuse-in": as "mint", except a --bg whose working directory contains
+//     $FAKE_CLAUDE_REFUSE_IN prints "Workspace not trusted" and exits 1, as
+//     Claude Code refuses a launch in an untrusted workspace.
 //
 // Every --bg also records its OTEL_RESOURCE_ATTRIBUTES, when it has one, at
 // $HOME/dispatch-launch-otel, for the lineage scenarios, and its
@@ -84,7 +87,7 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // real code path fails loudly rather than silently hitting the network.
 func dispatchFakeClaudeScript(behaviour string) string {
 	pickSession := `  sid="${FAKE_CLAUDE_SESSION_ID:-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}"`
-	if behaviour == dispatchFakeClaudeMintedSession {
+	if behaviour == dispatchFakeClaudeMintedSession || behaviour == dispatchFakeClaudeRefuseIn {
 		// A fresh id per invocation, so concurrent launches cannot collide on
 		// one job-state directory: the kernel's own generator on Linux, and
 		// uuidgen where there is no /proc (macOS), lowercased because macOS
@@ -126,6 +129,18 @@ func dispatchFakeClaudeScript(behaviour string) string {
 	if behaviour == "launch-fail" {
 		bg = `  echo "fake claude: induced launch failure" >&2
   exit 1`
+	}
+	if behaviour == dispatchFakeClaudeRefuseIn {
+		// Refuse the way Claude Code refuses an untrusted workspace, but only
+		// for a launch whose working directory contains the scenario's
+		// marker; every other launch mints a session as "mint" does.
+		bg = `  case "$(pwd)" in
+    *"$FAKE_CLAUDE_REFUSE_IN"*)
+      echo "Workspace not trusted" >&2
+      exit 1
+      ;;
+  esac
+` + bg
 	}
 	return fmt.Sprintf(`#!/bin/sh
 jobs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs"
@@ -199,6 +214,26 @@ esac
 // that mints its own session id per launch. It is a constant because the step
 // that selects it and the script that branches on it have to agree.
 const dispatchFakeClaudeMintedSession = "mint"
+
+// dispatchFakeClaudeRefuseIn is the behaviour name for the fake claude that
+// refuses the launches whose working directory contains $FAKE_CLAUDE_REFUSE_IN
+// and mints a session for every other one.
+const dispatchFakeClaudeRefuseIn = "refuse-in"
+
+// aFakeClaudeThatRefusesLaunchesIn installs the refusing fake claude: a launch
+// in a directory whose path contains marker is refused with "Workspace not
+// trusted"; any other launch mints its own session.
+func aFakeClaudeThatRefusesLaunchesIn(ctx context.Context, marker string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if err := installDispatchFakeClaude(s, dispatchFakeClaudeRefuseIn); err != nil {
+		return ctx, err
+	}
+	s.envOverrides["FAKE_CLAUDE_REFUSE_IN"] = marker
+	return ctx, nil
+}
 
 // installDispatchFakeClaude writes the fake claude with the given behaviour into
 // a scenario-local bin dir and prepends it to PATH for every subsequent niwa
@@ -739,6 +774,7 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a fake claude for dispatch with session "([^"]*)"$`, aFakeClaudeForDispatchWithSession)
 	ctx.Step(`^a fake claude for dispatch that fails to launch$`, aFakeClaudeForDispatchThatFailsToLaunch)
 	ctx.Step(`^a fake claude for dispatch that mints a new session per launch$`, aFakeClaudeForDispatchThatMintsASessionPerLaunch)
+	ctx.Step(`^a fake claude that refuses launches in directories containing "([^"]*)"$`, aFakeClaudeThatRefusesLaunchesIn)
 	ctx.Step(`^I run "([^"]*)" from the workspace root$`, iRunCommandFromTheWorkspaceRoot)
 	ctx.Step(`^a dispatch instance was created with a well-formed instance file$`, aDispatchInstanceWasCreatedWithAWellFormedInstanceFile)
 	ctx.Step(`^the dispatch instance still exists$`, theDispatchInstanceStillExists)
