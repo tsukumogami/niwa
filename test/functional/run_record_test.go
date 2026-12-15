@@ -214,8 +214,10 @@ func (r *runRecord) lookup(feature, scenario string) (scenarioRecord, bool) {
 	return scenarioRecord{outcome: sr.outcome, reasons: append([]string(nil), sr.reasons...)}, true
 }
 
-// exemptStatus is the status word an exemption line prints. A scenario that
-// passed or failed ran; godog reports the failure itself.
+// exemptStatus is the status word an exemption line prints, one of ran,
+// pending, skipped or not selected. A scenario that passed or failed ran;
+// godog reports the failure itself. An undefined step prints as pending: its
+// step has no code yet either way, and report names it as a problem anyway.
 func exemptStatus(sr scenarioRecord, selected bool) string {
 	if !selected {
 		return "not selected"
@@ -223,10 +225,8 @@ func exemptStatus(sr scenarioRecord, selected bool) string {
 	switch sr.outcome {
 	case outcomeSkipped:
 		return "skipped"
-	case outcomePending:
+	case outcomePending, outcomeUndefined:
 		return "pending"
-	case outcomeUndefined:
-		return "undefined"
 	default:
 		return "ran"
 	}
@@ -288,8 +288,10 @@ func TestRunRecordReport(t *testing.T) {
 		{Feature: "features/a.feature", Scenario: "exempt ran", Reason: "needs y; runs in: Job"},
 		{Feature: "features/a.feature", Scenario: "exempt pending", Reason: "needs z; runs in: none"},
 		{Feature: "features/a.feature", Scenario: "exempt absent", Reason: "needs w; runs in: none"},
+		{Feature: "features/a.feature", Scenario: "exempt undefined", Reason: "needs v; runs in: none"},
 	}
 	r := newRunRecord(table)
+	r.record(scenarioKey("features/a.feature", "exempt undefined"), outcomeUndefined, "undefined step: v")
 	r.record(scenarioKey("features/a.feature", "exempt skipped"), outcomeSkipped, "no x here")
 	r.record(scenarioKey("features/a.feature", "exempt ran"), outcomePassed, "")
 	r.record(scenarioKey("features/a.feature", "exempt pending"), outcomePending, "pending step: z")
@@ -309,12 +311,14 @@ func TestRunRecordReport(t *testing.T) {
 		`exempt: features/a.feature: "exempt ran": ran: needs y; runs in: Job`,
 		`exempt: features/a.feature: "exempt pending": pending: needs z; runs in: none`,
 		`exempt: features/a.feature: "exempt absent": not selected: needs w; runs in: none`,
+		`exempt: features/a.feature: "exempt undefined": pending: needs v; runs in: none`,
 	}
 	if got := strings.Split(strings.TrimRight(out.String(), "\n"), "\n"); strings.Join(got, "\n") != strings.Join(wantLines, "\n") {
 		t.Errorf("exemption record:\n%s\nwant:\n%s", out.String(), strings.Join(wantLines, "\n"))
 	}
 
 	wantProblems := []string{
+		`undefined scenario: features/a.feature: "exempt undefined": undefined step: v`,
 		`pending scenario: features/b.feature: "plain pending": pending step: p`,
 		`undefined scenario: features/b.feature: "plain undefined": undefined step: u`,
 		`pending scenario: features/b.feature: "outline": pending step: row two; row three skipped`,

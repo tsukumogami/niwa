@@ -1783,8 +1783,8 @@ func thePrintedResumeCommandGrantsTheInstance(ctx context.Context, handle string
 
 // codexIsAvailable gates the live scenarios: `codex` on PATH and a login the
 // session can actually use. Either one missing skips the scenario with a
-// reason rather than failing it (the scenario is in the exemptions table), so the @critical set stays offline and CI stays green
-// with neither present.
+// reason rather than failing it (the scenario is in the exemptions table), so
+// the @critical set stays offline and CI stays green with neither present.
 //
 // The login needs seeding because the sandbox redirects $HOME, and that
 // redirection is the point: niwa's trust entries have to land in a config the
