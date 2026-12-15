@@ -281,7 +281,7 @@ jobs:
           fi
         env:
           INFISICAL_CLIENT_ID: ${{ secrets.INFISICAL_CLIENT_ID }}
-          INFISICAL_CLI_VERSION: 0.43.132
+          INFISICAL_CLI_VERSION: 0.0.0-nonexistent
           GITHUB_TOKEN: ${{ github.token }}
           TSUKU_NO_TELEMETRY: "1"
 
