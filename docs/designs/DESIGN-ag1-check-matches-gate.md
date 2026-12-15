@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The bound lookup that `niwa authority check`, the gate hook and `niwa gate
   explain` share builds a bound session's point answers from the level its
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
