@@ -65,7 +65,7 @@ What this design has to answer, carried from the PRD:
   author exclusion `on`, source `holds <held>; needs <authority>`, in the
   gate's exact words. That source wins over a level narrowing.
 - Every other point name, including `teardown`, `observe-unstick` and
-  operation names, stays level-only. Held grants answer as today.
+  operation names, stays level-only. Held grants answer as today, apart from the narrowed level.
 - The gate's verdict table is unchanged. `niwa authority show` and `niwa
   authority decide` stay record readers and say so in their help.
 - No new vocabulary, no JSON field added or removed, schema
@@ -80,9 +80,9 @@ What this design has to answer, carried from the PRD:
   byte for byte. `internal/authority` can't import `internal/gate` (the gate
   imports authority), so the text needs one owner both can use.
 - **No new failure mode.** `bindToRecord` already loads the authority policy
-  to resolve the grant, and fails the lookup when it can't. Reading the level
-  ceiling must not add a second load that can fail differently or see a
-  different file.
+  to resolve the grant, and fails the lookup when it can't. The level ceiling
+  must come from that same load, so it can't fail differently or see a
+  different file state than the grant.
 - **Byte-identical when nothing narrows.** The unnarrowed path is covered by
   existing tests and read by shirabe's scripts; it must not shift a byte.
 - **Small, reviewable change.** The fix should land as one pull request in
@@ -106,26 +106,39 @@ fails the lookup when that policy can't load.
 
 Key assumptions:
 
-- The CLI reader answers the level ceiling from the same `loadPolicy` and
-  `EffectivePolicy` it uses for the grant, so a policy that loads for one
-  loads for the other.
+- `NoRecordLevel` returns `EffectivePolicy(policy).LevelCeiling` and its
+  source, from the same `loadPolicy` the grant uses.
 - `EffectivePolicy`'s tie rule (machine, then overlay, then workspace) is the
   one the PRD asks for.
 - Levels order autonomous, supervised, strict, so `Narrower` is the maximum.
 
-#### Chosen: Narrow the record in bindToRecord from a new BindReader.LevelCeiling
+#### Chosen: Narrow the record in bindToRecord from the existing NoRecordLevel, on one policy load
 
-`BindReader` gains `LevelCeiling(root string) (Level, Layer, error)`, beside
-`Grant`. `bindToRecord` calls it after `Grant` and, when the ceiling is
-strictly stricter than `rec.Level`, sets `rec.Level` and `rec.LevelSource` to
-the ceiling and its layer before calling `CheckBound`. Every level-answered
-point, the `level` line and the gate's level-settled reason then read the
-narrowed level with no other change. When the ceiling isn't stricter the
-record is passed through untouched, so the output is byte-identical. An
-error from `LevelCeiling` fails the lookup the way an error from `Grant` does.
+`BindReader` already has `NoRecordLevel(dir) (Level, Layer, error)`, which
+the not-dispatched path uses and which `cliBindReader` answers with
+`BuildPolicyReport(policy).NoFlagLevel` and its source, that is
+`EffectivePolicy(policy).LevelCeiling` and `LevelCeilingSource`. That is
+exactly the ceiling this design needs, so no new interface method is added.
+`bindToRecord` calls `r.NoRecordLevel(inst.WorkspaceRoot)` after `r.Grant`
+and, when the returned level is strictly stricter than `rec.Level`, sets
+`rec.Level` and `rec.LevelSource` to it and its layer (both already `Level`
+and `Layer`, so no conversion) before calling `CheckBound`. When it isn't
+stricter the record passes through untouched, so the output is
+byte-identical. An error fails the lookup the way an error from `Grant` does.
+
+To keep the grant and the level on one snapshot, `cliBindReader` loads the
+policy at most once per lookup. The gate already builds its reader with the
+policy it loaded (`gateBindReader` in `internal/cli/gate.go` passes
+`cliBindReader{policy: p}`); the check's reader, built as `cliBindReader{}`
+in `authority_check.go`, gets a per-lookup memo, so `Grant` and
+`NoRecordLevel` read the same loaded policy.
 
 #### Alternatives Considered
 
+- **A new `BindReader.LevelCeiling` method.** Same value as `NoRecordLevel`
+  under a second name, and every `BindReader` implementer (the CLI reader and
+  the fakes in `bind_test.go` and `gate_test.go`) would need it. Rejected once
+  the existing method was found to return the same ceiling.
 - **Narrow in each CLI caller after Bind.** Three call sites in `internal/cli`
   would each repeat the rule, and observe-unstick, which calls `Bind` too,
   would be missed. Rejected: it reintroduces the per-reader drift this fix
@@ -135,8 +148,6 @@ error from `LevelCeiling` fails the lookup the way an error from `Grant` does.
   too. Rejected as a wider signature change for the same effect.
 - **Re-resolve only in the gate.** The check would keep answering from the
   record and disagree with the gate, the failure #787 reports. Rejected.
-- **Return the level from Grant.** Changing `Grant`'s signature touches every
-  fake for no gain over a sibling method. Rejected.
 
 ### Decision 2: How the not-held point answer is produced
 
@@ -192,6 +203,10 @@ now answers `person` with that same text. For #930 both move together. The
 shared lookup narrows the level, so the check's `level` line and point answers
 and the gate's level-settled verdicts change at the same moment.
 
+Narrowing applies only on the bound path. A not-dispatched session already
+answers from `NoRecordLevel`, the live level, and a record-unusable session
+already answers strict.
+
 The two choices compose without conflict. Decision 1 changes only `rec.Level`
 and `rec.LevelSource`, and Decision 2 reads only `rec.Grant` and the point
 name. A not-held point keeps its grant source even when the level is also
@@ -208,133 +223,153 @@ the gate chooses a verdict changes.
 ### Components
 
 - `internal/authority/bind.go`, `bindToRecord`: after `r.Grant`, calls
-  `r.LevelCeiling(inst.WorkspaceRoot)`; when the returned level is stricter
+  `r.NoRecordLevel(inst.WorkspaceRoot)`; when the returned level is stricter
   than `rec.Level`, sets `rec.Level, rec.LevelSource` to it and its layer.
-- `internal/authority/bind.go`, `BindReader`: new method `LevelCeiling(root
-  string) (Level, Layer, error)`, documented as the current effective level
-  ceiling and the layer that set it, with no narrowing (autonomous) when no
-  layer sets a level.
-- `internal/cli/authority_check.go`, `cliBindReader.LevelCeiling`: loads the
-  policy through `loadPolicy` and returns `EffectivePolicy(p).LevelCeiling`
-  and `LevelCeilingSource`. When no layer sets a level, `EffectivePolicy`
-  returns autonomous from `built-in`, which is never stricter than a record,
-  so nothing is narrowed.
-- `internal/authority/vocab.go`: `PointAuthority(name)` (the six-name table)
-  and `NotHeldText(held, a)`.
-- `internal/authority/check.go`, `CheckBound`: for each point, a not-held
-  mapped point answers `CheckPoint{Point: p, Decider: "person",
-  AuthorExclusion: "on", Source: NotHeldText(held, a)}`, where `held` is the
-  known authorities of `rec.Grant` in grant order; every other point is
-  `PointAnswer(Decide(...))` as today.
-- `internal/gate/reasons.go`, `notHeldReason`: built from
-  `authority.NotHeldText`.
+  `BindReader`'s interface doesn't change; the comment on `NoRecordLevel`
+  gains that the bound path narrows with it too.
+- `internal/cli/authority_check.go`, `cliBindReader`: when built without a
+  policy, it memoizes the first `loadPolicy` result per directory for the
+  life of the reader, so `Grant` and `NoRecordLevel` in one lookup share one
+  load and one error. `EffectivePolicy` returns autonomous from `built-in`
+  when no layer sets a level; that is never stricter than a record, so
+  nothing is narrowed. The loader already rejects a level value outside
+  `autonomous`, `supervised` and `strict`, so no unknown level reaches the
+  comparison.
+- `internal/authority/vocab.go`: `PointAuthority(name)` (the six-name table),
+  `KnownHeld(grant []GrantEntry) []Authority` (the grant's known
+  authorities in grant order) and `NotHeldText(held, a)`.
+- `internal/authority/check.go`, `CheckBound`: for each point, a mapped point
+  whose authority isn't in `KnownHeld(rec.Grant)` answers
+  `CheckPoint{Point: p, Decider: "person", AuthorExclusion: "on", Source:
+  NotHeldText(held, a)}`, with `p` as asked and nothing of `p` in the source;
+  every other point is `PointAnswer(Decide(...))` as today.
+- `internal/gate/decide.go`, `BindingFromCheck`: builds `Held` with
+  `authority.KnownHeld`'s rule over the document's grant, so the check and
+  the gate use one definition of the held list.
+- `internal/gate/reasons.go`, `notHeldReason`: `authority.NotHeldText(held,
+  a) + " (" + kind + ")"`.
 - Help text: `niwa authority check` (`authority_check.go`), `niwa authority
   show` and `niwa authority decide` (`authority_show.go`), and
   `docs/guides/authority-grants.md`.
-- Test fakes implementing `BindReader` gain `LevelCeiling`, returning
-  autonomous from `built-in` unless a test sets it.
 
 ### Key Interfaces
 
 ```go
-// BindReader, new method.
-LevelCeiling(root string) (Level, Layer, error)
-
 // vocab.go
 func PointAuthority(name string) (Authority, bool)
+func KnownHeld(grant []GrantEntry) []Authority
 func NotHeldText(held []Authority, a Authority) string
 ```
 
 `PointAuthority` matches names exactly: `Release`, `merges` and
 `release-create` don't map. `NotHeldText` renders an empty list as `none`
 and joins with commas and no spaces, which is what the gate's
-`authorityList` does today.
+`authorityList` does today. The JSON encoder escapes every string it writes,
+as it does now.
 
 ### Data Flow
 
 1. A reader calls `Bind(sessionID, inst, points, reader)`.
 2. `bindToRecord` reads the record, replaces `rec.Grant` with the live grant,
-   and narrows `rec.Level` from `LevelCeiling` when the ceiling is stricter.
+   and narrows `rec.Level` from `NoRecordLevel` when the ceiling is stricter,
+   both from one policy load.
 3. `CheckBound` builds the document: `level` and `level_source` from the
    narrowed record, the grant list from the live grant, and each point either
    from the not-held branch or from `Decide` at the narrowed level.
 4. `niwa authority check` prints the document. The gate hook and gate explain
    build `gate.Binding` from it: `Held` from the grant, `Points` keyed by
    authority name, `Level` from the narrowed level. The verdict table checks
-   `Held` first and refuses with `NotHeldText(...) + " (kind)"`. For a held
-   authority it reads the point, which now carries the narrowed decider, and
-   the level-settled reason names the narrowed level.
+   `Held` first and refuses with `NotHeldText(...) + " (kind)"`, never
+   reading the point for a not-held authority. For a held authority it reads
+   the point, which now carries the narrowed decider, and the level-settled
+   reason names the narrowed level.
 
 ## Implementation Approach
 
 ### Phase 1: Live level in the bound lookup
 
-Add `BindReader.LevelCeiling`, implement it on `cliBindReader`, narrow in
-`bindToRecord`, and update the test fakes. Add tests for lowering through the
-machine, overlay and workspace, for the tie rule, for raising, and for the
-record-level by machine-level matrix. Add a gate test showing `gh pr merge`
-denied with `level strict; merge-pr settled by person` after the machine is
-lowered.
+Narrow in `bindToRecord` from `NoRecordLevel`, and memoize the policy load in
+the check's `cliBindReader`. Add tests for lowering through the machine,
+overlay and workspace, for both tie orders, for raising, and for every
+record level against every machine level. Add gate tests showing `gh pr
+merge` denied with `level strict; merge-pr settled by person` after the
+machine is lowered, and a policy that fails to load denying.
 
 Deliverables:
-- `internal/authority/bind.go`, `internal/cli/authority_check.go`, fakes in
-  `internal/authority` and `internal/cli` tests.
+- `internal/authority/bind.go`, `internal/cli/authority_check.go`, tests in
+  `internal/authority/bind_test.go`, `internal/cli/gate_test.go` and the
+  check's tests.
 
 ### Phase 2: Not-held grant points
 
-Add `PointAuthority` and `NotHeldText`, use them in `CheckBound`, and rebuild
-the gate's `notHeldReason` on `NotHeldText`. Add tests for each not-held
-case the PRD lists (including the out-of-order grant and the
-dispatcher-narrowed grant), the short names, the near-miss names, the
-not-held-and-narrowed case, and gate explain agreeing with the hook.
+Add `PointAuthority`, `KnownHeld` and `NotHeldText`, use them in
+`CheckBound`, build the gate's `Held` with `KnownHeld`, and rebuild
+`notHeldReason` on `NotHeldText`. Add tests for each not-held case the PRD
+lists (including the out-of-order grant and the dispatcher-narrowed grant),
+the short names, the near-miss names, the not-held-and-narrowed case, the
+gate's verdict for a not-held authority being the same whatever the point
+answer says, and gate explain agreeing with the hook.
 
 Deliverables:
 - `internal/authority/vocab.go`, `internal/authority/check.go`,
-  `internal/gate/reasons.go`, their tests.
+  `internal/gate/decide.go`, `internal/gate/reasons.go`, their tests.
 
 ### Phase 3: Help and guide
 
 Rewrite the help of `niwa authority check`, `show` and `decide`, and the
-three passages in `docs/guides/authority-grants.md` the PRD names.
+three passages in `docs/guides/authority-grants.md` the PRD names, adding a
+warning in the guide that `show` and `decide` print the record and can be
+wider than the gate after a lowering.
 
 Deliverables:
 - `internal/cli/authority_check.go`, `internal/cli/authority_show.go`,
   `docs/guides/authority-grants.md`.
 
-The three phases fit one pull request; phase 2 doesn't depend on phase 1's
-code, only on landing in the same release so the check and gate change
-together.
+The three phases fit one pull request. Phase 2 doesn't depend on phase 1's
+code; they ship together so the check and the gate change in one release.
 
 ## Security Considerations
 
 This change sits on an authorization path: the gate hook decides gated
 commands from the bound lookup's answer. It downloads and runs nothing, adds
 no dependency, and exposes nothing new; the not-held source names authorities
-the same document already lists in its grant.
+the same document already lists in its grant, and the point name as asked is
+never written into a source.
 
 **Widening by mistake.** The main risk is a bug that makes a session wider,
 for instance replacing the record's level with a looser ceiling. The record
-is replaced only when the ceiling is strictly stricter, using the existing
-`Narrower`, and a test over every record level and every machine level
-asserts no answer's decider becomes `session` where it wasn't before.
+is replaced only when the ceiling is strictly stricter. Tests cover every
+record level against every machine level, lowering through the overlay and
+the workspace, both tie orders and the not-held-and-narrowed case, and assert
+that no answer's decider becomes `session` where it wasn't before.
 
 **Disagreeing held lists.** If the check's held list differed from the
-gate's, the check could misreport. It can't widen the gate, which checks
-`holds` itself, but it would bring back the disagreement this design removes.
-The check builds its list from the same live grant `BindingFromCheck` reads,
-known authorities only, in grant order, and tests compare the check's source
-with the gate's reason for the same session.
+gate's, the check could misreport. That can't widen the gate, which checks
+`holds` itself and never reads a not-held authority's point, and a test pins
+that the gate's verdict for a not-held authority doesn't change with the
+point answer. Both sides build the list with one function, `KnownHeld`.
 
-**Failing closed.** A configuration that can't load, including one with an
-unknown level value, already fails the bound lookup: the check exits 1 and the
-gate denies. Reading the level ceiling goes through the same loader, so it
-fails in the same place and the same way.
+**Failing closed, on one snapshot.** A configuration that can't load,
+including one with a level value the loader doesn't know, already fails the
+bound lookup: the check exits 1 and the gate denies. The level ceiling comes
+from the same load as the grant, so the two can't come from different file
+states, and a test pins that a failed load denies.
 
-**Timing.** The policy can change between a check and a gated command. The
-gate re-reads it on every decision, so its verdict is the authoritative one
-at the moment of the command, and the check is advisory. A session that can
-write a configuration layer can only narrow itself with it: raising a level
-never widens a record.
+**Timing and self-editing.** The policy can change between a check and a
+gated command. The gate re-reads it on every decision, so its verdict is the
+authoritative one at the moment of the command. A session that can write a
+configuration layer can't widen itself with it: raising or removing a level
+leaves the ceiling at or below the record, and the record's level then
+applies unchanged.
+
+**Residual risk.** After a lowering, `niwa authority show` and `niwa
+authority decide` still print the record, which can read wider than the gate.
+That is accepted here because moving them would change what they are (record
+readers, which AG2's re-granting work will revisit). Their help and the guide
+say so and point to `niwa authority check`. The three short names change
+meaning for a session lacking the grant; shirabe's merge, release and posture
+scripts check the grant before reading a point, so none relied on the old
+answer.
 
 ## Consequences
 
@@ -344,7 +379,10 @@ never widens a record.
   session from the same live grant and the same live level, by construction.
 - A lowered machine, overlay or workspace level reaches running sessions on
   their next lookup, matching how the grant ceiling already behaves.
-- The not-held text has one owner, so the check and the gate can't drift.
+- The not-held text and the held list each have one owner, so the check and
+  the gate can't drift.
+- No `BindReader` method is added; the bound path reuses the one the
+  not-dispatched path already calls.
 
 ### Negative
 
@@ -352,14 +390,14 @@ never widens a record.
   record, so after a lowering they disagree with the check.
 - A caller that used `merge`, `close` or `release` as a free-form point name
   gets a narrower answer for a session lacking the grant.
-- When the policy isn't cached, the lookup loads it twice, once for the
-  grant and once for the level.
+- The check's reader gains a small memo it didn't need before.
 
 ### Mitigations
 
-- The help of `show` and `decide` says they print the record and names
-  `niwa authority check` as the answer the gate gives.
-- The new answer is only ever narrower, and matches what the gate already
-  did for those names.
-- Both loads read the same files through the same loader and fail the same
-  way; the gate's own path reuses its loaded policy.
+- The help of `show` and `decide` and the guide say they print the record
+  and name `niwa authority check` as the answer the gate gives.
+- The new answer is only ever narrower, and matches what the gate already did
+  for those names; shirabe's readers check the grant first.
+- The memo lives for one lookup and mirrors what the gate's reader already
+  does with its preloaded policy.
+
