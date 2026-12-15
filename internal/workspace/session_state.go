@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 )
@@ -33,17 +34,22 @@ import (
 // takes the mode from the launch record, so a session dispatched before this
 // store existed reads without anything being written for it.
 
-// SessionStateSchema is the schema this niwa writes. Every write produces a
-// file of this schema.
+// SessionStateSchema is the first schema, which every write produces while
+// the file holds no fact that needs v2.
 const SessionStateSchema = "niwa.session-state/v1"
 
-// SessionStateSchemaV2 is the next schema, which a later niwa writes when a
-// fact needs one of its fields: an agent's change with a via, an
-// outside-resume ledger entry, an attribution on the mode. This niwa reads it
-// but never writes it, and refuses any write to a file of it (see
-// ErrSessionStateNewer), so a newer niwa's record is never overwritten or set
-// aside by an older one.
+// SessionStateSchemaV2 is the schema a write produces when the file holds a
+// fact only v2 has a field for: an attribution on the mode, a via on an
+// agent's change, or an outside-resume ledger entry (see needsV2). A file
+// that holds none of them is written as v1, so the niwa releases before this
+// one that read only v1 keep writing it. A release that reads v2 but doesn't
+// write it refuses any write to a v2 file rather than setting it aside, and
+// so is the floor for a downgrade.
 const SessionStateSchemaV2 = "niwa.session-state/v2"
+
+// sessionStateSchemaNewest is the newest schema this niwa writes. A write
+// against a file of a later one is refused (see ErrSessionStateNewer).
+const sessionStateSchemaNewest = SessionStateSchemaV2
 
 // sessionStateSchemaPrefix is what every session-state schema starts with,
 // followed by its version number.
@@ -63,7 +69,9 @@ const (
 	ModeSetByAgent  = "agent"
 )
 
-// How a person's mode change arrived.
+// How a mode change arrived: from outside any session, or in a turn a person
+// typed in the session. A v1 file gives it only on a person's change; a v2
+// file can give an agent's change in-session-turn.
 const (
 	ModeViaOutside       = "outside"
 	ModeViaInSessionTurn = "in-session-turn"
@@ -78,25 +86,36 @@ var sessionStateLockTimeout = 5 * time.Second
 var ErrSessionStateNoChange = errors.New("no change to the session state")
 
 // ErrSessionStateNewer is wrapped by the error a write returns when the file
-// on disk has a schema newer than SessionStateSchema. The write is refused and
-// the file is left byte for byte as it was: writing it as v1 would drop the
-// newer fields, and setting it aside would lose the mode it records.
+// on disk has a schema newer than any this niwa writes. The write is refused
+// and the file is left byte for byte as it was: writing it in an older schema
+// would drop the newer fields, and setting it aside would lose the mode it
+// records.
 var ErrSessionStateNewer = errors.New("the session state's schema is newer than the one this niwa writes")
 
 // ErrSessionStateBusy wraps a failure to take a session's state lock: another
 // writer held it past the timeout, or the platform has no file locking.
 var ErrSessionStateBusy = errors.New("the session state is locked by another writer")
 
-// ModeFact is a session's current mode as a change recorded it. A v2 file's
-// mode can also carry an attribution object; this niwa reads past it, and
-// since it never writes to a v2 file, never drops it.
+// ModeFact is a session's current mode as a change recorded it.
 type ModeFact struct {
 	Value string `json:"value"`
 	SetBy string `json:"set_by"`
-	// Via is how a person's change arrived; empty for an agent's in a v1
-	// file. A v2 file can give an agent's change via in-session-turn.
+	// Via is how the change arrived. A person's change always gives one; an
+	// agent's gives in-session-turn or nothing, and only in a v2 file.
 	Via   string    `json:"via,omitempty"`
 	SetAt time.Time `json:"set_at"`
+	// Attribution is who made the change, as niwa placed the caller. Nil on
+	// a fact written before niwa placed callers: such a person's fact reads
+	// as a person's, unverified (see Unverified). Only a v2 file carries one,
+	// and its kind matches SetBy.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+}
+
+// Unverified reports whether m is a person's change with no attribution:
+// one niwa recorded from the caller's environment, before it placed callers.
+// It still reads as a person's, and is shown with the word "unverified".
+func (m ModeFact) Unverified() bool {
+	return m.SetBy == ModeSetByPerson && m.Attribution == nil
 }
 
 // The kinds of prompt a ledger entry records: a retask, a watch continuation
@@ -111,9 +130,9 @@ const (
 	LedgerKindObserve       = "observe"
 )
 
-// LedgerKindOutsideResume is the ledger kind a later niwa records when a
-// session is resumed from outside niwa. It appears only in a v2 file: this
-// niwa reads it there and never writes it.
+// LedgerKindOutsideResume is the ledger kind recorded when a session is
+// resumed from outside niwa. It appears only in a v2 file, so appending one
+// moves the file to v2.
 const LedgerKindOutsideResume = "outside-resume"
 
 // MaxLedgerEntries is how many ledger entries niwa keeps: the newest ones.
@@ -140,14 +159,40 @@ type LedgerActor struct {
 	ArmedByPrincipal string `json:"armed_by_principal,omitempty"`
 }
 
-// ValidLedgerKind reports whether kind is one of the four ledger kinds this
-// niwa writes.
+// ValidLedgerKind reports whether kind is one of the ledger kinds this niwa
+// writes: the four a v1 file holds, and outside-resume, which only a v2 file
+// holds.
 func ValidLedgerKind(kind string) bool {
 	switch kind {
-	case LedgerKindRetask, LedgerKindWatchContinue, LedgerKindResume, LedgerKindObserve:
+	case LedgerKindRetask, LedgerKindWatchContinue, LedgerKindResume, LedgerKindObserve, LedgerKindOutsideResume:
 		return true
 	}
 	return false
+}
+
+// needsV2 reports whether st holds a fact only v2 has a field for: an
+// attribution on the mode, a via on an agent's change, or an outside-resume
+// ledger entry.
+func needsV2(st SessionState) bool {
+	if m := st.Mode; m != nil && (m.Attribution != nil || (m.SetBy == ModeSetByAgent && m.Via != "")) {
+		return true
+	}
+	for _, e := range st.Ledger {
+		if e.Kind == LedgerKindOutsideResume {
+			return true
+		}
+	}
+	return false
+}
+
+// schemaFor is the schema a write of st produces: v2 exactly when st holds a
+// fact that needs it, and v1 otherwise, so a file moves to v2 only when it
+// gains such a fact.
+func schemaFor(st SessionState) string {
+	if needsV2(st) {
+		return SessionStateSchemaV2
+	}
+	return SessionStateSchema
 }
 
 // Checkpoint is the activity a writing command resolved from the session's
@@ -215,22 +260,23 @@ func sessionStateSchemaVersion(schema string) (int, bool) {
 }
 
 // newerSessionStateSchema reports whether schema is a session-state schema
-// newer than the one this niwa writes.
+// newer than any this niwa writes.
 func newerSessionStateSchema(schema string) bool {
 	n, ok := sessionStateSchemaVersion(schema)
-	writes, _ := sessionStateSchemaVersion(SessionStateSchema)
+	writes, _ := sessionStateSchemaVersion(sessionStateSchemaNewest)
 	return ok && n > writes
 }
 
 // refuseNewerSessionState is the error a write returns for a file whose
-// schema is newer than the one this niwa writes. It names the schema.
+// schema is newer than any this niwa writes. It names the schema.
 func refuseNewerSessionState(schema string) error {
-	return fmt.Errorf("%w: the file is %s and this niwa writes %s, so it was left as it is; upgrade niwa to change it", ErrSessionStateNewer, schema, SessionStateSchema)
+	return fmt.Errorf("%w: the file is %s and this niwa writes up to %s, so it was left as it is; upgrade niwa to change it", ErrSessionStateNewer, schema, sessionStateSchemaNewest)
 }
 
 // checkSessionState reports why st can't be sessionID's state, or nil. It
 // takes a v1 or a v2 file, and holds each to its own schema: a v1 file can't
-// carry a v2 field, so no write, which always produces v1, can carry one.
+// carry a v2 field. A write sets the schema from what the state holds
+// (schemaFor) before it checks, so it never fails here for the schema.
 func checkSessionState(st SessionState, sessionID string) error {
 	var v2 bool
 	switch st.Schema {
@@ -262,9 +308,20 @@ func checkSessionState(st SessionState, sessionID string) error {
 		if m.SetAt.IsZero() {
 			return errors.New("the session state's mode has no set_at")
 		}
+		if a := m.Attribution; a != nil {
+			if !v2 {
+				return errors.New("the session state's mode has an attribution, which only v2 carries")
+			}
+			if err := a.Check(ValidSessionID); err != nil {
+				return fmt.Errorf("the session state's mode: %w", err)
+			}
+			if string(a.Kind) != m.SetBy {
+				return errors.New("the session state's mode has an attribution of another kind than its set_by")
+			}
+		}
 	}
 	for _, e := range st.Ledger {
-		if !ValidLedgerKind(e.Kind) && (!v2 || e.Kind != LedgerKindOutsideResume) {
+		if !ValidLedgerKind(e.Kind) || (!v2 && e.Kind == LedgerKindOutsideResume) {
 			return errors.New("the session state's ledger holds an entry of no known kind")
 		}
 		if e.At.IsZero() {
@@ -347,8 +404,10 @@ func readSessionStateFile(root, sessionID string) (SessionState, string, error) 
 // file and rename, as a 0600 file in 0700 directories. holder names the
 // writer in the lock file.
 //
-// A file whose schema is newer than SessionStateSchema, v2 included, is never
-// written: the update is refused, before fn runs, with an error wrapping
+// The file is written as v1 or v2, whichever what fn leaves needs
+// (schemaFor): it moves to v2 only when it gains a fact that needs v2, and a
+// v2 file left with none goes back to v1. A file whose schema is newer than
+// v2 is never written: the update is refused, before fn runs, with an error wrapping
 // ErrSessionStateNewer, and the file is left byte for byte as it was. A
 // missing file starts from an empty state. Any other file that fails its
 // strict read is renamed aside to <id>.json.unreadable and the update starts
@@ -384,7 +443,7 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 		unreadable = true
 		st = SessionState{}
 	}
-	st.Schema = SessionStateSchema
+	st.Schema = schemaFor(st)
 	st.SessionID = sessionID
 	current := st
 	if fn != nil {
@@ -401,7 +460,7 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 			st = current
 		}
 	}
-	st.Schema = SessionStateSchema
+	st.Schema = schemaFor(st)
 	st.SessionID = sessionID
 	if err := checkSessionState(st, sessionID); err != nil {
 		return SessionState{}, err
@@ -466,6 +525,7 @@ func RefreshCheckpoint(ctx context.Context, root, sessionID, holder string, fn f
 		return nil
 	}
 	st.Checkpoint = &cp
+	st.Schema = schemaFor(st)
 	if err := checkSessionState(st, sessionID); err != nil {
 		return err
 	}
@@ -600,6 +660,7 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 		return err
 	}
 	st.SessionID = toID
+	st.Schema = schemaFor(st)
 	if err := checkSessionState(st, toID); err != nil {
 		return err
 	}

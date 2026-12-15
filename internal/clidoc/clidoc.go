@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // The document kinds. Each command's success is its own kind, and every
@@ -118,11 +120,13 @@ type Session struct {
 
 // HeldForPerson is a session's hold as a document shows it. Reason and SetAt
 // are left out when the hold's record can't be read, and Unreadable says so.
-// The reason is session-written text that passed Clean.
+// The reason is session-written text that passed Clean. Attribution is who
+// set the hold, left out on a hold recorded without one.
 type HeldForPerson struct {
-	Reason     string `json:"reason,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Reason      string                   `json:"reason,omitempty"`
+	SetAt       string                   `json:"set_at,omitempty"`
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unreadable  bool                     `json:"unreadable,omitempty"`
 }
 
 // The words a session's mode fact takes. SetBy is who set the current mode:
@@ -154,14 +158,20 @@ const (
 )
 
 // ModeFact is a session's current mode as a document shows it. When the
-// session's state record can't be read, only Unreadable is set.
+// session's state record can't be read, only Unreadable is set. Attribution
+// is who set the mode, as niwa placed them: the person or agent behind a
+// change, or dispatch's caller for the dispatch mode; it is left out when the
+// record holds none. Unverified marks a person's change recorded without
+// one, before niwa placed callers: it still reads as a person's.
 type ModeFact struct {
-	Value      string `json:"value,omitempty"`
-	SetBy      string `json:"set_by,omitempty"`
-	Via        string `json:"via,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Value       string                   `json:"value,omitempty"`
+	SetBy       string                   `json:"set_by,omitempty"`
+	Via         string                   `json:"via,omitempty"`
+	SetAt       string                   `json:"set_at,omitempty"`
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unverified  bool                     `json:"unverified,omitempty"`
+	Reason      string                   `json:"reason,omitempty"`
+	Unreadable  bool                     `json:"unreadable,omitempty"`
 }
 
 // Activity is when a person was last active in a session. At is set with State

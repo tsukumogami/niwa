@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
 // The retire mark: <instance>/.niwa/retired.json, saying the unit's work is
@@ -67,6 +70,10 @@ type Mark struct {
 	MarkedAt time.Time `json:"marked_at"`
 	MarkedBy MarkedBy  `json:"marked_by"`
 	Basis    MarkBasis `json:"basis"`
+	// Attribution is who marked the unit over, as niwa placed the caller of
+	// the retire that wrote it. It is nil on a mark the over command wrote,
+	// and on one written before niwa placed callers, which reads as it did.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 }
 
 // MarkKind is what reading a unit's mark found.
@@ -144,9 +151,15 @@ func NewMark(instancePath string, writer LedgerWriter, version string, sessions 
 }
 
 // WriteMark writes m to the instance's .niwa/retired.json through the
-// ledger, so its entry is saved before the mark is in place. The caller
-// holds the instance's lock.
+// ledger, so its entry is saved before the mark is in place. An attribution
+// that can't stand in a record is refused before anything is written. The
+// caller holds the instance's lock.
 func WriteMark(ledger LedgerStore, instancePath string, m Mark) error {
+	if a := m.Attribution; a != nil {
+		if err := a.Check(jobstate.ValidSessionID); err != nil {
+			return fmt.Errorf("the mark: %w", err)
+		}
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -191,6 +204,11 @@ func ReadMark(ledger LedgerStore, instancePath string, now time.Time, void *Void
 	var m Mark
 	if err := decodeRecord(b, MarkSchema, &m); err != nil {
 		return MarkState{Reason: "mark does not count: " + err.Error()}
+	}
+	if a := m.Attribution; a != nil {
+		if err := a.Check(jobstate.ValidSessionID); err != nil {
+			return MarkState{Reason: "mark does not count: " + err.Error()}
+		}
 	}
 	st := MarkState{Mark: &m}
 	if m.InstanceName != filepath.Base(instancePath) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -82,6 +83,9 @@ type retireDoc struct {
 	KeptBy       []clidoc.UnitKeep        `json:"kept_by"`
 	KeptReason   string                   `json:"kept_reason,omitempty"`
 	Disagreement *clidoc.UnitDisagreement `json:"disagreement,omitempty"`
+	// Attribution is who marked the unit over, from the mark; left out when
+	// the mark records none.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 }
 
 // retireRefusal is a refusal of retire's own, whose line is the whole text a
@@ -274,6 +278,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "instance %s is marked, but its removal couldn't run: %v; the next reap pass carries on from the mark", name, err)
 	}
+	res.MarkedBy = mark.Attribution
 	return res, nil
 }
 
@@ -314,7 +319,7 @@ func retireKeptReason(o unitOutcome) string {
 // retireDocument is the niwa.retire/v1 document for res, with each keep's
 // due worked out at now.
 func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc {
-	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}}
+	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}, Attribution: res.MarkedBy}
 	if res.Removed {
 		return doc
 	}

@@ -101,7 +101,7 @@ func TestActivityCheckpointNewerSchemaIsSilent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data := []byte(`{"schema":"niwa.session-state/v2","session_id":"` + modeTestSession + `",` +
+	data := []byte(`{"schema":"niwa.session-state/v3","session_id":"` + modeTestSession + `",` +
 		`"ledger":[{"at":"2026-12-01T09:30:00Z","kind":"outside-resume"}]}`)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)

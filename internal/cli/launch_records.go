@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -94,4 +96,22 @@ func sweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 // lookup anywhere else.
 func validInstanceName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
+// dispatchPlace places niwa dispatch's caller for the launch record, so the
+// dispatch mode records who chose it as a later change records its setter.
+// It only records: dispatch's own rules read the walk and the caller key
+// directly and don't change with it. A variable so tests can fix the
+// placement.
+var dispatchPlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+
+// launchRecordAttribution is the attribution dispatch writes in the launch
+// record: its caller's placement, or none when the placement can't stand in a
+// record, which the record then reads as it did before niwa placed callers.
+func launchRecordAttribution(root string) *attribution.Attribution {
+	a := dispatchPlace(root)
+	if a.Check(workspace.ValidSessionID) != nil {
+		return nil
+	}
+	return &a
 }

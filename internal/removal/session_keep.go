@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // The keeps the hold check derives from what a unit's sessions record: a
@@ -32,6 +34,8 @@ const (
 const (
 	modeInteractive      = "interactive"
 	modeSetByNotRecorded = "not-recorded"
+	modeSetByPerson      = "person"
+	modeSetByAgent       = "agent"
 )
 
 // SessionFacts is what the caller read about one session mapped to a unit.
@@ -61,6 +65,10 @@ type SessionMode struct {
 	// SetAt is when it was set: for "dispatch", the launch record's write
 	// time. Zero when it isn't known.
 	SetAt time.Time
+	// Attribution is who set it, as niwa placed them; nil when the record
+	// holds none. A person's mode with none was recorded before niwa placed
+	// callers: it keeps as a person's, and its line says "unverified".
+	Attribution *attribution.Attribution
 	// Unreadable is true when the record that holds the mode is there but
 	// can't be read. Value is then empty.
 	Unreadable bool
@@ -105,7 +113,7 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		}
 		held := "held by session " + s.ID + ": "
 		if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
-			keeps = append(keeps, datedKeep(held+"mode interactive, set by "+m.SetBy, m.SetAt, KeepReview, p.Now))
+			keeps = append(keeps, datedKeep(held+"mode interactive, "+modeSetter(m), m.SetAt, KeepReview, p.Now))
 		}
 		if w := s.Wait; w.Present {
 			keeps = append(keeps, datedKeep(held+"waiting on a person: "+strconv.Quote(w.Reason), w.SetAt, KeepReview, p.Now))
@@ -121,6 +129,19 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		}
 	}
 	return keeps
+}
+
+// modeSetter says who set a mode, for a keep line: the agent session an
+// agent's attribution names, and "unverified" on a person's mode recorded
+// without an attribution.
+func modeSetter(m SessionMode) string {
+	switch a := m.Attribution; {
+	case m.SetBy == modeSetByAgent && a != nil && a.Identified():
+		return "set by agent " + a.Session
+	case m.SetBy == modeSetByPerson && a == nil:
+		return "set by person, unverified"
+	}
+	return "set by " + m.SetBy
 }
 
 // activityKeeps reports whether a person's activity at a keeps the unit at
