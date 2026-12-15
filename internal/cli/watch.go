@@ -1191,7 +1191,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	return teardownStagedRecord(out, root, handle, rec, reason)
+	return teardownStagedRecord(out, root, handle, rec, reason, nil)
 }
 
 // recordSessionIDs is the session ids the pre-removal command is told about
@@ -1207,13 +1207,14 @@ func recordSessionIDs(rec watch.StagedRecord) []string {
 // allowed it: the removal rule, the instance's destroy and the record's
 // deletion. niwa watch discard asks the pre-removal command itself, before it
 // touches the Claude Code session, and then calls this, so the command runs
-// once per record. Its result is discardStagedRecord's.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string) bool {
+// once per record. Its result is discardStagedRecord's. notWork is passed to
+// the removal rule as rollbackUnit.NotWork.
+func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, notWork []string) bool {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, NotWork: notWork}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}

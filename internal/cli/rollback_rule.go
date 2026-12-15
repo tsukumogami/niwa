@@ -34,6 +34,12 @@ type rollbackUnit struct {
 	// judges with the instance. Empty judges the instance alone and reads no
 	// jobs root.
 	SessionID string
+	// NotWork, when set, is the repositories the rule reads as holding none
+	// of the person's work (removal.Policy.NotWork). Only a command a person
+	// runs to remove the instance sets it, as niwa destroy leaves out the
+	// same clone: a failed stage's rollback keeps judging a review's
+	// pull-request clone, so the instance stays for inspection.
+	NotWork []string
 }
 
 // keptByRule asks the removal rule about u before its caller destroys the
@@ -110,6 +116,7 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	defer env.Close()
 	policy := removalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
+	policy.NotWork = u.NotWork
 	policy.Now = now
 	policy.Processes = listProcessesFunc(ctx, env)
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
