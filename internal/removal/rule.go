@@ -217,6 +217,15 @@ type Policy struct {
 	// remote under one, on the whole authority and whole path segments,
 	// counts as a proof remote beside the clone URL.
 	ProofRemotes []string
+	// NotWork names repositories, by their walk label relative to the
+	// instance, that hold none of the person's work: a review instance's
+	// pull-request clone, which niwa fetched with no remote, so every commit
+	// in it reads as unpushed. The configuration check still runs on each,
+	// and a repository it keeps still keeps the unit; one it passes is read
+	// no further. Only a plain work tree at the instance's top level
+	// matches: a linked worktree, a pruned one and a repository with no work
+	// tree are judged as before.
+	NotWork []string
 	// ConfigError, when set, is why the workspace configuration couldn't be
 	// read; every repository found then keeps its unit with it as evidence.
 	ConfigError error

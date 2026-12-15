@@ -11,7 +11,6 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -68,7 +67,7 @@ func sessionHasAPersonsTurn(ctx context.Context, sessionID, ago string) (context
 	turn := time.Now().Add(-d).UTC().Truncate(time.Second)
 	body := claudeTranscriptTurn(turn.Add(-10*time.Minute), "human", "do the task") +
 		claudeTranscriptTurn(turn, "human", "carry on")
-	path := sessionattach.TranscriptPath(s.homeDir, inst, sessionID)
+	path := s.transcriptPath(inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return ctx, err
 	}

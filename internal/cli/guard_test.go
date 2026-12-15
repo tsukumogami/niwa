@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
@@ -19,10 +20,13 @@ func guardWorkspace(t *testing.T) (root, inst string) {
 	inst = makeReapInstance(t, root, "ws-1")
 	t.Setenv("NIWA_DISPATCH_ID", "")
 	t.Setenv("NIWA_REAP_KEY", "")
-	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, listProcessesFunc, guardEnumerate
+	prevCwd, prevPPID, prevProcs, prevEnum, prevRead := guardGetwd, guardParentPID, listProcessesFunc, guardInstances, guardReadProc
 	t.Cleanup(func() {
-		guardGetwd, guardParentPID, listProcessesFunc, guardEnumerate = prevCwd, prevPPID, prevProcs, prevEnum
+		guardGetwd, guardParentPID, listProcessesFunc, guardInstances, guardReadProc = prevCwd, prevPPID, prevProcs, prevEnum, prevRead
 	})
+	// A process the listing leaves out can't be read either, so the walk
+	// can't account for it.
+	guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{}, errors.New("no such process") }
 	guardGetwd = func() (string, error) { return filepath.Dir(root), nil }
 	guardParentPID = func() int { return 700 }
 	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
@@ -31,10 +35,9 @@ func guardWorkspace(t *testing.T) (root, inst string) {
 	return root, inst
 }
 
-// What the guard can't read decides nothing for retire's form, and refuses
-// in the fail-closed form release add and withdraw use; what it can read
-// decides the same in both.
-func TestInsideInstanceFailsOpenAndStrictFailsClosed(t *testing.T) {
+// The guard release add and withdraw use refuses inside any instance, and
+// refuses whatever it can't read.
+func TestInsideInstanceStrictFailsClosed(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, root, inst string)
@@ -62,13 +65,13 @@ func TestInsideInstanceFailsOpenAndStrictFailsClosed(t *testing.T) {
 			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return nil }
 		}, unreadable: true},
 		{name: "instances unlisted", setup: func(*testing.T, string, string) {
-			guardEnumerate = func(string) ([]string, error) { return nil, errors.New("unreadable root") }
+			guardInstances = func(string) ([]string, error) { return nil, errors.New("unreadable root") }
 		}, unreadable: true},
 		{name: "working directory unreadable", setup: func(*testing.T, string, string) {
 			guardGetwd = func() (string, error) { return "", errors.New("gone") }
 		}, unreadable: true},
-		// A parent the listing doesn't hold breaks the walk: retire's guard
-		// stops there, the strict one can't place the run.
+		// A parent the listing doesn't hold, and that can't be read, breaks
+		// the walk: the guard can't place the run.
 		{name: "parent missing from the listing", setup: func(*testing.T, string, string) {
 			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Procs: []removal.Process{{PID: 9, PPID: 1, Cwd: "/"}}}
@@ -84,12 +87,7 @@ func TestInsideInstanceFailsOpenAndStrictFailsClosed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, inst := guardWorkspace(t)
 			tc.setup(t, root, inst)
-			ctx := context.Background()
-			open, why := insideInstance(ctx, root)
-			if open != tc.inside {
-				t.Errorf("insideInstance = %v (%s), want %v", open, why, tc.inside)
-			}
-			strict, why := insideInstanceStrict(ctx, root)
+			strict, why := insideInstanceStrict(context.Background(), root)
 			if want := tc.inside || tc.unreadable; strict != want {
 				t.Errorf("insideInstanceStrict = %v (%s), want %v", strict, why, want)
 			}

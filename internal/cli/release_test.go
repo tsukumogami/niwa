@@ -673,10 +673,10 @@ func newReleaseGuardFixture(t *testing.T) releaseGuardFixture {
 	f := releaseGuardFixture{passFixture: newPassFixture(t)}
 	f.home = lockTestHome(t)
 	prevHome, prevForge := userHomeDir, releaseForge
-	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, listProcessesFunc, guardEnumerate
+	prevCwd, prevPPID, prevProcs, prevEnum := guardGetwd, guardParentPID, listProcessesFunc, guardInstances
 	t.Cleanup(func() {
 		userHomeDir, releaseForge = prevHome, prevForge
-		guardGetwd, guardParentPID, listProcessesFunc, guardEnumerate = prevCwd, prevPPID, prevProcs, prevEnum
+		guardGetwd, guardParentPID, listProcessesFunc, guardInstances = prevCwd, prevPPID, prevProcs, prevEnum
 	})
 	userHomeDir = func() string { return f.home }
 	releaseForge = func(func() string) release.Forge {
@@ -767,9 +767,9 @@ func TestReleaseAddAndWithdrawRefuseInsideAnInstance(t *testing.T) {
 			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
 				return &removal.Listing{Err: errors.New("ps failed")}
 			}
-		}, "the process listing couldn't be read"},
+		}, "the process listing can't be read"},
 		{"instances unlisted", func(*testing.T, releaseGuardFixture) {
-			guardEnumerate = func(string) ([]string, error) { return nil, errors.New("root unreadable") }
+			guardInstances = func(string) ([]string, error) { return nil, errors.New("root unreadable") }
 		}, "the workspace's instances couldn't be listed"},
 	}
 	for _, tc := range cases {

@@ -10,29 +10,85 @@ import (
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
-func TestEncodeProjectDirEmpiricalCases(t *testing.T) {
-	// These are the cases the round 2 transcript-failure-modes agent
-	// empirically verified against claude v2.1.138.
-	cases := []struct{ in, want string }{
-		{"/tmp/claude-resume-test", "-tmp-claude-resume-test"},
-		{"/tmp/cr.dotted/sub_dir", "-tmp-cr-dotted-sub-dir"},
-		{"/tmp/cr space/test", "-tmp-cr-space-test"},
-		{"/tmp/cr@upper-CASE+plus/x", "-tmp-cr-upper-CASE-plus-x"},
-		{"a", "a"},
-		{"", ""},
-	}
-	for _, c := range cases {
-		if got := EncodeProjectDir(c.in); got != c.want {
-			t.Errorf("EncodeProjectDir(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 func TestTranscriptPathLayout(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	got := TranscriptPath("/home/dan", "/tmp/wt/repo", "11111111-2222-3333-4444-555555555555")
 	want := "/home/dan/.claude/projects/-tmp-wt-repo/11111111-2222-3333-4444-555555555555.jsonl"
 	if got != want {
 		t.Errorf("TranscriptPath = %q, want %q", got, want)
+	}
+}
+
+func TestTranscriptPathUnderClaudeConfigDir(t *testing.T) {
+	config := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	got := TranscriptPath("/home/dan", "/tmp/wt/repo", "11111111-2222-3333-4444-555555555555")
+	want := filepath.Join(config, "projects", "-tmp-wt-repo", "11111111-2222-3333-4444-555555555555.jsonl")
+	if got != want {
+		t.Errorf("TranscriptPath = %q, want %q", got, want)
+	}
+}
+
+// A relative CLAUDE_CONFIG_DIR is read as unset, so the transcript path is
+// the one under home, never one resolved against niwa's working directory.
+func TestTranscriptPathIgnoresRelativeClaudeConfigDir(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "rel/claude")
+	got := TranscriptPath("/home/dan", "/tmp/wt/repo", "11111111-2222-3333-4444-555555555555")
+	want := "/home/dan/.claude/projects/-tmp-wt-repo/11111111-2222-3333-4444-555555555555.jsonl"
+	if got != want {
+		t.Errorf("TranscriptPath = %q, want %q", got, want)
+	}
+}
+
+func TestTranscriptPathInEmptyDir(t *testing.T) {
+	if got := TranscriptPathIn("", "/tmp/wt", "abc"); got != "" {
+		t.Errorf("TranscriptPathIn with no directory = %q, want empty", got)
+	}
+}
+
+// TestPreflightFindsTranscriptUnderClaudeConfigDir covers attach's check with
+// the variable set and unset: the transcript is looked for where Claude Code
+// writes it, and one under the other directory doesn't count.
+func TestPreflightFindsTranscriptUnderClaudeConfigDir(t *testing.T) {
+	const conv = "11111111-2222-3333-4444-555555555555"
+	state := worktree.SessionLifecycleState{SessionID: "abcd1234", ClaudeConversationID: conv}
+	for _, set := range []bool{false, true} {
+		home := t.TempDir()
+		config := t.TempDir()
+		cwd := "/tmp/wt/repo"
+		where, other := filepath.Join(home, ".claude"), config
+		if set {
+			t.Setenv("CLAUDE_CONFIG_DIR", config)
+			where, other = config, filepath.Join(home, ".claude")
+		} else {
+			t.Setenv("CLAUDE_CONFIG_DIR", "")
+		}
+		// Only the wrong directory holds it: Preflight reports it missing.
+		wrong := TranscriptPathIn(other, cwd, conv)
+		if err := os.MkdirAll(filepath.Dir(wrong), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(wrong, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var pe *PreflightError
+		err := Preflight(state, PreflightOptions{HomeDir: home, WorkerCWD: cwd})
+		if !errors.As(err, &pe) || pe.Case != CaseB {
+			t.Fatalf("set=%v: want case B with the transcript only under %s, got %v", set, other, err)
+		}
+		if want := TranscriptPathIn(where, cwd, conv); pe.Path != want {
+			t.Errorf("set=%v: looked at %s, want %s", set, pe.Path, want)
+		}
+		right := TranscriptPathIn(where, cwd, conv)
+		if err := os.MkdirAll(filepath.Dir(right), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(right, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := Preflight(state, PreflightOptions{HomeDir: home, WorkerCWD: cwd}); err != nil {
+			t.Errorf("set=%v: Preflight = %v, want nil", set, err)
+		}
 	}
 }
 

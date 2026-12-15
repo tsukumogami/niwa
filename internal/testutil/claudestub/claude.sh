@@ -126,10 +126,10 @@ write_job() {
 }
 
 # transcript CWD SID PROMPT appends the prompt, as one line, to the session's
-# transcript.
+# transcript, under CLAUDE_CONFIG_DIR when it is set, as Claude Code writes it.
 transcript() {
   tr_enc=$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')
-  tr_dir="$HOME/.claude/projects/$tr_enc"
+  tr_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$tr_enc"
   mkdir -p "$tr_dir"
   printf '{"type":"user","prompt":"%s"}\n' "$(json_str "$3")" >> "$tr_dir/$2.jsonl"
 }

@@ -353,9 +353,46 @@ type StagedRecord struct {
 	// loads from the instance root changed. Empty in a record written before the
 	// field existed; such a record is never continued.
 	SettingsDigest string `json:"settings_digest,omitempty"`
-	// Source names the source the review came from, a key into the source
+	// Kind is what the record stages: empty for a review (every record written
+	// before the field existed is one) and RecordKindDocument for a watched
+	// document's session. A document record carries Owner and Repo, no Number,
+	// and the fields below.
+	Kind string `json:"kind,omitempty"`
+	// Path, Commit and Topic identify a document record's document: its path
+	// in the repository, the commit at which it was seen Accepted, and the
+	// topic its file name gives. They are the identifiers its prompt carries.
+	Path   string `json:"path,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Topic  string `json:"topic,omitempty"`
+	// KotoRoot is a document record's koto store directory,
+	// ~/.niwa/w-<key>/watch-koto/<handle>/, holding the live/ store the
+	// session writes (its KOTO_HOME) and, once decided, decided/. StagedSession
+	// is the koto session name the session's workflow addresses its acceptance
+	// question to, the value of its NIWA_STAGED_SESSION. Both are empty on a
+	// review record.
+	KotoRoot      string `json:"koto_root,omitempty"`
+	StagedSession string `json:"staged_session,omitempty"`
+	// Launched is set on a document record once its session's launch
+	// returned. The record is written before the launch with it unset, so a
+	// pass that finds a record without it knows a staging was cut short and
+	// settles it (the document source does; prune leaves such a record alone).
+	Launched bool `json:"launched,omitempty"`
+	// Decided is set on a document record by niwa watch decide once the
+	// decision and the answer are recorded in the store's decided/, before
+	// the sessions are pinned and live/ is sealed. It is the record decide
+	// prints. Empty until then. Once it is set, prune removes live/ and keeps
+	// decided/; a discarded draft's record and instance go, and an accepted
+	// draft's are kept until the developer removes the instance.
+	Decided *DocumentDecision `json:"decided,omitempty"`
+	// EligibleCoordinator is set on a document record at staging when
+	// exactly one dispatched session's clone holds the merged pull request's
+	// head (see FindEligibleCoordinator). Empty when none was found; then
+	// only the developer may decide.
+	EligibleCoordinator *EligibleCoordinator `json:"eligible_coordinator,omitempty"`
+	// Source names the source the record came from, a key into the source
 	// registry (see LookupSource). Empty in a record written before the field
-	// existed, which reads as SourceGitHub (see SourceOf).
+	// existed, which reads as SourceGitHub, unless Kind marks a document
+	// record, which always reads as SourceDocuments (see SourceOf).
 	Source string `json:"source,omitempty"`
 	// CreatedAt is when the request was opened, as the platform reported it
 	// (RFC 3339): the age the staged list orders by. It is the request's age,
@@ -400,6 +437,55 @@ func RecordState(rec StagedRecord) string {
 	return StateFresh
 }
 
+// The outcomes niwa watch decide records, in niwa's own words. koto's accept
+// kind takes only accepted and rejected, so a discard is recorded in koto as
+// rejected (DocumentDecision.KotoOutcome) while niwa says discarded.
+const (
+	DecisionAccepted  = "accepted"
+	DecisionDiscarded = "discarded"
+)
+
+// DocumentDecision is what niwa watch decide recorded for a staged document:
+// the document's identity from niwa's own record, the outcome and who decided
+// it, and the koto ids of the decision and of the answer that ended the
+// staged workflow. decide --json prints it.
+type DocumentDecision struct {
+	Handle     string `json:"handle"`
+	Repository string `json:"repository"`
+	Path       string `json:"path"`
+	Commit     string `json:"commit"`
+	// Outcome is DecisionAccepted or DecisionDiscarded; KotoOutcome is the
+	// outcome koto recorded, accepted or rejected.
+	Outcome     string `json:"outcome"`
+	KotoOutcome string `json:"koto_outcome"`
+	// Decider is koto's --by value, Authority the authority the decider
+	// holds and Surface where it decided from.
+	Decider   string `json:"decider"`
+	Authority string `json:"authority"`
+	Surface   string `json:"surface"`
+	// DecidedAt is the time decide took from the clock, RFC 3339 in UTC to
+	// the millisecond.
+	DecidedAt string `json:"decided_at"`
+	// KotoSession is the staged session name the decision and the answer are
+	// recorded under; Raiser is the session that asked the question.
+	KotoSession      string `json:"koto_session"`
+	Raiser           string `json:"raiser,omitempty"`
+	QuestionIdentity string `json:"question_identity,omitempty"`
+	DecisionID       string `json:"decision_id"`
+	AnswerID         string `json:"answer_id,omitempty"`
+	// ExportPath is where an accepted draft's docs/ tree was copied; empty
+	// for a discard. DecidedDir is the store copy the decision lives in.
+	ExportPath string `json:"export_path,omitempty"`
+	DecidedDir string `json:"decided_dir"`
+}
+
+// RecordKindDocument is StagedRecord.Kind for a watched document's session.
+const RecordKindDocument = "document"
+
+// IsDocument reports whether the record stages a watched document rather
+// than a review.
+func (r StagedRecord) IsDocument() bool { return r.Kind == RecordKindDocument }
+
 // SaveStagedRecord writes a staged-review record keyed by handle. The write is
 // atomic (a temp file in the same directory, then a rename): a torn record
 // would load as "no record", the PR would read as having no live review, and
@@ -407,6 +493,9 @@ func RecordState(rec StagedRecord) string {
 func SaveStagedRecord(workspaceRoot string, rec StagedRecord) error {
 	if !isSafeHandle(rec.Handle) {
 		return fmt.Errorf("refusing to save record with unsafe handle %q", rec.Handle)
+	}
+	if rec.Handle+".json" == documentsStateName {
+		return fmt.Errorf("refusing to save record with handle %q: the name is the document source's state file", rec.Handle)
 	}
 	dir := filepath.Join(workspaceRoot, stagedRecordsRelDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -501,6 +590,9 @@ func ListStagedHandles(workspaceRoot string) ([]string, error) {
 			continue
 		}
 		name := e.Name()
+		if name == documentsStateName {
+			continue // the document source's state, not a staged record
+		}
 		if strings.HasSuffix(name, ".json") {
 			handles = append(handles, strings.TrimSuffix(name, ".json"))
 		}

@@ -80,6 +80,9 @@ const (
 	// KindWorktreeDestroy that of niwa worktree destroy of one worktree.
 	KindDestroy         = "niwa.destroy/v1"
 	KindWorktreeDestroy = "niwa.worktree.destroy/v1"
+
+	// KindWatchDecide is the decision niwa watch decide --json prints.
+	KindWatchDecide = "niwa.watch.decide/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -106,6 +109,7 @@ func Kinds() []string {
 		KindRetire,
 		KindWatchStaged,
 		KindStatePath,
+		KindWatchDecide,
 		KindReleaseAdd,
 		KindReleaseList,
 		KindReleaseWithdraw,
@@ -350,9 +354,14 @@ type WatchPass struct {
 	Deferred            int    `json:"deferred"`
 	// HeldByLimit is how many new requests the daily staging limit held;
 	// left out when zero.
-	HeldByLimit  int    `json:"held_by_limit,omitempty"`
-	WaitingSince string `json:"waiting_since,omitempty"`
-	Scheduled    bool   `json:"scheduled"`
+	HeldByLimit int `json:"held_by_limit,omitempty"`
+	// LaunchRefused is how many review launches Claude Code refused, and
+	// LaunchRetryWaiting how many PRs waited out an earlier refusal's
+	// backoff; each left out when zero.
+	LaunchRefused      int    `json:"launch_refused,omitempty"`
+	LaunchRetryWaiting int    `json:"launch_retry_waiting,omitempty"`
+	WaitingSince       string `json:"waiting_since,omitempty"`
+	Scheduled          bool   `json:"scheduled"`
 }
 
 // WatchScheduleOrphan is a niwa-named unit with no install record.

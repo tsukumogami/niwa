@@ -375,8 +375,10 @@ what niwa records about each session that dispatch mapped to the unit, and
 keeps the unit for any of these:
 
 - **Mode.** The session's mode is `interactive`. That's true whether
-  dispatch, a person or an agent set it. The keep is reviewed 14 days after
-  the mode was set. A session with no recorded mode (`not-recorded`) isn't
+  dispatch, a person or an agent set it. The keep line says who: `set by
+  agent <session id>` for an agent's change, and `set by person, unverified`
+  for a person's change recorded before niwa placed its caller. The keep is
+  reviewed 14 days after the mode was set. A session with no recorded mode (`not-recorded`) isn't
   kept for its mode.
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
@@ -889,39 +891,77 @@ startup files and niwa's binary are denied too.
 niwa retire [--workspace <root-or-name>] [--override-not-over] [--json] <target>
 ```
 
-`retire` is the person's way to say a stopped dispatched session's work is
-done without waiting for a reap pass to ask the over command. The target names
-the session the way `niwa stop` takes it: instance name, instance path,
-session id, session name, short id or dispatch id.
+`retire` says a stopped dispatched session's work is done without waiting for
+a reap pass to ask the over command. A person runs it, and so can a
+coordinator for the workers it dispatched. The target names the session the
+way `niwa stop` takes it: instance name, instance path, session id, session
+name, short id or dispatch id.
 
-It runs from a shell outside the workspace's instances. It refuses from a
-working directory inside one, with `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set,
-and from under a process whose working directory is inside one, so a session
-can't retire the instance it runs in. When the process listing can't be read,
-retire skips the check of the processes it runs under, and the environment and
-working-directory checks still apply. It refuses an instance no dispatched
-session is mapped to, and a session that is still working; stop it first with
-`niwa stop`.
+retire places its caller first (see [Placing the
+caller](authority-grants.md#placing-the-caller)). A person at a terminal may
+retire any dispatched session's instance. A dispatched session that niwa
+identifies by its caller key may retire the sessions in its own dispatch
+subtree: the ones it dispatched through a link niwa verified, the ones they
+dispatched, and so on. That's the agent route, and the mark records the
+agent's session as the one that marked the unit. Every other caller is
+refused, writes no mark, and is told to ask a person:
 
-Under the instance's lock, taken without waiting, retire writes the unit's
-mark (writer `retire`) and takes that one unit through the steps a reap pass
+- an agent niwa can't identify by a caller key gets `unbound-session`;
+  dispatching the session again gives it a key;
+- an identified agent whose target is outside its subtree gets
+  `session-context`;
+- a caller niwa can't place, because it has no controlling terminal or an
+  ancestor can't be read, gets `caller-unplaced`. A person on a host whose
+  `/proc` is mounted with `hidepid` is one. For a person's own script over
+  ssh, see [Placing the caller](authority-grants.md#placing-the-caller).
+
+Unsetting variables doesn't make an agent a person: niwa reads the process
+tree, not only the caller's environment. A person who types `! niwa retire`
+into a Claude Code chat is placed as that chat's agent, so run it from a
+separate terminal.
+
+It refuses with `NIWA_REAP_KEY` set (`inside-instance`), and when its working
+directory, or the working directory of a process it runs under, is inside the
+instance it would remove (`inside-instance`). An agent's own instance is no
+reason to refuse when it isn't the target. When niwa can't tell, because the
+instances can't be enumerated, the process listing can't be read, or a
+process it runs under can't be accounted for, retire refuses with
+`state-unknown`. A process withheld from this user (another user's, or one
+the kernel withholds, such as sshd's session process or `systemd --user`) is
+read past, as caller placement reads past it; [What placement leaves
+open](authority-grants.md#what-placement-leaves-open) says what that leaves
+open. It refuses an instance no dispatched session is mapped to
+(`not-dispatched`), and a session that is still working (`session-running`);
+stop it first with `niwa stop`.
+
+Under the instance's lock, taken without waiting, retire runs the working
+directory check, writes the unit's mark (writer `retire`, with who marked it)
+and takes that one unit through the steps a reap pass
 takes a marked unit: the removal rule, the launch-record check, the pre-removal
 command asked with step `retire`, the session vet and the removal. It passes no
 force flag and stops no process. Then it prints one of:
 
 - `niwa: retired <name> and removed it`
-- `niwa: retired <name>; kept by <check>: <paths>`, or the check's evidence when
-  it names no paths, with an `also kept by` line for each further check
-- `niwa: retired <name>; kept by a disagreement: <step> refused: <message>`
+- `niwa: retired <name> (marked by <who>); kept by <check>: <paths>`, or the
+  check's evidence when it names no paths, with an `also kept by` line for each
+  further check
+- `niwa: retired <name> (marked by <who>); kept by a disagreement: <step>
+  refused: <message>`
+
+`<who>` is `a person` or `agent <session id>`.
 
 A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
 another niwa command holds refuses and writes no mark; try again once it's
 done.
 
 When the over command's last answer for the unit was not over, retire refuses
-unless `--override-not-over` is given. With it, retire shows the answer on the
-controlling terminal and asks for a code it prints there; nothing else gives
-that answer, and with no terminal it refuses. `--json` prints a
+with `not-over` unless `--override-not-over` is given. Only a person may
+override: an agent is refused with `session-context` before any code is asked
+for, even with a terminal, and a caller niwa can't place with
+`caller-unplaced`. For a person, retire shows the answer on the controlling
+terminal and asks for a code it prints there; nothing else gives that answer.
+With no terminal it refuses with `no-terminal`, and a code that doesn't match
+with `not-confirmed`. `--json` prints a
 `niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
 [program-results.md](program-results.md) describes.
 
@@ -1427,7 +1467,10 @@ Claude Code job: the jobs directory and the copy's job directory must be
 yours, real directories, and not writable by group or others, so niwa never
 recursively removes a directory someone else could have written into. On a
 host whose umask is 002 they are writable by group, and retask leaves the
-copy. That check is niwa's: `claude rm` itself removes such a job, so the
+copy. niwa doesn't change the mode itself; every refusal for group or other
+write names the fix, `chmod go-w` on that one directory (not recursive),
+for you to run once you know nobody else has written there.
+That check is niwa's: `claude rm` itself removes such a job, so the
 `claude stop` and `claude rm` lines the `copy-left` error prints work as
 they are.
 
@@ -1582,17 +1625,24 @@ session `niwa dispatch` mapped. The reason is at most 512 bytes of printable
 text, with no control character, line break or format character. `niwa wait
 set` writes a hold record under `.niwa-launch/held/<session id>.json`, in the
 same mode and directory discipline as the stop note, and setting it again
-replaces it. It has no timer: a worker that waits overnight isn't woken, and
-the hold's age is shown to anyone who runs into it.
+replaces it. The record names who set it, as niwa places the caller rather
+than the session the variable names, and whether the turn it ran in was
+typed by a person. It has no timer: a worker that waits overnight isn't
+woken, and the hold's age is shown to anyone who runs into it.
 
 The hold ends when one of these happens:
 
-- the worker runs `niwa wait clear`, which lifts its own hold (a worker that
-  was resumed and no longer needs a person should do this);
-- a person runs `niwa wait clear --session <session id>` from a terminal.
-  This form refuses when `CLAUDE_CODE_SESSION_ID` is set, so a session doesn't
-  clear another's hold by mistake. Run it from outside any session. It also
-  removes a hold record niwa can't read;
+- the worker runs `niwa wait clear`, which lifts the hold of the session its
+  caller key identifies, whatever `CLAUDE_CODE_SESSION_ID` says (a worker
+  that was resumed and no longer needs a person should do this). It can't
+  lift a hold a person asked for: one set in a turn a person typed, one a
+  person set, one that doesn't record who set it or whether a person's turn
+  did, which includes every hold set before niwa kept that record, and one
+  whose record niwa can't read. Those refuse with `person-set`;
+- a coordinator runs `niwa wait clear --session <session id>` for a worker in
+  its dispatch subtree, under the same rule;
+- a person runs `niwa wait clear --session <session id>` from a terminal. It
+  lifts any hold, a hold record niwa can't read included;
 - reaping or destroying the session removes the session and its hold, along
   with its state file, so a later `niwa mode set` naming it is refused with
   `not-dispatched` and a resume of its launch record starts from the
@@ -1601,19 +1651,35 @@ The hold ends when one of these happens:
 A resume that brings the session back under a new id moves the hold to that
 id rather than ending it.
 
+**Release note:** after upgrading, a hold set before the upgrade can only be
+cleared by a person. Those holds don't record whether a person's turn set
+them, so niwa reads each one as a person's, and a worker's own `niwa wait
+clear` refuses it with `person-set`. A person clears it with `niwa wait clear
+--session <session id>` from a terminal.
+
+`wait clear` places its caller the way [Placing the
+caller](authority-grants.md#placing-the-caller) describes, so a call with no
+controlling terminal, a person's on a host whose `/proc` is mounted with
+`hidepid` included, is refused with `caller-unplaced`. That section also
+covers a person's own script over ssh.
+
 Both forms take `--json` and print a `niwa.wait/v1` document. They refuse with
 these words, stable for scripts:
 
 | Word | When |
 |------|------|
-| `unbound-session` | `CLAUDE_CODE_SESSION_ID` is unset, malformed, or names no session that `niwa dispatch` mapped. |
+| `unbound-session` | For `wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed, or names no session that `niwa dispatch` mapped. For `wait clear`, the caller is an agent no caller key identifies. |
 | `has-dependants` | Other sessions this one dispatched are still listed. A session others depend on hands its question up instead of holding. |
 | `reason-invalid` | The reason is empty, over 512 bytes, or holds a control, line-break or format character. |
-| `session-context` | `niwa wait clear --session` was run inside a session. |
+| `session-context` | An agent's `niwa wait clear --session` named a session outside its dispatch subtree. |
+| `person-set` | An agent tried to lift a hold a person asked for. Ask a person to lift it. |
+| `caller-unplaced` | niwa can place the caller of `wait clear` neither as a person nor as an agent. |
+| `state-unknown` | An agent's `wait clear --session` couldn't read the dispatch lineage, so niwa can't tell whether the session is in its subtree. |
+| `concurrency` | Another niwa command held the session's state lock for more than five seconds. `wait set` writes, and `wait clear` reads, checks and removes, the hold under that lock. |
 
 A hold is a coordination signal, not an access boundary. Anything that can run
 niwa as you can set `CLAUDE_CODE_SESSION_ID` to another session's id and hold
-that session, so don't read a hold as a guarantee about who set it.
+that session; the hold's attribution then names the caller, not that session.
 
 Retask refuses a held worker with `held-for-person`, before it stops anything
 and again once a live worker's stop has settled, so a hold set in between
@@ -1688,7 +1754,7 @@ so a script can act on them.
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `claude agents`. |
-| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | The worker's own `niwa wait clear`, or `niwa wait clear --session <session id>` from a terminal, or `claude attach <short id>` to answer. |
+| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or `claude attach <short id>` to answer. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. | Dispatch again. |

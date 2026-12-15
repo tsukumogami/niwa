@@ -441,7 +441,7 @@ func vetBeforeRemoval(ctx context.Context, cc *claudeCalls, sessions []claudeSes
 // after the bound, so a long path can't cut the way out off.
 func vetRemedy(err error) string {
 	if r := removal.VetRemedy(err); r != "" {
-		return ". " + r
+		return ". " + removal.StripControls(removal.StripBidi(r))
 	}
 	return ""
 }

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,24 @@ type Hold struct {
 	// wait set. It is nil on a hold written without one, before niwa placed
 	// callers, which reads as it did.
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	// PersonTurn is whether the turn niwa wait set ran in was labelled a
+	// person's and claimed by no ledger entry. Nil on a hold written without
+	// the record, before niwa kept it or by a niwa that dropped it rewriting
+	// the hold.
+	PersonTurn *bool `json:"person_turn,omitempty"`
+}
+
+// PersonAsked reports whether h reads as a hold a person asked for, which
+// only a person may lift. Only a hold an identified agent set, recorded as
+// set in a turn that wasn't a person's, reads otherwise. A hold with no
+// attribution, or no record of whether a person's turn set it, reads as a
+// person's: it may predate the record, or an older niwa may have dropped it
+// rewriting the hold, and reading it as a person's holds.
+func (h Hold) PersonAsked() bool {
+	if h.Attribution == nil || !h.Attribution.Identified() || h.PersonTurn == nil {
+		return true
+	}
+	return *h.PersonTurn
 }
 
 // HoldDir is the hold directory under root.
@@ -98,6 +117,16 @@ func WriteHold(root, sessionID, reason string) (Hold, error) {
 // the hold's attribution out. An attribution that can't stand in a record is
 // refused before anything is written.
 func WriteHoldBy(root, sessionID, reason string, by *attribution.Attribution) (Hold, error) {
+	return writeHold(root, sessionID, reason, by, nil)
+}
+
+// WriteHoldInTurn is WriteHoldBy with the hold also recording whether the
+// turn that set it was a person's.
+func WriteHoldInTurn(root, sessionID, reason string, by *attribution.Attribution, personTurn bool) (Hold, error) {
+	return writeHold(root, sessionID, reason, by, &personTurn)
+}
+
+func writeHold(root, sessionID, reason string, by *attribution.Attribution, personTurn *bool) (Hold, error) {
 	target, err := holdPath(root, sessionID)
 	if err != nil {
 		return Hold{}, err
@@ -116,6 +145,7 @@ func WriteHoldBy(root, sessionID, reason string, by *attribution.Attribution) (H
 		Reason:      reason,
 		SetAt:       time.Now().UTC().Truncate(time.Second),
 		Attribution: by,
+		PersonTurn:  personTurn,
 	}
 	if err := writeHoldFile(root, target, hold); err != nil {
 		return Hold{}, err
@@ -161,9 +191,30 @@ func writeHoldFile(root, target string, hold Hold) error {
 	return nil
 }
 
+// MoveHoldLocked is MoveHold under toID's hold lock, so a hold that lands
+// under toID waits for a niwa wait clear between its check and its removal
+// there. fromID's lock isn't taken: resume moves the hold after
+// MoveSessionState has removed fromID's lock file, and taking the lock would
+// make it again for an id the session no longer runs as. A clear on fromID
+// meanwhile removes at most the hold it checked, and the move has copied it
+// to toID or finds nothing. holder names the mover in the lock file; an error
+// wrapping ErrSessionStateBusy says the lock wasn't taken and nothing moved.
+func MoveHoldLocked(ctx context.Context, root, fromID, toID, holder string) (bool, error) {
+	if fromID == toID {
+		return false, nil
+	}
+	releaseTo, err := LockHold(ctx, root, toID, holder)
+	if err != nil {
+		return false, err
+	}
+	defer releaseTo()
+	return MoveHold(root, fromID, toID)
+}
+
 // MoveHold moves fromID's hold to toID, for a resume that Claude Code
-// reported under a new session id, keeping its reason and set time, and
-// reports whether there was one to move. A session with no hold gets false
+// reported under a new session id, keeping every field but the session id
+// (its reason, set time, attribution and person_turn), and reports whether
+// there was one to move. It takes no lock; MoveHoldLocked does. A session with no hold gets false
 // and nil. A hold under fromID that fails its strict read is left where it
 // is, with an error, and so is everything when anything already sits at
 // toID's path: the move never overwrites.
@@ -256,6 +307,16 @@ func ReadHold(root, sessionID string) (Hold, error) {
 		}
 	}
 	return hold, nil
+}
+
+// LockHold takes sessionID's session-state lock, which niwa wait set holds
+// while it writes a hold and niwa wait clear holds from reading a hold to
+// removing it, so a hold written between that read and the removal waits
+// rather than being removed unread. It waits up to the session-state lock's
+// timeout; an error wrapping ErrSessionStateBusy says the lock wasn't taken.
+// holder names the caller in the lock file.
+func LockHold(ctx context.Context, root, sessionID, holder string) (func(), error) {
+	return lockSessionState(ctx, root, sessionID, holder)
 }
 
 // RemoveHold removes the hold for sessionID and reports whether there was

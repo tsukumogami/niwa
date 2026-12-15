@@ -281,6 +281,12 @@ dispatcher is found the way the parent link is:
 
 #### Who is calling
 
+The ancestor walk and the caller key below are niwa's one test of who is
+calling. Dispatch reads them as this section describes. `niwa mode set`,
+`niwa wait`, `niwa retire` and `niwa observe arm` read the same two, plus a
+controlling terminal, to place their caller as a person or an agent (see
+[Placing the caller](#placing-the-caller)).
+
 Outside every instance, dispatch identifies a caller in an agent session by
 its caller key, and by nothing else. `niwa dispatch` mints a random 256-bit
 key for each worker it launches and sets it as `NIWA_CALLER_KEY`, in the
@@ -395,20 +401,9 @@ record.
 
 The key is a secret the same user's processes can still reach, so the
 binding holds against a caller that sets values, not one that reads another
-session's files. Three routes are left open, all by a caller running as the
-same user:
-
-- Reading another session's key: from its job record (Claude Code keeps the
-  settings document, env included, in the owner-only `state.json`), from
-  niwa's launch record for it, from the session's process environment, or
-  from the command line niwa launches a Claude Code worker with, which
-  carries the settings document and which `ps` shows.
-- Leaving the agent's process tree: a process that drops the key and every
-  agent variable, then detaches so that no agent is among its ancestors
-  (a double fork reparented to init, say), reads as a plain terminal.
-- Writing niwa's own state: a caller that writes a session mapping can
-  record any hash it likes, and one that writes a launch record chooses
-  the key, and so the hash, the session gets when it's resumed.
+session's files, leaves the agent's process tree or writes niwa's own state.
+[What placement leaves open](#what-placement-leaves-open) lists every such
+route.
 
 A session started by hand inside a dispatched instance runs from that
 instance, so its own dispatches are capped by the instance's record. The
@@ -759,6 +754,115 @@ workspaces, the lookup takes the outermost instance that holds the
 directory, so a dispatch run inside an inner instance records the outer
 instance as its parent. An instance that has no record gives no parent. A record that exists but can't be read or
 is malformed refuses the dispatch rather than recording an empty parent.
+
+## Placing the caller
+
+Some niwa commands record who did something, or let only a person do it:
+`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire` and
+`niwa observe arm`. Each places its caller with the walk and the caller key
+from [Who is calling](#who-is-calling), plus one more fact: whether the
+process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
+on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
+`niwa dispatch` places its own caller the same way and records the answer in
+the launch record, beside the dispatch mode; its own rules still read the
+walk and the key directly, as above.
+
+| Placement | When |
+|-----------|------|
+| identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
+| unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
+| unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
+| person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
+
+Unsetting variables doesn't turn an agent into a person, because the walk
+reads the ancestors and not the caller's own environment: the agent above its
+tool shell is still there. Where dispatch reads an ancestor it can't read as
+an agent session, placement reads it as unknown. Neither reads it as a person.
+
+What each placement may do:
+
+- A person acts on any session `niwa dispatch` started in the workspace,
+  naming it with `--session` (or as `niwa retire`'s target), and is the only
+  caller that may arm the session watcher, override an over command's
+  answer, or release a mode or hold a person asked for.
+- An identified agent acts on its own session and on its dispatch subtree:
+  the sessions it dispatched through a link niwa verified (a lineage entry
+  whose parent source is `keyed` or `observed`), the ones they dispatched,
+  and so on. A `handed`, `mapped` or `unverified` link isn't followed. Its
+  changes are recorded under its own session. Naming a session outside the
+  subtree refuses with `session-context`, and releasing what a person asked
+  for refuses with `person-set`.
+- An unidentified agent acts on nothing and is refused with
+  `unbound-session`. That covers a session dispatched before caller keys
+  existed, an interactive chat at the workspace root and a Codex worker after
+  a resume. Dispatching the session again gives it a key.
+- An unknown caller acts on nothing and is refused with `caller-unplaced`.
+
+`niwa wait set` is the exception: adding a hold is the safe direction, so it
+finds its session through `CLAUDE_CODE_SESSION_ID` and records whatever
+placement it gets. Every record these commands write carries the placement
+as an `attribution` (see [Attribution](program-results.md#attribution)).
+`niwa observe arm` names no workspace, so any caller key places its caller as
+an agent there.
+
+A refusal addressed to an agent tells it to ask a person. Some cases a person
+runs into:
+
+- `! niwa retire` typed into a Claude Code chat runs under `claude`, so it's
+  placed as that chat's agent. Run it from a separate terminal.
+- A call with no controlling terminal is unknown and refused.
+- On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
+  the processes above your shell that belong to root (`sshd` and `init`
+  among them), so a person there is placed unknown and refused.
+
+**A person's own script over ssh.** A person who runs one of these commands
+from their own script over ssh can add `-t` to that ssh command so the script
+has a terminal.
+
+### What placement leaves open
+
+The test catches an agent that strips its identity where it stands, and an
+honest mistake. It isn't a boundary against a process running as the same
+user that sets out to get past it. These routes stay open; this is the one
+list of them, and the other guides point here.
+
+- **An agent can leave its process tree.** The walk reads only the caller's
+  own ancestors, so a process an agent starts outside its tree has no agent
+  above it for the walk to find. That process can be placed as a person, and
+  can then do whatever a person can: switch a mode a person asked for, lift
+  a person's hold, retire outside the agent's subtree, override an over
+  command's answer and arm the watcher. For dispatch it reads as a plain
+  terminal.
+- **Any process can make itself non-dumpable without privilege, so a walk
+  reads past it.** Both walks skip a process the kernel withholds from every
+  process of the user, because sshd's session process and `systemd --user`
+  are such processes and sit above every person's terminal. A non-dumpable
+  process is withheld. Placement reads less about a skipped process, so it
+  can miss an agent there. `niwa retire`'s check that the
+  caller isn't inside the instance it removes reads past it the same way,
+  so it doesn't see that process's working directory.
+
+Both stay open until worker sandboxing (#908) lands. Only a sandbox that keeps
+an agent inside its tree can close them, and niwa doesn't sandbox its workers
+yet.
+
+The rest are open by the same user too:
+
+- **Reading another session's key** from any of that session's own records
+  or processes. A caller holding the key acts as that session over its whole
+  subtree.
+- **Writing niwa's own state**: a caller that writes a session mapping can
+  record any hash it likes, one that writes a launch record chooses the key,
+  and so the hash, the session gets when it's resumed, and one that writes a
+  mode fact, a ledger entry, a hold, a lineage entry, a removal mark or the
+  armed marker writes whatever it claims. The write-deny list in [What to
+  deny the agent writes
+  to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to) is
+  the defence, and it sits outside niwa. Running a modified niwa is the same
+  class.
+- **Commands that check no caller**: `niwa stop`, `niwa retask` and
+  `niwa resume` don't place their caller, so any session can stop, wake or
+  resume any other it can name.
 
 ## Sessions with no parent: the root share
 

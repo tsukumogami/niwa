@@ -29,6 +29,7 @@ func registerWatchStagingSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the schedule status JSON shows the workspace paused with (\d+) waiting$`, theScheduleStatusShowsPaused)
 	ctx.Step(`^the schedule status JSON shows no pause$`, theScheduleStatusShowsNoPause)
 	ctx.Step(`^the schedule status JSON shows the last pass held (\d+) by the limit$`, theScheduleStatusShowsHeldByLimit)
+	ctx.Step(`^the schedule status JSON shows the last pass failed with (\d+) refused launch(?:es)? and (\d+) staged, naming "([^"]*)"$`, theScheduleStatusShowsARefusedLaunch)
 }
 
 // reviewFakePR is one row of the scenario's PR table.
@@ -278,6 +279,39 @@ func theScheduleStatusShowsHeldByLimit(ctx context.Context, held int) error {
 	}
 	if got, ok := doc.LastPass["held_by_limit"].(float64); !ok || int(got) != held {
 		return fmt.Errorf("want last_pass.held_by_limit %d:\n%s", held, s.stdout)
+	}
+	return nil
+}
+
+// theScheduleStatusShowsARefusedLaunch checks the status document's last pass:
+// failed, counting refused refused launches and staged staged reviews, with
+// its error naming the refused PR.
+func theScheduleStatusShowsARefusedLaunch(ctx context.Context, refused, staged int, pr string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	var doc struct {
+		Schema   string         `json:"schema"`
+		LastPass map[string]any `json:"last_pass"`
+	}
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil {
+		return fmt.Errorf("decoding the status JSON: %w\n%s", err, s.stdout)
+	}
+	if doc.Schema != "niwa.watch.schedule.status/v1" {
+		return fmt.Errorf("schema %q:\n%s", doc.Schema, s.stdout)
+	}
+	if got, ok := doc.LastPass["launch_refused"].(float64); !ok || int(got) != refused {
+		return fmt.Errorf("want last_pass.launch_refused %d:\n%s", refused, s.stdout)
+	}
+	if got, _ := doc.LastPass["staged"].(float64); int(got) != staged {
+		return fmt.Errorf("want last_pass.staged %d:\n%s", staged, s.stdout)
+	}
+	if got, _ := doc.LastPass["outcome"].(string); got != "failed" {
+		return fmt.Errorf("want last_pass.outcome failed:\n%s", s.stdout)
+	}
+	if got, _ := doc.LastPass["error"].(string); !strings.Contains(got, pr) {
+		return fmt.Errorf("want last_pass.error naming %s:\n%s", pr, s.stdout)
 	}
 	return nil
 }
