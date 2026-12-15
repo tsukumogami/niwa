@@ -106,7 +106,8 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 // saved, and saves the result when it is a time or none. An unknown result
 // leaves the old checkpoint. It never fails the command: a session that isn't
 // a Claude session or has no transcript is skipped, and a busy lock, an
-// unreadable state file or a failed write is one warning line on stderr.
+// unreadable state file or a failed write is one warning line on stderr. A
+// state file of a newer schema than this niwa writes is skipped silently.
 func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr io.Writer) {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		return
@@ -138,7 +139,10 @@ func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr i
 		}
 		return cp, true
 	})
-	if err != nil && stderr != nil {
+	// A newer niwa's state file is left alone, and the command's own write
+	// already refused it and said so; a second line here would only repeat
+	// it.
+	if err != nil && stderr != nil && !errors.Is(err, workspace.ErrSessionStateNewer) {
 		fmt.Fprintf(stderr, "niwa: warning: could not save the activity checkpoint of session %s: %v\n", c.SessionID, err)
 	}
 }
@@ -148,10 +152,20 @@ func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr i
 // workspace's records don't resolve gets no checkpoint, silently: the
 // command's own result has already been decided.
 func refreshActivityCheckpointByID(ctx context.Context, root, sessionID, verb string, stderr io.Writer) {
+	refreshActivityCheckpointAs(ctx, root, sessionID, sessionID, verb, stderr)
+}
+
+// refreshActivityCheckpointAs is refreshActivityCheckpointByID for a session
+// recorded as sessionID that runs under runningID, as one its agent resumed
+// under a new id does: the records are resolved by sessionID, and the
+// transcript scanned and the checkpoint saved under runningID, beside the
+// ledger entries written there.
+func refreshActivityCheckpointAs(ctx context.Context, root, sessionID, runningID, verb string, stderr io.Writer) {
 	c, err := resolveSessionTarget(root, verb, sessionID)
 	if err != nil {
 		return
 	}
+	c.SessionID = runningID
 	refreshActivityCheckpoint(ctx, c, stderr)
 }
 

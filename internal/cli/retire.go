@@ -12,7 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -45,10 +47,18 @@ name, its full instance path, its session id, its session name, its short id
 or its dispatch id. The workspace is the one the working directory is in, or
 the one --workspace names by its root path or its registry name.
 
-retire must be run from outside the workspace's instances: it refuses from a
-working directory inside one, from a dispatched session or a reap's on-reap
-command, and from under a process whose working directory is inside one. It
-refuses a session that is still working; stop it first with niwa stop.
+niwa places its caller first. A person at a terminal may retire any
+dispatched session's instance. A dispatched session that niwa identifies by
+its caller key may retire the sessions in its own dispatch subtree, and the
+mark records it as that session. Any other agent, and a caller niwa can't
+place, is refused; ask a person to retire the instance.
+
+retire refuses when its working directory, or the working directory of a
+process it runs under, is inside the instance it would remove, and when niwa
+can't tell because the instances or the process listing can't be read, or a
+process it runs under can't be accounted for. It
+refuses from a reap's on-reap command. It refuses a session that is still
+working; stop it first with niwa stop.
 
 Under the instance's lock, retire writes the unit's mark and takes the unit
 through the same steps a reap pass takes a marked unit: the removal rule, the
@@ -58,9 +68,9 @@ process. A unit something keeps keeps its mark, and the next reap pass carries
 on from it; retire prints what kept it.
 
 When the workspace's over command last answered not over for the unit, retire
-refuses unless --override-not-over is given, and then asks the person at the
-controlling terminal to type a code before it goes on. With no terminal it
-refuses.
+refuses unless --override-not-over is given. Only a person may override:
+retire then asks the person at the controlling terminal to type a code before
+it goes on. With no terminal it refuses.
 
 --json prints one niwa.retire/v1 document on success, kept units included,
 and one niwa.refusal/v1 document on a refusal.`,
@@ -82,6 +92,9 @@ type retireDoc struct {
 	KeptBy       []clidoc.UnitKeep        `json:"kept_by"`
 	KeptReason   string                   `json:"kept_reason,omitempty"`
 	Disagreement *clidoc.UnitDisagreement `json:"disagreement,omitempty"`
+	// Attribution is who marked the unit over, from the mark; left out when
+	// the mark records none.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 }
 
 // retireRefusal is a refusal of retire's own, whose line is the whole text a
@@ -150,14 +163,14 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 	if err != nil {
 		return err
 	}
-	if inside, why := insideInstance(ctx, root); inside {
-		return retireRefuse(clidoc.ReasonInsideInstance, "cannot retire from inside an instance; run it from a shell outside the workspace's instances (%s)", why)
+	if why := reapKeyRefusal(); why != "" {
+		return retireRefuse(clidoc.ReasonInsideInstance, "cannot retire from a reap's on-reap command (%s)", why)
 	}
 	c, err := resolveSessionTarget(root, verbRetire, target)
 	if err != nil {
 		return err
 	}
-	res, err := retireSession(ctx, c, target, wsSet, override)
+	res, err := retireSession(ctx, c, target, wsSet, override, retirePlace(root))
 	if err != nil {
 		return err
 	}
@@ -172,12 +185,46 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 	return nil
 }
 
-// retireSession retires the instance of c, which target named. The record
-// checks and the look at the instance on disk run first. Under the
-// instance's lock it then reads the unit's liveness and its last over
-// answer, asks for a confirmation when an override needs one, writes the
-// mark and takes the unit through the pass's acting path for one unit.
-func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet, override bool) (retireResult, error) {
+// retirePlace places the caller of niwa retire against the workspace at
+// root. A variable so a test can place its caller.
+var retirePlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+
+// retireCallerRefusal is the refusal for a caller, placed as place, that may
+// not retire the instance name with these mapped sessions, or nil when it
+// may. A person may retire any dispatched session's instance. An identified
+// agent may retire an instance whose every mapped session is in its dispatch
+// subtree. An unidentified agent and an unknown caller retire nothing. The
+// texts tell an agent to ask a person and don't describe how a caller would
+// read as one.
+func retireCallerRefusal(root, name string, place attribution.Attribution, sessions []workspace.SessionMapping) error {
+	switch {
+	case place.IsPerson():
+		return nil
+	case place.Kind == attribution.Unknown:
+		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); ask a person to retire it; no mark was written", name, place.Evidence)
+	case !place.Identified():
+		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't identify (%s); dispatch the session again so it carries a caller key, or ask a person to retire it; no mark was written", name, place.Evidence)
+	}
+	subtree, err := callerplace.Subtree(root, place.Session)
+	if err != nil {
+		return retireRefuse(retaskStateUnknown, "cannot retire %s: %v; no mark was written", name, err)
+	}
+	for _, m := range sessions {
+		if !subtree[m.SessionID] {
+			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; ask a person to retire it; no mark was written", name, place.Session)
+		}
+	}
+	return nil
+}
+
+// retireSession retires the instance of c, which target named, for the
+// caller niwa placed as place. The record checks, the caller's placement,
+// the not-under-target check and the look at the instance on disk run
+// first. Under the instance's lock it then reads the unit's liveness and its
+// last over answer, asks a person for a confirmation when an override needs
+// one, writes the mark with the caller's attribution and takes the unit
+// through the pass's acting path for one unit.
+func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet, override bool, place attribution.Attribution) (retireResult, error) {
 	refuse := func(state, format string, args ...any) (retireResult, error) {
 		return retireResult{}, workerRefuse(verbRetire, target, state, format, args...)
 	}
@@ -199,6 +246,9 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if !ok {
 		return refuse(clidoc.ReasonNotDispatched, "no dispatched session is mapped to instance %s; retire removes only an instance niwa made for a session", name)
 	}
+	if err := retireCallerRefusal(root, name, place, onInstance); err != nil {
+		return retireResult{}, err
+	}
 	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
 		return refuse(retaskStateUnknown, "%s", why)
@@ -212,6 +262,19 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instanceLockReason(err))
 	}
 	defer release()
+
+	// The not-under-target check runs with the instance lock held, so no
+	// other niwa command acts on the instance between the check and the mark.
+	// The lock doesn't stop a process changing directory into the instance
+	// after the check: the removal rule's tree reading (removal.readTree,
+	// under this same lock in reapOneUnit) keeps the unit while any live
+	// process has its working directory there.
+	switch verdict, why := underTarget(ctx, root, c.InstancePath); verdict {
+	case guardUnder:
+		return retireResult{}, retireRefuse(clidoc.ReasonInsideInstance, "cannot retire %s from inside it; run it from a shell outside that instance (%s)", name, why)
+	case guardUnknown:
+		return refuse(retaskStateUnknown, "niwa can't tell whether this runs from inside instance %s: %s; no mark was written", name, why)
+	}
 
 	jobsDir, err := oneUnitJobsRoot()
 	if err != nil {
@@ -242,6 +305,16 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		if !override {
 			return retireResult{}, retireRefuse(clidoc.ReasonNotOver, "cannot retire %s: its over command answered not over%s; pass --%s to retire it anyway", name, said, retireOverrideFlag)
 		}
+		// Overriding the over command's answer is a person's decision. The
+		// placement is checked before the code is asked for: an agent can give
+		// itself a terminal inside its own tree, so a terminal alone isn't
+		// enough.
+		switch {
+		case place.Kind == attribution.Agent:
+			return retireResult{}, retireRefuse(clidoc.ReasonSessionContext, "cannot override for %s: overriding the over command's answer is a person's decision, and this runs in an agent session (%s); ask a person; no mark was written", name, place.Evidence)
+		case !place.IsPerson():
+			return retireResult{}, retireRefuse(clidoc.ReasonCallerUnplaced, "cannot override for %s: overriding the over command's answer is a person's decision, and niwa can't place this caller as a person at a terminal (%s); no mark was written", name, place.Evidence)
+		}
 		show := fmt.Sprintf("niwa: the over command answered not over for %s%s", name, said)
 		switch err := confirmOnTerminal(show, "retire "+name+" although its over command answered not over"); {
 		case errors.Is(err, errNoTerminal):
@@ -266,6 +339,8 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "the mark can't be built: %v", err)
 	}
+	by := place
+	mark.Attribution = &by
 	if err := removal.WriteMark(ledger, c.InstancePath, mark); err != nil {
 		return refuse(clidoc.ReasonFailed, "the mark can't be written: %v", err)
 	}
@@ -274,6 +349,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err != nil {
 		return refuse(clidoc.ReasonFailed, "instance %s is marked, but its removal couldn't run: %v; the next reap pass carries on from the mark", name, err)
 	}
+	res.MarkedBy = mark.Attribution
 	return res, nil
 }
 
@@ -314,7 +390,7 @@ func retireKeptReason(o unitOutcome) string {
 // retireDocument is the niwa.retire/v1 document for res, with each keep's
 // due worked out at now.
 func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc {
-	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}}
+	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}, Attribution: res.MarkedBy}
 	if res.Removed {
 		return doc
 	}
@@ -346,8 +422,9 @@ func retireLines(name string, res retireResult) []string {
 		return []string{fmt.Sprintf("niwa: retired %s and removed it", name)}
 	}
 	o := res.Outcome
+	retired := "niwa: retired " + name + markedByPhrase(res.MarkedBy)
 	if g := scrubDisagreement(o.Disagreement); g != nil {
-		return []string{fmt.Sprintf("niwa: retired %s; kept by a disagreement: %s refused: %s", name, g.Step, g.Message)}
+		return []string{fmt.Sprintf("%s; kept by a disagreement: %s refused: %s", retired, g.Step, g.Message)}
 	}
 	if keeps := retireKeeps(o); len(keeps) > 0 {
 		detail := func(k removal.UnitKeep) string {
@@ -356,11 +433,28 @@ func retireLines(name string, res retireResult) []string {
 			}
 			return k.Evidence
 		}
-		lines := []string{fmt.Sprintf("niwa: retired %s; kept by %s: %s", name, removal.ScrubEvidence(string(keeps[0].Check), 40), detail(keeps[0]))}
+		lines := []string{fmt.Sprintf("%s; kept by %s: %s", retired, removal.ScrubEvidence(string(keeps[0].Check), 40), detail(keeps[0]))}
 		for _, k := range keeps[1:] {
 			lines = append(lines, fmt.Sprintf("niwa: also kept by %s: %s", removal.ScrubEvidence(string(k.Check), 40), detail(k)))
 		}
 		return lines
 	}
-	return []string{fmt.Sprintf("niwa: retired %s; kept: %s", name, retireKeptReason(o))}
+	return []string{fmt.Sprintf("%s; kept: %s", retired, retireKeptReason(o))}
+}
+
+// markedByPhrase names who marked a kept unit over, for its line: " (marked
+// by a person)" or " (marked by agent <session>)". Empty for a mark that
+// records no attribution.
+func markedByPhrase(a *attribution.Attribution) string {
+	switch {
+	case a == nil:
+		return ""
+	case a.IsPerson():
+		return " (marked by a person)"
+	case a.Identified():
+		return " (marked by agent " + a.Session + ")"
+	case a.Kind == attribution.Agent:
+		return " (marked by an unidentified agent)"
+	}
+	return " (marked by an unplaced caller)"
 }

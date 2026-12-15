@@ -123,6 +123,17 @@ type DecisionLine struct {
 	Command  string   `json:"command,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
 	Answers  []string `json:"answers,omitempty"`
+	// Parent, Message, Identities, Owners and Ancestor belong to an idle
+	// worker's line (orphan.go): the parent niwa's lineage names, the name
+	// of the message a would-send would carry, the questions the workspace's
+	// question-owner command named, the sessions it said own them, and the
+	// session above the parent that kept the worker waiting. All are
+	// additive, so a reader that doesn't know them reads the line as before.
+	Parent     string   `json:"parent,omitempty"`
+	Message    string   `json:"message,omitempty"`
+	Identities []string `json:"identities,omitempty"`
+	Owners     []string `json:"owners,omitempty"`
+	Ancestor   string   `json:"ancestor,omitempty"`
 }
 
 // shortID is the part of a session id the pass line keeps.

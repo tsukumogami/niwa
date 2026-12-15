@@ -2,9 +2,10 @@ package observe
 
 import "time"
 
-// A workspace can point three of the observer's questions about a session at
-// its own commands: mode, leave-standing and reason-gone. Package cli runs
-// them (Config.Answers); this file holds what the watcher and the kept state
+// A workspace can point four of the observer's questions about a session at
+// its own commands: mode, leave-standing, reason-gone and question-owner.
+// Package cli runs the first three (Config.Answers) and question-owner
+// (Config.Owner); this file holds what the watcher and the kept state
 // know of them. An answer can only turn an act into a leave, or release a
 // hold a command set earlier, so the table's own rows keep their meaning.
 
@@ -13,6 +14,9 @@ const (
 	QuestionMode          = "mode"
 	QuestionLeaveStanding = "leave-standing"
 	QuestionReasonGone    = "reason-gone"
+	// QuestionOwner asks, about an idle worker whose parent is gone for
+	// good, whether its open questions are owned by anyone now (orphan.go).
+	QuestionOwner = "question-owner"
 )
 
 // The dialog kinds a request names.

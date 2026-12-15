@@ -696,6 +696,13 @@ func runScheduleStatus(cmd *cobra.Command, args []string) error {
 		doc.Orphans = append(doc.Orphans, clidoc.WatchScheduleOrphan{ID: u.ID, Driver: string(u.Driver), Path: safeText(u.Path)})
 	}
 
+	if ws.root != "" {
+		doc.Pause = schedulePauseRow(ws.home, ws.root)
+		if st, err := watch.LoadPassStatus(ws.home, ws.root); err == nil && st != nil {
+			doc.LastPass = schedulePassRow(st)
+		}
+	}
+
 	if scheduleStatusJSON {
 		return clidoc.Encode(cmd.OutOrStdout(), doc)
 	}
@@ -747,6 +754,18 @@ func scheduleStatusRow(ctx context.Context, home string, f scheduler.Found) clid
 	return row
 }
 
+// schedulePauseRow reads the workspace's pause file: nil when not paused.
+func schedulePauseRow(home, root string) *clidoc.WatchPause {
+	p, err := watch.LoadPause(home, root)
+	if err != nil {
+		return &clidoc.WatchPause{Paused: true, Error: watch.SanitizeErrorLine(err.Error())}
+	}
+	if p == nil {
+		return nil
+	}
+	return &clidoc.WatchPause{Paused: true, Since: safeText(p.Since), Waiting: len(p.Waiting)}
+}
+
 func schedulePassRow(st *watch.PassStatus) *clidoc.WatchPass {
 	p := &clidoc.WatchPass{
 		Outcome:             safeText(string(st.Outcome)),
@@ -756,6 +775,9 @@ func schedulePassRow(st *watch.PassStatus) *clidoc.WatchPass {
 		ConsecutiveFailures: st.ConsecutiveFailures,
 		Staged:              st.Staged,
 		Deferred:            st.Deferred,
+		HeldByLimit:         st.HeldByLimit,
+		LaunchRefused:       st.LaunchRefused,
+		LaunchRetryWaiting:  st.LaunchRetryWaiting,
 		Scheduled:           st.Scheduled,
 	}
 	if st.FailingSince != nil {
@@ -776,13 +798,42 @@ func safeText(s string) string {
 	return watch.SanitizeErrorLine(s)
 }
 
+// passSummary is the last-pass line's text: outcome, times and counts, with
+// "held by limit <n>" only when the daily staging limit held something, and
+// "launch refused <n>" and "waiting to retry <n>" only when a launch was
+// refused or a PR waited out an earlier refusal's backoff.
+func passSummary(p *clidoc.WatchPass) string {
+	counts := fmt.Sprintf("staged %d, deferred %d", p.Staged, p.Deferred)
+	if p.HeldByLimit > 0 {
+		counts += fmt.Sprintf(", held by limit %d", p.HeldByLimit)
+	}
+	if p.LaunchRefused > 0 {
+		counts += fmt.Sprintf(", launch refused %d", p.LaunchRefused)
+	}
+	if p.LaunchRetryWaiting > 0 {
+		counts += fmt.Sprintf(", waiting to retry %d", p.LaunchRetryWaiting)
+	}
+	return fmt.Sprintf("%s, started %s, ended %s (%s)", p.Outcome, p.LastStart, p.LastEnd, counts)
+}
+
 func printScheduleStatus(w io.Writer, ws scheduleWorkspace, id string, doc clidoc.WatchScheduleStatus) {
+	if p := doc.Pause; p != nil {
+		if p.Error != "" {
+			fmt.Fprintf(w, "Staging paused (%s)\n", p.Error)
+		} else {
+			fmt.Fprintf(w, "Staging paused since %s, %d waiting\n", p.Since, p.Waiting)
+		}
+	}
 	if len(doc.Schedules) == 0 && len(doc.Orphans) == 0 && len(doc.Unreadable) == 0 {
 		switch {
 		case id != "":
 			fmt.Fprintf(w, "No schedule %s is installed.\n", id)
 		case ws.root != "":
 			fmt.Fprintf(w, "No schedule is installed for %s. Run `niwa watch schedule install` to set one up.\n", ws.root)
+			// A pass run by hand still leaves an outcome record to read.
+			if p := doc.LastPass; p != nil {
+				fmt.Fprintf(w, "Last pass: %s\n", passSummary(p))
+			}
 		default:
 			fmt.Fprintln(w, "No schedules are installed on this host.")
 		}
@@ -808,7 +859,7 @@ func printScheduleStatus(w io.Writer, ws scheduleWorkspace, id string, doc clido
 		fmt.Fprintf(w, "  allow-uncontained: %s, allow-endpoints: %s\n", yesNo(s.AllowUncontained), yesNo(s.AllowEndpoints))
 		fmt.Fprintf(w, "  output:    %s\n", s.Log)
 		if p := s.LastPass; p != nil {
-			fmt.Fprintf(w, "  last pass: %s, started %s, ended %s (staged %d, deferred %d)\n", p.Outcome, p.LastStart, p.LastEnd, p.Staged, p.Deferred)
+			fmt.Fprintf(w, "  last pass: %s\n", passSummary(p))
 			if p.Error != "" {
 				fmt.Fprintf(w, "  error:     %s\n", p.Error)
 			}

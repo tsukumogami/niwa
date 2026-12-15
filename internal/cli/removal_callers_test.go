@@ -30,7 +30,11 @@ var removalCallers = map[string]removalCaller{
 	"pass_act.go:actReap": {true,
 		"the reap removes a unit through its tombstone after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found, with the step reapOneUnit is given (retire) for one named unit; a unit on its mark treats a refusal as a disagreement with the mark"},
 	"watch.go:discardStagedRecord": {true,
-		"niwa watch's discard of a staged review asks with step watch-discard; a kept review keeps its instance and its record"},
+		"a pass's discard of a staged review asks with step watch-discard before teardownStagedRecord; a kept review keeps its instance and its record"},
+	"watch.go:discardDecidedDraft": {true,
+		"niwa watch's discard of a draft its decider discarded asks with step watch-discard; a kept draft keeps its instance and its record"},
+	"watch_discard.go:discard": {true,
+		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or calls teardownStagedRecord; a review or document session kept before removeSession keeps its session, instance and record; a document session kept after it (a recorded or unreadable decision) keeps its instance, record and koto store, its session already stopped and removed"},
 	"destroy.go:runDestroyInstance": {true,
 		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
 	"destroy.go:runDestroyWorkspace": {true,
@@ -50,6 +54,8 @@ var removalCallers = map[string]removalCaller{
 		"the rollback after a failed resume launch removes only an instance this same call restored, before the session started in it"},
 	"watch.go:stageReview": {false,
 		"the rollback after a failed watch launch removes the review instance this same call created"},
+	"watch_documents.go:Stage": {false,
+		"the rollback after a failed document launch removes the instance this same call created"},
 	"reset.go:runReset": {false,
 		"niwa reset is run by a person on a named instance, which it rebuilds in place"},
 	"session_lifecycle_cmd.go:destroyOneWorktree": {false,
@@ -62,6 +68,8 @@ var removalCallers = map[string]removalCaller{
 		"the rollback after a failed hook worktree create, under the same dirty guard"},
 	"instance_from_hook.go:destroyInstanceWarningTo": {false,
 		"the production body of destroyInstanceFunc; whether to ask is its callers' decision, each listed here"},
+	"watch.go:teardownStagedRecord": {false,
+		"the staged review teardown both discards share; isRemovalCall counts it as a removal, so each caller is listed here and held to asking first"},
 }
 
 // TestRemovalCallers_EveryCallerIsAccountedFor fails when a non-test function
@@ -158,15 +166,22 @@ func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
 }
 
 // isGateCall reports whether fun asks the pre-removal gate: a removalGate's
-// ask or check, called on a value named gate, or destroy's preflight, which
-// asks it for every instance.
+// ask or check, called on a value or field named gate, or destroy's preflight,
+// which asks it for every instance.
 func isGateCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
 		return f.Name == "destroyPreflight"
 	case *ast.SelectorExpr:
-		recv, ok := f.X.(*ast.Ident)
-		return ok && recv.Name == "gate" && (f.Sel.Name == "ask" || f.Sel.Name == "check")
+		if f.Sel.Name != "ask" && f.Sel.Name != "check" {
+			return false
+		}
+		switch recv := f.X.(type) {
+		case *ast.Ident:
+			return recv.Name == "gate"
+		case *ast.SelectorExpr:
+			return recv.Sel.Name == "gate"
+		}
 	}
 	return false
 }
@@ -175,10 +190,12 @@ func isGateCall(fun ast.Expr) bool {
 // removeTombstoneFunc (the reap's removal of a unit through its tombstone),
 // worktree.DestroySession, or one of the workspace removals they and niwa
 // destroy reach: workspace.DestroyInstance and workspace.DestroyWorkspace.
+// teardownStagedRecord counts too: it destroys a staged review's instance
+// without asking, so each of its callers is held to asking first.
 func isRemovalCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "destroyInstanceFunc" || f.Name == "removeTombstoneFunc"
+		return f.Name == "destroyInstanceFunc" || f.Name == "removeTombstoneFunc" || f.Name == "teardownStagedRecord"
 	case *ast.SelectorExpr:
 		pkg, ok := f.X.(*ast.Ident)
 		if !ok {

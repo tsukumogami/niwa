@@ -636,6 +636,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerObserveRestartSteps(ctx)
 	registerObserveClassesSteps(ctx)
 	registerObserveDecisionSteps(ctx)
+	registerObserveOrphanSteps(ctx)
 	registerObserveAnswersSteps(ctx)
 	registerObserveArmSteps(ctx)
 	registerObserveActSteps(ctx)
@@ -652,7 +653,11 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerRetaskSteps(ctx)
 	registerRetaskUmaskSteps(ctx)
 	registerWaitHoldSteps(ctx)
+	registerModeCallerSteps(ctx)
 	registerWatchScheduleSteps(ctx)
+	registerWatchDocumentSteps(ctx)
+	registerWatchDecideSteps(ctx)
+	registerWatchStagingSteps(ctx)
 	registerSessionVetSteps(ctx)
 	registerDispatchAuthoritySteps(ctx)
 	registerLineageStoreSteps(ctx)
@@ -675,6 +680,9 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 
 	// --- dispatch profiles: what --profile put into the launch settings ---
 	registerDispatchProfileSteps(ctx)
+
+	// --- niwa retire: a run with no controlling terminal ---
+	registerRetireSteps(ctx)
 
 	// --- permission posture: the host config a posture scenario needs and the
 	// settings documents a declared posture reaches ---

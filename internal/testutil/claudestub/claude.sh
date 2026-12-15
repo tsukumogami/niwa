@@ -112,17 +112,24 @@ write_job() {
   [ -n "$wj_extra" ] && wj_extra=",$wj_extra"
   wj_respawn=$(cat "$wj_d/respawn" 2>/dev/null)
   [ -n "$wj_respawn" ] || wj_respawn='[]'
+  # A job resumed under a new id keeps the id it started under (job_sid) and
+  # names the one it runs under, which the row lists, as its resume id.
+  wj_sid=$(cat "$wj_d/sid")
+  if [ -s "$wj_d/job_sid" ]; then
+    wj_extra=",\"resumeSessionId\":\"$(json_str "$wj_sid")\"$wj_extra"
+    wj_sid=$(cat "$wj_d/job_sid")
+  fi
   mkdir -p "$jobs/$1"
   printf '{"sessionId":"%s","template":"bg","cwd":"%s","state":"%s","tempo":"%s","respawnFlags":%s%s}\n' \
-    "$(json_str "$(cat "$wj_d/sid")")" "$(json_str "$(cat "$wj_d/cwd")")" \
+    "$(json_str "$wj_sid")" "$(json_str "$(cat "$wj_d/cwd")")" \
     "$(cat "$wj_d/state")" "$(cat "$wj_d/tempo")" "$wj_respawn" "$wj_extra" > "$jobs/$1/state.json"
 }
 
 # transcript CWD SID PROMPT appends the prompt, as one line, to the session's
-# transcript.
+# transcript, under CLAUDE_CONFIG_DIR when it is set, as Claude Code writes it.
 transcript() {
   tr_enc=$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')
-  tr_dir="$HOME/.claude/projects/$tr_enc"
+  tr_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$tr_enc"
   mkdir -p "$tr_dir"
   printf '{"type":"user","prompt":"%s"}\n' "$(json_str "$3")" >> "$tr_dir/$2.jsonl"
 }

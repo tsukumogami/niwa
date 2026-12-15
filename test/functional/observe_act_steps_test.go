@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -81,7 +80,7 @@ func theRetaskWorkerStandsOnAPermissionPrompt(ctx context.Context) error {
 	if err := rs.stub.SetWaitingOn(rs.handle, "sandbox request"); err != nil {
 		return err
 	}
-	path := sessionattach.TranscriptPath(s.homeDir, rs.instancePath, rs.sessionID)
+	path := s.transcriptPath(rs.instancePath, rs.sessionID)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err

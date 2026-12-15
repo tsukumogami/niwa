@@ -281,6 +281,12 @@ dispatcher is found the way the parent link is:
 
 #### Who is calling
 
+The ancestor walk and the caller key below are niwa's one test of who is
+calling. Dispatch reads them as this section describes. `niwa mode set`,
+`niwa wait`, `niwa retire` and `niwa observe arm` read the same two, plus a
+controlling terminal, to place their caller as a person or an agent (see
+[Placing the caller](#placing-the-caller)).
+
 Outside every instance, dispatch identifies a caller in an agent session by
 its caller key, and by nothing else. `niwa dispatch` mints a random 256-bit
 key for each worker it launches and sets it as `NIWA_CALLER_KEY`, in the
@@ -299,14 +305,23 @@ A caller is in an agent session when any of these holds:
 - one of an agent's variables is set (for Claude Code, `CLAUDECODE`,
   `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`), or `NIWA_CALLER_KEY` is;
 - one of niwa's ancestor processes is an agent (`claude` or `codex`, by its
-  executable or its `argv[0]`), or started with one of those variables set;
+  executable, its command name or its `argv[0]`, or because its executable
+  sits under Claude Code's versioned install directory,
+  `.../claude/versions/`), or started with one of those variables set;
 - niwa can't read its ancestors: a platform it doesn't read process
   information on (only Linux and macOS are read), a process that went away
-  during the walk, or a tree deeper than 128 levels.
+  during the walk, a tree deeper than 128 levels, a parent that started
+  after its child or a parent pid that changed during the walk (a reused
+  pid), or an ancestor of the caller's own whose environment can't be read.
 
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
-environment; it never reads, keeps or prints a value.
+environment; it never reads, keeps or prints a value. Another user's
+process, and one the kernel withholds from every process of the user (on
+Linux a non-dumpable process such as sshd's per-user session process, or
+one holding a capability niwa lacks such as `systemd --user`), is checked
+by its command name and `argv[0]` and then skipped; the walk goes on above
+it. If its command name and line are hidden too, niwa can't read it.
 
 Such a caller is the session whose dispatch-written mapping records its
 key's hash, compared in constant time against every mapping. A key that
@@ -386,20 +401,9 @@ record.
 
 The key is a secret the same user's processes can still reach, so the
 binding holds against a caller that sets values, not one that reads another
-session's files. Three routes are left open, all by a caller running as the
-same user:
-
-- Reading another session's key: from its job record (Claude Code keeps the
-  settings document, env included, in the owner-only `state.json`), from
-  niwa's launch record for it, from the session's process environment, or
-  from the command line niwa launches a Claude Code worker with, which
-  carries the settings document and which `ps` shows.
-- Leaving the agent's process tree: a process that drops the key and every
-  agent variable, then detaches so that no agent is among its ancestors
-  (a double fork reparented to init, say), reads as a plain terminal.
-- Writing niwa's own state: a caller that writes a session mapping can
-  record any hash it likes, and one that writes a launch record chooses
-  the key, and so the hash, the session gets when it's resumed.
+session's files, leaves the agent's process tree or writes niwa's own state.
+[What placement leaves open](#what-placement-leaves-open) lists every such
+route.
 
 A session started by hand inside a dispatched instance runs from that
 instance, so its own dispatches are capped by the instance's record. The
@@ -750,6 +754,115 @@ workspaces, the lookup takes the outermost instance that holds the
 directory, so a dispatch run inside an inner instance records the outer
 instance as its parent. An instance that has no record gives no parent. A record that exists but can't be read or
 is malformed refuses the dispatch rather than recording an empty parent.
+
+## Placing the caller
+
+Some niwa commands record who did something, or let only a person do it:
+`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire` and
+`niwa observe arm`. Each places its caller with the walk and the caller key
+from [Who is calling](#who-is-calling), plus one more fact: whether the
+process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
+on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
+`niwa dispatch` places its own caller the same way and records the answer in
+the launch record, beside the dispatch mode; its own rules still read the
+walk and the key directly, as above.
+
+| Placement | When |
+|-----------|------|
+| identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
+| unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
+| unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
+| person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
+
+Unsetting variables doesn't turn an agent into a person, because the walk
+reads the ancestors and not the caller's own environment: the agent above its
+tool shell is still there. Where dispatch reads an ancestor it can't read as
+an agent session, placement reads it as unknown. Neither reads it as a person.
+
+What each placement may do:
+
+- A person acts on any session `niwa dispatch` started in the workspace,
+  naming it with `--session` (or as `niwa retire`'s target), and is the only
+  caller that may arm the session watcher, override an over command's
+  answer, or release a mode or hold a person asked for.
+- An identified agent acts on its own session and on its dispatch subtree:
+  the sessions it dispatched through a link niwa verified (a lineage entry
+  whose parent source is `keyed` or `observed`), the ones they dispatched,
+  and so on. A `handed`, `mapped` or `unverified` link isn't followed. Its
+  changes are recorded under its own session. Naming a session outside the
+  subtree refuses with `session-context`, and releasing what a person asked
+  for refuses with `person-set`.
+- An unidentified agent acts on nothing and is refused with
+  `unbound-session`. That covers a session dispatched before caller keys
+  existed, an interactive chat at the workspace root and a Codex worker after
+  a resume. Dispatching the session again gives it a key.
+- An unknown caller acts on nothing and is refused with `caller-unplaced`.
+
+`niwa wait set` is the exception: adding a hold is the safe direction, so it
+finds its session through `CLAUDE_CODE_SESSION_ID` and records whatever
+placement it gets. Every record these commands write carries the placement
+as an `attribution` (see [Attribution](program-results.md#attribution)).
+`niwa observe arm` names no workspace, so any caller key places its caller as
+an agent there.
+
+A refusal addressed to an agent tells it to ask a person. Some cases a person
+runs into:
+
+- `! niwa retire` typed into a Claude Code chat runs under `claude`, so it's
+  placed as that chat's agent. Run it from a separate terminal.
+- A call with no controlling terminal is unknown and refused.
+- On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
+  the processes above your shell that belong to root (`sshd` and `init`
+  among them), so a person there is placed unknown and refused.
+
+**A person's own script over ssh.** A person who runs one of these commands
+from their own script over ssh can add `-t` to that ssh command so the script
+has a terminal.
+
+### What placement leaves open
+
+The test catches an agent that strips its identity where it stands, and an
+honest mistake. It isn't a boundary against a process running as the same
+user that sets out to get past it. These routes stay open; this is the one
+list of them, and the other guides point here.
+
+- **An agent can leave its process tree.** The walk reads only the caller's
+  own ancestors, so a process an agent starts outside its tree has no agent
+  above it for the walk to find. That process can be placed as a person, and
+  can then do whatever a person can: switch a mode a person asked for, lift
+  a person's hold, retire outside the agent's subtree, override an over
+  command's answer and arm the watcher. For dispatch it reads as a plain
+  terminal.
+- **Any process can make itself non-dumpable without privilege, so a walk
+  reads past it.** Both walks skip a process the kernel withholds from every
+  process of the user, because sshd's session process and `systemd --user`
+  are such processes and sit above every person's terminal. A non-dumpable
+  process is withheld. Placement reads less about a skipped process, so it
+  can miss an agent there. `niwa retire`'s check that the
+  caller isn't inside the instance it removes reads past it the same way,
+  so it doesn't see that process's working directory.
+
+Both stay open until worker sandboxing (#908) lands. Only a sandbox that keeps
+an agent inside its tree can close them, and niwa doesn't sandbox its workers
+yet.
+
+The rest are open by the same user too:
+
+- **Reading another session's key** from any of that session's own records
+  or processes. A caller holding the key acts as that session over its whole
+  subtree.
+- **Writing niwa's own state**: a caller that writes a session mapping can
+  record any hash it likes, one that writes a launch record chooses the key,
+  and so the hash, the session gets when it's resumed, and one that writes a
+  mode fact, a ledger entry, a hold, a lineage entry, a removal mark or the
+  armed marker writes whatever it claims. The write-deny list in [What to
+  deny the agent writes
+  to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to) is
+  the defence, and it sits outside niwa. Running a modified niwa is the same
+  class.
+- **Commands that check no caller**: `niwa stop`, `niwa retask` and
+  `niwa resume` don't place their caller, so any session can stop, wake or
+  resume any other it can name.
 
 ## Sessions with no parent: the root share
 
@@ -1549,63 +1662,44 @@ since the held rule and the settle rule above don't read `parent` at all.
 
 ## Writing a gate that honours the grant
 
-niwa ships no gate. This is the model a gate follows when it's written to
-read the grant.
+niwa ships the gate: `niwa gate hook` reads a PreToolUse payload, finds the
+merges, closes, releases and tag pushes a command would run, and decides
+each from the workspace's `[gate]` table and the session's grant. Its
+policy, its two commands and documents, its verdict table and failure rules,
+and the log it keeps are in [gate-policy.md](gate-policy.md). A workspace's
+hook script should call it rather than match command text itself.
+
+This section is the contract `niwa gate` follows, for anyone reading its
+verdicts or writing a gate of their own.
 
 ### A gate on the binding
 
 A gate built on `niwa authority check` judges the session it guards, not the
-instance. It keeps its own text match to spot a merge, a close or a release,
-and for those only it makes one bounded call, with the payload's
-`session_id`, its own directory and a `--point` per authority the command
-needs, then decides by the answer:
-
-| `check` answer | Each needed authority |
-|----------------|-----------------------|
-| `bound`, held, decider `session`, author exclusion `off` | allow |
-| `bound`, not held | deny, naming what the session holds and the authority it needs |
-| `bound`, held, decider `dispatcher` | deny, naming the level |
-| `bound`, held, decider `person`, or author exclusion `on` | the verdict an instance off the exemption list gets |
-| `record-unusable` | the verdict an instance off the exemption list gets |
-| `not-dispatched`, or the lookup failed | the gate's verdict today |
+instance. For an operation that needs an authority it makes one bounded
+call, with the payload's `session_id`, its own directory and a `--point` per
+authority the operation needs, and decides by the answer: a held grant the
+session settles allows; a grant not held, a point another decider settles, an
+author exclusion and an unusable record each get a fixed deny or ask; and a
+`not-dispatched` answer gets the verdict a session niwa didn't dispatch gets
+today. `niwa gate`'s table, cell by cell, is under
+[The verdicts](gate-policy.md#the-verdicts).
 
 A lookup failed when niwa can't be found, exits non-zero, runs past the
 bound, or prints a document whose `schema` isn't exactly
 `niwa.authority.check/v1` or whose `state`, authority, level, decider or
-`author_exclusion` falls outside niwa's vocabularies. The grant never lifts a
-verdict the gate reached without it: a command the gate can't read, or one
-that also does something the grant doesn't cover, keeps its verdict.
+`author_exclusion` falls outside niwa's vocabularies. A failed lookup never
+widens. The grant never lifts a verdict the gate reached without it: a
+command the gate can't read, or one that also does something the grant
+doesn't cover, keeps its verdict.
 
-A release workflow dispatch is a release. The gate reads `gh workflow run`
-naming the repository's release workflow, and a `gh api` call other than a
-GET to that workflow's `actions/workflows/<workflow>/dispatches` endpoint,
-as needing `cut-release`, and decides it by the table above as it decides
-`gh release create`. Which workflows count is the gate's to declare: by file
-name, such as `prepare-release.yml` or `release-prepare.yml`, and by display
-name, such as "Prepare Release", compared in any case. A dispatch whose
-workflow the gate can't read (a numeric workflow id, a shell expansion, a
-glob, a path, another character bash or GitHub would expand or decode
-before matching, no name, or more than one) is asked for every
-session, since the gate can't tell it isn't a release, and no grant lifts
-that. So is a `gh api` call whose endpoint is wholly a shell expansion and
-that sets a method other than GET or passes a body flag. Dispatches of other
-workflows keep their verdict.
-
-"The gate's verdict today" is the verdict for a command the gate already
-gated. A release workflow dispatch is often one it didn't, so the gate
-chooses that verdict when it adds the rule. For a release it asks a session
-niwa didn't dispatch, a person's own included, rather than keep the allow it
-gave before. That makes the gate stricter, never wider.
-
-A gate that reads command text covers only the commands it reads, so the
-table above isn't a full account of what `cut-release` guards. It stops a
+A gate that reads commands covers only the commands it reads, so a grant
+isn't a full account of what `cut-release` or `merge-pr` guards. It stops a
 mistake, and an injected instruction that types a release command, but a
-session set on releasing can reach a release with no command the gate reads:
-pushing a tag a workflow publishes from, `gh release edit --draft=false` on a
-draft, a call to the REST releases endpoint, or a script file, a `gh` alias or
-a program in another language that does any of these. The control that holds
-against that is on the hosting side, such as a protected environment with
-required reviewers on each release workflow.
+session set on releasing can reach a release through a program the gate
+doesn't read. The control that holds against that is on the hosting side,
+such as a protected environment with required reviewers on each release
+workflow. [What the gate doesn't cover](gate-policy.md#what-the-gate-doesnt-cover)
+says which routes are left to it.
 
 A release tool can make the same bounded `check` call for its own session.
 A held `cut-release` grant the session decides answers the tool's go: it

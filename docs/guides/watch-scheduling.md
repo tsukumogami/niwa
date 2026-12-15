@@ -118,9 +118,34 @@ The last pass line reads like this:
   last pass: ok, started 2026-12-12T10:05:00Z, ended 2026-12-12T10:05:41Z (staged 1, deferred 0)
 ```
 
+When the daily staging limit held new reviews (see
+[watch-reviews.md](watch-reviews.md#the-daily-staging-limit-watch_daily_stage_limit)),
+the counts end with `, held by limit <n>`. When Claude Code refused a
+review launch, they add `, launch refused <n>` and the pass is `failed`, its
+error naming each refused PR; a PR left alone while an earlier refusal's
+wait runs adds `, waiting to retry <n>` (see
+[watch-reviews.md](watch-reviews.md#a-refused-launch)). Inside a workspace with no
+schedule installed, status still shows the workspace's last pass, hand-run
+ones included, on a line of its own:
+
+```
+Last pass: ok, started 2026-12-14T12:00:00Z, ended 2026-12-14T12:01:00Z (staged 1, deferred 0, held by limit 2)
+```
+
 Its outcome is `ok`, `waiting` or `failed`. A failed streak adds a
 `failures:` line with the count and when it started, and a waiting pass adds
 the time it has been waiting for Claude Code since.
+
+While staging is paused (`niwa watch pause`, see
+[watch-reviews.md](watch-reviews.md#pausing-staging)), status starts with a
+line saying since when and how many requests are waiting, inside a workspace
+even when no schedule is installed:
+
+```
+Staging paused since 2026-12-14T09:00:00Z, 2 waiting
+```
+
+After `niwa watch resume` the line is gone.
 
 A niwa-named unit with no install record, say one left after its record was
 deleted by hand, is listed as an orphan, with the `niwa watch schedule
@@ -196,7 +221,8 @@ Every schedule keeps two records in the workspace's key directory,
   and, on cron only, their values, the two flags, and the niwa release that
   installed it.
 - `watch-status.json`, the outcome record: the last pass's outcome, its
-  start and end, its staged and deferred counts, and the failure streak.
+  start and end, its staged, deferred and held-by-limit counts, and the
+  failure streak.
   Every pass writes it, hand-run ones included.
 
 The unit each driver installs runs `niwa watch --once --scheduled` in the

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -53,7 +54,7 @@ var (
 	// helperReadParent reads one process's parent pid, for the walk up
 	// niwa's ancestors. It reads nothing another user's process hides.
 	helperReadParent = func(pid int) (int, error) {
-		info, err := readProcInfo(pid)
+		info, err := callerplace.ReadProc(pid)
 		return info.PPid, err
 	}
 )

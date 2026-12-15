@@ -205,7 +205,9 @@ func TestWatchRollbackRule_AFailureAfterTheLaunchKeepsTheInstanceAndRecordsTheHe
 	}
 }
 
-func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndSaysTheHeadWontBeStagedAgain(t *testing.T) {
+// A failed launch produced no session, so the rule still keeps the instance
+// but the head stays unrecorded for a later pass to retry (issue 927).
+func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndLeavesTheHeadUnrecorded(t *testing.T) {
 	root, _ := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
@@ -228,17 +230,21 @@ func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndSaysTheHeadWontBeSta
 	}
 	assertInstanceListed(t, root, inst)
 	out := stdout.String() + stderr.String() + err.Error()
-	for _, want := range []string{"repository", watch.DefaultCloneRelDir, "won't be staged again"} {
+	for _, want := range []string{"repository", watch.DefaultCloneRelDir} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rollback output does not say %q:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "won't be staged again") {
+		t.Errorf("rollback output says the head won't be staged again:\n%s", out)
+	}
+	assertRefusedLaunchKept(t, err, watchCharHeadSHA, inst)
 	handled, herr := watch.LoadHandledSet(root)
 	if herr != nil {
 		t.Fatal(herr)
 	}
-	if got := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; got != watchCharHeadSHA {
-		t.Errorf("handled set records %q for the PR, want its head %s", got, watchCharHeadSHA)
+	if got := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; got != "" {
+		t.Errorf("handled set records %q for the PR, want nothing so a later pass retries it", got)
 	}
 }
 

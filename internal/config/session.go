@@ -550,6 +550,11 @@ type SessionAnswersConfig struct {
 	Mode          SessionAnswerCommand `toml:"mode,omitempty"`
 	LeaveStanding SessionAnswerCommand `toml:"leave_standing,omitempty"`
 	ReasonGone    SessionAnswerCommand `toml:"reason_gone,omitempty"`
+	// QuestionOwner is asked about an idle dispatched worker whose parent
+	// session is gone for good: whether its open questions are owned by
+	// anyone now. It isn't one of the dialog questions, so Any doesn't count
+	// it.
+	QuestionOwner SessionAnswerCommand `toml:"question_owner,omitempty"`
 }
 
 // SessionAnswerCommand is one question's command. Command runs under sh -c
@@ -588,7 +593,8 @@ func (c SessionAnswerCommand) PathValue() string {
 	return DefaultAnswerPath
 }
 
-// Any reports whether any question names a command.
+// Any reports whether any dialog question (mode, leave_standing,
+// reason_gone) names a command.
 func (a SessionAnswersConfig) Any() bool {
 	return a.Mode.Configured() || a.LeaveStanding.Configured() || a.ReasonGone.Configured()
 }
@@ -597,6 +603,15 @@ func (a SessionAnswersConfig) Any() bool {
 // id for a session niwa launched, the session id for one a SessionStart hook
 // provisioned an instance for.
 const ReapKeyEnv = "NIWA_REAP_KEY"
+
+// StagedSessionEnv is the staged-session marker niwa watch sets on a document
+// session it stages: the koto session name the session's workflow addresses
+// its acceptance question to. A process carrying it is a staged session.
+const StagedSessionEnv = "NIWA_STAGED_SESSION"
+
+// KotoHomeEnv is koto's own variable naming its home. niwa watch sets it on a
+// staged document session to the handle's koto store.
+const KotoHomeEnv = "KOTO_HOME"
 
 // DispatchIDEnv and WorkspaceEnv carry a dispatched worker's identity: the
 // dispatch id and the workspace name. Only `niwa dispatch` sets them; every
@@ -917,6 +932,7 @@ func validateSessionDeclaration(s SessionConfig) error {
 		{"mode", s.Answers.Mode},
 		{"leave_standing", s.Answers.LeaveStanding},
 		{"reason_gone", s.Answers.ReasonGone},
+		{"question_owner", s.Answers.QuestionOwner},
 	} {
 		field := "session.answers." + q.key
 		if err := checkList(field+".env", q.cmd.Env); err != nil {

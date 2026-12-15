@@ -15,13 +15,15 @@ import (
 // controls only the PR number (an integer) and the repository it lives in --
 // which is further constrained to the workspace's own repos downstream. No
 // author-authored free text (title, body, diff, author name) is carried here,
-// so a PRRef is safe to interpolate into a dispatch prompt.
+// so a PRRef is safe to interpolate into a dispatch prompt. Draft is a platform
+// boolean, not author text: it can't carry anything but true or false.
 type PRRef struct {
 	Owner     string
 	Repo      string
 	Number    int
 	URL       string
 	CreatedAt string // PR created_at; a deterministic ordering key from the search payload
+	Draft     bool   // from the search payload's draft field; platform-vouched
 }
 
 // CurrentLogin returns the login of the authenticated user (GET /user). The
@@ -66,6 +68,7 @@ type searchIssuesResponse struct {
 		Number        int    `json:"number"`
 		HTMLURL       string `json:"html_url"`
 		CreatedAt     string `json:"created_at"`
+		Draft         bool   `json:"draft"`
 		RepositoryURL string `json:"repository_url"`
 		PullRequest   *struct {
 			URL string `json:"url"`
@@ -129,6 +132,7 @@ func (c *APIClient) SearchReviewRequestedPRs(ctx context.Context, login string) 
 				Number:    it.Number,
 				URL:       it.HTMLURL,
 				CreatedAt: it.CreatedAt,
+				Draft:     it.Draft,
 			})
 		}
 		if len(body.Items) < 100 {

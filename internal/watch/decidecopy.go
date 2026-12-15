@@ -1,0 +1,442 @@
+package watch
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// The copies niwa watch decide makes. A staged document session can write
+// its instance and its store's live/ directory until decide stops it, and
+// anything it left there is read by decide afterwards: the store is copied
+// into a scratch snapshot and into decided/, and an accepted draft's docs/
+// tree is exported. Each copy is made by descriptor, never by name: every
+// directory is opened relative to the one before it with O_NOFOLLOW, so a
+// link the session planted is never followed, and every file is checked with
+// fstat to be the regular, singly linked file the walk saw. The copies are
+// capped, so a session can't make decide fill the disk.
+
+const (
+	// CopyMaxFiles is the most entries, files and directories together, a
+	// copy or a tree check takes.
+	CopyMaxFiles = 4096
+	// CopyMaxBytes is the most file content a copy takes.
+	CopyMaxBytes = 64 << 20
+	// copyMaxDepth bounds how deep a copy walks.
+	copyMaxDepth = 128
+)
+
+var (
+	// ErrCopyLimit is a copy or a tree check over CopyMaxFiles, CopyMaxBytes
+	// or the depth bound.
+	ErrCopyLimit = errors.New("copy-limit")
+	// ErrTampered is a tree holding what a store or an export may not: a
+	// link, a file with other hard links, a non-regular file where one is
+	// refused, a denied name, or an entry that changed under the walk.
+	ErrTampered = errors.New("store-tampered")
+)
+
+// CopyOptions says how CopyTree copies.
+type CopyOptions struct {
+	// FileMode and DirMode are the modes new files and directories are
+	// created with; the umask applies. A store copy uses 0600 and 0700, the
+	// export 0666 and 0777 so it gets the developer's default modes.
+	FileMode, DirMode os.FileMode
+	// SkipNonRegular skips links, fifos, sockets and devices instead of
+	// refusing them. The export sets it; a store copy refuses them.
+	SkipNonRegular bool
+	// DeniedNames, when set, refuses an entry whose path relative to the
+	// copied tree it reports. A store copy sets it to IsDeniedStoreName.
+	DeniedNames func(rel string) bool
+}
+
+// CopyStats counts what CopyTree did: regular files copied, their bytes, and
+// entries skipped under SkipNonRegular.
+type CopyStats struct {
+	Files   int
+	Bytes   int64
+	Skipped int
+}
+
+// CopyTree copies the tree at base/rel into dst. base is a path niwa names
+// itself and is opened as it is; each component of rel is opened with
+// O_NOFOLLOW, so a rel component that is a link is ErrTampered, and a
+// missing one is an error wrapping fs.ErrNotExist. dst must not exist: it is
+// created with DirMode, and on any error it is removed again.
+func CopyTree(base, rel, dst string, o CopyOptions) (CopyStats, error) {
+	src, err := openUnder(base, rel)
+	if err != nil {
+		return CopyStats{}, err
+	}
+	defer unix.Close(src)
+	if err := os.Mkdir(dst, o.DirMode); err != nil {
+		return CopyStats{}, fmt.Errorf("creating %s: %w", dst, err)
+	}
+	c := &treeCopy{o: o}
+	if err := c.copyDir(src, dst, "", 0); err != nil {
+		_ = os.RemoveAll(dst)
+		return c.stats, err
+	}
+	return c.stats, nil
+}
+
+// openUnder opens base, then each component of rel relative to the one
+// before with O_DIRECTORY|O_NOFOLLOW, and returns the last descriptor.
+func openUnder(base, rel string) (int, error) {
+	fd, err := unix.Open(base, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, &fs.PathError{Op: "open", Path: base, Err: err}
+	}
+	rel = filepath.Clean(rel)
+	if rel == "." || rel == "" {
+		return fd, nil
+	}
+	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
+		unix.Close(fd)
+		return -1, fmt.Errorf("copy: %q isn't a path under %s", rel, base)
+	}
+	at := base
+	for _, part := range strings.Split(rel, "/") {
+		at = filepath.Join(at, part)
+		next, err := openDirNoFollow(fd, part)
+		unix.Close(fd)
+		if err != nil {
+			if errors.Is(err, unix.ENOENT) {
+				return -1, &fs.PathError{Op: "open", Path: at, Err: fs.ErrNotExist}
+			}
+			if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+				return -1, fmt.Errorf("%w: %s is a link or not a directory", ErrTampered, at)
+			}
+			return -1, &fs.PathError{Op: "open", Path: at, Err: err}
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+func openDirNoFollow(dirfd int, name string) (int, error) {
+	return unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+}
+
+// readNames lists a directory descriptor's entries, sorted, without
+// consuming the descriptor.
+func readNames(fd int) ([]string, error) {
+	dup, err := unix.Dup(fd)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(dup), "dir")
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+type treeCopy struct {
+	o       CopyOptions
+	stats   CopyStats
+	entries int
+}
+
+func (c *treeCopy) copyDir(srcfd int, dst, rel string, depth int) error {
+	if depth > copyMaxDepth {
+		return fmt.Errorf("%w: %s is more than %d directories deep", ErrCopyLimit, rel, copyMaxDepth)
+	}
+	names, err := readNames(srcfd)
+	if err != nil {
+		return fmt.Errorf("%w: reading %s: %v", ErrTampered, displayRel(rel), err)
+	}
+	for _, name := range names {
+		r := filepath.Join(rel, name)
+		if c.o.DeniedNames != nil && c.o.DeniedNames(r) {
+			return fmt.Errorf("%w: %s is a name the store may not hold", ErrTampered, r)
+		}
+		var st unix.Stat_t
+		if err := unix.Fstatat(srcfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return fmt.Errorf("%w: %s changed during the copy: %v", ErrTampered, r, err)
+		}
+		kind := st.Mode & unix.S_IFMT
+		if kind != unix.S_IFDIR && kind != unix.S_IFREG {
+			if c.o.SkipNonRegular {
+				c.stats.Skipped++
+				continue
+			}
+			return fmt.Errorf("%w: %s is a link or another non-regular file", ErrTampered, r)
+		}
+		c.entries++
+		if c.entries > CopyMaxFiles {
+			return fmt.Errorf("%w: more than %d entries", ErrCopyLimit, CopyMaxFiles)
+		}
+		target := filepath.Join(dst, name)
+		if kind == unix.S_IFDIR {
+			fd, err := openDirNoFollow(srcfd, name)
+			if err != nil {
+				return fmt.Errorf("%w: %s changed during the copy: %v", ErrTampered, r, err)
+			}
+			err = c.enterDir(fd, &st, target, r, depth)
+			unix.Close(fd)
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if st.Nlink > 1 {
+			return fmt.Errorf("%w: %s has other hard links", ErrTampered, r)
+		}
+		if err := c.copyFile(srcfd, name, &st, target, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *treeCopy) enterDir(fd int, seen *unix.Stat_t, target, rel string, depth int) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || st.Ino != seen.Ino || st.Dev != seen.Dev {
+		return fmt.Errorf("%w: %s changed during the copy", ErrTampered, rel)
+	}
+	if err := os.Mkdir(target, c.o.DirMode); err != nil {
+		return fmt.Errorf("copy: creating %s: %w", target, err)
+	}
+	return c.copyDir(fd, target, rel, depth+1)
+}
+
+func (c *treeCopy) copyFile(dirfd int, name string, seen *unix.Stat_t, target, rel string) error {
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("%w: %s changed during the copy: %v", ErrTampered, rel, err)
+	}
+	in := os.NewFile(uintptr(fd), rel)
+	defer in.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || st.Ino != seen.Ino || st.Dev != seen.Dev ||
+		st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink > 1 {
+		return fmt.Errorf("%w: %s changed during the copy", ErrTampered, rel)
+	}
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, c.o.FileMode)
+	if err != nil {
+		return fmt.Errorf("copy: creating %s: %w", target, err)
+	}
+	// The read is bounded by what is left of the cap plus one byte, so a
+	// file that grows during the copy still hits the cap.
+	left := int64(CopyMaxBytes) - c.stats.Bytes
+	n, err := io.Copy(out, io.LimitReader(in, left+1))
+	cerr := out.Close()
+	c.stats.Bytes += n
+	if err != nil {
+		return fmt.Errorf("copy: %s: %w", rel, err)
+	}
+	if cerr != nil {
+		return fmt.Errorf("copy: %s: %w", target, cerr)
+	}
+	if c.stats.Bytes > CopyMaxBytes {
+		return fmt.Errorf("%w: more than %d bytes", ErrCopyLimit, CopyMaxBytes)
+	}
+	c.stats.Files++
+	return nil
+}
+
+func displayRel(rel string) string {
+	if rel == "" {
+		return "the top directory"
+	}
+	return rel
+}
+
+// CheckStoreTree walks a store directory without following links and reads
+// no file contents. A link, a non-regular file, a file with other hard links
+// or a denied name is ErrTampered, and so is any entry under a session's
+// ctx/koto/aimed/ directory: an answer, reversal or settle already aimed at a
+// question. More than CopyMaxFiles entries is ErrCopyLimit.
+func CheckStoreTree(dir string) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrTampered, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%w: %s is a link or not a directory", ErrTampered, dir)
+	}
+	count := 0
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrTampered, err)
+		}
+		if path == dir {
+			return nil
+		}
+		rel, _ := filepath.Rel(dir, path)
+		if isDeniedStoreName(rel) {
+			return fmt.Errorf("%w: %s is a name the store may not hold", ErrTampered, rel)
+		}
+		count++
+		if count > CopyMaxFiles {
+			return fmt.Errorf("%w: more than %d entries", ErrCopyLimit, CopyMaxFiles)
+		}
+		if aimedEntry(rel) {
+			return fmt.Errorf("%w: %s is aimed at a question already", ErrTampered, rel)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%w: %s is a link or another non-regular file", ErrTampered, rel)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrTampered, rel, err)
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+			return fmt.Errorf("%w: %s has other hard links", ErrTampered, rel)
+		}
+		return nil
+	})
+}
+
+// aimedEntry reports whether rel is an entry under sessions/<s>/ctx/koto/aimed/.
+func aimedEntry(rel string) bool {
+	parts := strings.Split(rel, string(os.PathSeparator))
+	return len(parts) >= 6 && parts[0] == "sessions" && parts[2] == "ctx" && parts[3] == "koto" && parts[4] == "aimed"
+}
+
+// RewriteTemplatePaths points each copied workflow state at the copy's own
+// template cache. A koto state file's header names the template it was
+// compiled from, and in a store copied out of live/ that path still points
+// into live/cache/: koto run on the copy would read a template the session
+// could still write, and the copy would break once live/ is removed. So the
+// header line of every sessions/*/koto-*.state.jsonl under copyDir whose
+// template_path is under liveDir/cache/ is rewritten to the same path under
+// copyDir/cache/. A template_path anywhere else is ErrTampered, as is a
+// header the rewrite can't make exactly once. A header with no template_path
+// is left as it is.
+func RewriteTemplatePaths(copyDir, liveDir string) error {
+	files, err := filepath.Glob(filepath.Join(copyDir, "sessions", "*", "koto-*.state.jsonl"))
+	if err != nil {
+		return err
+	}
+	from := filepath.Clean(liveDir) + "/cache/"
+	to := filepath.Clean(copyDir) + "/cache/"
+	for _, f := range files {
+		if err := rewriteTemplatePath(f, from, to); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func rewriteTemplatePath(file, from, to string) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("%w: reading %s: %v", ErrTampered, file, err)
+	}
+	header, rest, _ := bytes.Cut(data, []byte("\n"))
+	var doc map[string]any
+	if err := json.Unmarshal(header, &doc); err != nil {
+		return fmt.Errorf("%w: %s has no readable header: %v", ErrTampered, file, err)
+	}
+	raw, present := doc["template_path"]
+	if !present {
+		return nil
+	}
+	tp, ok := raw.(string)
+	if !ok || !strings.HasPrefix(tp, from) || strings.Contains(tp[len(from):], "..") {
+		return fmt.Errorf("%w: %s names a template outside the store's cache", ErrTampered, file)
+	}
+	want := to + tp[len(from):]
+	oldJSON, newJSON := jsonString(tp), jsonString(want)
+	if bytes.Count(header, oldJSON) != 1 {
+		return fmt.Errorf("%w: %s's header can't be rewritten", ErrTampered, file)
+	}
+	header = bytes.Replace(header, oldJSON, newJSON, 1)
+	var check map[string]any
+	if err := json.Unmarshal(header, &check); err != nil || check["template_path"] != want {
+		return fmt.Errorf("%w: %s's header can't be rewritten", ErrTampered, file)
+	}
+	out := append(append([]byte{}, header...), '\n')
+	out = append(out, rest...)
+	if !bytes.Contains(data, []byte("\n")) {
+		out = header
+	}
+	return os.WriteFile(file, out, 0o600)
+}
+
+// jsonString is s as a JSON string literal without HTML escaping, the way
+// koto writes it.
+func jsonString(s string) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
+
+// SealTree makes dir and everything under it read-only: directories 0500,
+// files 0400, children before their parents. Each entry is opened with
+// O_NOFOLLOW and changed through its descriptor, so a link is never followed
+// and is left as it is. Sealing a sealed tree changes nothing.
+func SealTree(dir string) error {
+	var paths []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		paths = append(paths, path)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("sealing %s: %w", dir, err)
+	}
+	for i := len(paths) - 1; i >= 0; i-- {
+		if err := sealOne(paths[i]); err != nil {
+			return fmt.Errorf("sealing %s: %w", paths[i], err)
+		}
+	}
+	return nil
+}
+
+func sealOne(path string) error {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if !errors.Is(err, unix.EACCES) {
+			return err
+		}
+		// An entry its owner can't read (mode 0200, say) is changed by name,
+		// after an lstat confirms it is still not a link.
+		fi, lerr := os.Lstat(path)
+		if lerr != nil {
+			return lerr
+		}
+		if fi.Mode()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		return os.Chmod(path, sealMode(fi.IsDir()))
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	return unix.Fchmod(fd, uint32(sealMode(st.Mode&unix.S_IFMT == unix.S_IFDIR)))
+}
+
+func sealMode(dir bool) os.FileMode {
+	if dir {
+		return 0o500
+	}
+	return 0o400
+}

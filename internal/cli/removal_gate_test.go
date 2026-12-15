@@ -508,7 +508,7 @@ func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 
 	setBeforeRemoveCommand(t, root, string(base), logCmd+"; echo 'kept by test'; exit 1")
 	var out bytes.Buffer
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 	if _, err := os.Stat(inst); err != nil {
 		t.Fatalf("instance gone after a refusing gate: %v", err)
 	}
@@ -531,7 +531,7 @@ func TestRemovalGate_WatchDiscardRefusalKeepsAndExitZeroDiscards(t *testing.T) {
 
 	setBeforeRemoveCommand(t, root, string(base), logCmd+"; exit 0")
 	out.Reset()
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 	if _, err := os.Stat(inst); !os.IsNotExist(err) {
 		t.Errorf("instance still on disk after an allowing gate: %v", err)
 	}
@@ -571,7 +571,7 @@ func TestRemovalGate_BackstopAndDiscardWithNothingDeclared(t *testing.T) {
 		t.Fatalf("backstop reclaimed %d, want 1", n)
 	}
 	var watchOut bytes.Buffer
-	pruneStagedRecords(context.Background(), &watchOut, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &watchOut, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 	if want := []string{inst, review}; !equalStrings(*destroyed, want) {
 		t.Errorf("destroyed = %v, want %v", *destroyed, want)
 	}

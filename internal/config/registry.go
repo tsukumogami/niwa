@@ -30,6 +30,9 @@ type GlobalConfig struct {
 	// this build doesn't know. They're invalid values for the authority
 	// policy, since a misspelt narrowing key would leave policy wider.
 	authorityUnknownKeys []string
+	// gateUnknownKeys are the gate_-prefixed keys under [global] this build
+	// doesn't know: invalid values for the gate policy.
+	gateUnknownKeys []string
 }
 
 // GlobalConfigSource records the registered global config repo. The local clone
@@ -106,6 +109,15 @@ type GlobalSettings struct {
 	// session frees capacity on the next pass. Written by `niwa config set
 	// watch-max-staged` and removed by `niwa config unset watch-max-staged`.
 	WatchMaxStaged int `toml:"watch_max_staged,omitempty"`
+	// WatchDailyStageLimit caps how many new review sessions `niwa watch
+	// --once` stages across every workspace on the host in any rolling 24
+	// hours, counted in the per-user staging ledger (~/.niwa/watch-ledger.json).
+	// nil means no limit: the ledger isn't read or written. 0 holds every new
+	// staging; a negative value is a hard error at the use site
+	// (resolveDailyStageLimit). Written by `niwa config set
+	// watch-daily-stage-limit` and removed by `niwa config unset
+	// watch-daily-stage-limit`.
+	WatchDailyStageLimit *int `toml:"watch_daily_stage_limit,omitempty"`
 	// DefaultDispatchHarness is the developer's machine-wide default for which
 	// coding agent harnesses a niwa-dispatched session, written by
 	// `niwa config set default-dispatch-harness` and removed by
@@ -170,6 +182,12 @@ type GlobalSettings struct {
 	// value (the key absent) is not written.
 	AuthorityLevel   any `toml:"authority_level,omitempty"`
 	AuthorityCeiling any `toml:"authority_ceiling"`
+	// GateExemptInstances lists instance directory names whose merges the
+	// gate lifts for sessions niwa didn't dispatch: the one widening gate
+	// key, and a machine key only, since it names the coordinator that
+	// merges on this host. Stored untyped and validated by GatePolicy, so a
+	// wrong type is an invalid value instead of failing the decode.
+	GateExemptInstances any `toml:"gate_exempt_instances,omitempty"`
 	// Principal names the person dispatches on this machine act for, as the
 	// lineage entry records it when no parent passes one down. It is opt-in
 	// and read from here only: no workspace or overlay key, OS account or
@@ -472,6 +490,7 @@ func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 		return nil, fmt.Errorf("parsing global config: %w", err)
 	}
 	cfg.authorityUnknownKeys = globalAuthorityKeys(md.Undecoded())
+	cfg.gateUnknownKeys = globalGateKeys(md.Undecoded())
 	return &cfg, nil
 }
 

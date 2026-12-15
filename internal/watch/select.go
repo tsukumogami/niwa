@@ -7,21 +7,23 @@ import (
 	"github.com/tsukumogami/niwa/internal/github"
 )
 
-// DefaultPerRunBound is the first-run safety floor on how many new review
-// agents a single `watch --once` pass stages. It prevents a workspace with
-// many pending review requests from staging a burst of instances at once.
-// Richer, configurable concurrency control is deferred.
+// DefaultPerRunBound is the first-run safety floor on how many new staged
+// sessions, reviews and document sessions together, a single `watch --once`
+// pass stages. It prevents a workspace with many pending requests from
+// staging a burst of instances at once.
 const DefaultPerRunBound = 3
 
-// DefaultMaxStaged is the cross-run cap on how many live staged review agents may
-// exist at once, composed with DefaultPerRunBound. It sits modestly above the
+// DefaultMaxStaged is the cross-run cap on how many live staged sessions,
+// reviews and document sessions together, may exist at once, composed with
+// DefaultPerRunBound. It sits modestly above the
 // per-run bound of 3 because each staged agent is a full, self-contained instance
 // (its own clone and Claude Code session); 5 lets a small backlog drain over a
 // couple of passes without letting staged instances accumulate without limit.
 const DefaultMaxStaged = 5
 
 // StageBudget composes the per-run bound with the cross-run staged-agent cap into
-// the number of fresh reviews a single pass may stage:
+// the number of fresh sessions a single pass may stage, offered to reviews
+// first and then to documents:
 // min(perRunBound, maxStaged - liveCount), clamped to never go negative. A return
 // of 0 means the cap is saturated and no fresh review may be staged this pass
 // (the caller must short-circuit rather than pass 0 into Decide, whose own

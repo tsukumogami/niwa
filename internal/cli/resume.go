@@ -501,8 +501,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return refuse(resumeRefusal(verbResume, arg, "could not list Claude Code's sessions to check whether session %s is running (%v)", rec.SessionID, err))
 	}
+	// A session its agent resumed under a new id is listed under that id, and
+	// a row under either is this session's.
+	running := resumedRunningID(rec.SessionID, instancePath, root)
 	for _, r := range rows {
-		if r.SessionID != rec.SessionID {
+		if r.SessionID != rec.SessionID && r.SessionID != running {
 			continue
 		}
 		if r.running() {
@@ -771,8 +774,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
 			// The hold follows the state file to the new id. A hold left
 			// under the old id is still read below, so a move that fails
-			// only warns.
-			if _, err := workspace.MoveHold(root, rec.SessionID, id); err != nil {
+			// only warns. The move takes the new id's hold lock, after
+			// MoveSessionState released it, so a niwa wait clear there never
+			// removes a hold that moved in after its check.
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			if _, err := workspace.MoveHoldLocked(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
 			}
 			rec.SessionID = id
@@ -847,8 +856,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 // taking the first that matches anything: the instance name, the full
 // instance path (an absolute path whose parent is the workspace root), the
 // session id, the session name, the short id (the handle a session mapping
-// records for the record's session) and the dispatch id. No match refuses
-// naming the argument; more than one refuses listing them. The record it
+// records for the record's session) and the dispatch id. When none matches,
+// a session id the dispatched session runs under after its agent resumed it
+// under a new id names that session's record (resumedLaunchRecord). No match
+// refuses naming the argument; more than one refuses listing them. The record it
 // returns has been read a second time, strictly (ReadLaunchRecordChecked),
 // from a store that passed CheckLaunchStore.
 func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error) {
@@ -904,6 +915,9 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 		if len(matches) > 0 {
 			break
 		}
+	}
+	if len(matches) == 0 {
+		matches = resumedLaunchRecord(root, arg, entries)
 	}
 	switch len(matches) {
 	case 0:

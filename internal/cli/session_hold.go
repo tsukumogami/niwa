@@ -16,8 +16,9 @@ import (
 // look: a hold ends when the session or a person decides it has, so none of
 // them clears one. Only reap and destroy remove it, with the session.
 
-// sessionHold reads the hold of sessionID under root for display. It returns
-// nil when the session has no hold. A hold record that is there but can't be
+// sessionHold reads the hold of sessionID under root for display, with who
+// set it when the hold records that. It returns nil when the session has no
+// hold. A hold record that is there but can't be
 // read comes back marked unreadable with no reason or time, since a record
 // that fails its checks isn't shown.
 func sessionHold(root, sessionID string) *clidoc.HeldForPerson {
@@ -31,12 +32,13 @@ func sessionHold(root, sessionID string) *clidoc.HeldForPerson {
 		}
 		return &clidoc.HeldForPerson{Unreadable: true}
 	}
-	out := &clidoc.HeldForPerson{SetAt: hold.SetAt.UTC().Format(time.RFC3339)}
+	out := &clidoc.HeldForPerson{SetAt: hold.SetAt.UTC().Format(time.RFC3339), Attribution: hold.Attribution}
 	if reason, ok := clidoc.Clean(hold.Reason); ok {
 		out.Reason = reason
 	} else {
 		out.Unreadable = true
 		out.SetAt = ""
+		out.Attribution = nil
 	}
 	return out
 }

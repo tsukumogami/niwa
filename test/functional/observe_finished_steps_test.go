@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 )
 
 // The steps of session-watcher-finished.feature. A pass runs when the watcher
@@ -112,7 +111,7 @@ func sessionLeftATranscript(ctx context.Context, sessionID, how string) error {
 	if how != "cleanly" {
 		stop = "tool_use"
 	}
-	path := sessionattach.TranscriptPath(s.homeDir, inst, sessionID)
+	path := s.transcriptPath(inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

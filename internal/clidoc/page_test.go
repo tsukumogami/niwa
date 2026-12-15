@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // pagePath is the reference page the package must agree with.
@@ -123,6 +125,25 @@ func setDifferences(what string, pkg, page []string) []string {
 		msgs = append(msgs, fmt.Sprintf("%s %q is named on %s but internal/clidoc lacks it", what, w, pagePath))
 	}
 	return msgs
+}
+
+// The Attribution section's table lists the object's JSON fields, and the
+// section names each kind it can carry.
+func TestPageDescribesTheAttributionObject(t *testing.T) {
+	lines := pageSection(t, readPage(t), "## Attribution")
+	var fields []string
+	typ := reflect.TypeOf(attribution.Attribution{})
+	for i := 0; i < typ.NumField(); i++ {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		fields = append(fields, name)
+	}
+	compareSets(t, "attribution field", fields, tableWords(lines))
+	section := strings.Join(lines, "\n")
+	for _, k := range []attribution.Kind{attribution.Person, attribution.Agent, attribution.Unknown} {
+		if !strings.Contains(section, "`"+string(k)+"`") {
+			t.Errorf("the Attribution section doesn't name the kind %q", k)
+		}
+	}
 }
 
 func TestPageNamesEveryKind(t *testing.T) {

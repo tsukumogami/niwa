@@ -692,16 +692,17 @@ func TestSessionStart_StrictRefusal_EmitsReportAndExitsZero(t *testing.T) {
 
 	prev := provisionInstanceFunc
 	provisionInstanceFunc = func(_ context.Context, _, _, _, _ string, _ int) (provisionResult, error) {
-		return provisionResult{
-				Keys: []keyreport.Entry{{
-					Scope:       "env.secrets",
-					Key:         "ANTHROPIC_API_KEY",
-					Cause:       config.CauseProviderUnreachable,
-					Level:       config.LevelRequired,
-					Description: "API key for Claude Code sessions",
-				}},
-			}, fmt.Errorf("%w: strict mode is enabled and 1 declared env key has no value",
-				workspace.ErrStrictSecrets)
+		res := provisionResult{
+			Keys: []keyreport.Entry{{
+				Scope:       "env.secrets",
+				Key:         "ANTHROPIC_API_KEY",
+				Cause:       config.CauseProviderUnreachable,
+				Level:       config.LevelRequired,
+				Description: "API key for Claude Code sessions",
+			}},
+		}
+		return res, fmt.Errorf("%w: strict mode is enabled and 1 declared env key has no value",
+			workspace.ErrStrictSecrets)
 	}
 	t.Cleanup(func() { provisionInstanceFunc = prev })
 
