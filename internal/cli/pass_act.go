@@ -788,10 +788,10 @@ func (a *passActor) newProcesses(instanceForms []string, at string) []string {
 // rooted-worker guards finds a worker in the instance.
 func guardLiveness(jobsDir, instancePath string, now time.Time) (removal.Liveness, string) {
 	if instanceHasLiveJob(jobsDir, instancePath) {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if _, recorded := instanceHasRecordedSession(instancePath, now); recorded {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+	if reason, recorded := instanceHasRecordedSession(instancePath, now); recorded {
+		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessGone, ""
 }
