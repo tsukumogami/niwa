@@ -64,7 +64,8 @@ gate and shirabe's readers already parse.
 
 ## User Stories
 
-These are the BRIEF's four journeys, as stories.
+The first four are the BRIEF's journeys, as stories; the fifth is the script
+reader the BRIEF's outcome names.
 
 1. As a coordinator about to send a worker holding `merge-pr` and
    `close-issue` to cut a release, I want `niwa authority check --point
@@ -82,6 +83,10 @@ These are the BRIEF's four journeys, as stories.
    dispatched under a supervised record to stay supervised, so that raising
    the machine's level never widens a session past what it was dispatched
    with.
+5. As a shirabe script (the merge, release and coordinator posture readers)
+   parsing the check's JSON, I want every value I read to stay inside the
+   closed sets I already accept, so that the corrected answers reach me
+   without a parser change.
 
 ## Requirements
 
@@ -89,113 +94,182 @@ These are the BRIEF's four journeys, as stories.
 
 **R1. Live level for bound sessions.** For a session in the `bound` state,
 the level niwa answers and decides with is the stricter of the level in its
-record and the current effective level ceiling, the narrowest of the
-machine's `authority_level`, the overlay's level and the workspace's level as
-they stand when the lookup runs (the same layers, and the same moment, the
-grant ceiling is already re-applied from).
+record and the current effective level ceiling. The ceiling is the narrowest
+of the machine's `[global] authority_level`, the overlay's `[authority]`
+level and the workspace's `[authority]` level, read from configuration at
+every lookup, not cached; a layer that doesn't set a level takes no part.
+When no layer sets a level the ceiling is autonomous, which narrows nothing.
+These are the same layers the grant ceiling is already re-applied from at
+every lookup.
 
-**R2. One lookup, every reader.** R1 applies in the bound lookup that
+**R2. One lookup, every reader.** R1 and R4 apply in the bound lookup that
 `niwa authority check`, the gate hook and `niwa gate explain` share, so the
-three can't disagree about a bound session's level. The gate's level-settled
-reasons (`level <level>; <authority> settled by <decider>`) name the narrowed
-level.
+three can't disagree about a bound session. The gate's level-settled reasons
+(`level <level>; <authority> settled by <decider>`) name the narrowed level.
 
-**R3. Narrowing is reported, raising is invisible.** When the current ceiling
-is strictly narrower than the record's level, the answer's `level` is the
-ceiling's level and `level_source` (and the `source` of each point answered
-from the level) names the layer that set it, using the existing layer words
-(`machine`, `overlay` or `workspace`; the machine wins a tie). When the
-ceiling is equal to or wider than the record's level, the answer is
+**R3. Narrowing is reported, raising is invisible.** When the ceiling is
+strictly narrower than the record's level, the answer's `level` is the
+ceiling's level, and `level_source`, and the `source` of every point
+answered from the level, is the layer that set the ceiling: `machine`,
+`overlay` or `workspace`. When two or more layers set the same narrowest
+level, the first of machine, overlay, workspace in that order is named.
+When the ceiling is equal to or wider than the record's level, the answer is
 byte-for-byte what it is today.
 
 **R4. Points named after a grant the session lacks.** For a bound session, a
-point whose name is one of the known authority names (`merge-pr`,
-`close-issue`, `cut-release`) and whose authority the session's current grant
-doesn't hold answers decider `person`, author exclusion `on`. Its source is
-the gate's own not-held wording, `holds <held list>; needs <authority>`, with
-the held list written as the gate writes it (comma-joined in authority order,
-`none` when empty).
+point whose name is `merge-pr`, `close-issue` or `cut-release` (or a short
+name under R5) and whose authority is not in the session's grant as the
+check resolves it now (the live grant, after the current grant ceiling and
+the dispatchers' holdings narrow the recorded one) answers decider `person`,
+author exclusion `on`, source `holds <held>; needs <authority>`. `<held>` is
+the live grant's authorities in the order `merge-pr`, `close-issue`,
+`cut-release`, joined by commas with no spaces, or `none` when it holds
+nothing: the same text the gate's refusal uses.
 
 **R5. Short names for the gated actions.** The point names `merge`, `close`
-and `release` are answered as `merge-pr`, `close-issue` and `cut-release`
-respectively, with R4 applying to them. The answer keeps the point name as
-asked. No other point name gains a meaning: every other name, including
-`teardown` and `observe-unstick`, is answered from the level alone as today.
+and `release`, matched exactly, are answered as `merge-pr`, `close-issue` and
+`cut-release` respectively, including R4. The answer's `point` keeps the
+name as asked. No other point name gains a meaning: every other name,
+including `teardown`, `observe-unstick` and operation names such as
+`release-create`, is answered from the level alone as today. A caller who
+uses `merge`, `close` or `release` as a free-form name today gets the
+narrower answer for a session lacking the matching grant, and the same answer
+as today for one holding it.
 
 **R6. Held grants unchanged.** A point for an authority (or its short name)
 that the session holds answers exactly as it does today, from the level as R1
 narrows it.
 
-**R7. Gate verdicts unchanged for held grants.** The gate's verdict table is
-not changed. For a not-held authority the gate continues to refuse on the
-grant before it reads the point, with its existing reason.
+**R7. Gate verdicts unchanged for not-held grants.** The gate's verdict
+table is not changed. For a not-held authority the gate continues to refuse
+on the grant before it reads the point, with its existing reason.
 
 **R8. Record readers stay record readers.** `niwa authority show` and
-`niwa authority decide` keep printing the record as stored. Their help and the
-authority guide say so, and point to `niwa authority check` for the answer a
-gate gives.
+`niwa authority decide` keep printing the record as stored. Each one's help
+text says it prints the level as recorded at dispatch and names
+`niwa authority check` as the answer a gate gives.
 
 **R9. Documentation.** The `niwa authority check` help text and
-`docs/guides/authority-grants.md` describe R1 to R5, replacing the statements
-that the level isn't re-resolved, that bound points come from the record's
-level, and that no point maps to an authority.
+`docs/guides/authority-grants.md` state that a bound session's level is the
+stricter of its record and the current configured level, re-read on every
+check and gate decision, and that the points `merge-pr`, `close-issue`,
+`cut-release`, `merge`, `close` and `release` answer `person` with author
+exclusion on when the session doesn't hold the grant. They no longer say the
+level isn't re-resolved, that bound points come from the record's level, or
+that no point maps to an authority.
 
 ### Non-functional
 
 **R10. No new vocabulary.** The check's output uses only words its readers
 already accept: decider `session`/`dispatcher`/`person`, author exclusion
-`on`/`off`, the existing level names and layer words, and the gate's existing
-reason wording. No JSON field is added or removed, and the schema string stays
-`niwa.authority.check/v1`.
+`on`/`off`, the level names `autonomous`/`supervised`/`strict`, the existing
+layer words, and the gate's existing reason wording. No JSON field is added
+or removed, and the schema string stays `niwa.authority.check/v1`.
 
 **R11. No new failure mode.** Applying R1 reads nothing the bound lookup
-doesn't already read; a bound lookup still fails only where it fails today.
+doesn't already read; a bound lookup still fails only where it fails today
+(for instance a configuration that can't be loaded still fails the check
+with exit 1).
 
 **R12. Never wider.** No change in this PRD lets any session decide anything
 it can't decide today. Every change is a narrowing or a no-op.
 
 ## Acceptance Criteria
 
-- [ ] In a throwaway workspace whose ceiling allows `merge-pr`, `close-issue`
-  and `cut-release`, a session dispatched with `--grant merge-pr --grant
-  close-issue` at the autonomous level gets `niwa authority check --point
-  release` answering `point release: decider person, author exclusion on
-  (holds merge-pr,close-issue; needs cut-release)`.
+The scenarios run in a throwaway workspace whose grant ceiling allows
+`merge-pr`, `close-issue` and `cut-release`, with sessions dispatched at the
+autonomous level unless a criterion says otherwise.
+
+Grant (R4 to R7):
+
+- [ ] A session dispatched with `--grant merge-pr --grant close-issue` asked
+  `niwa authority check --point release` prints `point release: decider
+  person, author exclusion on (holds merge-pr,close-issue; needs
+  cut-release)`; with `--json` the point is `{"point": "release", "decider":
+  "person", "author_exclusion": "on", "source": "holds
+  merge-pr,close-issue; needs cut-release"}`.
 - [ ] The same session's `gh release create --draft` is refused by the gate
   with a reason containing `holds merge-pr,close-issue; needs cut-release`.
 - [ ] The same session asked `--point cut-release` gets the same decider,
-  author exclusion and source as `--point release`.
-- [ ] The same session asked `--point merge-pr` and `--point merge` gets
-  decider `session`, author exclusion `off`, as today.
-- [ ] A bound session asked `--point teardown` or `--point observe-unstick`
-  gets the level's answer, whatever its grant.
-- [ ] A session dispatched with no grant asked `--point close` gets decider
-  `person`, author exclusion `on`, source `holds none; needs close-issue`.
-- [ ] With a session dispatched under an autonomous record holding `merge-pr`,
-  setting the machine's `authority_level` to strict, with no new dispatch,
-  makes `niwa authority check --point merge-pr` answer `level: strict from
-  machine` and `point merge-pr: decider person, author exclusion on
-  (machine)`, and makes the gate deny the session's next `gh pr merge` with a
-  reason containing `level strict; merge-pr settled by person`.
-- [ ] Setting the workspace's level to supervised (machine unset) narrows an
-  autonomous bound session to supervised with `level_source` `workspace`.
-- [ ] With a session dispatched under a supervised record, setting the
-  machine's level to autonomous leaves `level: supervised` with the record's
-  source and the point answers and gate verdicts unchanged.
-- [ ] With the machine's level equal to the record's level, the check's JSON
-  and plain output are byte-identical to the output before this change.
-- [ ] `niwa gate explain` for a bound session after the machine is lowered
-  gives the same verdict and reason as the gate hook.
-- [ ] `niwa authority show` and `niwa authority decide` print the recorded
-  level after the machine is lowered.
-- [ ] Every value of `decider`, `author_exclusion`, `level` and
-  `level_source` in the check's JSON across the criteria above is one
-  shirabe's `merge-exec.sh`, `release-grant.sh` and `posture-read.sh` accept.
-- [ ] Unit tests cover each direction of the level change (lowered narrows,
-  raised doesn't widen) in both the check and the gate, and the not-held
-  point answer.
-- [ ] The check help text and the authority guide no longer say the level
-  isn't re-resolved or that no point maps to an authority.
+  author exclusion and source as `--point release`, with `point`
+  `cut-release`.
+- [ ] The same session asked `--point merge-pr`, `--point merge`, `--point
+  close-issue` and `--point close` gets decider `session`, author exclusion
+  `off`, with the record's level source, for each, as today.
+- [ ] A session dispatched with `--grant cut-release` asked `--point merge`
+  and `--point merge-pr` gets `person`, `on`, `holds cut-release; needs
+  merge-pr` for both, and its `gh pr merge` is refused by the gate with a
+  reason containing `holds cut-release; needs merge-pr`.
+- [ ] A session dispatched with no grant asked `--point close` gets `person`,
+  `on`, `holds none; needs close-issue`, and its `gh issue close` is refused
+  by the gate with a reason containing `holds none; needs close-issue`.
+- [ ] A session dispatched with `--grant merge-pr --grant cut-release`, after
+  the workspace's grant ceiling is narrowed to `merge-pr` alone, asked
+  `--point release` gets `person`, `on`, `holds merge-pr; needs
+  cut-release`.
+- [ ] A bound session lacking every grant asked `--point teardown`, `--point
+  observe-unstick` and `--point release-create` gets, for each, the answer
+  `niwa authority decide` gives for that name from the same record.
+- [ ] `niwa gate explain` for the `--grant merge-pr --grant close-issue`
+  session and `gh release create --draft` gives the same verdict and reason
+  as the gate hook.
+
+Level (R1 to R3, R6):
+
+- [ ] A session dispatched under an autonomous record holding `merge-pr`,
+  after the machine's `authority_level` is set to strict with no new
+  dispatch, gets `level: strict from machine` and `point merge-pr: decider
+  person, author exclusion on (machine)` from the check, and the gate denies
+  its next `gh pr merge` with a reason containing `level strict; merge-pr
+  settled by person`; `niwa gate explain` for the same command gives the same
+  verdict and reason.
+- [ ] The same narrowing applied through the overlay's level instead
+  (machine and workspace unset) gives `level: strict from overlay`; through
+  the workspace's level set to supervised gives `level: supervised from
+  workspace` and `point merge-pr: decider dispatcher, author exclusion on
+  (workspace)`.
+- [ ] With both the machine and the workspace set to strict, the answer names
+  `machine`.
+- [ ] After the machine is set to strict, a held `close-issue` and
+  `cut-release` point and a `teardown` point each answer `person`, `on`,
+  source `machine`.
+- [ ] A session dispatched under a supervised record, with the machine's
+  level then set to autonomous, keeps `level: supervised` with the record's
+  source, and its point answers and gate verdicts for `gh pr merge`,
+  `gh issue close` and `gh release create` are the same as before the
+  machine was raised.
+- [ ] For a record at each of autonomous, supervised and strict, crossed
+  with a machine level unset, autonomous, supervised and strict, the
+  answered level is the stricter of the two, and never wider than the
+  record's.
+- [ ] With the configured level equal to the record's level, the existing
+  check golden tests for bound sessions pass unchanged.
+
+Readers and failures (R8, R10, R11):
+
+- [ ] After the machine is lowered to strict, `niwa authority show --json`
+  for an autonomous record still prints `"level": "autonomous"`, and `niwa
+  authority decide merge-pr` in that instance still answers decider
+  `session`.
+- [ ] Every check document produced by the criteria above has schema
+  `niwa.authority.check/v1` and the same set of top-level and point fields as
+  before the change, and each `decider`, `author_exclusion`, `level` and
+  `level_source` value is in the sets R10 lists.
+- [ ] Shirabe's `merge-exec.sh` run against the not-held `merge-pr` answer
+  refuses with `bound-without-merge-pr`, and against the machine-narrowed
+  answer refuses with `merge-pr-decided-by-person`, with no parse error.
+- [ ] With the machine configuration made unparseable, the check for a bound
+  session exits 1 with nothing on stdout, as it does today, and the gate
+  denies a gated command for that session.
+- [ ] A not-dispatched session's and a record-unusable session's answers for
+  `--point release` and `--point merge-pr` are unchanged.
+
+Documentation (R8, R9):
+
+- [ ] The `niwa authority check` help and the authority guide contain the two
+  statements R9 requires and none of the three it removes.
+- [ ] The `niwa authority show` and `niwa authority decide` help each say they
+  print the level as recorded at dispatch and name `niwa authority check`.
 
 ## Out of Scope
 
