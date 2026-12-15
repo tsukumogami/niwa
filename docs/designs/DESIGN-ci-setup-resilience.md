@@ -417,6 +417,34 @@ Copying it into koto and niwa follows the no-coupling driver.
 - **Writing niwa's check as a Go test.** Rejected: the check is CI tooling,
   and a Go test would ride the product test suite.
 
+### Decision 6: Order of the three pull requests
+
+Resolved inline.
+
+The three repositories' changes don't depend on each other: each carries its
+own helper, action and check. niwa#556 tracks the whole effort, and the
+requirements say niwa's pull request closes it.
+
+Key assumptions:
+
+- A pull request that says it closes an issue closes it when it merges, so
+  the merge order decides when niwa#556 closes.
+
+#### Chosen: niwa is built first and merged last
+
+niwa's change is built and proven first, because it has one workflow and
+shows the helper and the action pair working before they're copied into koto
+and shirabe. Its pull request merges after koto's and shirabe's, so niwa#556
+closes when all three have landed.
+
+#### Alternatives Considered
+
+- **Merge in build order, niwa first.** Rejected: niwa#556 would close while
+  koto and shirabe still go red.
+- **Build shirabe first, since it has the most failures.** Rejected: shirabe
+  has the most callee edits, and proving the shape on one niwa workflow first
+  is cheaper if it needs changing.
+
 ## Decision Outcome
 
 Each repository gets one install path in two parts: a helper,
@@ -450,11 +478,243 @@ plus one inline copy of the helper's function in koto's reusable workflow.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+In each repository, every covered download goes through one of two entry
+points into the same behavior. A shell command download is passed to the
+helper, `retry-download.sh`; an action download is a guarded pair of `uses:`
+steps inside the repository's composite action. Both read
+`CI_INJECT_DOWNLOAD_FAILURE`, which each workflow with covered downloads sets
+from its `inject-download-failure` dispatch input. A static check, run on
+every pull request, refuses a setup-tsuku use or a `tsuku install` that
+bypasses them, or a `tsuku install` with no token.
+
+### Components
+
+**The helper, `retry-download.sh`** (koto and niwa:
+`.github/actions/ci-download/retry-download.sh`; shirabe:
+`.github/actions/setup-suites/retry-download.sh`). Bash, `set -euo pipefail`
+safe when sourced.
+
+- Executed: `retry-download.sh --tool <name> --version <version|latest> -- <command> [args...]`.
+  Exit 0 when an attempt succeeds; otherwise the last attempt's exit status
+  (never 0), after the `::error` line. Exit 64 on a usage error.
+- Sourced: `retry_download <tool> <version> <command> [args...]`, the same
+  behavior as a function, for scripts that need a shell function or several
+  commands as one attempt (the caller passes a function name as the command).
+- Constants: `max_attempts=3`, pauses `5` then `10` seconds. Tests may
+  shorten the pauses through `RETRY_DOWNLOAD_PAUSES` (a space-separated list);
+  workflows never set it.
+- Reads `CI_INJECT_DOWNLOAD_FAILURE`; only the exact value `true` injects.
+- Has a test beside it, `retry-download_test.sh`, that stubs the command and
+  checks attempt counts, pauses as passed to a stubbed `sleep`, the three
+  message forms, exit status, the happy path's silence, and injection.
+
+**The composite action.** koto and niwa: `.github/actions/ci-download/action.yml`.
+shirabe: the existing `setup-suites` and `setup-floor-koto` actions.
+
+- Each `uses:` download is five steps: a guard (`id: inject-<x>`,
+  `continue-on-error: true`) that exits 1 after printing the injected-failure
+  line when the switch is on; attempt 1 (`id: <x>-1`, `continue-on-error`,
+  run only if the guard succeeded); a pause step (only if the guard or
+  attempt 1 failed) that prints the warning and sleeps 10 seconds; attempt 2
+  (`id: <x>-2`, `continue-on-error`, same condition); and a closing step (only
+  if attempt 2 failed) that prints the `::error` line and exits 1.
+- koto's and niwa's action inputs: `setup-tsuku` (`'true'` to install tsuku
+  through `tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc`,
+  tsuku 0.15.6), and in koto only `cargo-tools` (a comma-separated
+  install-action `tool` value, installed with `fallback: none`). Inputs reach
+  shell steps through `env:`, never as `${{ }}` inside a script.
+- Steps that call `tsuku install` or install-action set
+  `GITHUB_TOKEN: ${{ github.token }}` in their own `env`.
+- shirabe's setup-suites changes its existing pairs to this five-step shape,
+  replaces its inline `if ! ...; then sleep 10; ...; fi` blocks with helper
+  calls, and gains one input, `tools`: newline-separated `tsuku install`
+  targets (for example `tsukumogami/niwa`), each installed through the helper
+  after koto. setup-floor-koto does the same with its own tsuku pair and its
+  floor install.
+
+**The proof workflow**, `.github/workflows/ci-download-proof.yml` in koto and
+shirabe: `workflow_dispatch` only, input `inject-download-failure` (boolean,
+default false), one job per inventoried workflow calling it with
+`uses: ./.github/workflows/<file>`, `with: inject-download-failure: ...`,
+`secrets: inherit`.
+
+**The static check.** shirabe: `scripts/check-tsuku-install-token.sh` and its
+test, extended. koto and niwa: `scripts/ci/check-ci-downloads.sh` and
+`scripts/ci/check-ci-downloads_test.sh`, copies with the shared action path
+changed. niwa also adds `.github/workflows/check-ci-downloads.yml`. Exit 0
+clean, 1 on findings, 2 when yq or jq is missing or a file can't be parsed.
+
+### Key Interfaces
+
+- **Helper command line:** `retry-download.sh --tool <name> --version <version|latest> -- <command...>`.
+- **Helper function:** `retry_download <tool> <version> <command...>`.
+- **Injection switch:** `CI_INJECT_DOWNLOAD_FAILURE=true|false`, set at
+  workflow level as shown in Decision 3.
+- **Workflow input:** `inject-download-failure`, boolean, default false, under
+  `workflow_dispatch` and, for workflows a proof workflow calls,
+  `workflow_call`.
+- **Messages:** the three lines in Decision 2, with `title=download`.
+- **Static check finding:** `<file>:<line>: <reason>` on stdout, one per
+  finding.
+
+### Inventories
+
+The acceptance criteria check against these lists. Each entry is a covered
+download, by file, job and step; the last column says how it runs after the
+change. "Helper" means a call of `retry-download.sh` or `retry_download`;
+"action pair" means a guarded `uses:` pair in the composite action.
+
+**niwa** (proof: dispatch `test.yml` with the input on)
+
+| File | Job | Step | Download | After |
+|------|-----|------|----------|-------|
+| `.github/workflows/test.yml` | test | Install tsuku | setup-tsuku 0.15.6 | ci-download action pair |
+| `.github/workflows/test.yml` | test | Install Infisical CLI | `tsuku install infisical@0.43.132` | helper, token already set |
+| `.github/workflows/test.yml` | test | Verify recipe installs via tsuku | `tsuku install tsukumogami/niwa:niwa --force` (latest) | helper, token added (niwa#556) |
+
+**koto** (proof: dispatch `ci-download-proof.yml`, which calls
+`validate.yml` and `check-template-freshness.yml`)
+
+| File | Job | Step | Download | After |
+|------|-----|------|----------|-------|
+| `.github/workflows/validate.yml` | tests | install-action step | cargo-llvm-cov 0.9.1, cargo-nextest 0.9.150 | ci-download action pair, token set |
+| `.github/workflows/validate.yml` | static-checks | Install tsuku | setup-tsuku, moved from d45bd52 (0.15.2) to 2e84519 (0.15.6) | ci-download action pair |
+| `.github/workflows/validate.yml` | static-checks | new: Install cargo-audit | cargo-audit, prebuilt | ci-download action pair, token set |
+| `.github/workflows/validate.yml` | static-checks | Run the static checks (`audit` entry) | RustSec advisory database clone | helper in `scripts/ci/audit.sh` |
+| `.github/workflows/validate.yml` | debug-suites | install-action step | cargo-nextest 0.9.150 | ci-download action pair, token set |
+| `.github/workflows/validate.yml` | debug-suites | Fetch and verify the v0.23.0 binary | koto v0.23.0 | helper in `scripts/ci/floor-koto.sh` |
+| `.github/workflows/validate.yml` | release-suites | Install koto v0.12.2, v0.14.1 and v0.38.0 | koto v0.12.2, v0.14.1, v0.38.0 (three entries) | helper in `scripts/ci/floor-koto.sh` |
+| `.github/workflows/check-template-freshness.yml` | check-freshness | Install koto | koto at `inputs.koto-version` (default `latest`) | inline copy of the helper function, token set |
+
+In `floor-koto.sh install`, one attempt is the whole fetch-verify-install
+unit for a version (the installer fetch, its SHA-256 check and its run, or the
+asset fetch and its check), passed to `retry_download` as a function, so the
+tool is `koto` and the version is the one being installed. `validate.yml`
+gains `workflow_dispatch` and `workflow_call` triggers with the input and the
+workflow-level switch; its `validate` aggregate job isn't edited.
+`check-template-freshness.yml` gains the input under `workflow_call`; callers
+that pass nothing get `false`.
+
+Not in koto's inventory: the `tsuku-distributed-install` entry (the recipe
+step, owned elsewhere), `claude-code-conventions.yml`'s npm fetch (not
+GitHub), and release workflows.
+
+**shirabe** (proof: dispatch `ci-download-proof.yml`, which calls the ten
+workflows below)
+
+| File | Job | Step | Download | After |
+|------|-----|------|----------|-------|
+| `check-skill-gate.yml` | test-check-skill | Install tsuku; Install koto | setup-tsuku, newest koto | setup-suites `koto: true` |
+| `check-skill-gate.yml` | skill-gate-suites | Install tsuku; Install koto | setup-tsuku, newest koto | setup-suites `koto: true` |
+| `check-skill-gate.yml` | skill-gate | Install tsuku; Install koto | setup-tsuku, newest koto | setup-suites `koto: true` |
+| `check-koto-open.yml` | test-koto-open | Install tsuku (Linux); Install project tools (Linux) | setup-tsuku, newest koto | setup-suites `koto: true` |
+| `check-preflight-scripts.yml` | test-preflight-scripts | Install tsuku; Install koto; Install niwa | setup-tsuku, newest koto, niwa (latest) | setup-suites `koto: true`, `tools: tsukumogami/niwa` |
+| `check-skill-session.yml` | test-skill-session | Install tsuku (Linux); Install project tools (Linux) | setup-tsuku, newest koto | setup-suites `koto: true` |
+| `run-evals.yml` | run-evals | Install tsuku; Install koto | setup-tsuku, newest koto | setup-suites `koto: true` |
+| `build-and-test.yml` | build-and-test | Set up the tools, the toolchain and the newest koto | setup-tsuku, newest koto, yq | setup-suites (pairs reshaped) |
+| `build-and-test.yml` | build-and-test-hosted | Set up the tools, the toolchain and the newest koto | setup-tsuku, newest koto | setup-suites (pairs reshaped) |
+| `build-and-test.yml` | build-and-test-hosted | Install niwa | niwa (latest) | helper |
+| `build-and-test.yml` | build-and-test-hosted | Install the pinned koto releases | koto at each pinned version | helper, one call per version |
+| `build-and-test.yml` | build-and-test-hosted | Download koto at the repository floor | koto at the floor release | helper |
+| `build-and-test.yml` | build-and-test-hosted | Install the latest released shirabe (best effort) | shirabe (latest) | helper, `continue-on-error` kept |
+| `macos-floor.yml` | suites | Install pinned mikefarah yq | yq v4.47.1 | setup-suites `yq: true` |
+| `macos-floor.yml` | floor | Set up the suite's tools; Install niwa | setup-tsuku, newest koto, niwa (latest) | setup-suites, `tools: tsukumogami/niwa` |
+| `macos-floor.yml` | folded | Set up the folded suites' tools | setup-tsuku, newest koto | setup-suites |
+| `cancel-closed-pr-macos-runs.yml` | cancel | Install pinned mikefarah yq | yq v4.47.1 | setup-suites `yq: true` |
+| `ci-static.yml` | static-checks | Set up jq and the pinned yq | yq v4.47.1 | setup-suites (yq through the helper) |
+| `check-koto-entry-floor.yml` | entry-floor | Set up jq, the toolchain and shirabe | setup-suites inputs in use | setup-suites (pairs reshaped) |
+| `check-koto-entry-floor.yml` | entry-floor | Install koto at the floor | setup-tsuku, koto at the floor | setup-floor-koto (reshaped) |
+
+All shirabe paths are under `.github/workflows/`. In `cancel-closed-pr-macos-runs.yml`
+the cancel step gains `if: github.event_name == 'pull_request'`, so the proof
+run installs yq and cancels nothing. shirabe's jq installs through apt or
+Homebrew stay as they are: they don't fetch from GitHub.
+
+### Data Flow
+
+On a pull request or push, `CI_INJECT_DOWNLOAD_FAILURE` is `false`. Each
+covered download makes its first attempt at once; if it works, the step goes
+on exactly as today. If it fails, the helper or the action's pause step
+prints the warning, waits, and tries again; a later success lets the step
+pass, and a final failure prints the `::error` line and fails the step on
+that download, before any test runs.
+
+On the proof dispatch, the input sets the switch to `true` in every workflow
+the run reaches, through the proof workflow's `with:` for koto and shirabe.
+Every helper call and every action guard fails attempt 1 with the injected
+line and the warning, waits, and succeeds on attempt 2. The run's log then
+holds, per inventory entry, the injected line, `attempt 1 of`, and the later
+success.
+
+The static check reads only the repository's YAML files and writes findings
+to stdout; it holds no state.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+The three repositories change independently, one pull request each. Within a
+repository the order below keeps every commit's CI green.
+
+### Phase 1: niwa
+
+The smallest repository goes first, so the helper and the action pair are
+proven on one workflow before they're copied.
+
+Deliverables:
+
+- `.github/actions/ci-download/action.yml` (the `setup-tsuku` input) and
+  `.github/actions/ci-download/retry-download.sh`, with
+  `scripts/ci/retry-download_test.sh` beside the other CI scripts (it sources
+  the helper from the action directory).
+- `.github/workflows/test.yml`: the input under its existing
+  `workflow_dispatch`, the workflow-level switch, setup-tsuku replaced by the
+  ci-download action, the Infisical install and the recipe install through
+  the helper, `GITHUB_TOKEN` on the recipe step.
+- `scripts/ci/check-ci-downloads.sh`, `scripts/ci/check-ci-downloads_test.sh`,
+  `.github/workflows/check-ci-downloads.yml`.
+- The proof dispatch and the all-attempts-fail dispatch on a scratch branch.
+
+### Phase 2: koto
+
+Deliverables:
+
+- `.github/actions/ci-download/` (the `setup-tsuku` and `cargo-tools`
+  inputs) and its helper, with `scripts/ci/retry-download_test.sh`.
+- `.github/workflows/validate.yml`: the triggers, the input and the switch;
+  install-action steps and setup-tsuku (moved to 2e84519) through the action;
+  the new cargo-audit step.
+- `scripts/ci/floor-koto.sh` through `retry_download`; `scripts/ci/audit.sh`;
+  the `audit` entry in `scripts/ci/static-checks.list` and the pins in
+  `scripts/ci/run-suites_test.sh`.
+- `.github/workflows/check-template-freshness.yml`: the inline helper
+  function, the token, the `workflow_call` input.
+- `scripts/ci/check-ci-downloads.sh` and its test, as a static-checks list
+  entry.
+- `.github/workflows/ci-download-proof.yml`, then the two scratch-branch
+  dispatches.
+
+### Phase 3: shirabe
+
+Deliverables:
+
+- `.github/actions/setup-suites/retry-download.sh` and its test under
+  `scripts/`; setup-suites and setup-floor-koto reshaped to the five-step pairs
+  and helper calls; the `tools` input.
+- The five direct-call workflows moved to setup-suites; `build-and-test.yml`'s
+  inline installs, `macos-floor.yml`'s yq and niwa installs, and
+  `cancel-closed-pr-macos-runs.yml`'s yq moved to the shared path.
+- The input, the switch and the `workflow_call` trigger on the ten
+  workflows, with the concurrency literal, dispatch arms and the
+  pull-request-only gate where they apply.
+- `scripts/check-tsuku-install-token.sh` and its test extended; the list
+  entry's paths widened.
+- `.github/workflows/ci-download-proof.yml`, then the two scratch-branch
+  dispatches.
+
+Each pull request references tsukumogami/niwa#556. niwa's closes it, and
+because closing is the last step of the effort, niwa's pull request merges
+after the other two even though its work is done first.
 
 ## Security Considerations
 
@@ -462,4 +722,45 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A transient download failure costs 5 to 15 seconds instead of a red run,
+  in every covered download of all three repositories.
+- A download that really is broken fails on its own step with a line naming
+  the tool and version, so nobody mistakes it for a test failure.
+- Every `tsuku install` runs with the token, including niwa#556's recipe
+  step, so the anonymous rate limit stops deciding runs.
+- koto's audit stops compiling cargo-audit, which removes a crates.io fetch
+  and minutes of build from every static-checks run.
+- The static check makes the protection the default for workflows added
+  later.
+
+### Negative
+
+- Three copies of the helper and the check, plus an inline copy of the
+  helper's function in koto's reusable workflow, can drift apart.
+- Ten shirabe workflows and two koto workflows gain a `workflow_call`
+  trigger and an input used only by the proof run, and a few gain a
+  concurrency literal or a dispatch arm.
+- The shirabe proof run is expensive: it runs every called workflow,
+  macOS legs included.
+- Retrying a 404 delays the failure of a bad pin by up to 15 seconds.
+- The cargo-audit version becomes a pin someone has to bump.
+- The static check trusts the helper's name on the line: a step that names
+  the helper in a comment on the same line as a bare install would pass.
+
+### Mitigations
+
+- Each copy of the helper has its own test pinning the attempt count, pauses
+  and message text, so a drift in behavior fails that repository's CI; the
+  inline copy in check-template-freshness.yml carries a comment naming the
+  helper it mirrors.
+- The callee edits keep each workflow's own runs unchanged: the concurrency
+  literal equals the old `github.workflow` value, and the input defaults to
+  false.
+- The proof run is triggered by hand, once per change to the install path,
+  not on any schedule.
+- The `::error` line names the version, so a bad pin is found from the first
+  failed run.
+- The static check strips comment lines before matching, as shirabe's check
+  does today, which leaves only a same-line trailing comment as the gap.
