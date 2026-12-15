@@ -6,13 +6,21 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"os"
 
 	"golang.org/x/sys/unix"
 )
 
+// unreadableEnvHint ends the walk's reason for an unreadable environment
+// with the cause on this platform and the way out.
+const unreadableEnvHint = "; macOS withholds the environment of a binary shipped with the OS, such as /bin/zsh, /bin/bash, login or Terminal, so a dispatch through one counts as an agent session; a shell niwa can read, such as one installed with a package manager, doesn't"
+
 // readProcInfo reads one process through sysctl: kern.proc.pid for the parent
-// pid and command name, kern.procargs2 for argv[0] and the environment it
-// started with (unreadable for another user's process, so best effort). Only
+// pid, command name and owner, kern.procargs2 for argv[0] and the environment
+// it started with. Another user's environment isn't readable (envForeign).
+// For this user's process, macOS returns a platform binary's arguments with
+// no environment, which can't be told from a process started with none, so
+// an environment that fails to read or reads empty is envUnreadable. Only
 // the environment's variable names are kept: a value is never kept, logged
 // or returned.
 func readProcInfo(pid int) (procInfo, error) {
@@ -31,6 +39,12 @@ func readProcInfo(pid int) (procInfo, error) {
 	info.Exe = string(comm)
 	if raw, err := unix.SysctlRaw("kern.procargs2", pid); err == nil {
 		info.Argv0, info.EnvNames = parseProcArgs2(raw)
+	}
+	switch {
+	case int(kp.Eproc.Ucred.Uid) != os.Geteuid():
+		info.Env = envForeign
+	case len(info.EnvNames) == 0:
+		info.Env = envUnreadable
 	}
 	return info, nil
 }

@@ -11,13 +11,22 @@ import (
 	"strings"
 )
 
+// unreadableEnvHint ends the walk's reason for an unreadable environment.
+// Linux returns a same-user process's environment unless the process is
+// non-dumpable or a security module refuses it, so there is no common cause
+// to name.
+const unreadableEnvHint = ""
+
 // procRoot is where the process table is mounted. Tests point it at a fake.
 var procRoot = "/proc"
 
 // readProcInfo reads one process from /proc. The parent pid must be read; the
-// command line, executable and environment are best effort (another user's
-// are unreadable). Only the environment's variable names are kept: a value
-// is never kept, logged or returned.
+// command line and executable are best effort. Another user's environment
+// isn't readable (envForeign, from the effective uid in status); this user's
+// that fails to read, as a non-dumpable process's does, is envUnreadable, and
+// so is one whose owner couldn't be read. An empty environment that reads is
+// a real one on Linux. Only the environment's variable names are kept: a
+// value is never kept, logged or returned.
 func readProcInfo(pid int) (procInfo, error) {
 	dir := filepath.Join(procRoot, strconv.Itoa(pid))
 	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
@@ -50,6 +59,29 @@ func readProcInfo(pid int) (procInfo, error) {
 	}
 	if env, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil {
 		info.EnvNames = envNamesOf(env)
+	} else if uid, ok := procEUID(dir); ok && uid != os.Geteuid() {
+		info.Env = envForeign
+	} else {
+		info.Env = envUnreadable
 	}
 	return info, nil
+}
+
+// procEUID reads the effective uid from a /proc/<pid>/status file.
+func procEUID(dir string) (int, bool) {
+	status, err := os.ReadFile(filepath.Join(dir, "status"))
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
+			f := strings.Fields(rest)
+			if len(f) < 2 {
+				return 0, false
+			}
+			uid, err := strconv.Atoi(f[1])
+			return uid, err == nil
+		}
+	}
+	return 0, false
 }

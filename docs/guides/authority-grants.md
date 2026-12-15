@@ -302,11 +302,29 @@ A caller is in an agent session when any of these holds:
   executable or its `argv[0]`), or started with one of those variables set;
 - niwa can't read its ancestors: a platform it doesn't read process
   information on (only Linux and macOS are read), a process that went away
-  during the walk, or a tree deeper than 128 levels.
+  during the walk, or a tree deeper than 128 levels;
+- one of niwa's ancestors runs as the same user but niwa can't read the
+  environment it started with, and no agent is found further up. That
+  ancestor may be an agent's shell still holding the agent's variables, so
+  it never reads as a terminal's.
 
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
-environment; it never reads, keeps or prints a value.
+environment; it never reads, keeps or prints a value. Another user's process
+(`launchd`, `login`, the root `sshd`) is skipped: its environment is never
+readable, and an agent and the shell it starts run as the caller's user.
+
+**On macOS, the system's own shells count as unreadable.** macOS returns the
+arguments of a binary shipped with the OS (`/bin/zsh`, `/bin/bash`,
+`login`, `sshd`, Terminal) but not its environment, and what comes back
+can't be told from a process started with none. So a dispatch from the
+workspace root through the system shell, in any terminal app or over ssh,
+counts as an agent session, holds no named authority, and its warning names
+the shell and the cause. To dispatch with `--role` or `--grant` from the
+root on such a host, run `niwa dispatch` from a shell niwa can read, such as
+a zsh or bash installed with a package manager rather than the one in
+`/bin`. A dispatch from inside an instance is unaffected: there the
+instance's record caps the child.
 
 Such a caller is the session whose dispatch-written mapping records its
 key's hash, compared in constant time against every mapping. A key that
@@ -380,9 +398,10 @@ A dispatch from such a chat that asks for no named authority still launches,
 with the warning.
 
 Nothing changes for an operator's own dispatch from a plain terminal, which
-sets none of the agent variables, has no agent above it and carries no key,
-or for a dispatch from inside an instance, which is capped by the instance's
-record.
+sets none of the agent variables, has no agent above it, carries no key and
+runs under processes whose environments niwa can read (on macOS, not the
+system shell: see above), or for a dispatch from inside an instance, which
+is capped by the instance's record.
 
 The key is a secret the same user's processes can still reach, so the
 binding holds against a caller that sets values, not one that reads another

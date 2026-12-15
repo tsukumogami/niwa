@@ -3,9 +3,11 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 )
 
@@ -44,6 +46,51 @@ func TestReadProcInfo(t *testing.T) {
 	}
 	if _, err := readProcInfo(43); err == nil {
 		t.Error("a missing process read without an error")
+	}
+}
+
+// TestReadProcInfo_Environment: an environment this user's process won't
+// give up reads as unreadable, never as an empty one (niwa#904); another
+// user's reads as foreign.
+func TestReadProcInfo_Environment(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with no permissions, so the unreadable environment can't be faked")
+	}
+	root := t.TempDir()
+	prev := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = prev })
+	for _, tc := range []struct {
+		pid    int
+		status string
+		want   envReading
+	}{
+		{50, fmt.Sprintf("Name:\tbash\nUid:\t%d\t%d\t%d\t%d\n", os.Getuid(), os.Geteuid(), os.Geteuid(), os.Geteuid()), envUnreadable},
+		{51, "Name:\tlogin\nUid:\t0\t0\t0\t0\n", envForeign},
+		{52, "", envUnreadable},
+	} {
+		dir := filepath.Join(root, strconv.Itoa(tc.pid))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(strconv.Itoa(tc.pid)+" (x) S 1 1 1 0 -1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if tc.status != "" {
+			if err := os.WriteFile(filepath.Join(dir, "status"), []byte(tc.status), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "environ"), []byte("CLAUDECODE=1\x00"), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readProcInfo(tc.pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Env != tc.want || len(got.EnvNames) != 0 {
+			t.Errorf("pid %d: env reading %d with names %q, want %d with none", tc.pid, got.Env, got.EnvNames, tc.want)
+		}
 	}
 }
 

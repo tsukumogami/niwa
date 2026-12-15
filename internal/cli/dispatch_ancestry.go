@@ -43,13 +43,33 @@ type callerAncestry struct {
 
 // procInfo is what the walk reads about one process. EnvNames holds only the
 // names of the variables the process started with: no reader keeps, logs or
-// even returns a value.
+// even returns a value. Env says whether EnvNames is what the process
+// started with.
 type procInfo struct {
 	PPid     int
 	Argv0    string
 	Exe      string
 	EnvNames []string
+	Env      envReading
 }
+
+// envReading is whether a reader got a process's starting environment.
+type envReading int
+
+const (
+	// envRead: EnvNames is the process's starting environment, which may be
+	// empty. The zero value, so a reader that says nothing else read it.
+	envRead envReading = iota
+	// envForeign: another user's process, whose environment isn't readable
+	// and isn't needed: an agent, and the shell it starts, run as this user.
+	envForeign
+	// envUnreadable: this user's process, but its environment couldn't be
+	// read. macOS withholds a platform binary's environment (/bin/bash,
+	// /bin/zsh, Terminal.app) and returns it as empty, which can't be told
+	// from a process started with none, so its reader reports an empty one
+	// from this user's process this way too.
+	envUnreadable
+)
 
 // agentSignals is what marks an ancestor as an agent: its executable or its
 // argv[0] is an agent binary, or it started with one of these names set.
@@ -103,13 +123,24 @@ func agentProcessSignals() agentSignals {
 }
 
 // walkAncestry reads each ancestor from pid up to the first process with no
-// parent. A process whose parent can't be read ends the walk as unknown; a
-// field the reader couldn't get (another user's environment, say) is just
-// absent, since an agent ancestor running as this user always has them.
+// parent. A process whose parent can't be read ends the walk as unknown.
+// Another user's environment is skipped, since an agent ancestor and the
+// shell it starts run as this user. This user's process whose environment
+// couldn't be read may be an agent's shell holding the agent's variables, so
+// it is never read as an environment without them: the walk goes on, an
+// agent above it still reads as an agent, and otherwise the walk ends as
+// unknown, naming the nearest such process.
 func walkAncestry(pid int, read func(int) (procInfo, error), sig agentSignals) callerAncestry {
+	unreadable := ""
+	top := func() callerAncestry {
+		if unreadable != "" {
+			return callerAncestry{Verdict: ancestryUnknown, Detail: unreadable}
+		}
+		return callerAncestry{Verdict: ancestryNone}
+	}
 	for depth := 0; depth < maxAncestryDepth; depth++ {
 		if pid <= 0 {
-			return callerAncestry{Verdict: ancestryNone}
+			return top()
 		}
 		info, err := read(pid)
 		if err != nil {
@@ -125,12 +156,25 @@ func walkAncestry(pid int, read func(int) (procInfo, error), sig agentSignals) c
 				return callerAncestry{Verdict: ancestryAgent, Detail: fmt.Sprintf("process %d started with %s set", pid, n)}
 			}
 		}
+		if info.Env == envUnreadable && unreadable == "" {
+			unreadable = fmt.Sprintf("process %d (%s) runs as this user but niwa can't read the environment it started with, so it may hold an agent's variables%s", pid, procName(info), unreadableEnvHint)
+		}
 		if pid == 1 {
-			return callerAncestry{Verdict: ancestryNone}
+			return top()
 		}
 		pid = info.PPid
 	}
 	return callerAncestry{Verdict: ancestryUnknown, Detail: fmt.Sprintf("the process tree is deeper than %d levels", maxAncestryDepth)}
+}
+
+// procName is the executable's base name, else argv[0]'s, for a reason.
+func procName(info procInfo) string {
+	for _, name := range []string{info.Exe, info.Argv0} {
+		if name != "" {
+			return filepath.Base(name)
+		}
+	}
+	return "unnamed"
 }
 
 // envNamesOf returns the name of each NUL-separated NAME=value entry in

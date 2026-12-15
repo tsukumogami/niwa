@@ -37,10 +37,21 @@ func TestWalkAncestry(t *testing.T) {
 		{"a parent that can't be read", fakeTree{10: {PPid: 5}}, ancestryUnknown},
 		{"a loop deeper than the walk", fakeTree{10: {PPid: 11}, 11: {PPid: 10}}, ancestryUnknown},
 		{"a reparented orphan", fakeTree{10: {PPid: 0}}, ancestryNone},
+		// niwa#904: a shell whose environment can't be read may hold the
+		// agent's variables, so it never reads as a terminal's.
+		{"an unreadable shell up to init", fakeTree{10: {PPid: 1, Argv0: "bash", Env: envUnreadable}, 1: {Env: envForeign}}, ancestryUnknown},
+		{"an unreadable orphan", fakeTree{10: {PPid: 0, Env: envUnreadable}}, ancestryUnknown},
+		{"an unreadable shell under an agent", fakeTree{10: {PPid: 5, Env: envUnreadable}, 5: {PPid: 1, Argv0: "claude"}, 1: {}}, ancestryAgent},
+		{"an unreadable shell under a readable terminal", fakeTree{10: {PPid: 5, Env: envUnreadable}, 5: {PPid: 1, Argv0: "ghostty", EnvNames: []string{"HOME"}}, 1: {}}, ancestryUnknown},
+		{"another user's processes are skipped", fakeTree{10: {PPid: 5, Argv0: "-zsh", EnvNames: []string{"HOME"}}, 5: {PPid: 1, Argv0: "login", Env: envForeign}, 1: {Env: envForeign}}, ancestryNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := walkAncestry(10, tc.tree.read, sig); got.Verdict != tc.want {
+			got := walkAncestry(10, tc.tree.read, sig)
+			if got.Verdict != tc.want {
 				t.Errorf("verdict = %v (%s), want %v", got.Verdict, got.Detail, tc.want)
+			}
+			if tc.want == ancestryUnknown && strings.Contains(tc.name, "unreadable") && !strings.Contains(got.Detail, "process 10") {
+				t.Errorf("detail = %q, want it to name the unreadable process 10", got.Detail)
 			}
 		})
 	}
