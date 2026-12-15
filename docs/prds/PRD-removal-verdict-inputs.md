@@ -14,7 +14,8 @@ goals: |
   an agent's environment can't shorten the idle window below niwa's default,
   and a hook teardown never deletes a file outside its instance. Nothing kept
   today is removed by the change.
-upstream: docs/briefs/BRIEF-removal-verdict-inputs.md
+absorbed:
+  - docs/briefs/BRIEF-removal-verdict-inputs.md
 ---
 
 # PRD: removal verdict inputs
@@ -22,6 +23,41 @@ upstream: docs/briefs/BRIEF-removal-verdict-inputs.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-removal-verdict-inputs](docs/briefs/BRIEF-removal-verdict-inputs.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because three values feeding niwa's removal decisions can
+still be set by the agent sessions those decisions judge: the `PATH` the
+workspace's on-reap and pre-removal commands search, the idle grace that says
+how long a paused session stays live, and the worktree path a hook teardown
+releases an attach lock under. The removal pass already refuses to take its
+other inputs from places an agent can write, so these three are the gap. This
+document's Problem Statement states that in full, naming the teardown's two
+events as WorktreeRemove and SubagentStop.
+
+The outcome it asked for is that a person can trust a removal decision without
+auditing what their agents could have touched: the configured commands run the
+programs the person meant, found the way the removal pass finds git; an agent
+can't shorten how long a paused session counts as live, and the niwa that
+ignores an override says so; a teardown only touches files inside its own
+instance. None of it removes anything kept today. That is this document's
+Goals. Its three journeys (a workspace owner whose `PATH` reaches into the
+workspace, a person who stepped away from a paused session while an agent
+dispatched with a one-second grace, and a person whose attached worktree a
+corrupted record names) and the owner who sees no change are the User
+Stories.
+
+Its boundary kept the feature to the commands' environment and where they find
+their programs, a lower bound and a warning on the idle-grace override, the
+order of the attach-lock release and the inside-the-instance check, the
+guide's wording for each, and tests that plant the hostile value. It left out
+what the on-reap command does, the teardowns' remaining bare git calls,
+writable directories outside the workspace, the answer commands, and other
+inherited settings. Requirements and Out of Scope carry that boundary, and
+this document also leaves out the `[session.over]` command and the attach and
+detach commands a person runs.
 
 ## Problem Statement
 
