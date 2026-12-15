@@ -98,8 +98,8 @@ func statePathJSON(t *testing.T) (statePathDoc, string) {
 	if err != nil {
 		t.Fatalf("state-path: %v (%s)", err, out)
 	}
-	if !strings.HasPrefix(out, `{"schema":"niwa.state.path/v1",`) {
-		t.Fatalf("not a niwa.state.path/v1 document with schema first: %q", out)
+	if !strings.HasPrefix(out, `{"schema":"niwa.instance.statepath/v1",`) {
+		t.Fatalf("not a niwa.instance.statepath/v1 document with schema first: %q", out)
 	}
 	var doc statePathDoc
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
@@ -241,9 +241,19 @@ func TestStatePathRefusals(t *testing.T) {
 	t.Run("an argument", func(t *testing.T) {
 		newStatePathFixture(t, false)
 		t.Setenv(waitSessionEnv(), modeTestSession)
-		_, _, err := runStatePath(t, "--json", "extra")
-		if err == nil {
-			t.Fatal("an argument was accepted")
+		out, _, err := runStatePath(t, "--json", "extra")
+		assertStatePathRefused(t, err, out, clidoc.ReasonUsage)
+		if wsExitCode(err) != 2 {
+			t.Errorf("exit %d, want 2", wsExitCode(err))
+		}
+	})
+	t.Run("an unknown flag", func(t *testing.T) {
+		newStatePathFixture(t, false)
+		t.Setenv(waitSessionEnv(), modeTestSession)
+		out, _, err := runStatePath(t, "--json", "--nope")
+		assertStatePathRefused(t, err, out, clidoc.ReasonUsage)
+		if wsExitCode(err) != 2 {
+			t.Errorf("exit %d, want 2", wsExitCode(err))
 		}
 	})
 }
@@ -261,8 +271,9 @@ func assertStatePathRefused(t *testing.T, err error, out, word string) {
 
 // No writer resolves its target through NIWA_RESUMED_FROM or state-path. A
 // mode write from a caller that names another session in the variable, and
-// holds that session's key, writes its own session's file; a caller whose id
-// has no mapping is refused, whatever the variable names, and writes nothing.
+// holds that session's key, writes its own session's file; a retask's ledger
+// entry goes to the session it targets; a caller whose id has no mapping is
+// refused, whatever the variable names, and writes nothing.
 func TestNoWriterFollowsTheResumeVariable(t *testing.T) {
 	t.Run("a mapped caller writes its own file", func(t *testing.T) {
 		f := newStatePathFixture(t, false)
@@ -291,6 +302,37 @@ func TestNoWriterFollowsTheResumeVariable(t *testing.T) {
 			t.Errorf("the session the variable names was written:\nbefore %s\nafter  %s", before, after)
 		}
 	})
+	t.Run("a retask ledger entry goes to the target's own file", func(t *testing.T) {
+		rf := newRetaskFixture(t, nil)
+		// Another dispatched session with a key and a state file of its own,
+		// which the variable names and whose key the caller holds.
+		sessionsMapping(t, rf.root, workspace.SessionMapping{
+			SessionID:       modeTestOther,
+			InstanceName:    "inst-other",
+			InstancePath:    filepath.Join(rf.root, "inst-other"),
+			Agent:           "claude",
+			Created:         modeTestWrittenAt,
+			Origin:          workspace.MappingOriginDispatch,
+			CallerKeySHA256: callerKeyHash(statePathOtherKey),
+		})
+		if err := workspace.AppendSessionLedger(t.Context(), rf.root, modeTestOther, "test", workspace.LedgerKindObserve, modeTestWrittenAt); err != nil {
+			t.Fatal(err)
+		}
+		other, _ := workspace.SessionStatePath(rf.root, modeTestOther)
+		before, _ := os.ReadFile(other)
+		t.Setenv(config.ResumedFromEnv, modeTestOther)
+		t.Setenv(config.CallerKeyEnv, statePathOtherKey)
+		if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+			t.Fatalf("retask: %v\nstderr:\n%s", err, stderr)
+		}
+		ledger := ledgerOf(t, rf.root, resumeTestSessionID)
+		if len(ledger) != 1 || ledger[0].Kind != workspace.LedgerKindRetask {
+			t.Errorf("the target's ledger = %+v, want one retask entry", ledger)
+		}
+		if after, _ := os.ReadFile(other); !bytes.Equal(before, after) {
+			t.Errorf("the session the variable names was written:\nbefore %s\nafter  %s", before, after)
+		}
+	})
 	t.Run("an unmapped caller writes nothing", func(t *testing.T) {
 		f := newStatePathFixture(t, false)
 		from := f.writeState(t, modeTestSession)
@@ -311,10 +353,12 @@ func TestNoWriterFollowsTheResumeVariable(t *testing.T) {
 
 // The write paths resolve their target through mappings and the resume tie
 // only: in niwa's own code, NIWA_RESUMED_FROM is read by state-path alone,
-// and nothing but state-path calls resolveStatePath. The variable is
-// otherwise only defined, set on a prompted resume's launch and dropped from
-// every inherited environment. A new reference anywhere fails this test, so
-// a writer can't start following the variable unnoticed.
+// and nothing outside state-path calls into it. The variable is otherwise
+// only defined, set on a prompted resume's launch and dropped from every
+// inherited environment. The scan also catches the name built up from parts
+// (any literal holding NIWA_RESUMED or RESUMED_FROM, as an environment walk
+// matching a prefix would). A new reference anywhere fails this test, so a
+// writer can't start following the variable unnoticed.
 func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 	allowed := map[string]bool{
 		// The definition.
@@ -323,8 +367,11 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 		"internal/cli/resume.go: runResume": true,
 		// Dropped from every inherited environment.
 		"internal/cli/dispatch_env.go: shapeLaunchEnv": true,
-		// state-path itself: its help text, the reader and the call into it.
+		// state-path itself: its registration, its help text, the command
+		// and the reader.
+		"internal/cli/instance_state_path.go: init":                    true,
 		"internal/cli/instance_state_path.go: newInstanceStatePathCmd": true,
+		"internal/cli/instance_state_path.go: runInstanceStatePath":    true,
 		"internal/cli/instance_state_path.go: instanceStatePath":       true,
 		"internal/cli/instance_state_path.go: resolveStatePath":        true,
 	}
@@ -356,7 +403,7 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 	for _, f := range found {
 		seen[f] = true
 		if !allowed[f] {
-			t.Errorf("%s refers to NIWA_RESUMED_FROM or resolveStatePath; a writer must resolve its target through mappings and the resume tie only", f)
+			t.Errorf("%s refers to NIWA_RESUMED_FROM or state-path; a writer must resolve its target through mappings and the resume tie only", f)
 		}
 	}
 	for _, want := range []string{
@@ -370,9 +417,20 @@ func TestNoWriterResolvesThroughTheResumeVariable(t *testing.T) {
 	}
 }
 
+// stateReaderNames are the identifiers that lead into state-path's reading:
+// the variable's constant and the command's functions.
+var stateReaderNames = map[string]bool{
+	"ResumedFromEnv":          true,
+	"resolveStatePath":        true,
+	"instanceStatePath":       true,
+	"runInstanceStatePath":    true,
+	"newInstanceStatePathCmd": true,
+}
+
 // resumeVariableUses names the function holding each reference in the file
-// at path to config.ResumedFromEnv, the variable's literal name or
-// resolveStatePath; references outside any function read "(package level)".
+// at path to one of stateReaderNames, or each string literal holding
+// NIWA_RESUMED or RESUMED_FROM; references outside any function read
+// "(package level)".
 func resumeVariableUses(t *testing.T, path string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -392,12 +450,12 @@ func resumeVariableUses(t *testing.T, path string) []string {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch v := n.(type) {
 		case *ast.Ident:
-			if v.Name == "ResumedFromEnv" || v.Name == "resolveStatePath" {
+			if stateReaderNames[v.Name] {
 				uses = append(uses, enclosing(v.Pos()))
 			}
 		case *ast.BasicLit:
 			if v.Kind == token.STRING {
-				if s, err := strconv.Unquote(v.Value); err == nil && strings.Contains(s, config.ResumedFromEnv) {
+				if s, err := strconv.Unquote(v.Value); err == nil && (strings.Contains(s, "NIWA_RESUMED") || strings.Contains(s, "RESUMED_FROM")) {
 					uses = append(uses, enclosing(v.Pos()))
 				}
 			}
@@ -405,4 +463,30 @@ func resumeVariableUses(t *testing.T, path string) []string {
 		return true
 	})
 	return uses
+}
+
+// An entry counts as present only when niwa could look at it: a path in a
+// directory niwa can't search reads as absent, not as a file that's there.
+func TestStatePathPresentNeedsALook(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "x.json")
+	if statePathPresent(file) {
+		t.Error("a missing file reads as present")
+	}
+	if err := os.WriteFile(file, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !statePathPresent(file) {
+		t.Error("a file that is there reads as absent")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("permissions don't hold for root")
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if statePathPresent(file) {
+		t.Error("a file niwa can't look at reads as present")
+	}
 }

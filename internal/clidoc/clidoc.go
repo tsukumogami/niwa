@@ -66,7 +66,7 @@ const (
 
 	// KindStatePath is the session-state file a session should read, printed
 	// by niwa instance state-path.
-	KindStatePath = "niwa.state.path/v1"
+	KindStatePath = "niwa.instance.statepath/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in

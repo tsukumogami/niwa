@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -22,7 +20,7 @@ const (
 	statePathJSONFlag = "json"
 )
 
-// statePathDoc is the niwa.state.path/v1 document. SessionID is the calling
+// statePathDoc is the niwa.instance.statepath/v1 document. SessionID is the calling
 // session's own id; ResumedFrom is set when Path is that session's file
 // instead; Exists is whether a file was at Path when niwa looked.
 type statePathDoc struct {
@@ -55,20 +53,27 @@ session runs in the mode it was dispatched with and has an empty ledger.
 The command only reads. No niwa command that writes session state finds its
 target through NIWA_RESUMED_FROM or this command.
 
---json prints one niwa.state.path/v1 document, or a niwa.refusal/v1 document
+--json prints one niwa.instance.statepath/v1 document, or a niwa.refusal/v1 document
 on a refusal.`,
-		Args: usageArgs(cobra.NoArgs),
+		// Arguments are refused in RunE, so --json can print the usage
+		// refusal document.
+		Args: cobra.ArbitraryArgs,
 		RunE: runInstanceStatePath,
 	}
-	cmd.Flags().Bool(statePathJSONFlag, false, "print a niwa.state.path/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.Flags().Bool(statePathJSONFlag, false, "print a niwa.instance.statepath/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(statePathCommand, statePathJSONFlag))
 	return cmd
 }
 
-func runInstanceStatePath(cmd *cobra.Command, _ []string) error {
+func runInstanceStatePath(cmd *cobra.Command, args []string) error {
 	jsonOut, _ := cmd.Flags().GetBool(statePathJSONFlag)
 	out := cmd.OutOrStdout()
-	err := instanceStatePath(out, cmd.ErrOrStderr(), jsonOut)
+	var err error
+	if len(args) > 0 {
+		err = &usageRefusal{err: usageError("niwa: error: %s takes no arguments, got %d", statePathCommand, len(args))}
+	} else {
+		err = instanceStatePath(out, cmd.ErrOrStderr(), jsonOut)
+	}
 	return emitRefusalIfJSON(jsonOut, out, statePathCommand, map[string]string{}, err)
 }
 
@@ -157,10 +162,11 @@ func resolveStatePath(root, own, resumedFrom, callerKey string) (statePathResult
 	return statePathResult{path: ownPath, exists: statePathPresent(ownPath)}, note
 }
 
-// statePathPresent reports whether anything is at path. Only a missing entry
-// counts as absent: a file the reader can't use is still the one it reads,
-// and reads as unreadable.
+// statePathPresent reports whether niwa found an entry at path. Any entry
+// counts, even one the reader can't use: that is still the file it reads, and
+// it reads as unreadable. A path niwa couldn't check, a permission error
+// included, counts as absent.
 func statePathPresent(path string) bool {
 	_, err := os.Lstat(path)
-	return !errors.Is(err, fs.ErrNotExist)
+	return err == nil
 }

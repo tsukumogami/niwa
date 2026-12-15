@@ -162,7 +162,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.watch.staged/v1` | `niwa watch staged --json` |
-| `niwa.state.path/v1` | `niwa instance state-path --json` |
+| `niwa.instance.statepath/v1` | `niwa instance state-path --json` |
 | `niwa.refusal/v1` | Every command above but `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
@@ -958,15 +958,15 @@ the person at the controlling terminal to type a code; no flag gives that
 answer. No terminal refuses with `no-terminal`, and a code that doesn't match
 with `not-confirmed`. None of these refusals writes a mark.
 
-### niwa.state.path/v1
+### niwa.instance.statepath/v1
 
 | Field | Value |
 |---|---|
-| `schema` | `niwa.state.path/v1` |
+| `schema` | `niwa.instance.statepath/v1` |
 | `session_id` | The calling session's own id, from `CLAUDE_CODE_SESSION_ID` |
 | `path` | The absolute path of the session-state file the calling session should read |
 | `resumed_from` | Present when `path` is the file of the session `NIWA_RESUMED_FROM` names rather than the caller's own |
-| `exists` | `true` when something was at `path` when niwa looked |
+| `exists` | `true` when niwa found an entry at `path`. `false` when there was none, or when niwa couldn't check, as for a directory it can't search |
 
 `niwa instance state-path` prints the session-state file a program inside a
 session should read, following the reader order and the key check in [the
@@ -977,7 +977,7 @@ session was dispatched with and an empty ledger. When `NIWA_RESUMED_FROM` is
 set but not followed for a reason other than the caller's own file existing,
 one line on standard error says why; the answer is then the caller's own file.
 
-It only reads: it takes no lock, and it checks only that something is at the
+It only reads: it takes no lock, and it checks only that an entry is at the
 path, so the file's own checks are still the reader's to make. A working
 directory outside any workspace refuses with `not-in-workspace`, and a
 `CLAUDE_CODE_SESSION_ID` that is unset or isn't a session id with
@@ -1225,7 +1225,7 @@ launch's environment and settings env, so it never comes from the
 dispatcher; a launch record that carries it is refused.
 
 A reader inside the session asks niwa which file to read: `niwa instance
-state-path` prints its path (see [niwa.state.path/v1](#niwastatepathv1)),
+state-path` prints its path (see [niwa.instance.statepath/v1](#niwainstancestatepathv1)),
 and the reader then reads that file with the checks this section gives for
 any state file (owner, mode, schema, `session_id`). The variable alone
 proves nothing, since a process sets its own environment and could name any
@@ -1233,9 +1233,10 @@ session whose id it learned. So niwa follows it only when the caller holds
 the named session's caller key: `NIWA_CALLER_KEY` must be 64 lowercase hex
 characters whose sha256, in lowercase hex, equals the `caller_key_sha256` in
 the named session's session mapping
-(`<workspace root>/.niwa/sessions/<NIWA_RESUMED_FROM>.json`), which `niwa
-dispatch` must have written, and no other dispatch-written mapping may record
-the same hash. A resumed session carries the same key, because Claude Code
+(`<workspace root>/.niwa/sessions/<NIWA_RESUMED_FROM>.json`). That mapping's
+`origin` must be `dispatch` and its `session_id` must equal
+`NIWA_RESUMED_FROM`. No other mapping whose `origin` is `dispatch` may record
+the same hash; a hash two mappings share identifies nobody. A resumed session carries the same key, because Claude Code
 relaunches it with the same settings document. A session with no caller key
 (one dispatched before niwa minted them) gets no fallback, and nor does one
 whose key doesn't match: either reads its own id's file, which is missing
