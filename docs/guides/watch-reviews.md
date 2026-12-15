@@ -751,4 +751,7 @@ instance that isn't a review is checked like any other.
 If a stage fails partway, its instance is destroyed and the PR stays
 unrecorded, so a later pass tries again. If the removal rule keeps that
 instance, the PR is recorded at that head instead and isn't staged again
-until the head moves.
+until the head moves. A launch Claude Code refused is the exception: the
+instance is kept or destroyed by the same rule, but the PR stays
+unrecorded and a later pass retries it (see
+[A refused launch](#a-refused-launch)).
