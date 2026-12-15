@@ -16,7 +16,8 @@ goals: |
   retire, cleanup and destroy all honour the release, every other item is
   still judged, and the removal leaves a record of what was released, on what
   proof and by whom.
-upstream: docs/briefs/BRIEF-release-by-proof.md
+absorbed:
+  - docs/briefs/BRIEF-release-by-proof.md
 source_issue: 685
 ---
 
@@ -25,6 +26,45 @@ source_issue: 685
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-release-by-proof](docs/briefs/BRIEF-release-by-proof.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+This PRD absorbed the feature's brief, which framed why the work matters before
+any requirement was written.
+
+**The problem.** Before niwa removes a finished instance it asks whether any
+work in it exists nowhere else, and its content check misses a common shape: a
+branch that is one commit of a pull request which was squash-merged after later
+commits rewrote the same lines, with its remote branch deleted. niwa#685
+records a drain where this kept almost every finished instance on two hosts.
+The refusal calls the work unpushed and offers only `--discard-unpushed`,
+which lets go of everything in the instance. The person can see where the
+content went and niwa can usually check it, but nothing lets the two meet for
+one item, and any tightening of hand removal would send more people to the
+flag that waives everything.
+
+**The outcome.** A refusal says whether an item isn't on the forge or is on the
+forge but not matched by content. For the second kind the person names the
+merged pull request that carried that one item; niwa checks it and refuses a
+release the forge contradicts. Every other item is still judged, and after the
+instance is gone a record says what was released, on what proof, whether niwa
+checked it, and who released it.
+
+**The journeys.** A person clears a squash-merged branch by naming its pull
+request and the next cleanup removes the instance. A person who names the
+wrong pull request is refused and the branch keeps holding the instance. A
+person with two unsaved branches releases one and is still refused, by name,
+for the other. The automatic reap later honours a release the same way cleanup
+does.
+
+**The boundary.** In: releasing one named item by naming where its content is,
+the proofs that count and what happens when niwa can or can't check them, the
+lasting record, the refusal wording, the fit with both removal engines, and a
+place for an authorization check. Out: who may release, making hand removal as
+strict as the reap, any whole-instance waiver, recognising the squash case
+unasked, uncommitted work, and other forges' APIs.
 
 ## Problem Statement
 
