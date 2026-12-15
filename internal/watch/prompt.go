@@ -73,6 +73,15 @@ const DefaultCloneRelDir = "pr-clone"
 // posts, in any mode).
 const DefaultDraftRelPath = "watch-review-draft.md"
 
+// DocumentPlugin is the workflow plugin a staged document session runs, and
+// DocumentCommand the command of it the session's prompt opens with. The
+// launch carries the plugin itself (as a plugin directory), so the session
+// has the command whatever the developer's own Claude Code settings enable.
+const (
+	DocumentPlugin  = "shirabe"
+	DocumentCommand = "scope"
+)
+
 // BuildDocumentPrompt assembles the launch prompt for a staged document
 // session. Like BuildReviewPrompt it is a pure function of identifiers plus
 // fixed text: the topic (from the document's file name), the repository, the
@@ -80,11 +89,13 @@ const DefaultDraftRelPath = "watch-review-draft.md"
 // document's text enters it. The caller checks every identifier against its
 // fixed form (ValidDocumentIdentifiers) before it gets here.
 //
-// The prompt opens with the workflow plugin's entry point, `/scope <topic>`,
-// and holds no table of which stage follows which: that is the plugin's call.
+// The prompt opens with the workflow plugin's entry point, named with its
+// plugin (`/shirabe:scope <topic>`) so it resolves to that plugin's command
+// and no other, and holds no table of which stage follows which: that is the
+// plugin's call.
 func BuildDocumentPrompt(topic, repoKey, path, commit string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "/scope %s\n\n", topic)
+	fmt.Fprintf(&b, "/%s:%s %s\n\n", DocumentPlugin, DocumentCommand, topic)
 	b.WriteString("Staged document follow-up. A watched document was merged as Accepted on its repository's default branch.\n\n")
 	b.WriteString("Identifiers (checked by niwa):\n")
 	fmt.Fprintf(&b, "- repository: %s\n", repoKey)

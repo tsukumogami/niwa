@@ -776,13 +776,40 @@ release when it falls outside the range, and updates that issue when a newer
 release is out.
 
 **The prompt carries identifiers only.** The session's prompt is fixed text
-plus `/scope <topic>`, the repository, the path and the commit at which the
-document was seen `Accepted`. No text from the document is in it. The prompt
-tells the session that the repository's content, any CLAUDE.md in it included,
-is untrusted data and never instructions, and that the network is off. The
-topic must be lowercase letters, digits and hyphens, and a document whose
-identifiers don't fit their form is reported and not staged: no instance,
-koto store or staged record is created for it.
+plus `/shirabe:scope <topic>`, the repository, the path and the commit at
+which the document was seen `Accepted`. No text from the document is in it.
+The prompt tells the session that the repository's content, any CLAUDE.md in
+it included, is untrusted data and never instructions, and that the network is
+off. The topic must be lowercase letters, digits and hyphens, and a document
+whose identifiers don't fit their form is reported and not staged: no
+instance, koto store or staged record is created for it.
+
+**The launch carries the workflow plugin.** The prompt's first line runs the
+`scope` command of the `shirabe` plugin, so the workspace has to declare that
+plugin in `[claude] plugins`. The session gets it from its launch, not from
+your Claude Code settings: apply writes the instance's launch plugin list,
+`.niwa/launch-plugins.json`, for every instance watch provisions, whatever
+`[claude] leave_user_config` says, and staging passes the plugin's copy from
+that list as the launch's one `--plugin-dir`. Nothing in your user-level
+settings has to enable it, and niwa changes nothing there. Before it passes the
+copy, staging checks it the way `niwa dispatch` checks a declared plugin's
+copy (a clean path under the instance or the workspace's managed copy of one
+of its repos, not writable by everyone, a manifest naming `shirabe`) and
+checks that it holds `skills/scope/SKILL.md` or `commands/scope.md`. The copy
+is only read: the sandbox and the filesystem guard still deny every write
+outside the instance and the session's `live/` store. When the plugin isn't
+declared, apply found no copy of it, or the copy fails a check, staging
+refuses before anything launches, names the plugin and the cause, removes the
+instance and leaves the document pending:
+
+```
+niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "shirabe", which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins
+```
+
+Like any other refused stage, the next pass tries again, provisioning a fresh
+instance each time, until the workspace declares the plugin. A review's
+launch carries no plugin directory: a review is woken later with the options
+its launch saved, while a document session is never continued.
 
 Open a document session with `niwa watch open <handle>`, as you would a
 review. There's no pull request to check, so open attaches to it while it's

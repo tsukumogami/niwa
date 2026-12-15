@@ -393,6 +393,14 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	if err := markReviewInstance(stderr, instancePath); err != nil {
 		return err
 	}
+	// The prompt runs the workflow plugin's command, so the launch carries
+	// that plugin, from the copy apply placed for this instance. Without one
+	// the session couldn't run its prompt, so the stage is refused here,
+	// naming the plugin, and the rollback removes the instance.
+	pluginDir, err := documentPluginDir(instancePath)
+	if err != nil {
+		return err
+	}
 	if err := writeWatchAuthorityRecordFunc(stderr, s.root, instancePath); err != nil {
 		return err
 	}
@@ -453,7 +461,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	// time; a backoff keyed by handle would answer that. When the removal
 	// rule keeps a document's instance, the entry is left observed and only a
 	// new acceptance stages it again.
-	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, model, true, env)); err != nil {
+	if err := dispatchLaunch(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true

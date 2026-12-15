@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -26,6 +28,12 @@ func placeDocPlugin(t *testing.T, instancePath, name string, skills ...string) s
 		writeTestFile(t, filepath.Join(root, "skills", skill, "SKILL.md"), "---\nname: "+skill+"\n---\n")
 	}
 	return root
+}
+
+// docPluginCopy is where placeDocPlugin puts the workflow plugin's copy in
+// an instance.
+func docPluginCopy(instancePath string) string {
+	return filepath.Join(instancePath, workspace.StateDir, "marketplaces", "wf", "plugins", docPluginName)
 }
 
 // writeDocLaunchPlugins writes the instance's launch plugin list as apply
@@ -124,5 +132,130 @@ func TestStageDocument_LaunchCarriesWorkflowPlugin(t *testing.T) {
 	first, _, _ := strings.Cut(launch.Body, "\n")
 	if !strings.HasPrefix(first, "/"+docPluginName+":scope ") {
 		t.Errorf("the prompt's first line is %q; want the command named with its plugin, /%s:scope <topic>", first, docPluginName)
+	}
+}
+
+// TestStageDocument_RefusesWithoutTheWorkflowPlugin covers each way niwa
+// can't give a staged document session its workflow plugin. Each one refuses
+// the stage before anything launches, with a message naming the plugin and
+// the cause, removes the instance and leaves the document pending for a later
+// pass.
+func TestStageDocument_RefusesWithoutTheWorkflowPlugin(t *testing.T) {
+	cases := []struct {
+		name string
+		// alter changes what the fake provisioning left in the instance.
+		alter func(t *testing.T, instance string)
+		want  string
+	}{
+		{
+			name: "no launch plugin list",
+			alter: func(t *testing.T, instance string) {
+				if err := os.Remove(workspace.LaunchPluginsPath(instance)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "the launch plugin list is missing",
+		},
+		{
+			name: "plugin not declared",
+			alter: func(t *testing.T, instance string) {
+				other := placeDocPlugin(t, instance, "other", "scope")
+				writeDocLaunchPlugins(t, instance, []workspace.LaunchPlugin{{Name: "other", Root: other}}, nil)
+			},
+			want: "doesn't declare it",
+		},
+		{
+			name: "plugin unresolved",
+			alter: func(t *testing.T, instance string) {
+				writeDocLaunchPlugins(t, instance, nil, []string{docPluginName})
+			},
+			want: "no copy of it was found",
+		},
+		{
+			name: "copy without the command",
+			alter: func(t *testing.T, instance string) {
+				if err := os.RemoveAll(filepath.Join(docPluginCopy(instance), "skills")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "has no scope command",
+		},
+		{
+			name: "manifest names another plugin",
+			alter: func(t *testing.T, instance string) {
+				writeTestFile(t, filepath.Join(docPluginCopy(instance), ".claude-plugin", "plugin.json"), `{"name":"odd"}`)
+			},
+			want: `names the plugin "odd"`,
+		},
+		{
+			name: "copy outside the instance",
+			alter: func(t *testing.T, instance string) {
+				outside := placeDocPlugin(t, t.TempDir(), docPluginName, "scope")
+				writeDocLaunchPlugins(t, instance, []workspace.LaunchPlugin{{Name: docPluginName, Root: outside}}, nil)
+			},
+			want: "outside the instance",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, home := setupWatchCharEnv(t)
+			fakes := installWatchCharFakes(t)
+			stubWatchTrust(t, home, false)
+			stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+			setReviewCallerEnv(t)
+			prev := provisionInstanceFunc
+			provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+				res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
+				if err == nil {
+					tc.alter(t, res.Path)
+				}
+				return res, err
+			}
+			t.Cleanup(func() { provisionInstanceFunc = prev })
+			destroyed := 0
+			destroyInstanceFunc = func(string) error { destroyed++; return nil } // installWatchCharFakes restores the original
+
+			s, key := newTestDocumentSource(t, root, true)
+			_, err := stageOneDocument(t, s)
+			if err == nil {
+				t.Fatal("Stage launched a document session that can't get its workflow plugin")
+			}
+			for _, want := range []string{`workflow plugin "` + docPluginName + `"`, "/" + docPluginName + ":scope", tc.want} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal doesn't say %q: %v", want, err)
+				}
+			}
+			if len(fakes.launches) != 0 {
+				t.Errorf("launches = %d; want none", len(fakes.launches))
+			}
+			if destroyed != 1 {
+				t.Errorf("destroyed %d instances; want the refused stage's one removed", destroyed)
+			}
+			if e := s.state.Documents[key]; e.State != watch.DocPending {
+				t.Errorf("entry state = %s; want pending", e.State)
+			}
+		})
+	}
+}
+
+// TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir pins that the
+// plugin directory rides the document launch alone: a review's launch is
+// woken later with its saved options, and that check refuses one.
+func TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir(t *testing.T) {
+	env := launchEnvShape{ReapKey: "k"}
+	review := watchReviewLaunch("/i", "s", "p", "", true, env)
+	if dirs := pluginDirValues(review.Passthrough); len(dirs) != 0 {
+		t.Errorf("review launch carries --plugin-dir %q", dirs)
+	}
+	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/shirabe", env)
+	if dirs := pluginDirValues(doc.Passthrough); len(dirs) != 1 || dirs[0] != "/i/.niwa/marketplaces/wf/plugins/shirabe" {
+		t.Errorf("document launch --plugin-dir = %q", dirs)
+	}
+	// Everything else the review launch carries, the document launch carries
+	// too: the sandbox's MCP restriction and the settings document.
+	for _, flag := range []string{"--strict-mcp-config", "--settings"} {
+		if !slices.Contains(doc.Passthrough, flag) {
+			t.Errorf("document launch lacks %s: %q", flag, doc.Passthrough)
+		}
 	}
 }
