@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   Pull requests and main runs in koto, niwa and shirabe go red when a tool the
   CI job downloads can't be fetched on the first try, or when a setup or
@@ -21,7 +21,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [the brief](docs/briefs/BRIEF-ci-setup-resilience.md); carried in Absorbed Brief.
 
