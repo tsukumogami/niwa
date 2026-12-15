@@ -57,39 +57,15 @@ and the macOS shard step join several feature paths with `:`, so `:` has to
 keep working as a list separator, but a godog `features/x.feature:42` filter
 is cut into `features/x.feature` and `42` (tsukumogami/niwa#515).
 
-What the requirements ask of the harness, in full:
-
-- Undefined steps fail every kind of run and name the step and scenario. A
-  pending scenario fails the run unless it's exempt.
-- Exactly five live-agent scenarios are exempt. They're listed in one
-  committed file, each named by feature file and scenario name, each with a
-  reason in a fixed shape (what it needs, and the CI job where it runs, or
-  "none"). An exempt scenario may end pending or skipped without failing the
-  run; one that runs and fails, or has an undefined step, still fails.
-- Every run prints an exemption record: one line per entry with its status,
-  `ran`, `pending`, `skipped` or `not selected`.
-- In a full-suite run (neither `NIWA_TEST_PATHS` nor `NIWA_TEST_TAGS` set),
-  an exemption entry or a declared skip expectation that matches no scenario
-  fails the run. A filtered run never reports staleness.
-- Every skipped scenario appears in a skip record with a reason, and every
-  skip site supplies one. In CI (`CI` or `GITHUB_ACTIONS` set) a non-exempt
-  skip fails the run unless it's declared expected for the host's operating
-  system in a committed record naming scenario, OS and reason; locally a
-  skip never fails.
-- The watch-schedule cron scenario stops ending pending on macOS.
-- With `NIWA_TEST_BINARY` unset the package exits non-zero and prints
-  `no functional scenario ran`. Callers that run the package tree without the
-  binary keep passing by leaving the package out or opting out, and an
-  opt-out prints `functional suite not run`.
-- A run that selects zero scenarios exits non-zero and prints
-  `no scenario selected`.
-- A `NIWA_TEST_PATHS` entry is a feature path optionally followed by
-  `:<digits>`, and `features/a.feature:12:features/b.feature` means line 12
-  of `a.feature` plus all of `b.feature`.
-- The functional-testing guide and the local verification command follow
-  the new rules. Only tests, the harness, the Makefile, CI workflows and
-  those docs change, and CI gains no job, no agent install and no billed
-  model call.
+The PRD's requirements give the harness four jobs. It must fail undefined
+steps and non-exempt pending steps in every run mode (R1, R2). It must keep
+an exact exemption list of the five live-agent scenarios, each with a reason
+in a fixed shape, and print their status on every run, failing stale entries
+in a full-suite run (R3 to R6). It must name every skip with a reason and,
+in CI only, fail a skip that isn't declared expected for the host's operating
+system (R7 to R9). And it must stop passing quietly: without its binary
+(R10, R11), when nothing is selected (R12), and it must accept `path:line`
+(R13). The sections below state what each of those asks where they answer it.
 
 ## Decision Drivers
 
@@ -118,7 +94,8 @@ What the requirements ask of the harness, in full:
 Resolved inline.
 
 Strict mode is the obvious way to make undefined and pending steps fail, but
-it can't be switched on alone: the five live-agent gates return
+it can't be switched on alone: the live-agent gates (four step functions
+covering the five exempt scenarios) return
 `godog.ErrPending`, so Strict would fail them on every host without `codex`
 or `claude`, and the watch-schedule gate would fail every macOS shard.
 Strict also does nothing about skips, which godog counts as passed. The
@@ -141,15 +118,21 @@ Key assumptions:
 `Before` hook and the step `After` hook, notes every selected scenario and
 how it ended. One committed Go file holds two tables: the five exemptions
 (feature file, scenario name, reason) and the declared skip expectations
-(feature file, scenario name, operating system, reason). The five live-agent
-gates change from `godog.ErrPending` to a skip that carries its reason, so
-Strict never sees them pending; the watch-schedule gate does the same on
-hosts that aren't Linux. After `suite.Run` returns, `TestFeatures` prints
-the exemption and skip records and applies the rules godog can't: zero
-selected scenarios, stale entries in a full-suite run, and undeclared skips
-in CI. This is the only option that sees exempt scenarios run, skip or go
-pending, so it's the only one that can print their status as the
-requirements ask.
+(feature file, scenario name, operating system, reason). Every pending
+return in the four live-agent gate functions changes to a skip that carries
+its reason, so Strict never sees an exempt scenario pending; the
+watch-schedule gate does the same on hosts that aren't Linux. After
+`suite.Run` returns, `TestFeatures` prints the exemption and skip records
+and applies the rules godog can't: zero selected scenarios, stale entries in
+a full-suite run, undeclared skips in CI, and an exempt scenario that didn't
+run in the job that's meant to run it. This is the only option that sees
+exempt scenarios run or skip, so it's the only one that can print their
+status as the requirements ask.
+
+The requirements allow an exempt scenario to end pending or skipped. This
+design meets that by conversion: exempt gates skip, so `pending` is no longer
+an outcome any exempt gate produces. The record still prints `pending` if
+one ever appears, and Strict fails that run, which is the safe direction.
 
 #### Alternatives Considered
 
@@ -232,7 +215,9 @@ A new `parseFeaturePaths` splits the value on `:` and appends any segment
 made only of digits to the entry before it as `:<digits>`. So
 `features/a.feature:12:features/b.feature` becomes `features/a.feature:12`
 and `features/b.feature`. Every existing value parses exactly as it does
-today.
+today. Malformed values (an empty segment, a digit-only first segment, or
+two digit-only segments in a row such as `a.feature:12:34`) are rejected
+with an error naming the value, not passed on to godog.
 
 #### Alternatives Considered
 
@@ -279,52 +264,88 @@ work-on verification command pick up the opt-out and the new rules.
 ### Components
 
 - **`test/functional/run_record_test.go` (new).**
-  - `exemptions`: a slice of `{Feature, Scenario, Reason string}`, the five
-    live-agent scenarios. `Feature` is the path relative to
-    `test/functional/` as godog reports it in `Scenario.Uri`, and `Scenario`
-    is the scenario name.
-  - `expectedSkips`: a slice of `{Feature, Scenario, GOOS, Reason string}`,
-    the skips CI may see on `linux` or `darwin`.
-  - `runRecord`: a mutex-guarded map from scenario key (uri plus name) to an
-    outcome (`passed`, `failed`, `skipped`, `pending`, `undefined`) and the
-    first skip or pending reason. It also counts selected scenarios.
+  - `exemption`: `{Feature, Scenario, Reason, RequiredEnv string}`.
+    `Feature` is the path as godog reports it in `Scenario.Uri`, `Scenario`
+    is the scenario name, and `RequiredEnv`, when non-empty, names an
+    environment variable that a CI job sets to say this scenario must run
+    there. `exemptions` holds the five live-agent scenarios; the
+    `@claude-integration` entry has `RequiredEnv` set to
+    `NIWA_TEST_REQUIRE_CLAUDE`.
+  - `expectedSkip`: `{Feature, Scenario, GOOS, Reason string}`.
+    `expectedSkips` holds the skips CI may see on `linux` or `darwin`,
+    including the watch-schedule cron scenario on `darwin`. A skip matches
+    an entry only when feature, scenario, `GOOS` and the reason text all
+    match, so a different skip inside a declared scenario isn't covered.
+  - `skipBecause(reason string) error` returns
+    `fmt.Errorf("%s: %w", reason, godog.ErrSkip)`. Every skip site calls
+    it with a string literal; reasons say what's missing and never carry a
+    probe's output or an environment value.
+  - `runRecord`: built with `newRunRecord(exemptions, expectedSkips)` so
+    unit tests can pass their own tables. A mutex-guarded map from scenario
+    key (uri plus name) to an outcome and its reasons, plus a count of
+    selected scenarios.
+  - Outcome folding. Within one scenario the first non-passing step decides:
+    godog marks the steps after a skip as skipped with no error, so only a
+    step whose error is non-nil supplies a reason. Across scenarios that
+    share a key (outline rows), the worse outcome wins, in the order
+    `failed` > `undefined` > `pending` > `skipped` > `passed`, and every
+    distinct skip reason is kept.
   - `(*runRecord).hooks(ctx *godog.ScenarioContext)` registers a `Before`
     hook that marks the scenario selected and a `StepContext().After` hook
-    that records a step's status and error text when the status is skipped,
-    pending, undefined or failed.
-  - `(*runRecord).report(w io.Writer, full, ci bool, goos string) []string`
-    prints the exemption record and the skip record and returns the list of
-    problems that fail the run.
-  - `parseFeaturePaths(value string) []string`, the Decision 3 parser.
+    that records the step's status, and, for a skip or pending step, the
+    reason text. It never stores a failed step's error text.
+  - `(*runRecord).report(w io.Writer, opts reportOptions) []string` prints
+    the exemption record and the skip record and returns the problems that
+    fail the run. `reportOptions` carries `full`, `ci`, `goos` and a lookup
+    for environment variables.
+  - `parseFeaturePaths(value string) ([]string, error)`, the Decision 3
+    parser. It returns an error for an empty segment, a digit-only first
+    segment, or two digit-only segments in a row.
 - **`suite_test.go`, `TestFeatures`.** Fails with `no functional scenario
-  ran` unless the binary is set or the opt-out is set (Decision 2). Builds
-  paths with `parseFeaturePaths`, sets `Strict: true`, creates a `runRecord`
-  and registers its hooks inside the scenario initializer, runs the suite,
-  then calls `report` with `full` true when neither `NIWA_TEST_PATHS` nor
-  `NIWA_TEST_TAGS` is set, `ci` from the existing `runningInCI()`, and
-  `runtime.GOOS`. Each returned problem becomes a `t.Error`.
+  ran` unless the binary is set or the opt-out is set (Decision 2); the
+  opt-out has no effect when the binary is set. Builds paths with
+  `parseFeaturePaths` (a parse error is a `t.Fatal`), sets `Strict: true`,
+  creates a `runRecord` and registers its hooks inside the scenario
+  initializer, runs the suite, then calls `report` with `full` true when
+  neither `NIWA_TEST_PATHS` nor `NIWA_TEST_TAGS` is set, `ci` from the
+  existing `runningInCI()`, and `runtime.GOOS`. Each returned problem
+  becomes a `t.Error`.
 - **`dispatch_authority_direct_test.go`.** Same binary check and opt-out as
   `TestFeatures`.
-- **Gate changes.**
-  - `codex_agent_steps_test.go`: `codexIsAvailable`,
-    `theCodexSandboxCanRunHere` and `theCodexBinaryIsOnPath` return
-    `fmt.Errorf("<reason>: %w", godog.ErrSkip)` where they return
-    `godog.ErrPending` today.
-  - `steps_test.go`: `claudeIsAvailable` does the same. The unreachable
-    pending in `runClaudeP` becomes a plain error.
-  - `watch_schedule_steps_test.go`: the non-Linux branch skips with a reason.
-  - Skip sites that return a bare `godog.ErrSkip` today (the `timeout`
-    gate, the root-only rows in `launch_environment_steps_test.go` and
-    `session_message_steps_test.go`, the `session_vet_steps_test.go`
-    device and uid gates) wrap it with a reason.
+- **Gate changes.** All of these return `skipBecause("<reason>")`:
+  - `codex_agent_steps_test.go`: every pending return in `codexIsAvailable`
+    (three), `theCodexSandboxCanRunHere` (two) and `theCodexBinaryIsOnPath`
+    (one). The gates still return before `codexIsAvailable` copies the
+    Codex credential into the sandbox, as today.
+  - `codex_agent_steps_test.go`: the three probes that already skip (the
+    default-model probe, the prompt-input probe outside CI, the version
+    floor) keep their behaviour but switch to fixed reasons; the model
+    probe no longer puts the probe's response into its reason.
+  - `steps_test.go`: both pending returns in `claudeIsAvailable`. The
+    unreachable pending in `runClaudeP` becomes a plain error.
+  - `watch_schedule_steps_test.go`: the non-Linux branch skips with a
+    reason, and `expectedSkips` declares it for `darwin`. Running the cron
+    scenario on macOS would need a fake scheduler host the suite doesn't
+    have, so skipping is the intended outcome.
+  - Every other skip site (the `timeout` gate, the root-only rows in
+    `launch_environment_steps_test.go` and `session_message_steps_test.go`,
+    the `reap_config_steps_test.go` git-version and second-uid gates, the
+    `session_vet_steps_test.go` device and uid gates) uses `skipBecause`.
 - **Callers.**
-  - `Makefile`: `test` and the unit line of `test-authority` set
-    `NIWA_TEST_SKIP_FUNCTIONAL=1` and echo the not-run line.
+  - `Makefile`: the `test` recipe and the unit line of `test-authority` set
+    `NIWA_TEST_SKIP_FUNCTIONAL=1` on that command only and echo the not-run
+    line.
   - `.github/workflows/test.yml`: the Linux `go test -race ./...` step and
-    the macOS unit shard step do the same.
+    the macOS unit shard step set it in their own step `env`, never in
+    job or workflow `env`, and echo the line. The Claude integration step
+    sets `NIWA_TEST_REQUIRE_CLAUDE=1`.
+  - The stale checks rely on the Linux `test` job's
+    `make test-functional` step, which runs with no path or tag filter. That
+    stays as it is.
 - **Docs.** `docs/guides/functional-testing.md` gains a section on
   `NIWA_TEST_PATHS` (with `path:line`), the two tables, both records, the CI
-  skip rule and the opt-out. In `.claude/shirabe-extensions/work-on.md` and
+  skip rule, `skipBecause`, and the opt-out with the rule that it's set per
+  step. In `.claude/shirabe-extensions/work-on.md` and
   `verification-map.json` the tag filter on the local verification command is
   removed, since a plain `make test-functional` now passes on a machine
   without `codex` and the exempt scenarios show up in the record.
@@ -344,8 +365,10 @@ A skip line ends with `(expected on <goos>)` when a declared expectation
 covers it and `(not declared)` otherwise. Problems that fail the run are
 printed as `t.Error` lines and include `no scenario selected`,
 `stale exemption: <feature>: "<scenario>"`,
-`stale skip expectation: <feature>: "<scenario>" on <goos>` and
-`undeclared skip in CI: <feature>: "<scenario>": <reason>`.
+`stale skip expectation: <feature>: "<scenario>" on <goos>`,
+`undeclared skip in CI: <feature>: "<scenario>": <reason>` and
+`required exempt scenario did not run: <feature>: "<scenario>"` (when an
+entry's `RequiredEnv` is set and its status isn't `ran`).
 
 The reason shape in `exemptions` is fixed: what the scenario needs, then
 `runs in:` and the CI job name or `none`.
@@ -362,7 +385,8 @@ The reason shape in `exemptions` is fixed: what the scenario needs, then
 4. `suite.Run` returns. `report` walks the record: it prints one exemption
    line per entry (status from the record, or `not selected`), one skip line
    per skipped scenario, and returns problems for zero selected, stale
-   entries in a full-suite run, and undeclared non-exempt skips in CI.
+   entries in a full-suite run, undeclared non-exempt skips in CI, and a
+   required exempt scenario that didn't run.
 5. `TestFeatures` turns each problem into a `t.Error`, and fails as before
    if `suite.Run` returned non-zero.
 
@@ -373,21 +397,26 @@ The reason shape in `exemptions` is fixed: what the scenario needs, then
 The smallest pieces first, with unit tests that don't need the binary.
 
 Deliverables:
-- `parseFeaturePaths` and its table test in `run_record_test.go`
+- `parseFeaturePaths` and its table test (existing `:`-joined values,
+  `path:line`, the mixed example, and each rejected malformed form) in
+  `run_record_test.go`
 - `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` fail
   without the binary unless `NIWA_TEST_SKIP_FUNCTIONAL=1` is set
 - `Makefile` (`test`, `test-authority`) and `test.yml` (Linux unit step,
-  macOS unit shard step) set the opt-out and echo the not-run line
+  macOS unit shard step) set the opt-out per command or per step and echo
+  the not-run line
 
 ### Phase 2: Gates skip with a reason
 
 Converts every pending gate the requirements allow and gives every skip a
-reason, before Strict is on, so the suite stays green between commits.
+fixed reason, before Strict is on, so the suite stays green between commits.
 
 Deliverables:
-- The four live-agent gates and the watch-schedule gate return a reasoned
-  skip; `runClaudeP`'s unreachable pending becomes an error
-- Every bare `godog.ErrSkip` wraps a reason
+- `skipBecause`
+- The four live-agent gate functions and the watch-schedule gate skip with a
+  reason; `runClaudeP`'s unreachable pending becomes an error
+- Every other skip site, the three Codex probes included, uses
+  `skipBecause` with a string literal
 
 ### Phase 3: The run record and Strict mode
 
@@ -395,13 +424,22 @@ Depends on Phase 2: with the gates converted, Strict trips only on genuine
 problems.
 
 Deliverables:
-- `runRecord`, `exemptions`, `expectedSkips`, the hooks and `report`, with
-  unit tests that feed the record synthetic outcomes and check the printed
-  lines and returned problems
+- `runRecord`, `exemptions`, `expectedSkips`, the hooks and `report`
+- Unit tests that pass their own tables to `newRunRecord` and check the
+  printed lines and returned problems, including outline-row merging and a
+  reason mismatch against a declared skip
+- A canary test that runs a small in-memory feature (godog's
+  `FeatureContents` option) with one skipping, one pending and one passing
+  scenario through the real hooks and checks what the record saw, so a godog
+  upgrade that changes hook behaviour fails loudly instead of letting the CI
+  skip rule pass by default
+- A test that pins `exemptions` to exactly five entries
 - `TestFeatures` sets `Strict: true`, wires the record and fails on its
-  problems
+  problems; the Claude integration step sets `NIWA_TEST_REQUIRE_CLAUDE=1`
 - Any step pattern that Strict reports as ambiguous is made unambiguous
-- `expectedSkips` filled from a Linux run and a macOS run of the full suite
+- `expectedSkips` filled from the Linux job and a macOS shard run of the
+  pull request (the first CI run lists every undeclared skip by name and
+  reason, which is the input the table needs)
 
 ### Phase 4: Docs
 
@@ -415,26 +453,52 @@ Deliverables:
 The change stays inside the functional test package and the files that run
 it. It downloads nothing, adds no dependency (godog stays at v0.15.1, whose
 `Strict` option and hooks the design uses) and needs no new filesystem,
-network or process permission. Two points need care.
+network or process permission. What it guards is test signal: the risks
+below are ways a run could look green without having run something, plus
+one about what reaches the public CI log.
 
 **The opt-out can't silence a real run.** `NIWA_TEST_SKIP_FUNCTIONAL=1`
 turns the "no functional scenario ran" failure into a skip, and it applies
 only when `NIWA_TEST_BINARY` is unset. With the binary set, `TestFeatures`
-ignores it, so a functional job can't be switched off by adding the variable.
-The CI-only skip rule reads `CI` and `GITHUB_ACTIONS` the way the suite
-already does; making CI more lenient would mean editing a workflow file,
-which review sees.
+ignores it. It's set on the four unit commands only, per step or per
+command, never in job or workflow `env`, so a functional job whose binary
+variable went missing fails instead of skipping. The guide states that rule.
 
 **Printed reasons never carry secrets.** The run record writes scenario
 names and reasons to the CI log, which is public. The Codex gate sits next
-to the developer's Codex credential, which it copies into the sandbox, and
-the Claude gate checks whether `ANTHROPIC_API_KEY` is set. Every reason is a
-fixed string in the step file that says what's missing, never a value; the
-exemption table's reasons are static; and the record never prints a step's
-captured output. The Codex model probe's response, which feeds a printed skip
-line today, is reduced to a fixed reason.
+to the developer's Codex credential, and the Claude gate checks whether
+`ANTHROPIC_API_KEY` is set. Every skip goes through `skipBecause` with a
+string literal that says what's missing; the Codex model probe stops putting
+its response into the reason; the record keeps reason text only for skip and
+pending steps and never stores a failed step's error. The gates still return
+before the Codex credential is copied into the sandbox.
 
-No residual risk needs escalating.
+**An exempt scenario can't pass quietly where it's meant to run.** The
+Claude integration step sets `NIWA_TEST_REQUIRE_CLAUDE=1`, and the
+`@claude-integration` exemption names that variable, so a missing `claude`
+binary or API key in that step fails the run instead of recording a skip.
+
+**The record can't fail open on a godog change.** The CI skip rule depends on
+godog's step hook seeing skip statuses. A canary test runs a skipping, a
+pending and a passing scenario through the real hooks, so an upgrade that
+changes that behaviour fails the unit tests.
+
+**A declaration covers one specific skip.** An expected skip matches on
+feature, scenario, operating system and the exact reason, and a test pins
+the exemption table at five entries, so a regression inside a declared
+scenario, or a new entry, doesn't slip through unreviewed.
+
+Accepted residual risks, all low and visible in review:
+
+- Exemptions and expectations match scenarios by name, so a new scenario
+  given an exempt scenario's exact name in the same file would inherit its
+  exemption.
+- Reasons are literals by convention; nothing stops a future skip site from
+  building one from runtime output. The guide and `skipBecause`'s comment
+  say why not to.
+- The stale checks run only in the Linux job's unfiltered run; a workflow
+  change that filtered it would switch them off, and that change would show
+  in review.
 
 ## Consequences
 
@@ -458,8 +522,8 @@ No residual risk needs escalating.
 - The exemption and expectation tables match scenarios by name. Renaming a
   scenario breaks its entry; the stale check catches it in the Linux job, but
   only there, since the macOS shards are filtered runs.
-- Scenario outline rows share a name, so an expectation covers every row of
-  an outline, not only the row that skips.
+- Scenario outline rows share a name, so the record merges them under one
+  key and an outline's line shows its worst row.
 - The four callers that opt out repeat an environment variable and an echo.
 - Turning Strict on may surface ambiguous step patterns that have to be
   fixed in the same change.
@@ -470,9 +534,9 @@ No residual risk needs escalating.
   the table to edit, so adding the line is a one-minute fix.
 - The stale check runs in the Linux job on every pull request, which is
   enough to catch a rename before merge.
-- For outlines, the reason text in the expectation names the row it's
-  meant for, and a row that should run but skips still shows in the skip
-  record.
+- For outlines, an expectation matches only its exact reason, so another
+  row that skips for a different reason is still undeclared, and every
+  distinct reason is printed.
 - The opt-out is one documented variable, and the guide lists the callers
   that set it.
 - Phase 3 runs the full suite once with Strict before the change is
