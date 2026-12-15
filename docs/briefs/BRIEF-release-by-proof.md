@@ -124,9 +124,8 @@ removal's record names it, and anything else unique in the unit still keeps.
 - Refusal wording that tells "isn't on the forge" apart from "on the forge but
   not recognised by content", and points the second kind at the release
   route, as niwa#685 asks.
-- How the release fits niwa's removal rule (`internal/removal`) and the
-  cleanup scan (`internal/workspace/scan.go`), so the reap, cleanup and
-  destroy honour it alike.
+- How a release fits the one removal rule the automatic reap uses and the
+  unpushed-work scan cleanup and destroy run, so all three honour it alike.
 - A seam where an authorization check can sit in front of the release.
 
 ### Out of scope
@@ -136,15 +135,15 @@ removal's record names it, and anything else unique in the unit still keeps.
   open.
 - Making `niwa cleanup` and `niwa destroy` as strict as the automatic reap.
   That follows once this route has reached hosts.
-- Any change to `--discard-unpushed`, or any new flag or setting that waives
-  the check for a whole instance or a whole repository.
+- Any change to the existing waive-everything route, or any new option or
+  setting that waives the check for a whole instance or a whole repository.
 - Teaching the automatic checks to recognise this squash-merge case on their
   own. A release is a person's statement checked against the forge; making
   niwa find the pull request unasked is separate work.
 - Releasing uncommitted changes, stashes, untracked files or anything outside
   a repository. A release names a commit on the forge; those have no commit
   there.
-- Pull requests on forges other than GitHub being checked. They can be named,
+- Checking pull requests on forges other than GitHub. They can be named,
   and what happens when niwa can't check them is part of this work, but no
   other forge's API is added here.
 
