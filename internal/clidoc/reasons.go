@@ -166,7 +166,7 @@ var reasons = []Reason{
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// Wait.
-	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa wait clear, niwa mode set and niwa retire, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session."},
+	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa instance state-path, CLAUDE_CODE_SESSION_ID is unset or malformed, so niwa can't tell which session is calling; for niwa wait clear, niwa mode set and niwa retire, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
 	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},
