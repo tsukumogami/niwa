@@ -115,7 +115,7 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 		}
 		return typed, unattributed
 	}
-	ledger := ledgerEntries(st)
+	ledger := activityLedger(st)
 	person = activity.Resolve(res, now, ledger...)
 	unattributed = activity.Unattributed(res, now, ledger...)
 	if cp := st.Checkpoint; cp != nil {
@@ -130,9 +130,9 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 	return person, unattributed
 }
 
-// ledgerEntries is st's ledger as the activity claim reads it, with st's
+// activityLedger is st's ledger as the activity claim reads it, with st's
 // HookEvictedThrough, when set, as an EvictedThrough entry last.
-func ledgerEntries(st workspace.SessionState) []activity.Entry {
+func activityLedger(st workspace.SessionState) []activity.Entry {
 	entries := make([]activity.Entry, 0, len(st.Ledger)+1)
 	for _, e := range st.Ledger {
 		entries = append(entries, activity.Entry{At: e.At, OutsideResume: e.Kind == workspace.LedgerKindOutsideResume})
@@ -245,7 +245,7 @@ func sessionLedger(root, sessionID string) (entries []activity.Entry, known bool
 	case err != nil:
 		return nil, false
 	}
-	return ledgerEntries(st), true
+	return activityLedger(st), true
 }
 
 // sessionPersonTyped reports whether the turn a command run inside c at now

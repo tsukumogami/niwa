@@ -154,7 +154,7 @@ func spentHookEntries(instancePath, sessionID string, now time.Time) func(worksp
 		return nil
 	}
 	return func(st workspace.SessionState) []bool {
-		return activity.Spent(res, now, ledgerEntries(st))
+		return activity.Spent(res, now, activityLedger(st))
 	}
 }
 
