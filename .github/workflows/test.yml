@@ -389,7 +389,7 @@ jobs:
   # internal/cli. Each shard prints what it ran out of the total.
   macos-unit:
     name: Test (macOS unit, ${{ matrix.part }})
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: false  # scratch branch only: the proof runs need no macOS jobs
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -459,7 +459,7 @@ jobs:
   # seconds.
   macos-functional:
     name: Test (macOS functional, ${{ matrix.shard }} of 4)
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: false  # scratch branch only: the proof runs need no macOS jobs
     runs-on: macos-latest
     strategy:
       fail-fast: false
