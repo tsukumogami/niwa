@@ -161,7 +161,7 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
-	return bindFound(sessionID, found, points, cliBindReader{})
+	return bindFound(sessionID, found, points, newCLIBindReader())
 }
 
 // bindFound runs authority.Bind for sessionID in the instance found with the
@@ -180,9 +180,18 @@ func bindFound(sessionID string, found workspace.FoundInstance, points []string,
 // mappings, the authority record, the capture-pending file, the lineage
 // store, the agent's session records and launch records, and the authority
 // policy. A gate that has loaded the policy already passes it in policy, so
-// the config is read once; otherwise each read that needs it loads it.
+// the config is read once. Otherwise the first load from each directory is
+// kept in loads for the reader's life, so the grant and the live level of
+// one lookup come from one load and fail with one error.
 type cliBindReader struct {
 	policy *loadedAuthorityPolicy
+	loads  map[string]*loadedAuthorityPolicy
+}
+
+// newCLIBindReader is a reader that loads the policy itself, once per
+// directory.
+func newCLIBindReader() cliBindReader {
+	return cliBindReader{loads: map[string]*loadedAuthorityPolicy{}}
 }
 
 // loadedAuthorityPolicy is an authority policy load's outcome.
@@ -196,7 +205,16 @@ func (r cliBindReader) loadPolicy(dir string) (authority.Policy, []string, error
 	if r.policy != nil {
 		return r.policy.policy, r.policy.warnings, r.policy.err
 	}
-	return loadAuthorityPolicy(dir)
+	if r.loads == nil {
+		return loadAuthorityPolicy(dir)
+	}
+	l, ok := r.loads[dir]
+	if !ok {
+		p, warnings, err := loadAuthorityPolicy(dir)
+		l = &loadedAuthorityPolicy{policy: p, warnings: warnings, err: err}
+		r.loads[dir] = l
+	}
+	return l.policy, l.warnings, l.err
 }
 
 // unwrapExit drops the exit code from a loader's error, keeping its text.

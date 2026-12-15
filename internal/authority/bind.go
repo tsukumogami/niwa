@@ -73,8 +73,10 @@ type BindReader interface {
 	// mapping names the instance.
 	ResumedDispatch(sessionID string, inst Instance) (dispatchID string, ok bool)
 	// NoRecordLevel is the level a dispatch with no authority flags would
-	// resolve to from dir, and its source; an error when the authority
-	// policy can't be loaded.
+	// resolve to from dir, and its source: the current effective level
+	// ceiling. A not-dispatched session answers from it, and a bound
+	// session's level narrows to it when it is stricter than the record's.
+	// An error when the authority policy can't be loaded.
 	NoRecordLevel(dir string) (Level, Layer, error)
 	// Grant is what rec's dispatch holds now, resolved against the policy
 	// as it stands; an error when the authority policy can't be loaded.
@@ -266,6 +268,13 @@ func bindNotDispatched(reason string, inst Instance, points []string, r BindRead
 // session's grant is resolved against the policy as it stands now, so a
 // policy that can't be loaded fails the lookup rather than answering from a
 // list the policy may have narrowed since.
+//
+// Its level is the stricter of the record's and the current effective level
+// ceiling, read from the same root as the grant. When the ceiling is
+// stricter, the level and its source are the ceiling's, so every
+// level-answered point names the narrowing layer; otherwise the record's
+// level and source stand unchanged. Only the level moves: a point named
+// after a grant the session lacks keeps its holds/needs answer.
 func bindToRecord(binding Binding, dispatchID string, inst Instance, points []string, r BindReader) (CheckDoc, error) {
 	rec, present, err := r.Record(inst.Path)
 	switch {
@@ -283,6 +292,13 @@ func bindToRecord(binding Binding, dispatchID string, inst Instance, points []st
 		return CheckDoc{}, fmt.Errorf("resolving the grant of dispatch %s: %w", dispatchID, err)
 	}
 	rec.Grant = grant
+	level, layer, err := r.NoRecordLevel(inst.WorkspaceRoot)
+	if err != nil {
+		return CheckDoc{}, fmt.Errorf("resolving the level of dispatch %s: %w", dispatchID, err)
+	}
+	if Narrower(rec.Level, level) != rec.Level {
+		rec.Level, rec.LevelSource = level, layer
+	}
 	perm := r.LaunchPermission(inst.WorkspaceRoot, dispatchID)
 	return CheckBound(binding, rec, r.Parent(inst.WorkspaceRoot, rec), perm, points), nil
 }
