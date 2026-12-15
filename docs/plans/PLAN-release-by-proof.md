@@ -96,7 +96,23 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 4: An uncheckable proof is refused unless acknowledged per item
 
-Non-GitHub, access-denied, not-found and forge-error causes refuse with release-unchecked, and --unchecked records the release as unchecked with its cause.
+**Goal**: When niwa can't check a proof (`not-github`, `access-denied`, `not-found`, `forge-error`), `niwa release add` refuses with `release-unchecked` naming the cause, records nothing, and says how to acknowledge it; with `--unchecked` it records the release as unchecked with its cause, for that one item. Step 3 made `releaseCheckAndPut` in `internal/cli/release.go` the one place the verdict is acted on, with the contradiction refusal first and a comment saying no uncheckable or acknowledged path may come ahead of it; the acknowledgement goes after that branch, so `--unchecked` can never turn a contradiction into a release. Before adding the flag, `releaseCheckAndPut` takes its inputs as one struct instead of its ten positional parameters.
+
+**Acceptance Criteria**:
+
+- [ ] Without `--unchecked`, each cause is refused with `release-unchecked`, the refusal names the cause and the pull request, says nothing was recorded and names `--unchecked`; no release is written and one already in place stays as it was.
+- [ ] A clone URL or proof URL not on github.com gives `not-github` with no forge call made; a 401 or 403 gives `access-denied`; a 404 on the pull request or repository read gives `not-found`; any other non-2xx status, a timeout or a network error gives `forge-error`.
+- [ ] With `--unchecked`, an uncheckable proof writes the release with `check` unchecked and its cause; the success line says unchecked and names the cause; `niwa release log` and the cleanup JSON print it as unchecked with the cause after a removal lets it go.
+- [ ] `--unchecked` with any of the four contradictions (`release-not-merged`, `release-wrong-base`, `release-other-repository`, `release-commit-not-in-pr`, including a compare answered 404 or 422) is still refused with that word and writes nothing.
+- [ ] `--unchecked` with a proof the forge confirms records a checked release; the flag never downgrades a checked one.
+- [ ] A test fails if the unchecked path is moved ahead of the contradiction refusal (swapping the two checks turns a test red).
+- [ ] `--unchecked` applies to the one item named; it isn't remembered for any other item or a later call.
+
+**Check**: Extend the stub-forge tests in `internal/cli/release_test.go` that drive `releaseCheckAndPut`: each cause refused without the flag (no write, prior release kept), each cause recorded unchecked with it, and every contradiction case of `TestReleaseAddRefusesEachContradiction` run again with the flag and still refused. Functional `release.feature` scenarios against the fake forge: a pull request the forge answers 404 (and one it answers 500) refused with `release-unchecked`, then accepted with `--unchecked`, cleanup removing the instance and `niwa release log` printing `unchecked (not-found)`; and `--unchecked` with an unmerged pull request still refused with `release-not-merged`.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/release.go`, `internal/cli/release_test.go`, `internal/release/verify.go`, `internal/release/release_test.go`, `test/functional/features/release.feature`, `test/functional/release_steps_test.go`
 
 ### Step 5: Releases can be listed, replaced and withdrawn, and stop applying when the item moves
 
