@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   The watch pass in internal/cli/watch.go is built around one source: it polls
   review-requested pull requests, keys its dedup state on PR identities, and
@@ -39,7 +39,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
