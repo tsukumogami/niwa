@@ -437,7 +437,8 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
 // Transcript names a session's transcript the way attach names it; JobsDir
-// and DaemonLog are the runner's files under the home directory. Unstick is
+// and DaemonLog are the runner's files in Claude Code's config directory,
+// under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
@@ -455,7 +456,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
-		DaemonLog:   runner.DaemonLog(home),
+		DaemonLog:   runner.DaemonLog(home, os.Getenv),
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
 		// Whether a PermissionRequest hook among the session's recorded

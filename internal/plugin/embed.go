@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 )
 
 // pluginFS captures the embedded plugin source tree at build time.
@@ -89,19 +91,23 @@ func Embedded() (InstalledPlugin, error) {
 	}, nil
 }
 
-// InstallPath returns where the embedded plugin belongs under the
-// given developer home: <home>/.claude/plugins/marketplaces/niwa.
+// InstallPath returns where the embedded plugin belongs for the given
+// developer home: <claude dir>/plugins/marketplaces/niwa, where the
+// claude dir is claudeconfig.Dir(home, getenv) -- $CLAUDE_CONFIG_DIR
+// when getenv gives an absolute path for it, <home>/.claude otherwise.
+// A nil getenv reads no environment.
 //
-// The home arrives as data rather than being resolved here, the same
-// posture workspace.EnsureCodexTrust takes for the one other file
-// niwa writes outside an instance: a caller that was never wired to a
-// real home cannot reach the developer's own directory by accident,
-// and a test can point the write anywhere without redirecting $HOME
-// for the whole process. An empty home is a wiring error, not a user
-// environment to work around, so it fails rather than defaulting.
-func InstallPath(home string) (string, error) {
+// The home and the environment arrive as data rather than being
+// resolved here, the same posture workspace.EnsureCodexTrust takes for
+// the one other file niwa writes outside an instance: a caller that
+// was never wired to a real home cannot reach the developer's own
+// directory by accident, and a test can point the write anywhere
+// without redirecting $HOME for the whole process. An empty home is a
+// wiring error, not a user environment to work around, so it fails
+// rather than defaulting, whether or not CLAUDE_CONFIG_DIR is set.
+func InstallPath(home string, getenv func(string) string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		return "", errors.New("plugin: no home directory to resolve the install path under")
 	}
-	return filepath.Join(home, ".claude", "plugins", "marketplaces", "niwa"), nil
+	return filepath.Join(claudeconfig.Dir(home, getenv), "plugins", "marketplaces", "niwa"), nil
 }

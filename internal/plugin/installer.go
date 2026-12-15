@@ -33,6 +33,12 @@ type InstallOpts struct {
 	// the CLI when the user passed --no-install-plugins or set
 	// auto_install_plugins = false in their global config.
 	SkipInstall bool
+
+	// Getenv is the environment CLAUDE_CONFIG_DIR is read through to
+	// place the plugin in Claude Code's config directory (see
+	// InstallPath). The CLI passes os.Getenv; nil reads no environment,
+	// which puts the plugin under <home>/.claude.
+	Getenv func(string) string
 }
 
 // ManualInstallCommand is the copy-paste command the skip-notice
@@ -45,8 +51,10 @@ type InstallOpts struct {
 // decides what the user hears.
 const ManualInstallCommand = "niwa plugins install"
 
-// Install ensures the embedded niwa plugin is materialized under the
-// given developer home, at <home>/.claude/plugins/marketplaces/niwa/.
+// Install ensures the embedded niwa plugin is materialized for the
+// given developer home, at InstallPath(home, opts.Getenv):
+// <claude dir>/plugins/marketplaces/niwa/, the claude dir being
+// $CLAUDE_CONFIG_DIR when it is set and <home>/.claude otherwise.
 // The function is idempotent: when the on-disk plugin already matches
 // the embedded version it returns (UpToDate, nil) without mutating
 // the filesystem.
@@ -86,7 +94,7 @@ func Install(home string, opts InstallOpts) (Action, error) {
 		return Skipped, nil
 	}
 
-	installPath, err := InstallPath(home)
+	installPath, err := InstallPath(home, opts.Getenv)
 	if err != nil {
 		return Failed, err
 	}

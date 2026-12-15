@@ -255,6 +255,9 @@ func (s *Stub) AddSession(sess Session) error {
 
 // WriteJobState replaces a job entry's state.json with doc.
 func (s *Stub) WriteJobState(short string, doc map[string]any) error {
+	// The stub's fixture home is the whole of its Claude Code state, and the
+	// tests that use it run with CLAUDE_CONFIG_DIR unset, so the jobs sit at
+	// the default spot under that home.
 	dir := filepath.Join(s.Home, ".claude", "jobs", short)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -303,6 +306,7 @@ func (s *Stub) SetWaitingOn(short, waitingFor string) error {
 			return err
 		}
 	}
+	// Under the fixture home, as in WriteJobState.
 	path := filepath.Join(s.Home, ".claude", "jobs", short, "state.json")
 	data, err := os.ReadFile(path)
 	if err != nil {

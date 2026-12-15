@@ -10,24 +10,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
-func TestEncodeProjectDirEmpiricalCases(t *testing.T) {
-	// These are the cases the round 2 transcript-failure-modes agent
-	// empirically verified against claude v2.1.138.
-	cases := []struct{ in, want string }{
-		{"/tmp/claude-resume-test", "-tmp-claude-resume-test"},
-		{"/tmp/cr.dotted/sub_dir", "-tmp-cr-dotted-sub-dir"},
-		{"/tmp/cr space/test", "-tmp-cr-space-test"},
-		{"/tmp/cr@upper-CASE+plus/x", "-tmp-cr-upper-CASE-plus-x"},
-		{"a", "a"},
-		{"", ""},
-	}
-	for _, c := range cases {
-		if got := EncodeProjectDir(c.in); got != c.want {
-			t.Errorf("EncodeProjectDir(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 func TestTranscriptPathLayout(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	got := TranscriptPath("/home/dan", "/tmp/wt/repo", "11111111-2222-3333-4444-555555555555")
@@ -47,33 +29,18 @@ func TestTranscriptPathUnderClaudeConfigDir(t *testing.T) {
 	}
 }
 
-func TestClaudeDir(t *testing.T) {
-	env := func(v string) func(string) string {
-		return func(name string) string {
-			if name == ConfigDirEnv {
-				return v
-			}
-			return ""
-		}
+// A relative CLAUDE_CONFIG_DIR is read as unset, so the transcript path is
+// the one under home, never one resolved against niwa's working directory.
+func TestTranscriptPathIgnoresRelativeClaudeConfigDir(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "rel/claude")
+	got := TranscriptPath("/home/dan", "/tmp/wt/repo", "11111111-2222-3333-4444-555555555555")
+	want := "/home/dan/.claude/projects/-tmp-wt-repo/11111111-2222-3333-4444-555555555555.jsonl"
+	if got != want {
+		t.Errorf("TranscriptPath = %q, want %q", got, want)
 	}
-	cases := []struct {
-		name, home, config, want string
-	}{
-		{"unset", "/home/dan", "", "/home/dan/.claude"},
-		{"blank", "/home/dan", "  ", "/home/dan/.claude"},
-		{"set", "/home/dan", "/srv/claude", "/srv/claude"},
-		{"set and cleaned", "/home/dan", "/srv/claude/", "/srv/claude"},
-		{"set with no home", "", "/srv/claude", "/srv/claude"},
-		{"neither", "", "", ""},
-	}
-	for _, c := range cases {
-		if got := ClaudeDir(c.home, env(c.config)); got != c.want {
-			t.Errorf("%s: ClaudeDir(%q) with %q = %q, want %q", c.name, c.home, c.config, got, c.want)
-		}
-	}
-	if got := ClaudeDir("/home/dan", nil); got != "/home/dan/.claude" {
-		t.Errorf("ClaudeDir with no environment = %q", got)
-	}
+}
+
+func TestTranscriptPathInEmptyDir(t *testing.T) {
 	if got := TranscriptPathIn("", "/tmp/wt", "abc"); got != "" {
 		t.Errorf("TranscriptPathIn with no directory = %q, want empty", got)
 	}

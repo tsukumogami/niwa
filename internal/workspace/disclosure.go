@@ -40,7 +40,7 @@ func EmitPluginNotice(id, manualCmd string, reporter *Reporter) {
 	}
 	switch id {
 	case NoticeIDPluginInstalled:
-		reporter.Log("note: niwa Claude Code plugin installed at ~/.claude/plugins/marketplaces/niwa/. Use /niwa:migrate-config to invoke the migration skill.")
+		reporter.Log("note: niwa Claude Code plugin installed at plugins/marketplaces/niwa/ in Claude Code's config directory ($CLAUDE_CONFIG_DIR or ~/.claude). Use /niwa:migrate-config to invoke the migration skill.")
 	case NoticeIDPluginSkipped:
 		reporter.Log("note: niwa Claude Code plugin install skipped. To install manually, run: %s", manualCmd)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -52,10 +53,14 @@ func sweepLaunchRecords(workspaceRoot, home string, w io.Writer, now time.Time) 
 		return 0
 	}
 	// Transcripts sit under CLAUDE_CONFIG_DIR when it is set, as Claude Code
-	// writes them. A directory that isn't absolute is no evidence of anything.
-	claudeDir := sessionattach.ClaudeDir(home, os.Getenv)
+	// writes them. A relative value is no evidence of anything: claudeconfig
+	// reads it as unset, but a transcript missing from ~/.claude would then
+	// remove a record whose transcript sits wherever Claude Code put it, so
+	// the sweep keeps every record instead. A directory that isn't absolute
+	// is no evidence either.
+	claudeDir := claudeconfig.Dir(home, os.Getenv)
 	projectsReadable := false
-	if filepath.IsAbs(claudeDir) {
+	if !claudeconfig.IgnoredRelative(os.Getenv) && filepath.IsAbs(claudeDir) {
 		if info, err := os.Stat(filepath.Join(claudeDir, "projects")); err == nil && info.IsDir() {
 			projectsReadable = true
 		}
