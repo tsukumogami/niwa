@@ -117,7 +117,7 @@ would cross the release boundary the design requires.
 
 ### Issue 4: feat(mode): place the caller for `niwa mode set` and `niwa wait clear`
 
-**Goal**: `niwa mode set` and `niwa wait clear`, with or without `--session`, stop choosing a session from `CLAUDE_CODE_SESSION_ID` and follow the design's caller table: a person acts on any dispatched session, an identified agent on its own session and its subtree recorded as the agent, a mode or hold a person asked for refuses `person-set`, and an unplaced caller refuses `caller-unplaced`, with refusal texts that tell an agent to ask a person.
+**Goal**: `niwa mode set` and `niwa wait clear`, with or without `--session`, stop choosing a session from `CLAUDE_CODE_SESSION_ID` (`wait set` keeps that lookup) and follow the design's caller table: a person acts on any dispatched session, an identified agent on its own session and its subtree recorded as the agent, a mode or hold a person asked for refuses `person-set`, and an unplaced caller refuses `caller-unplaced`, with refusal texts that tell an agent to ask a person.
 
 **Acceptance Criteria**:
 - [ ] With the session variables removed, from an agent's process tree, `mode set` isn't recorded as a person's change: it is refused or recorded as the agent.
@@ -128,6 +128,7 @@ would cross the release boundary the design requires.
 - [ ] An agent switching its own session during a person-labelled, unclaimed turn is recorded `via: in-session-turn`.
 - [ ] `wait clear --session` applies the same rows, with `person-set` for a hold a person asked for, and the wait set records whether its turn was person-labelled.
 - [ ] `wait clear` without `--session` places the caller and clears only the session its caller key maps to: an agent that sets `CLAUDE_CODE_SESSION_ID` to another session's id doesn't lift that session's hold, and an agent clearing a hold a person asked for, its own included, is refused `person-set`.
+- [ ] `wait set` keeps finding its session through the `CLAUDE_CODE_SESSION_ID` lookup on purpose, since adding a hold is the safe direction, and the hold's attribution comes from `Place`, never from the looked-up id: a test sets the variable to another session's id and checks the hold records the caller's placement, not that session.
 - [ ] `mode set` no longer returns `person-turn-required`, and the word stays in the closed set.
 - [ ] A functional scenario runs the person-at-a-terminal path under `testhook.AncestryStopPID` with a pseudo-terminal, and a person's `mode set` still works.
 

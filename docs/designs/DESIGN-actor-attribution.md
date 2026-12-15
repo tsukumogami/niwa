@@ -643,10 +643,13 @@ attribution.
 
 **`niwa wait clear`** (`internal/cli/wait.go`). `--session` uses the same
 caller rows, with `person-set` for a hold a person asked for. Without
-`--session`, `waitBoundSession` stops reading the session from
-`CLAUDE_CODE_SESSION_ID`: the caller must be an identified agent whose
-key's session is the one it clears, and a hold a person asked for is
-refused with `person-set`. The wait set
+`--session`, only the clear path stops finding its session through
+`waitBoundSession`'s `CLAUDE_CODE_SESSION_ID` lookup: the caller must be an
+identified agent whose key's session is the one it clears, and a hold a
+person asked for is refused with `person-set`. `niwa wait set` keeps the
+lookup on purpose, because adding a hold is the safe direction. Either
+way, a hold's attribution always comes from `Place`, never from the
+looked-up id. The wait set
 records whether the turn that set it was person-labelled.
 
 **Activity** (`internal/activity`, `internal/cli/session_activity.go`).
