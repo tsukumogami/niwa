@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   niwa gives two answers about what a dispatched session may do: the one
   `niwa authority check` prints and the one the gate hook enforces. They can
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -129,10 +129,3 @@ a session past what it was dispatched with.
   makes both follow the machine's level.
 - Answers for sessions niwa didn't dispatch, which already follow the
   machine's level as it stands.
-
-## Open Questions
-
-- Which point names, beyond the three grant names, count as naming an action
-  the gate checks. The reported case asked about `release`, not
-  `cut-release`, and the coordinator still deserved the gate's answer. The
-  PRD settles which names count and how each maps to a grant.
