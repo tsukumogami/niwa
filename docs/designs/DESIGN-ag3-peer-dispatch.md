@@ -243,7 +243,14 @@ takes the parent link:
   it, don't hold the peer. `NamedChildren` also reads edges built from the
   session mapping's `parent_session_id`; for each of those it looks up the
   child's dispatch id and asks `IsPeer`, so the skip rests on the root
-  copies, never on a mapping field;
+  copies, never on a mapping field. A mapping whose dispatch id is missing
+  or invalid can't be asked about, so it stays a child. `NamedChildren`
+  backs the hold refusal in `niwa wait` (`liveDependants` in
+  `internal/cli/wait.go`), whose doc comment says a missed child would be
+  stranded behind its parent's hold. A peer is the one dependant that
+  refusal should miss: it reports to a person, so its launcher may hold or
+  finish while it runs. The doc comment on `NamedChildren` is rewritten to
+  say peers are left out and why;
 - dispatch writes no koto dispatcher for a peer (Decision 5);
 - the orphan path and `FindEligibleCoordinator` treat a peer as having no
   parent session.
@@ -290,7 +297,9 @@ Key assumptions:
 `workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, change)`,
 where `change` is a `func(*authority.Record) error`, is the only way to rewrite a record after launch. It sits in
 `internal/workspace` beside `writeRecordAt` and `ErrNewerVersionRecord`,
-which it builds on, for the same import reason as `IsPeer`. It:
+for the same import reason as `IsPeer`. `writeRecordAt` takes a typed
+`Record` and marshals it, so the helper adds a byte-level atomic write of
+the merged object beside it. It:
 
 1. takes an exclusive lock on `<root>/.niwa-lineage-authority/<dispatchID>.lock`,
    beside the root copy, which it holds across both writes;
@@ -529,10 +538,14 @@ later reads
 dispatcher: none (started as a peer by session <name>; reports to a person)
 ```
 
-JSON: `parent` is `null`, and a new member carries the link:
+JSON: `parent` is absent, as it is today for a dispatch with no parent
+session (`CheckDoc.Parent` is `json:"parent,omitempty"`), and a new member
+carries the link. `CheckDoc` gains `Launcher *CheckLauncher` with
+`json:"launcher,omitempty"`, so a child's answer is byte for byte unchanged,
+and `CheckDoc.Text()` gains the branch that prints the line above when
+`Parent` is nil and `Launcher` is set:
 
 ```json
-"parent": null,
 "launcher": {"session_id": "...", "session_name": "...", "dispatch_id": "...", "relation": "peer"}
 ```
 
@@ -588,13 +601,15 @@ these amendments. Each entry names the line as it stands and the change.
 
 **PRD (`docs/prds/PRD-session-grant-knowledge.md`):**
 
-1. Terms, "The **escalation target** is where a session sends a step it can't
-   take: the session that dispatched it (its parent), named by its session
-   name, or, for a dispatch run outside any session, the person who ran it."
-   Change to: "...the session that dispatched it (its parent), named by its
-   session name; or a person, for a session started as a peer or for a
+1. Terms, the first sentence of the escalation-target entry: "The
+   **escalation target** is where a session sends a step it can't take: the
+   session that dispatched it (its parent), named by its session name, or,
+   for a dispatch run outside any session, the person who ran it." Replace
+   that sentence with: "The **escalation target** is where a session sends a
+   step it can't take: the session that dispatched it (its parent), named by
+   its session name; or a person, for a session started as a peer or for a
    dispatch run outside any session. A peer's launcher is never its
-   escalation target."
+   escalation target." The rest of the entry is unchanged.
 2. R3, "the escalation target, as the parent's session name or as 'the
    person who ran the dispatch'". Change to: "the escalation target, as the
    parent's session name, as 'the person who ran the dispatch', or, for a
@@ -608,10 +623,11 @@ these amendments. Each entry names the line as it stands and the change.
 4. R9, "With decider `dispatcher`, or author exclusion on, the step goes to
    the escalation target." Add: "A peer's check answer never names decider
    `dispatcher`; its dispatcher points read as `person`."
-5. R14, "With no dispatching coordinator, a manager records the person who
-   started it as its escalation target". Change to: "With no dispatching
-   coordinator, or when started as a peer, a manager records a person as its
-   escalation target..."
+5. R14, the sentence "With no dispatching coordinator, a manager records the
+   person who started it as its escalation target without inferring the row
+   or asking." Replace it with: "With no dispatching coordinator, or when
+   started as a peer, a manager records the person who started it as its
+   escalation target without inferring the row or asking."
 6. Acceptance criteria, after "A dispatch with `--role coordinator` and no
    prompt text, run from a parent session ... names ... its parent's session
    name as escalation target". Add: "A dispatch with `--peer` and `--role
@@ -624,10 +640,13 @@ these amendments. Each entry names the line as it stands and the change.
 
 **PLAN (`docs/plans/PLAN-session-grant-knowledge.md`):**
 
-1. Issue 2, criterion "Escalation target shows the parent's session name, or
-   `the person who ran the dispatch` when there is no parent session".
-   Change to add: "or `a person (started as a peer by session <name>)` when
-   the check answer's `parent` is null and it carries `launcher`".
+1. Issue 2, the clause of the first criterion that reads "Escalation target
+   shows the parent's session name, or `the person who ran the dispatch` when
+   there is no parent session (a plain-shell dispatch);". Replace that clause
+   with: "Escalation target shows the parent's session name; `a person
+   (started as a peer by session <name>)` when the check answer has no
+   `parent` and carries `launcher`; or `the person who ran the dispatch` when
+   there is no parent session and no `launcher` (a plain-shell dispatch);".
 2. Issue 2, criterion "Every interpolated value (reason, principal name,
    parent session name) goes through one sanitiser". Change to: "(reason,
    principal name, parent session name, launcher session name)".
@@ -640,7 +659,7 @@ these amendments. Each entry names the line as it stands and the change.
    test also feeds a hostile launcher session name and shows it rendered
    through the sanitiser in the started-as-a-peer clause."
 5. Issue 2, dependencies. Add the criterion, which holds whichever lands
-   first: "An answer with `parent: null` and a `launcher` member renders the
+   first: "An answer with no `parent` and a `launcher` member renders the
    escalation target as `a person (started as a peer by session <name>)`,
    never the launcher's name as target; an answer with no `launcher` member
    renders as today." The renderer then needs no dependency on peer dispatch.

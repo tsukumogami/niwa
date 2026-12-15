@@ -33,9 +33,9 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 - [ ] `niwa dispatch --peer` from the launcher exits 0 and starts a session; the same dispatch without `--peer` starts the child.
 - [ ] `niwa authority check` for the peer prints the line `dispatcher: none (started as a peer by session <name>; reports to a person)`, with `<name>` the launcher's session name.
-- [ ] `niwa authority check --json` for the peer has `"parent": null` and a `launcher` object whose `session_id`, `session_name` and `dispatch_id` name the launcher and whose `relation` is `"peer"`.
+- [ ] `niwa authority check --json` for the peer has no `parent` member and a `launcher` object whose `session_id`, `session_name` and `dispatch_id` name the launcher and whose `relation` is `"peer"`.
 - [ ] Under level `supervised`, every point in the peer's check names decider `person`, and each point whose decider is `dispatcher` in the child's check carries the ` (no dispatcher)` suffix on its `source` in the peer's.
-- [ ] The child's check, taken in the same run, still names decider `dispatcher`, has a non-null `parent` naming the launcher, and has no `launcher` key.
+- [ ] The child's check, taken in the same run, still names decider `dispatcher`, has a `parent` member naming the launcher, and has no `launcher` key.
 - [ ] The peer's authority record and its lineage entry (both root copies) hold `"relation": "peer"`, and the parent fields point at the launcher exactly as the child's do.
 - [ ] The child's authority record and lineage entry hold no `relation` member at all.
 - [ ] `niwa dispatch --peer --grant merge-pr` from a launcher that doesn't hold merge-pr exits non-zero with the same "wider than the dispatcher's grant" refusal text a child gets for the same grant, and creates no instance, record or job.
@@ -43,7 +43,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] `niwa dispatch --peer --no-dispatch` exits non-zero with a usage error naming `--peer`.
 - [ ] `niwa dispatch --peer` from a plain terminal, outside any session, writes `relation: "peer"` with empty parent fields, and that session's `niwa authority check` prints today's answer for a dispatch with no parent session (no `dispatcher:` line, deciders unchanged), with no peer clause and no `launcher` key.
 
-**Check**: Run the new Gherkin scenario in `test/functional/features/dispatch-peer.feature` with `make test-functional-critical`, using the `localGitServer` helper to build the throwaway workspace. The scenario has the launcher dispatch one peer and one child, then compares `niwa authority check --json` for both: the peer shows `parent` null, a `launcher` object and decider `person` with the ` (no dispatcher)` suffix, and the child shows decider `dispatcher`. It then asserts the `relation` member in the peer's records and its absence in the child's, and that `--peer --grant merge-pr` from a launcher without merge-pr is refused as wider than the dispatcher. Finally it narrows the launcher's role and checks that the peer reports merge-pr not held.
+**Check**: Run the new Gherkin scenario in `test/functional/features/dispatch-peer.feature` with `make test-functional-critical`, using the `localGitServer` helper to build the throwaway workspace. The scenario has the launcher dispatch one peer and one child, then compares `niwa authority check --json` for both: the peer shows no `parent`, a `launcher` object and decider `person` with the ` (no dispatcher)` suffix, and the child shows decider `dispatcher`. It then asserts the `relation` member in the peer's records and its absence in the child's, and that `--peer --grant merge-pr` from a launcher without merge-pr is refused as wider than the dispatcher. Finally it narrows the launcher's role and checks that the peer reports merge-pr not held.
 
 **Dependencies**: None
 
@@ -62,6 +62,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] The same three commands run by a session above L (L's own launcher) against the peer are refused with the same wording, because the peer is absent from every enclosing subtree.
 - [ ] The same three commands run by a person at a terminal (no caller session) against the peer succeed.
 - [ ] When the session mapping names L as `parent_session_id` of a session but the root authority record and lineage entry both say `relation: "peer"`, `Links.NamedChildren(L)` omits that session. A unit test in `internal/callerplace` builds exactly this mismatch and asserts it; a second asserts that `Subtree(L)` and `Children(L)`, which read lineage edges only, leave the peer out.
+- [ ] `go doc ./internal/callerplace Links.NamedChildren` says that peers are left out and why: a peer reports to a person, so its launcher's `niwa wait` hold doesn't wait for it, while a child the launcher dispatched still holds it as today.
 - [ ] A unit test asserts that when the two root copies disagree (one says peer, one doesn't), the session is still read as a child and stays in L's subtree, matching `IsPeer`'s all-copies rule.
 - [ ] A unit test asserts that a missing or unparseable root record leaves the edge in place, so a peer mark that can't be read never hides a child from a refusal that depends on `NamedChildren`.
 
@@ -69,7 +70,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 **Dependencies**: Step 1
 
-**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `workspace.IsPeer` (built in Step 1), `internal/cli/mode.go`, `internal/cli/wait.go`, `internal/cli/retire.go`, `test/functional/features/`
+**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `workspace.IsPeer` (built in Step 1), the `NamedChildren` doc comment, `internal/cli/mode_test.go`, `internal/cli/wait_test.go`, `internal/cli/retire_test.go`, `test/functional/features/`
 
 ### Step 3: a peer's workflow questions reach a person
 
@@ -77,7 +78,7 @@ Dispatch sets, records and inherits no koto dispatcher for a peer, so launch, re
 
 ### Step 4: the watcher and niwa watch leave a peer alone, and listings mark it
 
-The watcher raises no orphan and niwa watch names no review coordinator for a peer, while niwa lineage show and niwa list --json mark it as a peer with the launcher name sanitised.
+The watcher raises no orphan and niwa watch names no review coordinator for a peer, while niwa lineage show, niwa list --json and niwa authority show --json mark it as a peer with the launcher name sanitised.
 
 ### Step 5: a rewrite of an authority record keeps every field it does not own
 
