@@ -306,7 +306,8 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 // empty with no reason, for the caller to skip quietly.
 func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (path, reason string) {
 	// The override replaces the agent's own directory under home, which is
-	// the first component of ConfigDir; everything below it is unchanged.
+	// the first component of ConfigDir; everything below it is unchanged (see
+	// MCPCollisionSpec.ConfigDir).
 	where := agentplan.SessionRecords{HomeEnv: spec.ConfigDirEnv, HomePath: spec.ConfigDir}
 	if dir := where.AgentDir(home, os.Getenv); dir != "" {
 		return filepath.Join(append(append([]string{dir}, spec.ConfigDir[1:]...), spec.ConfigFile)...), ""
