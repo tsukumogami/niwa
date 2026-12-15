@@ -1381,6 +1381,17 @@ set. A 0.55.0 niwa reads a v2 file but refuses to write it, so resume, retask,
 watch and `niwa mode set` refuse on such a session until niwa is upgraded
 again.
 
+A downgrade also affects the launch record, which carries the dispatcher's
+`attribution` from this release on. 0.55.0 resumes and retasks such a
+session as usual. But its removal pass on a marked unit, and `niwa retire`,
+read the launch record strictly, so they keep the unit with the reason
+`launch record does not parse: json: unknown field "attribution"`. And when
+0.55.0 resumes a session under a new id, or lowers its permission mode, it
+rewrites the launch record and the hold without the attribution. After the
+upgrade, a missing attribution reads in the direction that holds: an
+interactive dispatch mode with no dispatcher attribution holds as an
+unverified person's would.
+
 **Writing.** A writer takes the lock file beside the state file,
 `<session id>.lock`, with `flock`, reads the file, changes it and writes it
 back by temp file and rename, as a 0600 file. niwa waits at most five seconds

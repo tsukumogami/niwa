@@ -576,9 +576,56 @@ release notes for B say so, and that A is the floor for a downgrade.
 Outside programs that append `observe` entries are told about v2 in the
 program-results guide.
 
-The removal mark, the wait document, `niwa.mode/v1` and `niwa.retire/v1`
-each gain an optional `attribution` object. A missing one reads as it does
-today. The armed marker is the exception (Decision 6).
+The launch record, the removal mark, the hold (the wait record), the wait
+document, `niwa.mode/v1` and `niwa.retire/v1` each gain an optional
+`attribution` object. The armed marker is the exception (Decision 6).
+
+The session state is the only record the two releases protect. Release A
+still rewrites two other records from its own types, which drops any field
+it doesn't know, including `attribution`. Measured against release A's code
+(0.55.0):
+
+| Record | Rewritten by release A | What release A does |
+|---|---|---|
+| Launch record | `niwa resume` (`internal/cli/resume.go`), when Claude Code reports the session under a new id and when the resume lowers the permission mode | Reads it with a decode that ignores unknown fields, sets the new session id or permission mode, and writes the whole record back. The dispatcher's attribution is gone. |
+| Hold (wait record) | `niwa resume` moving the hold to the new id (`workspace.MoveHold`) | Reads the hold into its own type and writes it under the new id. The attribution is gone, and so is any later field such as whether the turn that set it was a person's. |
+| Session state | `niwa mode set`, every ledger append, the activity checkpoint and the move on resume | Refuses every write to a v2 file and leaves it alone, so nothing is dropped. A v1 file never holds an attribution. |
+| Removal mark | Not rewritten. `niwa retire` and the over command each write a fresh mark of their own | Its strict read takes a mark with `attribution` as not niwa's, so the mark doesn't count and the unit is kept. |
+| `niwa.mode/v1`, `niwa.wait/v1`, `niwa.retire/v1` | Not stored | Printed and never read back. |
+
+Release A also reads the launch record strictly in one place: the removal
+pass on a marked unit (`internal/cli/pass_marked.go`) and `niwa retire`.
+There a record carrying `attribution` doesn't parse, so the unit is kept
+with the record's parse error as the reason. Resume, retask and every
+other reader take the record as before.
+
+So a downgrade to release A and back can leave a launch record or a hold
+without the attribution release B wrote, and every record written before
+release B has none. The rule for every record whose attribution can go
+missing is that a missing one reads in the direction that holds:
+
+- **Dispatch-time mode.** An interactive mode whose launch record has no
+  dispatcher attribution holds as an unverified person's would. The unit is
+  kept, the watcher leaves the session alone, and an agent's switch to auto
+  is refused with `person-set`. It's never read as an agent dispatcher's,
+  which an agent in the subtree could release.
+- **Hold.** A hold with no attribution, or with no record of whether a
+  person's turn set it, reads as one a person asked for. An agent's `wait
+  clear`, on its own session or with `--session`, is refused with
+  `person-set`.
+- **Mode fact.** A person's fact with no attribution reads as an unverified
+  person's (Decision 3). An agent's fact never loses its attribution,
+  because release A never rewrites a v2 file.
+- **Removal mark.** The attribution is shown and decides nothing, so a
+  missing one changes no verdict.
+
+None of these readings removes a unit, wakes a session or lets an agent act
+as a person. The cost falls on agent-dispatched sessions: a session an agent
+dispatched interactive, whose launch record lost the dispatcher's
+attribution (or predates it), needs a person to change its mode, and a hold
+an agent set that lost its attribution needs a person to clear it. That's
+the same cost a legacy person fact has, and it buys a downgrade that can't
+turn a person's protection into an agent's.
 
 ## Decision Outcome
 
@@ -926,8 +973,11 @@ person reviews.
 - `mode set`, `retire`, `wait clear`, `observe arm` and dispatch share one
   walk and one key lookup, so a fix to either lands everywhere.
 - Within niwa's own records, each attribution error holds: none removes a
-  unit or wakes a session that would otherwise have been kept, including
-  across a downgrade to release A or later.
+  unit or wakes a session that would otherwise have been kept. A downgrade
+  to release A or later can drop the launch record's and the hold's
+  attribution (see Records), and a missing one reads as a person's, so that
+  holds too. The cost is that a person must release what an agent set
+  there.
 
 ### Negative
 

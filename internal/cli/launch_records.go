@@ -105,13 +105,18 @@ func validInstanceName(name string) bool {
 // placement.
 var dispatchPlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
 
+// evidenceUnrecordablePlacement is the evidence dispatch records when its
+// caller's placement can't stand in a record.
+const evidenceUnrecordablePlacement = "placement could not be recorded"
+
 // launchRecordAttribution is the attribution dispatch writes in the launch
-// record: its caller's placement, or none when the placement can't stand in a
-// record, which the record then reads as it did before niwa placed callers.
+// record: its caller's placement, or kind unknown with
+// evidenceUnrecordablePlacement when the placement can't stand in a record,
+// so the record says niwa couldn't tell rather than say nothing.
 func launchRecordAttribution(root string) *attribution.Attribution {
 	a := dispatchPlace(root)
 	if a.Check(workspace.ValidSessionID) != nil {
-		return nil
+		a = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordablePlacement}
 	}
 	return &a
 }

@@ -166,7 +166,8 @@ func TestModeDocCarriesTheAttribution(t *testing.T) {
 }
 
 // Dispatch records its caller's placement in the launch record, and records
-// none when the placement can't stand in a record.
+// kind unknown with a fixed phrase when the placement can't stand in a
+// record.
 func TestLaunchRecordAttributionIsTheDispatchersPlacement(t *testing.T) {
 	old := dispatchPlace
 	t.Cleanup(func() { dispatchPlace = old })
@@ -182,11 +183,35 @@ func TestLaunchRecordAttributionIsTheDispatchersPlacement(t *testing.T) {
 			t.Errorf("attribution = %+v; want %+v", got, a)
 		}
 	}
-	dispatchPlace = func(string) attribution.Attribution {
-		return attribution.Attribution{Kind: attribution.Agent, Session: "not-a-session", Evidence: "caller key"}
+	unrecordable := attribution.Attribution{Kind: attribution.Unknown, Evidence: "placement could not be recorded"}
+	for name, bad := range map[string]attribution.Attribution{
+		"session not a session id":   {Kind: attribution.Agent, Session: "not-a-session", Evidence: "caller key"},
+		"evidence with a line break": {Kind: attribution.Agent, Evidence: "ancestor\nis claude"},
+		"no kind":                    {Evidence: "caller key"},
+	} {
+		dispatchPlace = func(string) attribution.Attribution { return bad }
+		got := launchRecordAttribution(root)
+		if got == nil || *got != unrecordable {
+			t.Errorf("%s: attribution = %+v; want %+v", name, got, unrecordable)
+			continue
+		}
+		if err := got.Check(workspace.ValidSessionID); err != nil {
+			t.Errorf("%s: the recorded attribution fails its own check: %v", name, err)
+		}
 	}
-	if got := launchRecordAttribution(root); got != nil {
-		t.Errorf("attribution = %+v; want none", got)
+
+	// The fallback reaches the launch record and reads back.
+	f := newModeFixture(t, "interactive")
+	rec, err := workspace.ReadLaunchRecord(f.root, modeTestDispatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Attribution = launchRecordAttribution(f.root)
+	if err := workspace.WriteLaunchRecord(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := workspace.ReadLaunchRecordStrict(f.root, modeTestDispatch); err != nil || back.Attribution == nil || *back.Attribution != unrecordable {
+		t.Errorf("record = %+v, %v", back.Attribution, err)
 	}
 }
 
