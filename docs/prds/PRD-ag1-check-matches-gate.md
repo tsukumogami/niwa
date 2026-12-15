@@ -1,5 +1,7 @@
 ---
 schema: prd/v1
+absorbed:
+  - docs/briefs/BRIEF-ag1-check-matches-gate.md
 status: Accepted
 problem: |
   niwa answers "may this dispatched session do X?" twice: `niwa authority
@@ -14,7 +16,6 @@ goals: |
   as the session's to decide, and names the missing grant in the gate's words;
   and both narrow at once when the machine's (or workspace's) level is lowered,
   never widening past the session's record when it is raised.
-upstream: docs/briefs/BRIEF-ag1-check-matches-gate.md
 source_issue: 787
 ---
 
@@ -23,6 +24,27 @@ source_issue: 787
 ## Status
 
 Accepted
+
+Absorbed [BRIEF](docs/briefs/BRIEF-ag1-check-matches-gate.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+niwa gives two answers about what a dispatched session may do: the one
+`niwa authority check` prints and the one the gate hook enforces. They can
+disagree, so a session or its coordinator is told an action is the session's
+to decide and then the gate refuses it. The people affected are the
+coordinator deciding where to send work, the worker spending an attempt on an
+action that was never going to pass, and the machine owner whose lowered level
+doesn't reach sessions already running.
+
+The outcome wanted: whatever the check says a session decides, the gate lets
+it do; whatever the gate refuses, the check already said the session doesn't
+decide, and names the missing grant in the gate's words. Lowering the
+machine's level reaches running sessions on their next check and gated
+command, and raising it never widens a session past its record. The answers
+stay in words the gate and shirabe's readers already parse. Re-granting a
+running session, peer dispatch and passing authority on are separate, later
+work.
 
 ## Problem Statement
 
@@ -50,12 +72,12 @@ owner said a person must decide. Lowering the level does less than lowering
 the ceiling, which breaks the rule that a session never runs wider than the
 policy over it (tsukumogami/niwa#930).
 
-The BRIEF upstream frames who is affected and why it matters; this PRD sets
-the requirements.
+The Absorbed Brief section above frames who is affected and why it matters;
+this PRD sets the requirements.
 
 ## Goals
 
-The BRIEF's User Outcome carries forward unchanged: a check answer about an
+The outcome in the Absorbed Brief section carries forward unchanged: a check answer about an
 action the gate checks is one the gate honors, and names the missing grant
 when that is why the session doesn't decide; a lowered level reaches running
 sessions on their next check and next gated command; a raised level never
@@ -64,8 +86,8 @@ gate and shirabe's readers already parse.
 
 ## User Stories
 
-The first four are the BRIEF's journeys, as stories; the fifth is the script
-reader the BRIEF's outcome names.
+The first four are the framing's journeys, as stories; the fifth is the script
+reader the framing's outcome names.
 
 1. As a coordinator about to send a worker holding `merge-pr` and
    `close-issue` to cut a release, I want `niwa authority check --point
@@ -351,7 +373,7 @@ answer in the existing vocabulary, the one a record-unusable session already
 gets. `dispatcher` would mislead for a release, which the gate asks a person
 about.
 
-**The gate's wording as the source.** The BRIEF's outcome needs the answer to
+**The gate's wording as the source.** The framing's outcome needs the answer to
 name the missing grant in the gate's words. The `source` field is free text no
 reader parses, and `holds <list>; needs <authority>` is the gate's existing
 reason, so it adds no new vocabulary.
@@ -365,5 +387,5 @@ level-only answer. Mapping operation names was rejected: it would need the
 gate policy in the check's path, and an operation the workspace maps to a fixed
 verdict has no decider to report.
 
-**Resolved from the BRIEF's open question.** Which point names beyond the
+**Resolved from the framing's open question.** Which point names beyond the
 three grant names count: the three short names above, and no others.
