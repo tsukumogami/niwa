@@ -108,7 +108,9 @@ gate and these refusals will grow with it.
   under it never finished, so that I don't have to force removals or clear
   directories by hand.
 - As a coordinator tearing down a unit I dispatched with retire, I want the
-  teardown to remove the unit without forcing when its worker stopped mid-workflow, so
+  teardown to remove the unit without forcing when its worker's session
+  has ended mid-workflow (a stopped session still listed as resumable
+  isn't ended; see Decisions and Trade-offs), so
   that I don't report a stuck unit that is really finished.
 - As a workspace owner who points cleanup at a worker that is still running,
   I want the removal refused with the running session named, so that I can't

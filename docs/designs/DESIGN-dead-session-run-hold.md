@@ -256,11 +256,20 @@ refusal exists today.
 
 **Where the bit comes from.** `removal.Evaluate` reads no sessions: the
 caller reads them with `ReadLiveness` and hands the rule one
-`Unit.Liveness` verdict and the mapped `Unit.Sessions`. The bit is derived
-from that same caller-side read, in one helper the callers share,
-`sessionsEnded(unit)` in `internal/cli/pass_act.go`: true only when
-`Unit.Sessions` is non-empty and `Unit.Liveness` is `LivenessGone`. For a
-mapped unit that verdict already covers every mapped session:
+`Unit.Liveness` verdict, plus `Unit.Sessions`. `Unit.Sessions` is not the
+mapped set: `unitSessionFacts` keeps only dispatch-origin mappings, drops
+watch reviews, and is empty on a store read error. So the bit doesn't key
+on it. It is derived in one helper the callers share,
+`sessionsEnded(liveness, ids)` in `internal/cli/pass_act.go`, from the
+unit's `Unit.Liveness` and the session ids the caller already hands the
+gate (`steps.sessionIDs[path]`, from `sessionIDsByInstance`, which lists
+every mapping that names the path whatever its origin): true only when
+`ids` is non-empty and `liveness` is `LivenessGone`. The helper is called
+only after `Evaluate` returned a reap verdict for the unit, because
+`rereadLiveness` passes no process listing and the process tree is read
+by `Evaluate`'s own liveness check; `LivenessGone` covers all three facts
+only once that verdict is in. For a mapped unit the verdict already
+covers every mapped session:
 `rereadLiveness` reads the target session with `ReadLiveness`, then reads
 every other mapping that names the instance through `otherMappingsState`,
 and returns `LivenessLive` or `LivenessUnreadable` if any of them is still
@@ -274,12 +283,12 @@ liveness read produced in the same call:
 
 | Step | Source of the bit |
 |------|-------------------|
-| reap (`pass_act.go`, the gate calls at lines 381 and 384) | `sessionsEnded(unit)` on the unit that evaluation let go |
+| reap (`pass_act.go`, the gate calls at lines 381 and 384) | `sessionsEnded` on the unit that evaluation let go |
 | reap-backstop (`pass_act.go`) | always false: the backstop takes only instances no mapping names, and reads two of the facts through `guardLiveness` |
-| retire (`reapOneUnit`) | `sessionsEnded(unit)`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
+| retire (`reapOneUnit`) | `sessionsEnded`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
 | cleanup (`cleanup.go`) | always false: the gate is asked at line 538, before the process listing at line 551 |
 | destroy, destroy-workspace (`destroy_preflight.go`) | always false: the preflight reads only whether Claude lists a mapped session as running |
-| worktree-sweep (`reap_worktrees.go`), watch-discard (`watch_discard.go`, and the rollback through `discardStagedRecord` in `watch.go`) | always false |
+| worktree-sweep (`reap_worktrees.go`), watch-discard (`watch_discard.go`, `watch_open.go`, and the two `watch.go` callers, including the rollback through `discardStagedRecord`) | always false |
 
 A unit with no mapped session gets false. So does any unit where one
 mapped session reads live, quiet-but-resumable, or unreadable.
@@ -310,7 +319,7 @@ unchanged.
 ### Data flow
 
 ```
-ReadLiveness -> Unit.Liveness; Evaluate lets unit go -> sessionsEnded(unit)
+ReadLiveness -> Unit.Liveness; Evaluate returns reap -> sessionsEnded(Unit.Liveness, steps.sessionIDs[path])
 gate env: NIWA_REMOVE_SESSIONS_ENDED = "1" | ""
 dot-niwa command: "1" -> --owner-ended
 koto session needed [--owner-ended] PATH -> exit 0 | 1 | 2

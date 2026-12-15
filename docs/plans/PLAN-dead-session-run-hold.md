@@ -70,7 +70,8 @@ scratch workspace once all three are released.
 
 **Acceptance Criteria**:
 
-- [ ] A shared helper, `sessionsEnded(unit)` in `internal/cli/pass_act.go`, derives the bit from the caller's own read: true only when the unit has at least one mapped session and its `Unit.Liveness` is `LivenessGone`; a marked unit let go as `LivenessStopped` gets false.
+- [ ] A shared helper, `sessionsEnded(liveness, ids)` in `internal/cli/pass_act.go`, called only after `Evaluate` returned a reap verdict, derives the bit from the unit's `Unit.Liveness` and the session ids the caller hands the gate (every mapping naming the path, any origin): true only when `ids` is non-empty and `liveness` is `LivenessGone`; a marked unit let go as `LivenessStopped` gets false.
+- [ ] An instance whose only mapping came from the SessionStart hook (not dispatch), whose session reads gone, gets `1` on reap.
 - [ ] A stub gate that dumps its environment shows `NIWA_REMOVE_SESSIONS_ENDED=1` for reap and retire of an instance whose one mapped session reads gone on all three facts, and an empty value for an instance with no mapped session, with two sessions of which one is live, and with a session whose state can't be read.
 - [ ] Cleanup, destroy and destroy-workspace pass it empty in every case, and their order of reads and refusals is unchanged.
 - [ ] A reap makes the same number of process listings and session reads with and without the change.
@@ -91,7 +92,7 @@ scratch workspace once all three are released.
 
 **Complexity**: critical
 
-**Files**: `internal/cli/removal_gate.go`, `internal/cli/pass_act.go`, `internal/cli/pass.go`, `internal/cli/pass_marked.go`, `internal/cli/reap_worktrees.go`, `internal/cli/watch_discard.go`, `internal/cli/watch.go`, `internal/cli/cleanup.go`, `internal/cli/destroy_preflight.go`, `internal/config/session.go`, `docs/guides/session-hooks.md`
+**Files**: `internal/cli/removal_gate.go`, `internal/cli/pass_act.go`, `internal/cli/pass.go`, `internal/cli/pass_marked.go`, `internal/cli/reap_worktrees.go`, `internal/cli/watch_discard.go`, `internal/cli/watch_open.go`, `internal/cli/watch.go`, `internal/cli/cleanup.go`, `internal/cli/destroy_preflight.go`, `internal/config/session.go`, `docs/guides/session-hooks.md`
 
 ### Step 3: dot-niwa passes the finding to koto
 
