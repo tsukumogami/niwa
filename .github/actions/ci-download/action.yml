@@ -1,0 +1,74 @@
+name: CI download
+description: >-
+  Install the tools a CI job downloads, retrying a download that fails once
+  and naming the download when it keeps failing. Each tool is behind an input
+  and off by default.
+
+# The one install path for tool downloads in niwa's CI. A command download
+# (a `run:` step) goes through retry-download.sh beside this file: up to
+# three attempts, pausing 5 then 10 seconds. A `uses:` step can't loop, so an
+# action download here is a guarded pair: a guard that fails on purpose when
+# CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt 1, a pause, attempt 2 only if
+# the guard or attempt 1 failed, and a closing step that fails the job with
+# the download's name when attempt 2 failed too. The guard is what lets a
+# hand-triggered run show the retry working; the workflow sets the switch
+# only on a workflow_dispatch that asks for it.
+#
+# The install steps carry the workflow's token, so a tool that lists releases
+# through the GitHub API isn't on the anonymous allowance the runner's address
+# shares. Inputs reach shell steps through `env:`, never spliced into `run:`.
+#
+# scripts/ci/check-ci-downloads.sh refuses a setup-tsuku use anywhere else and
+# a `tsuku install` that doesn't go through the helper or lacks the token.
+
+inputs:
+  setup-tsuku:
+    description: >-
+      Install tsuku 0.15.6 through tsukumogami/tsuku's setup-tsuku action,
+      pinned by commit, and put it on PATH.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Inject a tsuku download failure (proof runs only)
+      id: inject-tsuku
+      if: inputs.setup-tsuku == 'true'
+      continue-on-error: true
+      shell: bash
+      run: |
+        if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" = "true" ]; then
+          echo "download: injected failure for tsuku 0.15.6 on attempt 1 of 2"
+          exit 1
+        fi
+
+    - name: Install tsuku
+      id: tsuku-1
+      if: inputs.setup-tsuku == 'true' && steps.inject-tsuku.outcome == 'success'
+      continue-on-error: true
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Pause before the second tsuku attempt
+      if: inputs.setup-tsuku == 'true' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
+      shell: bash
+      run: |
+        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 10s"
+        sleep 10
+
+    - name: Install tsuku (second and last attempt)
+      id: tsuku-2
+      if: inputs.setup-tsuku == 'true' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
+      continue-on-error: true
+      uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+
+    - name: Fail when both tsuku attempts failed
+      if: inputs.setup-tsuku == 'true' && steps.tsuku-2.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::error title=download::downloading tsuku 0.15.6 failed after 2 attempts"
+        exit 1
