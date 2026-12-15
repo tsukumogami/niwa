@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa asks the workspace's `[session.before_remove]` command before it
   removes an instance, and this workspace's command asks `koto session
@@ -10,14 +10,32 @@ problem: |
   instance forever, even after niwa's own removal rule has read its session
   as gone on all three liveness facts. Teardowns of finished units need
   force, and drains of finished workers leave directories behind.
+decision: |
+  niwa hands its liveness answer to the removal gate. When a removal step
+  has read every session mapped to a path as gone on all three liveness
+  facts, niwa sets NIWA_REMOVE_SESSIONS_ENDED=1 in the gate's environment,
+  ahead of any workspace-listed name and refused in the workspace's env
+  list. dot-niwa's command turns exactly that value into `koto session
+  needed --owner-ended`, under which a readable unfinished run no longer
+  keeps the path while every unreadable case still does. The removed
+  instance's run stays in koto's store, listed and with its log.
+rationale: |
+  niwa already reads whether a session ended, and koto already reads
+  whether a run is finished and readable, so each answers the part it owns
+  and nothing new is read. Dropping koto from the gate would lose the
+  unreadable keep and the continued-elsewhere release; teaching koto who
+  owns a run would need links most runs don't carry and a second liveness
+  reading. koto's and niwa's parts are inert alone, and the koto pin orders
+  dot-niwa's.
 upstream: docs/prds/PRD-dead-session-run-hold.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: dead-session-run-hold
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
