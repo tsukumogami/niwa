@@ -123,7 +123,9 @@ item a release let go. When that record can't be written, nothing is removed:
 destroy, cleanup and the reap keep the instance, worktree destroy keeps the
 branch, and the refusal word is `removal-record-unwritten`. When the removal
 then fails and deletes nothing, the record is taken back, so the log names no
-removal that didn't happen.
+removal that didn't happen. A reap that stops after it began removing an
+instance's worktrees keeps the record when a released item is a detached HEAD,
+since that HEAD may already be gone with its worktree.
 
 `niwa release log` lists the records, newest first, one line per released
 item: the instance, the item, its commit, the proof, whether it was checked,

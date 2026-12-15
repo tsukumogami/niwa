@@ -101,6 +101,22 @@ var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error
 // couldn't be written.
 const removalRecordUnwritten = clidoc.ReasonRemovalRecordUnwritten
 
+// removalRecordStays reports whether a reap that keeps a unit after its
+// worktree walk began must leave its removal record in place: a released
+// detached HEAD lives in its worktree, which the walk may have removed. A
+// released branch lives in the clone, which the walk never touches.
+func removalRecordStays(walked bool, released []release.Release) bool {
+	if !walked {
+		return false
+	}
+	for _, r := range released {
+		if r.Item.Kind == release.KindDetached {
+			return true
+		}
+	}
+	return false
+}
+
 // writeRemovalRecord writes the removal record of r and returns its name,
 // the one write every removal path makes before it removes anything a
 // release let go: cleanup, destroy, the gone-worktree destroy, reap and
@@ -612,10 +628,13 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// The removal record of the released items, written after the last
 	// check and before the worktree walk, so a failed write puts back an
 	// instance with everything in it. From here a step that keeps the unit
-	// with its repositories in place takes the record back: a worktree the
-	// walk already removed held no branch, since branches live in the
-	// clone.
+	// with its repositories in place takes the record back, unless the
+	// walk has begun and a released item is a detached HEAD: that HEAD
+	// lives in its worktree, which the walk may already have removed, so
+	// the record of letting it go stays. A released branch lives in the
+	// clone and is never removed by the walk.
 	recordName := ""
+	walked := false
 	if len(v.Released) > 0 {
 		name, err := writeRemovalRecord(a.root, release.Removal{
 			Instance:      filepath.Base(t.InstancePath),
@@ -633,6 +652,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		if recordName == "" {
 			return reason
 		}
+		if removalRecordStays(walked, v.Released) {
+			return reason + "; its removal record stays, since a released detached HEAD may already be gone with its worktree"
+		}
 		if err := release.DropRemoval(userHomeDir(), a.root, recordName); err != nil {
 			reason += "; its removal record couldn't be taken back: " + err.Error()
 		}
@@ -644,6 +666,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// tombstone's removal; a stop here is the walk's own.
 	for _, w := range worktrees {
 		moved := w.Moved(t.InstancePath, tomb)
+		walked = true
 		if err := removeMovedWorktreeFunc(tomb, forms, moved.WorkTree, moved.AdminDir); err != nil {
 			return renameBack(takeBack("worktree " + w.Rel + " was not removed: " + err.Error()))
 		}
@@ -658,7 +681,8 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// files and its admin directory under the clone's .git/worktrees/, runs
 	// no git and touches no ref, so the branches and their commits stay in
 	// the clones. Only a worktree's own HEAD and per-worktree refs go with
-	// its admin directory.
+	// its admin directory; a released detached HEAD among them keeps its
+	// removal record (see takeBack).
 	if marked {
 		if d := a.removeMarkedSessions(chosen); d != nil {
 			r := renameBack(takeBack(disagreementReason(*d)))
