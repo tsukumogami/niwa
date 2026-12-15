@@ -230,12 +230,16 @@ takes the parent link:
   (`bindNotDispatched`, `internal/authority/bind.go`); a dispatched session
   goes through `CheckBound` (`internal/authority/check.go`), which calls
   `Decide` directly. So `BindReader.Parent` changes to return a launcher
-  beside the `*CheckParent`, and its CLI implementation, `checkParent` in
-  `internal/cli/authority_check.go`, calls `workspace.IsPeer` and, for a
-  peer, returns no parent and the launcher. `CheckBound` takes the launcher
-  and, when it is set, wraps each answer in `WithoutDispatcher`, so decider
+  beside the `*CheckParent`. Its CLI implementation, `cliBindReader.Parent`
+  in `internal/cli/authority_check.go`, which hands off to `checkParent`,
+  calls `workspace.IsPeer` and, for a peer, returns no parent and the
+  launcher. `CheckBound` takes the launcher and gains a new step in its
+  per-point loop (it wraps nothing today): when the launcher is set, it
+  wraps each `Decide` answer in `WithoutDispatcher`, so decider
   `dispatcher` becomes `person` with the existing ` (no dispatcher)` suffix,
-  and the answer gains a separate `launcher` object. The peer fact is
+  and the answer gains a separate `launcher` object. `CheckDoc.Text()`
+  gains a `Launcher` branch beside its existing `Parent` one, which runs only
+  when `Parent` is set. The peer fact is
   computed in `internal/cli` and passed in, because `authority` can't import
   `workspace`;
 - `callerplace.ReadLinks` skips a lineage edge whose child is a peer, so

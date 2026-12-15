@@ -47,7 +47,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 **Dependencies**: None
 
-**Files**: `internal/cli/dispatch.go`, `internal/cli/dispatch_authority.go`, `internal/authority/record.go`, `internal/authority/check.go`, `internal/authority/bind.go`, `internal/cli/authority_check.go`, `internal/lineage/entry.go`, `internal/workspace/` (`IsPeer`, reading `relation` from both root copies; the session mapping's `relation` write), `test/functional/features/dispatch-peer.feature`
+**Files**: `internal/cli/dispatch.go`, `internal/cli/dispatch_authority.go`, `internal/authority/record.go`, `internal/authority/check.go`, `internal/authority/bind.go`, `internal/cli/authority_check.go`, `internal/lineage/entry.go`, `internal/cli/lineage.go` and `internal/cli/dispatch_lineage.go` (the lineage entry's `relation`), `internal/workspace/session_map.go` (`SessionMapping.Relation`), `internal/workspace/` (`IsPeer`, reading `relation` from both root copies), `test/functional/features/dispatch-peer.feature`
 
 ### Step 2: a launcher can't set a peer's mode, wait on it or retire it
 
