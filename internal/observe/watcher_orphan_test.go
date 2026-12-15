@@ -300,6 +300,34 @@ func TestOrphanLeavingTheIdleClassDropsTheNote(t *testing.T) {
 	}
 }
 
+// TestOrphanCantTellDropsTheNote: a can't tell pass is a class other than
+// idle, so it drops the note too, and the next idle spell starts its own wait.
+func TestOrphanCantTellDropsTheNote(t *testing.T) {
+	home := testHome(t, sessA)
+	r := idleReader()
+	f := &orphanFacts{parent: ParentFacts{OK: true, SessionID: parentA, Presence: PresenceAbsent}}
+	w := orphanWatcher(t, home, idleJobs(t), r, f, orphanStart, nil)
+	pass(t, w)
+	if st, err := ReadUnstickState(home, sessA); err != nil || st.Orphan == nil {
+		t.Fatalf("no note after the first idle pass: %+v, %v", st.Orphan, err)
+	}
+	idle := r.listing
+	r.listing = runner.Listing{Rows: []runner.Row{
+		{ID: sessA[:8], SessionID: sessA, PID: 11, Status: "busy", State: "working"},
+		{ID: sessA[:8], SessionID: sessA, PID: 12, Status: "busy", State: "working"},
+	}}
+	pass(t, w)
+	st, err := ReadUnstickState(home, sessA)
+	if err != nil || st.Orphan != nil {
+		t.Fatalf("note after a can't tell pass = %+v, %v", st.Orphan, err)
+	}
+	r.listing = idle
+	pass(t, w)
+	if st, err := ReadUnstickState(home, sessA); err != nil || st.Orphan == nil {
+		t.Fatalf("no new note when idle again: %+v, %v", st.Orphan, err)
+	}
+}
+
 // TestOrphanUnreadableStateIsSaidOnce: a kept state that can't be read writes
 // one state-unreadable line per run and is left as it is.
 func TestOrphanUnreadableStateIsSaidOnce(t *testing.T) {

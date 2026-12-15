@@ -1097,7 +1097,8 @@ nothing. Any other result writes a line when it first appears and again only
 when its decision, reason, parent or questions change. A parent that comes
 back writes one `parent-live` line. What the observer keeps between passes
 is a note in the worker's unstick state, dropped when the worker leaves the
-idle class, so a later idle spell waits its own 10 minutes. A kept state
+idle class, including a pass that can't tell its class, so a later idle spell
+waits its own 10 minutes. A kept state
 that can't be read writes one `state-unreadable` line per observer run.
 
 **Reading the line.** A `would-act` / `orphaned` line is the observer's

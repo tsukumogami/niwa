@@ -525,11 +525,6 @@ var excusedAgentNamingFiles = map[string]string{
 	// running, so it carries the same reason.
 	"watch_scheduled.go": "the scheduled pass's preflight checks the binary and daemon of the harness watch.go stages reviews through, under the same RemoteControl (row 20) declaration as watch.go; the other agent's harness stages no review for a schedule to wait on",
 
-	// The session watcher's orphan path reads a parent's job entry, which
-	// only one agent's harness keeps, so it checks the agent first and leaves
-	// every other agent's parent unchecked.
-	"observe_orphan.go": "reads, for the session watcher, the job-state file one agent's harness keeps for a dispatched session's parent and for the sessions above it, under the same DispatchLaunch (row 22) reading as job_state.go; a parent or ancestor of the other agent has no such file, so it is never read as gone and the worker is left alone",
-
 	// Kept to its own file so the excusal covers the launch-record sweep and
 	// not the rest of the reap.
 	"launch_records.go": "removes a launch record (DispatchLaunch, row 22) only on positive evidence that its transcript is gone, and only one agent's harness keeps transcripts at a path niwa can derive; the other agent's records are kept rather than routed through a declaration, so the sweep removes none of them",

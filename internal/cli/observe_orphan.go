@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -50,13 +49,6 @@ func presenceOf(p jobstate.Presence) observe.Presence {
 	return observe.PresenceUnknown
 }
 
-// isClaude reports whether a lineage entry records a Claude Code session,
-// the only kind with a job entry to read.
-func isClaude(e lineage.Entry) bool {
-	a, err := agent.ParseAgent(e.Agent)
-	return err == nil && a == agent.AgentClaude
-}
-
 // entry reads one dispatch's lineage entry. ok is false when it couldn't be
 // read or is of a later version; found is false when there's none.
 func (o orphanFacts) entry(root, dispatchID string) (e lineage.Entry, found, ok bool) {
@@ -98,7 +90,7 @@ func (o orphanFacts) parentEntry(m observe.Marker) (parent lineage.Entry, id str
 	if !readable {
 		return lineage.Entry{}, "", false
 	}
-	if !found || !isClaude(p) || (p.SessionID != "" && p.SessionID != link.ID) {
+	if !found || !observedAgentMapping(p.Agent) || (p.SessionID != "" && p.SessionID != link.ID) {
 		return lineage.Entry{}, "", true
 	}
 	return p, link.ID, true
@@ -151,7 +143,7 @@ func (o orphanFacts) ancestors(m observe.Marker, parent string) observe.Ancestor
 				return observe.AncestorFacts{Unknown: observe.AncestorWalk}
 			}
 			if found {
-				if !isClaude(e) {
+				if !observedAgentMapping(e.Agent) {
 					return observe.AncestorFacts{Unknown: link.ID}
 				}
 				next = &e

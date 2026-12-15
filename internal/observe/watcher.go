@@ -639,7 +639,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // still stopped (finishPending). A session standing on a dialog goes through
 // the decision table; the first pass on a dialog keeps its first-seen time,
 // and a pass on no dialog drops it. A can't tell pass leaves the state as it
-// is, since it doesn't say the dialog is gone. The attempt count goes back
+// is, since it doesn't say the dialog is gone, though it drops an orphan note
+// as any class other than idle does. The attempt count goes back
 // to zero first when the pass says so (resetAttempts; endedFree says the pass
 // classes the session as a turn that ended with nothing waiting on a
 // person), and for a dialog when a person was active since the latest
@@ -650,7 +651,14 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained.
 func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
-	if w.actor.holds(m.SessionID) || class == ClassCantTell {
+	if w.actor.holds(m.SessionID) {
+		return nil
+	}
+	if class == ClassCantTell {
+		// A can't tell pass leaves the dialog state as it is, but like any
+		// class other than idle it drops an orphan note, so a worker that
+		// is idle again waits its own 10 minutes.
+		w.dropOrphanNote(m, now)
 		return nil
 	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
@@ -785,6 +793,18 @@ func (w *Watcher) hostFor(host **hostHistory) *hostHistory {
 }
 
 // writeState writes m's session's kept state, reporting a write that fails.
+// dropOrphanNote removes the session's orphan note, if it has one. A state
+// that can't be read is left alone; the idle path reports it.
+func (w *Watcher) dropOrphanNote(m Marker, now time.Time) {
+	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
+	if err != nil || st.Orphan == nil {
+		return
+	}
+	st.Orphan = nil
+	st.Updated = now
+	w.writeState(m, st)
+}
+
 func (w *Watcher) writeState(m Marker, st UnstickState) bool {
 	if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
 		w.reportOnce(err.Error())
