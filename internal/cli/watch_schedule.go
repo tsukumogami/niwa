@@ -776,6 +776,8 @@ func schedulePassRow(st *watch.PassStatus) *clidoc.WatchPass {
 		Staged:              st.Staged,
 		Deferred:            st.Deferred,
 		HeldByLimit:         st.HeldByLimit,
+		LaunchRefused:       st.LaunchRefused,
+		LaunchRetryWaiting:  st.LaunchRetryWaiting,
 		Scheduled:           st.Scheduled,
 	}
 	if st.FailingSince != nil {
@@ -797,11 +799,19 @@ func safeText(s string) string {
 }
 
 // passSummary is the last-pass line's text: outcome, times and counts, with
-// "held by limit <n>" only when the daily staging limit held something.
+// "held by limit <n>" only when the daily staging limit held something, and
+// "launch refused <n>" and "waiting to retry <n>" only when a launch was
+// refused or a PR waited out an earlier refusal's backoff.
 func passSummary(p *clidoc.WatchPass) string {
 	counts := fmt.Sprintf("staged %d, deferred %d", p.Staged, p.Deferred)
 	if p.HeldByLimit > 0 {
 		counts += fmt.Sprintf(", held by limit %d", p.HeldByLimit)
+	}
+	if p.LaunchRefused > 0 {
+		counts += fmt.Sprintf(", launch refused %d", p.LaunchRefused)
+	}
+	if p.LaunchRetryWaiting > 0 {
+		counts += fmt.Sprintf(", waiting to retry %d", p.LaunchRetryWaiting)
 	}
 	return fmt.Sprintf("%s, started %s, ended %s (%s)", p.Outcome, p.LastStart, p.LastEnd, counts)
 }

@@ -158,13 +158,9 @@ func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
 	if stdout.String() != "" {
 		t.Errorf("stdout: %q, want none", stdout.String())
 	}
-	for _, line := range []string{
-		"niwa: kept " + filepath.Base(inst) + ": repository check: pr-clone: clone URL unreachable: no clone URL for this repository\n",
-		"niwa watch: kept the failed stage's instance for acme/widget#7; its PR head " + tip + " won't be staged again until it moves\n",
-	} {
-		if !strings.Contains(stderr.String(), line) {
-			t.Errorf("stderr does not carry %q:\n%s", line, stderr.String())
-		}
+	line := "niwa: kept " + filepath.Base(inst) + ": repository check: pr-clone: clone URL unreachable: no clone URL for this repository\n"
+	if !strings.Contains(stderr.String(), line) {
+		t.Errorf("stderr does not carry %q:\n%s", line, stderr.String())
 	}
 	assertInstanceListed(t, root, inst)
 	assertFileUnchanged(t, filepath.Join(clone, "README.md"), cloneRuleReadme)
@@ -172,7 +168,23 @@ func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
 	if after := readCloneGitFacts(t, clone); after != want {
 		t.Errorf("the kept clone after the rule: %+v\nwant: %+v", after, want)
 	}
-	assertHandledHead(t, root, tip)
+	assertRefusedLaunchKept(t, err, tip, inst)
+	assertHandledHead(t, root, "")
+}
+
+// assertRefusedLaunchKept requires err to be the refused launch at head whose
+// rollback kept inst. A failed launch produced no session, so the stage
+// leaves the head unrecorded whether or not the rule keeps the instance
+// (issue 927).
+func assertRefusedLaunchKept(t *testing.T, err error, head, inst string) {
+	t.Helper()
+	var refused *launchRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("stageReview returned %T %v; want a refused launch", err, err)
+	}
+	if refused.head != head || refused.kept != inst {
+		t.Errorf("refused launch at head %q keeping %q; want head %s keeping %s", refused.head, refused.kept, head, inst)
+	}
 }
 
 // TestWatchCloneRule_APRCloneWithNoGitDirKeepsOnItsFiles pins the fallback
@@ -211,7 +223,6 @@ func TestWatchCloneRule_APRCloneWithNoGitDirKeepsOnItsFiles(t *testing.T) {
 		"niwa: kept " + filepath.Base(inst) + ": outside check: files outside every repository: ",
 		"pr-clone/README.md",
 		"pr-clone/new.txt",
-		"niwa watch: kept the failed stage's instance for acme/widget#7; its PR head " + tip + " won't be staged again until it moves\n",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr does not carry %q:\n%s", want, stderr.String())
@@ -229,7 +240,8 @@ func TestWatchCloneRule_APRCloneWithNoGitDirKeepsOnItsFiles(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(clone, ".git")); !os.IsNotExist(err) {
 		t.Errorf("pr-clone/.git is back after the rollback (lstat %v)", err)
 	}
-	assertHandledHead(t, root, tip)
+	assertRefusedLaunchKept(t, err, tip, inst)
+	assertHandledHead(t, root, "")
 }
 
 // TestWatchCloneRule_AFetchThatFailsLeavesAnEmptyCloneAndNoInstance pins the

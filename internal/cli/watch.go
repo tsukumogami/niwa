@@ -336,12 +336,14 @@ func runWatchOnce(cmd *cobra.Command, _ []string) error {
 
 	res, passErr := runWatchPass(cmd, cwd, root, "")
 	r := watch.PassResult{
-		Start:       start,
-		End:         timeNow(),
-		Outcome:     watch.OutcomeOK,
-		Staged:      res.staged,
-		Deferred:    res.deferred,
-		HeldByLimit: res.heldByLimit,
+		Start:              start,
+		End:                timeNow(),
+		Outcome:            watch.OutcomeOK,
+		Staged:             res.staged,
+		Deferred:           res.deferred,
+		HeldByLimit:        res.heldByLimit,
+		LaunchRefused:      res.launchRefused,
+		LaunchRetryWaiting: res.launchRetryWaiting,
 	}
 	if passErr != nil {
 		r.Outcome = watch.OutcomeFailed
@@ -403,6 +405,10 @@ func printSkipLine(cmd *cobra.Command, lockErr error, interval time.Duration) {
 // watchPassResult is what a pass reports for the outcome record.
 type watchPassResult struct {
 	staged, deferred, heldByLimit int
+	// launchRefused counts the launches Claude Code refused this pass, and
+	// launchRetryWaiting the PRs left alone while an earlier refusal's
+	// backoff runs.
+	launchRefused, launchRetryWaiting int
 }
 
 // runWatchPass is the single poll-and-dispatch pass, run under the pass lock.
@@ -476,6 +482,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// pass (fail-safe), matching the shipped skip-malformed contract.
 	requested := requestedIdentities(prs)
 	pruneStagedRecords(ctx, cmd.OutOrStdout(), root, client, requested, polledRequests(prs))
+	// A refused launch's record goes once its PR is no longer requested.
+	if err := watch.PruneLaunchFailures(root, requested); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: pruning the refused-launch record: %s\n", watch.SanitizeErrorLine(err.Error()))
+	}
 
 	handled, err := watch.LoadHandledSet(root)
 	if err != nil {
@@ -572,6 +582,8 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// or equal) they count as deferred, so `deferred` means the same thing
 	// whether or not the limit key is set.
 	leftover := 0
+	// refusedNames are the PRs whose launch Claude Code refused this pass.
+	var refusedNames []string
 
 	capBlocked := budget < freshPlanned
 	if capBlocked && !limitBinds {
@@ -632,6 +644,25 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 					res.deferred++
 					continue
 				}
+				// A launch Claude Code refused never produced a session: the
+				// head stays unrecorded, the refusal is recorded for a later
+				// pass to retry, and this pass carries on to the other PRs. It
+				// fails once they are all tried (refusedLaunchesError).
+				var refused *launchRefusedError
+				if errors.As(err, &refused) {
+					recordRefusedLaunch(cmd.ErrOrStderr(), root, p.PR, refused)
+					res.launchRefused++
+					refusedNames = append(refusedNames, id)
+					continue
+				}
+				// An earlier refusal's backoff still runs: nothing was
+				// provisioned, and the pass carries on.
+				var wait *launchBackoffError
+				if errors.As(err, &wait) {
+					fmt.Fprintln(out, backoffLine(p.PR, wait.failure))
+					res.launchRetryWaiting++
+					continue
+				}
 				// Fail loud. A failed stage whose instance the removal rule
 				// passed was destroyed and left the PR unrecorded, so a later
 				// run re-attempts it; one whose instance the rule kept recorded
@@ -679,11 +710,15 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			res.deferred += leftover
 		}
 	}
-	if res.staged == 0 && !capBlocked && res.deferred == 0 && res.heldByLimit == 0 {
+	if res.staged == 0 && !capBlocked && res.deferred == 0 && res.heldByLimit == 0 &&
+		res.launchRefused == 0 && res.launchRetryWaiting == 0 {
 		// Only claim "nothing to stage" when the pass genuinely had nothing to do; a
-		// cap-blocked or floor-deferred pass already reported that eligible PRs
-		// stay pending.
+		// cap-blocked, floor-deferred, refused or backed-off pass already reported
+		// that eligible PRs stay pending.
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
+	}
+	if len(refusedNames) > 0 {
+		return res, refusedLaunchesError(refusedNames)
 	}
 	return res, nil
 }
@@ -1279,12 +1314,22 @@ func currentHeads(ctx context.Context, client *github.APIClient, prs []github.PR
 // staged into a new instance beside the kept one, and the PR is staged again
 // once its head moves. A failed stage whose instance the rule passes is
 // destroyed and records nothing, so a later pass re-attempts it.
-func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.APIClient, pr github.PRRef, plan reviewPlan) error {
+func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.APIClient, pr github.PRRef, plan reviewPlan) (retErr error) {
 	ctx := cmd.Context()
 
 	head, err := client.GetPullHead(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		return err
+	}
+	// A PR whose launch Claude Code refused at this head waits out the
+	// refusal's backoff before anything is provisioned again.
+	id := watch.HandledIdentity(pr.Owner, pr.Repo, pr.Number)
+	failures, err := watch.LoadLaunchFailures(root)
+	if err != nil {
+		return err
+	}
+	if f, ok := failures[id]; ok && f.Head == head.SHA && timeNow().Before(f.NextRetry()) {
+		return &launchBackoffError{failure: f}
 	}
 	cloneURL := head.CloneURL
 	if cloneURL == "" {
@@ -1349,7 +1394,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// keeps the instance (a pr-clone holding the PR's commit, say), it stays,
 	// its trust grants are withdrawn as the destroy would have withdrawn them,
 	// and the PR is recorded handled at this head, so no later pass stages the
-	// same head into a new instance beside it.
+	// same head into a new instance beside it. A refused launch is the
+	// exception: it never produced a session, so the head stays unrecorded
+	// and the caller records the refusal for a later pass to retry; the kept
+	// instance goes back to the caller on the error so it can be named.
 	success := false
 	defer func() {
 		if success {
@@ -1361,6 +1409,11 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 			return
 		}
 		withdrawKeptReviewTrust(instancePath)
+		var refused *launchRefusedError
+		if errors.As(retErr, &refused) {
+			refused.kept = instancePath
+			return
+		}
 		if err := watch.AppendHandled(root, pr.Owner, pr.Repo, pr.Number, head.SHA); err != nil {
 			fmt.Fprintf(stderr, "niwa watch: warning: kept the failed stage's instance for %s/%s#%d, but could not record its head %s as handled, so a later pass may stage it again: %v\n",
 				pr.Owner, pr.Repo, pr.Number, head.SHA, err)
@@ -1440,8 +1493,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	// Launch detached (no terminal attach) with the real environment, shaped
 	// as a dispatch's is.
+	// A launch error means no session was handed off: the launcher returns
+	// nil once Claude Code backgrounds the worker.
 	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
-		return fmt.Errorf("launching review agent: %w", err)
+		return &launchRefusedError{err: err, head: head.SHA}
 	}
 
 	// Best-effort capture of the review session's resume-usable ids (Issue 5) by
@@ -1485,6 +1540,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 	success = true
+	if err := watch.ClearLaunchFailure(root, id); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: staged %s/%s#%d, but could not clear its earlier refused launches: %s\n",
+			pr.Owner, pr.Repo, pr.Number, watch.SanitizeErrorLine(err.Error()))
+	}
 	fmt.Fprintf(cmd.OutOrStdout(),
 		"niwa watch: staged review for %s/%s#%d (handle %s)%s\n",
 		pr.Owner, pr.Repo, pr.Number, slug, reviewWritePosture(plan.sandbox, askPosture))

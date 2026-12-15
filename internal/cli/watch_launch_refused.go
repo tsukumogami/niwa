@@ -1,0 +1,77 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/github"
+	"github.com/tsukumogami/niwa/internal/watch"
+)
+
+// launchRefusedError is a stage whose Claude Code launch never handed off a
+// session, such as one Claude Code refused with "Workspace not trusted". The
+// stage's rollback leaves the PR's head unrecorded, so the pass records the
+// refusal and a later pass retries it (see watch.LaunchFailure).
+type launchRefusedError struct {
+	err error
+	// head is the PR head the stage was for.
+	head string
+	// kept is the instance the removal rule kept in the rollback, or empty
+	// when the rollback destroyed it.
+	kept string
+}
+
+func (e *launchRefusedError) Error() string { return "launching review agent: " + e.err.Error() }
+func (e *launchRefusedError) Unwrap() error { return e.err }
+
+// launchBackoffError is a stage that provisioned nothing because the PR's
+// launch was refused at the same head before and the refusal's backoff
+// hasn't run out.
+type launchBackoffError struct {
+	failure watch.LaunchFailure
+}
+
+func (e *launchBackoffError) Error() string {
+	return fmt.Sprintf("waiting until %s to retry a launch refused %d time(s) at head %s",
+		e.failure.NextRetry().UTC().Format(time.RFC3339), e.failure.Attempts, e.failure.Head)
+}
+
+// recordRefusedLaunch records a refused launch for pr and reports it on w:
+// the refusal, that the head stays unrecorded, when a later pass retries it,
+// and the instance the removal rule kept, if any, with the command that
+// removes it. A record that can't be written is reported too; the pass goes
+// on either way, and without a record the next pass simply retries.
+func recordRefusedLaunch(w io.Writer, root string, pr github.PRRef, refused *launchRefusedError) {
+	name := fmt.Sprintf("%s/%s#%d", pr.Owner, pr.Repo, pr.Number)
+	reason := watch.SanitizeErrorLine(refused.err.Error())
+	f, err := watch.RecordLaunchFailure(root, watch.HandledIdentity(pr.Owner, pr.Repo, pr.Number), refused.head, reason, refused.kept, timeNow())
+	retry := "the next pass retries it"
+	if err != nil {
+		fmt.Fprintf(w, "niwa watch: warning: could not record the refused launch for %s: %s\n", name, watch.SanitizeErrorLine(err.Error()))
+	} else if f.Attempts > 1 {
+		retry = fmt.Sprintf("refused %d times at this head, so a pass retries it after %s", f.Attempts, f.NextRetry().UTC().Format(time.RFC3339))
+	}
+	fmt.Fprintf(w, "niwa watch: Claude Code refused the review launch for %s at head %s: %s; the head stays unrecorded and %s\n",
+		name, refused.head, reason, retry)
+	if refused.kept != "" {
+		fmt.Fprintf(w, "niwa watch: the refused launch's instance %s was kept; run `niwa destroy %s` once you no longer need it\n",
+			refused.kept, filepath.Base(refused.kept))
+	}
+}
+
+// backoffLine is the pass's line for a PR left alone while an earlier
+// refusal's backoff runs.
+func backoffLine(pr github.PRRef, f watch.LaunchFailure) string {
+	return fmt.Sprintf("niwa watch: %s/%s#%d: Claude Code refused its launch %d time(s) at head %s (last: %s); the next retry is after %s",
+		pr.Owner, pr.Repo, pr.Number, f.Attempts, f.Head, f.Error, f.NextRetry().UTC().Format(time.RFC3339))
+}
+
+// refusedLaunchesError is the pass's error once every PR was tried: the
+// refused launches, named, so the pass outcome is failed and its record and
+// `niwa watch schedule status` say which PRs were dropped.
+func refusedLaunchesError(names []string) error {
+	return fmt.Errorf("niwa watch: Claude Code refused %d review launch(es): %s; a later pass retries them", len(names), strings.Join(names, ", "))
+}
