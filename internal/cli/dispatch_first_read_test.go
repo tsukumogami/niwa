@@ -33,11 +33,11 @@ func captureFirstReadLaunch(f *dispatchFakes, got *firstReadLaunch) {
 			if req.Passthrough[i] != "--settings" {
 				continue
 			}
-			var doc struct {
-				Hooks json.RawMessage `json:"hooks"`
-			}
-			if err := json.Unmarshal([]byte(req.Passthrough[i+1]), &doc); err == nil {
-				got.hooks = doc.Hooks
+			// The resumed hook rides the same key on every dispatch; its
+			// own tests check it, so only the guard's entry is kept here.
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(req.Passthrough[i+1]), &doc); err == nil && stripResumedHook(doc) == nil {
+				got.hooks = doc[launchHooksKey]
 			}
 		}
 		return nil

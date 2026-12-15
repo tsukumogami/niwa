@@ -37,25 +37,40 @@ import (
 // answer reads the activity checkpoint a writing command saved, when the tail
 // reaches back to it (activity.ApplyCheckpoint), and unknown with beyond-read
 // otherwise.
+//
+// Beside the person's activity it reports the latest unattributed turn, one
+// an outside-resume entry claimed (activity.Unattributed), as
+// last_unattributed_at, or the reason it can't tell as unattributed_reason:
+// the same reason as the person's when there is no transcript to read.
 func sessionActivity(c sessionCandidate, now time.Time) clidoc.Activity {
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
-		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}
+		return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported, UnattributedReason: clidoc.ActivityReasonAgentUnsupported}
 	}
-	noTranscript := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript}
+	noTranscript := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript, UnattributedReason: clidoc.ActivityReasonNoTranscript}
 	res, ok := scanSessionTranscript(c)
 	if !ok {
 		return noTranscript
 	}
 	st, err := workspace.ReadSessionState(c.WorkspaceRoot, c.SessionID)
 	known := err == nil || errors.Is(err, fs.ErrNotExist)
-	a := resolveActivity(res, now, st, known)
+	a, u := resolveActivity(res, now, st, known)
+	var doc clidoc.Activity
 	switch a.State {
 	case activity.StateAt:
-		return clidoc.Activity{State: clidoc.ActivityAt, At: a.At.UTC().Format(time.RFC3339)}
+		doc = clidoc.Activity{State: clidoc.ActivityAt, At: a.At.UTC().Format(time.RFC3339)}
 	case activity.StateNone:
-		return clidoc.Activity{State: clidoc.ActivityNone}
+		doc = clidoc.Activity{State: clidoc.ActivityNone}
+	default:
+		doc = clidoc.Activity{State: clidoc.ActivityUnknown, Reason: a.Reason}
 	}
-	return clidoc.Activity{State: clidoc.ActivityUnknown, Reason: a.Reason}
+	switch u.State {
+	case activity.StateAt:
+		doc.LastUnattributedAt = u.At.UTC().Format(time.RFC3339)
+	case activity.StateNone:
+	default:
+		doc.UnattributedReason = u.Reason
+	}
+	return doc
 }
 
 // scanSessionTranscript scans c's Claude Code transcript, at the path stop and
@@ -73,38 +88,77 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 }
 
 // resolveActivity is the activity a scan shows at now, given the session's
-// state st (its ledger and checkpoint). known is false when the state file is
-// there and fails its strict read: st is then empty, no turn can be told from
-// niwa's, and only a person's permission answer that no human-labelled turn
-// follows stands.
-func resolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) activity.Activity {
+// state st (its ledger and checkpoint): the person's, and the latest
+// unattributed turn's. known is false when the state file is there and fails
+// its strict read: st is then empty, no turn can be told from niwa's, and
+// only a person's permission answer that no human-labelled turn follows
+// stands; a human-labelled turn could then be unattributed too, so the
+// unattributed fact is unknown with ambiguous-claim whenever one is in reach.
+//
+// A complete ledger, one holding fewer of niwa's own entries than it keeps, that holds no
+// outside-resume entry says no turn of the session is unattributed, however
+// far back the read reached: every unattributed turn is claimed through such
+// an entry.
+func resolveActivity(res activity.Result, now time.Time, st workspace.SessionState, known bool) (person, unattributed activity.Activity) {
 	if !known {
 		typed := activity.Resolve(activity.Result{Turns: res.Turns, Whole: res.Whole, Start: res.Start, Size: res.Size}, now)
 		answered := activity.Resolve(activity.Result{Answers: res.Answers, Whole: true}, now)
+		unattributed = typed
+		if typed.State == activity.StateAt {
+			unattributed = activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+		}
 		if answered.State == activity.StateAt && (typed.State != activity.StateAt || !typed.At.After(answered.At)) {
-			return answered
+			return answered, unattributed
 		}
 		if typed.State == activity.StateAt {
-			return activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}
+			return activity.Activity{State: activity.StateUnknown, Reason: activity.ReasonAmbiguousClaim}, unattributed
 		}
-		return typed
+		return typed, unattributed
 	}
-	ledger := make([]time.Time, 0, len(st.Ledger))
-	for _, e := range st.Ledger {
-		ledger = append(ledger, e.At)
-	}
-	a := activity.Resolve(res, now, ledger...)
+	ledger := activityLedger(st)
+	person = activity.Resolve(res, now, ledger...)
+	unattributed = activity.Unattributed(res, now, ledger...)
 	if cp := st.Checkpoint; cp != nil {
-		a = activity.ApplyCheckpoint(a, res, &activity.Checkpoint{LastPersonAt: cp.LastPersonAt, ScannedSize: cp.ScannedSize})
+		saved := &activity.Checkpoint{LastPersonAt: cp.LastPersonAt, LastUnattributedAt: cp.LastUnattributedAt, ScannedSize: cp.ScannedSize}
+		person = activity.ApplyCheckpoint(person, res, saved)
+		unattributed = activity.ApplyUnattributedCheckpoint(unattributed, res, saved)
 	}
-	return a
+	if unattributed.State == activity.StateUnknown && unattributed.Reason == activity.ReasonBeyondRead &&
+		workspace.NiwaLedgerEntries(st.Ledger) < workspace.MaxLedgerEntries && !hasOutsideResume(st.Ledger) && st.HookEvictedThrough == nil {
+		unattributed = activity.Activity{State: activity.StateNone}
+	}
+	return person, unattributed
+}
+
+// activityLedger is st's ledger as the activity claim reads it, with st's
+// HookEvictedThrough, when set, as an EvictedThrough entry last.
+func activityLedger(st workspace.SessionState) []activity.Entry {
+	entries := make([]activity.Entry, 0, len(st.Ledger)+1)
+	for _, e := range st.Ledger {
+		entries = append(entries, activity.Entry{At: e.At, OutsideResume: e.Kind == workspace.LedgerKindOutsideResume})
+	}
+	if w := st.HookEvictedThrough; w != nil {
+		entries = append(entries, activity.Entry{At: *w, EvictedThrough: true})
+	}
+	return entries
+}
+
+// hasOutsideResume reports whether ledger holds an outside-resume entry.
+func hasOutsideResume(ledger []workspace.LedgerEntry) bool {
+	for _, e := range ledger {
+		if e.Kind == workspace.LedgerKindOutsideResume {
+			return true
+		}
+	}
+	return false
 }
 
 // refreshActivityCheckpoint saves c's activity checkpoint after a writing
 // command's own change: under the session's state lock it scans the
-// transcript, resolves the activity with the ledger and the checkpoint already
-// saved, and saves the result when it is a time or none. An unknown result
-// leaves the old checkpoint. It never fails the command: a session that isn't
+// transcript, resolves the activity and the latest unattributed turn with the
+// ledger and the checkpoint already saved, and saves both when each is a time
+// or none. An unknown result for either leaves the old checkpoint, since a
+// checkpoint vouches for both up to its scanned size. It never fails the command: a session that isn't
 // a Claude session or has no transcript is skipped, and a busy lock, an
 // unreadable state file or a failed write is one warning line on stderr. A
 // state file of a newer schema than this niwa writes is skipped silently.
@@ -127,14 +181,12 @@ func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr i
 			return workspace.Checkpoint{}, false
 		}
 		now := time.Now()
-		a := resolveActivity(res, now, st, true)
+		a, u := resolveActivity(res, now, st, true)
 		cp := workspace.Checkpoint{ScannedSize: res.Size, At: now}
-		switch a.State {
-		case activity.StateAt:
-			at := a.At
-			cp.LastPersonAt = &at
-		case activity.StateNone:
-		default:
+		if cp.LastPersonAt, ok = checkpointTime(a); !ok {
+			return workspace.Checkpoint{}, false
+		}
+		if cp.LastUnattributedAt, ok = checkpointTime(u); !ok {
 			return workspace.Checkpoint{}, false
 		}
 		return cp, true
@@ -145,6 +197,19 @@ func refreshActivityCheckpoint(ctx context.Context, c sessionCandidate, stderr i
 	if err != nil && stderr != nil && !errors.Is(err, workspace.ErrSessionStateNewer) {
 		fmt.Fprintf(stderr, "niwa: warning: could not save the activity checkpoint of session %s: %v\n", c.SessionID, err)
 	}
+}
+
+// checkpointTime is the time a checkpoint saves for a: its time, nil for
+// none, and false for unknown, which a checkpoint can't save.
+func checkpointTime(a activity.Activity) (*time.Time, bool) {
+	switch a.State {
+	case activity.StateAt:
+		at := a.At
+		return &at, true
+	case activity.StateNone:
+		return nil, true
+	}
+	return nil, false
 }
 
 // refreshActivityCheckpointByID is refreshActivityCheckpoint for a command
@@ -169,9 +234,10 @@ func refreshActivityCheckpointAs(ctx context.Context, root, sessionID, runningID
 	refreshActivityCheckpoint(ctx, c, stderr)
 }
 
-// sessionLedger is the times of the session's ledger entries. known is false
-// when the state file is there and fails its strict read.
-func sessionLedger(root, sessionID string) (times []time.Time, known bool) {
+// sessionLedger is the session's ledger entries with their kinds, as the
+// activity claim reads them. known is false when the state file is there and
+// fails its strict read.
+func sessionLedger(root, sessionID string) (entries []activity.Entry, known bool) {
 	st, err := workspace.ReadSessionState(root, sessionID)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -179,15 +245,13 @@ func sessionLedger(root, sessionID string) (times []time.Time, known bool) {
 	case err != nil:
 		return nil, false
 	}
-	for _, e := range st.Ledger {
-		times = append(times, e.At)
-	}
-	return times, true
+	return activityLedger(st), true
 }
 
 // sessionPersonTyped reports whether the turn a command run inside c at now
 // runs in was typed by a person: activity.PersonTyped on c's Claude Code
-// transcript, with the turns the session-state ledger claims taken out. A
+// transcript, with the turns the session-state ledger claims taken out, a
+// turn a resume claimed as unattributed included. A
 // caller that acts on the answer holds the session's state lock, so the
 // ledger can't change between this read and its write. Anything niwa can't be
 // sure of is false: an agent other than Claude, a transcript that isn't there

@@ -217,7 +217,9 @@ func TestSessionsActivityAnswerWithUnreadableState(t *testing.T) {
 		t.Fatal(err)
 	}
 	facts, _ := f.facts(t, modeTestSession)
-	if want := (clidoc.Activity{State: clidoc.ActivityAt, At: byPerson.Format(time.RFC3339)}); facts.Activity != want {
+	// The human-labelled turns before the answer could have been resumed
+	// ones, which the unreadable ledger can't tell.
+	if want := (clidoc.Activity{State: clidoc.ActivityAt, At: byPerson.Format(time.RFC3339), UnattributedReason: clidoc.ActivityReasonAmbiguousClaim}); facts.Activity != want {
 		t.Errorf("activity = %+v, want %+v", facts.Activity, want)
 	}
 	// A human-labelled turn after the answer can't be told from niwa's.

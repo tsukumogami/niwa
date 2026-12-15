@@ -85,6 +85,11 @@ func TestMain(m *testing.M) {
 	// places it as a person at a terminal, and a test about placement sets
 	// sessionCallerPlace itself.
 	sessionCallerPlace = func(string) attribution.Attribution { return suitePerson }
+	// The resumed hook takes its home from the account database, which here
+	// is the developer's real home. The suite's sandbox home stands in for
+	// it, read when the hook runs; a test about where it comes from sets
+	// resumedHookHomeDir itself.
+	resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil }
 	if os.Getenv(callerBindingHelperEnv) == "" {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
