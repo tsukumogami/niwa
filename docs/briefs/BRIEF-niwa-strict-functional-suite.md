@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   niwa's functional suite reports green when some of its scenarios never ran:
   an undefined or pending step leaves its scenario unrun without failing the
@@ -17,11 +17,13 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 This brief frames what a green functional run must mean for niwa's
-contributors and reviewers. The downstream PRD owns the exact rules for
-exempt scenarios and for steps that skip on a missing tool.
+contributors and reviewers. Two framing details are left to the
+downstream PRD: what form the exemption for live-agent scenarios takes, and
+whether a step that skips on a missing host tool or privilege fails the run
+only in CI or everywhere.
 
 ## Problem Statement
 
@@ -30,7 +32,7 @@ scenarios that drive the compiled binary. People treat that suite's result as
 the answer to "does niwa still work?": CI gates pull requests and main on it,
 and contributors run it before pushing.
 
-The result overstates what was tested, in three ways.
+The result overstates what was tested, in two ways.
 
 First, a scenario can be left unrun without failing anything. When a step in a
 scenario matches no step definition, or when a step declares itself pending
@@ -46,7 +48,8 @@ Second, the suite's own entry point hides itself. A developer who runs the
 whole Go test tree without the environment the suite expects gets the
 functional package reported as passing, with zero scenarios executed.
 
-Third, re-running a single scenario in isolation by naming its file and line
+A smaller, separate gap sits next to these and is fixed in the same pass:
+re-running a single scenario in isolation by naming its file and line
 doesn't get through the suite's path handling (tsukumogami/niwa#515), so
 narrowing a failure means copying a scenario into a scratch feature file.
 
@@ -124,10 +127,3 @@ the whole file.
 - The race between concurrent unnamed instance creations.
 - Branch protection and required-check settings.
 - Any change to niwa's product behaviour.
-
-## Open Questions
-
-- What form the exemption takes for the live-agent scenarios, and how the
-  run shows it printed every exempt scenario.
-- Whether a step that skips on a missing host tool or privilege fails the
-  run only in CI or everywhere.
