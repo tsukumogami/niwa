@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   koto, niwa and shirabe each fetch tools in CI from GitHub release assets and
   the GitHub API in steps that try once: a bare setup-tsuku use, a bare
@@ -45,7 +45,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
