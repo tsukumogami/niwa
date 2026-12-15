@@ -141,8 +141,13 @@ func TestGuardLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 				t.Fatalf("unset: liveness = %v, want gone", l)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			if l, _ := guardLiveness(jobsDir, inst, now); l != removal.LivenessLive {
+			l, why := guardLiveness(jobsDir, inst, now)
+			if l != removal.LivenessLive {
 				t.Fatalf("relative: liveness = %v, want live", l)
+			}
+			// The reason is the store's, not a worker nobody saw.
+			if !strings.Contains(why, records.HomeEnv) || strings.Contains(why, "still rooted") {
+				t.Fatalf("relative: reason = %q, want one naming %s", why, records.HomeEnv)
 			}
 		})
 	}
@@ -184,8 +189,8 @@ func TestStoppedLiveness_RelativeAgentHome_ReadsLive(t *testing.T) {
 				t.Fatalf("unset: liveness = %v (%s), want stopped (the fixture must be one that would be marked)", l, why)
 			}
 			t.Setenv(records.HomeEnv, "rel-agent-home")
-			if l, why := stoppedLiveness(root, target, jobsDir, now); l != removal.LivenessLive {
-				t.Fatalf("relative: liveness = %v (%s), want live", l, why)
+			if l, why := stoppedLiveness(root, target, jobsDir, now); l != removal.LivenessLive || !strings.Contains(why, records.HomeEnv) {
+				t.Fatalf("relative: liveness = %v (%s), want live with a reason naming %s", l, why, records.HomeEnv)
 			}
 		})
 	}
@@ -251,13 +256,18 @@ func TestCleanupSharedCheck_UnresolvedStoreRefuses(t *testing.T) {
 // anything is provisioned or launched, naming the variable. A foreground
 // launch, which keeps its instance when capture fails, isn't refused.
 func TestDispatch_UnresolvedRecordStore_RefusesBeforeLaunch(t *testing.T) {
+	// absoluteValue stands for a fresh absolute directory, made per case.
+	const absoluteValue = "<absolute>"
 	cases := []struct {
 		name, agent, envVar, value string
 		detach, refused            bool
 	}{
 		{"claude relative", "claude", "CLAUDE_CONFIG_DIR", "rel-claude", false, true},
 		{"claude tilde", "claude", "CLAUDE_CONFIG_DIR", "~/claude", true, true},
-		{"claude absolute", "claude", "CLAUDE_CONFIG_DIR", "", false, false},
+		{"claude absolute", "claude", "CLAUDE_CONFIG_DIR", absoluteValue, false, false},
+		// Another agent's override is that agent's business: a Claude
+		// dispatch reads only Claude's store.
+		{"claude with CODEX_HOME relative", "claude", "CODEX_HOME", "rel-codex", false, false},
 		{"codex detached relative", "codex", "CODEX_HOME", "rel-codex", true, true},
 		{"codex detached unset", "codex", "CODEX_HOME", "", true, false},
 		{"codex foreground relative", "codex", "CODEX_HOME", "rel-codex", false, false},
@@ -272,7 +282,11 @@ func TestDispatch_UnresolvedRecordStore_RefusesBeforeLaunch(t *testing.T) {
 			userHomeDir = func() string { return home }
 			t.Cleanup(func() { userHomeDir = prevHome })
 			t.Setenv("CODEX_HOME", "")
-			if tc.value != "" {
+			switch tc.value {
+			case "":
+			case absoluteValue:
+				t.Setenv(tc.envVar, canonicalTempDir(t))
+			default:
 				t.Setenv(tc.envVar, tc.value)
 			}
 			dispatchHarness = tc.agent

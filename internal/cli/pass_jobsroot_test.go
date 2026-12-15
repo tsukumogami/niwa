@@ -42,6 +42,85 @@ func TestPassJobsRoot_ReadsLivenessUnderTheConfigDir(t *testing.T) {
 	}
 }
 
+// TestPassJobsRoot_ReadsTheConfigDirWithATrailingSeparator (niwa#983): a
+// trailing separator names the same directory, so a full pass reads the
+// session's entry under it and keeps the unit, and with no entry there reads
+// the session as gone and removes it.
+func TestPassJobsRoot_ReadsTheConfigDirWithATrailingSeparator(t *testing.T) {
+	for _, entry := range []bool{true, false} {
+		name := "entry present"
+		if !entry {
+			name = "entry gone"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newPassFixture(t)
+			_, cfg := configDirHome(t)
+			t.Setenv(removal.ConfigDirVar, cfg+"/")
+			t.Setenv("CODEX_HOME", "")
+			if entry {
+				writeJobEntry(t, filepath.Join(cfg, "jobs"), passSessionID)
+			}
+
+			text, _, err := runReapCommand(t, f.root, "--verdict-only")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err := reapWorkspaceResolved(f.root, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry {
+				if !strings.Contains(text, "test-ws-pass: keep\n") || !strings.Contains(text, "its session is still there") {
+					t.Errorf("verdict-only output:\n%s\nwant the unit kept as live, read under %s/", text, cfg)
+				}
+				if n != 0 || len(*f.destroyed) != 0 {
+					t.Fatalf("reaped %d, destroyed %v; the entry under %s/ makes the session live", n, *f.destroyed, cfg)
+				}
+				return
+			}
+			if !strings.HasPrefix(text, "test-ws-pass: reap\n") {
+				t.Errorf("verdict-only output:\n%s\nwant the unit reaped: its session has no entry", text)
+			}
+			if n != 1 || len(*f.destroyed) != 1 {
+				t.Fatalf("reaped %d, destroyed %v; want the unit removed\n%s", n, *f.destroyed, f.stderr.String())
+			}
+		})
+	}
+}
+
+// TestPass_RelativeCodexHomeKeepsAMappedUnitAndSaysWhy (niwa#983): a mapped
+// Claude unit whose session is gone, on a host with CODEX_HOME left relative.
+// niwa can't tell whether a Codex worker is rooted in the instance, so the
+// pass keeps it, and both the verdict and the kept line name CODEX_HOME
+// rather than claiming a worker nobody saw.
+func TestPass_RelativeCodexHomeKeepsAMappedUnitAndSaysWhy(t *testing.T) {
+	f := newPassFixture(t)
+	configDirHome(t)
+	t.Setenv("CODEX_HOME", "rel-codex")
+
+	text, _, err := runReapCommand(t, f.root, "--verdict-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "test-ws-pass: keep\n") || !strings.Contains(text, "CODEX_HOME") {
+		t.Errorf("verdict-only output:\n%s\nwant the unit kept, naming CODEX_HOME", text)
+	}
+	var n int
+	osOut := captureOSStderr(t, func() {
+		n, err = reapWorkspaceResolved(f.root, time.Now())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 || len(*f.destroyed) != 0 {
+		t.Fatalf("reaped %d, destroyed %v; want the unit kept", n, *f.destroyed)
+	}
+	out := f.stderr.String() + osOut
+	if !strings.Contains(out, "test-ws-pass") || !strings.Contains(out, "CODEX_HOME is set to a path that isn't absolute") || strings.Contains(out, "still rooted") {
+		t.Errorf("reap output %q; want the kept instance named with the CODEX_HOME reason", out)
+	}
+}
+
 func TestPassJobsRoot_IgnoresAnEntryUnderTheDefaultRootWhenTheConfigDirIsSet(t *testing.T) {
 	f := newPassFixture(t)
 	home, _ := configDirHome(t)

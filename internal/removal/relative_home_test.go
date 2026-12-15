@@ -237,7 +237,8 @@ func TestReadLivenessKeepsAGoneSessionWhenAnotherStoreCantBeFound(t *testing.T) 
 		t.Fatalf("unset: reading = %+v, want gone", got)
 	}
 	env.LookupEnv = envWith(r.HomeEnv, "rel/agent-home")
-	if got := ReadLiveness(context.Background(), env, LivenessUnit{Agent: "claude", SessionID: livenessSession, InstancePath: instance}, nil); got.Liveness != LivenessLive {
-		t.Fatalf("relative: reading = %+v, want live", got)
+	got := ReadLiveness(context.Background(), env, LivenessUnit{Agent: "claude", SessionID: livenessSession, InstancePath: instance}, nil)
+	if got.Liveness != LivenessLive || !strings.Contains(got.Reason, r.HomeEnv) {
+		t.Fatalf("relative: reading = %+v, want live with a reason naming %s", got, r.HomeEnv)
 	}
 }
