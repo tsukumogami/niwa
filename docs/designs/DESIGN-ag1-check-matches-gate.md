@@ -307,7 +307,34 @@ together.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This change sits on an authorization path: the gate hook decides gated
+commands from the bound lookup's answer. It downloads and runs nothing, adds
+no dependency, and exposes nothing new; the not-held source names authorities
+the same document already lists in its grant.
+
+**Widening by mistake.** The main risk is a bug that makes a session wider,
+for instance replacing the record's level with a looser ceiling. The record
+is replaced only when the ceiling is strictly stricter, using the existing
+`Narrower`, and a test over every record level and every machine level
+asserts no answer's decider becomes `session` where it wasn't before.
+
+**Disagreeing held lists.** If the check's held list differed from the
+gate's, the check could misreport. It can't widen the gate, which checks
+`holds` itself, but it would bring back the disagreement this design removes.
+The check builds its list from the same live grant `BindingFromCheck` reads,
+known authorities only, in grant order, and tests compare the check's source
+with the gate's reason for the same session.
+
+**Failing closed.** A configuration that can't load, including one with an
+unknown level value, already fails the bound lookup: the check exits 1 and the
+gate denies. Reading the level ceiling goes through the same loader, so it
+fails in the same place and the same way.
+
+**Timing.** The policy can change between a check and a gated command. The
+gate re-reads it on every decision, so its verdict is the authoritative one
+at the moment of the command, and the check is advisory. A session that can
+write a configuration layer can only narrow itself with it: raising a level
+never widens a record.
 
 ## Consequences
 
