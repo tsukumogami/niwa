@@ -1211,9 +1211,11 @@ func TestRunKotoFixedSetsOnlyThreeVariables(t *testing.T) {
 	}
 	var got []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		// The shell sets its working directory variable itself; it isn't
-		// something decide passed.
-		if strings.HasPrefix(line, "PWD=") {
+		// The shell sets these itself (macOS's /bin/sh exports SHLVL, some
+		// shells export OLDPWD or _); none is something decide passed.
+		name, _, _ := strings.Cut(line, "=")
+		switch name {
+		case "PWD", "OLDPWD", "SHLVL", "_":
 			continue
 		}
 		got = append(got, line)
