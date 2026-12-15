@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   Three inputs to niwa's removal decisions are read from places the judged
   agent session can write: the environment niwa copies into the on-reap and
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
