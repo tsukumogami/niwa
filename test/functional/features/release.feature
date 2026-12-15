@@ -267,3 +267,92 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the error output contains "branch feature"
     And the error output does not contain "would let go"
     And the worker's instance directory and session record exist
+
+  # A proof niwa can't check is refused with release-unchecked and its
+  # cause, and records nothing, until --unchecked acknowledges it for the one
+  # branch named. Pull request 11 doesn't exist, so the forge answers 404;
+  # pull request 12 is answered 500. --unchecked never turns a proof the
+  # forge contradicts into a release.
+  Scenario: an uncheckable proof is refused unless acknowledged for the one branch
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And pull request 8 is open with branch "feature" of repo "tools/myapp" in the dispatch instance as its head
+    And the fake forge answers a read of pull request 12 with status 500
+    And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 11" on the worker
+    Then the exit code is 1
+    And the error output contains "release-unchecked"
+    And the error output contains "not-found"
+    And the error output contains "https://github.com/acme/myapp/pull/11"
+    And the error output contains "nothing was recorded"
+    And the error output contains "--unchecked"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 12" on the worker
+    Then the exit code is 1
+    And the error output contains "release-unchecked"
+    And the error output contains "forge-error"
+    And the error output contains "https://github.com/acme/myapp/pull/12"
+    And the error output contains "nothing was recorded"
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the error output does not contain "would let go"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 8 --unchecked" on the worker
+    Then the exit code is 1
+    And the error output contains "release-not-merged"
+    And the error output contains "nothing was recorded"
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 12 --unchecked" on the worker
+    Then the exit code is 0
+    And the output contains "unchecked (forge-error)"
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 11 --unchecked" on the worker
+    Then the exit code is 0
+    And the output contains "released branch feature"
+    And the output contains "unchecked (not-found)"
+
+    # The acknowledgement held for feature alone.
+    When I run "niwa release add {instance} --repo tools/myapp --branch unreleased --pr 11" on the worker
+    Then the exit code is 1
+    And the error output contains "release-unchecked"
+    And the error output contains "not-found"
+
+    When branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
+    And I run "niwa cleanup {instance} --json" on the worker
+    Then the exit code is 0
+    And the output is one JSON document of kind "niwa.cleanup/v1"
+    And the JSON field "released.0.name" is "feature"
+    And the JSON field "released.0.check" is "unchecked"
+    And the JSON field "released.0.cause" is "not-found"
+    And the JSON field "released.0.proof" is "https://github.com/acme/myapp/pull/11"
+    And the worker's instance directory and session record are gone
+
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output names the worker's instance
+    And the output contains "tools/myapp branch feature"
+    And the output contains "https://github.com/acme/myapp/pull/11"
+    And the output contains "unchecked (not-found)"

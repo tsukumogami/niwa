@@ -35,6 +35,7 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^pull request (\d+) is merged into branch "([^"]*)" with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head$`, pullRequestIsMergedInto)
 	ctx.Step(`^pull request (\d+) is merged into main with main as its head$`, pullRequestIsMergedWithMainAsHead)
 	ctx.Step(`^the fake forge answers a compare naming a commit it doesn't know with 422$`, theFakeForgeAnswers422)
+	ctx.Step(`^the fake forge answers a read of pull request (\d+) with status (\d+)$`, theFakeForgeAnswersPullWithStatus)
 	ctx.Step(`^I note the commit of branch "([^"]*)" of repo "([^"]*)" in the dispatch instance$`, iNoteTheCommit)
 	ctx.Step(`^the output contains the noted commit$`, theOutputContainsTheNotedCommit)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
@@ -61,6 +62,9 @@ type fakeForge struct {
 	// doesn't hold with 422, as GitHub does for some unknown commits,
 	// instead of 404.
 	unknown422 bool
+	// pullStatus answers a read of the pull request it names with that
+	// status and no body, ahead of anything else the forge knows of it.
+	pullStatus map[int]int
 }
 
 type fakePull struct {
@@ -93,7 +97,12 @@ func (f *fakeForge) handle(w http.ResponseWriter, r *http.Request) {
 		n, _ := strconv.Atoi(m[2])
 		f.mu.Lock()
 		p, ok := f.pulls[n]
+		status := f.pullStatus[n]
 		f.mu.Unlock()
+		if status != 0 {
+			http.Error(w, `{"message":"forced by the test"}`, status)
+			return
+		}
 		if !ok {
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
 			return
@@ -195,7 +204,7 @@ func aFakeForgeServes(ctx context.Context, source, fullName string) (context.Con
 	if err != nil {
 		return ctx, err
 	}
-	f := &fakeForge{bare: bare, fullName: fullName, pulls: map[int]fakePull{}}
+	f := &fakeForge{bare: bare, fullName: fullName, pulls: map[int]fakePull{}, pullStatus: map[int]int{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	s.envOverrides["NIWA_GITHUB_API_URL"] = f.srv.URL
 	s.envOverrides["GITHUB_TOKEN"] = "fake-forge-token"
@@ -498,5 +507,16 @@ func theOutputContainsTheNotedCommit(ctx context.Context) error {
 	if !strings.Contains(s.stdout, oid) {
 		return fmt.Errorf("the output doesn't hold commit %s:\n%s", oid, s.stdout)
 	}
+	return nil
+}
+
+func theFakeForgeAnswersPullWithStatus(ctx context.Context, n, status int) error {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.pullStatus[n] = status
+	f.mu.Unlock()
 	return nil
 }
