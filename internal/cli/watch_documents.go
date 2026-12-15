@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -172,8 +173,18 @@ func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
 	if err := s.settleLaunching(); err != nil {
 		return nil, err
 	}
+	pending := s.state.PendingDocuments()
+	// A failed staging's record goes once its document is no longer
+	// pending: staged, observed, or gone from the state.
+	keep := make(map[string]bool, len(pending))
+	for _, key := range pending {
+		keep[key] = true
+	}
+	if err := watch.DocumentLaunchFailures.Prune(s.root, keep); err != nil {
+		fmt.Fprintf(s.cmd.ErrOrStderr(), "niwa watch: warning: pruning the failed document staging record: %s\n", watch.SanitizeErrorLine(err.Error()))
+	}
 	var plans []watch.SourcePlan
-	for _, key := range s.state.PendingDocuments() {
+	for _, key := range pending {
 		e := *s.state.Documents[key]
 		p := docPlan{key: key, entry: e}
 		kind := watch.Fresh
@@ -279,7 +290,13 @@ func (s *documentSource) settleLaunching() error {
 // doesn't depend on the instance (no sandbox plan, an installed koto outside
 // the supported range, a handle or session name off its form) comes before
 // anything is created.
-func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
+//
+// A stage that fails after its instance was provisioned, and whose rollback
+// removed that instance, is recorded in watch.DocumentLaunchFailures at the
+// document's accepted commit, the record and backoff a refused review launch
+// gets. While that backoff runs, Stage provisions nothing and returns
+// launchBackoffError.
+func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr error) {
 	p := sp.Item.(docPlan)
 	cmd := s.cmd
 	stderr := cmd.ErrOrStderr()
@@ -289,6 +306,15 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	// caller that skips Decide from launching one uncontained.
 	if !s.plan.sandbox {
 		return errors.New(documentNeedsSandbox)
+	}
+	// A document whose staging failed at this accepted commit before waits
+	// out the failure's backoff before anything is provisioned again.
+	failures, err := watch.DocumentLaunchFailures.Load(s.root)
+	if err != nil {
+		return err
+	}
+	if f, ok := failures[p.key]; ok && f.Waiting(p.entry.Commit, timeNow()) {
+		return &launchBackoffError{failure: f}
 	}
 	// The store's deny list names koto's files as the supported releases keep
 	// them; a koto outside that range is refused before anything is created.
@@ -361,7 +387,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 			_ = store.Remove()
 		}
 		entry.State = watch.DocPending
-		kept := false
+		kept, removed := false, false
 		if instancePath != "" {
 			if keptByRule(stderr, s.root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
 				kept = true
@@ -370,6 +396,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 				entry.Commit, entry.Handle = "", ""
 			} else {
 				_ = destroyInstanceFunc(instancePath)
+				removed = true
 			}
 		}
 		if err := watch.SaveDocState(s.root, s.state); err != nil && kept {
@@ -380,6 +407,12 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		if kept {
 			fmt.Fprintf(stderr, "niwa watch: kept the failed stage's instance for %s:%s; the document won't be staged again until it is accepted again\n",
 				p.entry.Repo, p.entry.Path)
+		}
+		// The document is pending again and its instance is gone, so a
+		// later pass would provision a new one for the same refusal: record
+		// the failure, so the backoff spaces those passes out.
+		if removed {
+			recordFailedStaging(stderr, s.root, p, retErr)
 		}
 	}()
 
@@ -451,20 +484,21 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	env := watchLaunchEnv(s.root, reapKey)
 	env.StagedSession = stagedSession
 	env.KotoHome = store.Live
-	// A refused launch doesn't take the review path's refused-launch record
-	// and backoff (launchRefusedError). Stage's deferred rollback usually destroys
-	// the instance and puts the entry back to pending, so the next pass
-	// retries it with nothing left behind; the review backoff exists because
-	// a refused review attempt usually leaves a kept instance (its pr-clone
-	// holds the PR's commit), which a retry on every pass would pile up. A
-	// launch refused on every pass still costs a clone and a failed pass each
-	// time; a backoff keyed by handle would answer that. When the removal
-	// rule keeps a document's instance, the entry is left observed and only a
-	// new acceptance stages it again.
+	// A refused launch fails the stage like any refusal after provisioning:
+	// the rollback removes the instance, puts the entry back to pending and
+	// records the failure at the accepted commit, so a launch refused on
+	// every pass is retried on the backoff a refused review launch gets
+	// rather than costing a clone each pass. When the removal rule keeps a
+	// document's instance, the entry is left observed and only a new
+	// acceptance stages it again.
 	if err := dispatchLaunch(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
 	success = true
+	if err := watch.DocumentLaunchFailures.Clear(s.root, p.key); err != nil {
+		fmt.Fprintf(stderr, "niwa watch: warning: the document session for %s:%s launched, but its earlier failed staging couldn't be cleared from the record: %s\n",
+			p.entry.Repo, p.entry.Path, watch.SanitizeErrorLine(err.Error()))
+	}
 
 	rec.SessionID, rec.ShortID = captureReviewSession(instancePath)
 	rec.Launched = true
@@ -554,6 +588,15 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 				res.deferred++
 				continue
 			}
+			// An earlier failed staging's backoff still runs: nothing was
+			// provisioned, the entry stays pending, and the source didn't
+			// fail, as a review waiting out a refused launch doesn't.
+			var wait *launchBackoffError
+			if errors.As(err, &wait) {
+				fmt.Fprintln(out, docBackoffLine(dp.entry, wait.failure))
+				res.launchRetryWaiting++
+				continue
+			}
 			fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: %s\n", dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(err.Error()))
 			dr.failed = true
 			continue
@@ -565,6 +608,34 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 		}
 	}
 	return dr
+}
+
+// recordFailedStaging records a document staging that failed after its
+// instance was provisioned and removed, at the document's accepted commit,
+// and says on w when a later pass retries it. A record that can't be written
+// is reported too; without one the next pass simply retries.
+func recordFailedStaging(w io.Writer, root string, p docPlan, stageErr error) {
+	reason := "the stage failed"
+	if stageErr != nil {
+		reason = stageErr.Error()
+	}
+	f, err := watch.DocumentLaunchFailures.Record(root, p.key, p.entry.Commit, reason, "", timeNow())
+	if err != nil {
+		fmt.Fprintf(w, "niwa watch: warning: could not record the failed staging for %s:%s: %s\n", p.entry.Repo, p.entry.Path, watch.SanitizeErrorLine(err.Error()))
+		return
+	}
+	retry := "the next pass retries it"
+	if f.Attempts > 1 {
+		retry = fmt.Sprintf("it failed %d times at this commit, so a pass retries it after %s", f.Attempts, f.NextRetry().UTC().Format(time.RFC3339))
+	}
+	fmt.Fprintf(w, "niwa watch: documents: removed the failed stage's instance for %s:%s; the document stays pending and %s\n", p.entry.Repo, p.entry.Path, retry)
+}
+
+// docBackoffLine is the pass's line for a document left alone while an
+// earlier failed staging's backoff runs.
+func docBackoffLine(e watch.DocEntry, f watch.LaunchFailure) string {
+	return fmt.Sprintf("niwa watch: documents: %s:%s: staging failed %d time(s) at commit %s (last: %s); the next retry is after %s",
+		e.Repo, e.Path, f.Attempts, shortSHA(f.Head), f.Error, f.NextRetry().UTC().Format(time.RFC3339))
 }
 
 // lookupEligibleCoordinator names the coordinator that may decide the

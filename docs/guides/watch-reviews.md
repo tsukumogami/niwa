@@ -821,8 +821,10 @@ instance and leaves the document pending:
 niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "shirabe", which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins
 ```
 
-Like any other refused stage, the next pass tries again, provisioning a fresh
-instance each time, until the workspace declares the plugin. A review's
+The failure is recorded and backed off as a refused review launch is (see
+[A refused launch](#a-refused-launch) and the document case below): the
+next pass tries once more, and from the second failure at the same accepted
+commit a pass waits before provisioning another instance. A review's
 launch carries no plugin directory: a review is woken later with the options
 its launch saved, while a document session is never continued.
 
@@ -979,14 +981,37 @@ and the instance, and says to run `niwa watch decide <handle>` again, which
 finishes the run and reports `already-decided`. When koto can't say, nothing
 is removed until a later pass can.
 
-A document session whose launch Claude Code refused doesn't get a review's
-refused-launch record or its backoff. The stage's rollback deletes the staged
-record and the koto store and removes the new instance through the removal
-rule, and the document goes back to pending, so the next pass stages it again
-with nothing left behind. Each pass prints a `staging ... failed` line naming
-the document and fails, until the launch is accepted. If the removal rule keeps the instance, the document is
-left observed instead, and only a new acceptance stages it again; remove the
-kept instance with `niwa destroy`.
+A document staging that fails once its instance is provisioned (the
+workflow plugin refused, Claude Code refusing the launch, or any other step
+before the session starts) gets the same record and backoff as a refused
+review launch. The stage's rollback deletes the staged record and the koto
+store and removes the new instance through the removal rule, and the
+document goes back to pending. The failure is recorded in
+`.niwa/watch-document-failures.json`, keyed by the document, at the commit
+it was accepted at:
+
+```
+niwa watch: documents: removed the failed stage's instance for acme/app:docs/briefs/BRIEF-alpha.md; the document stays pending and the next pass retries it
+```
+
+The next pass retries the first failure, printing a `staging ... failed`
+line and failing as before. From the second failure at the same commit, a
+pass waits before provisioning again: 15 minutes after the last attempt,
+doubling with each further failure, up to 6 hours. A pass inside the wait
+provisions nothing, doesn't fail, and says when the retry is due; its
+outcome record counts the document under `waiting to retry`, as it counts a
+review waiting out a refused launch:
+
+```
+niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "shirabe", ...); the next retry is after 2026-12-14T12:15:00Z
+```
+
+A new acceptance of the document starts over, a successful stage clears the
+record, and a document that's no longer pending drops out of it. Once
+you've fixed what refused the staging, deleting the file makes the next pass
+retry at once. If the removal rule keeps the instance, the document is left
+observed instead, nothing is recorded, and only a new acceptance stages it
+again; remove the kept instance with `niwa destroy`.
 
 These are yours to remove by hand once you've published: an accepted draft's
 instance (with `niwa destroy`), the handle's `decided/` under

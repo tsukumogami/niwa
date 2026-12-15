@@ -1648,7 +1648,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err != nil {
 		return err
 	}
-	if f, ok := failures[id]; ok && f.Head == head.SHA && timeNow().Before(f.NextRetry()) {
+	if f, ok := failures[id]; ok && f.Waiting(head.SHA, timeNow()) {
 		return &launchBackoffError{failure: f}
 	}
 	cloneURL := head.CloneURL
