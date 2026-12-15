@@ -33,6 +33,9 @@ func TestWatchKeptReviewInstance_WithdrawsItsTrust(t *testing.T) {
 				t.Errorf("grant recorded before launch = %+v, want a review grant", g)
 			}
 			assertTrusted(t, claudeJSON, key)
+			// A refused launch's rollback leaves the PR clone out (issue
+			// 980), so another repository's work keeps the instance.
+			fakePRClone(t, filepath.Join(req.InstanceDir, "scratch"))
 			return errors.New("launch boom")
 		}
 		client := newPullHeadServer(t)

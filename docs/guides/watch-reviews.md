@@ -120,32 +120,53 @@ stays unrecorded, and the pass carries on. See
 
 Claude Code can refuse to start the review session, for example with
 `Workspace not trusted`. No session exists then, so the PR's head isn't
-recorded in `.niwa/watch-handled` and a later pass stages it again. The
-instance goes through the same removal rule as any failed stage. A review
-instance's `pr-clone` holds the PR's commit and has no remote to check it
-against, so the rule usually keeps it; its Claude trust is withdrawn and
-the pass names it with the command that removes it:
+recorded in `.niwa/watch-handled` and a later pass stages it again.
+
+The instance goes through the same removal rule as any failed stage, with
+one difference: since no session ever ran in it, the rule leaves out the
+review's `pr-clone`, as `niwa destroy` does. That clone holds only the PR's
+commit, which the PR itself still has, so an instance holding nothing else
+is removed. The rule still checks the clone's git configuration, and every
+other repository and file in the instance as usual: when one of those keeps
+the instance, its Claude trust is withdrawn and the pass names it with the
+command that removes it:
 
 ```
 niwa watch: Claude Code refused the review launch for acme/widgets#42 at head 4e2c6ba...: dispatch: launching claude: exit status 1: Workspace not trusted; the head stays unrecorded and the next pass retries it
 niwa watch: the refused launch's instance /home/me/ws/ws+watch_acme_widgets_42-5ef21fd9 was kept; run `niwa destroy ws+watch_acme_widgets_42-5ef21fd9` once you no longer need it
 ```
 
+A stage that fails after its session started is different: the session may
+have written to the clone, so the rule keeps judging `pr-clone` there.
+
 The pass carries on to the other PRs and fails once it has tried them all,
 naming each refused PR, so `niwa watch schedule status` shows the pass as
 failed with a `launch refused <n>` count.
 
 The refusal is recorded in `.niwa/watch-launch-failures.json`: the head,
-how many launches were refused at it, the last refusal's first line and the
-instances kept. The next pass retries the first refusal. Each retry that is
-refused again leaves another kept instance, so from the second refusal at
-the same head a pass waits before trying again: 15 minutes after the last
-attempt, doubling with each further refusal, up to 6 hours. A pass inside
-the wait provisions nothing and says when the retry is due:
+how many launches were refused at it, the last refusal's first line and any
+instances kept. The next pass retries the first refusal. A retry provisions
+a new instance each time, so from the second refusal at the same head a pass
+waits before trying again: 15 minutes after the last attempt, doubling with
+each further refusal, up to 6 hours. A pass inside the wait provisions
+nothing and says when the retry is due:
 
 ```
 niwa watch: acme/widgets#42: Claude Code refused its launch 2 time(s) at head 4e2c6ba... (last: dispatch: launching claude: exit status 1: Workspace not trusted); the next retry is after 2026-12-14T12:15:00Z
 ```
+
+A pass that only waits out such a refusal, and stages no other review,
+fails too, naming each waiting PR with its refusal count and when the
+retry is due:
+
+```
+niwa watch: Claude Code still refuses the review launch for 1 PR(s) at the same head: acme/widgets#42 (refused 2 time(s), next retry after 2026-12-14T12:15:00Z)
+```
+
+So a launch that stays refused keeps the failure streak growing, and the
+three-failures notice fires, rather than the waiting passes resetting it.
+A pass that stages another PR's review while one waits ends ok, the wait
+still counted.
 
 A new head on the PR starts over, a successful stage clears the record, and
 a PR that's no longer requested from you drops out of it. Once you've fixed

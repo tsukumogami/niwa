@@ -553,7 +553,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}
 	if paused {
-		return res, passFailure(reviewErr, nil, docFailed)
+		return res, passFailure(reviewErr, nil, nil, docFailed)
 	}
 
 	// Cross-run staged-agent cap (Issue 4): count the live staged agents (the prune
@@ -599,8 +599,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		}
 	}
 	budget = st.budget
-	// refusedNames are the PRs whose launch Claude Code refused this pass.
+	// refusedNames are the PRs whose launch Claude Code refused this pass,
+	// and waits the PRs left alone while an earlier refusal's backoff runs.
 	var refusedNames []string
+	var waits []refusalWait
 
 	capBlocked := budget < freshPlanned
 	if capBlocked && !st.limitBinds {
@@ -667,6 +669,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			if errors.As(err, &wait) {
 				fmt.Fprintln(out, backoffLine(pr, wait.failure))
 				res.launchRetryWaiting++
+				waits = append(waits, refusalWait{name: p.Key, failure: wait.failure})
 				continue
 			}
 			// Fail loud. A failed stage whose instance the removal rule
@@ -697,20 +700,31 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		// that eligible PRs stay pending, and a failed one says what failed.
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
 	}
-	return res, passFailure(reviewErr, refusedNames, docFailed)
+	// A launch still refused at the PR's head fails a pass that waited it
+	// out and staged nothing, so the failure streak, and the notice that
+	// reads it, sees a refusal that never clears. A pass that staged
+	// something else succeeded for that and ends ok, the wait still counted.
+	if res.staged > 0 {
+		waits = nil
+	}
+	return res, passFailure(reviewErr, refusedNames, waits, docFailed)
 }
 
 // passFailure is the pass's error from its sources' failures: the review
-// source's own error, the review launches Claude Code refused, and the
-// document source's sentinel, joined in that order. The first one present is
-// wrapped, so errors.Is still finds it.
-func passFailure(reviewErr error, refusedNames []string, docFailed bool) error {
+// source's own error, the review launches Claude Code refused, the refused
+// launches a pass that staged nothing only waited on, and the document
+// source's sentinel, joined in that order. The first one present is wrapped,
+// so errors.Is still finds it.
+func passFailure(reviewErr error, refusedNames []string, waits []refusalWait, docFailed bool) error {
 	var errs []error
 	if reviewErr != nil {
 		errs = append(errs, reviewErr)
 	}
 	if len(refusedNames) > 0 {
 		errs = append(errs, refusedLaunchesError(refusedNames))
+	}
+	if len(waits) > 0 {
+		errs = append(errs, refusalWaitError(waits))
 	}
 	if len(errs) == 0 {
 		if docFailed {
@@ -1703,22 +1717,32 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// its trust grants are withdrawn as the destroy would have withdrawn them,
 	// and the PR is recorded handled at this head, so no later pass stages the
 	// same head into a new instance beside it. A refused launch is the
-	// exception: it never produced a session, so the head stays unrecorded
-	// and the caller records the refusal for a later pass to retry; the kept
-	// instance goes back to the caller on the error so it can be named.
+	// exception: it never produced a session, so nothing in the instance is
+	// a session's work, and the rule leaves out the review's pull-request
+	// clone as niwa destroy and discard do (reviewNotWork). The instance is
+	// removed unless the rule keeps it on something else: a clone the
+	// configuration check flags, another repository's work, files outside
+	// every repository. The head stays unrecorded and the caller records the
+	// refusal for a later pass to retry; a kept instance goes back to the
+	// caller on the error so it can be named.
 	success := false
 	defer func() {
 		if success {
 			return
 		}
 		stderr := cmd.ErrOrStderr()
-		if !keptByRule(stderr, root, rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}) {
+		var refused *launchRefusedError
+		isRefused := errors.As(retErr, &refused)
+		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
+		if isRefused {
+			u.NotWork = reviewNotWork(instancePath)
+		}
+		if !keptByRule(stderr, root, u) {
 			_ = destroyInstanceFunc(instancePath)
 			return
 		}
 		withdrawKeptReviewTrust(instancePath)
-		var refused *launchRefusedError
-		if errors.As(retErr, &refused) {
+		if isRefused {
 			refused.kept = instancePath
 			return
 		}
