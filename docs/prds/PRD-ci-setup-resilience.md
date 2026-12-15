@@ -12,8 +12,9 @@ goals: |
   run goes on to report what the change did, or fails with a message naming the
   download. Every setup and post-test GitHub API call runs with the workflow's
   token, and jobs added later get the same protection without extra effort.
-upstream: docs/briefs/BRIEF-ci-setup-resilience.md
 source_issue: 556
+absorbed:
+  - docs/briefs/BRIEF-ci-setup-resilience.md
 ---
 
 # PRD: CI runs that survive a failed tool download
@@ -21,6 +22,36 @@ source_issue: 556
 ## Status
 
 Accepted
+
+Absorbed [the brief](docs/briefs/BRIEF-ci-setup-resilience.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because pull requests and main runs in koto, niwa and
+shirabe go red for reasons unrelated to the change under test: a tool the job
+downloads from a GitHub release asset or through the GitHub API fails on the
+first try, or a setup step calls the API without the workflow's token and runs
+out of the runner's shared anonymous budget. The red check names a setup step,
+or reads like a test failure, and contributors learn to re-run jobs until red
+stops meaning anything. This document's Problem Statement states that in full,
+with the December 2026 counts.
+
+The outcome it asked for is a contributor whose run absorbs a passing download
+or API hiccup and goes on to report what the change did, or fails with a
+message naming the download rather than a test; a maintainer who reads a red
+main run and knows at once whether a download or the code failed; and a
+maintainer who adds a job and gets the same protection from the repository's
+shared install path without remembering it. The Goals and User Stories carry
+that, along with the paths it was framed around: a PR that survives a flaky
+asset download, a red main run that really is a download, a recipe install
+that no longer spends the anonymous budget, and a new CI job.
+
+Its boundary holds the install and download steps and the setup and post-test
+API calls in the three repositories' CI, changed only in CI workflow files and
+helper scripts. It leaves out test changes, pinning for reproducibility alone,
+niwa's functional suite job, koto's recipe step and aggregate check, changes to
+tsuku itself, and other repositories. The Requirements and Out of Scope carry
+that boundary.
 
 ## Problem Statement
 
