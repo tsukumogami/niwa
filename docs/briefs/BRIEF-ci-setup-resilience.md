@@ -120,14 +120,15 @@ This validates that the protection holds for jobs written after this work.
 **In scope:**
 
 - The steps in koto, niwa and shirabe CI workflows that download or install a
-  tool the job needs: setting up tsuku, `tsuku install` calls, installs of
-  koto and of older koto releases for floor checks, and recipe installs.
+  tool the job needs: setting up tsuku, the tool installs that follow it,
+  installs of koto and of older koto releases for floor checks, and recipe
+  installs.
 - Setup and post-test steps that call the GitHub API, and whether they run
   with the workflow's token.
 - How a failed download reports itself: what the failing step says when a
   tool can't be fetched after the job's attempts.
-- Where each repository keeps its shared install step and the check that
-  keeps new install steps on it.
+- Keeping jobs added later on the same protected install path, so the
+  protection doesn't depend on someone remembering it.
 - The advisory dependency audit in koto that rebuilds its audit tool on every
   run, as far as its install is one of these downloads.
 - CI workflow files and CI helper scripts in the three repositories, and
