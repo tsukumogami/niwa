@@ -50,6 +50,15 @@ a row: the session's identity, whether the session still exists, whether its
 instance is still on disk and when the record was written. A launch record
 only fills in identity the session record lacks.
 
+A Claude Code session's row also carries its current name, the one a person
+can change with /rename, read from the name in the session's job entry under
+the Claude Code jobs root, the entry exists is read from. Its --json session
+object carries it as current_name beside the dispatch-time session_name, which
+stays as it is. current_name is left out when the entry is gone or can't be
+read, when it holds no usable name, and for a Codex session. The text listing
+shows it in a CURRENT NAME column only when some session's current name
+differs from its dispatch name.
+
 A session that set a hold with niwa wait set is marked held in the text
 listing, in a HELD column that shows only when some session holds. Its --json
 session object carries held_for_person, with the reason and when it was set,
@@ -224,6 +233,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			Session: sessionIdentity(c),
 			Exists:  sessionExists(*c.Mapping, now),
 		}
+		row.Session.CurrentName = sessionCurrentName(*c.Mapping)
 		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
 		if c.Mapping.Origin == workspace.MappingOriginDispatch && workspace.ValidSessionID(c.SessionID) {
 			// The same reads niwa sessions <target> makes, so the two agree.
@@ -282,14 +292,7 @@ func sessionExists(m workspace.SessionMapping, now time.Time) string {
 	if !workspace.ValidSessionID(m.SessionID) {
 		return sessionExistsUnknown
 	}
-	jobsDir := ""
-	presence := false
-	if ag, err := agent.ParseAgent(m.Agent); err == nil {
-		if spec, ok := dispatchLaunchSpec(ag); ok {
-			jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
-			presence = spec.Records.Liveness == agentplan.LivenessRecordPresence
-		}
-	}
+	jobsDir, presence := sessionRecordStore(m)
 	verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now)
 	switch verdict {
 	case sessionIsLive:
@@ -301,6 +304,42 @@ func sessionExists(m workspace.SessionMapping, now time.Time) string {
 		return sessionExistsNo
 	}
 	return sessionExistsUnknown
+}
+
+// sessionRecordStore resolves the record store of the agent m records, the
+// way cleanup resolves it, and whether that agent's entry is removed with the
+// session. It is "" for an agent niwa doesn't know or can't launch.
+func sessionRecordStore(m workspace.SessionMapping) (root string, presence bool) {
+	ag, err := agent.ParseAgent(m.Agent)
+	if err != nil {
+		return "", false
+	}
+	spec, ok := dispatchLaunchSpec(ag)
+	if !ok {
+		return "", false
+	}
+	return recordStoreRoot(spec.Records, userHomeDir(), os.Getenv), spec.Records.Liveness == agentplan.LivenessRecordPresence
+}
+
+// sessionCurrentName is the name the session m records has now, read by
+// jobEntryName from the same job entry sessionExists reads, in the record
+// store resolved the same way, and passed through Clean. It is "" whenever
+// jobEntryName reads none or the name fails Clean. It is never filled from
+// the dispatch-time name.
+func sessionCurrentName(m workspace.SessionMapping) string {
+	if !workspace.ValidSessionID(m.SessionID) {
+		return ""
+	}
+	jobsDir, _ := sessionRecordStore(m)
+	name := jobEntryName(m.Agent, jobsDir, m.SessionID)
+	if name == "" {
+		return ""
+	}
+	cleaned, ok := clidoc.Clean(name)
+	if !ok {
+		return ""
+	}
+	return cleaned
 }
 
 // printSessions prints the listing for a person: the workspaces, then the
@@ -330,7 +369,9 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 	// no hold reads as it always has.
 	// Likewise MODE and ACTIVE show only when some row is a dispatched
 	// session's.
-	anyHeld, anyFacts := false, false
+	// CURRENT NAME shows only when some session's current name differs from
+	// its dispatch name, and holds only the names that differ.
+	anyHeld, anyFacts, anyRenamed := false, false, false
 	for _, r := range doc.Sessions {
 		if r.Session.HeldForPerson != nil {
 			anyHeld = true
@@ -338,9 +379,15 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		if r.Mode != nil || r.Activity != nil {
 			anyFacts = true
 		}
+		if listCurrentNameCell(r.Session) != "-" {
+			anyRenamed = true
+		}
 	}
 	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	header := "SESSION\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME"
+	if anyRenamed {
+		header += "\tCURRENT NAME"
+	}
 	if anyFacts {
 		header += "\tMODE\tACTIVE"
 	}
@@ -356,6 +403,9 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		}
 		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s",
 			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), sessionsDash(r.Session.SessionName))
+		if anyRenamed {
+			line += "\t" + listCurrentNameCell(r.Session)
+		}
 		if anyFacts {
 			line += "\t" + listModeCell(r.Mode) + "\t" + listActivityCell(r.Activity)
 		}
@@ -373,6 +423,15 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
+}
+
+// listCurrentNameCell is the CURRENT NAME cell: the session's current name
+// when niwa read one and it differs from the dispatch name, a dash otherwise.
+func listCurrentNameCell(s clidoc.Session) string {
+	if s.CurrentName == "" || s.CurrentName == s.SessionName {
+		return "-"
+	}
+	return s.CurrentName
 }
 
 // listModeCell is the MODE cell: the mode, marked when dispatch didn't record
