@@ -12,7 +12,8 @@ goals: |
   reads, is no longer kept only because a koto run under it never finished.
   The run stays readable in koto, a live or resumable session still keeps its
   instance, and a koto that can't be read still keeps it too.
-upstream: docs/briefs/BRIEF-dead-session-run-hold.md
+absorbed:
+  - docs/briefs/BRIEF-dead-session-run-hold.md
 motivating_context: |
   koto#921 reports the defect from a drain on 2026-12-04. On 2026-12-14 five
   of eighteen finished workers were kept this way, and a planned change that
@@ -25,6 +26,38 @@ motivating_context: |
 ## Status
 
 Accepted
+
+This PRD owns the requirements for letting an ended session's unfinished
+koto run stop keeping its instance. It leaves every mechanism, including
+the finding's name and form, to the downstream design.
+
+Absorbed [BRIEF-dead-session-run-hold](docs/briefs/BRIEF-dead-session-run-hold.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The framing these requirements were written from, carried forward because
+the brief that held it was folded in here.
+
+The gap is not that koto is wrong about a run: the run really never
+finished. It is that "never finished" is being read as "still needed", by a
+gate that asks the one party with no way to know whether anyone will drive
+the run again. niwa does know, from the facts it already reads, and the
+feature exists to let that knowledge reach the question.
+
+The outcome commits to four things, and the requirements are written
+against all of them. A workspace owner draining finished workers sees an
+instance removed once its session has ended and nothing runs in it. A
+coordinator's teardown of a finished unit stops needing force. Nothing the
+worker did is lost, because the run stays listed with its log. And the
+protections the gate exists for stay exactly as they are: a live or
+resumable session keeps its instance, and so does a koto that can't be
+read.
+
+The boundary was drawn at framing time. The feature adds no liveness fact
+and changes no reading of the existing ones, which is why the resumed-copy
+and Spotlight refusals stay outside it. It doesn't clean up abandoned runs
+either: it stops them from holding directories, and leaves them as they
+were left.
 
 ## Problem Statement
 
