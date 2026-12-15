@@ -345,7 +345,7 @@ func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc
 
 // retireLines is what retire prints for res: one line when it removed the
 // instance, and for a kept one the line naming what kept it, then one line
-// for each further check that kept it, each with the check's evidence.
+// for each further check that kept it.
 func retireLines(name string, res retireResult) []string {
 	if res.Removed {
 		return []string{fmt.Sprintf("niwa: retired %s and removed it", name)}
@@ -355,14 +355,18 @@ func retireLines(name string, res retireResult) []string {
 		return []string{fmt.Sprintf("niwa: retired %s; kept by a disagreement: %s refused: %s", name, g.Step, g.Message)}
 	}
 	if keeps := retireKeeps(o); len(keeps) > 0 {
-		// The evidence says what kept the unit (a repository check's names
-		// the branches and how they stand); a keep with none names its
-		// paths.
+		// A keep names its paths, or its evidence when it has none. A
+		// repository check's evidence comes first: it names the branches
+		// and how they stand (not pushed, or pushed but not matched by
+		// content), which its paths alone don't say.
 		detail := func(k removal.UnitKeep) string {
-			if k.Evidence != "" {
+			if k.Check == removal.CheckRepository && k.Evidence != "" {
 				return k.Evidence
 			}
-			return strings.Join(k.Paths, ", ")
+			if len(k.Paths) > 0 {
+				return strings.Join(k.Paths, ", ")
+			}
+			return k.Evidence
 		}
 		lines := []string{fmt.Sprintf("niwa: retired %s; kept by %s: %s", name, removal.ScrubEvidence(string(keeps[0].Check), 40), detail(keeps[0]))}
 		for _, k := range keeps[1:] {
