@@ -972,17 +972,27 @@ mark and try. The strings in `kept_by`, `kept_reason` and `disagreement` came
 from the unit or a command and were scrubbed; show them to a person and never
 parse them.
 
-Before it writes anything, retire refuses from inside the workspace's
-instances (`inside-instance`): a working directory inside one,
-`NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set, or a process it runs under whose
-working directory is inside one. It refuses an instance no dispatched session
-is mapped to (`not-dispatched`) and one that is gone (`instance-gone`). It then
+Before it writes anything, retire refuses from a reap's on-reap command, with
+`NIWA_REAP_KEY` set (`inside-instance`). It refuses an instance no dispatched
+session is mapped to (`not-dispatched`). It places its caller: a person may
+retire any dispatched session's instance, and an agent niwa identifies by its
+caller key may retire the sessions in its own dispatch subtree. Another
+identified agent's target refuses with `session-context`, an agent niwa can't
+identify with `unbound-session`, and a caller niwa can't place with
+`caller-unplaced`. It refuses when its working directory, or the working
+directory of a process it runs under, is inside the instance it would remove
+(`inside-instance`), and with `state-unknown` when niwa can't tell because the
+workspace's instances or the process listing can't be read. An agent's own
+instance is no reason to refuse when it isn't the target. It refuses an
+instance that is gone (`instance-gone`). It then
 takes the instance's lock without waiting: a lock another niwa command holds
 refuses with `concurrency` and writes no mark. Under the lock a session that is
 working refuses with `session-running`, whose `detail` names the `niwa stop`
 command to run, and a liveness niwa can't read refuses with `state-unknown`.
 When the over command's last answer for the unit was not over, retire refuses
-with `not-over` unless `--override-not-over` was given. With it, retire asks
+with `not-over` unless `--override-not-over` was given. Only a person may
+override: an agent refuses with `session-context` before any code is asked
+for, even with a terminal. For a person, retire asks
 the person at the controlling terminal to type a code; no flag gives that
 answer. No terminal refuses with `no-terminal`, and a code that doesn't match
 with `not-confirmed`. None of these refusals writes a mark.
@@ -1490,15 +1500,16 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
-| `inside-instance` | retire | `niwa retire` was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one |
+| `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
 | `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
 | `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
 | `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
-| `unbound-session` | wait set, wait clear, mode set | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped |
+| `unbound-session` | wait set, wait clear, mode set, retire | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa retire`, the caller is an agent whose caller key identifies no dispatched session |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
-| `session-context` | wait clear, mode set | `niwa wait clear --session` was run inside a session, which only a person outside one may do, or `niwa mode set` inside a session named another session with `--session` |
+| `session-context` | wait clear, mode set, retire | `niwa wait clear --session` was run inside a session, which only a person outside one may do, or `niwa mode set` inside a session named another session with `--session`; for `niwa retire`, an agent named a session outside its dispatch subtree, or asked for `--override-not-over`, which only a person may give |
+| `caller-unplaced` | retire | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused |
 | `person-turn-required` | mode set | `niwa mode set interactive` was run inside a session in a turn niwa can't tell a person typed: the latest prompt is niwa's or an observer's, the dispatch prompt, a self-wake, a task notification or a message from another session, sits in an ambiguous window, or the transcript or the state record can't be read in full |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
 | `session-unknown` | dispatch | The worker was launched but niwa couldn't identify its session; the refusal's `session` names the dispatch id and the instance, which the rollback has already removed unless it said on standard error that it kept it |

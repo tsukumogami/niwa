@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -34,10 +35,14 @@ func newRetireFixture(t *testing.T, withRecord bool) retireFixture {
 
 	prevJobs, prevTTY, prevCode := oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc
 	prevCwd, prevPPID, prevProcs := guardGetwd, guardParentPID, listProcessesFunc
+	prevPlace, prevInstances := retirePlace, guardInstances
 	t.Cleanup(func() {
 		oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc = prevJobs, prevTTY, prevCode
 		guardGetwd, guardParentPID, listProcessesFunc = prevCwd, prevPPID, prevProcs
+		retirePlace, guardInstances = prevPlace, prevInstances
 	})
+	// A person at a terminal unless a test places the caller otherwise.
+	retirePlace = func(string) attribution.Attribution { return testPerson }
 	oneUnitJobsRoot = func() (string, error) { return f.jobsDir, nil }
 	openTerminalFunc = func() (io.ReadWriteCloser, error) { return nil, errors.New("no terminal in a test") }
 	confirmCodeFunc = func() (string, error) { return "abcd2345", nil }
@@ -161,7 +166,7 @@ func TestRetire_AUnitWithNoLaunchRecordIsKeptWithItsMark(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if !strings.HasPrefix(out, "niwa: retired test-ws-pass; kept by records: ") || !strings.Contains(out, removal.EvidenceNoLaunchRecord) {
+	if !strings.HasPrefix(out, "niwa: retired test-ws-pass (marked by a person); kept by records: ") || !strings.Contains(out, removal.EvidenceNoLaunchRecord) {
 		t.Fatalf("output %q; want the records check and %q", out, removal.EvidenceNoLaunchRecord)
 	}
 	if st := f.mark(); st.Kind != removal.MarkValid {
@@ -183,7 +188,7 @@ func TestRetire_AnUnpushedCommitKeepsItAndNamesThePaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if !strings.HasPrefix(out, "niwa: retired test-ws-pass; kept by repository: ") || !strings.Contains(out, "tools/app") {
+	if !strings.HasPrefix(out, "niwa: retired test-ws-pass (marked by a person); kept by repository: ") || !strings.Contains(out, "tools/app") {
 		t.Fatalf("output %q; want the repository check naming tools/app", out)
 	}
 	if st := f.mark(); st.Kind != removal.MarkValid {
@@ -202,7 +207,7 @@ func TestRetire_AGateRefusalIsADisagreement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if !strings.HasPrefix(out, "niwa: retired test-ws-pass; kept by a disagreement: before_remove refused: ") {
+	if !strings.HasPrefix(out, "niwa: retired test-ws-pass (marked by a person); kept by a disagreement: before_remove refused: ") {
 		t.Fatalf("output %q; want the disagreement line", out)
 	}
 	if b, _ := os.ReadFile(gateLog); strings.TrimSpace(string(b)) != removeStepRetire {
@@ -257,25 +262,33 @@ func TestRetire_JSONReportsAKeep(t *testing.T) {
 	}
 }
 
-func TestRetire_RefusesInsideADispatchedSession(t *testing.T) {
-	for _, name := range []string{"NIWA_DISPATCH_ID", "NIWA_REAP_KEY"} {
-		t.Run(name, func(t *testing.T) {
-			f := newRetireFixture(t, true)
-			t.Setenv(name, "set")
-			doc, _ := f.refusal(t, "test-ws-pass")
-			if doc.Reason != clidoc.ReasonInsideInstance || !strings.Contains(doc.Detail, name) {
-				t.Fatalf("refusal %+v; want inside-instance naming %s", doc, name)
-			}
-			f.unmarked(t)
-		})
+// The NIWA_REAP_KEY refusal stays: an on-reap command has no reason to
+// retire, whoever the caller is.
+func TestRetire_RefusesFromAReapsOnReapCommand(t *testing.T) {
+	f := newRetireFixture(t, true)
+	t.Setenv("NIWA_REAP_KEY", "set")
+	doc, _ := f.refusal(t, "test-ws-pass")
+	if doc.Reason != clidoc.ReasonInsideInstance || !strings.Contains(doc.Detail, "NIWA_REAP_KEY") {
+		t.Fatalf("refusal %+v; want inside-instance naming NIWA_REAP_KEY", doc)
+	}
+	f.unmarked(t)
+}
+
+// NIWA_DISPATCH_ID no longer decides anything: who may retire is the
+// placement's job, and a person placed as one retires as before.
+func TestRetire_NIWADispatchIDAloneIsNoReasonToRefuse(t *testing.T) {
+	f := newRetireFixture(t, true)
+	t.Setenv("NIWA_DISPATCH_ID", "set")
+	if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+		t.Fatalf("retire = %v, output %q; want the unit removed", err, out)
 	}
 }
 
-func TestRetire_RefusesFromAWorkingDirectoryInsideAnInstance(t *testing.T) {
+func TestRetire_RefusesFromAWorkingDirectoryInsideTheTarget(t *testing.T) {
 	f := newRetireFixture(t, true)
 	guardGetwd = func() (string, error) { return filepath.Join(f.inst, "tools", "app"), nil }
 	_, _, err := f.run(t, "test-ws-pass")
-	if err == nil || err.Error() != "niwa: cannot retire from inside an instance; run it from a shell outside the workspace's instances (the working directory is inside instance test-ws-pass)" {
+	if err == nil || err.Error() != "niwa: cannot retire test-ws-pass from inside it; run it from a shell outside that instance (the working directory is inside instance test-ws-pass)" {
 		t.Fatalf("retire = %v; want the inside-instance refusal", err)
 	}
 	f.unmarked(t)
@@ -297,15 +310,39 @@ func TestRetire_RefusesUnderAProcessInsideAnInstance(t *testing.T) {
 	f.unmarked(t)
 }
 
-// A listing that can't be read decides nothing.
-func TestRetire_AnUnreadableListingDoesNotRefuse(t *testing.T) {
-	f := newRetireFixture(t, true)
-	guardParentPID = func() int { return 700 }
-	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
-		return &removal.Listing{Err: errors.New("no listing")}
-	}
-	if _, _, err := f.run(t, "test-ws-pass"); err != nil {
-		t.Fatalf("retire: %v", err)
+// The not-under-target check fails closed: when niwa can't enumerate the
+// instances or read the process listing, it can't tell, and retire refuses.
+func TestRetire_TheGuardRefusesWhenItCantTell(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func()
+		want  string
+	}{
+		{"an unreadable listing", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Err: errors.New("no listing")}
+			}
+		}, "the process listing can't be read: no listing"},
+		{"no listing at all", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return nil }
+		}, "the process listing can't be read"},
+		{"instances that can't be enumerated", func() {
+			guardInstances = func(string) ([]string, error) { return nil, errors.New("no instances") }
+		}, "the workspace's instances can't be enumerated: no instances"},
+		{"an unreadable working directory", func() {
+			guardGetwd = func() (string, error) { return "", errors.New("no cwd") }
+		}, "the working directory can't be read: no cwd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRetireFixture(t, true)
+			guardParentPID = func() int { return 700 }
+			tc.setup()
+			doc, _ := f.refusal(t, "test-ws-pass")
+			if doc.Reason != retaskStateUnknown || !strings.Contains(doc.Detail, tc.want) {
+				t.Fatalf("refusal %+v; want state-unknown saying %q", doc, tc.want)
+			}
+			f.unmarked(t)
+		})
 	}
 }
 

@@ -77,8 +77,14 @@ const (
 	ReasonRepoPathOccupied     = "repo-path-occupied"
 )
 
+// ReasonCallerUnplaced is the reason a command that places its caller gives
+// when niwa can't place it: nothing marks it an agent, but an ancestor
+// couldn't be read or it has no controlling terminal.
+const ReasonCallerUnplaced = "caller-unplaced"
+
 // The reasons only niwa retire gives. It gives session-running, concurrency,
-// state-unknown, not-dispatched and instance-gone too.
+// state-unknown, not-dispatched, instance-gone, caller-unplaced,
+// unbound-session and session-context too.
 const (
 	ReasonInsideInstance = "inside-instance"
 	ReasonNotOver        = "not-over"
@@ -143,7 +149,7 @@ var reasons = []Reason{
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
-	{ReasonInsideInstance, "niwa retire was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one."},
+	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
 	{ReasonNoTerminal, "--override-not-over needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
@@ -152,10 +158,11 @@ var reasons = []Reason{
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// Wait.
-	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped."},
+	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa retire, the caller is an agent whose caller key identifies no dispatched session."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "niwa wait clear --session was run inside a session, which only a person outside one may do, or niwa mode set inside a session named another session with --session."},
+	{ReasonSessionContext, "niwa wait clear --session was run inside a session, which only a person outside one may do, or niwa mode set inside a session named another session with --session; for niwa retire, an agent named a session outside its dispatch subtree, or asked for --override-not-over, which only a person may give."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused."},
 	{ReasonPersonTurnRequired, "niwa mode set interactive was run inside a session in a turn niwa can't tell a person typed: the latest prompt is niwa's or an observer's, the dispatch prompt, a self-wake, a task notification or a message from another session, sits in an ambiguous window, or the transcript or the state record can't be read in full."},
 
 	// Dispatch.

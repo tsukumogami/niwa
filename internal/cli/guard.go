@@ -9,53 +9,78 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The guard a command that removes an instance on request runs first: niwa
-// retire, and later niwa discard. Such a command must come from a person or
-// a program outside the workspace's instances, never from a session inside
-// one, since that session would be removing the ground it stands on.
+// The guard a command that removes an instance on request runs: niwa retire,
+// and later niwa discard. Who may remove which instance is the caller
+// placement's job. The guard only keeps the caller from removing the ground
+// it stands on: its own working directory, or the working directory of a
+// process it runs under, inside the instance it removes.
 
 // The seams the guard reads, so a test can put the command anywhere.
 var (
 	guardGetwd     = os.Getwd
 	guardLookupEnv = os.LookupEnv
 	guardParentPID = os.Getppid
+	guardInstances = workspace.EnumerateInstances
 )
 
 // maxGuardAncestors bounds the walk up the process tree, so a listing with a
 // parent loop can't keep the guard going.
 const maxGuardAncestors = 64
 
-// insideInstance reports whether the command runs from inside an instance of
-// the workspace at workspaceRoot, and why when it does. It does when:
-//
-//   - the working directory is at or below an instance's directory;
-//   - NIWA_DISPATCH_ID or NIWA_REAP_KEY is set to a non-empty value, which
-//     marks a dispatched session and a reap's on-reap command;
-//   - a process the command descends from has its working directory at or
-//     below an instance's directory.
-//
-// Each path is compared as given and with symlinks resolved. A process
-// listing that can't be read decides nothing: the first two checks still
-// stand, and the command goes on.
-func insideInstance(ctx context.Context, workspaceRoot string) (bool, string) {
-	for _, name := range []string{"NIWA_DISPATCH_ID", "NIWA_REAP_KEY"} {
-		if v, ok := guardLookupEnv(name); ok && v != "" {
-			return true, name + " is set, so this runs inside a dispatched session or a reap's command"
-		}
+// reapKeyRefusal reports why the command runs inside a reap's on-reap
+// command, or "" when it doesn't: NIWA_REAP_KEY is set to a non-empty value.
+// An on-reap command has no reason to remove an instance, so this only
+// narrows what a caller may do.
+func reapKeyRefusal() string {
+	if v, ok := guardLookupEnv("NIWA_REAP_KEY"); ok && v != "" {
+		return "NIWA_REAP_KEY is set, so this runs inside a reap's on-reap command"
 	}
-	instances, err := workspace.EnumerateInstances(workspaceRoot)
-	if err != nil || len(instances) == 0 {
-		return false, ""
+	return ""
+}
+
+// guardVerdict is what the not-under-target check found.
+type guardVerdict uint8
+
+const (
+	// guardClear: neither the working directory nor any ancestor's is inside
+	// the target.
+	guardClear guardVerdict = iota
+	// guardUnder: the working directory or an ancestor's is inside the
+	// target.
+	guardUnder
+	// guardUnknown: the instances can't be enumerated or the process listing
+	// can't be read, so niwa can't tell.
+	guardUnknown
+)
+
+// underTarget reports whether the command runs from inside target, an
+// instance of the workspace at workspaceRoot, and why. It does when the
+// working directory, or the working directory of a process the command
+// descends from, is at or below target. Each path is compared as given and
+// with symlinks resolved.
+//
+// The check fails closed: when the workspace's instances can't be enumerated,
+// the working directory can't be read, or the process listing can't be read,
+// it gives guardUnknown and the command refuses.
+func underTarget(ctx context.Context, workspaceRoot, target string) (guardVerdict, string) {
+	if _, err := guardInstances(workspaceRoot); err != nil {
+		return guardUnknown, "the workspace's instances can't be enumerated: " + err.Error()
 	}
-	if cwd, err := guardGetwd(); err == nil {
-		if inst, ok := pathInInstance(cwd, instances); ok {
-			return true, "the working directory is inside instance " + filepath.Base(inst)
-		}
+	targets := []string{target}
+	cwd, err := guardGetwd()
+	if err != nil {
+		return guardUnknown, "the working directory can't be read: " + err.Error()
+	}
+	if _, ok := pathInInstance(cwd, targets); ok {
+		return guardUnder, "the working directory is inside instance " + filepath.Base(target)
 	}
 	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 	listing := listProcessesFunc(ctx, env)
-	if listing == nil || listing.Err != nil {
-		return false, ""
+	if listing == nil {
+		return guardUnknown, "the process listing can't be read"
+	}
+	if listing.Err != nil {
+		return guardUnknown, "the process listing can't be read: " + listing.Err.Error()
 	}
 	byPID := make(map[int]removal.Process, len(listing.Procs))
 	for _, p := range listing.Procs {
@@ -70,13 +95,13 @@ func insideInstance(ctx context.Context, workspaceRoot string) (bool, string) {
 			break
 		}
 		if p.Cwd != "" {
-			if inst, ok := pathInInstance(p.Cwd, instances); ok {
-				return true, "a process this command runs under is inside instance " + filepath.Base(inst)
+			if _, ok := pathInInstance(p.Cwd, targets); ok {
+				return guardUnder, "a process this command runs under is inside instance " + filepath.Base(target)
 			}
 		}
 		pid = p.PPID
 	}
-	return false, ""
+	return guardClear, ""
 }
 
 // pathInInstance returns the instance in instances that p is at or below,
