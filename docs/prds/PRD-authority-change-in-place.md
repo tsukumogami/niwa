@@ -222,13 +222,22 @@ nothing) stays as it is.
   id), how the caller was placed (the placement evidence `niwa mode set`
   records), what changed (each authority added, each removed, and the level
   before and after when it moved), and the reason when one was given (R19).
-  Entries are never rewritten or removed while the record exists. What
-  dispatch originally resolved stays readable beside the history.
+  An entry is never rewritten. What dispatch originally resolved stays
+  readable beside the history.
+- **R17a. The history is bounded.** The history keeps the 32 most recent
+  changes. When a 33rd is added the oldest is dropped and a count of dropped
+  entries, kept beside the history, goes up by one, so a reader can tell the
+  history was trimmed. A change never makes the record too large to read: a
+  record a reader refuses for its size holds nothing, and no change may cause
+  that.
 - **R18. It survives destruction and resume.** After a changed session's
   instance is destroyed, `niwa resume` of that session gives it back its
   current authority and the full history, read from the workspace-root copy,
   so `niwa authority show` reports the same grant, level and history as before
-  the destroy. A resume never widens what the root copy holds.
+  the destroy. `niwa reset` of a dispatched instance restores it the same way.
+  A restore never widens what the root copy holds, and a root copy that can't
+  be read or is malformed restores nothing, which leaves the session with no
+  record (R23 of the authority-grants PRD), never a default.
 - **R19. An optional reason.** A change may carry a short reason, one line of
   at most 200 characters, recorded as given in the history entry. It is
   advisory: nothing reads it to decide anything. A reason with a line break or
@@ -257,7 +266,8 @@ nothing) stays as it is.
 - **R22. A retask that can't run doesn't undo the change.** When the retask
   is refused for any reason other than the session being busy (held for a
   person, a session that has ended, any refusal retask itself makes), the
-  change stands, the notice stays pending as in R21, and the command reports
+  change stands, the notice stays pending as in R21 until a later resume
+  delivers it, and the command reports
   the retask's own refusal reason beside the change. Its exit status says the
   change was made; the design names how the retask's outcome is reported.
 - **R23. A model switched since launch doesn't block it.** A session whose
@@ -379,6 +389,11 @@ Each criterion runs in a throwaway workspace whose ceiling allows `merge-pr`,
   that member byte for byte after a change.
 - [ ] **Unchanged sessions are unchanged.** The golden record fixtures for a
   dispatch with no change are unchanged by this feature.
+- [ ] **History is bounded.** After 33 changes to one session, `show --json`
+  lists 32 entries, the oldest dropped, and reports one dropped entry; the
+  record is still read by `check` without error.
+- [ ] **Reset restores.** After `niwa reset` of a changed dispatched instance,
+  `show` reports the same grant, level and history as before.
 - [ ] **Reason.** A change with a reason shows it in `show` and `--json`; a
   reason over 200 characters or with a line break is refused as a usage error.
 - [ ] **The guide.** `docs/guides/authority-grants.md` covers each point of
