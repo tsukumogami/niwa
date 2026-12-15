@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Three inputs to niwa's removal decisions are read from places the judged
   agent session can write: the environment niwa copies into the on-reap and
@@ -9,14 +9,31 @@ problem: |
   record that the hook teardown releases an attach lock under before checking
   it. Each needs a small change in internal/cli so the decision rests on
   values niwa controls.
+decision: |
+  Three independent changes. The on-reap and pre-removal commands get the
+  removal pass's filtered PATH through a new exported removal.FilteredPATH,
+  with /usr/local/bin:/usr/bin:/bin when that is empty, set before any
+  declared env name so the workspace can't re-add the unfiltered value.
+  reapIdleGrace raises values below a 24-hour floor to the floor and warns
+  once per process. The hook teardown releases the attach lock only after
+  the recorded path is absolute, passes worktree.ValidateRecordFields, and
+  resolves through removal.ResolveRecorded with no link below the instance.
+rationale: |
+  Each change reuses a check niwa already has and tests, so the pass and the
+  commands can't disagree about PATH, all four readers of the grace see one
+  clamp, and the lock check matches what worktree removal applies plus the
+  link rule removal already enforces. Every failure keeps rather than
+  removes, and the three changes touch disjoint code so they land as
+  separate pull requests.
 upstream: docs/prds/PRD-removal-verdict-inputs.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: removal verdict inputs
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
