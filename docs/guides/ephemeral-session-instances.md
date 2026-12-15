@@ -903,7 +903,11 @@ working directory of a process it runs under, is inside the instance it would
 remove. An agent's own instance is no reason to refuse when it isn't the
 target. When niwa can't tell, because the instances can't be enumerated, the
 process listing can't be read, or a process it runs under can't be accounted
-for, retire refuses. It refuses an instance no dispatched session is mapped
+for, retire refuses. A process withheld from this user (another user's, or
+one the kernel withholds, such as sshd's session process or `systemd --user`)
+is read past, as caller placement reads past it. Any process can make itself
+withheld without privilege, so this doesn't stop a determined agent; it's the
+same residual as placement's, and only worker sandboxing closes it. It refuses an instance no dispatched session is mapped
 to, and a session that is still working; stop it first with `niwa stop`.
 
 Under the instance's lock, taken without waiting, retire runs the working

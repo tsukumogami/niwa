@@ -117,6 +117,13 @@ func underTarget(ctx context.Context, workspaceRoot, target string) (guardVerdic
 		// process of this user, as with sshd's session process or systemd
 		// --user), the processes caller placement also reads past. The walk
 		// goes on above such a process; any other gap reads as unknown.
+		//
+		// This doesn't stop an agent: any process can make itself
+		// non-dumpable (prctl PR_SET_DUMPABLE) with no privilege, and the
+		// walk then reads past it without seeing its working directory. It
+		// is the same residual as placement's withheld-ancestor skip, which
+		// the actor-attribution design accepts and only worker sandboxing
+		// (#908) closes.
 		info, err := guardReadProc(pid)
 		if err != nil {
 			return guardUnknown, fmt.Sprintf("process %d, which this command runs under, can't be read: %v", pid, err)

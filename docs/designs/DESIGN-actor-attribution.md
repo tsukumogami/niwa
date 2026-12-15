@@ -935,6 +935,17 @@ user, and most are also open against #498's dispatch cap:
   variable names go unread. That's the same class as leaving the tree:
   the rule stops accidental and lazy impersonation, not a determined agent,
   and only a sandbox (#908) closes it.
+- **Stand under a withheld process for retire's not-under-target check.**
+  The check walks the caller's ancestors for a working directory inside the
+  target, and reads past an ancestor the process listing leaves out when
+  that ancestor is withheld from this user, as placement does; without the
+  skip, every person over ssh or under `systemd --user` would be refused.
+  Any process can make itself non-dumpable with no privilege, so an agent
+  can put such a process between itself and an ancestor inside the target,
+  or run one from inside the target, and the walk won't see its working
+  directory. It's the same residual as placement's withheld skip, and only
+  a sandbox (#908) closes it. The removal rule's tree reading still keeps
+  the unit while a process it can read has its working directory there.
 - **Read another session's caller key** from any process in that session,
   its job record, its launch record or its command line, then act as that
   session over its subtree, siblings included.
