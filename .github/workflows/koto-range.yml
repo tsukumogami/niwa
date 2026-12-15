@@ -59,7 +59,24 @@ jobs:
           KOTO_TAGS_FILE: ${{ runner.temp }}/koto-tags
           KOTO_RANGE_REPORT: ${{ runner.temp }}/koto-outside
         run: |
-          if go test -count=1 -run '^TestKotoRangeCoversNewestRelease$' -v ./internal/watch/; then
+          # The check must never pass without checking: no tags means no
+          # check, and a skipped or absent test result is a failure.
+          if [ ! -s "$KOTO_TAGS_FILE" ]; then
+            echo "KOTO_TAGS_FILE is missing or empty; nothing was checked" >&2
+            exit 1
+          fi
+          status=0
+          out=$(go test -count=1 -run '^TestKotoRangeCoversNewestRelease$' -v ./internal/watch/ 2>&1) || status=$?
+          printf '%s\n' "$out"
+          if [[ "$out" == *"--- SKIP: TestKotoRangeCoversNewestRelease"* ]]; then
+            echo "TestKotoRangeCoversNewestRelease skipped; nothing was checked" >&2
+            exit 1
+          fi
+          if [[ "$out" != *"--- PASS: TestKotoRangeCoversNewestRelease"* && "$out" != *"--- FAIL: TestKotoRangeCoversNewestRelease"* ]]; then
+            echo "TestKotoRangeCoversNewestRelease did not run; nothing was checked" >&2
+            exit 1
+          fi
+          if [ "$status" -eq 0 ]; then
             exit 0
           fi
           if [ ! -s "$KOTO_RANGE_REPORT" ]; then
