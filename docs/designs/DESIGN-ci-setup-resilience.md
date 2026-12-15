@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   koto, niwa and shirabe each fetch tools in CI from GitHub release assets and
   the GitHub API in steps that try once: a bare setup-tsuku use, a bare
@@ -11,14 +11,41 @@ problem: |
   retries, warns and names a failed download, carries the workflow's token,
   can be made to fail on purpose for a proof run, and is enforced by a static
   check.
+decision: |
+  Each repository gets a small Bash helper, `retry-download.sh`, that runs a
+  download command up to three times with 5- and 10-second pauses, prints a
+  warning per failed attempt and an error naming the tool and version at the
+  end, and fails attempt 1 on purpose when `CI_INJECT_DOWNLOAD_FAILURE` is
+  true. koto and niwa wrap it in a `ci-download` composite action that also
+  carries their `uses:` downloads as guarded two-attempt pairs; shirabe puts it
+  in its existing setup actions. Every `tsuku install` and install-action step
+  carries the workflow's read-only token, koto installs a prebuilt cargo-audit
+  and clones the advisory database through the helper, and a static check per
+  repository flags any install that skips the shared path. The proof is one
+  dispatch per repository of a workflow already on `main`, with an
+  `inject-download-failure` input that proof jobs pass to the workflows they
+  call. niwa is built first and merged last, so niwa#556 closes when all three
+  are done.
+rationale: |
+  One helper per repository keeps the three repositories independent while
+  giving every download the same attempt count, messages and switch, and an
+  environment variable reaches workflow steps, composite steps and scripts
+  without threading an input through each. Inline retry per step is what
+  shirabe does today and is what drifted; a shared action across repositories
+  would couple koto and niwa to shirabe's refs. Dispatching a workflow already
+  on `main` is the only way a scratch branch can run the proof before the
+  change merges, and calling the real workflows proves the real steps. The
+  static check makes the shared path the default for workflows added later,
+  as a guard against drift rather than a security boundary.
 upstream: docs/prds/PRD-ci-setup-resilience.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Retried tool downloads in koto, niwa and shirabe CI
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
