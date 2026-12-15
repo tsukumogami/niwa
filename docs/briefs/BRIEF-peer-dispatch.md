@@ -155,7 +155,7 @@ before any policy load or launch, and nothing is started.
 
 ## Downstream Artifacts
 
-- `docs/prds/PRD-ag3-peer-dispatch.md`: the requirements for peer dispatch.
+- `docs/prds/PRD-peer-dispatch.md`: the requirements for peer dispatch.
   The open framing details (the flag's name, how the record marks a peer,
   what `niwa authority check` prints for one, whether koto changes, and what
   shirabe's worker dispatch does on an older niwa) are settled there and in

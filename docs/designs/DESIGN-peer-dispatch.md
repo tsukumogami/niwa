@@ -27,7 +27,7 @@ rationale: |
   retire and the later authority-change command at once. Reusing the
   existing no-dispatcher path keeps the check's vocabulary closed, and the
   rewrite helper settles record growth before the first rewrite exists.
-upstream: docs/prds/PRD-ag3-peer-dispatch.md
+upstream: docs/prds/PRD-peer-dispatch.md
 decision_provenance: inline-resolved
 ---
 
@@ -324,6 +324,20 @@ the merged object beside it. It:
    each atomically on its own (temporary file and rename), and releases the
    lock.
 
+The helper is the one write path for a record, at launch as well as after
+it. Today three places write a record, all at launch: dispatch writes the
+instance record and the root copy (`internal/cli/dispatch.go`), and `niwa
+watch` writes its review's record (`internal/cli/watch_authority.go`).
+`WriteAuthorityRecord` and `WriteAuthorityCopy` keep their names for those
+callers but write through the helper's merge-and-write function, which with
+no file on disk merges over an empty object and so writes today's bytes; the
+child golden fixtures prove it. A guard test parses the module's non-test Go
+files and fails if any function outside that write path both names the
+record's location (`AuthorityRecordPath`, `AuthorityCopyPath`,
+`AuthorityRecordFile`, `AuthorityCopyDirName`) and calls a file write, so a
+later writer that bypasses the helper fails CI instead of quietly dropping
+fields.
+
 `relation` is written only at launch. The rewrite doesn't own it, so a
 rewrite that fails between the two copies can't change whether the session
 is a peer.
@@ -616,20 +630,30 @@ these amendments. Each entry names the line as it stands and the change.
 
 **PRD (`docs/prds/PRD-session-grant-knowledge.md`):**
 
-1. Terms, the first sentence of the escalation-target entry: "The
-   **escalation target** is where a session sends a step it can't take: the
-   session that dispatched it (its parent), named by its session name, or,
-   for a dispatch run outside any session, the person who ran it." Replace
-   that sentence with: "The **escalation target** is where a session sends a
+1. Terms, the first sentence of the escalation-target entry, which reads
+   in #827 exactly as:
+
+   > - The **escalation target** is where a session sends a step it can't take:
+   >   the session that dispatched it (its parent), named by its session name, or,
+   >   for a dispatch run outside any session, the person who ran it.
+
+   Replace that sentence with: "The **escalation target** is where a session sends a
    step it can't take: the session that dispatched it (its parent), named by
    its session name; or a person, for a session started as a peer or for a
    dispatch run outside any session. A peer's launcher is never its
    escalation target." The rest of the entry is unchanged.
-2. R3, "the escalation target, as the parent's session name or as 'the
-   person who ran the dispatch'". Change to: "the escalation target, as the
-   parent's session name, as 'the person who ran the dispatch', or, for a
-   session started as a peer, as 'a person (started as a peer by session
-   <name>)'". The launcher name goes through the same sanitiser as the
+2. R3, the clause that reads in #827 exactly as:
+
+   > escalation target, as the parent's session name or as "the person who ran
+   > the dispatch";
+
+   Change it to:
+
+   > escalation target, as the parent's session name, as "the person who ran
+   > the dispatch", or, for a session started as a peer, as "a person (started
+   > as a peer by session <name>)";
+
+   The launcher name goes through the same sanitiser as the
    parent's session name.
 3. R4, statement 4, "A step the session can't take goes to its escalation
    target, named again here." No text change to the statement. Add as a new paragraph after R4:
@@ -638,9 +662,14 @@ these amendments. Each entry names the line as it stands and the change.
 4. R9, "With decider `dispatcher`, or author exclusion on, the step goes to
    the escalation target." Add as a new sentence right after that one: "A peer's check answer never names decider
    `dispatcher`; its dispatcher points read as `person`."
-5. R14, the sentence "With no dispatching coordinator, a manager records the
-   person who started it as its escalation target without inferring the row
-   or asking." Replace it with: "With no dispatching coordinator, or when
+5. R14, the sentence that reads in #827 exactly as:
+
+   > - **R14. A manager's role states its standing procedure.** With no
+   >   dispatching coordinator, a manager records the person who started it as
+   >   its escalation target without inferring the row or asking.
+
+   Replace its second sentence (from "With no dispatching coordinator" to
+   "or asking.") with: "With no dispatching coordinator, or when
    started as a peer, a manager records the person who started it as its
    escalation target without inferring the row or asking."
 6. Acceptance criteria. Insert a new criterion immediately after the one
@@ -652,9 +681,12 @@ these amendments. Each entry names the line as it stands and the change.
    coordinator`, run from a parent session, launches a session whose received
    context names a person as escalation target and the launching session's
    name only as the session that started it (R3)."
-7. Acceptance criteria, "A dispatch run from a plain shell, outside any
-   session, yields a block whose escalation target is 'the person who ran the
-   dispatch' (R3)." No change.
+7. Acceptance criteria, the criterion that reads in #827 exactly as:
+
+   > - [ ] A dispatch run from a plain shell, outside any session, yields a block
+   >   whose escalation target is "the person who ran the dispatch" (R3).
+
+   No change.
 
 **PLAN (`docs/plans/PLAN-session-grant-knowledge.md`):**
 
@@ -737,6 +769,9 @@ dispatch is announced in the guides (step 7).
 - `workspace.RewriteAuthorityRecord` with its lock, raw-object merge and
   per-file atomic writes, root copy first; tests that two simulated features' unknown members survive two
   rewrites byte for byte, and that a newer-version record is refused.
+- The three launch writers (dispatch's instance record and root copy, and
+  `niwa watch`'s review record) moved onto the helper's write path, and a
+  guard test that fails when any code writes the record another way.
 - `relation` in `v1Optional`, `Record.Relation`, the lineage member, and
   `IsPeer` (both copies must say peer; disagreement or a read failure reads
   child).
@@ -856,7 +891,7 @@ ancestor's subtree, so only a person can set its mode, wait on it or retire
 it. The owner chose that, with a role-level switch to follow if peers are
 misused. `niwa retask` doesn't check its caller today, for a peer or for a
 child, so a launcher can still retask a peer by name. A caller check for
-retask, reusing the subtree helper, is proposed as follow-up work.
+retask, reusing the subtree helper, is listed under Open follow-ups below.
 
 `RewriteAuthorityRecord` refuses a newer-version record and never writes a member it
 doesn't own, so a rewrite can't turn an unknown field into held authority. It
@@ -912,9 +947,30 @@ too.
 - Mixed-version hosts are short-lived: the authority guide says to update
   every niwa on a host before starting peers, and shirabe refuses to start a
   peer on an old niwa.
-- A caller check for retask is a candidate follow-up; this design proposes it
-  rather than filing it.
+- Each of the three gaps above is listed under Open follow-ups below, as
+  proposed work with no issue filed.
 - The build's acceptance test checks that a peer's question reaches the
   pending list, so a koto difference is caught before release.
 - The #827 amendments are listed line by line above, so its holder can land
   them before or with its renderer.
+
+### Open follow-ups
+
+These are left open on purpose. This design proposes them and files no issue
+for them; whoever takes the build decides when each is filed.
+
+- **A caller check on `niwa retask`.** Retask checks no caller today, so a
+  launcher can still retask its peer by name. The check would reuse the
+  dispatch subtree helper the way `niwa mode set`, `niwa wait` and `niwa
+  retire` do, and would give retask the same outside-the-subtree refusal.
+- **A koto acceptance test for owner routing.** A peer's questions reach a
+  person only because koto, with no dispatcher anchor, routes a question to
+  the owner. This design infers that from how niwa and shirabe use koto. Step
+  3's acceptance test checks it from niwa's side; a test in koto itself would
+  pin the behaviour where it lives.
+- **How an older niwa treats a peer.** An older niwa ignores `relation` and
+  reads a peer as a child, so it names the launcher as dispatcher seat and
+  lets the launcher set the peer's mode, wait on it or retire it. The guide
+  tells people to update every niwa on a host before starting peers. Whether
+  to go further, for example a version floor an older niwa refuses on, is
+  open.

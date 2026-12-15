@@ -17,7 +17,7 @@ goals: |
   dispatch is unchanged, an older niwa reads a peer as a child, and the
   record that marks a peer can keep growing without a rewrite losing what
   another feature added.
-upstream: docs/briefs/BRIEF-ag3-peer-dispatch.md
+upstream: docs/briefs/BRIEF-peer-dispatch.md
 ---
 
 # PRD: Peer dispatch
