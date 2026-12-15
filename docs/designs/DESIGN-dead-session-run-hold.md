@@ -141,9 +141,9 @@ niwa sets `NIWA_REMOVE_SESSIONS_ENDED` in every gate environment it builds.
 Its value is exactly `1` when the step read every mapped session as ended
 on all three facts, and empty otherwise. niwa sets it itself before it adds
 any workspace-listed name, so a value in niwa's own environment can never
-reach the command under that name, and config loading refuses
-`NIWA_REMOVE_SESSIONS_ENDED` in `[session.before_remove].env` the way it
-refuses other names niwa owns.
+reach the command under that name. Config loading also gains a check that
+refuses `NIWA_REMOVE_SESSIONS_ENDED` in `[session.before_remove].env`, so a
+workspace that lists it learns at load time that the listing can't work.
 
 koto adds `--owner-ended` to `koto session needed`. dot-niwa's command
 passes it only when the value is exactly `1`:
@@ -226,7 +226,8 @@ change rules out; each keeps its own issue.
 It adds `NIWA_REMOVE_SESSIONS_ENDED` right after `NIWA_SESSION_IDS`, with
 value `1` or empty, before the workspace-listed names. The existing
 first-wins `add` means a listed name can't override it. Config validation
-adds the name to the set `[session.before_remove].env` refuses.
+gains a new refusal for the name in `[session.before_remove].env`; no such
+refusal exists today.
 
 **Where the bit comes from.** `removalGate.check` and `ask` take the bit
 from their caller. Each caller passes `true` only from a value its own
@@ -237,7 +238,7 @@ liveness read produced in the same call:
 | reap (`pass.go`) | the `removal.Evaluate` result that let the unit go: every mapped session gone on all three facts |
 | reap-backstop | the same, from the backstop's evaluation |
 | retire (`reapOneUnit`) | the same, from its evaluation |
-| cleanup | its liveness read, moved ahead of the gate so the gate is asked after it |
+| cleanup | its own reads of the agent record, a rooted worker and the process listing; the gate is asked only after all three have run, reordering if a read comes later today |
 | destroy | its preflight, only when the preflight read all three facts for every mapped session; otherwise false |
 | worktree-sweep, watch-discard | always false |
 
@@ -308,7 +309,8 @@ an unfinished run in it. Four paths could carry a forged value:
   started niwa with `NIWA_REMOVE_SESSIONS_ENDED=1` set. niwa always sets the
   name itself before listed names, and first-wins insertion drops any later
   value, so an inherited value never reaches the command.
-- The workspace's `env` list. Config loading refuses the name there.
+- The workspace's `env` list. First-wins insertion already drops a listed
+  value, and the new load-time check refuses the listing outright.
 - The instance's own files. niwa reads none of them to compute the bit; it
   comes from the removal rule's in-memory result in the same call.
 - The command line of a person running koto. The flag is a deliberate
