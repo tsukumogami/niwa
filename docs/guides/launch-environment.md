@@ -195,7 +195,11 @@ below). It puts niwa's own plugin under
 The plugins come in the order the config declares them, with niwa's own last.
 A declared plugin apply couldn't find a copy of goes under `unresolved`, and
 apply warns about it. The file is written atomically with mode 0600, and an
-apply with the setting off removes it.
+apply with the setting off removes it, except in an instance `niwa watch`
+provisioned: there apply writes the list whatever the setting says, since a
+staged document session takes its workflow plugin from it (see "The launch
+carries the workflow plugin" in `watch-reviews.md`). Dispatch never targets
+such an instance.
 
 Dispatch decides from the config whether to read the list, not from whether
 the file is there. The one exception is an instance state file dispatch
