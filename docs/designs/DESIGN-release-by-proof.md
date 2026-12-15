@@ -111,19 +111,407 @@ these technical problems.
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where the release and removal records live, and how a release is vouched
+
+Delegated to /decision. Settled by the coordinator of this work on one
+condition: the record may live in niwa's host store only if nothing the
+released or removed session can write can create, alter or forge it. That
+condition is now PRD R9, and Security Considerations shows how this design
+meets it.
+
+A release lets one item count as held in both removal engines, so only
+releases niwa wrote may count: the instance's own agent can write anything
+inside the instance. A removal that lets a released item go must leave a
+record outside the instance, written before the instance's files are
+deleted, kept at least 30 days and readable by `niwa release log`.
+
+Key assumptions:
+
+- niwa's protection of `~/.niwa/` is the boundary, as it already is for the
+  ledger and the retire mark. The niwa gate protects the whole `~/.niwa`
+  tree (`internal/gate/protect.go`, `addTree(h, ".niwa")`), and the
+  ephemeral-session guide tells operators to deny sandbox writes to
+  `~/.niwa/`, all of it.
+- "Kept at least 30 days" runs from the instance's removal.
+
+#### Chosen: A host store under `~/.niwa/w-<key>/` for both records, the location being the vouch
+
+Release records are one file per instance at
+`~/.niwa/w-<key>/releases/<instance>.json`, schema `niwa.release/v1`, mode
+0600 in a 0700 directory made with `hostdir.EnsurePrivateDir`, and written
+by temp file, fsync and rename. The file names the instance and its creation
+time, read through `removal.InstanceCreated` (the ledger's own binding), and
+holds one entry per item: repository (slash path inside the instance), kind
+(`branch` or `detached`), the branch name or worktree path, commit, proof,
+`checked` or `unchecked` with its cause, `released_by`, niwa version and
+release time. There is no hash and no copy inside the instance.
+
+The reader doesn't follow symlinks, checks the owner, caps the size and
+decodes strictly. A missing, unreadable, malformed, wrong-schema,
+wrong-instance or wrong-creation-time file reads as no release. Each entry
+is checked on its own, so one bad entry voids only itself. Releases are read
+at the instance's own path, before any tombstone rename, and carried on the
+verdict.
+
+`niwa release add` and `withdraw` take the instance lock, the same lock
+every removal holds from verdict to deletion, so a release can't change
+mid-removal. `niwa create` clears `releases/<name>.json` for a new instance;
+a leftover is inert anyway because it names the old creation time. Each
+niwa removal deletes the file beside its existing ledger removal.
+
+Removal records are one file per removal at
+`~/.niwa/w-<key>/removals/<instance>-<created>-<removed-at>-<rand>.json`,
+so two removals of same-named instances stay two records. Each lists every
+released item let go (the fields above plus the removal time) and the
+workspace root. It is built from the releases the verdict loaded and written
+under the instance lock after the last pre-removal check: in the reap and
+retire right before the tombstone is removed (`pass_act.go`,
+`removeTombstoneFunc`), and in destroy and cleanup right before
+`os.RemoveAll` (`destroy.go`). A failed write keeps the instance with the
+new reason `removal-record-unwritten`. `niwa release log` prunes records
+older than 30 days when it runs.
+
+#### Alternatives Considered
+
+- **A release file inside the instance's `.niwa`, vouched by a ledger hash
+  (the retire mark's pattern).** Rejected. The hash exists only to bridge a
+  file the agent can write, so the agent could void a person's release or
+  stall a removal by touching the file. Its protection during a removal
+  duplicates the instance lock. It needs a two-step write with rollback.
+- **A `releases` member inside the existing ledger file.** Rejected. An
+  older niwa decodes the ledger strictly and would fail the whole file,
+  voiding the retire marks and unit records of any released instance, and
+  mixed-version hosts are realistic (the watch schedule records a
+  version-resolved path, and the observer runs for a long time).
+- **A store under the workspace root beside `.niwa-launch/`.** Rejected. A
+  store whose forgery deletes work belongs under the strongest anchor; the
+  root needs its own deny entries and gate patterns, and a workspace
+  destroy would need an archive step.
+- **Stamping the launch record (`stampReaped`).** Rejected. It runs after
+  the instance is gone, so it can't be written before deletion; launch
+  records exist only for dispatched workers, while `niwa destroy` removes
+  developer instances too; and they are pruned with the transcript.
+
+### Decision 2: How a pull request proof is checked
+
+Resolved inline.
+
+niwa must decide that a GitHub pull request is merged into the default
+branch of the item's repository (or of its parent, for a fork) and that the
+item's commit is one of its commits, for a pull request of any size, in at
+most four calls of 20 seconds and 1 MiB each.
+
+Key assumptions:
+
+- GitHub keeps `refs/pull/<n>/head` in the base repository after a merge, so
+  the head commit stays reachable after squash merge and branch deletion.
+- `NIWA_GITHUB_API_URL` stays the one override of the API base, as for the
+  rest of niwa.
+
+#### Chosen: Read the repository and the pull request, then two compare calls
+
+1. `GET /repos/{owner}/{repo}` for the clone URL's repository (parsed with
+   `internal/remoteurl`, which gains an owner/repo accessor): decodes
+   `default_branch`, `fork` and `parent.full_name`.
+2. `GET /repos/{owner}/{repo}/pulls/{n}` for the named pull request (a bare
+   number reads the clone repository's): decodes `merged`, `base.ref`,
+   `base.sha`, `base.repo.full_name`, `base.repo.default_branch` and
+   `head.sha`.
+3. `GET /repos/{base}/compare/{item}...{head.sha}`: `identical` or `ahead`
+   means the item is an ancestor of, or equal to, the last head commit.
+4. `GET /repos/{base}/compare/{base.sha}...{item}`: `behind` or `identical`
+   means the item was already in the base.
+
+The verdict is checked in order. Not merged gives `release-not-merged`. A
+base repository that is neither the clone repository nor its parent gives
+`release-other-repository`. A base branch other than that repository's
+default branch gives `release-wrong-base`. A failed ancestry in call 3, or
+an item already in the base in call 4, gives `release-commit-not-in-pr`.
+`--unchecked` never overrides any of these.
+
+When niwa can't check:
+
+- a clone URL or proof URL not on github.com gives `not-github`, with no
+  call made;
+- a 401 or 403 gives `access-denied`;
+- a 404 gives `not-found`;
+- a 5xx, a timeout, a body over 1 MiB, a decode failure or a network error
+  gives `forge-error`.
+
+Every call has a 20-second context timeout and reads through a 1 MiB limit.
+The token comes from `removal.Env.GitHubToken`, which tries `GITHUB_TOKEN`,
+then `GH_TOKEN`, then `gh` found outside the workspace.
+
+#### Alternatives Considered
+
+- **The pull request's commit list.** Rejected. The forge lists at most 250
+  commits, so a large pull request needs a cap rule and several pages.
+- **Fetching `refs/pull/<n>/head` with git and testing ancestry locally.**
+  Rejected. It adds a network fetch of any size to the release path and
+  still needs the API for the merged state and the base.
+- **`/commits/{sha}/pulls`.** Rejected. GitHub doesn't document which pull
+  requests it lists for a commit that is no longer on any branch, so a miss
+  can't be told apart from a refutation.
+
+### Decision 3: How both engines match a release
+
+Resolved inline.
+
+Both engines hold an item's exact identity (repository, ref, commit) at only
+one point each: the `pending` slice in `checkHeld`, and right after
+`judgeTip` in the scan. Neither carries a commit id on its output, and they
+name refs differently.
+
+Key assumptions:
+
+- The rule's ref listing can add `%(upstream)` to its format without
+  changing which refs it lists.
+
+#### Chosen: One matcher, consulted at each engine's existing per-ref point
+
+A new leaf package, `internal/release`, holds the record types, the store
+reader and writer from Decision 1, and one matcher:
+
+```go
+func (s Set) Applies(repo string, item Item, oid string) (Release, bool)
+```
+
+The item key is the repository's path relative to the instance (the clone's
+path, for a linked worktree too), the kind (`branch` with its short name, or
+`detached` with its worktree path relative to the instance), and the full
+commit id. A release applies only when the key and the commit both match
+exactly.
+
+- **Removal rule.** After its live-tip and store checks, `checkHeld` moves
+  each ref still in `pending` that the set matches to a new `released` list.
+  `Check` gains `Released []release.Item`. `BranchHeld` calls `checkHeld`,
+  so the forced destroy needs no other change. The early keeps (no clone
+  URL, unreachable proof remote, unusable store) still keep.
+- **Unpushed-work scan.** `scanRepo` passes the repository's
+  instance-relative name to `scanBranches` and `scanDetachedOrphan`. When
+  `judgeTip` doesn't find the item landed and the set matches, the item goes
+  to a new `RepoScan.Released` list and no `Loss` is made. Dirty, untracked,
+  stash and external-worktree losses are judged as before. The scan takes
+  the set as a scan option beside `WithForge`, so `internal/workspace`
+  doesn't import `internal/removal`.
+- **Output.** `clidoc` gains a `released` member on the cleanup, retire,
+  verdicts and refusal documents, beside `losses` and `kept_by`.
+- **Wording.** The rule's `listRefs` adds `%(upstream)`. A pending branch
+  with an upstream gets the note "pushed but not matched by content" naming
+  `niwa release add`, and the others keep "commits the clone URL does not
+  show". The scan's `whyNoHome` already reads the upstream and uses the same
+  wording and pointer for a branch that has one. `local-only` and a detached
+  HEAD keep "isn't pushed".
+
+#### Alternatives Considered
+
+- **Matching on the engines' outputs.** Rejected. Neither `Check` evidence
+  nor `Loss` carries a commit id, so pinning would need every ref read
+  again.
+- **Filtering released refs out before the engines run.** Rejected. Each
+  engine lists its own refs, so this needs two filters anyway, and it hides
+  the released item from the verdict, so the result couldn't name it.
+- **Checking inside `judgeTip`.** Rejected. `judgeTip` doesn't know the
+  repository's instance-relative name or the worktree, and threading them in
+  widens a function every branch goes through, for no gain over the call
+  site.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+A person makes a release ahead of removal with `niwa release add`, naming one
+item and a pull request. niwa checks the pull request against GitHub with at
+most four bounded calls (Decision 2) and, when it passes or when the person
+acknowledges an uncheckable proof with `--unchecked`, writes the release into
+the instance's file in niwa's host store, pinned to the item's commit
+(Decision 1). Every removal path reads that file once, at the instance's own
+path, and each engine asks the matcher at the point where it already judges
+one ref (Decision 3). A matching item moves to `released` instead of keeping
+or refusing, so it never shows up in `losses`. Anything else the repository
+or the instance holds is judged exactly as before.
+
+Before deleting the instance, the removal writes a removal record listing the
+released items it let go, and it keeps the instance if that write fails. The
+pieces fit because they share one key (repository, item, commit) and one
+store, and because the only network call happens when the person runs `niwa
+release add`, never at removal time.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+The feature adds one leaf package, one command family, a GitHub check, a
+lookup in each removal engine, and a removal record written by every removal
+path before deletion.
+
+### Components
+
+- **`internal/release`** (new, leaf; imports `internal/hostdir` and
+  `internal/remoteurl`):
+  - `Store`: reads and writes `~/.niwa/w-<key>/releases/<instance>.json`;
+  - `RemovalStore`: writes, lists and prunes `~/.niwa/w-<key>/removals/`;
+  - `Set` and `Item`: the matcher;
+  - `Check`: the GitHub proof check, behind a small `Forge` interface so
+    tests use a fake.
+- **`internal/github`**: one new method decoding the fields Decision 2 names
+  for the pull request, and the repository read extended with
+  `default_branch`. Both return `*StatusError` on a non-2xx answer and read
+  through a 1 MiB limit.
+- **`internal/remoteurl`**: an `OwnerRepo()` accessor for github.com URLs.
+- **`internal/cli/release.go`** (new): `niwa release add | list | withdraw |
+  log`, each with `--json`. `add` and `withdraw` refuse through the existing
+  `insideInstance` guard (`internal/cli/guard.go`) with
+  `release-inside-instance`, take the instance lock, resolve the item in the
+  instance's repository with git, ask the authorization check, run `Check`,
+  and write.
+- **Authorization check**: `type Authorizer func(ctx, Request) error`, where
+  `Request` carries the item, commit, proof, the unchecked flag and
+  `released_by`. The default allows everyone. A refusal gives
+  `release-not-authorized`.
+- **Removal rule** (`internal/removal`): `checkHeld` and `Check` change as
+  Decision 3 says. `Evaluate` loads the set once per unit, and `listRefs`
+  adds `%(upstream)`.
+- **Unpushed-work scan** (`internal/workspace/scan.go`, `durable.go`): adds
+  the `WithReleases(Set)` option and `RepoScan.Released`, and changes the
+  `whyNoHome` wording.
+- **Removal paths** (`internal/cli/pass_act.go`, `retire.go`, `cleanup.go`,
+  `destroy.go`, `internal/workspace/destroy.go`): write the removal record
+  before deletion, and delete `releases/<instance>.json` after it.
+- **Documents** (`internal/clidoc`): the `released` member, the
+  `niwa.release/v1` kind, and the reason words: `release-no-proof`,
+  `release-proof-invalid`, `release-item-unknown`, `release-not-merged`,
+  `release-wrong-base`, `release-other-repository`,
+  `release-commit-not-in-pr`, `release-unchecked`, `release-not-authorized`,
+  `release-inside-instance` and `removal-record-unwritten`.
+- **`internal/gate`**: no change. Its existing `~/.niwa` tree anchor already
+  covers both stores; a test pins that coverage.
+
+### Key Interfaces
+
+```go
+package release
+
+type Kind string // "branch" | "detached"
+
+type Item struct {
+    Repo string // slash path inside the instance
+    Kind Kind
+    Name string // branch short name, or worktree path inside the instance
+}
+
+type Release struct {
+    Item       Item
+    Commit     string
+    Proof      string // pull request URL as resolved
+    Checked    bool
+    Cause      string // not-github | access-denied | not-found | forge-error, when !Checked
+    ReleasedBy Attribution
+    NiwaVersion string
+    ReleasedAt time.Time
+}
+
+type Attribution struct { // the actor-attribution form
+    Kind     string // person | agent | unknown
+    Session  string
+    Evidence []string
+}
+
+func Load(home, root, instance string, created time.Time) Set // never errors: bad reads as empty
+func (s Set) Applies(repo string, it Item, oid string) (Release, bool)
+func (s Set) All() []Release
+
+type Forge interface {
+    Repo(ctx context.Context, owner, repo string) (RepoInfo, error)
+    Pull(ctx context.Context, owner, repo string, n int) (PullInfo, error)
+    Compare(ctx context.Context, owner, repo, base, head string) (string, error)
+}
+func Verify(ctx context.Context, f Forge, clone, proof, commit string) (Verdict, error)
+```
+
+`released_by` takes its kind from the caller placement the actor-attribution
+design describes when that lands. Until then niwa records `unknown` with
+the evidence it has (the `insideInstance` result and whether a controlling
+terminal is present), so the form doesn't change later.
+
+### Data Flow
+
+1. `niwa release add <instance> --repo r --branch b --pr P` checks the guard,
+   takes the instance lock, and reads `b`'s commit `C` in the instance's
+   repository `r`. It asks the authorizer, then `Verify(clone URL of r, P,
+   C)`. A contradiction refuses, and an uncheckable proof refuses unless
+   `--unchecked` was given. Otherwise it writes or replaces the entry in
+   `releases/<instance>.json` and releases the lock.
+2. A removal path takes the instance lock and computes its verdict. The
+   engine loads the `Set` from the store (instance name and creation time
+   must match). `checkHeld` or `scanBranches`/`scanDetachedOrphan` call
+   `Applies(r, b, tip)`; a match whose tip equals `C` moves to `released`.
+3. If nothing else keeps, the path writes `removals/<...>.json` from the
+   verdict's `released` list. If that write fails, it keeps the instance
+   with `removal-record-unwritten`. Otherwise it deletes the instance, then
+   `releases/<instance>.json`.
+4. `niwa release log` lists `removals/`, prunes files older than 30 days,
+   and prints the newest first.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: Store and matcher
+
+`internal/release` with `Store`, `Set`, `Item` and `Applies`, the strict
+reader and the atomic writer, plus `hostdir.ReleasesDirName` and
+`RemovalsDirName`. Unit tests run against a temp HOME.
+
+Deliverables:
+- `internal/release/store.go`, `match.go` and their tests
+- `internal/hostdir/hostdir.go` constants
+
+### Phase 2: Proof check
+
+Extend `internal/github`, add `remoteurl.OwnerRepo`, and add `release.Verify`
+with typed causes. Tests use an httptest fake forge covering every verdict and
+cause, the 1 MiB and timeout bounds, and the four-call limit.
+
+Deliverables:
+- `internal/github/pulls.go` additions and tests
+- `internal/release/verify.go` and tests
+
+### Phase 3: Command family
+
+`niwa release add | list | withdraw | log`, the guard refusal, the
+authorizer hook, `--json` documents and reason words.
+
+Deliverables:
+- `internal/cli/release.go` and tests
+- `internal/clidoc` kinds and reason words
+
+### Phase 4: Engines honour releases
+
+The rule's `checkHeld` and `Check.Released`, `listRefs` with `%(upstream)`,
+the scan's `WithReleases`, `RepoScan.Released`, and the wording change. Unit
+tests reproduce the squash-merged branch shape with plain git.
+
+Deliverables:
+- `internal/removal/held.go`, `repo.go`, `rule.go` changes and tests
+- `internal/workspace/scan.go`, `durable.go` changes and tests
+
+### Phase 5: Removal record on every path
+
+Write the removal record before deletion in the reap, retire, cleanup and
+destroy paths, keep on a failed write, delete the release file after
+removal, and clear it on `niwa create`.
+
+Deliverables:
+- `internal/cli/pass_act.go`, `retire.go`, `cleanup.go`, `destroy.go`,
+  `internal/workspace/destroy.go` changes and tests
+
+### Phase 6: Functional tests and guides
+
+Gherkin scenarios for the PRD's acceptance criteria, using `localGitServer`
+and a fake forge through `NIWA_GITHUB_API_URL`. Document the commands,
+records and reason words in the guides and in `program-results.md`.
+
+Deliverables:
+- `test/functional/features/release.feature` (with `@critical` scenarios)
+- `docs/guides/release-by-proof.md`, `docs/guides/program-results.md`, the
+  deny-list bullet in `docs/guides/ephemeral-session-instances.md`
 
 ## Security Considerations
 
@@ -131,4 +519,32 @@ Not written yet: a later /design phase replaces this line.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A person can clear the squash-merged case one item at a time without
+  `--discard-unpushed`, and the forge, not the person, decides whenever it
+  can.
+- The reap stays a git-only path: no forge call at removal time.
+- Every removal of a released item leaves a record that survives the
+  instance, which removal didn't keep before.
+- The same key and store serve both engines, so cleanup and the reap can't
+  disagree about a release.
+
+### Negative
+
+- niwa gets a second pattern for facts that loosen removal: host-held
+  records beside the ledger-vouched records inside the instance.
+- Every removal path gains one more write before deletion, and a failed
+  write now keeps an instance that would have been removed.
+- Releases don't follow an instance when the workspace root moves, as the
+  ledger and the locks already don't.
+- `released_by` reads `unknown` until actor attribution lands.
+
+### Mitigations
+
+- The new store reuses the ledger's binding (instance name and creation
+  time) and the same private-directory helper, so its rules match the
+  ledger's.
+- `removal-record-unwritten` names the cause, and the next removal retries.
+- The attribution form is fixed now, so the later change fills a value and
+  doesn't change the format.
