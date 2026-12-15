@@ -2,10 +2,12 @@ package observe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +51,7 @@ func newActHarness(t *testing.T, answer func(UnstickRequest) UnstickResult, ledg
 	t.Helper()
 	home := testHome(t, sessA)
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, nil, armAt); err != nil {
 		t.Fatal(err)
 	}
 	seedDialog(t, home, armAt, nil)
@@ -384,6 +386,49 @@ func TestADisarmedHostNeverCallsTheActingFunction(t *testing.T) {
 	}
 }
 
+// A marker written before niwa recorded who armed the host as a person, with
+// a user and a principal but no attribution, leaves the host unarmed: the
+// pass records would-act, never calls the acting function, and says why.
+// A person's arming again turns acting on.
+func TestAMarkerFromBeforeTheAttributionDoesntArm(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	a, err := ReadArmed(h.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := json.Marshal(map[string]any{
+		"schema":    ArmedSchema,
+		"armed_at":  a.ArmedAt,
+		"summary":   a.Summary,
+		"guard_ack": true,
+		"armed_by":  map[string]any{"user": testArmedBy.User, "principal": testArmedBy.Principal},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ArmedPath(h.home), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	h.w.cfg.Log = &log
+	pass(t, h.w)
+	if h.w.actor != nil || len(h.f.requests()) != 0 {
+		t.Fatal("a host armed before the attribution acted")
+	}
+	if l := decisionLines(t, h.home, sessA); len(l) != 1 || l[0]["decision"] != string(DecisionWouldAct) {
+		t.Fatalf("decision lines = %v", l)
+	}
+	if !strings.Contains(log.String(), "armed_by.attribution") {
+		t.Errorf("the watcher didn't say why acting is off: %q", log.String())
+	}
+	if _, err := Arm(h.home, true, testArmedBy, nil, armAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadArmed(h.home); err != nil {
+		t.Fatalf("a person's arming again doesn't read as armed: %v", err)
+	}
+}
+
 // failDisarm makes the watcher's removal of the marker fail until the
 // returned function is called.
 func failDisarm(t *testing.T) (allow func()) {
@@ -519,7 +564,7 @@ func TestArmingAgainClearsALeftoverLedgerLatch(t *testing.T) {
 	if err := writeLedgerLatch(h.home, armAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Arm(h.home, true, testArmedBy, armAt); err != nil {
+	if _, err := Arm(h.home, true, testArmedBy, nil, armAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(LedgerLatchPath(h.home)); !errors.Is(err, os.ErrNotExist) {

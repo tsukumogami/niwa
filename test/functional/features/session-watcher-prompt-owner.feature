@@ -31,7 +31,7 @@ Feature: an armed session watcher leaves a permission prompt another owner holds
     When I dispatch the retask worker with the worker plugin directory
     And the retask worker stands on a permission prompt
     And the session watcher's record holds 200 seeded finished stops
-    And I run "niwa observe arm --guard-reads-wake-record" from the workspace root
+    And I run "niwa observe arm --guard-reads-wake-record" at a terminal, typing the code it shows
     Then the exit code is 0
     When the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "prompt-owned" for the retask worker on "waiting on a permission prompt"
@@ -60,7 +60,7 @@ Feature: an armed session watcher leaves a permission prompt another owner holds
     When I dispatch the retask worker with the worker plugin directory
     And the retask worker stands on a question dialog
     And the session watcher's record holds 200 seeded finished stops
-    And I run "niwa observe arm --guard-reads-wake-record" from the workspace root
+    And I run "niwa observe arm --guard-reads-wake-record" at a terminal, typing the code it shows
     Then the exit code is 0
     When the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "prompt-owned" for the retask worker on "waiting on a question dialog"
@@ -89,7 +89,7 @@ Feature: an armed session watcher leaves a permission prompt another owner holds
     When I dispatch the retask worker with the worker plugin directory
     And the retask worker stands on a permission prompt
     And the session watcher's record holds 200 seeded finished stops
-    And I run "niwa observe arm --guard-reads-wake-record" from the workspace root
+    And I run "niwa observe arm --guard-reads-wake-record" at a terminal, typing the code it shows
     Then the exit code is 0
     When the session watcher is restarted
     Then the session watcher's next pass decides "leave" with reason "too-soon" for the retask worker on "waiting on a permission prompt"
@@ -116,7 +116,7 @@ Feature: an armed session watcher leaves a permission prompt another owner holds
     And the retask worker stands on a permission prompt
     And <break>
     And the session watcher's record holds 200 seeded finished stops
-    And I run "niwa observe arm --guard-reads-wake-record" from the workspace root
+    And I run "niwa observe arm --guard-reads-wake-record" at a terminal, typing the code it shows
     Then the exit code is 0
     When the session watcher is restarted
     Then the session watcher's next pass decides "cant-tell" with reason "prompt-owner-unreadable" for the retask worker on "waiting on a permission prompt"
