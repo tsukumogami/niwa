@@ -34,7 +34,10 @@ type CommandMatch struct {
 	Rule string
 	// Possible is set when the rule matches only through a word the shell
 	// may expand to file names (shellops.Command.Patterns): the command
-	// could match, but it isn't certain.
+	// could match, but it isn't certain. A run-time word with no pattern
+	// (an expansion, or the words xargs adds) gives a certain match on
+	// purpose: it could be the rule's words, so the deny holds, where
+	// setting Possible would drop it.
 	Possible bool
 }
 
@@ -64,7 +67,8 @@ func (p Policy) CommandRule(argv []string) (CommandMatch, bool) {
 
 // MatchCommand returns every rule the command matches, deny rules first, each
 // list in declared order. A rule that matches only through a glob word comes
-// back with Possible set.
+// back with Possible set; one that matches through a run-time word comes
+// back certain (see CommandMatch.Possible).
 func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
 	var out []CommandMatch
 	for _, list := range []struct {
@@ -80,7 +84,9 @@ func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
 	return out
 }
 
-// Match reports whether the rule certainly matches argv.
+// Match reports whether the rule certainly matches argv. A
+// shellops.NonLiteral word after the command word is a certain match: it
+// could be the rule's remaining words.
 func (r CommandRule) Match(argv []string) bool {
 	ok, possible := r.match(argv, nil)
 	return ok && !possible
@@ -92,8 +98,10 @@ func (r CommandRule) Match(argv []string) bool {
 // matches any word with that prefix; the command word is compared by its
 // file name; git's own options before the subcommand and git config's
 // options are skipped, and "git config <key>" also matches
-// "git config set <key>". ok reports a match; possible says it went through
-// a glob pattern rather than literal words.
+// "git config set <key>"; a run-time word after the command word matches
+// the rest of the entry. ok reports a match; possible says it went through
+// a glob pattern rather than literal words. A run-time word leaves possible
+// as it was, so a match through one alone is certain and a deny holds.
 func (r CommandRule) match(argv, patterns []string) (ok, possible bool) {
 	e := r.Words
 	if len(e) == 0 || len(argv) == 0 {
@@ -120,6 +128,14 @@ func (r CommandRule) match(argv, patterns []string) (ok, possible bool) {
 		}
 		exact := (tool == "gh" && (ei == 1 || ei == 2)) || (tool == "git" && ei == 1)
 		prefix := ei == len(e)-1 && strings.HasSuffix(e[ei], ".")
+		if ei > 0 && word == shellops.NonLiteral && (ai >= len(patterns) || patterns[ai] == "") {
+			// A run-time argument (an expansion, or the words xargs adds
+			// from its input) could be any number of words, so it matches
+			// every rule word from here on: niwa destroy matches
+			// echo destroy | xargs niwa, and ls | xargs niwa as well. The
+			// command word is left out: a run-time program is unresolved.
+			return true, possible
+		}
 		switch {
 		case word != shellops.NonLiteral && wordMatches(e[ei], word, exact, prefix):
 		case word == shellops.NonLiteral && ai < len(patterns) && patterns[ai] != "" && patternMatches(e[ei], patterns[ai], ei == 0, prefix):
@@ -183,4 +199,159 @@ func patternMatches(entry, pattern string, command, prefix bool) bool {
 		lead = pp[:i]
 	}
 	return strings.HasPrefix(lead, ep) || strings.HasPrefix(ep, lead)
+}
+
+// DispatchHarnessText is the rule text the dispatch-harness rule reports.
+const DispatchHarnessText = "niwa dispatch --harness"
+
+// harnessEnv is the variable niwa dispatch reads the harness from when no
+// --harness is given.
+const harnessEnv = "NIWA_DISPATCH_HARNESS"
+
+// DispatchHarnessRule is the built-in ask rule for a niwa dispatch whose
+// harness isn't literally claude: a Codex worker carries no PreToolUse hook,
+// so starting one is gated instead. The harness comes from --harness, then a
+// literal NIWA_DISPATCH_HARNESS assignment on the command or anywhere else in
+// the line (line), then defaultHarness ("" reads as claude). A --harness
+// value that isn't literal isn't claude. A non-literal word elsewhere is not
+// read as a --harness flag.
+func DispatchHarnessRule(cmd shellops.Command, line []shellops.Command, defaultHarness string) (CommandMatch, bool) {
+	if !isNiwaDispatch(cmd) {
+		return CommandMatch{}, false
+	}
+	match := CommandMatch{Decision: Ask, Rule: DispatchHarnessText}
+	if h, ok := harnessFlag(cmd.Argv); ok {
+		return match, h != "claude"
+	}
+	if h, ok := harnessAssignment(cmd.Assigns); ok {
+		return match, h != "claude"
+	}
+	for _, c := range line {
+		if h, ok := harnessAssignment(c.Assigns); ok && h != "claude" {
+			return match, true
+		}
+		if h, ok := harnessAssignment(c.Argv); ok && h != "claude" {
+			return match, true
+		}
+	}
+	if defaultHarness == "" {
+		return match, false
+	}
+	return match, defaultHarness != "claude"
+}
+
+// isNiwaDispatch reports whether the command could be niwa dispatch: its
+// command word's file name is niwa (or a glob that could be), and its first
+// word after niwa's own options is dispatch (or a glob that could be).
+func isNiwaDispatch(cmd shellops.Command) bool {
+	if len(cmd.Argv) == 0 {
+		return false
+	}
+	w0 := cmd.Argv[0]
+	if w0 == shellops.NonLiteral {
+		if !cmd.WordCouldBe(0, "niwa") {
+			return false
+		}
+	} else if !strings.EqualFold(path.Base(w0), "niwa") {
+		return false
+	}
+	for i := 1; i < len(cmd.Argv); i++ {
+		w := cmd.Argv[i]
+		if w != shellops.NonLiteral && strings.HasPrefix(w, "-") && w != "-" {
+			if w == "--" {
+				return i+1 < len(cmd.Argv) && cmd.WordCouldBe(i+1, "dispatch")
+			}
+			// niwa's root flags are all booleans: none takes a value.
+			continue
+		}
+		return cmd.WordCouldBe(i, "dispatch")
+	}
+	return false
+}
+
+// harnessFlag returns the last --harness value before a "--", and whether
+// there was one. A non-literal value is returned as NonLiteral.
+func harnessFlag(argv []string) (string, bool) {
+	h, found := "", false
+	for i := 1; i < len(argv); i++ {
+		w := argv[i]
+		switch {
+		case w == "--":
+			return h, found
+		case w == "--harness":
+			found = true
+			h = shellops.NonLiteral
+			if i+1 < len(argv) {
+				h = argv[i+1]
+				i++
+			}
+		case strings.HasPrefix(w, "--harness="):
+			found = true
+			h = strings.TrimPrefix(w, "--harness=")
+		}
+	}
+	return h, found
+}
+
+// harnessAssignment returns the value of the last NIWA_DISPATCH_HARNESS=
+// word in words, and whether there was one.
+func harnessAssignment(words []string) (string, bool) {
+	h, found := "", false
+	for _, w := range words {
+		if v, ok := strings.CutPrefix(w, harnessEnv+"="); ok {
+			h, found = v, true
+		}
+	}
+	return h, found
+}
+
+// gatedWords are the command names a recogniser, a built-in command rule or
+// a script position can reach: gh and git, the network tools, niwa and the
+// agents, the shells, the interpreters and the words that run text.
+var gatedWords = map[string]bool{
+	"gh": true, "git": true, "curl": true, "wget": true, "nc": true, "ncat": true, "netcat": true,
+	"niwa": true, "claude": true, "codex": true, "unset": true, "eval": true, "source": true, ".": true,
+	"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "mksh": true, "fish": true,
+	"csh": true, "tcsh": true, "python": true, "python3": true, "node": true, "perl": true,
+	"ruby": true, "php": true, "osascript": true, "awk": true, "xargs": true, "find": true, "ssh": true,
+	"exec": true, "trap": true,
+}
+
+// CouldBeGated reports whether a call could be gated, for the rule that a
+// policy that can't load fails any call that could be: a tool-server call
+// (mcp__*) always could; a Bash or Monitor command could when it holds any
+// operation (classified with the built-in script names, Floor's options,
+// since the workspace's list is what failed to load), a command word that
+// isn't literal, one in the gated set, or one whose file name ends in .sh.
+// Any other tool gives false: an edit tool's protected paths are decided by
+// ProtectedWrite, which reads no policy.
+func CouldBeGated(res shellops.Result, tool string) bool {
+	if strings.HasPrefix(tool, "mcp__") {
+		return true
+	}
+	if tool != "" && tool != "Bash" && tool != "Monitor" {
+		return false
+	}
+	if len(res.Operations) > 0 || len(res.Refs) > 0 {
+		return true
+	}
+	for _, c := range res.Commands {
+		if len(c.Argv) == 0 {
+			continue
+		}
+		w := c.Argv[0]
+		if w == shellops.NonLiteral {
+			return true
+		}
+		base := strings.ToLower(path.Base(w))
+		if gatedWords[base] || strings.HasSuffix(base, ".sh") {
+			return true
+		}
+		for _, a := range c.Assigns {
+			if strings.HasPrefix(a, harnessEnv+"=") {
+				return true
+			}
+		}
+	}
+	return false
 }

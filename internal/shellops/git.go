@@ -35,6 +35,22 @@ var gitSubcommands = opts(
 // gitGlobalValue are git's own options that take the next word.
 var gitGlobalValue = opts("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--list-cmds", "--attr-source")
 
+// gitGlobalBool are git's own options that take no value. --exec-path with
+// no value only prints the directory.
+var gitGlobalBool = opts(
+	"-v", "--version", "-h", "--help", "-p", "--paginate", "-P", "--no-pager", "--no-replace-objects",
+	"--no-lazy-fetch", "--no-optional-locks", "--no-advice", "--bare", "--literal-pathspecs",
+	"--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--exec-path", "--html-path",
+	"--man-path", "--info-path",
+)
+
+// gitGlobalAttached reports one of gitGlobalValue's long options with its
+// value attached (--git-dir=..., --work-tree=...).
+func gitGlobalAttached(v string) bool {
+	name, _, ok := strings.Cut(v, "=")
+	return ok && strings.HasPrefix(name, "--") && gitGlobalValue[name]
+}
+
 // gitCommandKey reports a config key whose value git runs as a command.
 func gitCommandKey(key string) bool {
 	k := strings.ToLower(key)
@@ -134,9 +150,12 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		a := rest[i]
 		v := a.val
 		if !a.literal {
-			if strings.HasPrefix(v, "-") {
-				i++
-				continue
+			if strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral) {
+				// A word that may expand to an option: -c can set an alias
+				// that runs a shell command, and a value option moves the
+				// subcommand.
+				c.unresolved(ReasonUnmodelled, c.catalog(), argvW, inv.dir, via)
+				return
 			}
 			break
 		}
@@ -166,10 +185,15 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			i++
 		case gitGlobalValue[v]:
 			i += 2
-		default:
-			// A flag, or an option with its value attached
-			// (--git-dir=..., --exec-path=...).
+		case gitGlobalBool[v] || gitGlobalAttached(v):
 			i++
+		default:
+			// An option git's parser has that the walker doesn't model
+			// (--exec-path=DIR runs git-<sub> from DIR), or one git
+			// doesn't have: either may take the next word and move the
+			// subcommand.
+			c.unresolved(ReasonUnmodelled, c.catalog(), argvW, inv.dir, via)
+			return
 		}
 	}
 	if i >= len(rest) {
@@ -178,7 +202,9 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	sub := rest[i]
 	args := rest[i+1:]
 	dsc := inv.dir
-	if !sub.literal || sub.glob {
+	if !sub.literal || sub.glob || !helpFromText(sub) {
+		// A help subcommand taken from a variable may not be there
+		// when git runs (see helpFromText).
 		c.unresolved(ReasonNonLiteralWord, gitKinds, argvW, dsc, via)
 		return
 	}
@@ -198,17 +224,27 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, dsc, ViaExecSlot)
 			return
 		}
+		text := "git " + al.val
 		if strings.HasPrefix(al.val, "!") {
-			c.classifyText(al.val[1:]+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
-		} else {
-			c.classifyText("git "+al.val+" "+joinShell(args), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
+			text = al.val[1:]
 		}
+		// A ! alias is handed to sh as it stands: exact. git splits any
+		// other alias itself.
+		c.classifyJoined(text, args, strings.HasPrefix(al.val, "!"), dialectBash, c.child(dsc), depth+1, ViaExecSlot)
 		return
 	}
 	if !gitSubcommands[name] {
 		c.unresolved(ReasonGitSubcommand, gitKinds, argvW, dsc, via)
 		return
 	}
+	if !c.noHelp && gitHelp(args) {
+		return
+	}
+	// Of the text git runs from its options, only rebase -x is handed to
+	// sh as it stands (exactShellTextArg). filter-branch evals its filters
+	// in its own shell's environment, difftool and mergetool -x get the
+	// file names, fetch's --upload-pack gets the repository and grep -O
+	// the matches: those walk with help off (shellTextArg).
 	switch name {
 	case "push":
 		c.gitPush(args, &inv, argvW, dsc, via)
@@ -217,12 +253,12 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	case "rebase":
 		for j := 0; j < len(args); j++ {
 			if (args[j].val == "-x" || args[j].val == "--exec") && j+1 < len(args) {
-				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			} else if strings.HasPrefix(args[j].val, "--exec=") {
-				c.shellTextArg(arg{val: strings.TrimPrefix(args[j].val, "--exec="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: strings.TrimPrefix(args[j].val, "--exec="), literal: args[j].literal}, dsc, depth, ViaExecSlot)
 			} else if strings.HasPrefix(args[j].val, "-x") && len(args[j].val) > 2 {
-				c.shellTextArg(arg{val: args[j].val[2:], literal: args[j].literal}, dsc, depth, ViaExecSlot)
+				c.exactShellTextArg(arg{val: args[j].val[2:], literal: args[j].literal}, dsc, depth, ViaExecSlot)
 			}
 		}
 	case "submodule":
@@ -236,10 +272,13 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 		if len(args) > 1 && args[0].val == "run" {
 			c.dispatch(args[1:], nil, dsc, depth, ViaExecSlot, nil)
 		}
+	case "for-each-repo":
+		c.gitForEachRepo(rest[:i], args, argvW, dsc, depth)
 	case "filter-branch":
 		for j := 0; j < len(args); j++ {
 			v := args[j].val
-			if strings.HasPrefix(v, "--") && strings.HasSuffix(v, "-filter") && j+1 < len(args) {
+			// --setup is eval'd before the filters, as they are.
+			if (v == "--setup" || strings.HasPrefix(v, "--") && strings.HasSuffix(v, "-filter")) && j+1 < len(args) {
 				c.shellTextArg(args[j+1], dsc, depth, ViaExecSlot)
 				j++
 			}
@@ -287,6 +326,61 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	}
 }
 
+// gitForEachRepo reads git for-each-repo, which runs `git <arguments>` in
+// each repository a configuration key lists. The words after its own
+// options are read as that git command, with the global options given
+// before for-each-repo (they reach every run, -c through the environment)
+// but -C, in a directory the walker doesn't know.
+func (c *classifier) gitForEachRepo(globals, args []arg, argvW []string, dsc *scope, depth int) {
+	j := 0
+options:
+	for ; j < len(args); j++ {
+		a := args[j]
+		v := a.val
+		switch {
+		case !a.literal:
+			if strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral) {
+				// It may be an option taking the next word.
+				c.unresolved(ReasonUnmodelled, c.catalog(), argvW, dsc, ViaExecSlot)
+				return
+			}
+			break options
+		case v == "--":
+			j++
+			break options
+		case v == "--keep-going" || v == "--no-keep-going" || strings.HasPrefix(v, "--config="):
+		case v == "--config":
+			j++
+		case strings.HasPrefix(v, "-"):
+			c.unresolved(ReasonUnmodelled, c.catalog(), argvW, dsc, ViaExecSlot)
+			return
+		default:
+			break options
+		}
+	}
+	if j >= len(args) {
+		return
+	}
+	// The command is a new copy of the line's words at every level
+	// (git for-each-repo git for-each-repo ...): it is charged in full, as
+	// a container command's reading is.
+	if !c.charge(len(globals) + len(args) - j + 1) {
+		return
+	}
+	words := []arg{{val: "git", literal: true}}
+	for k := 0; k < len(globals); k++ {
+		if globals[k].literal && globals[k].val == "-C" {
+			k++
+			continue
+		}
+		words = append(words, globals[k])
+	}
+	words = append(words, args[j:]...)
+	rsc := c.child(dsc)
+	rsc.dirKnown = false
+	c.dispatch(words, nil, rsc, depth, ViaExecSlot, nil)
+}
+
 // gitConfig records one configuration key for this git run and reads a key
 // git runs as a command.
 func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth int, argvW []string) {
@@ -295,13 +389,67 @@ func (c *classifier) gitConfig(inv *gitInvocation, key string, val arg, depth in
 	if strings.HasPrefix(k, "alias.") {
 		return // read when the alias is used
 	}
+	if gitIncludeKey(k) {
+		// The included file may set any key, an alias or a command key
+		// among them: the configuration is unknown.
+		inv.cfgUnknown = true
+		return
+	}
 	if gitCommandKey(k) {
 		if !val.literal {
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, inv.dir, ViaExecSlot)
 			return
 		}
-		c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
+		if gitExactKey(k) {
+			c.classifyExact(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
+		} else {
+			c.classifyText(val.val, dialectBash, c.child(inv.dir), depth+1, ViaExecSlot)
+		}
 	}
+}
+
+// gitExactKey reports the command keys git hands to sh as written:
+// core.pager and core.sshCommand. Every other command key gets text git
+// adds to or substitutes into (filter.*.clean %f, merge.*.driver %O %A %B,
+// a hook's arguments), so it walks with help off.
+func gitExactKey(k string) bool {
+	k = strings.ToLower(k)
+	return k == "core.pager" || k == "core.sshcommand"
+}
+
+// gitHelp reports a built-in subcommand asked for its help, which prints
+// it and runs nothing. git turns `git <sub> --help` into `git help <sub>`,
+// and a lone -h prints the usage. Only those two forms count. A --help past
+// the first word isn't always help: ls-remote stops reading options at its
+// first operand and runs --upload-pack, legacy git config takes it as a
+// value pattern and writes the key, and bisect run and submodule foreach
+// hand it to the command they run.
+func gitHelp(args []arg) bool {
+	if len(args) == 0 {
+		return false
+	}
+	first := args[0]
+	return first.literal && helpFromText(first) && (first.val == "--help" || len(args) == 1 && first.val == "-h")
+}
+
+// helpFromText reports a word that isn't a help word taken from a
+// variable. A help word counts only when the text writes it: a value a
+// variable held may not be there when the command runs (git resets
+// GIT_PREFIX, su - clears the environment, an alias's own text can assign
+// the name before the word is expanded).
+func helpFromText(a arg) bool {
+	if a.via != ViaAssignment {
+		return true
+	}
+	v := a.val
+	return !(v == "help" || v == "-h" || v == "--help" || strings.HasPrefix(v, "-h=") || strings.HasPrefix(v, "--help="))
+}
+
+// gitIncludeKey reports include.path and includeIf.<condition>.path, which
+// make git read another configuration file.
+func gitIncludeKey(k string) bool {
+	k = strings.ToLower(k)
+	return k == "include.path" || strings.HasPrefix(k, "includeif.") && strings.HasSuffix(k, ".path")
 }
 
 // gitConfigCommand reads git config writing a key git later runs as a
@@ -340,12 +488,19 @@ func (c *classifier) gitConfigCommand(args []arg, argvW []string, sc *scope, dep
 			return
 		}
 		if strings.HasPrefix(val.val, "!") {
-			c.classifyText(val.val[1:], dialectBash, c.child(sc), depth+1, ViaExecSlot)
+			// sh runs a ! alias as written; git splits any other
+			// alias itself.
+			c.classifyExact(val.val[1:], dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		} else {
 			c.classifyText("git "+val.val, dialectBash, c.child(sc), depth+1, ViaExecSlot)
 		}
+	case gitCommandKey(key) && gitExactKey(key):
+		c.exactShellTextArg(val, sc, depth, ViaExecSlot)
 	case gitCommandKey(key):
 		c.shellTextArg(val, sc, depth, ViaExecSlot)
+	case gitIncludeKey(key):
+		// Every later git reads a file the walker can't.
+		c.unresolved(ReasonGitConfig, c.catalog(), argvW, sc, ViaExecSlot)
 	case key == "push.followtags" && val.literal && isTrue(val.val):
 		// Every later push in any session sends tags: report it now.
 		c.addOp(Operation{Kind: TagPush, Argv: argvW, Dir: sc.dirOrEmpty(), Via: ViaExecSlot})
@@ -458,7 +613,9 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 		op(TagPush)
 	}
 	if len(pos) == 0 {
-		// The current branch, by push.default: the gate resolves HEAD.
+		// The current branch, by push.default. The gate reads a HEAD
+		// target as a branch push and gives it no operation; it never
+		// looks HEAD up.
 		c.refs = append(c.refs, RefTarget{Name: "HEAD", Dir: sc.dirOrEmpty(), Via: via})
 		return
 	}

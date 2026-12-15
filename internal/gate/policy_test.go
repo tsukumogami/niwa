@@ -62,8 +62,8 @@ func TestParseDecision(t *testing.T) {
 // values it accepts.
 func TestCatalogDefaults(t *testing.T) {
 	want := map[shellops.Kind]Decision{
-		shellops.PRMerge: Ask, shellops.PRClose: Ask, shellops.IssueClose: Ask,
-		shellops.ReleaseCreate: Ask, shellops.ReleaseWorkflow: Ask, shellops.TagPush: Ask,
+		shellops.PRMerge: Deny, shellops.PRClose: Allow, shellops.IssueClose: Ask,
+		shellops.ReleaseCreate: Ask, shellops.ReleaseWorkflow: Ask, shellops.TagPush: Allow,
 		shellops.ProtectedPush: Allow, shellops.ForcePush: Ask,
 		shellops.RepoDelete: Deny, shellops.ForgeSettings: Deny, shellops.GateWrite: Deny,
 		shellops.Script: Allow,
@@ -224,6 +224,74 @@ func TestMatchCommand(t *testing.T) {
 	p.Commands.Ask = append([]CommandRule{{Text: "curl", Words: []string{"curl"}}}, p.Commands.Ask...)
 	if got := p.MatchCommand(shellops.Command{Argv: []string{"curl"}}); len(got) != 2 || got[0].Decision != Deny {
 		t.Errorf("order = %+v", got)
+	}
+}
+
+// TestCommandRuleThroughXargs: a program xargs launches is reported with a
+// run-time word for the arguments it reads, and a rule naming the program
+// matches it.
+func TestCommandRuleThroughXargs(t *testing.T) {
+	r, ok := ParseCommandRule("niwa")
+	if !ok {
+		t.Fatal("ParseCommandRule(niwa) failed")
+	}
+	p := Policy{}
+	p.Commands.Deny = []CommandRule{r}
+	for _, line := range []string{`ls | xargs niwa`, `: | xargs -r niwa`, `xargs niwa < f`} {
+		res := shellops.Classify(line, shellops.Options{Cwd: "/w"})
+		matched := false
+		for _, c := range res.Commands {
+			if m, ok := p.CommandRule(c.Argv); ok && m.Rule == "niwa" {
+				matched = true
+			}
+		}
+		if !matched {
+			t.Errorf("%s: no command matched the niwa rule; commands %q", line, res.Commands)
+		}
+	}
+}
+
+// TestMultiWordRuleThroughRunTimeWords: a run-time word in a command's
+// arguments (the words xargs adds, say) could be any words, so it matches
+// every rule word from its position on, and a deny rule on niwa destroy
+// denies a niwa that xargs launches. A literal word still has to match.
+func TestMultiWordRuleThroughRunTimeWords(t *testing.T) {
+	r, ok := ParseCommandRule("niwa destroy")
+	if !ok {
+		t.Fatal("ParseCommandRule(niwa destroy) failed")
+	}
+	p := Policy{}
+	p.Commands.Deny = []CommandRule{r}
+	decide := func(line string) (CommandMatch, bool, []shellops.Command) {
+		res := shellops.Classify(line, shellops.Options{Cwd: "/w"})
+		for _, c := range res.Commands {
+			if m, ok := p.CommandRule(c.Argv); ok {
+				return m, true, res.Commands
+			}
+		}
+		return CommandMatch{}, false, res.Commands
+	}
+	for _, line := range []string{
+		`echo destroy | xargs niwa`,
+		`xargs -a f niwa`,
+		`ls | xargs niwa`,
+		`echo x | xargs niwa destroy`,
+		`niwa "$cmd"`,
+	} {
+		m, ok, cmds := decide(line)
+		if !ok || m.Decision != Deny || m.Rule != "niwa destroy" {
+			t.Errorf("%s = %+v, %v, want a deny on niwa destroy; commands %q", line, m, ok, cmds)
+		}
+	}
+	for _, line := range []string{`niwa list`, `niwa list $x`, `echo destroy | xargs niwa list`, `niwa`} {
+		if m, ok, cmds := decide(line); ok {
+			t.Errorf("%s matched %+v, want no match; commands %q", line, m, cmds)
+		}
+	}
+	// A run-time command word isn't matched against every rule: what runs
+	// is unknown, and the classifier leaves it unresolved.
+	if _, ok := p.CommandRule([]string{shellops.NonLiteral, "destroy"}); ok {
+		t.Error("a run-time command word matched niwa destroy")
 	}
 }
 

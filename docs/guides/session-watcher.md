@@ -539,11 +539,16 @@ question dialog, the pass decides whether the dialog should be got moving
 and writes a `decision` line after the session lines. Where the table ends
 in acting, a host that isn't armed writes `would-act`; an armed host acts,
 and writes the line once the act has an outcome (see [Acting on an armed
-host](#acting-on-an-armed-host)). A decision line holds:
+host](#acting-on-an-armed-host)). For a dispatched worker a pass classes as
+`turn ended waiting on someone, idle`, the pass also checks whether the
+session it sent a question up to is gone, and writes a line only when that
+result changes (see [Idle workers whose parent is
+gone](#idle-workers-whose-parent-is-gone)). A decision line holds:
 
 - `session`: the session's id. A `disarmed` line about the host has none;
   one about an act that acting being turned off refused has the session's.
-- `class`: the dialog it stands on, absent on a `disarmed` line about the
+- `class`: the dialog it stands on, or `turn ended waiting on someone,
+  idle` for an idle worker's line; absent on a `disarmed` line about the
   host.
 - `decision` and `reason`: what the pass decided and why, from the tables
   below.
@@ -560,6 +565,13 @@ host](#acting-on-an-armed-host)). A decision line holds:
 - `actor`: on the line an act ends with, who took it: the watcher's `host`,
   `pid` and `started` time, and `armed_by`, who armed the host as the marker
   the act was taken under names them.
+- `parent`, `message`, `identities`, `owners` and `ancestor`: on an idle
+  worker's line only. `parent` is the parent session niwa's lineage names,
+  `message` the name of the message a would-send would carry
+  (`orphan-return`, never its text), `identities` the questions the
+  workspace's `question-owner` command named, `owners` the sessions it said
+  own them, and `ancestor` the session above the parent that kept the worker
+  waiting. Every other line carries none of them.
 
 `niwa observe log` prints decision lines after their pass's readings.
 `niwa observe summary` and the record's compaction read session lines only,
@@ -570,10 +582,10 @@ The decision words:
 <!-- decision-table:begin -->
 | Decision | Meaning |
 |----------|---------|
-| `leave` | the dialog is left standing for the reason the line names |
-| `cant-tell` | the dialog is left standing because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass |
+| `leave` | the session is left as it is for the reason the line names |
+| `cant-tell` | the session is left as it is because something couldn't be read, or an act didn't deliver a wake; the observer decides again on the next pass |
 | `act` | the observer got the session moving through retask's stop, wake-in-place and decline path; the line carries retask's outcome, `delivered` |
-| `would-act` | the observer would have got the session moving, on a host where acting is off |
+| `would-act` | the observer would have got the session moving, on a host where acting is off; with `orphaned`, it would have told an idle worker its question is its own again, which nothing sends yet |
 <!-- decision-table:end -->
 
 The table is checked in order and the first row that applies decides. Its
@@ -617,6 +629,18 @@ own state word instead of a word listed here.
 | `answer-undecided` | `leave` | a workspace answering command answered `undecided` |
 | `answer-unreadable` | `cant-tell` | a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, or a `leave` with no reason |
 | `answers-config-unreadable` | `cant-tell` | the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts |
+| `lineage-unreadable` | `cant-tell` | an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named |
+| `parent-unknown` | `leave` | an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it |
+| `parent-live` | `leave` | an idle worker's parent still has its job entry; written only when it ends a line before it |
+| `parent-cant-tell` | `cant-tell` | an idle worker's parent's job entry, or the jobs directory, couldn't be read |
+| `parent-gone-waiting` | `leave` | an idle worker's parent has had no job entry for less than 10 minutes; the line names the parent |
+| `question-owner-unconfigured` | `leave` | an idle worker's parent is gone, but its workspace configures no `[session.answers.question_owner]` command, so niwa holds no record of a question and leaves the worker alone |
+| `no-open-question` | `leave` | an idle worker's parent is gone, and the workspace's `question-owner` command answered `none`: the worker has no open question waiting on a session |
+| `owner-live` | `leave` | an idle worker's parent is gone, and the workspace's `question-owner` command answered `owned`: a session after the parent, such as a successor, owns its questions now; the line names the owners |
+| `ancestor-live` | `leave` | the workspace's `question-owner` command answered `orphaned`, but a session above the parent in niwa's lineage still has its job entry; the line names it |
+| `ancestor-cant-tell` | `cant-tell` | the workspace's `question-owner` command answered `orphaned`, but a session above the parent couldn't be read or isn't a Claude session, or the walk up niwa's lineage couldn't finish (`walk`); the line names it |
+| `orphaned` | `would-act` | an idle worker's parent has had no job entry for 10 minutes, the workspace's `question-owner` command answered `orphaned`, and no session above the parent is left; the line names the parent, the message (`orphan-return`) and the questions. Nothing is sent: the observer records what it would tell the worker |
+| `state-unreadable` | `cant-tell` | an idle worker's kept state couldn't be read; written once per observer run, and the file is left as it is |
 <!-- decision-reason-table:end -->
 
 The observer keeps what it has to remember across its own restarts under
@@ -856,13 +880,18 @@ own table has said `act`, or `would-act` with `nobody-there`, so a command can
 hold a session niwa would have moved and never moves one niwa would have
 left. Nothing a command answers approves a call or answers a question.
 
-Three questions can each have a command:
+Three questions about a dialog can each have a command:
 
 | Table | Asks | Words |
 |-------|------|-------|
 | `mode` | should niwa treat this session as attended? | `interactive`, `auto`, `undecided` |
 | `leave_standing` | should this dialog be left standing? | `leave`, `go`, `undecided` |
 | `reason_gone` | has the reason for an earlier leave gone? | `gone`, `standing`, `undecided` |
+
+A fourth table, `question_owner`, isn't about a dialog: it's asked about an
+idle worker whose parent is gone, and is described in [Idle workers whose
+parent is gone](#idle-workers-whose-parent-is-gone). It takes the same keys
+and runs the same way.
 
 Each table takes `command` (run with `sh -c` from the workspace root),
 `timeout` (5s when left out, above 0 and at most 20s), `path` (the command's
@@ -1000,6 +1029,150 @@ lasts only until the next refresh.
 A command runs with the person's own account and the environment above, so
 treat it as code that person runs: review changes to it, and don't point it
 at a file a dispatched session can write.
+
+## Idle workers whose parent is gone
+
+A dispatched worker can record a question for the session that dispatched
+it and end its turn. If that session is then deleted, nothing is left to
+answer, and the worker waits forever. For every worker a pass classes as
+`turn ended waiting on someone, idle`, the observer checks whether that has
+happened, and records what it would tell the worker. It tells the worker
+nothing: no message is sent, and no session is stopped or woken, on any
+host, armed or not.
+
+Three things have to hold, checked in this order, each only once the one
+before it holds:
+
+1. **The parent is gone for good.** niwa reads the worker's parent from its
+   dispatch lineage (`niwa lineage`). Only a parent link of source
+   `observed` or `keyed`, to a dispatch whose entry records a Claude
+   session, is checked; anything else reads `parent-unknown` and the worker
+   is left alone. The parent's Claude Code job entry is then read as
+   present, absent or unknown. The jobs directory must be a directory the
+   user owns that nobody else can write, or the reading is unknown, and a
+   jobs directory that doesn't exist is unknown too. The parent counts as
+   gone for good once its entry has been absent for 10 minutes, measured
+   from the first pass that found it absent; a pass that can't read it
+   neither starts nor resets that wait, which survives an observer restart.
+2. **Nobody owns the question.** Only then does the observer ask the
+   workspace's `question_owner` command. A workflow engine that records
+   questions, such as koto, answers through it. With no command
+   configured, niwa holds no record of any question, so the worker is left
+   alone with `question-owner-unconfigured`. The command answers
+   `orphaned` with the questions whose owner is gone, `owned` with the
+   sessions that own them now (a successor the parent handed over to, for
+   example), `none` when the worker has no open question waiting on a
+   session, or `undecided`.
+3. **Nothing above the parent is left.** On `orphaned`, niwa walks its own
+   lineage above the parent. A session there whose job entry is present
+   reads `ancestor-live`, and one that can't be read, isn't a Claude
+   session, or a walk that can't finish (an unreadable entry, a cycle, more
+   than 32 levels) reads `ancestor-cant-tell`. The walk ends with nothing
+   found at a link with no session id or at a dispatch not on record.
+
+Only when all three hold does the line read `would-act` with reason
+`orphaned`, naming the parent, the message and the questions:
+
+```json
+{"t":"…","kind":"decision","session":"…","class":"turn ended waiting on someone, idle",
+ "decision":"would-act","reason":"orphaned","attempts":0,"parent":"…",
+ "answers":["question-owner=orphaned"],"message":"orphan-return",
+ "identities":["<session id>/<decision id>"]}
+```
+
+`orphan-return` names the one message niwa would send. Nothing in it is
+filled in per worker, so no text a workspace command returns could reach
+the worker:
+
+> This turn was started by niwa, not by a person. The session you sent your
+> question to is gone, and no session above it is left to own the question.
+> The decision is yours again. Read the question back from where you
+> recorded it. Decide it within your own authority and carry on, or record
+> it as open to a person and ask it. Nothing was answered, approved or
+> withdrawn on your behalf.
+
+**Lines only on change.** A worker whose parent is still there, or that has
+no parent niwa can check, is the normal case: it writes no line and keeps
+nothing. Any other result writes a line when it first appears and again only
+when its decision, reason, parent or questions change. A parent that comes
+back writes one `parent-live` line. What the observer keeps between passes
+is a note in the worker's unstick state, dropped when the worker leaves the
+idle class, including a pass that can't tell its class, so a later idle spell
+waits its own 10 minutes. A kept state
+that can't be read writes one `state-unreadable` line per observer run.
+
+**Reading the line.** A `would-act` / `orphaned` line is the observer's
+reading of files on the host, not a checked fact: a worker that can write
+to the jobs directory, the lineage store or the unstick state could make
+its own line say this. Check the parent's session before acting on it by
+hand, and keep agents from writing to those places as [the ephemeral
+session guide](ephemeral-session-instances.md) describes.
+
+**The question_owner command.** It runs like the other answer commands,
+with the same keys, environment, time limit and failure words, on the
+same 30-second pass budget. Its asks are made after every dialog decision
+in the pass, so they never take time a dialog's commands need; a worker the
+budget can't reach reads `answer-timeout` and goes first next pass. While a
+worker's parent stays gone for good, the command is asked about it every
+pass until something changes. Its request carries no `dialog` and no
+`hold`, and adds the parent:
+
+```json
+{"schema":"niwa.session.question/v1","question":"question-owner",
+ "session_id":"…","dispatch_id":"…","workspace_root":"…","instance":"…",
+ "owner":{"parent_session_id":"…","parent_gone_since":"2026-12-14T09:00:00Z"}}
+```
+
+Its answer echoes `question` and `session_id` and carries no `call_id`:
+
+```json
+{"schema":"niwa.session.answer/v1","question":"question-owner",
+ "session_id":"…","answer":"orphaned","identities":["<session id>/<decision id>"]}
+```
+
+`owned` carries `owners` in place of `identities`. `orphaned` needs at least
+one identity, each `<session id>/<decision id>`, and `owned` at least one
+owner, a bare name. Each list holds at most 32 entries of at most 200 bytes.
+Anything else reads `answer-unreadable`. Since this command decides what
+`orphaned` means, give it the trust you give the other answer commands, and
+keep any file it answers from outside every instance.
+
+**An example.** This command answers from a file the workspace keeps,
+`.niwa/answers/owner` at the workspace root, outside every instance, one
+line per worker: the worker's session id, the word, and then the identities
+or owners. A worker with no line answers `none`.
+
+<!-- example: question-owner-config -->
+```toml
+[session.answers.question_owner]
+command = ".niwa/answers/owner.sh"
+```
+
+<!-- example: question-owner-command -->
+```sh
+#!/bin/sh
+# .niwa/answers/owner.sh: answer question-owner from .niwa/answers/owner,
+# whose lines read "<worker session id> <word> [<identity or owner> ...]".
+cat >/dev/null
+line=$(awk -v id="$NIWA_SESSION_ID" '$1 == id { print; exit }' .niwa/answers/owner 2>/dev/null)
+set -f
+set -- $line
+word=${2:-none}
+[ $# -ge 2 ] && shift 2
+list=
+for item in "$@"; do
+  list="$list${list:+,}\"$item\""
+done
+case $word in
+  orphaned) extra=",\"identities\":[$list]" ;;
+  owned) extra=",\"owners\":[$list]" ;;
+  *) extra= ;;
+esac
+printf '{"schema":"niwa.session.answer/v1","question":"question-owner","session_id":"%s","answer":"%s"%s}\n' \
+  "$NIWA_SESSION_ID" "$word" "$extra"
+```
+
+A test in `internal/cli` runs this example against the observer's gate.
 
 ## How long the record keeps
 

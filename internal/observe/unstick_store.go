@@ -58,6 +58,10 @@ type UnstickState struct {
 	CallID         string         `json:"call_id,omitempty"`
 	AnswerHold     *AnswerHold    `json:"answer_hold,omitempty"`
 	AnswerReleased *AnswerRelease `json:"answer_released,omitempty"`
+	// Orphan is the orphan path's note for a worker classed as idle: the
+	// last decision written for it and when its parent was first seen gone
+	// (orphan.go). It goes when the worker leaves the idle class.
+	Orphan *OrphanNote `json:"orphan,omitempty"`
 }
 
 // PendingWake is the wake still owed to a session an act stopped without
@@ -141,6 +145,11 @@ func WriteUnstickState(home, sessionID string, st UnstickState) error {
 		pw := *st.PendingWake
 		pw.StoppedAt = pw.StoppedAt.UTC()
 		st.PendingWake = &pw
+	}
+	if st.Orphan != nil {
+		n := *st.Orphan
+		n.GoneSince = n.GoneSince.UTC()
+		st.Orphan = &n
 	}
 	st.Updated = st.Updated.UTC()
 	st.Wakes = keepWithin(st.Wakes, st.Updated, DailyWindow)

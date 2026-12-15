@@ -138,14 +138,15 @@ a point name not matching ` + authority.NamePatternText + `.`,
 	return cmd
 }
 
-// checkSession binds sessionID to the instance holding dir. It reads the
-// session's own mapping and the instance's record; with no mapping, the
-// lineage entries, the capture-pending file and the agent's session records
-// bindBeforeMapping names; and, for a bound session with a parent, the
-// parent's lineage entry and the one session mapping keyed by the parent
-// session id; for a bound session, the authority policy and the
-// lineage and records its grant is resolved through. It writes nothing. The
-// session id is checked before any path is built from it.
+// checkSession binds sessionID to the instance holding dir through
+// authority.Bind, which holds the binding rules; cliBindReader does its
+// reads. It reads the session's own mapping and the instance's record; with
+// no mapping, the lineage entries, the capture-pending file and the agent's
+// session records; and, for a bound session with a parent, the parent's
+// lineage entry and the one session mapping keyed by the parent session id;
+// for a bound session, the authority policy and the lineage and records its
+// grant is resolved through. It writes nothing. The session id is checked
+// before any path is built from it.
 func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, error) {
 	if !workspace.ValidSessionID(sessionID) {
 		return authority.CheckDoc{}, readError("invalid --session %s: a session id is a lowercase UUID", strconv.Quote(sessionID))
@@ -160,96 +161,129 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
-	doc, err := bindSession(sessionID, found, points)
+	return bindFound(sessionID, found, points, cliBindReader{})
+}
+
+// bindFound runs authority.Bind for sessionID in the instance found with the
+// reader r, and turns its errors into the exit 1 a gate reads as a failed
+// lookup.
+func bindFound(sessionID string, found workspace.FoundInstance, points []string, r authority.BindReader) (authority.CheckDoc, error) {
+	inst := authority.Instance{WorkspaceRoot: found.WorkspaceRoot, Path: found.Instance}
+	doc, err := authority.Bind(sessionID, inst, points, r)
 	if err != nil {
-		return authority.CheckDoc{}, err
+		return authority.CheckDoc{}, readError("%v", err)
 	}
-	doc.Session = &authority.CheckSession{SessionID: sessionID, Instance: filepath.Base(found.Instance)}
 	return doc, nil
 }
 
-// bindSession answers for sessionID in the instance found: through its own
-// mapping when it has one, else through the evidence bindBeforeMapping reads.
-func bindSession(sessionID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
-	m, err := authorityReadSessionMapping(found.WorkspaceRoot, sessionID)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return bindBeforeMapping(sessionID, found, points)
-		}
-		// A mapping that exists but can't be read might be a dispatch's, so
-		// no state is claimed for it: the exit 1 a gate reads as a failed
-		// lookup, the same answer show gives for it.
-		return authority.CheckDoc{}, readError("the session mapping for --session %s can't be read", sessionID)
-	}
-	// Origin first: a mapping dispatch didn't write is no binding wherever it
-	// points, so its reason is hook-mapping even when it names another
-	// instance too.
-	if m.Origin != workspace.MappingOriginDispatch {
-		return notDispatched(authority.ReasonHookMapping, found, points)
-	}
-	if !mappingNamesInstance(m, found.Instance) {
-		return notDispatched(authority.ReasonOtherInstance, found, points)
-	}
-	return bindToRecord(authority.BindingMapping, m.DispatchID, found, points)
+// cliBindReader does authority.Bind's reads from niwa's stores: the session
+// mappings, the authority record, the capture-pending file, the lineage
+// store, the agent's session records and launch records, and the authority
+// policy. A gate that has loaded the policy already passes it in policy, so
+// the config is read once; otherwise each read that needs it loads it.
+type cliBindReader struct {
+	policy *loadedAuthorityPolicy
 }
 
-// bindBeforeMapping answers for a session with no mapping. Dispatch writes
-// the mapping only after it has captured the worker's session id, and a
-// worker's first command can come before that, so two earlier pieces of
-// evidence bind it. They are checked newest first, the reverse of the order
-// dispatch produces them, so the firmest evidence that exists decides:
-//
-//   - the lineage entry, once dispatch has recorded the session id in it: an
-//     entry naming this instance and this session id. Its lookup can scan the
-//     whole lineage store, whether or not a capture is pending;
-//   - otherwise the agent's own session records, which exist from the
-//     worker's start, but only while the capture-pending file says a capture
-//     is under way: exactly one record claiming the instance, and it is this
-//     session's. That is the match capture itself is about to make.
-//
-// Either one ties the session to a dispatch, so the record decides the rest
-// as it does for a mapping: a missing or malformed record, or one naming
-// another dispatch, is record-unusable. Anything else is not-dispatched.
-func bindBeforeMapping(sessionID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
-	rec, present, recErr := authorityReadRecord(found.Instance)
-	recordUsable := recErr == nil && present
-	pending, pendingFound, pendingErr := workspace.ReadCapturePending(found.Instance)
-	capturePending := pendingFound && pendingErr == nil
+// loadedAuthorityPolicy is an authority policy load's outcome.
+type loadedAuthorityPolicy struct {
+	policy   authority.Policy
+	warnings []string
+	err      error
+}
 
-	// The lineage store is keyed by dispatch id, so the entries read first
-	// are the ones the record and the pending file name, which is where a
-	// worker's entry is. Only when neither names this session is the store
-	// scanned: that finds an entry for another dispatch than the record's,
-	// which reads record-other-dispatch, and keeps a dispatched session whose
-	// record and mapping are both gone at record-unusable rather than
-	// not-dispatched.
-	var candidates []string
-	if recordUsable {
-		candidates = append(candidates, rec.DispatchID)
+func (r cliBindReader) loadPolicy(dir string) (authority.Policy, []string, error) {
+	if r.policy != nil {
+		return r.policy.policy, r.policy.warnings, r.policy.err
 	}
-	if capturePending && (!recordUsable || pending.DispatchID != rec.DispatchID) {
-		candidates = append(candidates, pending.DispatchID)
+	return loadAuthorityPolicy(dir)
+}
+
+// unwrapExit drops the exit code from a loader's error, keeping its text.
+func unwrapExit(err error) error {
+	var ec *exitCodeError
+	if errors.As(err, &ec) {
+		return ec.err
 	}
-	instanceName := filepath.Base(found.Instance)
-	names := func(e lineage.Entry) bool {
-		return e.Instance == instanceName && e.SessionID == sessionID
-	}
-	for _, id := range candidates {
-		if e, ok := readLineage(found.WorkspaceRoot, id); ok && names(e) {
-			return bindToRecord(authority.BindingLineage, id, found, points)
+	return err
+}
+
+func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority.BindMapping, bool, error) {
+	m, err := authorityReadSessionMapping(root, sessionID)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return authority.BindMapping{}, false, nil
 		}
+		return authority.BindMapping{}, true, err
 	}
-	if id, ok := scanLineageFor(found.WorkspaceRoot, names); ok {
-		return bindToRecord(authority.BindingLineage, id, found, points)
-	}
+	return authority.BindMapping{
+		FromDispatch:  m.Origin == workspace.MappingOriginDispatch,
+		NamesInstance: mappingNamesInstance(m, instance),
+		DispatchID:    m.DispatchID,
+	}, true, nil
+}
 
-	if capturePending && boundByRecords(sessionID, found, pending) {
-		return bindToRecord(authority.BindingRecords, pending.DispatchID, found, points)
+func (cliBindReader) Record(instance string) (authority.Record, bool, error) {
+	return authorityReadRecord(instance)
+}
+
+func (cliBindReader) CapturePending(instance string) (authority.BindPending, bool) {
+	p, found, err := workspace.ReadCapturePending(instance)
+	if !found || err != nil {
+		return authority.BindPending{}, false
 	}
-	if dispatchID, ok := resumedDispatch(sessionID, found); ok {
-		return bindToRecord(authority.BindingResumed, dispatchID, found, points)
+	return authority.BindPending{DispatchID: p.DispatchID, Agent: p.Agent, PID: p.PID, LaunchedAt: p.LaunchedAt}, true
+}
+
+func (cliBindReader) Lineage(root, dispatchID string) (authority.BindLineage, bool) {
+	e, ok := readLineage(root, dispatchID)
+	if !ok {
+		return authority.BindLineage{}, false
 	}
-	return notDispatched(authority.ReasonNoMapping, found, points)
+	return authority.BindLineage{Instance: e.Instance, SessionID: e.SessionID}, true
+}
+
+func (cliBindReader) ScanLineage(root string, match func(authority.BindLineage) bool) (string, bool) {
+	return scanLineageFor(root, func(e lineage.Entry) bool {
+		return match(authority.BindLineage{Instance: e.Instance, SessionID: e.SessionID})
+	})
+}
+
+func (cliBindReader) CaptureRunning(p authority.BindPending) bool {
+	return captureProcessRunning(workspace.CapturePending{DispatchID: p.DispatchID, Agent: p.Agent, PID: p.PID, LaunchedAt: p.LaunchedAt})
+}
+
+func (cliBindReader) RecordsMatch(sessionID string, inst authority.Instance, p authority.BindPending) bool {
+	return recordsMatch(sessionID, inst.Path, p.Agent)
+}
+
+func (cliBindReader) ResumedDispatch(sessionID string, inst authority.Instance) (string, bool) {
+	return resumedDispatch(sessionID, workspace.FoundInstance{Instance: inst.Path, WorkspaceRoot: inst.WorkspaceRoot})
+}
+
+func (r cliBindReader) NoRecordLevel(dir string) (authority.Level, authority.Layer, error) {
+	policy, warnings, err := r.loadPolicy(dir)
+	if err != nil {
+		return 0, "", unwrapExit(err)
+	}
+	report := authority.BuildPolicyReport(policy, warnings)
+	return report.NoFlagLevel, report.NoFlagLevelSource, nil
+}
+
+func (r cliBindReader) Grant(root string, rec authority.Record) ([]authority.GrantEntry, error) {
+	policy, _, err := r.loadPolicy(root)
+	if err != nil {
+		return nil, unwrapExit(err)
+	}
+	return grantResolver{root: root, policy: policy}.grant(rec), nil
+}
+
+func (cliBindReader) LaunchPermission(root, dispatchID string) authority.LaunchPermission {
+	return launchPermission(root, dispatchID)
+}
+
+func (cliBindReader) Parent(root string, rec authority.Record) *authority.CheckParent {
+	return checkParent(root, rec)
 }
 
 // resumedDispatch is the dispatch of the session sessionID resumes, when
@@ -283,59 +317,13 @@ func resumedDispatch(sessionID string, found workspace.FoundInstance) (string, b
 	return m.DispatchID, true
 }
 
-// notDispatched answers for a session that isn't its instance's dispatched
-// session. With no points asked it reads nothing more. With points, each is
-// answered from the level a dispatch with no authority flags would resolve to
-// in this instance, the one `niwa authority decide -C <instance>` uses with no
-// record, narrowed by the instance's own record when one exists, so the
-// answer is never wider than decide's for the same directory: a record that
-// can't be read narrows to strict. A dispatcher decider is read as person,
-// since nobody dispatched this session. A policy that can't be loaded fails
-// the lookup, as it does for decide.
-func notDispatched(reason string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
-	if len(points) == 0 {
-		return authority.CheckNotDispatched(reason, nil), nil
-	}
-	policy, warnings, err := loadAuthorityPolicy(found.Instance)
-	if err != nil {
-		var ec *exitCodeError
-		if errors.As(err, &ec) {
-			err = ec.err
-		}
-		return authority.CheckDoc{}, readError("resolving the points for a session not dispatched: %v", err)
-	}
-	report := authority.BuildPolicyReport(policy, warnings)
-	level, source, noRecord := report.NoFlagLevel, string(report.NoFlagLevelSource), true
-	rec, present, recErr := authorityReadRecord(found.Instance)
-	switch {
-	case recErr != nil:
-		level, source, noRecord = authority.Strict, authority.SourceRecordUnusable+authority.InstanceRecordSuffix, false
-	case present && authority.Narrower(level, rec.Level) != level:
-		level, source, noRecord = rec.Level, string(rec.LevelSource)+authority.InstanceRecordSuffix, false
-	}
-	answers := make([]authority.CheckPoint, 0, len(points))
-	for _, p := range points {
-		a := authority.Decide(p, level, authority.Layer(source), noRecord, authority.NoDeclarations)
-		answers = append(answers, authority.PointAnswer(authority.WithoutDispatcher(a)))
-	}
-	return authority.CheckNotDispatched(reason, answers), nil
-}
-
-// boundByRecords reports whether the agent's session records bind sessionID
-// to the pending capture. The window is open only while the dispatch that
-// wrote the file is still running: its process is alive and started no later
-// than the launch the file records, so a dispatch that timed out, refused an
-// ambiguous match or was killed, or a process id reused afterwards, opens
-// nothing. Once the lineage entry carries a session id the capture has its
-// answer and the records are not consulted.
-func boundByRecords(sessionID string, found workspace.FoundInstance, pending workspace.CapturePending) bool {
-	if e, ok := readLineage(found.WorkspaceRoot, pending.DispatchID); ok && e.SessionID != "" {
-		return false
-	}
-	if !captureProcessRunning(pending) {
-		return false
-	}
-	ag, err := agent.ParseAgent(pending.Agent)
+// recordsMatch reports whether the session records of the agent the pending
+// capture names hold exactly one record claiming the instance, and it is
+// sessionID's: the match capture itself is about to make. authority.Bind
+// asks only while the capture's window is open (captureProcessRunning) and
+// the lineage entry doesn't carry a session id yet.
+func recordsMatch(sessionID, instance, agentName string) bool {
+	ag, err := agent.ParseAgent(agentName)
 	if err != nil {
 		return false
 	}
@@ -344,7 +332,7 @@ func boundByRecords(sessionID string, found workspace.FoundInstance, pending wor
 		return false
 	}
 	root := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
-	match, ambiguous, err := matchRecordByCwd(root, spec.Records, normalizePath(found.Instance))
+	match, ambiguous, err := matchRecordByCwd(root, spec.Records, normalizePath(instance))
 	return err == nil && !ambiguous && match.ID == sessionID
 }
 
@@ -398,39 +386,6 @@ func mappingNamesInstance(m workspace.SessionMapping, instance string) bool {
 	}
 	resolved, err := filepath.EvalSymlinks(m.InstancePath)
 	return err == nil && resolved == instance
-}
-
-// bindToRecord answers for the dispatched session of dispatchID once some
-// evidence has tied the session to it: bound when the instance's record is
-// usable and names that dispatch, record-unusable otherwise. A bound
-// session's grant is the record's resolved against the policy as it stands
-// now (grantResolver), so a policy that can't be loaded fails the lookup
-// rather than answering from a list the policy may have narrowed since.
-func bindToRecord(binding authority.Binding, dispatchID string, found workspace.FoundInstance, points []string) (authority.CheckDoc, error) {
-	rec, present, err := authorityReadRecord(found.Instance)
-	switch {
-	case err != nil:
-		// Every class ReadAuthorityRecord reports (a symlink, an unreadable
-		// or oversized file, bad contents) is one reason here: the document
-		// keeps a two-code vocabulary for a record that exists but can't be
-		// used, and each class fails the same way, holding nothing.
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMalformed, points), nil
-	case !present:
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordMissing, points), nil
-	case rec.DispatchID != dispatchID:
-		return authority.CheckRecordUnusable(dispatchID, authority.ReasonRecordOtherDispatch, points), nil
-	}
-	policy, _, err := loadAuthorityPolicy(found.WorkspaceRoot)
-	if err != nil {
-		var ec *exitCodeError
-		if errors.As(err, &ec) {
-			err = ec.err
-		}
-		return authority.CheckDoc{}, readError("resolving the grant of dispatch %s: %v", dispatchID, err)
-	}
-	rec.Grant = grantResolver{root: found.WorkspaceRoot, policy: policy}.grant(rec)
-	perm := launchPermission(found.WorkspaceRoot, dispatchID)
-	return authority.CheckBound(binding, rec, checkParent(found.WorkspaceRoot, rec), perm, points), nil
 }
 
 // launchPermission reads the permission mode dispatchID's worker was last
