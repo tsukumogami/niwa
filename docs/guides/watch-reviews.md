@@ -935,11 +935,11 @@ finishes the run and reports `already-decided`. When koto can't say, nothing
 is removed until a later pass can.
 
 A document session whose launch Claude Code refused doesn't get a review's
-refused-launch record or its backoff. The stage's rollback deletes the record
-and the koto store and removes the new instance through the removal rule, and
-the document goes back to pending, so the next pass stages it again with
-nothing left behind. The pass fails naming the document each time until the
-launch is accepted. If the removal rule keeps the instance, the document is
+refused-launch record or its backoff. The stage's rollback deletes the staged
+record and the koto store and removes the new instance through the removal
+rule, and the document goes back to pending, so the next pass stages it again
+with nothing left behind. Each pass prints a `staging ... failed` line naming
+the document and fails, until the launch is accepted. If the removal rule keeps the instance, the document is
 left observed instead, and only a new acceptance stages it again; remove the
 kept instance with `niwa destroy`.
 

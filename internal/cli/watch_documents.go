@@ -444,10 +444,13 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	env.StagedSession = stagedSession
 	env.KotoHome = store.Live
 	// A refused launch doesn't take the review path's refused-launch record
-	// and backoff (launchRefusedError). The rollback above usually destroys
+	// and backoff (launchRefusedError). Stage's deferred rollback usually destroys
 	// the instance and puts the entry back to pending, so the next pass
 	// retries it with nothing left behind; the review backoff exists because
-	// every refused review attempt leaves a kept instance. When the removal
+	// a refused review attempt usually leaves a kept instance (its pr-clone
+	// holds the PR's commit), which a retry on every pass would pile up. A
+	// launch refused on every pass still costs a clone and a failed pass each
+	// time; a backoff keyed by handle would answer that. When the removal
 	// rule keeps a document's instance, the entry is left observed and only a
 	// new acceptance stages it again.
 	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, model, true, env)); err != nil {

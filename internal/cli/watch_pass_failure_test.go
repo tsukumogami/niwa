@@ -23,6 +23,12 @@ func TestPassFailure(t *testing.T) {
 		t.Fatalf("refused launch: got %v", refused)
 	}
 
+	refusedAndDoc := passFailure(nil, []string{"acme/app#7"}, true)
+	if refusedAndDoc == nil || !strings.Contains(refusedAndDoc.Error(), "acme/app#7") ||
+		!strings.Contains(refusedAndDoc.Error(), "document source also reported a failure") {
+		t.Fatalf("refused and document: got %v", refusedAndDoc)
+	}
+
 	reviewErr := errors.New("staging acme/app#3: boom")
 	all := passFailure(reviewErr, []string{"acme/app#7"}, true)
 	if !errors.Is(all, reviewErr) {
