@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -138,6 +139,10 @@ type waitDoc struct {
 	Reason    string `json:"reason,omitempty"`
 	SetAt     string `json:"set_at,omitempty"`
 	Cleared   *bool  `json:"cleared,omitempty"`
+	// Attribution is who set the hold, for set, or who cleared it, for
+	// clear, as niwa placed the caller; left out when the call recorded
+	// none.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 }
 
 // waitRefusal is a refusal by niwa wait. Word is one of the wait words, or
@@ -239,11 +244,12 @@ func waitSet(ctx context.Context, out io.Writer, jsonOut, wsSet bool, wsValue, r
 	refreshActivityCheckpointByID(ctx, root, sessionID, waitSetCommand, os.Stderr)
 	if jsonOut {
 		return clidoc.Encode(out, waitDoc{
-			Schema:    clidoc.KindWait,
-			Action:    "set",
-			SessionID: sessionID,
-			Reason:    hold.Reason,
-			SetAt:     hold.SetAt.Format(time.RFC3339),
+			Schema:      clidoc.KindWait,
+			Action:      "set",
+			SessionID:   sessionID,
+			Reason:      hold.Reason,
+			SetAt:       hold.SetAt.Format(time.RFC3339),
+			Attribution: hold.Attribution,
 		})
 	}
 	fmt.Fprintf(out, "niwa: session %s is held for a person: %s\n", sessionID, strconv.Quote(hold.Reason))

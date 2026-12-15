@@ -47,7 +47,7 @@ func TestPassMarked_TheFourStoppedClaudeUnits(t *testing.T) {
 					t.Fatal(err)
 				}
 				review := at.Add(removal.KeepReview)
-				return held + "mode interactive, set by person; look again " + review.Format(time.RFC3339), review
+				return held + "mode interactive, set by person, unverified; look again " + review.Format(time.RFC3339), review
 			},
 		},
 		{

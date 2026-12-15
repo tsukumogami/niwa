@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // HoldSchema is the schema a hold record carries.
@@ -37,6 +39,10 @@ type Hold struct {
 	SessionID string    `json:"session_id"`
 	Reason    string    `json:"reason"`
 	SetAt     time.Time `json:"set_at"`
+	// Attribution is who set the hold, as niwa placed the caller of niwa
+	// wait set. It is nil on a hold written without one, before niwa placed
+	// callers, which reads as it did.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 }
 
 // HoldDir is the hold directory under root.
@@ -85,6 +91,13 @@ func ValidateHoldReason(reason string) error {
 // session id is validated before any path is built from it, and so is the
 // reason. SetAt is the current time, in UTC.
 func WriteHold(root, sessionID, reason string) (Hold, error) {
+	return WriteHoldBy(root, sessionID, reason, nil)
+}
+
+// WriteHoldBy is WriteHold with the hold naming who set it; a nil by leaves
+// the hold's attribution out. An attribution that can't stand in a record is
+// refused before anything is written.
+func WriteHoldBy(root, sessionID, reason string, by *attribution.Attribution) (Hold, error) {
 	target, err := holdPath(root, sessionID)
 	if err != nil {
 		return Hold{}, err
@@ -92,11 +105,17 @@ func WriteHold(root, sessionID, reason string) (Hold, error) {
 	if err := ValidateHoldReason(reason); err != nil {
 		return Hold{}, err
 	}
+	if by != nil {
+		if err := by.Check(ValidSessionID); err != nil {
+			return Hold{}, fmt.Errorf("the hold: %w", err)
+		}
+	}
 	hold := Hold{
-		Schema:    HoldSchema,
-		SessionID: sessionID,
-		Reason:    reason,
-		SetAt:     time.Now().UTC().Truncate(time.Second),
+		Schema:      HoldSchema,
+		SessionID:   sessionID,
+		Reason:      reason,
+		SetAt:       time.Now().UTC().Truncate(time.Second),
+		Attribution: by,
 	}
 	if err := writeHoldFile(root, target, hold); err != nil {
 		return Hold{}, err
@@ -230,6 +249,11 @@ func ReadHold(root, sessionID string) (Hold, error) {
 	}
 	if hold.SetAt.IsZero() {
 		return Hold{}, errors.New("the hold has no set_at")
+	}
+	if a := hold.Attribution; a != nil {
+		if err := a.Check(ValidSessionID); err != nil {
+			return Hold{}, fmt.Errorf("the hold: %w", err)
+		}
 	}
 	return hold, nil
 }
