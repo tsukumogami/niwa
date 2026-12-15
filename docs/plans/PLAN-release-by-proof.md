@@ -116,7 +116,22 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 5: Releases can be listed, replaced and withdrawn, and stop applying when the item moves
 
-niwa release list shows whether each release still applies, a new add replaces, withdraw removes, and a moved branch is judged again.
+**Goal**: `niwa release list <instance>` prints each release the instance holds (repository, branch, pinned commit, proof, `checked` or `unchecked (<cause>)`) and whether it still applies, comparing the pinned commit with the branch's tip read the same way `release add` reads it; a branch that moved or was deleted shows as not applying. `niwa release withdraw <instance> --repo <path> --branch <name>` removes that one release under the instance lock, whether or not it still applies, after which the branch is judged as before; withdrawing a release that doesn't exist is refused with `release-item-unknown`. A second `release add` for the same item replaces the first (`release.Put` already drops the earlier entry for the item). Step 4 made `releaseCheckAndPut` in `internal/cli/release.go` take a `releaseCheck` struct and put the verdict decision in `releaseVerdictAllows`; list and withdraw make no forge call and don't touch either. A release recorded unchecked with a bare-number proof (clone off github.com) stores the number, not a URL, so list prints the proof as stored. `release.Set` has no way to drop one item yet; `internal/release/store.go` gains one that rewrites the file through the same temp-file, fsync and rename path `Put` uses, removing the file when the last release goes.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa release list <instance>` prints one line per release with repository, branch, commit, proof, checked or `unchecked (<cause>)`, and `applies` or `doesn't apply`; an instance with none prints a line saying so.
+- [ ] After a release, a new commit on the branch makes `list` show it as not applying and `niwa cleanup` refuse naming the branch again; a second `release add` at the new commit replaces the first and `list` shows one release, applying.
+- [ ] Deleting a released branch leaves its release listed as not applying, and `withdraw` removes it.
+- [ ] `withdraw` removes one release and leaves the instance's other releases byte-for-byte as they were; after it `niwa cleanup` refuses for that branch again; a second `withdraw` of the same item is refused with `release-item-unknown` and writes nothing.
+- [ ] `withdraw` takes the instance lock and makes no forge call; `list` makes no forge call.
+- [ ] A release file the reader doesn't take as niwa's own (see `release.Load`) lists as no releases, and `withdraw` against it is refused with `release-item-unknown` without rewriting it.
+
+**Check**: Unit tests in `internal/release/release_test.go` for the drop-one-item store call (other items kept, last item removes the file, a file not niwa's own left untouched) and in `internal/cli/release_test.go` for the list lines (applies, moved, deleted, unchecked with cause) and withdraw refusals. A functional `release.feature` scenario against the fake forge: release, move the branch on, `list` shows not applying and cleanup refuses; add again and `list` shows one applying release; delete the branch and `list` shows not applying; `withdraw` removes it; a second `withdraw` refused with `release-item-unknown`; the fake forge's log shows no request from list or withdraw.
+
+**Dependencies**: Step 4
+
+**Files**: `internal/cli/release.go`, `internal/cli/release_test.go`, `internal/release/store.go`, `internal/release/release_test.go`, `test/functional/features/release.feature`, `test/functional/release_steps_test.go`
 
 ### Step 6: A session can't release
 
