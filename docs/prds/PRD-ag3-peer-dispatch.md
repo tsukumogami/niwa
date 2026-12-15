@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   Every session niwa dispatches becomes the child of the session that ran the
   dispatch. The one recorded parent link both caps what the new session may
@@ -24,7 +24,7 @@ upstream: docs/briefs/BRIEF-ag3-peer-dispatch.md
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
