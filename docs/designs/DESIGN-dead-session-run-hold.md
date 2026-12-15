@@ -99,10 +99,14 @@ that releases the run.
 This puts each judgment where the facts are. niwa owns liveness and already
 computes it; koto owns run state and readability and keeps both. Nothing
 new is read, so nothing new can be wrong, and the unreadable keep and the
-continued-elsewhere release keep working unchanged. Each repo's part is
-safe alone: a niwa that sets the value with an old command or old koto
-changes nothing, and a koto with the flag is never given it until the
-command passes it.
+continued-elsewhere release keep working unchanged. niwa's and koto's parts are
+safe alone: a niwa that sets the value with an old command changes nothing,
+and a koto with the flag is never given it until the command passes it.
+The reverse isn't safe on its own: the new command run against a koto
+without the flag fails on an unknown argument. That keeps the path, so no
+data is at risk, but the reason line becomes a usage error. The workspace's
+koto pin is the only guard, so dot-niwa's command lands only after the pin
+carries the flag.
 
 The cost is a three-repo change with an ordering, and a new piece of
 contract in the gate's environment that has to be made unforgeable. The
@@ -229,8 +233,13 @@ first-wins `add` means a listed name can't override it. Config validation
 gains a new refusal for the name in `[session.before_remove].env`; no such
 refusal exists today.
 
-**Where the bit comes from.** `removalGate.check` and `ask` take the bit
-from their caller. Each caller passes `true` only from a value its own
+**Where the bit comes from.** `removal.Verdict` today records each check
+that ran in `Checks`, and a unit reaches the gate only when the liveness
+check let it go, but the verdict doesn't say whether every mapped session
+was read rather than none being mapped. The change adds that as a field the
+liveness check fills, `SessionsEnded`, true only when at least one session
+was mapped and every one read gone on all three facts. `removalGate.check`
+and `ask` take the bit from their caller. Each caller passes `true` only from a value its own
 liveness read produced in the same call:
 
 | Step | Source of the bit |
@@ -238,8 +247,8 @@ liveness read produced in the same call:
 | reap (`pass.go`) | the `removal.Evaluate` result that let the unit go: every mapped session gone on all three facts |
 | reap-backstop | the same, from the backstop's evaluation |
 | retire (`reapOneUnit`) | the same, from its evaluation |
-| cleanup | its own reads of the agent record, a rooted worker and the process listing; the gate is asked only after all three have run, reordering if a read comes later today |
-| destroy | its preflight, only when the preflight read all three facts for every mapped session; otherwise false |
+| cleanup | its own reads of the agent record, a rooted worker and the process listing; the process listing already runs before the gate today, and the change asserts in a test that all three have run before the bit is set |
+| destroy, destroy-workspace | the shared preflight, only when it read all three facts for every mapped session; otherwise false |
 | worktree-sweep, watch-discard | always false |
 
 A unit with no mapped session gets false. So does any unit where one
@@ -282,10 +291,13 @@ niwa: 0 removes; else keeps with the last line
 
 The pieces land in an order where each is inert until the next arrives.
 
-1. **koto: the flag and the wording.** Add `--owner-ended`, change the
+1. **koto: the flag and the wording** (`src/session/needed.rs`,
+   `src/cli/session.rs`, the CLI usage guide). Add `--owner-ended`, change the
    running wording, and test every case in the PRD's unreadable list with
    and without the flag. Released alone, nothing passes the flag.
-2. **niwa: the finding.** Add the environment value, the refused name, and
+2. **niwa: the finding** (`internal/removal`, `internal/cli/removal_gate.go`
+   and its callers, the refusal in `internal/config/session.go`, the
+   session-hooks guide). Add the environment value, the refused name, and
    the per-step source of the bit. Test that only the steps listed above
    set it, that a listed or inherited value never reaches the command, and
    that destroy and cleanup set it only after reading all three facts.
@@ -306,9 +318,11 @@ would have refused, so anyone who can set it can delete a directory with
 an unfinished run in it. Four paths could carry a forged value:
 
 - niwa's own environment, if the session being removed (or anything else)
-  started niwa with `NIWA_REMOVE_SESSIONS_ENDED=1` set. niwa always sets the
-  name itself before listed names, and first-wins insertion drops any later
-  value, so an inherited value never reaches the command.
+  started niwa with `NIWA_REMOVE_SESSIONS_ENDED=1` set. The gate's
+  environment is built from an allow-list, not copied from niwa's: only
+  `PATH`, `HOME`, niwa's own values and listed names reach it, and niwa sets
+  the new name before any listed one, so an inherited value never reaches
+  the command. A test pins the allow-list.
 - The workspace's `env` list. First-wins insertion already drops a listed
   value, and the new load-time check refuses the listing outright.
 - The instance's own files. niwa reads none of them to compute the bit; it
@@ -317,14 +331,31 @@ an unfinished run in it. Four paths could carry a forged value:
   argument, not an ambient value, and it only releases runs. A person who
   can run koto by hand can already cancel the run.
 
-**Mistaken finding.** If niwa computed the bit wrongly, a live run would
-lose its directory. The run itself is not lost: it stays in koto's store
-and can be rebound or continued elsewhere. The bit is set only from the
-same evaluation that already decides removal without the gate, so a
-mistake here would already be a mistake in the removal rule.
+**Mistaken or stale finding.** Under the flag, koto no longer backs up
+niwa's liveness reading for an unfinished run, so niwa's removal rule
+becomes the only guard for it. If the bit were wrong, the instance would be
+deleted, and with it the working tree and any uncommitted work. The run's
+record survives in koto's store, but a rebind needs a directory, so the
+work in the tree is what's lost. Two things bound this. The bit comes from
+the same evaluation that already decides removal for every instance
+without an unfinished run, and the rule's repository check still keeps an
+instance whose repositories hold work it can't prove is on a remote,
+whatever the gate answers. And
+the window between reading the facts and deleting is the one every
+removal already has: the rule re-reads before removal, and `niwa resume`
+takes the same instance lock the removal steps hold. Step 2 of the plan
+confirms the lock in a test. What remains is the residual risk the owner
+accepts with this design: a session that comes back between the re-read
+and the delete, through a path that doesn't take the lock.
 
 **Unreadable koto.** Every unreadable case keeps the path with or without
 the flag, so a broken or tampered store can't turn the flag into a release.
+
+**Trusted configuration.** The gate's command comes from the workspace's
+configuration, which is trusted input today; an overlay that drops or adds
+the flag changes only what koto is asked, as editing the command already
+can. Replacing `koto` on `PATH` is a risk the gate already has and this
+change doesn't widen.
 
 **Output.** koto's new wording names a run; niwa already scrubs the
 command's last line for control characters, bidi overrides and credentials
