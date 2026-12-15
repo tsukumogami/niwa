@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A workspace owner can't reclaim a finished worker's instance when the worker
   stopped partway through a koto workflow. niwa's before-removal gate asks koto
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
