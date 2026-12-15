@@ -1,0 +1,101 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-release-by-proof.md
+milestone: "release-by-proof"
+step_count: 8
+---
+
+# PLAN: release-by-proof
+
+## Status
+
+Active
+
+## Scope Summary
+
+Lets a person release one unpushed item, named by repository and branch or
+detached worktree, on a merged GitHub pull request, so both removal engines
+let it go, and records every such removal in niwa's host store.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 runs one squash-merged branch, whose remote branch
+was deleted, through the whole path: `niwa release add` checks the pull
+request against a fake forge and writes the release, the unpushed-work scan
+matches it, `niwa cleanup` removes the instance after writing the removal
+record, and `niwa release log` reads it back. Each later step adds one
+behaviour on top: the reap and retire, the refusals, the unchecked route,
+list and withdraw, the protections against a session, the remaining item
+kinds and removal paths, and the program-facing documents.
+
+## Steps
+
+### Step 1: A released squash-merged branch lets cleanup remove its instance, and the removal is logged
+
+**Goal**: Cross the command line, the GitHub proof check, the release store in niwa's host store, the unpushed-work scan's per-ref match and the removal record, on one instance holding a branch that was squash-merged and whose remote branch was deleted.
+
+**Acceptance Criteria**:
+
+- [ ] Before any release, `niwa cleanup` refuses the instance and names the branch as pushed but not matched by content, pointing at `niwa release add`.
+- [ ] `niwa release add <instance> --repo <repo> --branch <branch> --pr <n>` exits 0 when the fake forge reports the pull request merged into the default branch with the branch tip an ancestor of its last head, and the fake forge's request log shows the pull request read and both compare calls.
+- [ ] The same command against a fake forge reporting the pull request unmerged exits non-zero with `release-not-merged`, and `niwa cleanup` still refuses naming the branch.
+- [ ] After the release, `niwa cleanup` removes the instance and its output lists the branch under `released`.
+- [ ] `niwa release log` prints one record naming the instance, repository, branch, commit, pull request and `checked`.
+- [ ] A branch in the same instance that wasn't released still makes `niwa cleanup` refuse, naming that branch.
+
+**Check**: Run the new functional scenario (`make test-functional` filtered to the release feature): a local bare repository behind a github.com clone URL and a fake forge through `NIWA_GITHUB_API_URL` take the instance from refused, to released, to removed, and `niwa release log` shows the record; the unmerged variant stays refused.
+
+**Dependencies**: None
+
+**Files**: `internal/release/`, `internal/github/pulls.go`, `internal/cli/release.go`, `internal/workspace/scan.go`, `internal/cli/cleanup.go`, `test/functional/features/release.feature`
+
+### Step 2: The reap and retire honour a release and word an unmatched pushed branch
+
+**Goal**: A unit the reap or `niwa retire` would keep only for a released branch is removed, with its removal record written before the tombstone is removed, and an unreleased pushed branch is described the same way cleanup describes it.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa retire` on an instance holding the squash-merged branch keeps it and prints that the branch is pushed but not matched by content, naming `niwa release add`.
+- [ ] After `niwa release add` for that branch, `niwa retire` removes the instance and `niwa release log` shows a record for it.
+- [ ] A branch with no upstream still reads "isn't pushed" in the retire output.
+- [ ] Moving the released branch to a new commit makes `niwa retire` keep the instance again.
+
+**Check**: Run the internal/removal unit tests for the squash-merged shape, then the functional retire scenario: kept with the new wording, released, removed, logged; then a moved branch kept again.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/removal/held.go`, `internal/removal/git.go`, `internal/removal/rule.go`, `internal/cli/pass_act.go`, `internal/cli/retire.go`
+
+### Step 3: A contradicted proof is refused with its reason word
+
+Not merged, wrong base, other repository and commit not in the pull request (including a compare 404 or 422) refuse with their reason words, and --unchecked never overrides them.
+
+### Step 4: An uncheckable proof is refused unless acknowledged per item
+
+Non-GitHub, access-denied, not-found and forge-error causes refuse with release-unchecked, and --unchecked records the release as unchecked with its cause.
+
+### Step 5: Releases can be listed, replaced and withdrawn, and stop applying when the item moves
+
+niwa release list shows whether each release still applies, a new add replaces, withdraw removes, and a moved branch is judged again.
+
+### Step 6: A session can't release
+
+The fail-closed guard refuses with release-inside-instance, the gate's command rule and protected tree refuse a gated session, and the authorizer hook refuses with release-not-authorized.
+
+### Step 7: Detached HEADs, the gone-worktree destroy and a failed record write
+
+--detached releases, the gone-worktree destroy and workspace destroy honour releases and write the record, a failed record write keeps with removal-record-unwritten, and niwa create clears a stale file.
+
+### Step 8: Programs and people can read it all
+
+The --json documents, the released member and reason words in program-results with its page test, the release guide, and the deny-list bullet naming the two stores.
+
+## Implementation Sequence
+
+The steps run in order in one pull request. Steps 3, 5 and 6 each need only
+step 1 and can be worked beside step 2; step 4 follows step 3, step 7 follows
+step 2, and step 8 comes last.
