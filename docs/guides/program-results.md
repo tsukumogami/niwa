@@ -1664,7 +1664,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
 | `busy` | retask, watch decide | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
-| `options-drift` | retask | The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake |
+| `options-drift` | retask | The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake |
 | `stray-session` | retask | Another session is rooted in the instance |
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |

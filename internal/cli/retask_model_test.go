@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -10,111 +9,192 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// Claude Code saves --model in a session's options at launch even when the
-// launch passed none: the model the session resolved (measured on Claude
-// Code 2.1.335, an alias such as opus). A launch record with no model is
-// checked against the model the transcript shows the session first ran on.
+// A person can switch a session's model or rename it after launch, and
+// Claude Code saves the new value in the session's options. Retask honours
+// the session's current setup: the saved --model and --name are never
+// compared with the launch record, before the stop or after the wake. The
+// permission mode, settings and plugin directories still are.
 
-// TestSavedOptionsModelRule pins the rule on its own.
-func TestSavedOptionsModelRule(t *testing.T) {
-	rec := workspace.LaunchRecord{PermissionMode: "default", SessionName: "w"}
-	base := []string{"--permission-mode", "default", "--name", "w"}
-	first := func(m string, err error) func() (string, error) {
-		return func() (string, error) { return m, err }
-	}
+// withSaved returns the record's saved options with flag's value replaced.
+func withSaved(rec workspace.LaunchRecord, flag, value string) []string {
+	opts := recordRespawn(rec)
+	opts[slices.Index(opts, flag)+1] = value
+	return opts
+}
+
+// TestSavedOptionsModelAndNameNotCompared pins the rule on its own.
+func TestSavedOptionsModelAndNameNotCompared(t *testing.T) {
+	rec := workspace.LaunchRecord{PermissionMode: "default", SessionName: "w", Model: "opus", Settings: `{"a":1}`}
+	noModel := rec
+	noModel.Model = ""
+	noName := rec
+	noName.SessionName = ""
 	cases := []struct {
-		name     string
-		rec      workspace.LaunchRecord
-		saved    string
-		first    func() (string, error)
-		wantFlag string
-		wantWhy  string
+		name string
+		rec  workspace.LaunchRecord
+		opts []string
 	}{
-		{name: "the full id the transcript shows", saved: "claude-opus-5-5", first: first("claude-opus-5-5", nil)},
-		{name: "an alias of the transcript's model", saved: "opus", first: first("claude-opus-5-5", nil)},
-		{name: "another alias", saved: "sonnet", first: first("claude-opus-5-5", nil), wantFlag: "--model", wantWhy: "isn't the one the session first ran on"},
-		{name: "another full id", saved: "claude-opus-5-4", first: first("claude-opus-5-5", nil), wantFlag: "--model", wantWhy: "isn't the one the session first ran on"},
-		{name: "an unknown name", saved: "op", first: first("claude-op-1", nil), wantFlag: "--model", wantWhy: "isn't the one the session first ran on"},
-		{name: "an unreadable transcript model", saved: "opus", first: first("", errors.New("no model")), wantFlag: "--model", wantWhy: "can't be read from its transcript"},
-		{name: "no reader", saved: "opus", wantFlag: "--model", wantWhy: "saved, but the record has none"},
-		{
-			// A record that names a model is compared exactly; the
-			// transcript isn't asked.
-			name: "a recorded model compared exactly", rec: workspace.LaunchRecord{PermissionMode: "default", SessionName: "w", Model: "opus"},
-			saved: "claude-opus-5-5", first: first("claude-opus-5-5", nil), wantFlag: "--model", wantWhy: "the saved value isn't the recorded one",
-		},
+		{"another model", rec, withSaved(rec, "--model", "sonnet")},
+		{"another model, joined", rec, []string{"--permission-mode", "default", "--name=w", "--model=sonnet", "--settings", rec.Settings}},
+		{"a model the record has none for", noModel, append(recordRespawn(noModel), "--model", "claude-opus-5-5")},
+		{"no saved model", rec, slices.Delete(recordRespawn(rec), 4, 6)},
+		{"another name", rec, withSaved(rec, "--name", "renamed by hand")},
+		{"a name the record has none for", noName, append(recordRespawn(noName), "--name", "named later")},
+		{"no saved name", rec, slices.Delete(recordRespawn(rec), 2, 4)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r := rec
-			if tc.rec.SessionName != "" {
-				r = tc.rec
-			}
-			opts := append(slices.Clone(base), "--model", tc.saved)
-			flag, why := savedOptionsDriftWith(opts, r, tc.first)
-			if flag != tc.wantFlag || !strings.Contains(why, tc.wantWhy) {
-				t.Errorf("drift = %q, %q; want %q, %q", flag, why, tc.wantFlag, tc.wantWhy)
+			if flag, why := savedOptionsDrift(tc.opts, tc.rec); flag != "" {
+				t.Errorf("%q drifts at %s (%s), want no drift", tc.opts, flag, why)
 			}
 		})
 	}
-}
-
-// noModelRecord is the fixture's record with no model, and saved the model
-// Claude Code saved at the launch.
-func noModelRecord(saved string) func(*retaskFixture, *retaskSetup) {
-	return func(rf *retaskFixture, s *retaskSetup) {
-		stoppedWorker(rf, s)
-		s.Record.Model = ""
-		s.Session.Respawn = append(recordRespawn(s.Record), "--model", saved)
+	// Both stay value-taking flags saved at most once.
+	for _, flag := range []string{"--model", "--name"} {
+		opts := append(recordRespawn(rec), flag, "again")
+		if got, _ := savedOptionsDrift(opts, rec); got != flag {
+			t.Errorf("a second %s drifts at %q, want %s", flag, got, flag)
+		}
+		if got, _ := savedOptionsDrift([]string{"--permission-mode", "default", "--settings", rec.Settings, flag}, rec); got != flag {
+			t.Errorf("a %s with no value drifts at %q, want %s", flag, got, flag)
+		}
 	}
 }
 
-// TestRetaskRecordWithoutModel: a worker launched with no --model is woken
-// when its saved model is the one its transcript shows, and refused, before
-// or after the wake, when it isn't or can't be read.
-func TestRetaskRecordWithoutModel(t *testing.T) {
-	for _, saved := range []string{"opus", guardModel} {
-		t.Run("passes with "+saved, func(t *testing.T) {
-			rf := newRetaskFixture(t, noModelRecord(saved))
-			rf.writeTranscriptLines(t, tUserPrompt("first task"), tAssistantEnd(guardModel))
+// TestRetaskModelChangedAfterLaunch: a worker whose saved --model isn't the
+// recorded one is woken, and the wake carries the saved model, not the
+// recorded one.
+func TestRetaskModelChangedAfterLaunch(t *testing.T) {
+	for _, live := range []bool{true, false} {
+		name := "live idle"
+		if !live {
+			name = "stopped"
+		}
+		t.Run(name, func(t *testing.T) {
+			rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+				if !live {
+					stoppedWorker(rf, s)
+				}
+				s.Session.Respawn = withSaved(s.Record, "--model", "haiku")
+			})
+			t.Setenv("ANTHROPIC_MODEL", "caller-model")
 			if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
 				t.Fatalf("retask: %v\n%s", err, stderr)
 			}
+			if got, err := rf.stub.LastWakeModel(); err != nil || got != "haiku" {
+				t.Errorf("the wake ran with ANTHROPIC_MODEL %q (%v), want the saved haiku, not the recorded %q", got, err, rf.rec.Model)
+			}
+			if _, _, wakes := actionCount(rf.stubCalls(t)); wakes != 1 {
+				t.Errorf("%d wakes ran, want 1", wakes)
+			}
 		})
 	}
-	t.Run("a mismatch refuses before the stop", func(t *testing.T) {
-		rf := newRetaskFixture(t, noModelRecord("sonnet"))
-		rf.writeTranscriptLines(t, tUserPrompt("first task"), tAssistantEnd(guardModel))
-		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-		msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift)
-		if !strings.Contains(msg, "--model") || strings.Contains(msg, "sonnet") {
-			t.Errorf("refusal names the flag and never its value: %s", msg)
+}
+
+// TestRetaskRecordWithoutModel: a worker launched with no --model, which
+// Claude Code saved the model it resolved for, is woken on that model
+// whatever its transcript shows or lacks.
+func TestRetaskRecordWithoutModel(t *testing.T) {
+	for _, lines := range [][]string{
+		{tUserPrompt("first task"), tAssistantEnd(guardModel)},
+		{tUserPrompt("first task")},
+	} {
+		rf := newRetaskFixture(t, func(rf *retaskFixture, s *retaskSetup) {
+			stoppedWorker(rf, s)
+			s.Record.Model = ""
+			s.Session.Respawn = append(recordRespawn(s.Record), "--model", "sonnet")
+		})
+		rf.writeTranscriptLines(t, lines...)
+		if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+			t.Fatalf("retask: %v\n%s", err, stderr)
 		}
-		rf.assertNoAction(t)
-	})
-	t.Run("an unreadable model refuses before the stop", func(t *testing.T) {
-		rf := newRetaskFixture(t, noModelRecord("opus"))
-		rf.writeTranscriptLines(t, tUserPrompt("first task"))
-		_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
-		msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift)
-		if !strings.Contains(msg, "can't be read from its transcript") {
-			t.Errorf("refusal: %s", msg)
+		if got, err := rf.stub.LastWakeModel(); err != nil || got != "sonnet" {
+			t.Errorf("the wake ran with ANTHROPIC_MODEL %q (%v), want the saved sonnet", got, err)
 		}
-		rf.assertNoAction(t)
-	})
-	t.Run("a mismatch after the wake refuses woke-with-drift", func(t *testing.T) {
-		rf := newRetaskFixture(t, noModelRecord("opus"))
-		rf.writeTranscriptLines(t, tUserPrompt("first task"), tAssistantEnd(guardModel))
-		after := append(recordRespawn(rf.rec), "--model", "fable")
-		data, err := json.Marshal(after)
-		if err != nil {
-			t.Fatal(err)
+	}
+}
+
+// TestRetaskModelOrNameChangedByTheWake: options the wake saved with another
+// model or name aren't drift, so the woken session is left running.
+func TestRetaskModelOrNameChangedByTheWake(t *testing.T) {
+	for flag, value := range map[string]string{"--model": "fable", "--name": "renamed by hand"} {
+		t.Run(flag, func(t *testing.T) {
+			rf := newRetaskFixture(t, nil)
+			data, err := json.Marshal(withSaved(rf.rec, flag, value))
+			if err != nil {
+				t.Fatal(err)
+			}
+			setKnob(t, rf, "WAKE_RESPAWN", string(data))
+			if _, stderr, err := rf.run(t, resumeTestInstance, retaskTestPrompt); err != nil {
+				t.Fatalf("retask: %v\n%s", err, stderr)
+			}
+			if stops, _, wakes := actionCount(rf.stubCalls(t)); stops != 1 || wakes != 1 {
+				t.Errorf("%d stops and %d wakes ran, want 1 and 1 (no stop after the wake)", stops, wakes)
+			}
+		})
+	}
+}
+
+// TestRetaskRenamedSession: a session renamed after launch is found by every
+// identifier retask takes, the recorded session name included, and woken.
+// Claude Code's listing matches the worker by session id and short id, never
+// by name, so the rename changes only the saved --name.
+func TestRetaskRenamedSession(t *testing.T) {
+	for _, target := range []string{
+		resumeTestInstance,
+		resumeTestName,
+		resumeTestSessionID,
+		retaskTestShort,
+		resumeTestDispatchID,
+	} {
+		t.Run(target, func(t *testing.T) {
+			rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+				s.Session.Respawn = withSaved(s.Record, "--name", "renamed by hand")
+			})
+			if _, stderr, err := rf.run(t, target, retaskTestPrompt); err != nil {
+				t.Fatalf("retask %s: %v\n%s", target, err, stderr)
+			}
+			wakes := wakeCalls(rf.stubCalls(t))
+			want := []string{"--bg", "--resume", resumeTestSessionID, "--", retaskTestPrompt}
+			if len(wakes) != 1 || !slices.Equal(wakes[0], want) {
+				t.Errorf("wake argv %q, want %q", wakes, want)
+			}
+			if opts := rf.savedOptions(t, retaskTestShort); !slices.Contains(opts, "renamed by hand") {
+				t.Errorf("the woken session's saved options %q lost its current name", opts)
+			}
+		})
+	}
+}
+
+// TestRetaskGuardedOptionsStillDrift: a saved permission mode or settings
+// document that isn't the recorded one still refuses with options-drift
+// before any action, alone or alongside a changed model and name.
+func TestRetaskGuardedOptionsStillDrift(t *testing.T) {
+	for _, alsoRenamed := range []bool{false, true} {
+		for _, c := range []struct{ flag, value string }{
+			{"--permission-mode", "bypassPermissions"},
+			{"--settings", `{"permissions":{"allow":["Bash"]}}`},
+		} {
+			name := c.flag
+			if alsoRenamed {
+				name += " with a new model and name"
+			}
+			t.Run(name, func(t *testing.T) {
+				rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
+					opts := withSaved(s.Record, c.flag, c.value)
+					if alsoRenamed {
+						opts[slices.Index(opts, "--model")+1] = "haiku"
+						opts[slices.Index(opts, "--name")+1] = "renamed by hand"
+					}
+					s.Session.Respawn = opts
+				})
+				_, _, err := rf.run(t, resumeTestInstance, retaskTestPrompt)
+				msg := assertRefusal(t, err, resumeTestInstance, retaskOptionsDrift)
+				if !strings.Contains(msg, c.flag) || strings.Contains(msg, c.value) {
+					t.Errorf("refusal names %s and never its value: %s", c.flag, msg)
+				}
+				rf.assertNoAction(t)
+			})
 		}
-		setKnob(t, rf, "WAKE_RESPAWN", string(data))
-		_, _, err = rf.run(t, resumeTestInstance, retaskTestPrompt)
-		msg := assertRefusal(t, err, resumeTestInstance, retaskWokeWithDrift)
-		if !strings.Contains(msg, "--model") || strings.Contains(msg, "fable") {
-			t.Errorf("refusal names the flag and never its value: %s", msg)
-		}
-	})
+	}
 }

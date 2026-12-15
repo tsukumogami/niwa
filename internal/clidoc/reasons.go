@@ -129,7 +129,7 @@ var reasons = []Reason{
 	{"held-for-person", "The session set a hold with niwa wait set, or its hold record can't be read; retask leaves it alone until the hold is lifted."},
 	{"busy", "The worker is in the middle of a turn."},
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
-	{"options-drift", "The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake."},
+	{"options-drift", "The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
