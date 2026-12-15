@@ -155,8 +155,8 @@ nothing and says when the retry is due:
 niwa watch: acme/widgets#42: Claude Code refused its launch 2 time(s) at head 4e2c6ba... (last: dispatch: launching claude: exit status 1: Workspace not trusted); the next retry is after 2026-12-14T12:15:00Z
 ```
 
-A pass that only waits out such a refusal, and stages no other review,
-fails too, naming each waiting PR with its refusal count and when the
+A pass that only waits out such a refusal, and stages nothing else (no
+other review and no document session), fails too, naming each waiting PR with its refusal count and when the
 retry is due:
 
 ```
@@ -165,8 +165,8 @@ niwa watch: Claude Code still refuses the review launch for 1 PR(s) at the same 
 
 So a launch that stays refused keeps the failure streak growing, and the
 three-failures notice fires, rather than the waiting passes resetting it.
-A pass that stages another PR's review while one waits ends ok, the wait
-still counted.
+A pass that stages another PR's review or a document session while one
+waits ends ok, the wait still counted.
 
 A new head on the PR starts over, a successful stage clears the record, and
 a PR that's no longer requested from you drops out of it. Once you've fixed

@@ -124,7 +124,7 @@ the counts end with `, held by limit <n>`. When Claude Code refused a
 review launch, they add `, launch refused <n>` and the pass is `failed`, its
 error naming each refused PR; a PR left alone while an earlier refusal's
 wait runs adds `, waiting to retry <n>`, and a pass that waited and staged
-no review is `failed` too, its error naming each waiting PR, so a refusal
+nothing is `failed` too, its error naming each waiting PR, so a refusal
 that lasts keeps the failure streak growing (see
 [watch-reviews.md](watch-reviews.md#a-refused-launch)). Inside a workspace with no
 schedule installed, status still shows the workspace's last pass, hand-run
