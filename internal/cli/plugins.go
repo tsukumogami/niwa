@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/plugin"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -65,7 +66,7 @@ func runPluginsInstall(cmd *cobra.Command, args []string) error {
 	case plugin.UpToDate:
 		fmt.Fprintln(cmd.OutOrStdout(), "niwa plugin already up to date.")
 	case plugin.Failed:
-		return fmt.Errorf("niwa plugin install failed (check ~/.claude/ permissions)")
+		return fmt.Errorf("niwa plugin install failed (check the permissions of %s)", claudeconfig.Dir(home, os.Getenv))
 	}
 	return nil
 }

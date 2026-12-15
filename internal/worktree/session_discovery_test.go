@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -44,15 +45,19 @@ func writeTranscript(t *testing.T, claudeDir, projectDirName, sessionID string) 
 }
 
 // dashEncoded is Claude Code's project directory name for cwd, spelled out
-// here rather than through the encoder so the test pins the rule.
+// here rather than through the encoder so the test pins the rule. It works
+// per character, as Claude Code does: a multi-byte character becomes one
+// '-', not one per byte.
 func dashEncoded(cwd string) string {
-	b := []byte(cwd)
-	for i, c := range b {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
-			b[i] = '-'
+	var b strings.Builder
+	for _, r := range cwd {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
 		}
 	}
-	return string(b)
+	return b.String()
 }
 
 func TestDiscoverClaudeSessionID_Tier1_EnvVar(t *testing.T) {
@@ -173,7 +178,8 @@ func TestDiscoverClaudeSessionID_Tier3_ProjectDirEncoding(t *testing.T) {
 	noClaudeConfigDir(t)
 	t.Setenv("CLAUDE_SESSION_ID", "")
 	homeDir := t.TempDir()
-	cwd := filepath.Join(t.TempDir(), "my.repo_dir")
+	// A dot, an underscore and a two-byte character, each one '-'.
+	cwd := filepath.Join(t.TempDir(), "my.repo_dir-été")
 	const sessionID = "tier3encodingabcdef"
 	writeTranscript(t, filepath.Join(homeDir, ".claude"), dashEncoded(cwd), sessionID)
 
