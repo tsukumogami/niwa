@@ -293,3 +293,65 @@ func TestSessionStateSchemaVersion(t *testing.T) {
 		t.Error("newer: v1 must not be newer, v2 must be")
 	}
 }
+
+// A file cut short holds a v2 schema string, but its schema can't be read
+// from it, so it is damaged rather than newer: it is set aside as before.
+func TestUpdateSessionStateSetsAsideATruncatedV2File(t *testing.T) {
+	root := t.TempDir()
+	data := []byte(v2StateFile[:len(v2StateFile)/2])
+	if !bytes.Contains(data, []byte(`"schema": "niwa.session-state/v2"`)) {
+		t.Fatal("the cut file lost its schema string")
+	}
+	path := writeStateBytes(t, root, stateSID, data, 0o600)
+	if err := AppendSessionLedger(context.Background(), root, stateSID, "t", LedgerKindRetask, time.Now()); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if kept, err := os.ReadFile(path + ".unreadable"); err != nil || !bytes.Equal(kept, data) {
+		t.Errorf("set-aside file = %q, %v; want the cut bytes", kept, err)
+	}
+	if st, err := ReadSessionState(root, stateSID); err != nil || st.Schema != SessionStateSchema {
+		t.Errorf("state = %+v, %v; want a fresh v1 state", st, err)
+	}
+}
+
+// A v2 file that fails v2's own strict read is still a newer niwa's file:
+// every write refuses it and leaves it byte for byte, never set aside.
+func TestSessionStateWritesRefuseAV2FileThatFailsItsRead(t *testing.T) {
+	data := []byte(strings.Replace(v2StateFile, `"kind": "outside-resume"`, `"kind": "something-new"`, 1))
+	if bytes.Equal(data, []byte(v2StateFile)) {
+		t.Fatal("the fixture didn't change")
+	}
+	ctx := context.Background()
+	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	for name, write := range map[string]func(root string) error{
+		"append": func(root string) error {
+			return AppendSessionLedger(ctx, root, stateSID, "t", LedgerKindRetask, at)
+		},
+		"checkpoint": func(root string) error {
+			return RefreshCheckpoint(ctx, root, stateSID, "t", func(SessionState) (Checkpoint, bool) {
+				return Checkpoint{ScannedSize: 1, At: at}, true
+			})
+		},
+		"move": func(root string) error {
+			return MoveSessionState(ctx, root, stateSID, "d4444444-4444-4444-8444-444444444444", "t")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			path := writeStateBytes(t, root, stateSID, data, 0o600)
+			if _, err := ReadSessionState(root, stateSID); err == nil {
+				t.Fatal("the bogus v2 file read")
+			}
+			err := write(root)
+			if !errors.Is(err, ErrSessionStateNewer) || !strings.Contains(err.Error(), SessionStateSchemaV2) {
+				t.Fatalf("err = %v; want ErrSessionStateNewer naming %s", err, SessionStateSchemaV2)
+			}
+			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, data) {
+				t.Errorf("the file changed: %q, %v", after, err)
+			}
+			if _, err := os.Stat(path + ".unreadable"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the file was set aside: %v", err)
+			}
+		})
+	}
+}
