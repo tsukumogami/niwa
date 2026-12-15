@@ -50,7 +50,7 @@ Walking skeleton. Step 1 runs one real case end to end: a session dispatched wit
 
 ### Step 2: Lowering the configured level reaches running sessions
 
-**Goal**: A bound session's level is the stricter of its record and the current effective level ceiling (machine, overlay, workspace), re-read on every check and gate decision from the same policy load as the grant. The check, the gate hook and gate explain all answer at the narrowed level and name the narrowing layer, and raising the level changes nothing.
+**Goal**: A bound session's level is the stricter of its record and the current effective level ceiling (machine, overlay, workspace), re-read on every check and gate decision from the same policy load as the grant. The check, the gate hook and gate explain all answer at the narrowed level and name the narrowing layer, and raising the level changes nothing. Step 1 put the not-held answer in `CheckBound` ahead of `Decide`, so the narrowing changes only the record's `Level` and `LevelSource` in `bindToRecord` (through a `BindReader` read of the live effective level), and a not-held point keeps its `holds ...; needs ...` source untouched.
 
 **Fixes**: tsukumogami/niwa 930 gate does not apply a lowered machine authority_level to running sessions
 
@@ -70,7 +70,7 @@ Walking skeleton. Step 1 runs one real case end to end: a session dispatched wit
 
 **Dependencies**: Step 1
 
-**Files**: `internal/authority/bind.go`, `internal/authority/bind_test.go`, `internal/cli/authority_check.go`, `internal/cli/gate_test.go`
+**Files**: `internal/authority/bind.go`, `internal/authority/bind_test.go`, `internal/cli/authority_check.go`, `internal/cli/authority_check_test.go`, `internal/cli/gate_test.go`
 
 ### Step 3: Help and guide describe the live answer
 
