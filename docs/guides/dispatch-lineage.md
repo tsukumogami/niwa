@@ -87,8 +87,8 @@ drops either copy fails at least one of them.
 
 ## Your own resource attributes are kept
 
-If your Claude Code user settings (`settings.json` under `CLAUDE_CONFIG_DIR`,
-or `~/.claude/settings.json`) set `env.OTEL_RESOURCE_ATTRIBUTES`, or the shell
+If your Claude Code user settings (`settings.json` under `CLAUDE_CONFIG_DIR`
+when it's an absolute path, or `~/.claude/settings.json`) set `env.OTEL_RESOURCE_ATTRIBUTES`, or the shell
 you dispatch from exports it, niwa carries those entries forward:
 
 1. the entries from your user settings, in their order, byte for byte;

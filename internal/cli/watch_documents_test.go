@@ -288,13 +288,13 @@ func TestStageDocument_KotoVersionOutsideRange(t *testing.T) {
 	root, home := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	stubWatchTrust(t, home, false)
-	stubKotoVersion(t, "koto 0.50.1")
+	stubKotoVersion(t, "koto 0.52.0")
 	s, key := newTestDocumentSource(t, root, true)
 	_, err := stageOneDocument(t, s)
 	if err == nil {
-		t.Fatal("Stage accepted koto 0.50.1")
+		t.Fatal("Stage accepted koto 0.52.0")
 	}
-	for _, want := range []string{"0.50.1", watch.KotoMinVersion, watch.KotoMaxVersion} {
+	for _, want := range []string{"0.52.0", watch.KotoMinVersion, watch.KotoMaxVersion} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal doesn't name %s: %v", want, err)
 		}

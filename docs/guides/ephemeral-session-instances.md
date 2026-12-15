@@ -448,6 +448,132 @@ sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
 mode goes once the session's mode changes or the session is deleted.
 
+### Previewing the over command's answers
+
+With `[session.over]` configured, `niwa reap --verdict-only` asks the over
+command what a reap would ask it, and shows the answer without acting on
+it. It asks once for each stopped unit with no valid mark that a reap would
+ask, under the unit's instance lock, with the same environment and timeout,
+and within the preview's 30 seconds. An `<instance>` argument limits the
+asks to that unit.
+
+Nothing is written. The preview writes no mark and no ledger entry, and when
+the command writes a `.niwa/retired.json` during the call, it's removed
+before the preview moves on. The command runs in its own process group, and
+whatever it leaves running is killed.
+
+A unit the command answers over is judged as if it carried the mark the
+answer would write, so its verdict is the one the next reap acts on: reap
+when nothing else keeps it, or keep with every check that still would. Any
+other answer is judged without a mark, and the unit stays kept by its
+liveness. The text form adds lines like these under the unit's name:
+
+```text
+  over command: over (exit 0): merged
+  mark it would write: marked at 2026-12-14T09:00:00Z by over (niwa 0.30.0); sessions <id>; branches tools/app main <head>
+```
+
+`not over` and `unknown` print the same way, with `mark it would write:
+none`, and an unknown answer adds niwa's note: a timeout, a signal, an exit
+status other than 0 or 1, or a mark that couldn't be built. A workspace with
+no over command shows `over command: none configured, not asked`. A unit
+whose session is working shows `not asked, its session is working`, and one
+that already carries a valid mark shows `not asked, it carries a valid mark`
+followed by that mark. Neither runs the command.
+
+`--json` carries the same in each unit's `over` object: its state, the
+answer, the exit status, the command's reason line, niwa's note and the
+mark. [program-results.md](program-results.md) lists the fields and the
+state words. Every string that came from the unit or the command is scrubbed
+first, the way the rest of the preview's evidence is.
+
+### Trimming idle build trees
+
+A unit the rule keeps still holds its build output, which a build can make
+again and which often takes most of the unit's space. When the unit's
+session is gone or stopped, an acting reap (and the pass before a dispatch)
+removes each of its idle build trees and leaves everything else: the
+instance directory, its clones, every other file and the session itself. A
+person can resume the session afterwards; the next build makes the tree
+again. A unit whose session niwa can't read as gone or stopped is never
+trimmed, and that includes a unit kept because an agent's session records
+can't be found, such as when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a
+relative path.
+
+Two `[session.removal]` keys control it:
+
+```toml
+[session.removal]
+trim = true          # the default; false turns the trim off
+trim_after = "24h"   # the default; how long a tree must go unwritten
+```
+
+`trim_after` takes a Go duration (`36h`, `90m`). A value that doesn't parse,
+or isn't positive, fails the configuration load with a message naming
+`session.removal.trim_after`, and the pass removes nothing.
+
+A build tree is a git-ignored directory in a clone that carries a
+`CACHEDIR.TAG` file starting with the standard signature line
+(`Signature: 8a477f597d28d172789f06886806bc55`), or a directory a repository
+declares as an exact path with a trailing slash:
+
+```toml
+[repos.app]
+build_trees = ["dist/"]
+```
+
+A directory with neither the tag nor a declaration is never trimmed. A build
+tree is idle, and the trim may remove it, only when all of these hold:
+
+- No process uses it as its working directory or holds a file in it open.
+  This uses the pass's one process listing (`/proc` on Linux, `lsof` on
+  macOS), and the trim takes a fresh listing again just before it removes
+  the tree. If a listing fails, nothing is trimmed.
+- No repository is anywhere inside it: no `.git` directory or file, and no
+  directory that is a git directory by its structure (a `HEAD` beside
+  `objects/` and `refs/`). A tree holding one stays, and the verdict names
+  the repository's path.
+- Nothing in it, the tree's own directory included, was written within
+  `trim_after` of the pass's start.
+
+Before each tree, the trim tries the workspace's apply lock (see below)
+without waiting, then asks the pre-removal command, when there is one, with
+`NIWA_REMOVE_STEP=trim` and the tree's path in `NIWA_REMOVE_PATH`. A refusal
+keeps the whole tree. The removal itself walks the tree from a descriptor for
+the instance, opening every directory `O_DIRECTORY|O_NOFOLLOW` and removing
+each entry relative to its parent, so a directory swapped for a link sends
+nothing outside the instance. If a `.git` entry or git directory appears in
+the tree after the checks, the walk stops there with the path named, and a
+directory on another device stops it with `another filesystem at <path>`.
+What it removed stays removed and the rest of the tree stays; the unit stays
+too, and the pass carries on to the next unit.
+
+Each tree prints one line on standard error:
+
+```
+niwa: trimmed tools/app/target/ in test-ws-7
+niwa: kept build tree tools/app/dist/ in test-ws-7: process 4242 is using it
+```
+
+and `niwa reap`'s count line carries the number trimmed:
+
+```
+niwa: reaped 0 units, trimmed 1 build tree, kept 1; 1 stopped unit not retired, 812 MiB; 0 kept-set entries due; 0 units not reached (niwa list)
+```
+
+`niwa reap --verdict-only` shows each tree the trim would remove on a
+`trim:` line, and each it would keep on a `build tree kept:` line with why;
+the JSON form carries the same in `trim` and `trim_kept` (see
+[program-results.md](program-results.md)). It removes nothing.
+
+**The apply lock.** A root `niwa apply` rewrites what the workspace's
+instances hold, so it holds an exclusive lock at
+`~/.niwa/locks/a-<workspace key>.lock` for its whole run, waiting up to ten
+minutes for another holder. The trim tries the same lock, shared and without
+waiting, before each tree. While an apply holds it, the pass trims nothing in
+that workspace, removes no file under any build tree and doesn't wait; the
+next pass tries again. An apply from inside one instance doesn't take it.
+
 ### Never reap a live instance, mapped or not
 
 Above the mapping-keyed rule sits a second, mapping-**independent** liveness
@@ -845,8 +971,20 @@ per pass, as Claude Code does:
   in that directory. Deny `~/.claude/jobs/` as well: the reap's worktree
   sweep reads it whatever `CLAUDE_CONFIG_DIR` says.
 - A relative value, one starting with `~`, or one that isn't already in its
-  clean form (a `..`, a `.`, or a repeated or trailing separator) makes niwa
-  keep every unit, since it can't tell which sessions are live.
+  clean form (a `..`, a `.`, or a repeated separator) makes niwa keep every
+  unit, since it can't tell which sessions are live. A trailing separator is
+  fine: `/srv/claude/` names the same directory as `/srv/claude`.
+- `CODEX_HOME` set to a relative value or one starting with `~` leaves niwa
+  unable to find the Codex session store, so it can't tell whether a Codex
+  worker is rooted in an instance. The reap keeps every instance that check
+  would otherwise let go, mapped or not, and its kept line names
+  `CODEX_HOME`. A leftover relative `CODEX_HOME` therefore keeps instances on
+  a host that only dispatches Claude Code, too: unset it or make it absolute.
+- A dispatch that doesn't run in the foreground finds its worker by reading
+  the agent's session store, so it refuses before it creates anything when
+  that store can't be found: `CLAUDE_CONFIG_DIR` relative for a Claude Code
+  dispatch, `CODEX_HOME` relative for a detached Codex one, or no home
+  directory for either. The refusal names the variable.
 
 **What isn't read.** ssh follows `Include`, so an included file is as much a
 part of the configuration as `~/.ssh/config` itself. niwa's credential-helper
@@ -959,6 +1097,106 @@ With no terminal it refuses with `no-terminal`, and a code that doesn't match
 with `not-confirmed`. `--json` prints a
 `niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
 [program-results.md](program-results.md) describes.
+
+## `niwa helper`
+
+```bash
+niwa helper <pid> --purpose <text>
+```
+
+A unit whose session has stopped, or been deleted, is still kept while any
+live process has its working directory inside the instance: the reap can't
+tell a worker still busy there from one that's done. That keeps a unit for as
+long as a background process its session started outlives it, such as a
+watch, a dev server or a keep-alive loop. `niwa helper` registers such a
+process so the reap leaves it out of that check.
+
+Run it from inside the instance, right after starting the process, from the
+program that started it:
+
+```bash
+some-watcher --poll 30s &
+niwa helper $! --purpose "watch the pull request for review comments"
+```
+
+niwa checks the process before it records anything, and refuses unless every
+check holds:
+
+- the working directory niwa runs in is inside an instance;
+- the process is alive;
+- it is a child of the process that runs `niwa helper`: its parent is niwa's
+  own parent, so a program can register only what it started itself;
+- its working directory is inside the instance;
+- it isn't a session process `claude agents` lists, and that listing could be
+  read;
+- it isn't niwa itself or one of niwa's ancestors.
+
+Each refusal prints one line on stderr, writes nothing and exits 1:
+
+```text
+niwa: cannot record <pid>: it is not a child of the calling process
+```
+
+The text after the colon names the check that failed. A pid that isn't a
+positive decimal number, or a missing or empty `--purpose`, is a usage error
+and exits 2. Success prints nothing.
+
+Once the checks pass, niwa takes the instance's lock, reads the process again
+(a process that ended or changed since the checks is refused), and writes
+`<instance>/.niwa/pids/<pid>.json`, mode 0600. It writes a temporary file
+first, then the record's entry in the instance's ledger under
+`~/.niwa/w-<key>/ledger/`, with writer `helper`, then renames the file into
+place. A ledger that can't be written leaves no record. niwa opens `.niwa` and
+`.niwa/pids` without following links and refuses either one when it's a link
+or isn't a directory.
+
+The record is a `niwa.pid/v1` document:
+
+| Field | Meaning |
+|-------|---------|
+| `schema` | `niwa.pid/v1` |
+| `pid` | the process id, the same number as the file name |
+| `started` | the process's start time as the operating system reports it |
+| `command` | the process's command as the operating system reports it, cut to 256 characters |
+| `purpose` | the `--purpose` text, cut to 200 characters |
+| `written_at` | when niwa wrote the record |
+
+**What the reap does with it.** A record changes nothing while the session is
+working: a live session keeps its unit whatever else runs. Once the session
+is stopped or deleted, the liveness check leaves out each live process whose
+pid and start time match a record, and every other process in the instance
+still keeps the unit. The re-read before removal and the tombstone re-check
+take fresh process listings and apply the same records, so a registered
+helper doesn't block either and an unregistered process that appears late
+still keeps the unit. A record counts only when:
+
+- it is a regular file owned by you, read without following a link and
+  without waiting on a pipe, at most 64 KiB, and decodes as `niwa.pid/v1`
+  with no unknown fields;
+- its pid matches its file name and it holds a start time;
+- the ledger holds an entry for it with writer `helper` and the record's
+  current hash.
+
+Any other record reads as absent, so a record written by hand, or one edited
+after niwa wrote it, keeps its process counting and the unit kept. So does a
+reused pid: a new process that took the pid has another start time. The
+liveness verdict names the process (`a live process has its working directory
+in the instance: pid <pid> in <dir>`).
+
+**niwa never signals a helper.** The reap stops no process, registered or
+not. A registered helper goes on running after its instance is removed, with
+a working directory that no longer exists, and ends on its own: when it
+exits, when its parent ends it, or when what it watches goes away with the
+instance. A helper that would run forever should watch for its instance's
+directory and exit once it's gone.
+
+**Under a sandbox that denies writes to `~/.niwa/`.** The section
+[What to deny the agent writes to](#what-to-deny-the-agent-writes-to) asks for
+`~/.niwa/` to be denied to the agent. A `niwa helper` the agent runs inside
+that sandbox can't write the ledger, so it refuses with `the record could not
+be written` and leaves no record. The helper isn't registered and keeps its
+unit until it ends, as any process would. That's the safe side: the unit
+stays, and goes at a later reap once the process has exited.
 
 ## The reap key and the on-reap command
 

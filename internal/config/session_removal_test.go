@@ -1,8 +1,10 @@
 package config
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 const removalTestHeader = "[workspace]\nname = \"x\"\n"
@@ -197,6 +199,50 @@ func TestRepoBuildTreesParse(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "repos.app.build_trees[1]: ") {
 				t.Fatalf("Parse error = %q, want it to name repos.app.build_trees[1]", err)
+			}
+		})
+	}
+}
+
+func TestSessionRemovalTrimSettings(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		wantTrim  bool
+		wantAfter time.Duration
+		wantErr   string
+	}{
+		{name: "defaults", body: "", wantTrim: true, wantAfter: 24 * time.Hour},
+		{name: "trim off", body: "[session.removal]\ntrim = false\n", wantTrim: false, wantAfter: 24 * time.Hour},
+		{name: "trim on", body: "[session.removal]\ntrim = true\n", wantTrim: true, wantAfter: 24 * time.Hour},
+		{name: "trim after", body: "[session.removal]\ntrim_after = \"36h\"\n", wantTrim: true, wantAfter: 36 * time.Hour},
+		{name: "trim after not a duration", body: "[session.removal]\ntrim_after = \"a day\"\n", wantErr: "session.removal.trim_after"},
+		{name: "trim after zero", body: "[session.removal]\ntrim_after = \"0s\"\n", wantErr: "session.removal.trim_after"},
+		{name: "trim after negative", body: "[session.removal]\ntrim_after = \"-1h\"\n", wantErr: "session.removal.trim_after"},
+		{name: "trim after blank", body: "[session.removal]\ntrim_after = \"  \"\n", wantErr: "session.removal.trim_after"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Parse([]byte(removalTestHeader + tc.body))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Parse error = %v, want one naming %q", err, tc.wantErr)
+				}
+				var settingsErr *RemovalSettingsError
+				if !errors.As(err, &settingsErr) {
+					t.Fatalf("Parse error = %T, want a RemovalSettingsError so the pass removes nothing", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			r := result.Config.Session.Removal
+			if got := r.TrimEnabled(); got != tc.wantTrim {
+				t.Errorf("TrimEnabled() = %v, want %v", got, tc.wantTrim)
+			}
+			if got := r.TrimAfterDuration(); got != tc.wantAfter {
+				t.Errorf("TrimAfterDuration() = %v, want %v", got, tc.wantAfter)
 			}
 		})
 	}

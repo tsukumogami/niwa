@@ -1056,7 +1056,7 @@ func TestDecideKotoFailed(t *testing.T) {
 	})
 	t.Run("koto outside the supported versions", func(t *testing.T) {
 		f := setupDecide(t)
-		stubKotoVersion(t, "koto 0.50.0")
+		stubKotoVersion(t, "koto 0.51.1")
 		_, _, err := runDecide(t, false, decideTestHandle, "accept")
 		if decideWord(err) != decideKotoFailed {
 			t.Fatalf("err = %v, want koto-failed", err)

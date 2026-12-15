@@ -220,6 +220,18 @@ func TestTombstoneLockPath_UsesTheWorkspaceKeyDigits(t *testing.T) {
 	}
 }
 
+func TestApplyLockPath_UsesTheWorkspaceKeyDigits(t *testing.T) {
+	root := t.TempDir()
+	home := t.TempDir()
+	key := strings.TrimPrefix(hostdir.WorkspaceKey(root), "w-")
+	if want, got := filepath.Join(home, ".niwa", "locks", "a-"+key+".lock"), ApplyLockPath(home, root); got != want {
+		t.Fatalf("ApplyLockPath = %s, want %s", got, want)
+	}
+	if ApplyLockPath(home, root) == TombstoneLockPath(home, root) {
+		t.Fatal("the apply lock and the tombstone lock share a file")
+	}
+}
+
 func TestDestroyInstance_RefusesASymlinkedInstance(t *testing.T) {
 	root := destroySetupWorkspace(t)
 	target := destroySetupInstance(t, t.TempDir(), "target")

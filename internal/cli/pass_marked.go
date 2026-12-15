@@ -157,10 +157,10 @@ func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time
 		return rereadLiveness(workspaceRoot, t, jobsDir, at)
 	}
 	if removal.InstanceHasJobBesides(jobsDir, t.InstancePath, stopped) {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if _, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(), t.InstancePath, at, stopped); recorded {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+	if reason, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(), t.InstancePath, at, stopped); recorded {
+		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessStopped, "its session is stopped"
 }
