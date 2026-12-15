@@ -210,6 +210,36 @@ func TestLeaveUserConfig_WritesLaunchPlugins(t *testing.T) {
 	}
 }
 
+// TestReviewInstance_WritesLaunchPlugins checks that an instance niwa watch
+// provisions gets the list with leave_user_config off, since a document
+// session staged there takes its workflow plugin from it, that a later apply
+// of it keeps the list, and that an ordinary instance still gets none.
+func TestReviewInstance_WritesLaunchPlugins(t *testing.T) {
+	f := newTrustFixture(t)
+	f.applier.ReviewInstance = true
+	f.mustCreate(t, f.writeConfig(t, ""))
+
+	lp, err := ReadLaunchPlugins(f.instanceRoot)
+	if err != nil {
+		t.Fatalf("ReadLaunchPlugins after a review create with the setting off: %v", err)
+	}
+	if len(lp.Plugins) == 0 || lp.Plugins[len(lp.Plugins)-1].Name != agentplan.NiwaPluginTreeName {
+		t.Errorf("plugins = %+v, want niwa's own last", lp.Plugins)
+	}
+
+	f.applier.ReviewInstance = false
+	f.mustApply(t, f.writeConfig(t, ""))
+	if _, err := ReadLaunchPlugins(f.instanceRoot); err != nil {
+		t.Errorf("a later apply of the review instance removed its list: %v", err)
+	}
+
+	other := newTrustFixture(t)
+	other.mustCreate(t, other.writeConfig(t, ""))
+	if _, err := os.Stat(LaunchPluginsPath(other.instanceRoot)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an ordinary instance with the setting off got a list: %v", err)
+	}
+}
+
 func removeOrFail(t *testing.T, path string) {
 	t.Helper()
 	if err := os.Remove(path); err != nil {

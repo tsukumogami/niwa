@@ -156,6 +156,11 @@ func installWatchCharFakes(t *testing.T) *watchCharFakes {
 		if err := writeMinimalInstanceState(dir); err != nil {
 			return provisionResult{}, err
 		}
+		// Apply lists the declared plugins' copies for every instance watch
+		// provisions; the workspace these fakes stand for declares the
+		// workflow plugin a document session needs.
+		copyPath := placeManagedDocPlugin(t, dir, docPluginName, "scope")
+		writeDocLaunchPlugins(t, dir, []workspace.LaunchPlugin{{Name: docPluginName, Root: copyPath}}, nil)
 		f.provisioned = watchCharProvision{root: root, namePrefix: namePrefix, sep: sep, path: dir}
 		return provisionResult{Name: name, Path: dir}, nil
 	}

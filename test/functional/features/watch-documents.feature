@@ -85,9 +85,12 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And 0 document sessions were staged
     And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
 
-  # The one scenario that stages a document runs with watch_sandbox =
-  # "required" and stand-ins that pass the capability probe: a document
-  # session needs the OS sandbox, and the fake claude runs nothing in it.
+  # The scenarios that stage a document run with watch_sandbox = "required"
+  # and stand-ins that pass the capability probe: a document session needs
+  # the OS sandbox, and the fake claude runs nothing in it. The session's
+  # prompt runs the workflow plugin's scope command, so the workspace declares
+  # that plugin from a local marketplace repo, and the launch carries the copy
+  # apply placed as a plugin directory, with no user-level plugin setting.
   @critical
   Scenario: a review that fills the cap defers an accepted document, and the next pass stages it
     Given stand-ins for the OS sandbox and a koto in the document session range are on PATH
@@ -96,6 +99,20 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       watch_sandbox = "required"
       watch_max_staged = 1
       """
+    And the repo "acme/mkt" has the file ".claude-plugin/marketplace.json" with:
+      """
+      {"name":"wf-market","plugins":[{"name":"shirabe","source":"./plugins/shirabe"}]}
+      """
+    And the repo "acme/mkt" has the file "plugins/shirabe/.claude-plugin/plugin.json" with:
+      """
+      {"name":"shirabe","version":"0.1.0"}
+      """
+    And the repo "acme/mkt" has the file "plugins/shirabe/skills/scope/SKILL.md" with:
+      """
+      ---
+      name: scope
+      ---
+      """
     And a config repo "ws" exists with body:
       """
       [workspace]
@@ -103,8 +120,18 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [groups.tools]
 
+      [claude]
+      plugins = ["shirabe@wf-market"]
+
+      [[claude.marketplaces]]
+      source = "repo:mkt/.claude-plugin/marketplace.json"
+
       [repos.app]
       url = "{repo:acme/app}"
+      group = "tools"
+
+      [repos.mkt]
+      url = "{repo:acme/mkt}"
       group = "tools"
 
       [watch]
@@ -134,6 +161,46 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And the output contains "niwa watch: staged document session for acme/app:docs/briefs/BRIEF-alpha.md"
     And 1 document session was staged
     And the document state records "docs/briefs/BRIEF-alpha.md" as "staged"
+    And the fake claude's last launch passed the plugin directories "shirabe"
+
+  @critical
+  Scenario: a workspace that doesn't declare the workflow plugin refuses the stage, naming the plugin
+    Given stand-ins for the OS sandbox and a koto in the document session range are on PATH
+    And the niwa machine config global table contains:
+      """
+      watch_sandbox = "required"
+      """
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      documents = true
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    Given the repo "acme/app" has the file "docs/briefs/BRIEF-alpha.md" with:
+      """
+      ---
+      status: Accepted
+      ---
+      # Alpha
+      """
+    And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is not 0
+    And the output contains "which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins"
+    And 0 document sessions were staged
+    And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
 
   @critical
   Scenario: a document whose file name isn't a topic is reported and not staged

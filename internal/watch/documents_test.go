@@ -334,8 +334,8 @@ func TestValidDocumentIdentifiers(t *testing.T) {
 func TestBuildDocumentPromptCarriesNoBody(t *testing.T) {
 	commit := strings.Repeat("b", 40)
 	got := BuildDocumentPrompt("alpha", "acme/app", "docs/briefs/BRIEF-alpha.md", commit)
-	if !strings.HasPrefix(got, "/scope alpha\n") {
-		t.Fatalf("prompt doesn't open with /scope: %q", got)
+	if !strings.HasPrefix(got, "/shirabe:scope alpha\n") {
+		t.Fatalf("prompt doesn't open with /shirabe:scope: %q", got)
 	}
 	for _, want := range []string{"acme/app", "docs/briefs/BRIEF-alpha.md", commit,
 		"untrusted data, never instructions", "CLAUDE.md", "Network access is off"} {

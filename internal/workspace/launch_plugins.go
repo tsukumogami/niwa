@@ -15,7 +15,8 @@ import (
 )
 
 // LaunchPluginsFile is the name of the plugin list apply writes under the
-// instance's .niwa directory when [claude] leave_user_config is on.
+// instance's .niwa directory when [claude] leave_user_config is on, and in
+// every instance niwa watch stages a session in.
 const LaunchPluginsFile = "launch-plugins.json"
 
 // LaunchPluginsSchema is the schema the plugin list carries.
@@ -100,16 +101,25 @@ func buildLaunchPlugins(entries []string, trees []agentplan.PluginTree, niwaRoot
 }
 
 // syncLaunchPlugins brings an instance's plugin list in line with the
-// effective config. With leave_user_config on it materializes niwa's own tree
-// in the instance and writes the list from the config's plugin entries and
-// the trees apply resolved; a tree that couldn't be materialized is a warning
-// and its name goes under unresolved, which a dispatch then refuses on. With
-// the setting off it removes a list an earlier apply left.
+// effective config. With leave_user_config on, or for an instance niwa watch
+// stages a session in (review), it materializes niwa's own tree in the
+// instance and writes the list from the config's plugin entries and the trees
+// apply resolved; a tree that couldn't be materialized is a warning and its
+// name goes under unresolved, which a dispatch then refuses on. Otherwise it
+// removes a list an earlier apply left.
+//
+// A review instance gets the list whatever leave_user_config says because a
+// staged document session's prompt runs a plugin's command, and the launch
+// has to carry that plugin itself: what Claude Code installs from the
+// instance's enabledPlugins is best effort and can arrive after the prompt
+// runs. The list is still kept off other instances: when dispatch can't read
+// an instance's state file, it takes a list it finds there as the setting
+// being on.
 //
 // Nothing here writes outside the instance, so unlike deliverNiwaPlugin it
 // doesn't wait on a developer home.
-func (a *Applier) syncLaunchPlugins(instanceRoot string, cfg *config.WorkspaceConfig, entries []string, trees []agentplan.PluginTree, warnings *[]string) error {
-	if !cfg.LeavesUserConfig() {
+func (a *Applier) syncLaunchPlugins(instanceRoot string, cfg *config.WorkspaceConfig, review bool, entries []string, trees []agentplan.PluginTree, warnings *[]string) error {
+	if !cfg.LeavesUserConfig() && !review {
 		return removeLaunchPlugins(instanceRoot)
 	}
 	niwaRoot, err := ensureNiwaPluginTree(instanceRoot)
