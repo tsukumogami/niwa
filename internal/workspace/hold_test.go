@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -246,5 +247,18 @@ func TestHoldPersonAsked(t *testing.T) {
 	moved, err := ReadHold(root, to)
 	if err != nil || moved.PersonTurn == nil || *moved.PersonTurn || moved.PersonAsked() {
 		t.Errorf("moved hold = %+v, %v; want person_turn false kept", moved, err)
+	}
+	if moved.Attribution == nil || *moved.Attribution != agent {
+		t.Errorf("moved attribution = %+v, want %+v kept", moved.Attribution, agent)
+	}
+
+	// The locked move keeps them too.
+	back := "c4444444-4444-4444-8444-444444444444"
+	if ok, err := MoveHoldLocked(context.Background(), root, to, back, "test"); err != nil || !ok {
+		t.Fatalf("MoveHoldLocked = %v, %v", ok, err)
+	}
+	moved, err = ReadHold(root, back)
+	if err != nil || moved.PersonTurn == nil || *moved.PersonTurn || moved.Attribution == nil || *moved.Attribution != agent {
+		t.Errorf("locked move's hold = %+v, %v; want attribution and person_turn kept", moved, err)
 	}
 }

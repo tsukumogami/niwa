@@ -191,9 +191,30 @@ func writeHoldFile(root, target string, hold Hold) error {
 	return nil
 }
 
+// MoveHoldLocked is MoveHold under toID's hold lock, so a hold that lands
+// under toID waits for a niwa wait clear between its check and its removal
+// there. fromID's lock isn't taken: resume moves the hold after
+// MoveSessionState has removed fromID's lock file, and taking the lock would
+// make it again for an id the session no longer runs as. A clear on fromID
+// meanwhile removes at most the hold it checked, and the move has copied it
+// to toID or finds nothing. holder names the mover in the lock file; an error
+// wrapping ErrSessionStateBusy says the lock wasn't taken and nothing moved.
+func MoveHoldLocked(ctx context.Context, root, fromID, toID, holder string) (bool, error) {
+	if fromID == toID {
+		return false, nil
+	}
+	releaseTo, err := LockHold(ctx, root, toID, holder)
+	if err != nil {
+		return false, err
+	}
+	defer releaseTo()
+	return MoveHold(root, fromID, toID)
+}
+
 // MoveHold moves fromID's hold to toID, for a resume that Claude Code
-// reported under a new session id, keeping its reason and set time, and
-// reports whether there was one to move. A session with no hold gets false
+// reported under a new session id, keeping every field but the session id
+// (its reason, set time, attribution and person_turn), and reports whether
+// there was one to move. It takes no lock; MoveHoldLocked does. A session with no hold gets false
 // and nil. A hold under fromID that fails its strict read is left where it
 // is, with an error, and so is everything when anything already sits at
 // toID's path: the move never overwrites.

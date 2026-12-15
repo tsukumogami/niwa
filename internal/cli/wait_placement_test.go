@@ -333,6 +333,53 @@ func TestWaitClearKeepsAHoldSetAfterItsCheck(t *testing.T) {
 	}
 }
 
+// The same holds for a resume's move. An agent clearing a session with no
+// hold, its check passed, doesn't remove a person's hold that a resume moves
+// onto that id before the removal: the move waits for the clear, and the
+// person's hold is there after both.
+func TestWaitClearKeepsAHoldMovedInAfterItsCheck(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	const newID = "f1111111-1111-4111-8111-111111111111"
+	if _, err := workspace.WriteHoldBy(f.root, modeTestSession, "a person's question", &suitePerson); err != nil {
+		t.Fatal(err)
+	}
+	agent := attribution.Attribution{Kind: attribution.Agent, Session: newID, Evidence: "caller key"}
+	placeAs(t, agent)
+
+	moved := make(chan error, 1)
+	old := afterHoldCheck
+	t.Cleanup(func() { afterHoldCheck = old })
+	afterHoldCheck = func() {
+		go func() {
+			_, err := workspace.MoveHoldLocked(context.Background(), f.root, modeTestSession, newID, "test")
+			moved <- err
+		}()
+		// Give the move time to reach the lock; without it, the hold would
+		// land here and the removal below would take it.
+		time.Sleep(200 * time.Millisecond)
+	}
+	out, err := f.wait(t, "clear")
+	if err != nil {
+		t.Fatalf("wait clear: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, `"cleared":false`) {
+		t.Errorf("document = %s, want nothing cleared", out)
+	}
+	if err := <-moved; err != nil {
+		t.Fatal(err)
+	}
+	hold, err := workspace.ReadHold(f.root, newID)
+	if err != nil {
+		t.Fatalf("the person's hold moved in after the check is gone: %v", err)
+	}
+	if hold.Reason != "a person's question" || hold.Attribution == nil || !hold.Attribution.IsPerson() {
+		t.Errorf("hold = %+v, want the person's", hold)
+	}
+	if f.held(t, modeTestSession) {
+		t.Error("the hold is still under the old id")
+	}
+}
+
 // A subtree that can't be read refuses an agent's --session with
 // state-unknown, for mode set and wait clear, and changes nothing.
 func TestSubtreeUnreadableIsStateUnknown(t *testing.T) {
