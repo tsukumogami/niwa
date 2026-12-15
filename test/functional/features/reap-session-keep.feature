@@ -149,13 +149,13 @@ Feature: niwa reap keeps a unit whose session is in use
     And the dispatch session "c5000002-0000-4000-8000-000000000002" has exited
     And the dispatch session "c5000003-0000-4000-8000-000000000003" has exited
     And the dispatch session "c5000004-0000-4000-8000-000000000004" has exited
-    When I run "niwa retire c5000001-0000-4000-8000-000000000001" from the workspace root
+    When I run "niwa retire c5000001-0000-4000-8000-000000000001" under a pty
     Then the exit code is 0
-    When I run "niwa retire c5000002-0000-4000-8000-000000000002" from the workspace root
+    When I run "niwa retire c5000002-0000-4000-8000-000000000002" under a pty
     Then the exit code is 0
-    When I run "niwa retire c5000003-0000-4000-8000-000000000003" from the workspace root
+    When I run "niwa retire c5000003-0000-4000-8000-000000000003" under a pty
     Then the exit code is 0
-    When I run "niwa retire c5000004-0000-4000-8000-000000000004" from the workspace root
+    When I run "niwa retire c5000004-0000-4000-8000-000000000004" under a pty
     Then the exit code is 0
     When I run "niwa reap --verdict-only --json" from the workspace root
     Then the exit code is 0
@@ -218,13 +218,13 @@ Feature: niwa reap keeps a unit whose session is in use
     And the output contains "is now interactive (set by a person"
     Given session "d5000002-0000-4000-8000-000000000002" holds a wait record with reason "needs the release token" set "1h" ago
     And session "d5000003-0000-4000-8000-000000000003" has a person's turn "1h" ago in its transcript
-    When I run "niwa retire d5000001-0000-4000-8000-000000000001" from the workspace root
+    When I run "niwa retire d5000001-0000-4000-8000-000000000001" under a pty
     Then the exit code is 0
-    When I run "niwa retire d5000002-0000-4000-8000-000000000002" from the workspace root
+    When I run "niwa retire d5000002-0000-4000-8000-000000000002" under a pty
     Then the exit code is 0
-    When I run "niwa retire d5000003-0000-4000-8000-000000000003" from the workspace root
+    When I run "niwa retire d5000003-0000-4000-8000-000000000003" under a pty
     Then the exit code is 0
-    When I run "niwa retire d5000004-0000-4000-8000-000000000004" from the workspace root
+    When I run "niwa retire d5000004-0000-4000-8000-000000000004" under a pty
     Then the exit code is 0
     And the unit of session "d5000004-0000-4000-8000-000000000004" still exists
     When I run "niwa reap --verdict-only --json" from the workspace root

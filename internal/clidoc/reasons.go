@@ -45,10 +45,6 @@ const ReasonPersonTurnRequired = "person-turn-required"
 // a hold.
 const ReasonPersonSet = "person-set"
 
-// ReasonCallerUnplaced is the reason a command that places its caller gives
-// when niwa can place it neither as a person nor as an agent.
-const ReasonCallerUnplaced = "caller-unplaced"
-
 // The reasons the host-wide listings and the folder check give. Retask,
 // resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
 // working directory.
@@ -88,8 +84,15 @@ const (
 	ReasonRepoPathOccupied     = "repo-path-occupied"
 )
 
+// ReasonCallerUnplaced is the reason a command that places its caller (niwa
+// mode set, niwa wait clear and niwa retire) gives when niwa can't place it:
+// nothing marks it an agent, but an ancestor couldn't be read or it has no
+// controlling terminal.
+const ReasonCallerUnplaced = "caller-unplaced"
+
 // The reasons only niwa retire gives. It gives session-running, concurrency,
-// state-unknown, not-dispatched and instance-gone too.
+// state-unknown, not-dispatched, instance-gone, caller-unplaced,
+// unbound-session and session-context too.
 const (
 	ReasonInsideInstance = "inside-instance"
 	ReasonNotOver        = "not-over"
@@ -154,7 +157,7 @@ var reasons = []Reason{
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
-	{ReasonInsideInstance, "niwa retire was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one."},
+	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
 	{ReasonNoTerminal, "--override-not-over needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
@@ -163,13 +166,13 @@ var reasons = []Reason{
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// Wait.
-	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa wait clear and niwa mode set, the caller is an agent session no caller key identifies as one niwa dispatch started in the workspace."},
+	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa wait clear, niwa mode set and niwa retire, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "An agent session named, with --session, a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched."},
+	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused."},
 	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
 	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
-	{ReasonCallerUnplaced, "niwa can place the caller neither as a person nor as an agent session, so the command acts on nothing."},
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},

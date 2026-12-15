@@ -889,32 +889,51 @@ done without waiting for a reap pass to ask the over command. The target names
 the session the way `niwa stop` takes it: instance name, instance path,
 session id, session name, short id or dispatch id.
 
-It runs from a shell outside the workspace's instances. It refuses from a
-working directory inside one, with `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set,
-and from under a process whose working directory is inside one, so a session
-can't retire the instance it runs in. When the process listing can't be read,
-retire skips the check of the processes it runs under, and the environment and
-working-directory checks still apply. It refuses an instance no dispatched
-session is mapped to, and a session that is still working; stop it first with
-`niwa stop`.
+retire places its caller first. A person at a terminal may retire any
+dispatched session's instance. A dispatched session that niwa identifies by its
+caller key may retire the sessions in its own dispatch subtree, and the mark
+records it as that session. An agent niwa can't identify, an agent naming a
+session outside its subtree, and a caller niwa can't place (no controlling
+terminal, or an ancestor it can't read) are refused; ask a person. Unsetting
+variables doesn't make an agent a person: niwa reads the process tree, not
+only the caller's environment.
 
-Under the instance's lock, taken without waiting, retire writes the unit's
-mark (writer `retire`) and takes that one unit through the steps a reap pass
+It refuses with `NIWA_REAP_KEY` set, and when its working directory, or the
+working directory of a process it runs under, is inside the instance it would
+remove. An agent's own instance is no reason to refuse when it isn't the
+target. When niwa can't tell, because the instances can't be enumerated, the
+process listing can't be read, or a process it runs under can't be accounted
+for, retire refuses. A process withheld from this user (another user's, or
+one the kernel withholds, such as sshd's session process or `systemd --user`)
+is read past, as caller placement reads past it. Any process can make itself
+withheld without privilege, so this doesn't stop a determined agent; it's the
+same residual as placement's, and only worker sandboxing closes it. It refuses an instance no dispatched session is mapped
+to, and a session that is still working; stop it first with `niwa stop`.
+
+Under the instance's lock, taken without waiting, retire runs the working
+directory check, writes the unit's mark (writer `retire`, with who marked it)
+and takes that one unit through the steps a reap pass
 takes a marked unit: the removal rule, the launch-record check, the pre-removal
 command asked with step `retire`, the session vet and the removal. It passes no
 force flag and stops no process. Then it prints one of:
 
 - `niwa: retired <name> and removed it`
-- `niwa: retired <name>; kept by <check>: <paths>`, or the check's evidence when
-  it names no paths, with an `also kept by` line for each further check
-- `niwa: retired <name>; kept by a disagreement: <step> refused: <message>`
+- `niwa: retired <name> (marked by <who>); kept by <check>: <paths>`, or the
+  check's evidence when it names no paths, with an `also kept by` line for each
+  further check
+- `niwa: retired <name> (marked by <who>); kept by a disagreement: <step>
+  refused: <message>`
+
+`<who>` is `a person` or `agent <session id>`.
 
 A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
 another niwa command holds refuses and writes no mark; try again once it's
 done.
 
 When the over command's last answer for the unit was not over, retire refuses
-unless `--override-not-over` is given. With it, retire shows the answer on the
+unless `--override-not-over` is given. Only a person may override; an agent is
+refused before any code is asked for, even with a terminal. With it, retire
+shows the answer on the
 controlling terminal and asks for a code it prints there; nothing else gives
 that answer, and with no terminal it refuses. `--json` prints a
 `niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
