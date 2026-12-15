@@ -215,10 +215,13 @@ the repository's remotes, whether or not that remote branch still exists.
 - **R9. Only niwa-written releases count.** niwa holds release records in
   its own host store, outside the instance directory. Nothing the released
   session, or the session whose instance is being removed, can write may
-  create, alter or forge a release record or a removal record: niwa's write
-  guard refuses such a write, and `niwa release add` and
-  `niwa release withdraw` refuse with `release-inside-instance` when run from
-  inside the instance they name or from a dispatched session. A file placed
+  create, alter or forge a release record or a removal record. For a
+  session under niwa's gate, the gate refuses both a write to these records
+  and a `niwa release add` or `niwa release withdraw`; under the documented
+  sandbox write rule, the same writes are refused, including those of a
+  niwa the session starts. `niwa release add` and `niwa release withdraw`
+  also refuse with `release-inside-instance` when run from inside the
+  instance they name or from a dispatched session. A file placed
   anywhere inside the instance releases nothing, and a record niwa can't read
   as its own (malformed, for another instance, or for an earlier instance of
   the same name) releases nothing; the item is judged as before.
@@ -397,8 +400,9 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] `niwa release add` and `niwa release withdraw` run with the working
       directory inside the named instance, or with `NIWA_DISPATCH_ID` set,
       are refused with `release-inside-instance` and write nothing.
-- [ ] niwa's write guard, asked about a write to the release store or the
-      removal store from a dispatched session, refuses it.
+- [ ] niwa's gate, asked about a write to the release store or the removal
+      store from a dispatched session, refuses it, and refuses
+      `niwa release add` and `niwa release withdraw` from that session.
 - [ ] A release store entry left from an earlier instance of the same name
       releases nothing for the new instance.
 - [ ] A release record in the release store's format, placed inside the
@@ -468,7 +472,7 @@ github.com and a fake forge, unless it says otherwise.
   repository's pull request, which niwa can't tell apart from a pull request
   that doesn't exist. Both read as `release-unchecked` with cause
   `not-found` (R6).
-- A process running as the same user that neither niwa's write guard nor a
+- A process running as the same user that neither niwa's gate nor a
   sandbox write rule covers can write niwa's host store, as it can write
   every other record niwa keeps there. The guarantee in R9 holds for
   sessions launched under the guard or the documented sandbox rules.

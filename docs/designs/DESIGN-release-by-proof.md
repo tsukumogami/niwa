@@ -143,7 +143,8 @@ by temp file, fsync and rename. The file names the instance and its creation
 time, read through `removal.InstanceCreated` (the ledger's own binding), and
 holds one entry per item: repository (slash path inside the instance), kind
 (`branch` or `detached`), the branch name or worktree path, commit, proof,
-`checked` or `unchecked` with its cause, `released_by`, niwa version and
+`checked` or `unchecked` with its cause, the API base when
+`NIWA_GITHUB_API_URL` overrode the default, `released_by`, niwa version and
 release time. There is no hash and no copy inside the instance.
 
 The reader doesn't follow symlinks, checks the owner, caps the size and
@@ -168,8 +169,10 @@ under the instance lock after the last pre-removal check: in the reap and
 retire right before the tombstone is removed (`pass_act.go`,
 `removeTombstoneFunc`), and in destroy and cleanup right before
 `os.RemoveAll` (`destroy.go`). A failed write keeps the instance with the
-new reason `removal-record-unwritten`. `niwa release log` prunes records
-older than 30 days when it runs.
+new reason `removal-record-unwritten`. The write fsyncs the file and then
+the directory, so a crash after deletion can't lose the record.
+`niwa release log` prunes records whose own `removed_at` is more than 30
+days old when it runs, and never prunes a record it can't parse.
 
 #### Alternatives Considered
 
@@ -234,13 +237,23 @@ When niwa can't check:
 - a clone URL or proof URL not on github.com gives `not-github`, with no
   call made;
 - a 401 or 403 gives `access-denied`;
-- a 404 gives `not-found`;
-- a 5xx, a timeout, a body over 1 MiB, a decode failure or a network error
-  gives `forge-error`.
+- a 404 on the repository or pull request read (calls 1 and 2) gives
+  `not-found`;
+- a 404 or 422 on a compare call (calls 3 and 4) gives
+  `release-commit-not-in-pr`: the forge holds the pull request but doesn't
+  know the commit, so the item's commit never reached the forge. This is a
+  contradiction, so `--unchecked` can't override it;
+- any other non-2xx status (a 429 or a 5xx, for example), a timeout, a body
+  over 1 MiB, a decode failure or a network error gives `forge-error`.
 
 Every call has a 20-second context timeout and reads through a 1 MiB limit.
 The token comes from `removal.Env.GitHubToken`, which tries `GITHUB_TOKEN`,
-then `GH_TOKEN`, then `gh` found outside the workspace.
+then `GH_TOKEN`, then `gh` found outside the workspace, and is sent only to
+the API base in use. Call 1 is skipped when the pull request's base
+repository is the clone repository itself, since it's needed only to learn
+the fork parent and its default branch; the pull request read already
+carries `base.repo.default_branch`. The 20-second bound is a package
+variable that tests shorten (PRD R17).
 
 #### Alternatives Considered
 
@@ -284,19 +297,23 @@ exactly.
 
 - **Removal rule.** After its live-tip and store checks, `checkHeld` moves
   each ref still in `pending` that the set matches to a new `released` list.
-  `Check` gains `Released []release.Item`. `BranchHeld` calls `checkHeld`,
-  so the forced destroy needs no other change. The early keeps (no clone
+  `Check` gains `Released []release.Release`, carrying everything the
+  removal record needs. `BranchHeld`, which the gone-worktree destroy
+  (`internal/cli/worktree_destroy_gone.go`) calls, takes the set as a new
+  argument and returns the released items beside `absent` and `keep`, so
+  that caller can write the removal record before deleting the branch. The early keeps (no clone
   URL, unreachable proof remote, unusable store) still keep.
 - **Unpushed-work scan.** `scanRepo` passes the repository's
   instance-relative name to `scanBranches` and `scanDetachedOrphan`. When
   `judgeTip` doesn't find the item landed and the set matches, the item goes
-  to a new `RepoScan.Released` list and no `Loss` is made. Dirty, untracked,
+  to a new `RepoScan.Released []release.Release` list and no `Loss` is made. Dirty, untracked,
   stash and external-worktree losses are judged as before. The scan takes
   the set as a scan option beside `WithForge`, so `internal/workspace`
   doesn't import `internal/removal`.
 - **Output.** `clidoc` gains a `released` member on the cleanup, retire,
   verdicts and refusal documents, beside `losses` and `kept_by`.
-- **Wording.** The rule's `listRefs` adds `%(upstream)`. A pending branch
+- **Wording.** The rule's `listRefs` adds `%(upstream)`, and its `ref`
+  type (`{OID, Name}` in `git.go`) gains an `Upstream` field. A pending branch
   with an upstream gets the note "pushed but not matched by content" naming
   `niwa release add`, and the others keep "commits the clone URL does not
   show". The scan's `whyNoHome` already reads the upstream and uses the same
@@ -350,7 +367,7 @@ path before deletion.
   - `Store`: reads and writes `~/.niwa/w-<key>/releases/<instance>.json`;
   - `RemovalStore`: writes, lists and prunes `~/.niwa/w-<key>/removals/`;
   - `Set` and `Item`: the matcher;
-  - `Check`: the GitHub proof check, behind a small `Forge` interface so
+  - `Verify`: the GitHub proof check, behind a small `Forge` interface so
     tests use a fake.
 - **`internal/github`**: one new method decoding the fields Decision 2 names
   for the pull request, and the repository read extended with
@@ -361,8 +378,17 @@ path before deletion.
   log`, each with `--json`. `add` and `withdraw` refuse through the existing
   `insideInstance` guard (`internal/cli/guard.go`) with
   `release-inside-instance`, take the instance lock, resolve the item in the
-  instance's repository with git, ask the authorization check, run `Check`,
-  and write.
+  instance's repository through `removal.Env`'s git (the hardened
+  environment the removal pass already uses, so the repository's own
+  configuration and hooks don't run), ask the authorization check, run
+  `Verify`, and write. For these two commands the guard fails closed: a
+  process listing it can't read, or an instance list it can't enumerate,
+  refuses instead of letting the command go on. `list` shows each release
+  with whether it still applies, comparing the recorded commit with the
+  item's current tip read the same way. `log` takes an optional instance
+  name and filters on the record's instance field. When the pull request
+  named in the refusal is wanted (PRD R15), `add` needs nothing new: the
+  scan's head-branch lookup already names it in the refusal text.
 - **Authorization check**: `type Authorizer func(ctx, Request) error`, where
   `Request` carries the item, commit, proof, the unchecked flag and
   `released_by`. The default allows everyone. A refusal gives
@@ -374,16 +400,25 @@ path before deletion.
   the `WithReleases(Set)` option and `RepoScan.Released`, and changes the
   `whyNoHome` wording.
 - **Removal paths** (`internal/cli/pass_act.go`, `retire.go`, `cleanup.go`,
-  `destroy.go`, `internal/workspace/destroy.go`): write the removal record
-  before deletion, and delete `releases/<instance>.json` after it.
+  `destroy.go`, `worktree_destroy_gone.go`, `internal/workspace/destroy.go`):
+  write the removal record before deletion, and delete
+  `releases/<instance>.json` after it. The CLI reads the instance's creation
+  time with `removal.InstanceCreated` and passes the loaded set into the
+  workspace destroy as an option, so `internal/workspace` still doesn't
+  import `internal/removal`.
+- **`niwa create`**: clears `releases/<name>.json` for the new instance; a
+  failure only warns, since a leftover names the old creation time.
 - **Documents** (`internal/clidoc`): the `released` member, the
   `niwa.release/v1` kind, and the reason words: `release-no-proof`,
   `release-proof-invalid`, `release-item-unknown`, `release-not-merged`,
   `release-wrong-base`, `release-other-repository`,
   `release-commit-not-in-pr`, `release-unchecked`, `release-not-authorized`,
   `release-inside-instance` and `removal-record-unwritten`.
-- **`internal/gate`**: no change. Its existing `~/.niwa` tree anchor already
-  covers both stores; a test pins that coverage.
+- **`internal/gate`**: its built-in command rules gain `niwa release add`
+  and `niwa release withdraw`, refused for any gated session the way the
+  gate already matches `niwa destroy`, so a session can't release through
+  niwa even when it gets past the guard. Its existing `~/.niwa` tree anchor
+  already covers both stores; tests pin both.
 
 ### Key Interfaces
 
@@ -449,70 +484,92 @@ terminal is present), so the form doesn't change later.
    verdict's `released` list. If that write fails, it keeps the instance
    with `removal-record-unwritten`. Otherwise it deletes the instance, then
    `releases/<instance>.json`.
-4. `niwa release log` lists `removals/`, prunes files older than 30 days,
-   and prints the newest first.
+4. `niwa release log` lists `removals/`, prunes records whose own
+   `removed_at` is more than 30 days old (never by file time, and never a
+   record it can't parse), and prints the newest first.
 
 ## Implementation Approach
 
-### Phase 1: Store and matcher
+Phases 1 and 2 can each land alone, since nothing calls them yet. Phases 3
+to 5 land together: a build that has `niwa release add` and engines that
+honour it, but no removal record, would let work go with no trace, which
+the PRD forbids.
 
-`internal/release` with `Store`, `Set`, `Item` and `Applies`, the strict
-reader and the atomic writer, plus `hostdir.ReleasesDirName` and
-`RemovalsDirName`. Unit tests run against a temp HOME.
+### Phase 1: Stores and matcher
+
+`internal/release` with `Store`, `RemovalStore`, `Set`, `Item` and
+`Applies`, the strict reader and the atomic writer, plus
+`hostdir.ReleasesDirName` and `RemovalsDirName`. Unit tests run against a
+temp HOME. This comes first because every later phase reads or writes
+these types.
 
 Deliverables:
-- `internal/release/store.go`, `match.go` and their tests
+- `internal/release/store.go`, `removals.go`, `match.go` and their tests
 - `internal/hostdir/hostdir.go` constants
 
 ### Phase 2: Proof check
 
-Extend `internal/github`, add `remoteurl.OwnerRepo`, and add `release.Verify`
-with typed causes. Tests use an httptest fake forge covering every verdict and
-cause, the 1 MiB and timeout bounds, and the four-call limit.
+Extend `internal/github`, add `remoteurl.OwnerRepo`, and add
+`release.Verify` with typed causes. Tests use an httptest fake forge
+covering every verdict and cause, the compare-call 404 and 422 mapping, the
+1 MiB and time bounds, and the four-call limit. It needs only Phase 1's
+types, and the command in Phase 3 calls it.
 
 Deliverables:
 - `internal/github/pulls.go` additions and tests
 - `internal/release/verify.go` and tests
 
-### Phase 3: Command family
+### Phase 3: Command family and gate rule
 
-`niwa release add | list | withdraw | log`, the guard refusal, the
-authorizer hook, `--json` documents and reason words.
+`niwa release add | list | withdraw | log`, the fail-closed guard, the gate
+command rule, the authorizer hook, the `--json` documents and the reason
+words. It builds on Phases 1 and 2 and is the first point where a release
+can exist, so Phases 4 and 5 ship with it.
 
 Deliverables:
 - `internal/cli/release.go` and tests
+- `internal/gate` command rule and tests
 - `internal/clidoc` kinds and reason words
 
-### Phase 4: Engines honour releases
+### Phase 4: Removal record on every path
 
-The rule's `checkHeld` and `Check.Released`, `listRefs` with `%(upstream)`,
-the scan's `WithReleases`, `RepoScan.Released`, and the wording change. Unit
-tests reproduce the squash-merged branch shape with plain git.
-
-Deliverables:
-- `internal/removal/held.go`, `repo.go`, `rule.go` changes and tests
-- `internal/workspace/scan.go`, `durable.go` changes and tests
-
-### Phase 5: Removal record on every path
-
-Write the removal record before deletion in the reap, retire, cleanup and
-destroy paths, keep on a failed write, delete the release file after
-removal, and clear it on `niwa create`.
+Every removal path writes the removal record from its verdict's released
+list before deletion, keeps the instance on a failed write, deletes the
+release file after removal, and `niwa create` clears it. The list is empty
+until Phase 5 fills it, so this phase changes no outcome on its own; it
+comes first so no build honours a release without recording it.
 
 Deliverables:
 - `internal/cli/pass_act.go`, `retire.go`, `cleanup.go`, `destroy.go`,
-  `internal/workspace/destroy.go` changes and tests
+  `worktree_destroy_gone.go`, `create.go`, `internal/workspace/destroy.go`
+  changes and tests
+
+### Phase 5: Engines honour releases
+
+The rule's `checkHeld`, `Check.Released`, `BranchHeld`'s new argument and
+result, `listRefs` with `%(upstream)`, the scan's `WithReleases` and
+`RepoScan.Released`, the wording change, and the `released` member in the
+cleanup, retire, destroy and refusal output. Unit tests reproduce the
+squash-merged branch shape with plain git. This phase turns releases on.
+
+Deliverables:
+- `internal/removal/held.go`, `repo.go`, `git.go`, `rule.go`,
+  `branch_held.go` changes and tests
+- `internal/workspace/scan.go`, `durable.go` changes and tests
+- `internal/clidoc` `released` member
 
 ### Phase 6: Functional tests and guides
 
 Gherkin scenarios for the PRD's acceptance criteria, using `localGitServer`
 and a fake forge through `NIWA_GITHUB_API_URL`. Document the commands,
-records and reason words in the guides and in `program-results.md`.
+records and reason words in the guides and in `program-results.md`. It
+needs the whole feature in place.
 
 Deliverables:
 - `test/functional/features/release.feature` (with `@critical` scenarios)
-- `docs/guides/release-by-proof.md`, `docs/guides/program-results.md`, the
-  deny-list bullet in `docs/guides/ephemeral-session-instances.md`
+- `docs/guides/release-by-proof.md`, `docs/guides/program-results.md`, and
+  the deny-list bullet in `docs/guides/ephemeral-session-instances.md`,
+  which names `releases/` and `removals/`
 
 ## Security Considerations
 
@@ -524,40 +581,60 @@ work, which is the harm the whole removal rule exists to prevent.
 ### Forging or altering a release (PRD R9)
 
 The PRD requires that nothing the released or removed session can write may
-create, alter or forge a release record or a removal record. Four layers
-meet that requirement.
+create, alter or forge a release record or a removal record. A session has
+two routes: write the store's files directly, or run `niwa release add`
+itself. Four layers close them, and they overlap on purpose, because the
+first is only best-effort.
 
-- **niwa's own command refuses the session.** `niwa release add` and
-  `withdraw` run the `insideInstance` guard that `niwa retire` already uses
-  (`internal/cli/guard.go`). They refuse with `release-inside-instance` when
-  `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` is set, when the working directory
-  is inside an instance, or when any ancestor process's working directory is
-  inside one. A session therefore can't write a release through niwa itself.
-- **The gate refuses direct writes.** The niwa gate's protected paths
-  include the whole `~/.niwa` tree (`internal/gate/protect.go`), so a gated
-  session's Write, Edit or Bash call that would write under
-  `~/.niwa/w-<key>/releases/` or `removals/` is denied. A test pins that
-  both stores fall under that anchor.
-- **The sandbox rule refuses the rest.** The ephemeral-session guide already
-  tells operators to deny sandbox writes to `~/.niwa/`, all of it, which
-  covers Bash, including commands the gate can't parse. The guide's bullet
-  will name the two new stores.
+- **niwa's own guard refuses the session, best-effort.** `niwa release add`
+  and `withdraw` run the `insideInstance` guard that `niwa retire` already
+  uses (`internal/cli/guard.go`). It refuses with `release-inside-instance`
+  when `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` is set, when the working
+  directory is inside an instance, or when any ancestor process's working
+  directory is inside one. For these two commands it fails closed when the
+  process listing or the instance list can't be read. It can still be
+  defeated: a session can unset both variables, change directory, and
+  detach from its process tree so the ancestor walk no longer reaches it.
+  So the guard catches mistakes; the next two layers are the barrier.
+- **The gate refuses both routes.** The gate's protected paths include the
+  whole `~/.niwa` tree (`internal/gate/protect.go`), so a gated session's
+  Write, Edit or Bash call that writes under `releases/` or `removals/` is
+  denied. Its built-in command rules gain `niwa release add` and
+  `niwa release withdraw`, refused for a gated session whatever its
+  environment, so the second route is closed there too. Tests pin both,
+  and `niwa gate explain` on a path under `releases/` lets a person see the
+  coverage on their own host.
+- **The sandbox rule refuses the rest.** The ephemeral-session guide tells
+  operators to deny sandbox writes to `~/.niwa/`, all of it. That covers
+  Bash commands the gate can't parse, and it covers a niwa the session
+  starts, because a sandboxed process's children inherit its write rules:
+  a `niwa release add` run from inside the sandbox can't write the store.
+  The guide's bullet will name `releases/` and `removals/`.
 - **The reader refuses what isn't niwa's.** Nothing inside the instance is
-  ever read as a release. The store reader doesn't follow symlinks, requires
-  the file to be owned by the running user with mode 0600, caps its size,
-  decodes strictly, and requires the instance name and creation time to
-  match the live instance. Anything else reads as no release, so the
-  failure direction is keeping.
+  ever read as a release. The store reader doesn't follow symlinks,
+  requires the file to be owned by the running user with mode 0600, caps
+  its size, decodes strictly, and requires the instance name and creation
+  time to match the live instance. Anything else reads as no release, so
+  the failure direction is keeping. The creation time comes from the
+  instance's `.niwa/instance.json`, which the gate protects as it does for
+  the ledger; a session that rewrote it anyway could at most revive a
+  release left from an earlier instance of the same name, and `niwa create`
+  and every removal delete that file.
 
-**Residual risk.** A process running as the same user, outside both the
-gate and a sandbox write rule, can write any file in the home directory,
-including these stores, the ledger and the retire mark. That holds for
-every record niwa keeps today. The PRD names it as a known limitation, and
-the guarantee holds for sessions launched under the gate or the documented
-sandbox rules. A session at the workspace root, outside every instance,
-isn't refused by the guard. Deciding which of those callers may release is
-the authorization lane's question, and the `Authorizer` hook is where that
-answer goes.
+**Residual risk, escalated.** A session that runs with neither the gate nor
+a sandbox write rule, and that defeats the guard, can run
+`niwa release add --unchecked` with a proof that reads as `not-found` and
+release an item, and the removal would then delete it. The same session
+could already delete the item outright, since it runs as the user, so the
+release adds no new power over the work itself; what it adds is a removal
+that looks sanctioned. Two things bound it. The removal record names the
+release, its cause and `released_by`, so the event is visible afterwards.
+And the authorization check in front of every release is where a stricter
+answer goes: requiring a caller niwa can place as a person for
+`--unchecked`, once actor attribution lands, is the expected first rule.
+Until then `released_by` reads `unknown` for every caller, and this
+document says so rather than claiming more. Operators who run unsandboxed,
+ungated agents should know the release route is open to them.
 
 ### A false or stale proof
 
@@ -574,12 +651,16 @@ answer goes.
   again. The instance lock covers the verdict through deletion, and the
   removal paths' existing re-read before deletion catches a ref that moved
   in between.
-- **The API base is visible.** `NIWA_GITHUB_API_URL` can point checks at
-  another server. It's an existing override set by whoever runs niwa, and
-  the guard keeps sessions from running `niwa release add`. When it is set,
-  the record stores the API base used, and `niwa release list` and the
+- **The API base is an existing trust point.** `NIWA_GITHUB_API_URL` can
+  point checks at another server, which could answer `merged: true` for
+  anything. It's an existing override, documented for tests and for
+  endpoints the person trusts, and set in the environment of whoever runs
+  niwa. A session reaching it needs the same route as above (running
+  `niwa release add` itself), which the gate and sandbox close. When it is
+  set, the record stores the API base used, and `niwa release list` and the
   removal record show it, so a check made against a non-default server is
-  visible.
+  visible afterwards. The token is sent only to the API base in use. This
+  stays within the residual risk above.
 
 ### Untrusted input
 
@@ -587,6 +668,11 @@ answer goes.
   or percent-encoding, or a bare decimal number.
 - Owner and repository names are path-escaped in API paths. Commit ids are
   checked to be 40 hex characters before they go into a compare path.
+- The item's commit, branch name and worktree list are read with the
+  removal pass's hardened git environment (`removal.Env`), so a
+  `core.fsmonitor`, hook or other setting planted in the instance's
+  repository doesn't run as the person. A test plants one and checks it
+  doesn't run.
 - `--repo` must name a repository that niwa's own repository walk found
   inside the instance; a path with `..` or one outside the instance is
   `release-item-unknown`. `--branch` is checked with
@@ -639,7 +725,8 @@ git.
   write now keeps an instance that would have been removed.
 - Releases don't follow an instance when the workspace root moves, as the
   ledger and the locks already don't.
-- `released_by` reads `unknown` until actor attribution lands.
+- `released_by` reads `unknown` until actor attribution lands; Security
+  Considerations names what that leaves open.
 
 ### Mitigations
 
