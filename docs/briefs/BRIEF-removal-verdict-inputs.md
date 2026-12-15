@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   Three values that feed niwa's removal decisions can still be set by the
   agent sessions those decisions judge: the PATH the on-reap and pre-removal
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
