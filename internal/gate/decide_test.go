@@ -651,7 +651,7 @@ func writeFile(t *testing.T, p, body string) {
 // whatever the point answer for that authority says, or whether there is one.
 func TestGateNotHeldMatchesCheckWhateverThePoint(t *testing.T) {
 	p := Floor()
-	b := bound(authority.Autonomous, "default", authority.CloseIssue, authority.MergePR)
+	b := bound(authority.Autonomous, "default", authority.MergePR, authority.CloseIssue)
 	text := b.Points[authority.CutRelease].Source
 	if want := "holds merge-pr,close-issue; needs cut-release"; text != want {
 		t.Fatalf("check's cut-release source = %q, want %q", text, want)

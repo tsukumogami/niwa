@@ -111,9 +111,11 @@ func TestCheckPointsFollowTheLevel(t *testing.T) {
 		{authority.Strict, "person", "on"},
 	} {
 		t.Run(tc.level.String(), func(t *testing.T) {
-			w := newShowWorkspace(t, "")
+			// The points asked are authorities the session holds: one it
+			// lacks answers from the grant, not the level.
+			w := newShowWorkspace(t, checkPolicy)
 			inst := w.instance(t, "ws-1")
-			writeShowRecord(t, inst, showRecord(showDispatchA, tc.level, authority.LayerWorkspace, authority.MergePR))
+			writeShowRecord(t, inst, showRecord(showDispatchA, tc.level, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue))
 			checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
 			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "close-issue").mustSucceed(t)
 			for _, point := range []string{"merge-pr", "close-issue"} {

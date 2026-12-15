@@ -144,10 +144,8 @@ func BindingFromCheck(doc authority.CheckDoc, marker bool) Binding {
 		Points:       map[authority.Authority]authority.CheckPoint{},
 		Check:        doc,
 	}
-	for _, g := range doc.Grant {
-		if a := authority.Authority(g.Authority); a.Known() {
-			b.Held = append(b.Held, a)
-		}
+	if held := doc.Held(); len(held) > 0 {
+		b.Held = held
 	}
 	for _, p := range doc.Points {
 		if a := authority.Authority(p.Point); a.Known() {

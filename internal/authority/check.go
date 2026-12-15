@@ -3,6 +3,7 @@ package authority
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/linksource"
@@ -139,9 +140,11 @@ func linkSourceText(source string) string {
 const SourceRecordUnusable = "record-unusable"
 
 // CheckPoint is one decision point's answer. For a bound session it is
-// decided from its record's level the way `niwa authority decide` decides it;
-// for any other state, from the narrowing the CLI applies. Source says where
-// the answer came from.
+// decided from its record's level the way `niwa authority decide` decides it,
+// except a point named after an authority the live grant lacks (see
+// PointAuthority), which is person with author exclusion on and the gate's
+// NotHeldText as its source; for any other state, from the narrowing the CLI
+// applies. Source says where the answer came from.
 type CheckPoint struct {
 	Point           string `json:"point"`
 	Decider         string `json:"decider"`
@@ -314,10 +317,27 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		}
 		d.Grant = append(d.Grant, doc)
 	}
+	held := KnownHeld(rec.Grant)
 	for _, p := range points {
+		if a, ok := PointAuthority(p); ok && !slices.Contains(held, a) {
+			// The gate refuses an authority the grant lacks before it
+			// reads any point, so the check answers what the gate does.
+			d.Points = append(d.Points, CheckPoint{Point: p, Decider: Person.String(), AuthorExclusion: "on", Source: NotHeldText(held, a)})
+			continue
+		}
 		d.Points = append(d.Points, PointAnswer(Decide(p, rec.Level, rec.LevelSource, false, NoDeclarations)))
 	}
 	return d
+}
+
+// Held lists the known authorities the document's grant holds, in grant
+// order, by KnownHeld's rule.
+func (d CheckDoc) Held() []Authority {
+	names := make([]string, len(d.Grant))
+	for i, g := range d.Grant {
+		names[i] = g.Authority
+	}
+	return knownHeldNames(names)
 }
 
 // MarshalJSON writes the document indented, as `niwa authority show --json`
