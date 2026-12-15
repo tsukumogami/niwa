@@ -94,4 +94,4 @@ The /dispatch skill says when to start a peer or a child and names --profile (ni
 
 ## Implementation Sequence
 
-Step 1 comes first. Steps 2 to 6 each need only the peer step 1 starts and can run in any order after it. Step 7 follows step 2, since the skill text describes the refusals step 2 adds.
+Step 1 comes first. Steps 2 to 6 each need only the peer step 1 starts and can run in any order after it. Step 7 follows steps 2 to 4, since the skill text and guides describe the refusals step 2 adds, where step 3 sends a peer's questions and how step 4 marks a peer. Step 1 refuses `--peer --no-dispatch` because it is part of the option's own meaning; step 6 covers the general option mistakes.

@@ -249,8 +249,8 @@ takes the parent link:
   `internal/cli/wait.go`), whose doc comment says a missed child would be
   stranded behind its parent's hold. A peer is the one dependant that
   refusal should miss: it reports to a person, so its launcher may hold or
-  finish while it runs. The doc comment on `NamedChildren` is rewritten to
-  say peers are left out and why;
+  finish while it runs. The doc comments on `NamedChildren` and on `liveDependants` are
+  rewritten to say peers are left out and why;
 - dispatch writes no koto dispatcher for a peer (Decision 5);
 - the orphan path and `FindEligibleCoordinator` treat a peer as having no
   parent session.
@@ -364,9 +364,12 @@ Key assumptions:
 no value, and no role or workspace key restricts it, matching the decision
 that any session allowed to dispatch may start a peer.
 
-`runDispatch` parses and checks every option before it calls
-`config.AuthorityPolicy`: `parseDispatchRequest`, `parseMCPServerFlags`, the
-`--no-mcp-server` conflict, the `--parent-from` shape check and the one `--peer`
+Dispatch parses and checks every option before `resolveDispatchAuthority`
+(`internal/cli/dispatch_authority.go`) calls `config.AuthorityPolicy`:
+`parseDispatchRequest`, `parseMCPServerFlags`, the
+`--no-mcp-server` conflict, the `--parent-from` shape check (`checkParentFrom`,
+today reached later through `dispatchParent`, so it moves ahead of the policy
+read) and the one `--peer`
 conflict described at the end of this section. Every one of those mistakes goes through `dispatchUsage`.
 That includes an empty `--mcp-server` entry, an invalid server name, too many
 servers, and an empty or relative `--parent-from`. An unknown option is a
@@ -491,7 +494,8 @@ later reads
   every option mistake; `documentingFlagError` finding a `--json` that
   parsing never reached.
 - **`internal/authority/record.go`**: `relation` in `v1Optional` with
-  default absent; `Record.Relation`.
+  default `""`, and `Record.Relation` marshalled with `omitempty`, so a
+  child's record stays byte for byte as today.
 - **`internal/workspace`**: `IsPeer(root, dispatchID)`, reading the two root
   copies; `RewriteAuthorityRecord`.
 - **Session mapping**: `relation` as a display copy for `niwa list --json`;
@@ -617,11 +621,11 @@ these amendments. Each entry names the line as it stands and the change.
    <name>)'". The launcher name goes through the same sanitiser as the
    parent's session name.
 3. R4, statement 4, "A step the session can't take goes to its escalation
-   target, named again here." No text change to the statement. Add after R4:
+   target, named again here." No text change to the statement. Add as a new paragraph after R4:
    "For a session started as a peer, the escalation target statement 4 names
    is a person, never the launching session."
 4. R9, "With decider `dispatcher`, or author exclusion on, the step goes to
-   the escalation target." Add: "A peer's check answer never names decider
+   the escalation target." Add as a new sentence right after that one: "A peer's check answer never names decider
    `dispatcher`; its dispatcher points read as `person`."
 5. R14, the sentence "With no dispatching coordinator, a manager records the
    person who started it as its escalation target without inferring the row
@@ -740,8 +744,8 @@ these amendments. Each entry names the line as it stands and the change.
 Each item below is a test the build adds; the PRD lists the full set.
 
 - In a peer started under level `supervised`, `niwa authority check` names
-  no dispatcher, every point names decider `person`, the JSON `parent` is
-  null and `launcher` names the launching session.
+  no dispatcher, every point names decider `person`, the JSON has no
+  `parent` member and `launcher` names the launching session.
 - `niwa lineage show` for the peer names the launching session and says it
   was started as a peer.
 - From the launcher, `niwa mode set`, `niwa wait` and `niwa retire` on the
