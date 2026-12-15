@@ -138,7 +138,10 @@ dispatch and left out for a child. Absent, and any value other than
 `"peer"`, read as child. The parent fields (`parent_session_id`,
 `parent_dispatch_id`, `parent_dispatch_source` in the record;
 `parent_session` and `parent_dispatch` in the lineage entry) are filled
-exactly as they are for a child.
+exactly as they are for a child. The session mapping also gets `relation`,
+so `niwa list --json` can show it, but that copy is display only: no
+decision reads it, because any process running as the same user can write
+mapping files.
 
 The requirements ask that a peer record its launcher through the same parent
 link a child uses (R2) and that it stay capped by it on every read (R5). With
@@ -188,10 +191,15 @@ Key assumptions:
 
 #### Chosen: one predicate, applied at each reader's entry point
 
-`internal/authority` gains `IsPeer`, which reads `relation` from the
-record and the lineage entry and answers true only when both say `peer`.
-Each reports-to reader calls it once, at the point where it takes the parent
-link:
+`internal/authority` gains `IsPeer(root, dispatchID string) bool`. It reads
+`relation` from the two root copies for that dispatch, the authority record
+at `<root>/.niwa-lineage-authority/<dispatchID>.json` and the lineage entry
+at `<root>/.niwa-lineage/<dispatchID>.json`, and answers true only when both
+parse and both say `peer`. A missing file, a parse failure or a disagreement
+answers false, which is a child. It never reads the instance copy or the
+session mapping. Each reports-to reader calls it once, with the dispatch id
+of the session it's about to treat as a dependant, at the point where it
+takes the parent link:
 
 - the check's dispatcher seat reads a peer as having no dispatcher. It runs
   the existing `WithoutDispatcher` path, so decider `dispatcher` becomes
@@ -199,7 +207,10 @@ link:
   gains a separate `launcher` object;
 - `callerplace.ReadLinks` and `NamedChildren` skip an edge whose child is a
   peer, so the launcher's subtree, and every subtree above it, doesn't hold
-  the peer;
+  the peer. They build some edges from the session mapping's
+  `parent_session_id`; for each such edge they look up the child's dispatch
+  id and ask `IsPeer`, so the skip rests on the root copies, never on a
+  mapping field;
 - dispatch writes no koto dispatcher for a peer (Decision 5);
 - the orphan path and `FindEligibleCoordinator` treat a peer as having no
   parent session.
@@ -270,8 +281,14 @@ would carry a migration.
 read several files that can't be replaced together, and a missing sidecar
 would be ambiguous between "not set" and "lost".
 
-**Leave the rule to the later milestone.** Rejected: the peer mark would be
-the first field that milestone's first rewrite dropped.
+**Leave the rule to the later milestone, with only a round-trip test now.**
+Rejected: a test of today.s writer can.t stop the next milestone from writing
+through `MarshalJSON`, and the peer mark would be the first field its first
+rewrite dropped. The helper is small, and landing it with its tests now means
+that milestone starts from a writer that already keeps unowned members.
+`relation` itself is written only at launch; `Rewrite` doesn.t own it, so a
+rewrite that fails between the two copies leaves the copies differing only in
+the members that rewrite owns.
 
 ### Decision 4: The option, and how option mistakes are reported
 
@@ -297,8 +314,8 @@ that any session allowed to dispatch may start a peer.
 
 `runDispatch` parses and checks every option before it calls
 `config.AuthorityPolicy`: `parseDispatchRequest`, `parseMCPServerFlags`, the
-`--no-mcp-server` conflict, the `--parent-from` shape check and the `--peer`
-conflicts below. Every one of those mistakes goes through `dispatchUsage`.
+`--no-mcp-server` conflict, the `--parent-from` shape check and the one `--peer`
+conflict described at the end of this section. Every one of those mistakes goes through `dispatchUsage`.
 That includes an empty `--mcp-server` entry, an invalid server name, too many
 servers, and an empty or relative `--parent-from`. An unknown option is a
 cobra error raised before `RunE`; dispatch sets a flag-error function that
@@ -393,7 +410,8 @@ niwa dispatch --peer
   |-- caller found (cwd, --parent-from, key)  [unchanged]
   |-- CapByDispatcher(launcher grant)         [unchanged: peer is capped]
   |-- records written: parent link + relation:"peer"
-  |     authority record (instance + root), lineage entry, mapping
+  |     authority record (instance + root), lineage entry,
+  |     mapping (display copy only)
   |-- launch env: no KOTO_DISPATCHER_* (removed if inherited)
   '-- worker starts
 
@@ -412,7 +430,10 @@ later reads
   option checks moved ahead of `config.AuthorityPolicy`; `dispatchUsage` for
   every option mistake; a flag-error function for unknown options.
 - **`internal/authority/record.go`**: `relation` in `v1Optional` with
-  default absent; `Record.Relation`; `IsPeer`; `Rewrite`.
+  default absent; `Record.Relation`; `IsPeer(root, dispatchID)`, reading the
+  two root copies; `Rewrite`.
+- **Session mapping**: `relation` as a display copy for `niwa list --json`;
+  no decision reads it.
 - **`internal/lineage/entry.go`**: `relation` as a typed member of the entry;
   `niwa lineage show` text adds `started as a peer by: session <name>` in
   place of `directed by`.
@@ -605,6 +626,10 @@ these amendments. Each entry names the line as it stands and the change.
 
 - Check seat, `launcher` key and text line; subtree skip; no koto dispatcher;
   orphan path; watch coordinator; `niwa lineage show`; `niwa list --json`.
+- The launcher name sanitised at every site that prints it; the check.s
+  warning line when the two root copies disagree about `relation`.
+- A subtree test where the mapping names the launcher as parent and the root
+  copies say peer: the peer stays out of the launcher.s subtree.
 - Tests listed under Acceptance evidence below.
 
 ### Phase 4: Skill text, guides and shirabe
@@ -656,8 +681,10 @@ Each item below is a test the build adds; the PRD lists the full set.
 ## Security Considerations
 
 **External artifact handling.** Nothing new is downloaded or executed. The
-records this feature reads are niwa's own JSON files; the new member is a
-closed value (`"peer"` or absent), and anything else reads as child.
+one new input is `relation`, read from niwa's records as a closed value:
+`"peer"` means peer, and absent, any other value, or a record that doesn't
+parse means child. A child is the state before this feature, so no input can
+put a session into a state niwa doesn't already handle.
 
 **Permission scope.** The feature adds no permission. A peer is capped by its
 launcher exactly as a child is, at dispatch and on every read, because the
@@ -666,31 +693,62 @@ peer started from inside a session always has a launcher recorded: `--peer`
 changes the relation, never whether the parent link is written. A peer
 started from a plain terminal is recorded as a parentless dispatch is today.
 
-The mark is a place a session could try to escape direction. A session that
-could write `relation: "peer"` into its own root records would stop its
-launcher from setting its mode, waiting on it or retiring it, and would stop
-naming the launcher as its dispatcher seat. It would gain no authority: the
-cap ignores the mark, and decider `person` is stricter than `dispatcher`. The
-reports-to readers take peer only when both root copies say so. The
-ephemeral-session guide lists the workspace root directory among the places
-to deny an agent writes to, and this feature names `.niwa-lineage/` and
-`.niwa-lineage-authority/` there explicitly. The instance copy of the record isn't consulted for
-the mark.
+The mark decides who may direct a session, so it is worth tampering with in
+both directions.
+
+- *Child to peer.* A session that could write `relation: "peer"` into both
+  of its root copies would stop its launcher, and every session above it,
+  from setting its mode, waiting on it or retiring it, and would stop naming
+  the launcher as its dispatcher seat. It would gain no authority: the cap
+  ignores the mark, and decider `person` is stricter than `dispatcher`.
+  `IsPeer` reads only the two root copies and needs both to agree; it never
+  reads the instance copy or the session mapping, which an agent in the
+  instance can write. The ephemeral-session guide lists the workspace root
+  directory among the places to deny an agent writes to, and this feature
+  names `.niwa-lineage/` and `.niwa-lineage-authority/` there explicitly.
+  niwa can't enforce that denial itself; where it isn't in place, a session
+  can escape direction but still can't widen its grant.
+- *Peer to child.* Deleting or editing one root copy, or a read failure,
+  makes a peer read as a child, which gives the launcher its direction back.
+  That is the fail-safe direction for authority, and it's the state before
+  this feature. So it isn't silent, `niwa authority check` adds a warning
+  line when one copy says `peer` and the other doesn't, naming both files.
+- *Mapping edges.* The subtree helpers build some edges from the session
+  mapping, which any process running as the same user can write. The peer
+  skip never reads a mapping field: for each mapping edge the helper asks
+  `IsPeer` with the child's dispatch id. A test covers a mapping that names
+  the launcher as parent while the root copies say peer.
+
+Any session allowed to dispatch can start a peer, and a peer leaves every
+ancestor's subtree, so only a person can set its mode, wait on it or retire
+it. The owner chose that, with a role-level switch to follow if peers are
+misused. `niwa retask` doesn't check its caller today, for a peer or for a
+child, so a launcher can still retask a peer by name. A caller check for
+retask, reusing the subtree helper, is proposed as follow-up work.
 
 `Rewrite` refuses a newer-version record and never writes a member it
-doesn't own, so a rewrite can't turn an unknown field into held authority. New
-fields default to no more authority when absent.
+doesn't own, so a rewrite can't turn an unknown field into held authority. It
+doesn't own `relation`, which only launch writes, so a rewrite that stops
+between the two copies can't change whether the session is a peer. Its lock
+is taken by niwa itself, under the root that agents are denied, which is the
+intended place for it. New fields default to no more authority when absent.
 
 **Supply chain or dependency trust.** No new dependency. shirabe's worker
 dispatch decides from `niwa dispatch --help` whether the host's niwa offers
 `--peer`; when it doesn't, shirabe refuses rather than starting a child, so
 an old niwa can't turn a requested peer into a session its launcher directs.
+That refusal lands in shirabe; until it does, an older shirabe never asks for
+a peer, so it can't downgrade one either. The koto routing a peer's questions
+rely on is checked by an acceptance test the release waits on.
 
-**Data exposure.** The check answer and `niwa list --json` gain the launcher's
-session id and name for a peer. Both were already in the same session's
-lineage entry and `niwa lineage show`, so nothing new is exposed. The launcher
-name is display text from another session; the #827 amendments route it
-through the block's sanitiser.
+**Data exposure.** The check answer, `niwa list --json` and `niwa lineage
+show` carry the launcher's session id and name for a peer. The lineage entry
+already held them, so no new fact is recorded, but the name now reaches more
+outputs, and another session chose it. Every site that prints it (the
+`dispatcher:` line, the `launcher` object, the lineage text) passes it
+through a sanitiser that strips control and format characters and cuts it to
+one line, and the #827 amendments route it through the block's sanitiser
+too.
 
 ## Consequences
 
