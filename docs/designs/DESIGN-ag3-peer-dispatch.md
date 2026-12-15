@@ -111,24 +111,620 @@ child and has no `--profile` bullet (niwa#601).
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: How a peer is marked in the records
+
+Resolved inline.
+
+A peer has to keep its launcher where the cap readers look, and every reader
+that means "reports to" has to be able to tell it apart from a child. The mark
+lives in records an older niwa on the same host also reads, so its placement
+decides what that older niwa sees.
+
+Key assumptions:
+
+- No niwa rewrites an authority record after launch today, so no older niwa
+  can drop a new field by rewriting it.
+- The root copies (`.niwa-lineage-authority/` and `.niwa-lineage/` at the
+  workspace root) are the ones a workspace keeps out of an agent's write
+  reach. The ephemeral-session guide lists the workspace root directory
+  among the places to deny an agent writes to, and this feature names the
+  two lineage directories there explicitly.
+
+#### Chosen: a top-level `relation` member, parent fields filled as for a child
+
+The authority record (both copies) and the lineage entry each gain one
+optional top-level member, `relation`, written as `"peer"` for a peer
+dispatch and left out for a child. Absent, and any value other than
+`"peer"`, read as child. The parent fields (`parent_session_id`,
+`parent_dispatch_id`, `parent_dispatch_source` in the record;
+`parent_session` and `parent_dispatch` in the lineage entry) are filled
+exactly as they are for a child.
+
+The requirements ask that a peer record its launcher through the same parent
+link a child uses (R2) and that it stay capped by it on every read (R5). With
+the parent fields untouched, every cap reader keeps capping without knowing
+about peers, so the cap can't be lost by a reader that forgets the mark. A
+reader that doesn't know `relation` reads a child: the record's parser decodes
+into a map and ignores unknown keys, and the lineage parser keeps them in
+`Parsed.Unknown`. That is what the requirements accept from an older niwa
+(R13): capped, with the launcher as director. A child's records gain nothing,
+so they stay byte-identical to today's (R23).
+
+A reader that needs the mark takes `peer` only when every copy it reads says
+`peer`. If the record and the lineage entry disagree, the session reads as a
+child. Reading as a child never widens the session's authority; it only
+restores the launcher's direction, which is the state before this feature.
+
+#### Alternatives Considered
+
+**Clear the parent fields and add `launcher_*` fields.** Readers that mean
+"reports to" would stop following the link for free. Rejected: an older niwa
+would read the peer as parentless and so uncapped by its launcher, which is
+the one outcome the requirements rule out (R6, R13).
+
+**A marker entry inside `grant`.** Rejected: existing readers count `grant`
+entries as held authority, and the requirements forbid placing a new field
+where a reader counts entries as held (R15).
+
+**A `niwa.authority.record/v2` schema.** Rejected: an older niwa reads a newer
+version as `LayerNewerVersion` and stops reading the grant, which breaks
+reading a peer without error (R13) and buys nothing a v1 optional field
+doesn't.
+
+### Decision 2: Where the reports-to readers drop a peer's launcher
+
+Resolved inline.
+
+Five readers mean "reports to": the dispatcher seat in `niwa authority
+check`, the caller subtree for `mode set`, `wait` and `retire`, the koto
+dispatcher, the watcher's orphan path, and the review coordinator lookup in
+`niwa watch`. Each has to stop treating the launcher as the peer's director
+(R7 to R11), while the cap walk and `niwa lineage show` keep the link (R12).
+
+Key assumptions:
+
+- The authority-change command a later milestone adds will check its caller
+  through `callerplace.Subtree`, as `mode set`, `wait` and `retire` do.
+
+#### Chosen: one predicate, applied at each reader's entry point
+
+`internal/authority` gains `IsPeer`, which reads `relation` from the
+record and the lineage entry and answers true only when both say `peer`.
+Each reports-to reader calls it once, at the point where it takes the parent
+link:
+
+- the check's dispatcher seat reads a peer as having no dispatcher. It runs
+  the existing `WithoutDispatcher` path, so decider `dispatcher` becomes
+  `person` with the existing ` (no dispatcher)` suffix, and the answer
+  gains a separate `launcher` object;
+- `callerplace.ReadLinks` and `NamedChildren` skip an edge whose child is a
+  peer, so the launcher's subtree, and every subtree above it, doesn't hold
+  the peer;
+- dispatch writes no koto dispatcher for a peer (Decision 5);
+- the orphan path and `FindEligibleCoordinator` treat a peer as having no
+  parent session.
+
+Filtering inside the subtree helpers covers every command that checks its
+caller against the subtree, including the later authority-change command, so
+a launcher can't change a peer's authority later (R16) without that command
+having to know about peers. A test asserts that each caller-checked command
+goes through the subtree helper, so a new command can't skip it unnoticed.
+
+#### Alternatives Considered
+
+**Record a second "director" link beside the parent link, empty for a peer.**
+Rejected: two links that must agree, a field every older reader ignores, and
+the five readers still change to read it.
+
+**Drop the peer's edge when lineage is parsed.** Rejected: the cap walk in
+`dispatchersCap` and `niwa lineage show` read the same edges and would lose
+the launcher.
+
+**Patch `mode.go`, `wait.go` and `retire.go` separately.** Rejected: a later
+command that checks the subtree would miss the peer unless its author
+remembered.
+
+### Decision 3: How the authority record grows without loss
+
+Resolved inline.
+
+The record's writer rebuilds the file from a typed struct, so a rewrite drops
+every key the writer doesn't know. Nothing rewrites the record after launch
+today, but a later milestone will let a person or a dispatcher change a
+session's authority, and other features will add fields too. The requirements
+ask that a rewrite keep every field it doesn't own, including two features'
+fields at once (R14), and that every new field read as no more authority when
+ignored (R15).
+
+Key assumptions:
+
+- The later authority-change milestone adopts the helper this feature adds.
+
+#### Chosen: one read-modify-write helper that keeps unowned members
+
+`authority.Rewrite(path, change)` is the only way to rewrite a record after
+launch. It:
+
+1. takes an exclusive lock on a lock file beside the root copy;
+2. reads the file as a raw JSON object and refuses a newer-version record
+   with `ErrNewerVersionRecord`, as launch does;
+3. parses the typed record, applies `change` to it, and marshals only the
+   members the typed record owns;
+4. merges those over the raw object, so every member the writer doesn't own
+   keeps its bytes;
+5. writes both copies atomically (temporary file and rename) and releases
+   the lock.
+
+Two rules go with it. A new field enters `v1Optional` with a default that
+reads as no more authority than when the field is absent. And no new field is
+placed inside `grant` or any other list a reader counts as held. An older
+niwa has no rewrite path at all, so it can't strip a newer field.
+
+#### Alternatives Considered
+
+**A schema version per added field.** Rejected: every older niwa would read
+newer records as newer-version and stop reading the grant, and each feature
+would carry a migration.
+
+**One sidecar file per feature beside the record.** Rejected: the cap would
+read several files that can't be replaced together, and a missing sidecar
+would be ambiguous between "not set" and "lost".
+
+**Leave the rule to the later milestone.** Rejected: the peer mark would be
+the first field that milestone's first rewrite dropped.
+
+### Decision 4: The option, and how option mistakes are reported
+
+Resolved inline.
+
+`niwa dispatch` needs one way to ask for a peer (R1). Separately, it loads the
+workspace's authority policy before it parses its own options, so a mistyped
+option can surface as a policy error, and some option mistakes report reason
+`failed` rather than `usage` (niwa#876). The requirements ask that every
+option mistake report `usage`, name the option and launch nothing (R17), and
+that options be checked before the policy (R18).
+
+Key assumptions:
+
+- No third kind of dispatch relation is planned; if one comes, a valued
+  option can be added with `--peer` kept as its short form.
+
+#### Chosen: a boolean `--peer`, with options checked first
+
+`niwa dispatch --peer` starts a peer; leaving it out starts a child. It takes
+no value, and no role or workspace key restricts it, matching the decision
+that any session allowed to dispatch may start a peer.
+
+`runDispatch` parses and checks every option before it calls
+`config.AuthorityPolicy`: `parseDispatchRequest`, `parseMCPServerFlags`, the
+`--no-mcp-server` conflict, the `--parent-from` shape check and the `--peer`
+conflicts below. Every one of those mistakes goes through `dispatchUsage`.
+That includes an empty `--mcp-server` entry, an invalid server name, too many
+servers, and an empty or relative `--parent-from`. An unknown option is a
+cobra error raised before `RunE`; dispatch sets a flag-error function that
+turns it into a `niwa.refusal/v1` document with reason `usage` naming the
+option, whenever `--json` appears anywhere in the arguments. Nothing is
+created on any of these paths. `--peer` with `--no-dispatch` is refused as a
+usage error, since that dispatch records no relation.
+
+#### Alternatives Considered
+
+**`--relation=child|peer`.** Rejected: a value to validate and more to type
+for a two-way choice.
+
+**`--report-to=person`.** Rejected: it reads as if the caller could name any
+recipient.
+
+**An environment variable.** Rejected: it doesn't appear in `niwa dispatch
+--help`, which is how shirabe's worker dispatch detects what the host's niwa
+supports.
+
+### Decision 5: Where a peer's workflow questions go
+
+Resolved inline.
+
+niwa sets `KOTO_DISPATCHER_ANCHOR` and `KOTO_DISPATCHER_PREFIX` for a
+dispatched worker from its caller, which routes the worker's koto questions
+to the caller. The requirements ask that a peer's questions reach a person
+and that resume, retask and the session-start correction never restore the
+launcher (R9).
+
+Key assumptions:
+
+- koto with no dispatcher anchor routes a question to the owner, which is the
+  path a session nobody dispatched takes today. This is inferred from how
+  niwa and shirabe use it; the build's acceptance test checks it.
+
+#### Chosen: no koto dispatcher for a peer
+
+For a peer, dispatch sets neither variable, removes both from the settings
+environment and the process environment it passes on (so the launcher's own
+values aren't inherited), and records neither in the launch record. Resume
+and retask re-apply what the record holds, which is nothing. The
+session-start correction already does nothing when the launch record names no
+dispatcher.
+
+#### Alternatives Considered
+
+**An explicit person anchor.** Rejected: koto has no anchor kind for a person
+today, so this would need a koto change for the same result.
+
+**The launcher's own dispatcher.** Rejected: that is still a session, not a
+person.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The five choices make one rule: the parent link stays exactly as it is for a
+child, and one mark, read in one place, tells the reports-to readers to stop
+following it.
+
+Because the link is untouched, the cap needs no change. A peer dispatch goes
+through `CapByDispatcher` against the launcher's grant like a child, and every
+later read walks `parent_dispatch` through `dispatchersCap` like a child, so
+narrowing the launcher's role narrows the peer, and a peer's own children and
+peers are capped through it in turn. An older niwa, which doesn't know the
+mark, reads the same link and gets the same cap; it just keeps treating the
+launcher as director, which is the accepted cost.
+
+Because the mark is read through one predicate, the readers that mean
+"reports to" change in five small places, and the subtree change covers every
+present and future command that checks its caller against the subtree. The
+check answer for a peer uses the words the gate and shirabe already know:
+no dispatcher, decider `person`, the existing no-dispatcher suffix, and a
+new `launcher` key no existing reader looks at.
+
+Because every later rewrite goes through one helper that keeps unowned
+members, the mark survives the authority-change milestone, and so does any
+other feature's field. Because options are checked before the policy, a typo
+in `--peer` or any other option is a usage error that names it.
+
+The peer is a narrower thing than its name might suggest. It is still capped
+by its launcher; it only stops answering to it. The person is the seat for
+its reserved steps, its questions and its retirement.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+### Overview
+
+```
+niwa dispatch --peer
+  |-- options checked (usage refusals)        [cli/dispatch_authority.go]
+  |-- policy loaded, request resolved
+  |-- caller found (cwd, --parent-from, key)  [unchanged]
+  |-- CapByDispatcher(launcher grant)         [unchanged: peer is capped]
+  |-- records written: parent link + relation:"peer"
+  |     authority record (instance + root), lineage entry, mapping
+  |-- launch env: no KOTO_DISPATCHER_* (removed if inherited)
+  '-- worker starts
+
+later reads
+  cap:        dispatchersCap walks parent_dispatch   -> unchanged
+  lineage:    niwa lineage show                      -> "started as a peer by"
+  check seat: IsPeer -> no dispatcher, decider person, "launcher" key
+  subtree:    ReadLinks/NamedChildren skip peer edges
+  orphan:     parentEntry -> none for a peer
+  watch:      FindEligibleCoordinator -> none for a peer
+```
+
+### Components
+
+- **`internal/cli/dispatch.go`, `dispatch_authority.go`**: the `--peer` flag;
+  option checks moved ahead of `config.AuthorityPolicy`; `dispatchUsage` for
+  every option mistake; a flag-error function for unknown options.
+- **`internal/authority/record.go`**: `relation` in `v1Optional` with
+  default absent; `Record.Relation`; `IsPeer`; `Rewrite`.
+- **`internal/lineage/entry.go`**: `relation` as a typed member of the entry;
+  `niwa lineage show` text adds `started as a peer by: session <name>` in
+  place of `directed by`.
+- **`internal/authority/check.go`, `decide.go`**: for a peer, the seat reads
+  as no dispatcher through `WithoutDispatcher`; the check document gains
+  `launcher`.
+- **`internal/callerplace/subtree.go`**: `ReadLinks` and `NamedChildren`
+  skip peer edges.
+- **`internal/cli/koto_dispatcher.go`, `dispatch_env.go`**: no dispatcher for
+  a peer; inherited values removed.
+- **`internal/cli/observe_orphan.go`**, **`internal/watch/coordinator.go`**:
+  a peer has no parent for these two.
+- **`internal/workspace/rootskills/dispatch/SKILL.md`**: when to start a peer
+  and when a child; the `--profile` bullet.
+- **Guides**: `docs/guides/authority-grants.md` and
+  `docs/guides/dispatch-lineage.md`.
+- **shirabe (outside this repo)**: `dispatch-worker.sh` refuses to downgrade.
+
+### Key Interfaces
+
+**The authority record.** One new optional member:
+
+```json
+{
+  "record": "niwa.authority.record/v1",
+  "parent_session_id": "<launcher session>",
+  "parent_dispatch_id": "<launcher dispatch>",
+  "parent_dispatch_source": "keyed",
+  "relation": "peer",
+  "...": "every other member unchanged"
+}
+```
+
+**The lineage entry.** The same member, `"relation": "peer"`, beside
+`parent_session` and `parent_dispatch`.
+
+**`niwa authority check` for a peer.** Text:
+
+```
+dispatcher: none (started as a peer by session <name>; reports to a person)
+```
+
+JSON: `parent` is `null`, and a new member carries the link:
+
+```json
+"parent": null,
+"launcher": {"session_id": "...", "session_name": "...", "dispatch_id": "...", "relation": "peer"}
+```
+
+Each point that would name decider `dispatcher` names `person`, with the
+existing ` (no dispatcher)` suffix on its source. No state, decider or
+author-exclusion word is added. The authority-show JSON (`niwa authority show
+--json`) gains the same `relation` member; its version doesn't change, since
+the member is optional.
+
+**`niwa list --json`.** `parent_session_id` stays; a `relation` member is
+added beside it for a peer.
+
+**Refusals.** No new wording. From the launcher or any session above it,
+`niwa mode set`, `niwa wait` and `niwa retire` on a peer give today's
+outside-the-subtree refusals:
+
+- `--<flag> names a session outside the ones this session dispatched,
+  directly or through the sessions it dispatched, so it can't act on it; ask
+  a person to do it`
+- `cannot retire <unit>: its session isn't in the dispatch subtree of
+  session <id>, which runs this; ask a person to retire it; no mark was
+  written`
+
+**Option errors.** `niwa dispatch --json --peeer ...` prints a
+`niwa.refusal/v1` document with reason `usage` and text naming `--peeer`;
+no instance, record or job is created.
+
+### Data Flow
+
+At dispatch, the caller is found as today. `--peer` changes two writes: the
+records gain `relation: "peer"`, and the launch environment gets no koto
+dispatcher. When `--peer` is given from a plain terminal with no caller, the
+records hold no parent link and `relation: "peer"`. No reader's answer changes
+there, since there was no launcher to stop following (R3).
+
+On a later read, the cap readers never consult `relation`. The reports-to
+readers consult it through `IsPeer` on the root copies, and take child on
+any disagreement or read failure.
+
+### Amendments to niwa draft PR #827
+
+niwa draft PR #827 (head `f02f0894`) plans an authority block that names each
+session's escalation target, derived from niwa's record. For a peer that
+target is a person, and the launcher is named only as the session that
+launched it. This design doesn't edit #827; the holder of that work lands
+these amendments. Each entry names the line as it stands and the change.
+
+**PRD (`docs/prds/PRD-session-grant-knowledge.md`):**
+
+1. Terms, "The **escalation target** is where a session sends a step it can't
+   take: the session that dispatched it (its parent), named by its session
+   name, or, for a dispatch run outside any session, the person who ran it."
+   Change to: "...the session that dispatched it (its parent), named by its
+   session name; or a person, for a session started as a peer or for a
+   dispatch run outside any session. A peer's launcher is never its
+   escalation target."
+2. R3, "the escalation target, as the parent's session name or as 'the
+   person who ran the dispatch'". Change to: "the escalation target, as the
+   parent's session name, as 'the person who ran the dispatch', or, for a
+   session started as a peer, as 'a person (started as a peer by session
+   <name>)'". The launcher name goes through the same sanitiser as the
+   parent's session name.
+3. R4, statement 4, "A step the session can't take goes to its escalation
+   target, named again here." No text change; add a note that for a peer the
+   target named is a person.
+4. R9, "With decider `dispatcher`, or author exclusion on, the step goes to
+   the escalation target." Add: "A peer's check answer never names decider
+   `dispatcher`; its dispatcher points read as `person`."
+5. R14, "With no dispatching coordinator, a manager records the person who
+   started it as its escalation target". Change to: "With no dispatching
+   coordinator, or when started as a peer, a manager records a person as its
+   escalation target..."
+6. Acceptance criteria, after "A dispatch with `--role coordinator` and no
+   prompt text, run from a parent session ... names ... its parent's session
+   name as escalation target". Add: "A dispatch with `--peer` and `--role
+   coordinator`, run from a parent session, launches a session whose received
+   context names a person as escalation target and the launching session's
+   name only as the session that started it (R3)."
+7. Acceptance criteria, "A dispatch run from a plain shell, outside any
+   session, yields a block whose escalation target is 'the person who ran the
+   dispatch' (R3)." No change.
+
+**PLAN (`docs/plans/PLAN-session-grant-knowledge.md`):**
+
+1. Issue 2, criterion "Escalation target shows the parent's session name, or
+   `the person who ran the dispatch` when there is no parent session".
+   Change to add: "or `a person (started as a peer by session <name>)` when
+   the check answer's `parent` is null and it carries `launcher`".
+2. Issue 2, criterion "Every interpolated value (reason, principal name,
+   parent session name) goes through one sanitiser". Change to: "(reason,
+   principal name, parent session name, launcher session name)".
+3. Issue 2, criterion "A dispatch with `--role coordinator`, run from a
+   parent session, delivers a block naming ... the parent's session name as
+   escalation target". Add a sibling criterion: "A dispatch with `--peer` and
+   `--role coordinator` delivers a block whose escalation target is a person
+   and whose launcher name appears only in the started-as-a-peer clause."
+4. Issue 2, the hostile-input golden test. Add the launcher session name to
+   the values it feeds.
+5. Issue 2, dependencies. Add: "Blocked by peer dispatch's record and check
+   fields (`relation`, `launcher`)", or, if Issue 2 lands first, a criterion
+   that an answer with `parent: null` and any `launcher` renders the person
+   form, never the launcher's name as target.
+6. Issue 3 (`niwa instance context`). Add: "Renders the escalation target
+   with the same rule as Issue 2, including the peer form."
+7. Issue 4 (the guide), the line "a step the session can't take goes to its
+   escalation target". Add the peer case: a person, with the launcher named
+   as the session that started it.
+8. Issue 6, "Decider `dispatcher` or author exclusion on sends the step to
+   the escalation target". No change: a peer's answer never carries decider
+   `dispatcher`, and author exclusion goes to the escalation target, which
+   for a peer is a person.
+9. Issue 7, criterion "routed to its escalation target (the dispatcher's
+   instance, or the person who started a manager that nothing dispatched)".
+   Change to: "(the dispatcher's instance; or a person, for a manager that
+   nothing dispatched or that was started as a peer)".
+10. Issue 7, criterion "The manager role text states the standing procedure:
+    when nothing dispatched it, report to the person who started it".
+    Change to: "when nothing dispatched it, or it was started as a peer,
+    report to a person".
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+### Phase 1: Record growth and the mark
+
+- `authority.Rewrite` with its lock, raw-object merge and atomic writes to
+  both copies; tests that two simulated features' unknown members survive two
+  rewrites byte for byte, and that a newer-version record is refused.
+- `relation` in `v1Optional`, `Record.Relation`, the lineage member, and
+  `IsPeer` (both copies must say peer; disagreement or a read failure reads
+  child).
+- Golden fixtures of a child's records from the commit before this phase;
+  a test that a child's records still match them.
+
+### Phase 2: The option and its errors
+
+- Options checked before `config.AuthorityPolicy`; every option mistake
+  through `dispatchUsage`; the flag-error function for unknown options.
+- `--peer` writes `relation` in all records; `--peer` with `--no-dispatch`
+  refused.
+- Tests: each mistake in R17 gives reason `usage`, names the option, and
+  creates nothing; an option mistake is reported over an invalid policy.
+
+### Phase 3: The reports-to readers
+
+- Check seat, `launcher` key and text line; subtree skip; no koto dispatcher;
+  orphan path; watch coordinator; `niwa lineage show`; `niwa list --json`.
+- Tests listed under Acceptance evidence below.
+
+### Phase 4: Skill text, guides and shirabe
+
+- The `/dispatch` skill gains a short section before "Launch the worker":
+  start a child for work you'll direct and read the result of; start a peer
+  (`--peer`) when your person asked you to start work that isn't yours, such
+  as a manager for another lane, so it reports to them. The launch step gains
+  a `--profile` bullet: pass it when your session has a role the workspace
+  declares a profile for; leaving it out applies the workspace's default
+  profile, if one is set (niwa#601).
+- The authority guide adds a peer section (how to start one, that its
+  launcher still caps it, which commands a launcher can no longer run on it,
+  where its questions go, how an older niwa reads one); the lineage guide
+  says how `niwa lineage show` marks a peer. The ephemeral-session guide names
+  the two root lineage directories among the places to deny an agent writes
+  to.
+- shirabe's `dispatch-worker.sh`, asked for a peer, probes `niwa dispatch
+  --help` for `--peer` and, when it's missing, exits non-zero saying the
+  host's niwa is too old to start a peer, without running a dispatch. It
+  never drops the option and starts a child. This change lands in shirabe.
+
+### Acceptance evidence
+
+Each item below is a test the build adds; the PRD lists the full set.
+
+- In a peer started under level `supervised`, `niwa authority check` names
+  no dispatcher, every point names decider `person`, the JSON `parent` is
+  null and `launcher` names the launching session.
+- `niwa lineage show` for the peer names the launching session and says it
+  was started as a peer.
+- From the launcher, `niwa mode set`, `niwa wait` and `niwa retire` on the
+  peer are refused with the outside-the-subtree wording, and each succeeds on
+  a child the launcher dispatched beside it; a person at a terminal succeeds
+  on the peer. A test asserts every caller-checked command goes through the
+  subtree helper, so the later authority-change command is covered.
+- A peer dispatch asking for a level, named authority or tool server the
+  launcher doesn't hold is refused as wider than its dispatcher.
+- After the launcher's role is narrowed to drop `merge-pr`, with no new
+  dispatch, `niwa authority check --point merge-pr` in the peer reports it
+  not held.
+- A question the peer raises with `shirabe question raise` shows on the
+  person's pending list and the launcher receives no message about it; the
+  peer's launch record and settings hold no koto dispatcher, even when the
+  launcher's environment had one.
+- `niwa dispatch --json --peeer` prints a refusal with reason `usage` naming
+  `--peeer`, and nothing is launched.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**External artifact handling.** Nothing new is downloaded or executed. The
+records this feature reads are niwa's own JSON files; the new member is a
+closed value (`"peer"` or absent), and anything else reads as child.
+
+**Permission scope.** The feature adds no permission. A peer is capped by its
+launcher exactly as a child is, at dispatch and on every read, because the
+cap readers never consult the mark and the parent link stays in place. A
+peer started from inside a session always has a launcher recorded: `--peer`
+changes the relation, never whether the parent link is written. A peer
+started from a plain terminal is recorded as a parentless dispatch is today.
+
+The mark is a place a session could try to escape direction. A session that
+could write `relation: "peer"` into its own root records would stop its
+launcher from setting its mode, waiting on it or retiring it, and would stop
+naming the launcher as its dispatcher seat. It would gain no authority: the
+cap ignores the mark, and decider `person` is stricter than `dispatcher`. The
+reports-to readers take peer only when both root copies say so. The
+ephemeral-session guide lists the workspace root directory among the places
+to deny an agent writes to, and this feature names `.niwa-lineage/` and
+`.niwa-lineage-authority/` there explicitly. The instance copy of the record isn't consulted for
+the mark.
+
+`Rewrite` refuses a newer-version record and never writes a member it
+doesn't own, so a rewrite can't turn an unknown field into held authority. New
+fields default to no more authority when absent.
+
+**Supply chain or dependency trust.** No new dependency. shirabe's worker
+dispatch decides from `niwa dispatch --help` whether the host's niwa offers
+`--peer`; when it doesn't, shirabe refuses rather than starting a child, so
+an old niwa can't turn a requested peer into a session its launcher directs.
+
+**Data exposure.** The check answer and `niwa list --json` gain the launcher's
+session id and name for a peer. Both were already in the same session's
+lineage entry and `niwa lineage show`, so nothing new is exposed. The launcher
+name is display text from another session; the #827 amendments route it
+through the block's sanitiser.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+### Positive
+
+- A person can have a session start work on their behalf that answers to
+  them, without giving up the cap.
+- The cap code doesn't change, so it can't regress for peers or children.
+- The record now has one rewrite path that keeps other features' fields,
+  ready for the authority-change milestone.
+- Option mistakes in `niwa dispatch` are always usage errors that name the
+  option, reported before any policy error.
+
+### Negative
+
+- An older niwa on the same host treats a peer as a child: it names the
+  launcher as dispatcher seat and lets the launcher set the peer's mode, wait
+  on it or retire it.
+- `niwa retask` doesn't check its caller, so a launcher can still retask a
+  peer by name.
+- The peer's koto routing to the owner rests on koto's no-dispatcher path,
+  which this design reads from how niwa and shirabe use it rather than from
+  koto's code.
+- The authority block from #827 shows the wrong escalation target for a peer
+  until its amendments land.
+
+### Mitigations
+
+- Mixed-version hosts are short-lived: the authority guide says to update
+  every niwa on a host before starting peers, and shirabe refuses to start a
+  peer on an old niwa.
+- A caller check for retask is a candidate follow-up; this design proposes it
+  rather than filing it.
+- The build's acceptance test checks that a peer's question reaches the
+  pending list, so a koto difference is caught before release.
+- The #827 amendments are listed line by line above, so its holder can land
+  them before or with its renderer.
