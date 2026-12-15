@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 const holdSID = "b2222222-2222-4222-8222-222222222222"
@@ -203,5 +205,46 @@ func TestValidateHoldReason(t *testing.T) {
 		if err := ValidateHoldReason(r); err == nil {
 			t.Errorf("%s: ValidateHoldReason(%q) = nil, want an error", name, r)
 		}
+	}
+}
+
+// A hold reads as one a person asked for unless an identified agent set it
+// and the hold records that its turn wasn't a person's. The record survives
+// a move to a new session id.
+func TestHoldPersonAsked(t *testing.T) {
+	agent := attribution.Attribution{Kind: attribution.Agent, Session: holdSID, Evidence: "caller key"}
+	unidentified := attribution.Attribution{Kind: attribution.Agent, Evidence: "ancestor 1 is claude"}
+	person := attribution.Attribution{Kind: attribution.Person, Evidence: "controlling terminal, no agent ancestor"}
+	yes, no := true, false
+	cases := []struct {
+		name string
+		hold Hold
+		want bool
+	}{
+		{"no attribution, no turn record", Hold{}, true},
+		{"an agent, no turn record", Hold{Attribution: &agent}, true},
+		{"no attribution, an agent's turn", Hold{PersonTurn: &no}, true},
+		{"an agent in a person's turn", Hold{Attribution: &agent, PersonTurn: &yes}, true},
+		{"a person", Hold{Attribution: &person, PersonTurn: &no}, true},
+		{"an unidentified agent", Hold{Attribution: &unidentified, PersonTurn: &no}, true},
+		{"an identified agent in its own turn", Hold{Attribution: &agent, PersonTurn: &no}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.hold.PersonAsked(); got != tc.want {
+			t.Errorf("%s: PersonAsked = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	root := t.TempDir()
+	if _, err := WriteHoldInTurn(root, holdSID, "why", &agent, false); err != nil {
+		t.Fatal(err)
+	}
+	to := "c3333333-3333-4333-8333-333333333333"
+	if _, err := MoveHold(root, holdSID, to); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := ReadHold(root, to)
+	if err != nil || moved.PersonTurn == nil || *moved.PersonTurn || moved.PersonAsked() {
+		t.Errorf("moved hold = %+v, %v; want person_turn false kept", moved, err)
 	}
 }

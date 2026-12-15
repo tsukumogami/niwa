@@ -43,6 +43,24 @@ type Hold struct {
 	// wait set. It is nil on a hold written without one, before niwa placed
 	// callers, which reads as it did.
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	// PersonTurn is whether the turn niwa wait set ran in was labelled a
+	// person's and claimed by no ledger entry. Nil on a hold written without
+	// the record, before niwa kept it or by a niwa that dropped it rewriting
+	// the hold.
+	PersonTurn *bool `json:"person_turn,omitempty"`
+}
+
+// PersonAsked reports whether h reads as a hold a person asked for, which
+// only a person may lift. Only a hold an identified agent set, recorded as
+// set in a turn that wasn't a person's, reads otherwise. A hold with no
+// attribution, or no record of whether a person's turn set it, reads as a
+// person's: it may predate the record, or an older niwa may have dropped it
+// rewriting the hold, and reading it as a person's holds.
+func (h Hold) PersonAsked() bool {
+	if h.Attribution == nil || !h.Attribution.Identified() || h.PersonTurn == nil {
+		return true
+	}
+	return *h.PersonTurn
 }
 
 // HoldDir is the hold directory under root.
@@ -98,6 +116,16 @@ func WriteHold(root, sessionID, reason string) (Hold, error) {
 // the hold's attribution out. An attribution that can't stand in a record is
 // refused before anything is written.
 func WriteHoldBy(root, sessionID, reason string, by *attribution.Attribution) (Hold, error) {
+	return writeHold(root, sessionID, reason, by, nil)
+}
+
+// WriteHoldInTurn is WriteHoldBy with the hold also recording whether the
+// turn that set it was a person's.
+func WriteHoldInTurn(root, sessionID, reason string, by *attribution.Attribution, personTurn bool) (Hold, error) {
+	return writeHold(root, sessionID, reason, by, &personTurn)
+}
+
+func writeHold(root, sessionID, reason string, by *attribution.Attribution, personTurn *bool) (Hold, error) {
 	target, err := holdPath(root, sessionID)
 	if err != nil {
 		return Hold{}, err
@@ -116,6 +144,7 @@ func WriteHoldBy(root, sessionID, reason string, by *attribution.Attribution) (H
 		Reason:      reason,
 		SetAt:       time.Now().UTC().Truncate(time.Second),
 		Attribution: by,
+		PersonTurn:  personTurn,
 	}
 	if err := writeHoldFile(root, target, hold); err != nil {
 		return Hold{}, err

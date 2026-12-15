@@ -12,13 +12,15 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// niwa mode set run inside a dispatched session: the fixture session's id is
-// in the session variable and its transcript holds the turns each test gives.
+// niwa mode set run by the agent of a dispatched session: its caller key
+// identifies the fixture session, and the session's transcript holds the
+// turns each test gives.
 
 const inSessionMarker = "MARKER-5c1e2d"
 
@@ -37,10 +39,11 @@ func (f *modeFixture) addOtherDispatched(t *testing.T) {
 	})
 }
 
-// inSession puts the fixture session's id in the session variable.
+// inSession places the caller as the agent its caller key identifies as the
+// fixture session. The session variable is left unset: it chooses nothing.
 func (f *modeFixture) inSession(t *testing.T) {
 	t.Helper()
-	t.Setenv(waitSessionEnv(), modeTestSession)
+	placeAgent(t, modeTestSession)
 }
 
 // typedTranscript writes the dispatch prompt an hour before typed, then a
@@ -74,23 +77,24 @@ func (f *modeFixture) appendLedger(t *testing.T, kind string, at time.Time) {
 	}
 }
 
-// assertPersonTurnRequired runs niwa mode set interactive inside the session
-// and checks it is refused with person-turn-required and leaves the state
-// file as it was.
-func (f *modeFixture) assertPersonTurnRequired(t *testing.T) {
+// assertAgentTurn runs niwa mode set interactive inside the session, from
+// auto, and checks it is recorded as the agent's with no via: the turn isn't
+// one a person typed. It then switches back to auto, which an agent may do
+// for a mode an agent set.
+func (f *modeFixture) assertAgentTurn(t *testing.T) {
 	t.Helper()
-	before := f.stateBytes(t)
 	out, err := f.set(t, "interactive", "--json")
-	assertModeRefused(t, err, out, clidoc.ReasonPersonTurnRequired)
-	if !strings.Contains(err.Error(), "person-turn-required") {
-		t.Errorf("human line %q doesn't name person-turn-required", err.Error())
+	if err != nil {
+		t.Fatalf("mode set interactive: %v (%s)", err, out)
 	}
-	if strings.Contains(out, inSessionMarker) || strings.Contains(err.Error(), inSessionMarker) {
-		t.Errorf("the refusal holds message text: %s", out)
+	doc := decodeModeDoc(t, out)
+	if doc.Mode != "interactive" || doc.SetBy != clidoc.ModeSetByAgent || doc.Via != "" || !doc.Changed {
+		t.Errorf("document = %+v, want interactive set by the agent with no via", doc)
 	}
-	if after := f.stateBytes(t); !bytes.Equal(before, after) {
-		t.Errorf("a refused switch changed the state file:\nbefore %s\nafter  %s", before, after)
+	if strings.Contains(out, inSessionMarker) {
+		t.Errorf("the document holds message text: %s", out)
 	}
+	f.assertAgentAuto(t)
 }
 
 // assertAgentAuto runs niwa mode set auto inside the session from interactive
@@ -102,14 +106,33 @@ func (f *modeFixture) assertAgentAuto(t *testing.T) {
 		t.Fatalf("mode set auto: %v (%s)", err, out)
 	}
 	doc := decodeModeDoc(t, out)
-	if doc.Mode != "auto" || doc.SetBy != clidoc.ModeSetByAgent || doc.Via != "" || !doc.Changed {
-		t.Errorf("document = %+v, want auto set by the agent with no via", doc)
+	if doc.Mode != "auto" || doc.SetBy != clidoc.ModeSetByAgent || !doc.Changed {
+		t.Errorf("document = %+v, want auto set by the agent", doc)
+	}
+	if doc.Attribution == nil || !doc.Attribution.Identified() || doc.Attribution.Session != modeTestSession {
+		t.Errorf("attribution = %+v, want the agent identified as the session", doc.Attribution)
 	}
 }
 
-// A switch to interactive in a turn a person typed is the person's, arriving
-// in that turn; once a retask entry claims the turn the same call is refused,
-// and the agent can still switch to auto.
+// assertPersonSet runs niwa mode set auto inside the session and checks it is
+// refused with person-set and leaves the state file as it was.
+func (f *modeFixture) assertPersonSet(t *testing.T) {
+	t.Helper()
+	before := f.stateBytes(t)
+	out, err := f.set(t, "auto", "--json")
+	assertModeRefused(t, err, out, clidoc.ReasonPersonSet)
+	if !strings.Contains(err.Error(), "ask a person") {
+		t.Errorf("refusal %q doesn't tell the agent to ask a person", err.Error())
+	}
+	if after := f.stateBytes(t); !bytes.Equal(before, after) {
+		t.Errorf("a refused switch changed the state file:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// An agent switching its own session in a turn a person typed, which no
+// ledger entry claims, is recorded as the agent's, via in-session-turn. The
+// person asked for that mode, so the agent can't switch it back to auto. Once
+// a retask entry claims the turn, the same switch is the agent's alone.
 func TestModeSetInSessionPersonTurn(t *testing.T) {
 	f := newModeFixture(t, "auto")
 	typed := f.typedTranscript(t)
@@ -121,8 +144,11 @@ func TestModeSetInSessionPersonTurn(t *testing.T) {
 		t.Fatalf("mode set interactive: %v (%s)", err, out)
 	}
 	doc := decodeModeDoc(t, out)
-	if doc.Mode != "interactive" || doc.SetBy != clidoc.ModeSetByPerson || doc.Via != clidoc.ModeViaInSessionTurn || !doc.Changed {
-		t.Fatalf("document = %+v, want interactive set by a person in-session-turn", doc)
+	if doc.Mode != "interactive" || doc.SetBy != clidoc.ModeSetByAgent || doc.Via != clidoc.ModeViaInSessionTurn || !doc.Changed {
+		t.Fatalf("document = %+v, want interactive set by the agent in-session-turn", doc)
+	}
+	if doc.Attribution == nil || doc.Attribution.Session != modeTestSession || doc.Unverified {
+		t.Errorf("attribution = %+v, want the agent identified as the session", doc.Attribution)
 	}
 	if doc.Session.SessionID != modeTestSession {
 		t.Errorf("session = %+v, want the calling session", doc.Session)
@@ -134,24 +160,27 @@ func TestModeSetInSessionPersonTurn(t *testing.T) {
 		t.Errorf("the state file holds message text: %s", data)
 	}
 	facts, _ := f.facts(t, modeTestSession)
-	if facts.Mode.SetBy != clidoc.ModeSetByPerson || facts.Mode.Via != clidoc.ModeViaInSessionTurn {
-		t.Errorf("facts mode = %+v, want the person's in-session switch", facts.Mode)
+	if facts.Mode.SetBy != clidoc.ModeSetByAgent || facts.Mode.Via != clidoc.ModeViaInSessionTurn {
+		t.Errorf("facts mode = %+v, want the agent's in-session switch", facts.Mode)
 	}
 	for p, data := range f.postureFiles(t) {
 		if !bytes.Equal(before[p], data) {
 			t.Errorf("%s changed", p)
 		}
 	}
+	f.assertPersonSet(t)
 
 	// The same turn, now claimed by a retask 3 seconds before it.
-	f.appendLedger(t, workspace.LedgerKindRetask, typed.Add(-3*time.Second))
-	f.assertPersonTurnRequired(t)
-	f.assertAgentAuto(t)
+	g := newModeFixture(t, "auto")
+	typed = g.typedTranscript(t)
+	g.inSession(t)
+	g.appendLedger(t, workspace.LedgerKindRetask, typed.Add(-3*time.Second))
+	g.assertAgentTurn(t)
 }
 
-// Every turn that isn't certainly a person's refuses interactive with
-// person-turn-required, and auto still goes through as the agent's.
-func TestModeSetInSessionRefusesWhatIsntAPersonsTurn(t *testing.T) {
+// Every turn that isn't certainly a person's records the agent's switch with
+// no via, and the agent can switch it back.
+func TestModeSetInSessionNotAPersonsTurn(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, f *modeFixture)
@@ -234,13 +263,10 @@ func TestModeSetInSessionRefusesWhatIsntAPersonsTurn(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Dispatched interactive, so the refused call would otherwise be
-			// a no-change switch, which goes under the same check.
-			f := newModeFixture(t, "interactive")
+			f := newModeFixture(t, "auto")
 			tc.setup(t, f)
 			f.inSession(t)
-			f.assertPersonTurnRequired(t)
-			f.assertAgentAuto(t)
+			f.assertAgentTurn(t)
 		})
 	}
 }
@@ -273,10 +299,10 @@ func TestModeSetInSessionCodexIsPersonTurnRequired(t *testing.T) {
 }
 
 // A switch to the mode in force reports changed false and keeps the earlier
-// setter, under the same person-turn check.
+// setter.
 func TestModeSetInSessionNoChange(t *testing.T) {
 	f := newModeFixture(t, "auto")
-	typed := f.typedTranscript(t)
+	f.typedTranscript(t)
 	f.inSession(t)
 	out, err := f.set(t, "interactive", "--json")
 	if err != nil {
@@ -297,9 +323,6 @@ func TestModeSetInSessionNoChange(t *testing.T) {
 		t.Errorf("a no-change switch rewrote the state file")
 	}
 
-	f.appendLedger(t, workspace.LedgerKindRetask, typed.Add(-3*time.Second))
-	f.assertPersonTurnRequired(t)
-
 	// auto when the session is already auto keeps the dispatch's record.
 	g := newModeFixture(t, "auto")
 	g.inSession(t)
@@ -317,11 +340,11 @@ func TestModeSetInSessionNoChange(t *testing.T) {
 func TestModeSetInSessionNamingItself(t *testing.T) {
 	for _, target := range []string{modeTestSession, "inst-mode", modeTestDispatch} {
 		t.Run(target, func(t *testing.T) {
-			f := newModeFixture(t, "interactive")
+			f := newModeFixture(t, "auto")
 			f.inSession(t)
-			out, err := f.set(t, "auto", "--session", target, "--json")
+			out, err := f.set(t, "interactive", "--session", target, "--json")
 			if err != nil {
-				t.Fatalf("mode set auto --session %s: %v (%s)", target, err, out)
+				t.Fatalf("mode set interactive --session %s: %v (%s)", target, err, out)
 			}
 			if doc := decodeModeDoc(t, out); doc.SetBy != clidoc.ModeSetByAgent || !doc.Changed {
 				t.Errorf("document = %+v, want the agent's switch", doc)
@@ -330,14 +353,18 @@ func TestModeSetInSessionNamingItself(t *testing.T) {
 	}
 }
 
-// A session variable that names no session niwa dispatched is refused with
-// unbound-session, as niwa wait refuses it.
+// An agent no caller key identifies is refused with unbound-session, whatever
+// the session variable names, and writes nothing.
 func TestModeSetInSessionUnbound(t *testing.T) {
 	f := newModeFixture(t, "auto")
-	t.Setenv(waitSessionEnv(), "dddddddd-1111-4222-8333-444444444444")
+	placeAs(t, attribution.Attribution{Kind: attribution.Agent, Evidence: "caller key identifies no session"})
+	t.Setenv(waitSessionEnv(), modeTestSession)
 	for _, value := range []string{"interactive", "auto"} {
 		out, err := f.set(t, value, "--json")
 		assertModeRefused(t, err, out, clidoc.ReasonUnboundSession)
+		if !strings.Contains(err.Error(), "ask a person") {
+			t.Errorf("refusal %q doesn't tell the agent to ask a person", err.Error())
+		}
 	}
 	if _, err := os.Stat(workspace.SessionStateDir(f.root)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a refused switch created the state store: %v", err)

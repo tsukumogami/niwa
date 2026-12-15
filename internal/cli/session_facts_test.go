@@ -94,7 +94,7 @@ func TestSessionFactsAfterASwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "mode:     interactive, set by person (outside, unverified) at ") {
+	if !strings.Contains(out, "mode:     interactive, set by person (outside) at ") {
 		t.Errorf("text = %q", out)
 	}
 	if !strings.Contains(out, "wait:     none") || !strings.Contains(out, "activity: unknown (no-transcript)") {

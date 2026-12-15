@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"time"
@@ -48,8 +50,6 @@ const (
 	// waitReasonInvalid: wait set with a reason that is empty, too long or
 	// holds a character a reason can't.
 	waitReasonInvalid = clidoc.ReasonReasonInvalid
-	// waitSessionContext: wait clear --session, run from inside a session.
-	waitSessionContext = clidoc.ReasonSessionContext
 )
 
 func init() {
@@ -67,9 +67,10 @@ leaves it alone until the hold is lifted.
 
 A session that can't move until a person answers runs "niwa wait set --reason
 <text>". niwa retask then refuses it with held-for-person, quoting the reason
-and saying how long ago the hold was set. The hold has no timer. The session
-lifts it with "niwa wait clear"; a person lifts it from outside any session
-with "niwa wait clear --session <id>". Removing the session removes the hold.
+and saying how long ago the hold was set. The hold has no timer. A person
+lifts it with "niwa wait clear --session <id>". The session's agent lifts its
+own with "niwa wait clear", unless a person asked for the hold. Removing the
+session removes the hold.
 
 A session that other sessions were dispatched by, and that are still listed,
 can't hold: it hands its question up instead.`,
@@ -87,7 +88,9 @@ func newWaitSetCmd() *cobra.Command {
 
 Run it inside a dispatched session. The session is the one named by
 CLAUDE_CODE_SESSION_ID, and it must have a session mapping written by niwa
-dispatch. The reason is at most 512 bytes of printable text, with no control
+dispatch. The hold records who set it, as niwa places the caller (never the
+session the variable names), and whether the turn the call ran in was typed
+by a person. The reason is at most 512 bytes of printable text, with no control
 character, line break or format character. A session that other sessions were
 dispatched by, and whose job entries are still listed, refuses with
 has-dependants: it hands its question up instead. Setting a hold again
@@ -111,18 +114,28 @@ func newWaitClearCmd() *cobra.Command {
 		Short: "Lift a hold: the session no longer waits on a person",
 		Long: `Remove a session's hold.
 
-Run with no flag inside the held session, it removes that session's hold.
-Run with --session <id> from a terminal, outside any session, it removes the
-hold of the session with that id; run inside a session it refuses with
-session-context. Either form succeeds when there is no hold, and removes one
-niwa can't read.
+niwa places its caller first, from its process tree, its caller key and its
+controlling terminal; the session variable chooses nothing. A person at a
+terminal lifts any session's hold with --session <id>. An agent session that
+niwa dispatch started, identified by its caller key, lifts its own session's
+hold with no flag, or with --session the hold of any session in its dispatch
+subtree; naming any other session is refused with session-context. An agent
+can't lift a hold a person asked for: one a person set, one set in a turn a
+person typed, one that doesn't record who set it or whether a person's turn
+did (every hold set before niwa kept that record), and one niwa can't read.
+That is refused with person-set; ask a person to do it. An agent no caller
+key identifies is refused with unbound-session, and a caller niwa can place
+neither as a person nor as an agent with caller-unplaced.
+
+Either form succeeds when there is no hold, and a person's removes one niwa
+can't read.
 
 --json prints one niwa.wait/v1 document, or a niwa.refusal/v1 document on a
 refusal.`,
 		Args: usageArgs(cobra.NoArgs),
 		RunE: runWaitClear,
 	}
-	cmd.Flags().String(waitSessionFlag, "", "the id of the session whose hold to lift; only from outside a session")
+	cmd.Flags().String(waitSessionFlag, "", "the id of the session whose hold to lift")
 	cmd.Flags().StringP(waitWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(waitJSONFlag, false, "print a niwa.wait/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(waitClearCommand, waitJSONFlag))
@@ -237,7 +250,22 @@ func waitSet(ctx context.Context, out io.Writer, jsonOut, wsSet bool, wsValue, r
 			"%d other session(s) that this session dispatched are still listed and depend on it. A session others depend on hands its question up to the session or person that dispatched it instead of holding",
 			n)
 	}
-	hold, err := workspace.WriteHold(root, sessionID, reason)
+	// The session comes from the variable, since adding a hold is the safe
+	// direction, but who set it comes from placing the caller, never from
+	// the session the variable names.
+	by := sessionCallerPlace(root)
+	if by.Check(workspace.ValidSessionID) != nil {
+		by = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordable}
+	}
+	var hold workspace.Hold
+	if c, rerr := resolveSessionTarget(root, waitSetCommand, sessionID); rerr == nil {
+		// Read without the state lock: a ledger entry landing meanwhile can
+		// only make a turn read as a person's here, which holds.
+		hold, err = workspace.WriteHoldInTurn(root, sessionID, reason, &by, sessionPersonTyped(c, time.Now()))
+	} else {
+		// With no record of the turn, the hold reads as a person asked for it.
+		hold, err = workspace.WriteHoldBy(root, sessionID, reason, &by)
+	}
 	if err != nil {
 		return waitRefuse(waitSetCommand, "", "the hold couldn't be written: %v", err)
 	}
@@ -273,8 +301,12 @@ func runWaitClear(cmd *cobra.Command, _ []string) error {
 	return emitRefusalIfJSON(jsonOut, out, waitClearCommand, request, err)
 }
 
-// waitClear removes the calling session's hold, or with targetSet the hold of
-// the session target names, and prints the result.
+// waitClear removes a session's hold and prints the result. It places the
+// caller first; the session variable chooses nothing. A person lifts any
+// session's hold with --session. An identified agent lifts its own session's
+// hold, the one its caller key maps to, or with --session one in its dispatch
+// subtree, and is refused with person-set for a hold a person asked for.
+// Every other caller is refused.
 func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet bool, target string) error {
 	if wsSet && wsValue == "" {
 		return &usageRefusal{err: usageError("niwa: error: --%s needs a workspace root or name", waitWorkspaceFlag)}
@@ -282,20 +314,35 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 	if targetSet && !workspace.ValidSessionID(target) {
 		return &usageRefusal{err: usageError("niwa: error: --%s needs a session id", waitSessionFlag)}
 	}
-	// A person's clear is for a terminal. A session that ran it could lift a
-	// hold on another session by mistake, so it is told to clear its own.
-	if targetSet && os.Getenv(waitSessionEnv()) != "" {
-		return waitRefuse(waitClearCommand, waitSessionContext,
-			"--%s is for a person outside any session, and %s is set here; a session lifts its own hold with niwa wait clear", waitSessionFlag, waitSessionEnv())
-	}
 	root, err := sessionWorkspaceRoot(waitClearCommand, waitWorkspaceFlag, wsSet, wsValue)
 	if err != nil {
 		return err
 	}
+	caller, err := placeSessionCaller(waitClearCommand, root)
+	if err != nil {
+		return err
+	}
 	sessionID := target
-	if !targetSet {
-		if sessionID, err = waitBoundSession(waitClearCommand, root); err != nil {
+	if caller.IsPerson() {
+		if !targetSet {
+			return &usageRefusal{err: usageError("niwa: error: %s needs --%s <id> from a person", waitClearCommand, waitSessionFlag)}
+		}
+	} else {
+		if !targetSet {
+			sessionID = caller.Session
+		}
+		if err := inCallerSubtree(waitClearCommand, root, caller, sessionID, waitSessionFlag); err != nil {
 			return err
+		}
+		hold, err := workspace.ReadHold(root, sessionID)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return waitRefuse(waitClearCommand, clidoc.ReasonPersonSet,
+				"session %s's hold can't be read, so niwa can't tell who asked for it and reads it as a person's; ask a person to lift it", sessionID)
+		case hold.PersonAsked():
+			return waitRefuse(waitClearCommand, clidoc.ReasonPersonSet,
+				"a person asked for session %s's hold, or niwa has no record that one didn't, so only a person can lift it; ask a person to do it", sessionID)
 		}
 	}
 	removed, err := workspace.RemoveHold(root, sessionID)
@@ -307,10 +354,11 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 	refreshActivityCheckpointByID(context.Background(), root, sessionID, waitClearCommand, os.Stderr)
 	if jsonOut {
 		return clidoc.Encode(out, waitDoc{
-			Schema:    clidoc.KindWait,
-			Action:    "clear",
-			SessionID: sessionID,
-			Cleared:   &removed,
+			Schema:      clidoc.KindWait,
+			Action:      "clear",
+			SessionID:   sessionID,
+			Cleared:     &removed,
+			Attribution: &caller,
 		})
 	}
 	if removed {

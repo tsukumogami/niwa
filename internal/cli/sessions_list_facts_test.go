@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +61,7 @@ func TestSessionsListCarriesModeAndActivity(t *testing.T) {
 	for _, id := range []string{modeTestSession, modeTestOther} {
 		row := sessionsRow(t, doc, id)
 		facts, _ := f.facts(t, id)
-		if row.Mode == nil || *row.Mode != facts.Mode {
+		if row.Mode == nil || !reflect.DeepEqual(*row.Mode, facts.Mode) {
 			t.Errorf("%s: list mode %+v, facts mode %+v", id, row.Mode, facts.Mode)
 		}
 		if row.Activity == nil || *row.Activity != facts.Activity {
@@ -199,7 +200,7 @@ func TestSessionsActivityCountsAPersonsPermissionAnswer(t *testing.T) {
 		t.Errorf("after the claim, activity = %+v, want %+v", facts.Activity, want)
 	}
 	f.inSession(t)
-	f.assertPersonTurnRequired(t)
+	f.assertAgentTurn(t)
 }
 
 // With the state file unreadable, a person's answer newer than every

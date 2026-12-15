@@ -1577,17 +1577,23 @@ session `niwa dispatch` mapped. The reason is at most 512 bytes of printable
 text, with no control character, line break or format character. `niwa wait
 set` writes a hold record under `.niwa-launch/held/<session id>.json`, in the
 same mode and directory discipline as the stop note, and setting it again
-replaces it. It has no timer: a worker that waits overnight isn't woken, and
-the hold's age is shown to anyone who runs into it.
+replaces it. The record names who set it, as niwa places the caller rather
+than the session the variable names, and whether the turn it ran in was
+typed by a person. It has no timer: a worker that waits overnight isn't
+woken, and the hold's age is shown to anyone who runs into it.
 
 The hold ends when one of these happens:
 
-- the worker runs `niwa wait clear`, which lifts its own hold (a worker that
-  was resumed and no longer needs a person should do this);
-- a person runs `niwa wait clear --session <session id>` from a terminal.
-  This form refuses when `CLAUDE_CODE_SESSION_ID` is set, so a session doesn't
-  clear another's hold by mistake. Run it from outside any session. It also
-  removes a hold record niwa can't read;
+- the worker runs `niwa wait clear`, which lifts the hold of the session its
+  caller key identifies, whatever `CLAUDE_CODE_SESSION_ID` says (a worker
+  that was resumed and no longer needs a person should do this). It can't
+  lift a hold a person asked for: one set in a turn a person typed, one a
+  person set, or one that doesn't record who set it or whether a person's
+  turn did, which includes every hold set before niwa kept that record;
+- a coordinator runs `niwa wait clear --session <session id>` for a worker in
+  its dispatch subtree, under the same rule;
+- a person runs `niwa wait clear --session <session id>` from a terminal. It
+  lifts any hold, a hold record niwa can't read included;
 - reaping or destroying the session removes the session and its hold, along
   with its state file, so a later `niwa mode set` naming it is refused with
   `not-dispatched` and a resume of its launch record starts from the
@@ -1601,14 +1607,16 @@ these words, stable for scripts:
 
 | Word | When |
 |------|------|
-| `unbound-session` | `CLAUDE_CODE_SESSION_ID` is unset, malformed, or names no session that `niwa dispatch` mapped. |
+| `unbound-session` | For `wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed, or names no session that `niwa dispatch` mapped. For `wait clear`, the caller is an agent no caller key identifies. |
 | `has-dependants` | Other sessions this one dispatched are still listed. A session others depend on hands its question up instead of holding. |
 | `reason-invalid` | The reason is empty, over 512 bytes, or holds a control, line-break or format character. |
-| `session-context` | `niwa wait clear --session` was run inside a session. |
+| `session-context` | An agent's `niwa wait clear --session` named a session outside its dispatch subtree. |
+| `person-set` | An agent tried to lift a hold a person asked for. Ask a person to lift it. |
+| `caller-unplaced` | niwa can place the caller of `wait clear` neither as a person nor as an agent. |
 
 A hold is a coordination signal, not an access boundary. Anything that can run
 niwa as you can set `CLAUDE_CODE_SESSION_ID` to another session's id and hold
-that session, so don't read a hold as a guarantee about who set it.
+that session; the hold's attribution then names the caller, not that session.
 
 Retask refuses a held worker with `held-for-person`, before it stops anything
 and again once a live worker's stop has settled, so a hold set in between
@@ -1683,7 +1691,7 @@ so a script can act on them.
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `claude agents`. |
-| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | The worker's own `niwa wait clear`, or `niwa wait clear --session <session id>` from a terminal, or `claude attach <short id>` to answer. |
+| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or `claude attach <short id>` to answer. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. | Dispatch again. |
