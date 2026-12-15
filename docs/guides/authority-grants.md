@@ -873,10 +873,10 @@ than as a person's, leaves two more:
   person's. That covers a session dispatched before niwa added the hook,
   whose saved settings document carries none, and a host running a niwa
   that predates the hook.
-- **A host that keeps transcripts under `CLAUDE_CONFIG_DIR` never prunes.**
-  The hook reads the transcript only under the `.claude` directory of the
-  home the account database gives, so on such a host it can never prove an
-  entry spent. Its entries build up to the 256 the hook keeps, and from
+- **A host whose `CLAUDE_CONFIG_DIR` points elsewhere than `~/.claude`
+  never prunes.** The hook reads the transcript only under the `.claude`
+  directory of the home the account database gives, so on such a host it
+  can never prove an entry spent. Its entries build up to the 256 the hook keeps, and from
   then on it rests on the recorded backstop, `hook_evicted_through`, which
   reads every unclaimed turn up to the newest dropped entry, plus the
   claim window, as unattributed. That holds the session for those turns,

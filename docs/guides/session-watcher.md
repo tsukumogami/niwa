@@ -351,7 +351,7 @@ A resume starts a human-labelled turn too. Every Claude Code session
 resume of it, niwa's own and anyone else's, as an `outside-resume` entry, so
 the turn a resume carried reads as unattributed: niwa can't tell it from a
 person's, and never counts it as one. When the hook fires for niwa's own
-relaunch (a retask, a watch continuation, the observer's wake, a resume),
+relaunch (a retask, the observer's wake, a resume),
 its entry pairs with niwa's and that relaunch's turn reads as unattributed
 too, so one relaunch still claims one turn. The session-facts document
 `niwa sessions` prints carries the latest such turn as `last_unattributed_at`, or `unattributed_reason`

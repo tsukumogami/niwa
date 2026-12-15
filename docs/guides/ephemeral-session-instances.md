@@ -394,12 +394,13 @@ keeps the unit for any of these:
   hook](program-results.md#the-resumed-turn-hook)). It keeps the unit
   exactly as a person's turn does, and ends with the window. Its line,
   `held by session <id>: an unattributed turn at <time>; look again
-  <time>`, comes after the person's when both apply. niwa's own retask or
-  resume of the session reads this way too, since the hook fires on every
-  resume. One unreadable case keeps as well: when a resume is followed
+  <time>`, comes after the person's when both apply. niwa's own retask,
+  resume or the observer's wake of the session reads this way too, since
+  the hook fires on every resume. One unreadable case keeps as well: when a resume is followed
   within the 2-minute claim window by a second human-labelled turn, niwa
-  can't tell which one the resume carried (`ambiguous-claim`), and the unit
-  is kept with the undated line `held by session <id>: its unattributed turn
+  can't tell which one the resume carried (`ambiguous-claim`), and the same
+  holds when the session's state file can't be read and a human-labelled
+  turn is in reach. The unit is then kept with the undated line `held by session <id>: its unattributed turn
   can't be read`, due at once. An unattributed turn
   niwa can't read for any other reason keeps nothing, as a person's
   activity it can't read keeps nothing.
