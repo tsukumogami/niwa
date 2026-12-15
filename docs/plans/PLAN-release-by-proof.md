@@ -57,20 +57,22 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 2: The reap and retire honour a release and word an unmatched pushed branch
 
-**Goal**: A unit the reap or `niwa retire` would keep only for a released branch is removed, with its removal record written before the tombstone is removed, and an unreleased pushed branch is described the same way cleanup describes it.
+**Goal**: A unit the reap or `niwa retire` would keep only for a released branch is removed, with its removal record written after the last pre-removal check and before the worktree walk, and an unreleased pushed branch is described the way cleanup describes it. A release records where niwa places its caller.
 
 **Acceptance Criteria**:
 
 - [ ] `niwa retire` on an instance holding the squash-merged branch keeps it and prints that the branch is pushed but not matched by content, naming `niwa release add`.
-- [ ] After `niwa release add` for that branch, `niwa retire` removes the instance and `niwa release log` shows a record for it.
+- [ ] After `niwa release add` for that branch, `niwa retire` removes the instance and `niwa release log` shows a record for it naming the commit and the pull request.
 - [ ] A branch with no upstream still reads "isn't pushed" in the retire output.
 - [ ] Moving the released branch to a new commit makes `niwa retire` keep the instance again.
+- [ ] When a reap or retire step after the record write fails and the instance stays, the removal record written for it is removed, so `niwa release log` shows no removal that didn't happen.
+- [ ] `released_by` on a new release takes its kind, session and evidence from `callerplace.Place` (the attribution package on main), and is never left out; a caller niwa can't place reads `unknown`.
 
-**Check**: Run the internal/removal unit tests for the squash-merged shape, then the functional retire scenario: kept with the new wording, released, removed, logged; then a moved branch kept again.
+**Check**: Run the internal/removal unit tests for the squash-merged shape and the internal/release tests, then the functional retire scenario: kept with the new wording, released, removed, logged; then a moved branch kept again; then a forced failure after the record write leaving no record.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/removal/held.go`, `internal/removal/git.go`, `internal/removal/rule.go`, `internal/cli/pass_act.go`, `internal/cli/retire.go`
+**Files**: `internal/removal/held.go`, `internal/removal/branch_held.go`, `internal/removal/git.go`, `internal/removal/rule.go`, `internal/cli/pass_act.go`, `internal/cli/retire.go`, `internal/cli/release.go`, `internal/release/release.go`, `internal/release/removals.go`, `test/functional/features/release.feature`, `docs/designs/DESIGN-release-by-proof.md`, `docs/prds/PRD-release-by-proof.md`
 
 ### Step 3: A contradicted proof is refused with its reason word
 
