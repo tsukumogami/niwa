@@ -57,8 +57,8 @@ resolved, so even a replacement leaves no trail connecting the two launches.
 The person running a workspace, or a coordinating session over the workers it
 dispatched, can add or remove a named authority, or move the level, on a
 session that's already running. The session isn't replaced: it keeps its id,
-its conversation and its address. It's told, the next time it resumes, what
-role, grants and level it now holds, and its next guarded action follows the
+its conversation and its address. It's told, the next time it resumes, which
+roles, named authorities and level it now holds, and its next guarded action follows the
 new authority.
 
 Anyone who later reads that session's authority (the operator, its
@@ -96,7 +96,7 @@ asking a person before settling decisions. They remove `merge-pr` or move the
 level toward `strict`. The worker resumes told its narrower authority, and its
 next merge is refused. Anything the worker had already queued before the
 change (an auto-merge, a release workflow already dispatched) isn't recalled,
-and the guide says so.
+and niwa's authority guide says so.
 
 ### A reader traces how a session came to hold what it holds
 
@@ -107,8 +107,9 @@ instance was destroyed and the session resumed.
 
 ### Someone tries a change that isn't theirs to make
 
-A session runs the change on itself, a coordinator reaches past what it holds,
-or a person asks for an authority the workspace ceiling doesn't allow. Each is
+A coordinating session runs the change on itself, or on a child but reaching
+past what it holds, or the operator asks for an authority the workspace
+ceiling doesn't allow. Each is
 refused with the reason named, the session's authority is left exactly as it
 was, and the session isn't retasked.
 
