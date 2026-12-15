@@ -44,7 +44,8 @@ scratch workspace once all three are released.
 
 **Acceptance Criteria**:
 
-- [ ] A path holding one readable non-terminal run exits 1 without the flag, printing a line that says the run is unfinished and names `koto cancel`; with `--owner-ended` it exits 0.
+- [ ] A path holding one readable non-terminal run exits 1 without the flag, printing a line that says the run is unfinished, names `koto cancel` and doesn't contain `is running`; with `--owner-ended` it exits 0.
+- [ ] Without the flag, a non-terminal run whose continues relation can't be read, and one whose bucket successors can't be checked, each print a line that doesn't contain `is running` and whose unreadable half is unchanged.
 - [ ] With `--owner-ended`, each of these still exits 1 (or 2 where it does today) with the same line as without the flag: an unreadable store, an unreadable run log, an unreadable header, an unreadable template, an unreadable continues relation, and successors the bucket can't be asked about.
 - [ ] A terminal run and a run continued elsewhere answer the same with and without the flag.
 - [ ] Hashing the store before and after a run with the flag shows no change.
@@ -68,9 +69,10 @@ scratch workspace once all three are released.
 
 - [ ] `removal.Verdict` carries `SessionsEnded`, true only when at least one session was mapped and every one read gone on all three facts.
 - [ ] A stub gate that dumps its environment shows `NIWA_REMOVE_SESSIONS_ENDED=1` for reap, the age backstop and retire of an instance whose one mapped session reads gone on all three facts, and an empty value for an instance with no mapped session, with two sessions of which one is live, and with a session whose state can't be read.
-- [ ] Cleanup and destroy set it to `1` only after their own reads of the agent record, a rooted worker and the process listing have all run and read gone; a test that makes any one read live or unreadable sees an empty value or a refusal before the gate.
+- [ ] Cleanup, destroy and destroy-workspace set it to `1` only after their own reads of the agent record, a rooted worker and the process listing have all run and read gone; a test that makes any one read live or unreadable sees an empty value or a refusal before the gate.
 - [ ] The worktree sweep and the staged-review discard pass it empty in every case.
-- [ ] With `NIWA_REMOVE_SESSIONS_ENDED=1` in niwa's own environment and the name listed nowhere, an instance whose session is live still gives the gate an empty value, or is refused before the gate.
+- [ ] With `NIWA_REMOVE_SESSIONS_ENDED=1` in niwa's own environment and the name listed nowhere, an instance whose session is live is refused before the gate with a message naming the session, and the stub gate records no invocation.
+- [ ] With `NIWA_REMOVE_SESSIONS_ENDED=1` in niwa's own environment, a stub gate called for an instance with no mapped session records an empty value.
 - [ ] A configuration listing `NIWA_REMOVE_SESSIONS_ENDED` in `[session.before_remove].env` fails to load with an error naming the field.
 - [ ] A live session's removal is still refused before the gate, naming the session.
 - [ ] A test shows `niwa resume` can't reopen an instance while a removal step holds its lock, and that the removal re-reads the session's facts after taking it.
@@ -84,7 +86,7 @@ scratch workspace once all three are released.
 
 **Complexity**: critical
 
-**Files**: `internal/cli/removal_gate.go`, `internal/cli/pass.go`, `internal/cli/pass_marked.go`, `internal/cli/cleanup.go`, `internal/cli/destroy_preflight.go`, `internal/config/session.go`, `docs/guides/session-hooks.md`
+**Files**: `internal/removal/rule.go`, `internal/removal/liveness.go`, `internal/cli/removal_gate.go`, `internal/cli/pass.go`, `internal/cli/pass_marked.go`, `internal/cli/cleanup.go`, `internal/cli/destroy_preflight.go`, `internal/config/session.go`, `docs/guides/session-hooks.md`
 
 ### Step 3: dot-niwa passes the finding to koto
 
@@ -92,11 +94,12 @@ In tsukumogami/dot-niwa, `[session.before_remove].command` passes `--owner-ended
 
 ### Step 4: the milestone's three outcomes hold end to end
 
-With all three released, a scratch workspace shows an ended session's instance holding a run stopped partway removed while koto still lists the run and returns its log, a live session's removal refused naming it, and an unreadable koto keeping the instance with the unreadable line as the reason.
+With all three released, a scratch workspace under a temporary directory, using niwa's test doubles, shows an ended session's instance holding a run stopped partway removed while koto still lists the run and returns its log, a live session's removal refused naming it, and an unreadable koto, or one slower than the gate's timeout, keeping the instance with that reason. It lands as a test script and its recorded output in tsukumogami/dot-niwa.
 
 ## Implementation Sequence
 
-Each step lands as its own pull request in the repository named below.
+Each step lands as its own pull request in the repository named below;
+step 4's pull request adds the end-to-end check, not a behavior change.
 
 | Step | Repository | Depends on |
 |------|------------|------------|
