@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A worker that stops partway through a koto workflow leaves its run
   unfinished, and niwa's before-removal gate keeps the worker's instance for
@@ -24,7 +24,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 This brief frames how a koto run left behind by an ended session stops
 keeping its instance. The requirements and design pick who answers the
