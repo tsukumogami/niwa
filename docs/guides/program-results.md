@@ -162,6 +162,7 @@ Each kind carries its own version, so a change to one never moves another.
 | `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.watch.staged/v1` | `niwa watch staged --json` |
+| `niwa.state.path/v1` | `niwa instance state-path --json` |
 | `niwa.refusal/v1` | Every command above but `niwa reap`, `niwa watch schedule status` and `niwa watch staged`, when it refuses |
 
 ### The session object
@@ -957,6 +958,33 @@ the person at the controlling terminal to type a code; no flag gives that
 answer. No terminal refuses with `no-terminal`, and a code that doesn't match
 with `not-confirmed`. None of these refusals writes a mark.
 
+### niwa.state.path/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.state.path/v1` |
+| `session_id` | The calling session's own id, from `CLAUDE_CODE_SESSION_ID` |
+| `path` | The absolute path of the session-state file the calling session should read |
+| `resumed_from` | Present when `path` is the file of the session `NIWA_RESUMED_FROM` names rather than the caller's own |
+| `exists` | `true` when something was at `path` when niwa looked |
+
+`niwa instance state-path` prints the session-state file a program inside a
+session should read, following the reader order and the key check in [the
+session-state file](#the-session-state-file). Without `--json` it prints the
+path alone on one line. The workspace is the one the working directory is in.
+`exists: false` means the session has no file yet: read it as the mode the
+session was dispatched with and an empty ledger. When `NIWA_RESUMED_FROM` is
+set but not followed for a reason other than the caller's own file existing,
+one line on standard error says why; the answer is then the caller's own file.
+
+It only reads: it takes no lock, and it checks only that something is at the
+path, so the file's own checks are still the reader's to make. A working
+directory outside any workspace refuses with `not-in-workspace`, and a
+`CLAUDE_CODE_SESSION_ID` that is unset or isn't a session id with
+`unbound-session`. The caller's own id needs no session mapping, since a
+session resumed under a new id has none until `niwa resume` re-keys it. An
+argument or a flag error gives `usage`.
+
 ### niwa.watch.schedule.status/v1
 
 | Field | Value |
@@ -1194,23 +1222,56 @@ launches with a prompt therefore also gets `NIWA_RESUMED_FROM`, the recorded
 id the entry was written under, in its process environment. niwa sets it on
 no other launch, never records it, and removes an inherited value from every
 launch's environment and settings env, so it never comes from the
-dispatcher; a launch record that carries it is refused. A reader inside the
-session reads in this order:
+dispatcher; a launch record that carries it is refused.
+
+A reader inside the session asks niwa which file to read: `niwa instance
+state-path` prints its path (see [niwa.state.path/v1](#niwastatepathv1)),
+and the reader then reads that file with the checks this section gives for
+any state file (owner, mode, schema, `session_id`). The variable alone
+proves nothing, since a process sets its own environment and could name any
+session whose id it learned. So niwa follows it only when the caller holds
+the named session's caller key: `NIWA_CALLER_KEY` must be 64 lowercase hex
+characters whose sha256, in lowercase hex, equals the `caller_key_sha256` in
+the named session's session mapping
+(`<workspace root>/.niwa/sessions/<NIWA_RESUMED_FROM>.json`), which `niwa
+dispatch` must have written, and no other dispatch-written mapping may record
+the same hash. A resumed session carries the same key, because Claude Code
+relaunches it with the same settings document. A session with no caller key
+(one dispatched before niwa minted them) gets no fallback, and nor does one
+whose key doesn't match: either reads its own id's file, which is missing
+until resume moves the file there. That is a short window, not a wrong
+answer. niwa's own resume tie (the agent's job record naming the new id
+beside the recorded one) doesn't stand in for the key here, because job
+records are readable and the reader's own id comes from a variable the caller
+sets. A reader outside niwa that keeps its own implementation must apply the
+same key check, in this order:
 
 1. Its own id's file. When that file exists, it wins, whatever it holds: a
    file that fails a check reads as unreadable, never as a reason to read the
    next one.
-2. When its own id's file is missing and `NIWA_RESUMED_FROM` is set,
+2. When its own id's file is missing, `NIWA_RESUMED_FROM` is set and the
+   caller key check above passes for the session it names,
    `$NIWA_SESSION_STATE_DIR/<NIWA_RESUMED_FROM>.json`. A value that isn't a
    session id, a lowercase UUID matching
-   `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, reads
-   as unreadable, and no path is built from it. The file gets every check the
-   own-id read has, and its `session_id` must equal `NIWA_RESUMED_FROM`. A
-   file that is there but fails a check, or names another session, reads as
-   unreadable and the read stops: it doesn't go on to the next step. Only a
-   missing file here goes on to the next step.
+   `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, fails
+   the key check, and no path is built from it. A key check that fails skips
+   this step. The file gets every check the own-id read has, and its
+   `session_id` must equal `NIWA_RESUMED_FROM`. A file that is there but
+   fails a check, or names another session, reads as unreadable and the read
+   stops: it doesn't go on to the next step. Only a missing file here goes on
+   to the next step.
 3. Its own id's file again, since resume may have moved the file between the
    two reads. A file still missing reads as missing.
+
+A file reached through the variable can be trusted as the caller's only by
+a reader that applied the key check; niwa calls no reader of its own.
+
+The variable and `niwa instance state-path` are for reading only. No writer
+resolves its target through either: every niwa command that appends to the
+ledger or writes the mode finds the session's file through the session
+mapping, or for a session resumed under a new id through the resume tie, and
+never through `NIWA_RESUMED_FROM`. A program outside niwa that writes an
+`observe` entry must do the same.
 
 Once resume has moved the file, the first read finds it. A resume under the
 same id reads its own file at the first step, and the variable changes
