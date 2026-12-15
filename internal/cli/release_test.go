@@ -102,9 +102,12 @@ const (
 // item's commit, unless a case changes it.
 type stubReleaseForge struct {
 	repo    release.RepoInfo
+	repoErr error
 	pull    release.PullInfo
+	pullErr error
 	compare map[string]string
 	cmpErr  error
+	calls   int
 }
 
 func newStubReleaseForge() *stubReleaseForge {
@@ -118,14 +121,17 @@ func newStubReleaseForge() *stubReleaseForge {
 }
 
 func (f *stubReleaseForge) Repo(context.Context, string, string) (release.RepoInfo, error) {
-	return f.repo, nil
+	f.calls++
+	return f.repo, f.repoErr
 }
 
 func (f *stubReleaseForge) Pull(context.Context, string, string, int) (release.PullInfo, error) {
-	return f.pull, nil
+	f.calls++
+	return f.pull, f.pullErr
 }
 
 func (f *stubReleaseForge) Compare(_ context.Context, _, _, base, head string) (string, error) {
+	f.calls++
 	if f.cmpErr != nil {
 		return "", f.cmpErr
 	}
@@ -133,10 +139,10 @@ func (f *stubReleaseForge) Compare(_ context.Context, _, _, base, head string) (
 }
 
 // TestReleaseAddRefusesEachContradiction drives every contradiction the
-// forge can give through release add's check and write: each is refused
-// with its own word, names the pull request, says nothing was recorded,
-// writes no release and no removal record, and leaves a release already in
-// place for the item byte for byte as it was.
+// forge can give through release add's check and write, with and without
+// --unchecked: each is refused with its own word, names the pull request,
+// says nothing was recorded, writes no release and no removal record, and
+// leaves a release already in place for the item byte for byte as it was.
 func TestReleaseAddRefusesEachContradiction(t *testing.T) {
 	prev := releasePlace
 	t.Cleanup(func() { releasePlace = prev })
@@ -178,8 +184,127 @@ func TestReleaseAddRefusesEachContradiction(t *testing.T) {
 			f.cmpErr = &release.StatusError{Code: 422}
 		}},
 	}
-	for _, prior := range []bool{false, true} {
-		for _, tc := range cases {
+	for _, unchecked := range []bool{false, true} {
+		for _, prior := range []bool{false, true} {
+			for _, tc := range cases {
+				home, root := t.TempDir(), "/ws"
+				var before []byte
+				if prior {
+					old := release.Release{
+						Item: item, Commit: stubItemCommit, Proof: stubPriorProof, Checked: true,
+						ReleasedBy:  release.Attribution{Kind: release.AttributionPerson},
+						NiwaVersion: "dev", ReleasedAt: created.Add(time.Hour),
+					}
+					if err := release.Put(home, root, "inst", created, old); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					if before, err = os.ReadFile(release.FilePath(home, root, "inst")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f := newStubReleaseForge()
+				tc.mutate(f)
+				_, err := releaseCheckAndPut(context.Background(), releaseCheck{
+					Forge: f, Home: home, Root: root, Instance: "inst", Created: created,
+					Item: item, Commit: stubItemCommit, CloneURL: "https://github.com/o/app", Proof: "7", Unchecked: unchecked,
+				})
+				var rr refusalReasoner
+				if !errors.As(err, &rr) || rr.RefusalReason() != tc.word {
+					t.Errorf("%s (prior %v, unchecked %v): refusal %v, want word %s", tc.name, prior, unchecked, err, tc.word)
+					continue
+				}
+				msg := err.Error()
+				if !strings.Contains(msg, proof) || !strings.Contains(msg, "nothing was recorded") {
+					t.Errorf("%s: refusal %q doesn't name %s and say nothing was recorded", tc.name, msg, proof)
+				}
+				after, readErr := os.ReadFile(release.FilePath(home, root, "inst"))
+				switch {
+				case !prior && !os.IsNotExist(readErr):
+					t.Errorf("%s: a refused release wrote the release file: %v", tc.name, readErr)
+				case prior && (readErr != nil || !bytes.Equal(before, after)):
+					t.Errorf("%s: the release already in place changed: %v\nbefore %s\nafter %s", tc.name, readErr, before, after)
+				}
+				if prior {
+					s := release.Load(home, root, "inst", created)
+					if r, ok := s.Applies("tools/app", item, stubItemCommit); !ok || r.Proof != stubPriorProof {
+						t.Errorf("%s: the prior release no longer applies: %+v", tc.name, s.All())
+					}
+				}
+				recs, err := release.Removals(home, root, time.Now(), "")
+				if err != nil || len(recs) != 0 {
+					t.Errorf("%s: removal records %+v, %v; want none", tc.name, recs, err)
+				}
+			}
+		}
+	}
+
+	// The same stub with nothing changed passes and writes the release,
+	// so the refusals above come from the contradictions alone.
+	home := t.TempDir()
+	rel, err := releaseCheckAndPut(context.Background(), releaseCheck{
+		Forge: newStubReleaseForge(), Home: home, Root: "/ws", Instance: "inst", Created: created,
+		Item: item, Commit: stubItemCommit, CloneURL: "https://github.com/o/app", Proof: "7",
+	})
+	if err != nil || rel.Proof != proof || !rel.Checked {
+		t.Fatalf("the unchanged stub gave %+v, %v; want a checked release on %s", rel, err, proof)
+	}
+	if _, ok := release.Load(home, "/ws", "inst", created).Applies("tools/app", item, stubItemCommit); !ok {
+		t.Fatal("the passing check wrote no release")
+	}
+}
+
+// TestReleaseAddRefusesEachCauseUnlessAcknowledged drives every cause niwa
+// can't check a proof for through release add's check and write. Without
+// --unchecked each is refused with release-unchecked, names the cause, the
+// pull request and the flag, says nothing was recorded, and writes nothing,
+// leaving a release already in place as it was. With it, the release is
+// written unchecked with that cause.
+func TestReleaseAddRefusesEachCauseUnlessAcknowledged(t *testing.T) {
+	prev := releasePlace
+	t.Cleanup(func() { releasePlace = prev })
+	releasePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: "test"}
+	}
+	prevTimeout := release.CallTimeout
+	t.Cleanup(func() { release.CallTimeout = prevTimeout })
+	release.CallTimeout = 50 * time.Millisecond
+
+	item := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	const github = "https://github.com/o/app"
+
+	cases := []struct {
+		name    string
+		clone   string
+		proof   string
+		cause   string
+		named   string // the pull request the refusal names
+		noCalls bool
+		mutate  func(*stubReleaseForge)
+	}{
+		{"clone not on github.com", "https://gitlab.com/o/app", "7", release.CauseNotGitHub, "7", true, nil},
+		{"proof not on github.com", github, "https://gitlab.example/o/app/-/merge_requests/4", release.CauseNotGitHub, "https://gitlab.example/o/app/-/merge_requests/4", true, nil},
+		{"pull read 401", github, "7", release.CauseAccessDenied, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = &release.StatusError{Code: 401} }},
+		{"pull read 403", github, "7", release.CauseAccessDenied, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = &release.StatusError{Code: 403} }},
+		{"pull read 404", github, "7", release.CauseNotFound, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = &release.StatusError{Code: 404} }},
+		{"repository read 404", github, "7", release.CauseNotFound, github + "/pull/7", false, func(f *stubReleaseForge) {
+			f.pull.BaseRepo = "up/app"
+			f.repoErr = &release.StatusError{Code: 404}
+		}},
+		{"repository read 403", github, "7", release.CauseAccessDenied, github + "/pull/7", false, func(f *stubReleaseForge) {
+			f.pull.BaseRepo = "up/app"
+			f.repoErr = &release.StatusError{Code: 403}
+		}},
+		{"pull read 500", github, "7", release.CauseForgeError, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = &release.StatusError{Code: 500} }},
+		{"pull read 502", github, "7", release.CauseForgeError, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = &release.StatusError{Code: 502} }},
+		{"network error", github, "7", release.CauseForgeError, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = errors.New("dial tcp: connection refused") }},
+		{"timeout", github, "7", release.CauseForgeError, github + "/pull/7", false, func(f *stubReleaseForge) { f.pullErr = context.DeadlineExceeded }},
+		{"compare 500", github, "7", release.CauseForgeError, github + "/pull/7", false, func(f *stubReleaseForge) { f.cmpErr = &release.StatusError{Code: 500} }},
+		{"compare 403", github, "7", release.CauseAccessDenied, github + "/pull/7", false, func(f *stubReleaseForge) { f.cmpErr = &release.StatusError{Code: 403} }},
+	}
+	for _, tc := range cases {
+		for _, prior := range []bool{false, true} {
 			home, root := t.TempDir(), "/ws"
 			var before []byte
 			if prior {
@@ -197,45 +322,150 @@ func TestReleaseAddRefusesEachContradiction(t *testing.T) {
 				}
 			}
 			f := newStubReleaseForge()
-			tc.mutate(f)
-			_, err := releaseCheckAndPut(context.Background(), f, home, root, "inst", created, item, stubItemCommit, "https://github.com/o/app", "7")
+			if tc.mutate != nil {
+				tc.mutate(f)
+			}
+			in := releaseCheck{
+				Forge: f, Home: home, Root: root, Instance: "inst", Created: created,
+				Item: item, Commit: stubItemCommit, CloneURL: tc.clone, Proof: tc.proof,
+			}
+			_, err := releaseCheckAndPut(context.Background(), in)
 			var rr refusalReasoner
-			if !errors.As(err, &rr) || rr.RefusalReason() != tc.word {
-				t.Errorf("%s (prior %v): refusal %v, want word %s", tc.name, prior, err, tc.word)
+			if !errors.As(err, &rr) || rr.RefusalReason() != releaseUnchecked {
+				t.Errorf("%s (prior %v): refusal %v, want word %s", tc.name, prior, err, releaseUnchecked)
 				continue
 			}
 			msg := err.Error()
-			if !strings.Contains(msg, proof) || !strings.Contains(msg, "nothing was recorded") {
-				t.Errorf("%s: refusal %q doesn't name %s and say nothing was recorded", tc.name, msg, proof)
+			for _, want := range []string{tc.cause, "pull request " + tc.named, "nothing was recorded", "--unchecked"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("%s: refusal %q doesn't hold %q", tc.name, msg, want)
+				}
+			}
+			if tc.noCalls && f.calls != 0 {
+				t.Errorf("%s: the forge was called %d times, want none", tc.name, f.calls)
 			}
 			after, readErr := os.ReadFile(release.FilePath(home, root, "inst"))
 			switch {
 			case !prior && !os.IsNotExist(readErr):
 				t.Errorf("%s: a refused release wrote the release file: %v", tc.name, readErr)
 			case prior && (readErr != nil || !bytes.Equal(before, after)):
-				t.Errorf("%s: the release already in place changed: %v\nbefore %s\nafter %s", tc.name, readErr, before, after)
+				t.Errorf("%s: the release already in place changed: %v", tc.name, readErr)
 			}
-			if prior {
-				s := release.Load(home, root, "inst", created)
-				if r, ok := s.Applies("tools/app", item, stubItemCommit); !ok || r.Proof != stubPriorProof {
-					t.Errorf("%s: the prior release no longer applies: %+v", tc.name, s.All())
-				}
+
+			// The same call acknowledged records the release unchecked
+			// with the cause, replacing one already in place.
+			in.Unchecked = true
+			rel, err := releaseCheckAndPut(context.Background(), in)
+			if err != nil || rel.Checked || rel.Cause != tc.cause {
+				t.Errorf("%s (prior %v): acknowledged gave %+v, %v; want unchecked with %s", tc.name, prior, rel, err, tc.cause)
+				continue
 			}
-			recs, err := release.Removals(home, root, time.Now(), "")
-			if err != nil || len(recs) != 0 {
-				t.Errorf("%s: removal records %+v, %v; want none", tc.name, recs, err)
+			got, ok := release.Load(home, root, "inst", created).Applies("tools/app", item, stubItemCommit)
+			if !ok || got.Checked || got.Cause != tc.cause {
+				t.Errorf("%s: the stored release is %+v, %v; want unchecked with %s", tc.name, got, ok, tc.cause)
 			}
 		}
 	}
+}
 
-	// The same stub with nothing changed passes and writes the release,
-	// so the refusals above come from the contradictions alone.
-	home := t.TempDir()
-	rel, err := releaseCheckAndPut(context.Background(), newStubReleaseForge(), home, "/ws", "inst", created, item, stubItemCommit, "https://github.com/o/app", "7")
-	if err != nil || rel.Proof != proof || !rel.Checked {
-		t.Fatalf("the unchanged stub gave %+v, %v; want a checked release on %s", rel, err, proof)
+// TestReleaseUncheckedNeverDowngradesAConfirmedProof gives --unchecked with a
+// proof the forge confirms: the release is checked.
+func TestReleaseUncheckedNeverDowngradesAConfirmedProof(t *testing.T) {
+	prev := releasePlace
+	t.Cleanup(func() { releasePlace = prev })
+	releasePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: "test"}
 	}
-	if _, ok := release.Load(home, "/ws", "inst", created).Applies("tools/app", item, stubItemCommit); !ok {
-		t.Fatal("the passing check wrote no release")
+	home := t.TempDir()
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	item := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
+	rel, err := releaseCheckAndPut(context.Background(), releaseCheck{
+		Forge: newStubReleaseForge(), Home: home, Root: "/ws", Instance: "inst", Created: created,
+		Item: item, Commit: stubItemCommit, CloneURL: "https://github.com/o/app", Proof: "7", Unchecked: true,
+	})
+	if err != nil || !rel.Checked || rel.Cause != "" {
+		t.Fatalf("--unchecked on a confirmed proof gave %+v, %v; want a checked release", rel, err)
+	}
+	if got, ok := release.Load(home, "/ws", "inst", created).Applies("tools/app", item, stubItemCommit); !ok || !got.Checked {
+		t.Fatalf("the stored release is %+v, %v; want checked", got, ok)
+	}
+}
+
+// TestReleaseUncheckedHoldsForTheOneItem acknowledges an uncheckable proof
+// for one branch; a second branch of the same instance against the same
+// proof, without the flag, is still refused, and the first stays released.
+func TestReleaseUncheckedHoldsForTheOneItem(t *testing.T) {
+	prev := releasePlace
+	t.Cleanup(func() { releasePlace = prev })
+	releasePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: "test"}
+	}
+	home := t.TempDir()
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	first := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
+	second := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "other"}
+	f := newStubReleaseForge()
+	f.pullErr = &release.StatusError{Code: 404}
+	in := releaseCheck{
+		Forge: f, Home: home, Root: "/ws", Instance: "inst", Created: created,
+		Item: first, Commit: stubItemCommit, CloneURL: "https://github.com/o/app", Proof: "7", Unchecked: true,
+	}
+	if _, err := releaseCheckAndPut(context.Background(), in); err != nil {
+		t.Fatalf("acknowledged release: %v", err)
+	}
+	in.Item, in.Commit, in.Unchecked = second, stubHeadCommit, false
+	_, err := releaseCheckAndPut(context.Background(), in)
+	var rr refusalReasoner
+	if !errors.As(err, &rr) || rr.RefusalReason() != releaseUnchecked {
+		t.Fatalf("the second item without --unchecked gave %v, want %s", err, releaseUnchecked)
+	}
+	s := release.Load(home, "/ws", "inst", created)
+	if _, ok := s.Applies("tools/app", second, stubHeadCommit); ok {
+		t.Fatal("the second item was released")
+	}
+	if r, ok := s.Applies("tools/app", first, stubItemCommit); !ok || r.Cause != release.CauseNotFound || s.Len() != 1 {
+		t.Fatalf("the release set is %+v; want the first item alone, unchecked with %s", s.All(), release.CauseNotFound)
+	}
+}
+
+// TestReleaseVerdictContradictionWinsOverTheAcknowledgement hands the
+// decision a verdict carrying both a contradiction and a cause, which Verify
+// never returns, so the order of the two checks is what the answer rests on:
+// moving the uncheckable or acknowledged path ahead of the contradiction
+// refusal turns this red.
+func TestReleaseVerdictContradictionWinsOverTheAcknowledgement(t *testing.T) {
+	for _, word := range []string{release.ReasonNotMerged, release.ReasonWrongBase, release.ReasonOtherRepository, release.ReasonCommitNotInPR} {
+		for _, unchecked := range []bool{false, true} {
+			v := release.Verdict{
+				Proof: "https://github.com/o/app/pull/7", Contradiction: word, Cause: release.CauseNotFound,
+				Detail: "pull request https://github.com/o/app/pull/7 contradicts it",
+			}
+			cause, err := releaseVerdictAllows("inst", v, unchecked)
+			var rr refusalReasoner
+			if !errors.As(err, &rr) || rr.RefusalReason() != word || cause != "" {
+				t.Errorf("%s (unchecked %v): got cause %q, %v; want refusal %s", word, unchecked, cause, err, word)
+			}
+		}
+	}
+	if cause, err := releaseVerdictAllows("inst", release.Verdict{Proof: "p"}, true); err != nil || cause != "" {
+		t.Fatalf("a passed verdict with --unchecked gave %q, %v; want checked", cause, err)
+	}
+}
+
+func TestWriteReleaseLogPrintsAnUncheckedReleaseWithItsCause(t *testing.T) {
+	var b bytes.Buffer
+	writeReleaseLog(&b, []release.Removal{{
+		Instance:  "inst",
+		RemovedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		Released: []release.Release{{
+			Item:       release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"},
+			Commit:     strings.Repeat("a", 40),
+			Proof:      "https://github.com/o/app/pull/7",
+			Cause:      release.CauseNotFound,
+			ReleasedBy: release.Attribution{Kind: release.AttributionUnknown},
+		}},
+	}})
+	if !strings.Contains(b.String(), "unchecked (not-found)") {
+		t.Fatalf("log line %q doesn't say unchecked (not-found)", b.String())
 	}
 }

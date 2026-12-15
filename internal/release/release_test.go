@@ -281,7 +281,9 @@ type fakeForge struct {
 	cmpErr  error
 	// cmpErrs answers one compare, keyed base...head, with an error.
 	cmpErrs map[string]error
-	calls   []string
+	// stall makes the pull request read wait for its context to end.
+	stall bool
+	calls []string
 }
 
 func (f *fakeForge) Repo(_ context.Context, owner, repo string) (RepoInfo, error) {
@@ -289,8 +291,12 @@ func (f *fakeForge) Repo(_ context.Context, owner, repo string) (RepoInfo, error
 	return f.repo, f.repoErr
 }
 
-func (f *fakeForge) Pull(_ context.Context, owner, repo string, n int) (PullInfo, error) {
+func (f *fakeForge) Pull(ctx context.Context, owner, repo string, n int) (PullInfo, error) {
 	f.calls = append(f.calls, "pull")
+	if f.stall {
+		<-ctx.Done()
+		return PullInfo{}, ctx.Err()
+	}
 	return f.pull, f.pullErr
 }
 
@@ -390,6 +396,60 @@ func TestVerifyCauses(t *testing.T) {
 	}
 	if _, err := Verify(context.Background(), mergedForge(), "https://github.com/o/app", "not a proof", commitA); !errors.Is(err, ErrProofInvalid) {
 		t.Fatalf("an invalid proof gave %v", err)
+	}
+}
+
+// TestVerifyCausesForEachForgeAnswer pins the cause each way the forge can
+// fail to answer: a proof or clone off github.com makes no call, 401 and 403
+// are access-denied, a 404 on the pull request or repository read is
+// not-found, and any other status, a network error or a call past the time
+// bound is forge-error. None of them is a contradiction.
+func TestVerifyCausesForEachForgeAnswer(t *testing.T) {
+	prev := CallTimeout
+	t.Cleanup(func() { CallTimeout = prev })
+	CallTimeout = 20 * time.Millisecond
+
+	viaRepo := func(err error) func(f *fakeForge) {
+		return func(f *fakeForge) { f.pull.BaseRepo = "up/app"; f.repoErr = err }
+	}
+	cases := []struct {
+		name         string
+		clone, proof string
+		mutate       func(f *fakeForge)
+		want         string
+		noCalls      bool
+	}{
+		{"clone off github.com", "https://gitlab.com/o/app", "7", nil, CauseNotGitHub, true},
+		{"clone off github.com, github proof", "https://gitlab.com/o/app", "https://github.com/o/app/pull/7", nil, CauseNotGitHub, true},
+		{"proof off github.com", "https://github.com/o/app", "https://gitlab.example/o/r/-/merge_requests/4", nil, CauseNotGitHub, true},
+		{"pull 401", "https://github.com/o/app", "7", func(f *fakeForge) { f.pullErr = &StatusError{Code: 401} }, CauseAccessDenied, false},
+		{"pull 403", "https://github.com/o/app", "7", func(f *fakeForge) { f.pullErr = &StatusError{Code: 403} }, CauseAccessDenied, false},
+		{"pull 404", "https://github.com/o/app", "7", func(f *fakeForge) { f.pullErr = &StatusError{Code: 404} }, CauseNotFound, false},
+		{"pull 500", "https://github.com/o/app", "7", func(f *fakeForge) { f.pullErr = &StatusError{Code: 500} }, CauseForgeError, false},
+		{"pull 422", "https://github.com/o/app", "7", func(f *fakeForge) { f.pullErr = &StatusError{Code: 422} }, CauseForgeError, false},
+		{"pull network error", "https://github.com/o/app", "7", func(f *fakeForge) { f.pullErr = errors.New("dial tcp: connection refused") }, CauseForgeError, false},
+		{"repo 401", "https://github.com/o/app", "7", viaRepo(&StatusError{Code: 401}), CauseAccessDenied, false},
+		{"repo 404", "https://github.com/o/app", "7", viaRepo(&StatusError{Code: 404}), CauseNotFound, false},
+		{"repo 503", "https://github.com/o/app", "7", viaRepo(&StatusError{Code: 503}), CauseForgeError, false},
+		{"compare 401", "https://github.com/o/app", "7", func(f *fakeForge) { f.cmpErr = &StatusError{Code: 401} }, CauseAccessDenied, false},
+		{"compare 500", "https://github.com/o/app", "7", func(f *fakeForge) { f.cmpErr = &StatusError{Code: 500} }, CauseForgeError, false},
+		{"pull past the time bound", "https://github.com/o/app", "7", func(f *fakeForge) { f.stall = true }, CauseForgeError, false},
+	}
+	for _, c := range cases {
+		f := mergedForge()
+		if c.mutate != nil {
+			c.mutate(f)
+		}
+		v, err := Verify(context.Background(), f, c.clone, c.proof, commitA)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if v.Cause != c.want || v.Contradiction != "" {
+			t.Errorf("%s: verdict %+v, want cause %s and no contradiction", c.name, v, c.want)
+		}
+		if c.noCalls && len(f.calls) != 0 {
+			t.Errorf("%s: the forge was called: %v", c.name, f.calls)
+		}
 	}
 }
 

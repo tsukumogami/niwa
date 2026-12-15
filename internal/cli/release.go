@@ -28,6 +28,7 @@ const (
 	releaseRepoFlag      = "repo"
 	releaseBranchFlag    = "branch"
 	releasePRFlag        = "pr"
+	releaseUncheckedFlag = "unchecked"
 	releaseWorkspaceFlag = "workspace"
 
 	// The words a release add refuses with that aren't the forge's
@@ -63,7 +64,7 @@ release only when the forge confirms it.`,
 
 func newReleaseAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "add <instance> --repo <repo> --branch <branch> --pr <url-or-number>",
+		Use:   "add <instance> --repo <repo> --branch <branch> --pr <url-or-number> [--unchecked]",
 		Short: "Release one branch of an instance on a merged pull request's proof",
 		Long: `Release one branch of an instance, pinned to the commit it points at now.
 
@@ -74,13 +75,22 @@ request must be merged into the repository's default branch, and the branch's
 commit must be in the history of its last head and not already in its base.
 When the forge confirms all of that the release is recorded and a later
 removal lets the branch go, as long as it still points at the same commit.
-When the forge contradicts it, or can't be asked, nothing is recorded.`,
+When the forge contradicts it, nothing is recorded, whatever flags are given.
+
+When niwa can't check the proof (the repository or the pull request isn't on
+github.com, the forge denies access, doesn't find the pull request, or fails
+to answer), the release is refused with release-unchecked and its cause.
+--unchecked acknowledges that for the one branch this command names: the
+release is recorded as unchecked, with its cause, and the removal record and
+niwa release log say so. It is never remembered for another branch or a
+later call, and it never turns a contradicted proof into a release.`,
 		Args: cobra.ExactArgs(1),
 		RunE: runReleaseAdd,
 	}
 	cmd.Flags().String(releaseRepoFlag, "", "repository path inside the instance")
 	cmd.Flags().String(releaseBranchFlag, "", "branch to release")
 	cmd.Flags().String(releasePRFlag, "", "the merged pull request that holds the branch's commits: its URL or number")
+	cmd.Flags().Bool(releaseUncheckedFlag, false, "record the release as unchecked when niwa can't check the proof; this branch only")
 	cmd.Flags().StringP(releaseWorkspaceFlag, "w", "", "workspace root or registered name")
 	return cmd
 }
@@ -193,6 +203,7 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	repo, _ := cmd.Flags().GetString(releaseRepoFlag)
 	branch, _ := cmd.Flags().GetString(releaseBranchFlag)
 	proof, _ := cmd.Flags().GetString(releasePRFlag)
+	unchecked, _ := cmd.Flags().GetBool(releaseUncheckedFlag)
 	wsValue, _ := cmd.Flags().GetString(releaseWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(releaseWorkspaceFlag)
 	target := args[0]
@@ -257,52 +268,98 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	cloneURL, _ := cloneURLsFromConfig(cfg)(path.Base(item.Repo))
 
 	forge := releaseForge(func() string { return env.GitHubToken(ctx) })
-	rel, err := releaseCheckAndPut(ctx, forge, home, root, instance, created, item, commit, cloneURL, proof)
+	rel, err := releaseCheckAndPut(ctx, releaseCheck{
+		Forge: forge, Home: home, Root: root, Instance: instance, Created: created,
+		Item: item, Commit: commit, CloneURL: cloneURL, Proof: proof, Unchecked: unchecked,
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released branch %s in %s of instance %s at %s on %s, checked\n", item.Name, item.Repo, instance, commit, rel.Proof)
+	check := "checked"
+	if !rel.Checked {
+		check = "unchecked (" + rel.Cause + ")"
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released branch %s in %s of instance %s at %s on %s, %s\n", item.Name, item.Repo, instance, commit, rel.Proof, check)
 	return nil
 }
 
-// releaseCheckAndPut asks forge whether proof holds item at commit and
-// writes the release only when the forge confirms it. Every refusal leaves
-// the instance's release set as it was, a release already in place for the
-// item included, since nothing is written before the check passes.
-func releaseCheckAndPut(ctx context.Context, forge release.Forge, home, root, instance string, created time.Time, item release.Item, commit, cloneURL, proof string) (release.Release, error) {
-	verdict, err := release.Verify(ctx, forge, cloneURL, proof, commit)
+// releaseCheck is what release add's check and write act on: where the
+// release goes, the item and the commit it is pinned to, the proof, and
+// whether the caller acknowledged a proof niwa can't check.
+type releaseCheck struct {
+	Forge    release.Forge
+	Home     string
+	Root     string
+	Instance string
+	Created  time.Time
+	Item     release.Item
+	Commit   string
+	CloneURL string
+	Proof    string
+	// Unchecked is the --unchecked acknowledgement. It holds for this one
+	// item and this one call.
+	Unchecked bool
+}
+
+// releaseCheckAndPut asks the forge whether the proof holds the item at its
+// commit and writes the release when the forge confirms it, or, with the
+// acknowledgement, when niwa couldn't check it. Every refusal leaves the
+// instance's release set as it was, a release already in place for the item
+// included, since nothing is written before the verdict allows it.
+func releaseCheckAndPut(ctx context.Context, in releaseCheck) (release.Release, error) {
+	verdict, err := release.Verify(ctx, in.Forge, in.CloneURL, in.Proof, in.Commit)
 	if err != nil {
 		if errors.Is(err, release.ErrProofInvalid) {
-			return release.Release{}, releaseRefuse(instance, releaseProofInvalid, "--%s takes a pull request URL on github.com or a pull request number", releasePRFlag)
+			return release.Release{}, releaseRefuse(in.Instance, releaseProofInvalid, "--%s takes a pull request URL on github.com or a pull request number", releasePRFlag)
 		}
-		return release.Release{}, releaseRefuse(instance, releaseItemUnknown, "%v", err)
+		return release.Release{}, releaseRefuse(in.Instance, releaseItemUnknown, "%v", err)
 	}
-	// A contradiction is refused here, before anything that looks at
-	// verdict.Cause. No uncheckable or acknowledged path may come ahead of
-	// this check: the --unchecked acknowledgement only ever answers a proof
-	// niwa couldn't check, never one the forge contradicted, and its tests
-	// rely on this order. Verify's Detail names the pull request.
-	if verdict.Contradiction != "" {
-		return release.Release{}, releaseRefuse(instance, verdict.Contradiction, "%s; nothing was recorded", verdict.Detail)
-	}
-	if verdict.Cause != "" {
-		return release.Release{}, releaseRefuse(instance, releaseUnchecked, "%s: %s; nothing was recorded", verdict.Cause, verdict.Detail)
+	cause, err := releaseVerdictAllows(in.Instance, verdict, in.Unchecked)
+	if err != nil {
+		return release.Release{}, err
 	}
 
 	rel := release.Release{
-		Item:        item,
-		Commit:      commit,
+		Item:        in.Item,
+		Commit:      in.Commit,
 		Proof:       verdict.Proof,
 		APIBase:     os.Getenv("NIWA_GITHUB_API_URL"),
-		Checked:     true,
-		ReleasedBy:  releaseAttribution(root),
+		Checked:     cause == "",
+		Cause:       cause,
+		ReleasedBy:  releaseAttribution(in.Root),
 		NiwaVersion: buildinfo.Version(),
 		ReleasedAt:  time.Now().UTC(),
 	}
-	if err := release.Put(home, root, instance, created, rel); err != nil {
-		return release.Release{}, releaseRefuse(instance, releaseUnwritten, "the release couldn't be written: %v", err)
+	if err := release.Put(in.Home, in.Root, in.Instance, in.Created, rel); err != nil {
+		return release.Release{}, releaseRefuse(in.Instance, releaseUnwritten, "the release couldn't be written: %v", err)
 	}
 	return rel, nil
+}
+
+// releaseVerdictAllows decides whether a verdict lets a release be written:
+// a refusal, or the cause to record it as unchecked with (empty for a proof
+// the forge confirmed).
+//
+// A contradiction is refused first, before anything that looks at
+// verdict.Cause. No uncheckable or acknowledged path may come ahead of this
+// check: the --unchecked acknowledgement only ever answers a proof niwa
+// couldn't check, never one the forge contradicted.
+// TestReleaseVerdictContradictionWinsOverTheAcknowledgement turns red if the
+// two are swapped. Verify's Detail names the pull request for every
+// contradiction.
+func releaseVerdictAllows(instance string, verdict release.Verdict, unchecked bool) (string, error) {
+	if verdict.Contradiction != "" {
+		return "", releaseRefuse(instance, verdict.Contradiction, "%s; nothing was recorded", verdict.Detail)
+	}
+	if verdict.Cause == "" {
+		return "", nil
+	}
+	if !unchecked {
+		return "", releaseRefuse(instance, releaseUnchecked,
+			"%s: niwa couldn't check pull request %s: %s; nothing was recorded. To release this branch anyway, run the command again with --%s, which records it as unchecked with that cause",
+			verdict.Cause, verdict.Proof, verdict.Detail, releaseUncheckedFlag)
+	}
+	return verdict.Cause, nil
 }
 
 // releasePlace places release add's caller. A variable so tests can fix the
