@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The functional suite's single entry point, TestFeatures, runs godog without
   strict mode, so undefined and pending steps end their scenarios without
@@ -9,14 +9,35 @@ problem: |
   which scenarios ran, skipped or went pending, so nothing can tell a reader
   what a green run covered, and its path handling splits a godog path:line
   filter into two paths.
+decision: |
+  Turn on godog strict mode and add a run record to the harness, fed by the
+  scenario Before hook and the step After hook. One committed Go file holds
+  the five live-agent exemptions and the per-OS declared skips; the
+  live-agent and macOS watch-schedule gates skip with a fixed reason instead
+  of going pending. After the run, TestFeatures prints an exemption record
+  and a skip record and fails on zero selected scenarios, stale entries in a
+  full-suite run, undeclared skips in CI and a required exempt scenario that
+  didn't run. TestFeatures and the direct dispatch test fail without the
+  binary unless the unit callers opt out per step, and NIWA_TEST_PATHS
+  rejoins digit-only segments so path:line works beside colon-joined lists.
+rationale: |
+  Only a record inside the harness sees each scenario's outcome, so it alone
+  can print ran, skipped or not selected, detect stale entries and fail a CI
+  skip by name; tag exclusion hides scenarios from every hook, a separate job
+  can't run them without codex, and per-gate CI branches scatter the policy.
+  Failing in the two binary tests rather than in TestMain keeps a -run of
+  unit tests working, and the opt-out keeps the authority unit tests and the
+  CI koto check in the package. The path parser keeps every existing caller
+  unchanged.
 upstream: docs/prds/PRD-niwa-strict-functional-suite.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: niwa strict functional suite
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
