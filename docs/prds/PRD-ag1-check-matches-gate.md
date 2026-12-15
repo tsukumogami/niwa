@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa answers "may this dispatched session do X?" twice: `niwa authority
   check` reports who decides each point, and the gate hook enforces a verdict
@@ -22,7 +22,7 @@ source_issue: 787
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
