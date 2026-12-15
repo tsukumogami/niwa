@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -85,5 +87,155 @@ func TestReleaseAttributionTakesThePlacement(t *testing.T) {
 		if got.Kind != tc.want.Kind || got.Session != tc.want.Session || strings.Join(got.Evidence, "|") != strings.Join(tc.want.Evidence, "|") {
 			t.Errorf("releaseAttribution for %+v = %+v, want %+v", tc.place, got, tc.want)
 		}
+	}
+}
+
+const (
+	stubItemCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	stubHeadCommit = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	stubBaseCommit = "cccccccccccccccccccccccccccccccccccccccc"
+	stubPriorProof = "https://github.com/o/app/pull/3"
+)
+
+// stubReleaseForge answers the proof check from fixed values: a pull
+// request merged into o/app's main whose last head descends from the
+// item's commit, unless a case changes it.
+type stubReleaseForge struct {
+	repo    release.RepoInfo
+	pull    release.PullInfo
+	compare map[string]string
+	cmpErr  error
+}
+
+func newStubReleaseForge() *stubReleaseForge {
+	return &stubReleaseForge{
+		pull: release.PullInfo{Merged: true, BaseRef: "main", BaseSHA: stubBaseCommit, BaseRepo: "o/app", BaseDefault: "main", HeadSHA: stubHeadCommit},
+		compare: map[string]string{
+			stubItemCommit + "..." + stubHeadCommit: "ahead",
+			stubBaseCommit + "..." + stubItemCommit: "ahead",
+		},
+	}
+}
+
+func (f *stubReleaseForge) Repo(context.Context, string, string) (release.RepoInfo, error) {
+	return f.repo, nil
+}
+
+func (f *stubReleaseForge) Pull(context.Context, string, string, int) (release.PullInfo, error) {
+	return f.pull, nil
+}
+
+func (f *stubReleaseForge) Compare(_ context.Context, _, _, base, head string) (string, error) {
+	if f.cmpErr != nil {
+		return "", f.cmpErr
+	}
+	return f.compare[base+"..."+head], nil
+}
+
+// TestReleaseAddRefusesEachContradiction drives every contradiction the
+// forge can give through release add's check and write: each is refused
+// with its own word, names the pull request, says nothing was recorded,
+// writes no release and no removal record, and leaves a release already in
+// place for the item byte for byte as it was.
+func TestReleaseAddRefusesEachContradiction(t *testing.T) {
+	prev := releasePlace
+	t.Cleanup(func() { releasePlace = prev })
+	releasePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: "test"}
+	}
+	item := release.Item{Repo: "tools/app", Kind: release.KindBranch, Name: "feature"}
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	const proof = "https://github.com/o/app/pull/7"
+
+	cases := []struct {
+		name   string
+		word   string
+		mutate func(*stubReleaseForge)
+	}{
+		{"not merged", release.ReasonNotMerged, func(f *stubReleaseForge) { f.pull.Merged = false }},
+		{"wrong base", release.ReasonWrongBase, func(f *stubReleaseForge) { f.pull.BaseRef = "release" }},
+		{"other repository", release.ReasonOtherRepository, func(f *stubReleaseForge) {
+			f.pull.BaseRepo = "x/app"
+			f.repo = release.RepoInfo{DefaultBranch: "main"}
+		}},
+		{"other repository than the fork parent", release.ReasonOtherRepository, func(f *stubReleaseForge) {
+			f.pull.BaseRepo = "x/app"
+			f.repo = release.RepoInfo{DefaultBranch: "main", Fork: true, Parent: "up/app"}
+		}},
+		{"head doesn't descend from the commit", release.ReasonCommitNotInPR, func(f *stubReleaseForge) {
+			f.compare[stubItemCommit+"..."+stubHeadCommit] = "diverged"
+		}},
+		{"base already holds the commit", release.ReasonCommitNotInPR, func(f *stubReleaseForge) {
+			f.compare[stubBaseCommit+"..."+stubItemCommit] = "behind"
+		}},
+		{"base is the commit", release.ReasonCommitNotInPR, func(f *stubReleaseForge) {
+			f.compare[stubBaseCommit+"..."+stubItemCommit] = "identical"
+		}},
+		{"compare answered 404", release.ReasonCommitNotInPR, func(f *stubReleaseForge) {
+			f.cmpErr = &release.StatusError{Code: 404}
+		}},
+		{"compare answered 422", release.ReasonCommitNotInPR, func(f *stubReleaseForge) {
+			f.cmpErr = &release.StatusError{Code: 422}
+		}},
+	}
+	for _, prior := range []bool{false, true} {
+		for _, tc := range cases {
+			home, root := t.TempDir(), "/ws"
+			var before []byte
+			if prior {
+				old := release.Release{
+					Item: item, Commit: stubItemCommit, Proof: stubPriorProof, Checked: true,
+					ReleasedBy:  release.Attribution{Kind: release.AttributionPerson},
+					NiwaVersion: "dev", ReleasedAt: created.Add(time.Hour),
+				}
+				if err := release.Put(home, root, "inst", created, old); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if before, err = os.ReadFile(release.FilePath(home, root, "inst")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := newStubReleaseForge()
+			tc.mutate(f)
+			_, err := releaseCheckAndPut(context.Background(), f, home, root, "inst", created, item, stubItemCommit, "https://github.com/o/app", "7")
+			var rr refusalReasoner
+			if !errors.As(err, &rr) || rr.RefusalReason() != tc.word {
+				t.Errorf("%s (prior %v): refusal %v, want word %s", tc.name, prior, err, tc.word)
+				continue
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, proof) || !strings.Contains(msg, "nothing was recorded") {
+				t.Errorf("%s: refusal %q doesn't name %s and say nothing was recorded", tc.name, msg, proof)
+			}
+			after, readErr := os.ReadFile(release.FilePath(home, root, "inst"))
+			switch {
+			case !prior && !os.IsNotExist(readErr):
+				t.Errorf("%s: a refused release wrote the release file: %v", tc.name, readErr)
+			case prior && (readErr != nil || !bytes.Equal(before, after)):
+				t.Errorf("%s: the release already in place changed: %v\nbefore %s\nafter %s", tc.name, readErr, before, after)
+			}
+			if prior {
+				s := release.Load(home, root, "inst", created)
+				if r, ok := s.Applies("tools/app", item, stubItemCommit); !ok || r.Proof != stubPriorProof {
+					t.Errorf("%s: the prior release no longer applies: %+v", tc.name, s.All())
+				}
+			}
+			recs, err := release.Removals(home, root, time.Now(), "")
+			if err != nil || len(recs) != 0 {
+				t.Errorf("%s: removal records %+v, %v; want none", tc.name, recs, err)
+			}
+		}
+	}
+
+	// The same stub with nothing changed passes and writes the release,
+	// so the refusals above come from the contradictions alone.
+	home := t.TempDir()
+	rel, err := releaseCheckAndPut(context.Background(), newStubReleaseForge(), home, "/ws", "inst", created, item, stubItemCommit, "https://github.com/o/app", "7")
+	if err != nil || rel.Proof != proof || !rel.Checked {
+		t.Fatalf("the unchanged stub gave %+v, %v; want a checked release on %s", rel, err, proof)
+	}
+	if _, ok := release.Load(home, "/ws", "inst", created).Applies("tools/app", item, stubItemCommit); !ok {
+		t.Fatal("the passing check wrote no release")
 	}
 }

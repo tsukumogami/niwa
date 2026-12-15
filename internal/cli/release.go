@@ -256,18 +256,37 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	}
 	cloneURL, _ := cloneURLsFromConfig(cfg)(path.Base(item.Repo))
 
-	verdict, err := release.Verify(ctx, releaseForge(func() string { return env.GitHubToken(ctx) }), cloneURL, proof, commit)
+	forge := releaseForge(func() string { return env.GitHubToken(ctx) })
+	rel, err := releaseCheckAndPut(ctx, forge, home, root, instance, created, item, commit, cloneURL, proof)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released branch %s in %s of instance %s at %s on %s, checked\n", item.Name, item.Repo, instance, commit, rel.Proof)
+	return nil
+}
+
+// releaseCheckAndPut asks forge whether proof holds item at commit and
+// writes the release only when the forge confirms it. Every refusal leaves
+// the instance's release set as it was, a release already in place for the
+// item included, since nothing is written before the check passes.
+func releaseCheckAndPut(ctx context.Context, forge release.Forge, home, root, instance string, created time.Time, item release.Item, commit, cloneURL, proof string) (release.Release, error) {
+	verdict, err := release.Verify(ctx, forge, cloneURL, proof, commit)
 	if err != nil {
 		if errors.Is(err, release.ErrProofInvalid) {
-			return releaseRefuse(instance, releaseProofInvalid, "--%s takes a pull request URL on github.com or a pull request number", releasePRFlag)
+			return release.Release{}, releaseRefuse(instance, releaseProofInvalid, "--%s takes a pull request URL on github.com or a pull request number", releasePRFlag)
 		}
-		return releaseRefuse(instance, releaseItemUnknown, "%v", err)
+		return release.Release{}, releaseRefuse(instance, releaseItemUnknown, "%v", err)
 	}
+	// A contradiction is refused here, before anything that looks at
+	// verdict.Cause. No uncheckable or acknowledged path may come ahead of
+	// this check: the --unchecked acknowledgement only ever answers a proof
+	// niwa couldn't check, never one the forge contradicted, and its tests
+	// rely on this order. Verify's Detail names the pull request.
 	if verdict.Contradiction != "" {
-		return releaseRefuse(instance, verdict.Contradiction, "%s; nothing was recorded", verdict.Detail)
+		return release.Release{}, releaseRefuse(instance, verdict.Contradiction, "%s; nothing was recorded", verdict.Detail)
 	}
 	if verdict.Cause != "" {
-		return releaseRefuse(instance, releaseUnchecked, "%s: %s; nothing was recorded", verdict.Cause, verdict.Detail)
+		return release.Release{}, releaseRefuse(instance, releaseUnchecked, "%s: %s; nothing was recorded", verdict.Cause, verdict.Detail)
 	}
 
 	rel := release.Release{
@@ -281,10 +300,9 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 		ReleasedAt:  time.Now().UTC(),
 	}
 	if err := release.Put(home, root, instance, created, rel); err != nil {
-		return releaseRefuse(instance, releaseUnwritten, "the release couldn't be written: %v", err)
+		return release.Release{}, releaseRefuse(instance, releaseUnwritten, "the release couldn't be written: %v", err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "niwa: released branch %s in %s of instance %s at %s on %s, checked\n", item.Name, item.Repo, instance, commit, verdict.Proof)
-	return nil
+	return rel, nil
 }
 
 // releasePlace places release add's caller. A variable so tests can fix the

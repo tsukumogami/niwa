@@ -279,6 +279,8 @@ type fakeForge struct {
 	pullErr error
 	compare map[string]string
 	cmpErr  error
+	// cmpErrs answers one compare, keyed base...head, with an error.
+	cmpErrs map[string]error
 	calls   []string
 }
 
@@ -296,6 +298,9 @@ func (f *fakeForge) Compare(_ context.Context, owner, repo, base, head string) (
 	f.calls = append(f.calls, "compare "+base[:1]+"..."+head[:1])
 	if f.cmpErr != nil {
 		return "", f.cmpErr
+	}
+	if err := f.cmpErrs[base+"..."+head]; err != nil {
+		return "", err
 	}
 	return f.compare[base+"..."+head], nil
 }
@@ -385,5 +390,53 @@ func TestVerifyCauses(t *testing.T) {
 	}
 	if _, err := Verify(context.Background(), mergedForge(), "https://github.com/o/app", "not a proof", commitA); !errors.Is(err, ErrProofInvalid) {
 		t.Fatalf("an invalid proof gave %v", err)
+	}
+}
+
+// TestVerifyContradictionsNameThePullRequest pins the cases the refusal's
+// word rests on beyond TestVerifyContradictions: a compare the forge answers
+// 404 as well as 422, on either compare call, and an identical base. Each
+// contradiction's Detail names the pull request, and a contradiction is
+// never also a cause.
+func TestVerifyContradictionsNameThePullRequest(t *testing.T) {
+	cases := map[string]func(f *fakeForge){
+		"not merged":         func(f *fakeForge) { f.pull.Merged = false },
+		"wrong base":         func(f *fakeForge) { f.pull.BaseRef = "release" },
+		"other repository":   func(f *fakeForge) { f.pull.BaseRepo = "x/app"; f.repo = RepoInfo{DefaultBranch: "main"} },
+		"head compare 404":   func(f *fakeForge) { f.cmpErrs = map[string]error{commitA + "..." + commitB: &StatusError{Code: 404}} },
+		"head compare 422":   func(f *fakeForge) { f.cmpErrs = map[string]error{commitA + "..." + commitB: &StatusError{Code: 422}} },
+		"base compare 404":   func(f *fakeForge) { f.cmpErrs = map[string]error{commitC + "..." + commitA: &StatusError{Code: 404}} },
+		"base compare 422":   func(f *fakeForge) { f.cmpErrs = map[string]error{commitC + "..." + commitA: &StatusError{Code: 422}} },
+		"base is the commit": func(f *fakeForge) { f.compare[commitC+"..."+commitA] = "identical" },
+		"head behind commit": func(f *fakeForge) { f.compare[commitA+"..."+commitB] = "behind" },
+	}
+	want := map[string]string{
+		"not merged": ReasonNotMerged, "wrong base": ReasonWrongBase, "other repository": ReasonOtherRepository,
+	}
+	for name, mutate := range cases {
+		f := mergedForge()
+		mutate(f)
+		v, err := Verify(context.Background(), f, "https://github.com/o/app", "7", commitA)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		w, ok := want[name]
+		if !ok {
+			w = ReasonCommitNotInPR
+		}
+		if v.Contradiction != w || v.Cause != "" {
+			t.Errorf("%s: verdict %+v, want contradiction %s and no cause", name, v, w)
+		}
+		if !strings.Contains(v.Detail, "https://github.com/o/app/pull/7") {
+			t.Errorf("%s: detail %q doesn't name the pull request", name, v.Detail)
+		}
+	}
+
+	// A compare that fails another way is a cause, not a contradiction.
+	f := mergedForge()
+	f.cmpErrs = map[string]error{commitA + "..." + commitB: &StatusError{Code: 500}}
+	v, err := Verify(context.Background(), f, "https://github.com/o/app", "7", commitA)
+	if err != nil || v.Contradiction != "" || v.Cause != CauseForgeError {
+		t.Fatalf("a compare answered 500 gave %+v, %v; want cause %s", v, err, CauseForgeError)
 	}
 }
