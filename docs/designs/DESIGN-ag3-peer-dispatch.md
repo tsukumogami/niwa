@@ -257,7 +257,13 @@ takes the parent link:
   rewritten to say peers are left out and why;
 - dispatch writes no koto dispatcher for a peer (Decision 5);
 - the orphan path and `FindEligibleCoordinator` treat a peer as having no
-  parent session.
+  parent session. The orphan path follows the parent link in two places:
+  `parentEntry` for the session's own parent, and the ancestor veto walk
+  (`ancestors` in `internal/cli/observe_orphan.go`), which climbs through
+  each entry's `ParentSession` and `ParentDispatch`. The walk asks
+  `IsPeer` for each entry before following its parent link, and a peer ends
+  the walk with no ancestor found, so a live launcher never vetoes the
+  orphan of a peer's child.
 
 Filtering inside the subtree helpers covers every command that checks its
 caller against the subtree, including the later authority-change command, so
@@ -487,7 +493,7 @@ later reads
   lineage:    niwa lineage show                      -> "started as a peer by"
   check seat: IsPeer -> no dispatcher, decider person, "launcher" key
   subtree:    ReadLinks/NamedChildren skip peer edges
-  orphan:     parentEntry -> none for a peer
+  orphan:     parentEntry -> none for a peer; ancestors walk stops at a peer
   watch:      FindEligibleCoordinator -> none for a peer
 ```
 
@@ -515,7 +521,8 @@ later reads
 - **`internal/cli/koto_dispatcher.go`, `dispatch_env.go`**: no dispatcher for
   a peer; inherited values removed.
 - **`internal/cli/observe_orphan.go`**, **`internal/watch/coordinator.go`**:
-  a peer has no parent for these two.
+  a peer has no parent for these two; in `observe_orphan.go` both
+  `parentEntry` and the `ancestors` walk ask `IsPeer`.
 - **`internal/workspace/rootskills/dispatch/SKILL.md`**: when to start a peer
   and when a child; the `--profile` bullet.
 - **Guides**: `docs/guides/authority-grants.md` and
@@ -749,7 +756,9 @@ dispatch is announced in the guides (step 7).
 ### Phase 3: The reports-to readers
 
 - Check seat, `launcher` key and text line; subtree skip; no koto dispatcher;
-  orphan path; watch coordinator; `niwa lineage show`; `niwa list --json`.
+  orphan path (`parentEntry` and the `ancestors` walk, with a test where a
+  peer's child loses the peer while the launcher is alive and the launcher
+  doesn't veto); watch coordinator; `niwa lineage show`; `niwa list --json`.
 - The launcher name sanitised at every site that prints it.
 - A subtree test where the mapping names the launcher as parent and the root
   copies say peer: the peer stays out of the launcher's subtree.

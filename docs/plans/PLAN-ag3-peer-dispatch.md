@@ -86,7 +86,7 @@ Dispatch sets, records and inherits no koto dispatcher for a peer, so launch, re
 
 ### Step 4: the watcher and niwa watch leave a peer alone, and listings mark it
 
-The watcher raises no orphan and niwa watch names no review coordinator for a peer, while niwa lineage show, niwa list --json and niwa authority show --json mark it as a peer with the launcher name sanitised.
+The watcher raises no orphan and niwa watch names no review coordinator for a peer, and the orphan ancestor walk stops at a peer so its launcher never vetoes the orphan of the peer's child, while niwa lineage show, niwa list --json and niwa authority show --json mark it as a peer with the launcher name sanitised.
 
 ### Step 5: a rewrite of an authority record keeps every field it does not own
 
