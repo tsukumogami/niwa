@@ -222,6 +222,27 @@ func TestSessionUnattributedBesideAPersonsTurn(t *testing.T) {
 	}
 }
 
+// An unattributed turn that can't be read keeps with an undated line, due at
+// once, after the dated unattributed line; a deleted session's keeps nothing.
+func TestSessionUnattributedUnreadableKeeps(t *testing.T) {
+	v := judge(t, keepNow, SessionFacts{ID: "s", UnattributedUnreadable: true})
+	if v.Kind != Keep || len(v.Checks) != 1 {
+		t.Fatalf("verdict %s %+v; want kept", v.Kind, v.Checks)
+	}
+	first, _ := v.First()
+	if want := "held by session s: its unattributed turn can't be read; no date to look again, due"; first.Evidence != want || !first.Due || !first.Review.IsZero() {
+		t.Errorf("keep %+v; want %q, undated and due", first, want)
+	}
+	at := keepNow.Add(-time.Hour)
+	keeps := SessionKeeps([]SessionFacts{{ID: "s", UnattributedActivity: at, UnattributedUnreadable: true}}, keepNow)
+	if len(keeps) != 2 || !strings.Contains(keeps[0].Evidence, "an unattributed turn at") || !strings.Contains(keeps[1].Evidence, "can't be read") {
+		t.Errorf("keeps %+v; want the dated line, then the unreadable one", keeps)
+	}
+	if got, want := judge(t, keepNow, SessionFacts{ID: "s", Deleted: true, UnattributedUnreadable: true}).Kind, baseline(t, keepNow); got != want {
+		t.Errorf("deleted: verdict %s; want the baseline %s", got, want)
+	}
+}
+
 // LatestActivity is the later of the two facts, so either voids a mark.
 func TestSessionLatestActivity(t *testing.T) {
 	early, late := keepNow.Add(-2*time.Hour), keepNow.Add(-time.Hour)

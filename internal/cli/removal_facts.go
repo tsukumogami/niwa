@@ -68,6 +68,9 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
 			Activity:             removalActivity(act),
 			UnattributedActivity: removalUnattributed(act),
+			// Only an ambiguous claim keeps: the turn it hides read as a
+			// person's, and kept, before resumes were claimed.
+			UnattributedUnreadable: act.UnattributedReason == clidoc.ActivityReasonAmbiguousClaim,
 		})
 	}
 	return facts, true

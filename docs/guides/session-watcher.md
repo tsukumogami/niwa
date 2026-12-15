@@ -608,7 +608,7 @@ own state word instead of a word listed here.
 | `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read |
 | `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is |
 | `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
-| `unattributed-unreadable` | `cant-tell` | when the session's last unattributed turn was couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
+| `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
 | `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode |
 | `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls |
@@ -762,9 +762,11 @@ refused `held-for-person`, which the decision line records as `leave` with
 
 Just before the stop and again just before the wake, the act reads the
 session's facts once more and refuses with the table's own word when one no
-longer allows it: an unreadable mode, wait record or person activity, a
-session no longer in auto mode, a held session on a question dialog, or a
-person active within the last 30 minutes. The decision line records the
+longer allows it: an unreadable mode, wait record or person activity, an
+unreadable time for the last unattributed turn (`unattributed-unreadable`),
+a session no longer in auto mode, a held session on a question dialog, a
+person active within the last 30 minutes, or an unattributed turn within
+the last 30 minutes (`unattributed-active`). The decision line records the
 refusal with that word. The act also checks that acting is still on: when
 the host was disarmed after the act was queued, by the observer or by
 `niwa observe disarm`, the act is refused `disarmed` before it starts,
@@ -835,7 +837,10 @@ recording it on a dialog. A pass that records it as working right after a
 wake changes nothing, so a worker that comes back to the same prompt after
 every wake still reaches 3 attempts and is left alone. Only the count goes
 back: the delivered wakes and the host's acts stay, so the daily and host
-limits hold whatever the count is.
+limits hold whatever the count is. An unattributed turn never sends the
+count back: it leaves the session alone for 30 minutes as a person's turn
+does, but a resume the observer itself made reads as unattributed too, and
+a reset would only let the observer act more.
 
 **A state that can't be read when the outcome comes.** The outcome waits:
 no decision line is written, the session keeps its act's place, and the

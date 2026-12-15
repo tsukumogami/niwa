@@ -153,6 +153,44 @@ func TestUnattributedTurnKeepsTheUnit(t *testing.T) {
 	})
 }
 
+// A resume followed within the claim window by a second human-labelled turn
+// can't be told apart: both the person's activity and the unattributed turn
+// read ambiguous-claim. Before resumes were claimed, the later turn read as a
+// person's and kept the unit. It still keeps, with an undated line, where
+// the pass would otherwise remove the unit on its mark.
+func TestAnAmbiguousUnattributedTurnKeepsTheUnit(t *testing.T) {
+	configDirCases(t, func(t *testing.T, set bool) {
+		f := newMarkedPass(t, 0, true)
+		setConfigDir(t, set)
+		turn := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+		body := transcriptTurn(turn.Add(-time.Hour).Format(time.RFC3339Nano), "human", "do the task") +
+			transcriptTurn(turn.Format(time.RFC3339Nano), "human", "carry on") +
+			transcriptTurn(turn.Add(30*time.Second).Format(time.RFC3339Nano), "human", "and this too")
+		writePassTranscript(t, f, body, turn.Add(30*time.Second))
+		if err := workspace.AppendOutsideResume(t.Context(), f.root, passSessionID, "test", turn.Add(-3*time.Second), nil); err != nil {
+			t.Fatal(err)
+		}
+
+		facts, read := unitSessionFacts(context.Background(), f.root, f.inst, f.jobsDir, time.Now())
+		if !read || len(facts) != 1 || !facts[0].Activity.IsZero() || !facts[0].UnattributedActivity.IsZero() || !facts[0].UnattributedUnreadable {
+			t.Fatalf("facts %+v, read %v; want no time of either kind and the unattributed turn unreadable", facts, read)
+		}
+
+		res := f.run(t)
+		evidence := "held by session " + passSessionID + ": its unattributed turn can't be read; no date to look again, due"
+		f.kept(t, res, "niwa: kept test-ws-pass: hold check: "+evidence+"\n")
+		if len(res.Kept) != 1 {
+			t.Fatalf("kept %+v; want the one hold", res.Kept)
+		}
+		if got := res.Kept[0].Check; got.Name != removal.CheckHold || got.Evidence != evidence || !got.Review.IsZero() || !got.Due {
+			t.Fatalf("kept by %+v; want the undated unattributed hold, due", got)
+		}
+		if st := f.mark(); st.Kind != removal.MarkValid {
+			t.Fatalf("mark = %s %q; want valid: only the hold keeps the unit", st.Kind, st.Reason)
+		}
+	})
+}
+
 // An unattributed turn after the mark voids it, as a person's later turn
 // does. Read past the activity window, where no turn keeps the unit any
 // more, the voided mark is asked about again, and a not-over answer keeps

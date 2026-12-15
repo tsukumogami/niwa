@@ -59,6 +59,13 @@ type SessionFacts struct {
 	// person's. It keeps the unit and voids a mark exactly as Activity does.
 	// Zero when there was none or it isn't known.
 	UnattributedActivity time.Time
+	// UnattributedUnreadable is true when the last unattributed turn sits
+	// among turns niwa can't tell apart (ambiguous-claim): a resume followed
+	// closely by another human-labelled turn. Before the resume was claimed
+	// that later turn read as a person's and kept the unit, so this keeps,
+	// with no date. An unattributed turn unknown for any other reason keeps
+	// nothing, as the person's activity doesn't.
+	UnattributedUnreadable bool
 }
 
 // LatestActivity is the later of the session's person activity and its last
@@ -114,11 +121,13 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 
 // sessionKeeps is the unit's keeps from its sessions' facts, by session id,
 // and for each session in the order mode, wait, activity, unattributed turn,
-// unreadable records. A deleted session keeps nothing. A session whose mode
-// is interactive keeps the unit, unless nobody recorded the choice (set by
-// "not-recorded"); so does one holding a wait record, one a person was active
-// in within ActivityWindow, one with an unattributed turn within it, and one
-// whose mode or wait record can't be read.
+// unreadable unattributed turn, unreadable records. A deleted session keeps
+// nothing. A session whose mode is interactive keeps the unit, unless nobody
+// recorded the choice (set by "not-recorded"); so does one holding a wait
+// record, one a person was active in within ActivityWindow, one with an
+// unattributed turn within it, one whose unattributed turn can't be told
+// apart from the turns around it, and one whose mode or wait record can't be
+// read.
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
@@ -139,6 +148,9 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		}
 		if a := s.UnattributedActivity; activityKeeps(a, p.Now) {
 			keeps = append(keeps, datedKeep(held+"an unattributed turn at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
+		}
+		if s.UnattributedUnreadable {
+			keeps = append(keeps, undatedKeep(held+"its unattributed turn can't be read"))
 		}
 		if s.Mode.Unreadable {
 			keeps = append(keeps, undatedKeep(held+"its mode record can't be read"))

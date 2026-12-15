@@ -318,7 +318,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyHoldUnreadable, DecisionCantTell, "whether the session holds a wait record couldn't be read"},
 	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is"},
 	{WhyActivityUnreadable, DecisionCantTell, "when a person was last active in the session couldn't be read"},
-	{WhyUnattributedUnreadable, DecisionCantTell, "when the session's last unattributed turn was couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's"},
+	{WhyUnattributedUnreadable, DecisionCantTell, "the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's"},
 	{WhyAgeUnknown, DecisionCantTell, "the kept state holds no first-seen time for the dialog"},
 	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode"},
 	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls"},
