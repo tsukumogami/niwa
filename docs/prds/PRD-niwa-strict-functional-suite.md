@@ -14,7 +14,8 @@ goals: |
   fails the run or is named, with its reason, in a record the run prints. A
   run of the package without the suite's binary never reports a pass, and one
   scenario can be selected by its file and line.
-upstream: docs/briefs/BRIEF-niwa-strict-functional-suite.md
+absorbed:
+  - docs/briefs/BRIEF-niwa-strict-functional-suite.md
 source_issue: 305
 ---
 
@@ -23,6 +24,46 @@ source_issue: 305
 ## Status
 
 Accepted
+
+This PRD owns the requirements for making a green functional run mean that
+every scenario meant to run did run. It closes its brief's two open
+questions -- what the live-agent exemption must do, and whether a skip on a
+missing host tool fails the run in CI only or everywhere -- and leaves every
+mechanism to the downstream design.
+
+Absorbed [BRIEF-niwa-strict-functional-suite](docs/briefs/BRIEF-niwa-strict-functional-suite.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The framing this PRD was written from, carried forward because the brief
+that held it was folded in here.
+
+The suite's result is read as the answer to "does niwa still work?", and
+the problem is that nothing in that result separates "ran and passed" from
+"didn't run" (tsukumogami/niwa#305). Two paths lead there: a scenario left
+unrun by an undefined or pending step, and an entry point that skips itself
+when its binary isn't set. A third, smaller gap rides along because it sits
+in the same harness code: a single scenario can't be selected by file and
+line (tsukumogami/niwa#515).
+
+The outcome the framing commits to is trust in a green run. A contributor or
+reviewer reading one, on a pull request, on main or locally, knows every
+scenario meant to run did run; anything that didn't is named with its reason.
+The live-agent scenarios are the one sanctioned exception, and the framing
+required that exception to be visible on every run rather than silent. A
+developer running the whole Go test tree gets a failure, not a passing line,
+when no scenario ran.
+
+The brief left two questions open on purpose, both answered here: the form of
+the exemption (settled as behaviour in the requirements below, with the
+mechanism left to the design) and whether a missing-tool skip fails in CI
+only or everywhere (CI only, under Decisions and Trade-offs).
+
+The boundary was drawn at framing time. The change stays in tests, the test
+harness and CI configuration; it doesn't fix the failing Codex discovery
+scenario (tsukumogami/niwa#304), install agent binaries in CI, isolate unit
+tests from session environment, address the concurrent unnamed create race,
+or touch branch protection.
 
 ## Problem Statement
 
