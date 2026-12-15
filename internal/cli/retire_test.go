@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -34,10 +36,19 @@ func newRetireFixture(t *testing.T, withRecord bool) retireFixture {
 
 	prevJobs, prevTTY, prevCode := oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc
 	prevCwd, prevPPID, prevProcs := guardGetwd, guardParentPID, listProcessesFunc
+	prevPlace, prevInstances, prevReadProc, prevLock := retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc
 	t.Cleanup(func() {
 		oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc = prevJobs, prevTTY, prevCode
 		guardGetwd, guardParentPID, listProcessesFunc = prevCwd, prevPPID, prevProcs
+		retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc = prevPlace, prevInstances, prevReadProc, prevLock
 	})
+	// The guard never reads a real process: a process the listing leaves out
+	// can't be read unless a test says otherwise.
+	guardReadProc = func(pid int) (callerplace.ProcInfo, error) {
+		return callerplace.ProcInfo{}, fmt.Errorf("process %d isn't in this test", pid)
+	}
+	// A person at a terminal unless a test places the caller otherwise.
+	retirePlace = func(string) attribution.Attribution { return testPerson }
 	oneUnitJobsRoot = func() (string, error) { return f.jobsDir, nil }
 	openTerminalFunc = func() (io.ReadWriteCloser, error) { return nil, errors.New("no terminal in a test") }
 	confirmCodeFunc = func() (string, error) { return "abcd2345", nil }
@@ -161,7 +172,7 @@ func TestRetire_AUnitWithNoLaunchRecordIsKeptWithItsMark(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if !strings.HasPrefix(out, "niwa: retired test-ws-pass; kept by records: ") || !strings.Contains(out, removal.EvidenceNoLaunchRecord) {
+	if !strings.HasPrefix(out, "niwa: retired test-ws-pass (marked by a person); kept by records: ") || !strings.Contains(out, removal.EvidenceNoLaunchRecord) {
 		t.Fatalf("output %q; want the records check and %q", out, removal.EvidenceNoLaunchRecord)
 	}
 	if st := f.mark(); st.Kind != removal.MarkValid {
@@ -183,7 +194,7 @@ func TestRetire_AnUnpushedCommitKeepsItAndNamesThePaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if !strings.HasPrefix(out, "niwa: retired test-ws-pass; kept by repository: ") || !strings.Contains(out, "tools/app") {
+	if !strings.HasPrefix(out, "niwa: retired test-ws-pass (marked by a person); kept by repository: ") || !strings.Contains(out, "tools/app") {
 		t.Fatalf("output %q; want the repository check naming tools/app", out)
 	}
 	if st := f.mark(); st.Kind != removal.MarkValid {
@@ -202,7 +213,7 @@ func TestRetire_AGateRefusalIsADisagreement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if !strings.HasPrefix(out, "niwa: retired test-ws-pass; kept by a disagreement: before_remove refused: ") {
+	if !strings.HasPrefix(out, "niwa: retired test-ws-pass (marked by a person); kept by a disagreement: before_remove refused: ") {
 		t.Fatalf("output %q; want the disagreement line", out)
 	}
 	if b, _ := os.ReadFile(gateLog); strings.TrimSpace(string(b)) != removeStepRetire {
@@ -257,25 +268,33 @@ func TestRetire_JSONReportsAKeep(t *testing.T) {
 	}
 }
 
-func TestRetire_RefusesInsideADispatchedSession(t *testing.T) {
-	for _, name := range []string{"NIWA_DISPATCH_ID", "NIWA_REAP_KEY"} {
-		t.Run(name, func(t *testing.T) {
-			f := newRetireFixture(t, true)
-			t.Setenv(name, "set")
-			doc, _ := f.refusal(t, "test-ws-pass")
-			if doc.Reason != clidoc.ReasonInsideInstance || !strings.Contains(doc.Detail, name) {
-				t.Fatalf("refusal %+v; want inside-instance naming %s", doc, name)
-			}
-			f.unmarked(t)
-		})
+// The NIWA_REAP_KEY refusal stays: an on-reap command has no reason to
+// retire, whoever the caller is.
+func TestRetire_RefusesFromAReapsOnReapCommand(t *testing.T) {
+	f := newRetireFixture(t, true)
+	t.Setenv("NIWA_REAP_KEY", "set")
+	doc, _ := f.refusal(t, "test-ws-pass")
+	if doc.Reason != clidoc.ReasonInsideInstance || !strings.Contains(doc.Detail, "NIWA_REAP_KEY") {
+		t.Fatalf("refusal %+v; want inside-instance naming NIWA_REAP_KEY", doc)
+	}
+	f.unmarked(t)
+}
+
+// NIWA_DISPATCH_ID no longer decides anything: who may retire is the
+// placement's job, and a person placed as one retires as before.
+func TestRetire_NIWADispatchIDAloneIsNoReasonToRefuse(t *testing.T) {
+	f := newRetireFixture(t, true)
+	t.Setenv("NIWA_DISPATCH_ID", "set")
+	if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+		t.Fatalf("retire = %v, output %q; want the unit removed", err, out)
 	}
 }
 
-func TestRetire_RefusesFromAWorkingDirectoryInsideAnInstance(t *testing.T) {
+func TestRetire_RefusesFromAWorkingDirectoryInsideTheTarget(t *testing.T) {
 	f := newRetireFixture(t, true)
 	guardGetwd = func() (string, error) { return filepath.Join(f.inst, "tools", "app"), nil }
 	_, _, err := f.run(t, "test-ws-pass")
-	if err == nil || err.Error() != "niwa: cannot retire from inside an instance; run it from a shell outside the workspace's instances (the working directory is inside instance test-ws-pass)" {
+	if err == nil || err.Error() != "niwa: cannot retire test-ws-pass from inside it; run it from a shell outside that instance (the working directory is inside instance test-ws-pass)" {
 		t.Fatalf("retire = %v; want the inside-instance refusal", err)
 	}
 	f.unmarked(t)
@@ -297,15 +316,157 @@ func TestRetire_RefusesUnderAProcessInsideAnInstance(t *testing.T) {
 	f.unmarked(t)
 }
 
-// A listing that can't be read decides nothing.
-func TestRetire_AnUnreadableListingDoesNotRefuse(t *testing.T) {
+// The not-under-target check fails closed: when niwa can't enumerate the
+// instances or read the process listing, it can't tell, and retire refuses.
+func TestRetire_TheGuardRefusesWhenItCantTell(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func()
+		want  string
+	}{
+		{"an unreadable listing", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Err: errors.New("no listing")}
+			}
+		}, "the process listing can't be read: no listing"},
+		{"no listing at all", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing { return nil }
+		}, "the process listing can't be read"},
+		{"instances that can't be enumerated", func() {
+			guardInstances = func(string) ([]string, error) { return nil, errors.New("no instances") }
+		}, "the workspace's instances can't be enumerated: no instances"},
+		{"an unreadable working directory", func() {
+			guardGetwd = func() (string, error) { return "", errors.New("no cwd") }
+		}, "the working directory can't be read: no cwd"},
+		{"an ancestor missing from the listing", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
+			}
+		}, "process 701, which this command runs under, can't be read"},
+		{"a missing ancestor this user may read", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
+			}
+			guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{PPid: 1}, nil }
+		}, "the process listing has no working directory for process 701"},
+		{"an ancestor with no working directory", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 1}}}
+			}
+			guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{PPid: 1}, nil }
+		}, "the process listing has no working directory for process 700"},
+		{"a tree deeper than the cap", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				var procs []removal.Process
+				for pid := 700; pid < 700+maxGuardAncestors+1; pid++ {
+					procs = append(procs, removal.Process{PID: pid, PPID: pid + 1, Cwd: "/"})
+				}
+				return &removal.Listing{Procs: procs}
+			}
+		}, fmt.Sprintf("the process tree is deeper than %d levels", maxGuardAncestors)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRetireFixture(t, true)
+			guardParentPID = func() int { return 700 }
+			tc.setup()
+			doc, _ := f.refusal(t, "test-ws-pass")
+			if doc.Reason != retaskStateUnknown || !strings.Contains(doc.Detail, tc.want) {
+				t.Fatalf("refusal %+v; want state-unknown saying %q", doc, tc.want)
+			}
+			f.unmarked(t)
+		})
+	}
+}
+
+// A process withheld from this user (another user's, or one the kernel
+// withholds, like sshd's session process) is absent from the listing. The
+// walk reads past it to its parent, so a person over ssh isn't refused and
+// an ancestor above it inside the target still is.
+func TestRetire_TheGuardWalksPastAWithheldAncestor(t *testing.T) {
+	withheld := func(pid int) (callerplace.ProcInfo, error) {
+		if pid != 701 {
+			return callerplace.ProcInfo{}, fmt.Errorf("process %d isn't in this test", pid)
+		}
+		return callerplace.ProcInfo{PPid: 702, Withheld: true}, nil
+	}
+	t.Run("to the top", func(t *testing.T) {
+		f := newRetireFixture(t, true)
+		guardParentPID = func() int { return 700 }
+		guardReadProc = withheld
+		listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			return &removal.Listing{Procs: []removal.Process{
+				{PID: 700, PPID: 701, Cwd: "/"},
+				{PID: 702, PPID: 1, Cwd: "/"},
+			}}
+		}
+		if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+			t.Fatalf("retire = %v, output %q; want the unit removed", err, out)
+		}
+	})
+	t.Run("to an ancestor inside the target", func(t *testing.T) {
+		f := newRetireFixture(t, true)
+		guardParentPID = func() int { return 700 }
+		guardReadProc = withheld
+		listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			return &removal.Listing{Procs: []removal.Process{
+				{PID: 700, PPID: 701, Cwd: "/"},
+				{PID: 702, PPID: 1, Cwd: f.inst},
+			}}
+		}
+		doc, _ := f.refusal(t, "test-ws-pass")
+		if doc.Reason != clidoc.ReasonInsideInstance {
+			t.Fatalf("refusal %+v; want inside-instance for the ancestor above the withheld one", doc)
+		}
+		f.unmarked(t)
+	})
+}
+
+// A parent loop in the listing ends the walk at the pid it has seen, clear.
+func TestRetire_TheGuardEndsCleanAtASeenPID(t *testing.T) {
 	f := newRetireFixture(t, true)
 	guardParentPID = func() int { return 700 }
 	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
-		return &removal.Listing{Err: errors.New("no listing")}
+		return &removal.Listing{Procs: []removal.Process{
+			{PID: 700, PPID: 701, Cwd: "/"},
+			{PID: 701, PPID: 700, Cwd: "/"},
+		}}
+	}
+	if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+		t.Fatalf("retire = %v, output %q; want the unit removed", err, out)
+	}
+}
+
+// The not-under-target check runs with the instance lock held.
+func TestRetire_TheGuardRunsUnderTheInstanceLock(t *testing.T) {
+	f := newRetireFixture(t, true)
+	held := false
+	lock := tryInstanceLockFunc
+	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+		release, err := lock(instancePath, holder)
+		if err != nil {
+			return nil, err
+		}
+		held = true
+		return func() {
+			held = false
+			if release != nil {
+				release()
+			}
+		}, nil
+	}
+	checked := false
+	guardGetwd = func() (string, error) {
+		if !held {
+			t.Error("the guard read the working directory before the instance lock was taken")
+		}
+		checked = true
+		return filepath.Dir(f.root), nil
 	}
 	if _, _, err := f.run(t, "test-ws-pass"); err != nil {
 		t.Fatalf("retire: %v", err)
+	}
+	if !checked {
+		t.Fatal("the guard never ran")
 	}
 }
 
