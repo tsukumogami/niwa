@@ -596,9 +596,60 @@ func AppendSessionLedgerBy(ctx context.Context, root, sessionID, holder, kind st
 // every resume, and setting the file aside would drop the mode a person set,
 // so a file that fails its strict read is left as it is and its error
 // returned. A newer schema is refused as every write refuses it.
+//
+// Anyone who can run the hook can call it, so it limits what a run of calls
+// can do to the ledger. An entry is skipped when the ledger's newest entry is
+// an outside-resume entry less than OutsideResumeSpacing before it: the kept
+// entry is earlier, has no niwa entry after it, and so claims the same next
+// turn the skipped one would have, which still reads unattributed. And the
+// ledger keeps at most MaxOutsideResumeEntries of them, dropping the oldest,
+// so hook entries never push niwa's own entries out of the ledger.
 func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time) error {
-	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendLedgerEntry(LedgerEntry{At: at.UTC(), Kind: LedgerKindOutsideResume}))
+	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendOutsideResumeEntry(at.UTC()))
 	return err
+}
+
+// OutsideResumeSpacing is the least time between two outside-resume entries
+// with nothing between them; a closer one is skipped.
+const OutsideResumeSpacing = 5 * time.Second
+
+// MaxOutsideResumeEntries is how many outside-resume entries the ledger
+// keeps: the newest ones.
+const MaxOutsideResumeEntries = 8
+
+// appendOutsideResumeEntry is the update AppendOutsideResume makes. A skipped
+// entry leaves the state unchanged, so nothing is written.
+func appendOutsideResumeEntry(at time.Time) func(*SessionState) error {
+	return func(st *SessionState) error {
+		if n := len(st.Ledger); n > 0 {
+			last := st.Ledger[n-1]
+			if last.Kind == LedgerKindOutsideResume && !at.Before(last.At) && at.Sub(last.At) < OutsideResumeSpacing {
+				return ErrSessionStateNoChange
+			}
+		}
+		if err := appendLedgerEntry(LedgerEntry{At: at, Kind: LedgerKindOutsideResume})(st); err != nil {
+			return err
+		}
+		count := 0
+		for _, e := range st.Ledger {
+			if e.Kind == LedgerKindOutsideResume {
+				count++
+			}
+		}
+		if count > MaxOutsideResumeEntries {
+			drop := count - MaxOutsideResumeEntries
+			kept := st.Ledger[:0:0]
+			for _, e := range st.Ledger {
+				if drop > 0 && e.Kind == LedgerKindOutsideResume {
+					drop--
+					continue
+				}
+				kept = append(kept, e)
+			}
+			st.Ledger = kept
+		}
+		return nil
+	}
 }
 
 // appendLedgerEntry is the update that adds e to the ledger, keeps it oldest

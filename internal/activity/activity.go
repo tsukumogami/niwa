@@ -541,11 +541,17 @@ func candidates(res Result, now time.Time) []candidate {
 // claim applies the claiming rule to turns, in time order: each claiming
 // ledger entry, oldest first, claims the first unclaimed turn dated at or
 // after it and no later than ClaimWindow after it, and every turn in a window
-// holding two or more turns is ambiguous. An outside-resume entry no later
-// than ClaimWindow after the entry before it pairs with that entry: it claims
-// nothing and opens no window of its own, and the turn its partner claimed,
-// if any, is unattributed. An outside-resume entry that pairs with nothing
-// claims as any entry does, and its turn is unattributed.
+// holding two or more turns is ambiguous. An outside-resume entry pairs with
+// the oldest earlier niwa entry (one that isn't an outside-resume) no more
+// than ClaimWindow before it that no other outside-resume entry has paired
+// with: it claims nothing and opens no window of its own, and the turn its
+// partner claimed, if any, is unattributed. An outside-resume entry that
+// pairs with nothing claims as any entry does, and its turn is unattributed.
+//
+// Pairs never chain: an outside-resume entry is never a partner, and a niwa
+// entry takes at most one. So a run of hook entries, however close together,
+// can't leave a turn unclaimed: each one past the first pairing claims a turn
+// of its own and marks it unattributed.
 func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool) {
 	sends := slices.Clone(ledger)
 	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
@@ -554,16 +560,21 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 	ambiguous = make([]bool, len(turns))
 	unattributed = make([]bool, len(turns))
 	// claimOf is the turn each entry's claim landed on, through its partner
-	// for a paired entry, or -1.
+	// for a paired entry, or -1. paired marks the niwa entries an
+	// outside-resume entry has already paired with.
 	claimOf := make([]int, len(sends))
+	paired := make([]bool, len(sends))
 	for k, s := range sends {
 		claimOf[k] = -1
-		if s.OutsideResume && k > 0 && !s.At.After(sends[k-1].At.Add(ClaimWindow)) {
-			claimOf[k] = claimOf[k-1]
-			if i := claimOf[k]; i >= 0 {
-				unattributed[i] = true
+		if s.OutsideResume {
+			if p := partner(sends, paired, k); p >= 0 {
+				paired[p] = true
+				claimOf[k] = claimOf[p]
+				if i := claimOf[k]; i >= 0 {
+					unattributed[i] = true
+				}
+				continue
 			}
-			continue
 		}
 		end := s.At.Add(ClaimWindow)
 		var in []int
@@ -589,4 +600,19 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 		}
 	}
 	return claimed, ambiguous, unattributed
+}
+
+// partner is the index of the entry the outside-resume entry at k pairs
+// with, or -1: the oldest earlier entry in sends, sorted by time, that isn't
+// an outside-resume, isn't already paired and is no more than ClaimWindow
+// before it.
+func partner(sends []Entry, paired []bool, k int) int {
+	from := sends[k].At.Add(-ClaimWindow)
+	for j := 0; j < k; j++ {
+		if sends[j].OutsideResume || paired[j] || sends[j].At.Before(from) {
+			continue
+		}
+		return j
+	}
+	return -1
 }

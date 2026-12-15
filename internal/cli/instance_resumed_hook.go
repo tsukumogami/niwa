@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -190,13 +192,28 @@ func checkResumeHooks(raw json.RawMessage) error {
 	}
 	niwaPath := cmd[len(prefix) : len(cmd)-len(suffix)]
 	if niwaPath == "" || !strings.HasPrefix(niwaPath, "/") || strings.ContainsRune(niwaPath, '\'') ||
-		strings.IndexFunc(niwaPath, unicode.IsControl) >= 0 {
+		strings.IndexFunc(niwaPath, unicode.IsControl) >= 0 ||
+		path.Clean(niwaPath) != niwaPath || !resumedHookBinaryName(path.Base(niwaPath)) {
 		return bad
 	}
 	if !sameJSON(raw, map[string]any{resumedHookEvent: resumedHookHooks(niwaPath)}) {
 		return bad
 	}
 	return nil
+}
+
+// resumedHookBinaryName reports whether name may be the base name of the
+// niwa a recorded resumed hook falls back to when PATH holds no niwa: "niwa",
+// the name every install gives it, or the running niwa's own base name, so a
+// build installed under another name (a test binary among them) still
+// resumes what it dispatched. It keeps a changed launch record from naming
+// some other program for a resume to run.
+func resumedHookBinaryName(name string) bool {
+	if name == "niwa" {
+		return true
+	}
+	self, err := os.Executable()
+	return err == nil && name == filepath.Base(self)
 }
 
 // launchHooks is the launch settings document's hooks value: the resumed

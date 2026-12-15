@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -24,6 +25,85 @@ func TestAppendOutsideResume(t *testing.T) {
 	}
 	if st.Schema != SessionStateSchemaV2 || len(st.Ledger) != 1 || st.Ledger[0].Kind != LedgerKindOutsideResume || !st.Ledger[0].At.Equal(at) {
 		t.Errorf("state = %+v, want a v2 file with one outside-resume entry", st)
+	}
+}
+
+// An outside-resume entry less than OutsideResumeSpacing after the newest
+// entry, when that one is an outside-resume entry, is skipped; one after a
+// niwa entry is never skipped, however close, and one at the spacing is kept.
+func TestAppendOutsideResumeSpacing(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	t0 := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
+	add := func(at time.Time) {
+		t.Helper()
+		if err := AppendOutsideResume(ctx, root, stateSID, "t", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kinds := func() []string {
+		t.Helper()
+		st, err := ReadSessionState(root, stateSID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range st.Ledger {
+			out = append(out, e.At.Sub(t0).String()+" "+e.Kind)
+		}
+		return out
+	}
+	add(t0)
+	add(t0.Add(2 * time.Second))
+	add(t0.Add(4 * time.Second))
+	if got := kinds(); len(got) != 1 {
+		t.Fatalf("ledger = %v, want the first entry alone", got)
+	}
+	if err := AppendSessionLedger(ctx, root, stateSID, "t", LedgerKindResume, t0.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	add(t0.Add(6 * time.Second))
+	add(t0.Add(11 * time.Second))
+	want := []string{"0s outside-resume", "5s resume", "6s outside-resume", "11s outside-resume"}
+	if got := kinds(); !slices.Equal(got, want) {
+		t.Errorf("ledger = %v, want %v", got, want)
+	}
+}
+
+// However many hook entries are appended, the ledger keeps at most
+// MaxOutsideResumeEntries of them, the newest, and every niwa entry stays.
+func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 4; i++ {
+		if err := AppendSessionLedger(ctx, root, stateSID, "t", LedgerKindRetask, t0.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := t0.Add(time.Hour)
+	for i := 0; i < 3*MaxLedgerEntries; i++ {
+		if err := AppendOutsideResume(ctx, root, stateSID, "t", start.Add(time.Duration(i)*OutsideResumeSpacing)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := ReadSessionState(root, stateSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var niwa, hook int
+	var newest time.Time
+	for _, e := range st.Ledger {
+		if e.Kind == LedgerKindOutsideResume {
+			hook++
+			newest = e.At
+		} else {
+			niwa++
+		}
+	}
+	last := start.Add(time.Duration(3*MaxLedgerEntries-1) * OutsideResumeSpacing)
+	if niwa != 4 || hook != MaxOutsideResumeEntries || !newest.Equal(last) {
+		t.Errorf("ledger holds %d niwa and %d hook entries, newest hook %v; want 4, %d, %v", niwa, hook, newest, MaxOutsideResumeEntries, last)
 	}
 }
 

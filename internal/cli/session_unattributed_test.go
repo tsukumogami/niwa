@@ -94,6 +94,57 @@ func TestUnattributedSurvivesInTheCheckpoint(t *testing.T) {
 	}
 }
 
+// An agent that runs the hook itself just before a real resume can't make
+// that resume's turn read as a person's. A resume nobody in niwa started:
+// the resume's own hook entry is skipped, since it follows the agent's within
+// OutsideResumeSpacing, but the agent's earlier entry claims the same next
+// turn, unattributed. A niwa resume: niwa's entry sits between the two, so the
+// resume's hook entry is kept and pairs with it, and the resumed turn reads
+// unattributed there too. Either way a person typing later reads as theirs.
+func TestHookRunBeforeARealResumeKeepsItUnattributed(t *testing.T) {
+	for name, viaNiwa := range map[string]bool{"outside niwa": false, "niwa resume": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newModeFixture(t, "auto")
+			turn := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+			early := turn.Add(-4 * time.Second)
+			resumed := turn.Add(-2 * time.Second)
+			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "agent", early); err != nil {
+				t.Fatal(err)
+			}
+			if viaNiwa {
+				f.appendLedger(t, workspace.LedgerKindResume, early.Add(time.Second))
+			}
+			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", resumed); err != nil {
+				t.Fatal(err)
+			}
+			st, err := workspace.ReadSessionState(f.root, modeTestSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]int{false: 1, true: 3}[viaNiwa]; len(st.Ledger) != want {
+				t.Fatalf("ledger = %+v, want %d entries", st.Ledger, want)
+			}
+
+			f.writeTranscript(t,
+				transcriptTurn(turn.Add(-time.Hour).Format(time.RFC3339Nano), "human", "go")+
+					transcriptTurn(turn.Format(time.RFC3339Nano), "human", "the resumed turn"))
+			doc, _ := f.facts(t, modeTestSession)
+			want := clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}
+			if doc.Activity != want {
+				t.Errorf("activity = %+v, want %+v", doc.Activity, want)
+			}
+
+			typed := turn.Add(20 * time.Minute)
+			f.appendTranscript(t, transcriptTurn(typed.Format(time.RFC3339Nano), "human", "a person types"))
+			doc, _ = f.facts(t, modeTestSession)
+			want = clidoc.Activity{State: clidoc.ActivityAt, At: typed.Format(time.RFC3339), LastUnattributedAt: turn.Format(time.RFC3339)}
+			if doc.Activity != want {
+				t.Errorf("activity after a person types = %+v, want %+v", doc.Activity, want)
+			}
+		})
+	}
+}
+
 // niwa's own relaunch, whose ledger entry the resumed hook's follows within
 // the claim window, claims its one turn: the person's activity never reads
 // ambiguous-claim, and a person typing afterwards still reads as theirs.

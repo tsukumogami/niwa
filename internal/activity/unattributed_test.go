@@ -100,6 +100,108 @@ func TestPairedEntryWhoseTurnNeverLanded(t *testing.T) {
 	}
 }
 
+// notAPersons fails t when the latest turn, last, reads as a person's: the
+// person fact must not be at last, and PersonTyped must be false when last
+// is the only turn after the dispatch prompt that nothing else covers.
+func notAPersons(t *testing.T, res Result, now time.Time, last time.Time, ledger []Entry) {
+	t.Helper()
+	if got := Resolve(res, now, ledger...); got.State == StateAt {
+		t.Errorf("Resolve = %+v, want no person's turn", got)
+	}
+	if PersonTyped(res, now, ledger...) {
+		t.Error("PersonTyped is true")
+	}
+	if u := Unattributed(res, now, ledger...); u.State == StateAt && !u.At.Equal(last) {
+		t.Errorf("Unattributed = %+v, want the latest turn %s or unknown", u, last)
+	}
+}
+
+// Hook entries 100s apart, each inside the window of the one before it, never
+// pair with each other: pairs don't chain, so each claims its own turn and
+// the third resume's turn, outside the first entry's window, reads
+// unattributed, not as a person's.
+func TestOutsideResumeChainNeverPairs(t *testing.T) {
+	var turns []Turn
+	var ledger []Entry
+	var last time.Time
+	for i := 0; i < 3; i++ {
+		e := at(time.Hour + time.Duration(i)*100*time.Second)
+		last = e.Add(3 * time.Second)
+		ledger = append(ledger, outside(e))
+		turns = append(turns, humanTurn(last))
+	}
+	res := openedTranscript(turns...)
+	now := at(2 * time.Hour)
+	notAPersons(t, res, now, last, ledger)
+	// The third turn alone, with all three entries: still never a person's.
+	only := openedTranscript(humanTurn(last))
+	if got := Resolve(only, now, ledger...); got != (Activity{State: StateNone}) {
+		t.Errorf("Resolve on the third turn alone = %+v, want none", got)
+	}
+	if u := Unattributed(only, now, ledger...); u.State != StateAt || !u.At.Equal(last) {
+		t.Errorf("Unattributed on the third turn alone = %+v, want at %s", u, last)
+	}
+}
+
+// An agent that runs the hook over and over, then a real resume whose own
+// hook entry follows: the resumed turn reads unattributed, never as a
+// person's, and a turn a person types well after reads as theirs.
+func TestOutsideResumeDeliberateRepeat(t *testing.T) {
+	var ledger []Entry
+	for i := 0; i < 10; i++ {
+		ledger = append(ledger, outside(at(time.Hour+time.Duration(i)*6*time.Second)))
+	}
+	ledger = append(ledger, outside(at(time.Hour+60*time.Second)))
+	resumed := at(time.Hour + 62*time.Second)
+	res := openedTranscript(humanTurn(resumed))
+	now := at(2 * time.Hour)
+	if got := Resolve(res, now, ledger...); got != (Activity{State: StateNone}) {
+		t.Errorf("Resolve = %+v, want none", got)
+	}
+	if u := Unattributed(res, now, ledger...); u.State != StateAt || !u.At.Equal(resumed) {
+		t.Errorf("Unattributed = %+v, want at %s", u, resumed)
+	}
+	typed := at(time.Hour + 30*time.Minute)
+	res = openedTranscript(humanTurn(resumed), humanTurn(typed))
+	if got := Resolve(res, now, ledger...); got.State != StateAt || !got.At.Equal(typed) {
+		t.Errorf("Resolve after a person types = %+v, want at %s", got, typed)
+	}
+}
+
+// Two niwa relaunches close together, each with its hook's entry: each hook
+// entry pairs with its own relaunch, in order or interleaved, so both turns
+// are unattributed, neither is a person's, and the two pairs claim two turns,
+// not more.
+func TestTwoNiwaRelaunchesCloseTogether(t *testing.T) {
+	first := at(time.Hour + 4*time.Second)
+	second := at(time.Hour + 34*time.Second)
+	typed := at(time.Hour + 20*time.Minute)
+	for name, ledger := range map[string][]Entry{
+		"in order":    {program(at(time.Hour)), outside(at(time.Hour + 2*time.Second)), program(at(time.Hour + 30*time.Second)), outside(at(time.Hour + 32*time.Second))},
+		"interleaved": {program(at(time.Hour)), program(at(time.Hour + time.Second)), outside(at(time.Hour + 2*time.Second)), outside(at(time.Hour + 3*time.Second))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			second := second
+			if name == "interleaved" {
+				second = at(time.Hour + 5*time.Second)
+			}
+			now := at(2 * time.Hour)
+			turns := []candidate{{at: first, index: 1}, {at: second, index: 2}}
+			claimed, _, unattributed := claim(turns, ledger)
+			for i := range turns {
+				if !claimed[i] || !unattributed[i] {
+					t.Errorf("turn %d claimed %v unattributed %v, want both", i, claimed[i], unattributed[i])
+				}
+			}
+			notAPersons(t, openedTranscript(humanTurn(first), humanTurn(second)), now, second, ledger)
+			res := openedTranscript(humanTurn(first), humanTurn(second), humanTurn(typed))
+			if got := Resolve(res, now, ledger...); got.State != StateAt || !got.At.Equal(typed) {
+				t.Errorf("Resolve after a person types = %+v, want at %s", got, typed)
+			}
+		})
+	}
+}
+
 // An outside-resume entry past the earlier entry's window pairs with
 // nothing: each claims its own turn, and only the resume's is unattributed.
 func TestOutsideResumePastTheWindowClaimsItsOwn(t *testing.T) {

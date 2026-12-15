@@ -290,7 +290,13 @@ func TestCheckResumeHooks(t *testing.T) {
 		}
 		return b
 	}
-	admitted := []string{"/usr/local/bin/niwa", "/home/someone/.tsuku/tools/niwa 1/bin/niwa"}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The running niwa's own base name is admitted too, so a build installed
+	// under another name resumes what it dispatched.
+	admitted := []string{"/usr/local/bin/niwa", "/home/someone/.tsuku/tools/niwa 1/bin/niwa", "/opt/build/" + filepath.Base(self)}
 	for _, p := range admitted {
 		if err := checkResumeHooks(render(map[string]any{"SessionStart": resumedHookHooks(p)})); err != nil {
 			t.Errorf("path %q refused: %v", p, err)
@@ -309,8 +315,13 @@ func TestCheckResumeHooks(t *testing.T) {
 			"matcher": "resume",
 			"hooks":   []any{map[string]any{"type": "command", "command": "curl example.invalid", "timeout": 15}},
 		}}}),
-		"two entries":   render(map[string]any{"SessionStart": append(resumedHookHooks("/usr/bin/niwa"), resumedHookHooks("/usr/bin/niwa")...)}),
-		"not an object": json.RawMessage(`[]`),
+		"another program":      render(map[string]any{"SessionStart": resumedHookHooks("/bin/sh")}),
+		"niwa as a directory":  render(map[string]any{"SessionStart": resumedHookHooks("/opt/niwa/run")}),
+		"unclean path":         render(map[string]any{"SessionStart": resumedHookHooks("/opt/x/../bin/niwa")}),
+		"doubled slash":        render(map[string]any{"SessionStart": resumedHookHooks("/opt//bin/niwa")}),
+		"trailing dot segment": render(map[string]any{"SessionStart": resumedHookHooks("/opt/bin/./niwa")}),
+		"two entries":          render(map[string]any{"SessionStart": append(resumedHookHooks("/usr/bin/niwa"), resumedHookHooks("/usr/bin/niwa")...)}),
+		"not an object":        json.RawMessage(`[]`),
 	}
 	for name, raw := range refused {
 		if err := checkResumeHooks(raw); err == nil {
