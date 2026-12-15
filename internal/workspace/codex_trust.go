@@ -165,16 +165,38 @@ type CodexTrustResult struct {
 	Warnings []string
 }
 
+// codexConfigHome is where the developer's Codex configuration directory sits,
+// in the shape the shared agent-home resolution takes: CODEX_HOME relocates
+// it, and otherwise it is .codex under home.
+var codexConfigHome = agentplan.SessionRecords{
+	HomeEnv:  codexHomeEnv,
+	HomePath: []string{".codex"},
+}
+
 // CodexConfigPath returns the path of the developer's Codex config file under
 // home: $CODEX_HOME when set (Codex's own override), else <home>/.codex.
+//
+// It resolves through agentplan's agent-home rule, the one the
+// session-record readers use. A
+// CODEX_HOME that is set but isn't an absolute path -- a relative one, or one
+// starting with "~", which nothing expands -- is refused rather than taken as
+// given: taken as given it would name a file under niwa's own working
+// directory, which is not the file any Codex session reads. Falling back to
+// <home>/.codex would be wrong too, since that is not the file either. The
+// returned error says which of the two cases stopped it and names the
+// variable.
 func CodexConfigPath(home string) (string, error) {
-	if h := strings.TrimSpace(os.Getenv(codexHomeEnv)); h != "" {
-		return filepath.Join(h, "config.toml"), nil
-	}
 	if strings.TrimSpace(home) == "" {
-		return "", fmt.Errorf("no home directory to resolve the Codex config under")
+		home = ""
 	}
-	return filepath.Join(home, ".codex", "config.toml"), nil
+	if dir := codexConfigHome.AgentDir(home, os.Getenv); dir != "" {
+		return filepath.Join(dir, "config.toml"), nil
+	}
+	if codexConfigHome.HomeOverrideRefused(os.Getenv) {
+		return "", fmt.Errorf("%s is set to %q, which isn't an absolute path, so niwa can't tell which Codex config a session reads",
+			codexHomeEnv, codexConfigHome.HomeOverride(os.Getenv))
+	}
+	return "", fmt.Errorf("%s is unset and there is no home directory to resolve the Codex config under", codexHomeEnv)
 }
 
 // CanonicalTrustKey resolves root to the path Codex will compute for a session
@@ -208,11 +230,6 @@ func CanonicalTrustKey(root string) (string, error) {
 // lose the record of what earlier applies wrote.
 func EnsureCodexTrust(req CodexTrustRequest) (CodexTrustResult, error) {
 	result := CodexTrustResult{Recorded: normalizeTrustKeys(req.Recorded)}
-
-	configPath, err := CodexConfigPath(req.DeveloperHome)
-	if err != nil {
-		return result, fmt.Errorf("resolving the Codex config path: %w", err)
-	}
 
 	withheld := map[string]bool{}
 	for _, root := range req.Conflicted {
@@ -257,6 +274,18 @@ func EnsureCodexTrust(req CodexTrustRequest) (CodexTrustResult, error) {
 	}
 
 	if len(wanted) == 0 && len(retract) == 0 {
+		return result, nil
+	}
+
+	// A config path niwa can't resolve is skipped, not an error: nothing is
+	// written or removed, the record carries forward unchanged so a later
+	// apply under a usable CODEX_HOME can still retract what earlier ones
+	// wrote, and the reason is reported so the skip is never silent.
+	configPath, err := CodexConfigPath(req.DeveloperHome)
+	if err != nil {
+		result.Warnings = append(result.Warnings, fmt.Sprintf(
+			"%v; niwa wrote and removed no Codex trust entries, so a Codex session in this workspace may run read-only until %s is an absolute path",
+			err, codexHomeEnv))
 		return result, nil
 	}
 
