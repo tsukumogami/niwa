@@ -168,12 +168,7 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 // destroy that then deleted nothing after all, so the log shows no removal
 // that didn't happen. A failure is said on w.
 func takeBackGoneRecord(w io.Writer, j goneJudgement) {
-	if j.record == "" {
-		return
-	}
-	if err := release.DropRemoval(userHomeDir(), j.root, j.record); err != nil {
-		fmt.Fprintf(w, "niwa: warning: the removal record %s couldn't be taken back: %v\n", j.record, err)
-	}
+	takeBackRemovalRecord(w, j.root, j.record)
 }
 
 // repoAbsentFromInstance returns "" only when repo is positively absent from

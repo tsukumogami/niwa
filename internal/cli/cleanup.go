@@ -723,19 +723,13 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// The removal record of the released items is written before that first
 	// removal, so no released work goes unrecorded: a write that fails
 	// keeps everything, the agent's entry included, and refuses with its
-	// own word. A claude rm that stops cleanup before anything in the
-	// instance is removed takes the record back; once the worktrees' or the
-	// directory's removal has started, the record stays, since released
-	// work may already be gone.
+	// own word. The record is taken back when nothing in the instance was
+	// removed after all: claude rm stopped cleanup, or no worktree was due
+	// to go and the directory's removal failed before it began. Otherwise
+	// it stays, since released work may already be gone.
 	var record string
 	if p.onDisk && len(releasedRels) > 0 {
-		name, err := writeRemovalRecord(root, release.Removal{
-			Instance:      filepath.Base(dir),
-			Created:       created,
-			WorkspaceRoot: root,
-			RemovedAt:     time.Now(),
-			Released:      releasedRels,
-		}, dir)
+		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels)
 		if err != nil {
 			instance.Outcome = cleanupFailed
 			instance.Reason = "the removal record of the released items couldn't be written, so the instance was kept"
@@ -748,11 +742,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	}
 	if p.removeEntry {
 		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, records); err != nil {
-			if record != "" {
-				if derr := release.DropRemoval(home, root, record); derr != nil {
-					fmt.Fprintf(errOut, "niwa: warning: the removal record %s couldn't be taken back: %v\n", record, derr)
-				}
-			}
+			takeBackRemovalRecord(errOut, root, record)
 			return cleanupResult{}, err
 		}
 	}
@@ -761,10 +751,15 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// here that fails marks the instance failed and leaves the session record
 	// for a later reap.
 	if p.onDisk {
+		worktreesDue := len(worktrees.toRemove()) > 0
 		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
 		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {
+			var started *workspace.RemovalStartedError
+			if !worktreesDue && !errors.As(err, &started) {
+				takeBackRemovalRecord(errOut, root, record)
+			}
 			return incomplete(&instance, "the instance directory couldn't be removed")
 		}
 		instance.Outcome = cleanupRemoved

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -340,16 +341,22 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// The removal record of the released items is written after the last
 	// read and before the first removal, so no released work goes
 	// unrecorded; a write that fails keeps the instance, its worktrees and
-	// its sessions. Once the removals have started the record stays, since
-	// released work may already be gone.
+	// its sessions. The record is taken back only when nothing was removed
+	// after all: no worktree was due to go and the directory's removal
+	// failed before it began. Otherwise it stays, since released work may
+	// already be gone.
+	var record string
 	if len(releasedRels) > 0 {
-		if err := removalRecordWriter(workspaceRoot, instanceDir, created, releasedRels)(); err != nil {
+		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels)
+		if err != nil {
 			return &releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
 				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
 			}
 		}
+		record = name
 	}
+	worktreesDue := len(worktrees.toRemove()) > 0
 
 	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
 		return err
@@ -361,6 +368,10 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	}
 
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir, workspace.WithDestroyReporter(reporter)); err != nil {
+		var started *workspace.RemovalStartedError
+		if !worktreesDue && !errors.As(err, &started) {
+			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+		}
 		return err
 	}
 

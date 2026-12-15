@@ -181,8 +181,10 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 // at the released commit, since they name no commit the release doesn't
 // already cover: the branch's own upstream remote-tracking ref, and a
 // worktree's HEAD (the HEAD of a worktree with the branch checked out). A
-// repository the walk didn't find in the instance (t.releaseRepo empty)
-// releases nothing.
+// detached release takes no ref with it: a detached HEAD has no upstream,
+// so a remote-tracking ref at the same commit is one the release never
+// named, and it stays to be judged on its own. A repository the walk
+// didn't find in the instance (t.releaseRepo empty) releases nothing.
 func releasedOf(t repoTarget, pending []ref) (still []ref, released []release.Release) {
 	if t.releaseRepo == "" || t.releases.Len() == 0 {
 		return pending, nil

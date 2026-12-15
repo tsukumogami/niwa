@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -120,19 +121,29 @@ func writeRemovalRecord(root string, r release.Removal, path string) (string, er
 	return name, nil
 }
 
-// removalRecordWriter is the record write of an instance's destroy, run
-// before its first removal: it writes the record of released, stamped with
-// the time of the write, through writeRemovalRecord.
-func removalRecordWriter(root, dir string, created time.Time, released []release.Release) func() error {
-	return func() error {
-		_, err := writeRemovalRecord(root, release.Removal{
-			Instance:      filepath.Base(dir),
-			Created:       created,
-			WorkspaceRoot: root,
-			RemovedAt:     time.Now(),
-			Released:      released,
-		}, dir)
-		return err
+// writeInstanceRemovalRecord is the record write cleanup and destroy make
+// for the instance at dir before their first removal: the record of
+// released, stamped with the time of the write, through writeRemovalRecord.
+func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release) (string, error) {
+	return writeRemovalRecord(root, release.Removal{
+		Instance:      filepath.Base(dir),
+		Created:       created,
+		WorkspaceRoot: root,
+		RemovedAt:     time.Now(),
+		Released:      released,
+	}, dir)
+}
+
+// takeBackRemovalRecord deletes the removal record named name, for a
+// removal that wrote it and then kept everything, so the log shows no
+// removal that didn't happen. A record it can't delete is named in a
+// warning on w. An empty name takes back nothing.
+func takeBackRemovalRecord(w io.Writer, root, name string) {
+	if name == "" {
+		return
+	}
+	if err := release.DropRemoval(userHomeDir(), root, name); err != nil {
+		fmt.Fprintf(w, "niwa: warning: the removal record %s couldn't be taken back: %s\n", removal.ScrubEvidence(name, 200), removal.ScrubEvidence(err.Error(), 400))
 	}
 }
 

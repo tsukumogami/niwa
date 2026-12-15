@@ -102,11 +102,6 @@ type destroyOptions struct {
 	// Code's plugin registry. Empty means the real ~/.claude. It exists for
 	// tests, which point the prune at a t.TempDir.
 	pluginRecordBaseDir string
-
-	// removalRecord, when set, writes the removal record of the released
-	// items the removal lets go. It runs right before the directory is
-	// removed, after every other check, and an error keeps the directory.
-	removalRecord func() error
 }
 
 // DestroyOption configures a DestroyInstance call.
@@ -124,17 +119,6 @@ func WithPluginRecordBaseDir(dir string) DestroyOption {
 	return func(o *destroyOptions) { o.pluginRecordBaseDir = dir }
 }
 
-// WithRemovalRecord makes the destroy call write before it removes the
-// instance directory: write records the released items the removal lets go,
-// in niwa's host store. When write fails the directory is kept and the
-// destroy returns an *UnwrittenRemovalRecordError, so a released item never
-// goes without a record that outlives it. Reap and retire don't use it: they
-// write their record in the pass (internal/cli/pass_act.go) before the
-// worktree walk, and take it back when a later step keeps the instance.
-func WithRemovalRecord(write func() error) DestroyOption {
-	return func(o *destroyOptions) { o.removalRecord = write }
-}
-
 // RemovalStartedError is a destroy whose removal of the directory began and
 // failed part way: some of the instance may be gone. Every other error
 // Remove returns comes before anything in the directory is deleted.
@@ -145,16 +129,6 @@ func (e *RemovalStartedError) Error() string {
 }
 
 func (e *RemovalStartedError) Unwrap() error { return e.Err }
-
-// UnwrittenRemovalRecordError is a destroy that kept the instance because
-// its removal record couldn't be written.
-type UnwrittenRemovalRecordError struct{ Err error }
-
-func (e *UnwrittenRemovalRecordError) Error() string {
-	return fmt.Sprintf("the removal record couldn't be written, so the instance was kept: %v", e.Err)
-}
-
-func (e *UnwrittenRemovalRecordError) Unwrap() error { return e.Err }
 
 // DestroyInstance validates that dir is a proper instance directory directly
 // under workspaceRoot, prunes the Claude Code plugin records owned by that
@@ -245,14 +219,6 @@ func (p *DestroyPlan) Remove(at string) error {
 	}
 	if err := ValidateInstanceDir(at); err != nil {
 		return err
-	}
-
-	// The removal record comes before anything is changed for this
-	// removal, so a write that fails leaves the instance as it was.
-	if p.o.removalRecord != nil {
-		if err := p.o.removalRecord(); err != nil {
-			return &UnwrittenRemovalRecordError{Err: err}
-		}
 	}
 
 	// Prune the records and withdraw the trust grant this instance owns

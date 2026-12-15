@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -193,30 +192,5 @@ func TestScanInstanceLetsAReleasedDetachedHeadGoOnlyAtItsCommit(t *testing.T) {
 	}
 	if detachedLosses(scan) != 1 || len(scan.Repos[0].Released) != 1 {
 		t.Fatalf("a detached HEAD moved past its release was let go: %+v", scan)
-	}
-}
-
-func TestDestroyKeepsTheInstanceWhenTheRemovalRecordFails(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	root := destroySetupWorkspace(t)
-	dir := destroySetupInstance(t, root, "alpha")
-	err := DestroyInstance(root, dir, WithRemovalRecord(func() error { return os.ErrPermission }))
-	var unwritten *UnwrittenRemovalRecordError
-	if !errors.As(err, &unwritten) {
-		t.Fatalf("DestroyInstance = %v, want an unwritten removal record", err)
-	}
-	if _, err := os.Stat(dir); err != nil {
-		t.Fatalf("the instance is gone after a failed record write: %v", err)
-	}
-
-	wrote := false
-	if err := DestroyInstance(root, dir, WithRemovalRecord(func() error { wrote = true; return nil })); err != nil {
-		t.Fatalf("DestroyInstance: %v", err)
-	}
-	if !wrote {
-		t.Fatal("the removal record wasn't written")
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("the instance survived a written record: %v", err)
 	}
 }
