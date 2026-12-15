@@ -545,7 +545,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
     And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
     And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
-    And branch "feature" of repo "tools/myapp" in the dispatch instance is left only on the detached HEAD of worktree "myapp-wt"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is left only on the detached HEADs of worktrees "myapp-wt" and "myapp-wt2"
     And I run "niwa stop {instance}" on the worker
     Then the exit code is 0
 
@@ -570,6 +570,16 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the output is one "niwa.release.list/v1" document whose "releases.0.name" is "myapp-wt"
     And the output is one "niwa.release.list/v1" document whose "releases.0.check" is "checked"
     And the output is one "niwa.release.list/v1" document whose "releases.0.applies" is "true"
+
+    # The release names myapp-wt only: myapp-wt2, detached at the same
+    # commit, still keeps the instance until it is released too.
+    When I run "niwa cleanup {instance}" on the worker
+    Then the exit code is 1
+    And the error output contains "myapp-wt2"
+    And the worker's instance directory and session record exist
+    When I run "niwa release add {instance} --repo tools/myapp --detached myapp-wt2 --pr 7" on the worker
+    Then the exit code is 0
+    And the fake forge saw a read of pull request 7 and 2 compare calls
 
     Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to "removal-record"
     And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to "exit 1"

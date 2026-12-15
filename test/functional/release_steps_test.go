@@ -46,6 +46,7 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run "([^"]*)" in the worker's instance$`, iRunInTheWorkersInstance)
 	ctx.Step(`^I run "([^"]*)" on the worker with "([^"]*)" set to "([^"]*)"$`, iRunOnTheWorkerWithEnv)
 	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is left only on the detached HEAD of worktree "([^"]*)"$`, branchIsLeftOnADetachedHead)
+	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is left only on the detached HEADs of worktrees "([^"]*)" and "([^"]*)"$`, branchIsLeftOnTwoDetachedHeads)
 	ctx.Step(`^a worktree of repo "([^"]*)" in the dispatch instance is made at the tip of branch "([^"]*)" of repo "([^"]*)" and its directory removed$`, aGoneWorktreeAtTheTipOf)
 	ctx.Step(`^I run "([^"]*)" on the worker, naming the gone worktree$`, iRunOnTheWorkerNamingTheGoneWorktree)
 	ctx.Step(`^I run "([^"]*)" in the worker's instance, naming the gone worktree$`, iRunInTheWorkersInstanceNamingTheGoneWorktree)
@@ -654,6 +655,20 @@ func iRunOnTheWorkerWithEnv(ctx context.Context, command, name, value string) (c
 // remote-tracking refs of branches the remote no longer has, so that
 // worktree's detached HEAD alone holds the commit.
 func branchIsLeftOnADetachedHead(ctx context.Context, branch, repo, wt string) (context.Context, error) {
+	return branchIsLeftOnDetachedHeads(ctx, branch, repo, wt)
+}
+
+// branchIsLeftOnTwoDetachedHeads is branchIsLeftOnADetachedHead with two
+// worktrees detached at the branch's tip, so a release of one can be told
+// apart from a release of both.
+func branchIsLeftOnTwoDetachedHeads(ctx context.Context, branch, repo, wt, wt2 string) (context.Context, error) {
+	return branchIsLeftOnDetachedHeads(ctx, branch, repo, wt, wt2)
+}
+
+// branchIsLeftOnDetachedHeads adds a worktree detached at the tip of branch
+// for each of wts, relative to the dispatch instance, then deletes the
+// branch, with main checked out, and prunes origin's remote-tracking refs.
+func branchIsLeftOnDetachedHeads(ctx context.Context, branch, repo string, wts ...string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
@@ -670,12 +685,15 @@ func branchIsLeftOnADetachedHead(ctx context.Context, branch, repo, wt string) (
 	if err != nil {
 		return ctx, err
 	}
-	for _, args := range [][]string{
-		{"worktree", "add", "-q", "--detach", filepath.Join(inst, filepath.FromSlash(wt)), tip},
+	var steps [][]string
+	for _, wt := range wts {
+		steps = append(steps, []string{"worktree", "add", "-q", "--detach", filepath.Join(inst, filepath.FromSlash(wt)), tip})
+	}
+	for _, args := range append(steps, [][]string{
 		{"checkout", "-q", "main"},
 		{"branch", "-q", "-D", branch},
 		{"remote", "prune", "origin"},
-	} {
+	}...) {
 		if _, err := proofGit(dir, args...); err != nil {
 			return ctx, err
 		}
