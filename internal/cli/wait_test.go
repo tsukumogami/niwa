@@ -468,31 +468,54 @@ func TestWaitSet_DependantsFollowLineageAcrossResume(t *testing.T) {
 	}
 }
 
-// TestWaitSet_UnverifiedLinksAreNotDependants: a listed session whose
-// mapping names this session as its parent_session_id, but whose lineage
-// link to this session's dispatch has a source other than keyed or observed
-// (or that has no lineage entry), isn't counted. Before the shared join,
-// wait set counted each of these.
-func TestWaitSet_UnverifiedLinksAreNotDependants(t *testing.T) {
-	children := map[string]string{
-		"a0000001-0000-4000-8000-000000000001": linksource.Handed,
-		"a0000002-0000-4000-8000-000000000002": linksource.Mapped,
-		"a0000003-0000-4000-8000-000000000003": linksource.Unverified,
-		"a0000004-0000-4000-8000-000000000004": "",
+// TestWaitSet_UnverifiedLinksStillDependants: a listed session whose
+// mapping names this session as its parent_session_id still refuses the
+// hold when its lineage link has a source other than keyed or observed, or
+// when it has no lineage entry or one that can't be read. A session holding
+// while such a child runs would strand it, so the refusal counts every
+// child either relation names, unlike the subtree, which follows verified
+// links only.
+func TestWaitSet_UnverifiedLinksStillDependants(t *testing.T) {
+	const child = "a0000001-0000-4000-8000-000000000001"
+	for _, source := range []string{linksource.Handed, linksource.Mapped, linksource.Unverified, "", "unreadable"} {
+		name := source
+		if name == "" {
+			name = "no lineage entry"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newWaitFixture(t)
+			if source == "unreadable" {
+				f.linkedMapping(t, child, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, linksource.Keyed)
+				if os.Geteuid() == 0 {
+					t.Skip("root reads a file of any mode")
+				}
+				entry := filepath.Join(workspace.LineageDir(f.root), waitTestDispatchID(child)+".json")
+				if err := os.Chmod(entry, 0o000); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.linkedMapping(t, child, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, source)
+			}
+			f.rows = []claudeSessionRow{{ID: child[:8], SessionID: child}}
+			out, err := f.run(t, "set", "--reason", "need the API key", "--json")
+			assertWaitRefused(t, err, out, waitSetCommand, clidoc.ReasonHasDependants)
+			if _, serr := os.Stat(f.holdFile(waitTestSession)); !errors.Is(serr, fs.ErrNotExist) {
+				t.Errorf("a hold was written: %v", serr)
+			}
+		})
 	}
+}
+
+// TestWaitSet_GoneUnverifiedChildIsNoDependant: a child named only through
+// an unverified link whose job entry is gone doesn't hold its parent up.
+func TestWaitSet_GoneUnverifiedChildIsNoDependant(t *testing.T) {
 	f := newWaitFixture(t)
-	for id, source := range children {
-		f.linkedMapping(t, id, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, source)
-		f.rows = append(f.rows, claudeSessionRow{ID: id[:8], SessionID: id})
-	}
-	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
-	if err != nil {
+	f.linkedMapping(t, "a0000001-0000-4000-8000-000000000001", waitTestSession, workspace.MappingOriginDispatch, waitTestSession, linksource.Unverified)
+	f.rows = nil
+	if out, err := f.run(t, "set", "--reason", "need the API key", "--json"); err != nil {
 		t.Fatalf("set refused: %v\n%s", err, out)
 	}
 	if _, err := workspace.ReadHold(f.root, waitTestSession); err != nil {
 		t.Errorf("no hold was written: %v", err)
-	}
-	if f.lists != 0 {
-		t.Errorf("the listing was read %d times with no verified child", f.lists)
 	}
 }

@@ -248,9 +248,15 @@ mapping whose lineage entry names that dispatch as its `parent_dispatch`,
 then repeats. A link is followed only when the lineage entry's parent
 source is `keyed` or `observed`, the two sources niwa verified. `handed`,
 `mapped` and `unverified` are caller-claimed and aren't followed. A missing
-or unreadable lineage entry isn't followed either. The walk shares one
-children helper with `liveDependants` in `internal/cli/wait.go`, which
-walks the same relation today.
+or unreadable lineage entry isn't followed either. The walk reads the same
+links as `liveDependants` in `internal/cli/wait.go`, which backs `wait
+set`'s has-dependants refusal, but the two don't count the same children.
+The refusal counts the union: every mapping whose `parent_session_id` names
+the session, whatever its lineage link says, plus every child reached
+through a `keyed` or `observed` link. A live child linked only by a
+caller-claimed source must still block its parent's hold, or it's stranded
+behind a hold that retask leaves alone. The subtree grants authority, so it
+follows `keyed` and `observed` links only.
 
 A coordinator therefore manages the workers it dispatched and their
 workers. A worker can't reach its siblings, its coordinator, or sessions a
@@ -752,15 +758,19 @@ The work splits into eleven issues. They're listed here and not filed yet;
    `internal/callerplace`. Move the walk and key lookup, add the hardening
    from Decision 1 (unreadable same-user environment, start-time check,
    versioned-path match), and add `Terminal`, `Place` and `Subtree` (the
-   lineage join over dispatch ids, `keyed` and `observed` only, shared with
-   `liveDependants`). Dispatch reads `Ancestry` and `KeySession` and keeps
-   its rules and texts. Sharing the join changes what `wait set` counts as
-   a live dependant: today it follows `parent_session_id` one level, and
-   after this it follows the lineage links, so a child survives its
-   parent's resume. Tests: every placement row; unreadable ancestors and
-   no terminal give unknown; a stripped agent and `exec env -i` in the tool
-   shell give agent; pid reuse; subtree across a resumed parent; links that
-   aren't `keyed` or `observed` aren't followed; `wait set`'s new count.
+   lineage join over dispatch ids, `keyed` and `observed` only). Dispatch
+   reads `Ancestry` and `KeySession` and keeps its rules and texts.
+   `liveDependants` reads the same links but counts the union: each
+   mapping whose `parent_session_id` names the session, as today, plus each
+   child reached through a `keyed` or `observed` link, so a child survives
+   its parent's resume. An unverified live child still blocks the hold,
+   since a hold over it would strand it; only the subtree, which grants
+   authority, is limited to verified links. Tests: every placement row;
+   unreadable ancestors and no terminal give unknown; a stripped agent and
+   `exec env -i` in the tool shell give agent; pid reuse; subtree across a
+   resumed parent; links that aren't `keyed` or `observed` aren't followed
+   by the subtree; `wait set` still refuses over an unverified child and
+   over a child of a resumed parent.
 2. **Session-state reader for v2 (release A).** Read v1 and v2, and never
    set aside a newer schema. Writes are unchanged. This must ship in a
    release before issue 3 merges.

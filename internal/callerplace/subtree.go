@@ -24,6 +24,9 @@ type Links struct {
 	dispatchOf map[string]string
 	// children is each dispatch id's directly dispatched sessions.
 	children map[string][]string
+	// named is each session id's sessions by the parent_session_id their
+	// mappings claim, verified or not. Only NamedChildren reads it.
+	named map[string][]string
 }
 
 // followedSource reports whether a parent link with this source is followed.
@@ -39,11 +42,17 @@ func ReadLinks(root string) (Links, error) {
 	if err != nil {
 		return Links{}, err
 	}
-	l := Links{dispatchOf: map[string]string{}, children: map[string][]string{}}
+	l := Links{dispatchOf: map[string]string{}, children: map[string][]string{}, named: map[string][]string{}}
 	for _, m := range mappings {
 		// Mapping files are writable by any process of the same user, so each
 		// id is checked before it is used.
-		if !workspace.ValidSessionID(m.SessionID) || !authority.ValidDispatchID(m.DispatchID) {
+		if !workspace.ValidSessionID(m.SessionID) {
+			continue
+		}
+		if authority.ValidSessionID(m.ParentSessionID) && m.ParentSessionID != m.SessionID {
+			l.named[m.ParentSessionID] = append(l.named[m.ParentSessionID], m.SessionID)
+		}
+		if !authority.ValidDispatchID(m.DispatchID) {
 			continue
 		}
 		l.dispatchOf[m.SessionID] = m.DispatchID
@@ -70,6 +79,25 @@ func (l Links) Children(session string) []string {
 	var out []string
 	for _, c := range l.children[d] {
 		if c != session {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// NamedChildren is every session session may have dispatched directly: the
+// verified Children, plus each mapping whose parent_session_id names session,
+// however its lineage link reads. It is for refusals, where a missed child is
+// the harm: a session holding while a child it dispatched still runs strands
+// that child, so a link niwa didn't verify must still count. It never grants
+// anything; Subtree, which decides what a caller may act on, follows verified
+// links only.
+func (l Links) NamedChildren(session string) []string {
+	seen := map[string]bool{session: true}
+	var out []string
+	for _, c := range append(l.Children(session), l.named[session]...) {
+		if !seen[c] {
+			seen[c] = true
 			out = append(out, c)
 		}
 	}

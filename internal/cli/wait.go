@@ -316,21 +316,24 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 }
 
 // liveDependants counts the sessions sessionID dispatched directly whose job
-// entries Claude Code still lists. The children are found through the
-// lineage links placement's subtree follows (callerplace.Links): mappings
-// whose lineage entry names sessionID's dispatch as parent_dispatch, with
-// source keyed or observed. Dispatch ids survive a resume, so a child still
-// counts after its parent is resumed under a new session id; a link the
-// dispatcher only claimed counts for nothing. A mapping whose job entry is
-// gone no longer depends on anything. The listing is read only when there is
-// a child, and one that can't be read is an error: niwa can't tell whether
-// anything depends on the session.
+// entries Claude Code still lists. A child is any session
+// callerplace.Links.NamedChildren finds: one whose mapping names sessionID as
+// its parent_session_id, whatever its lineage link's source, and one whose
+// lineage entry names sessionID's dispatch as parent_dispatch through a keyed
+// or observed link. The second keeps a child counting after its parent is
+// resumed under a new session id. This is wider than callerplace.Subtree on
+// purpose: Subtree grants authority, so it follows verified links only,
+// while this backs a refusal, and a child it missed would be stranded behind
+// its parent's hold. A mapping whose job entry is gone no longer depends on
+// anything. The listing is read only when there is a child, and one that
+// can't be read is an error: niwa can't tell whether anything depends on the
+// session.
 func liveDependants(ctx context.Context, root, sessionID string) (int, error) {
 	links, err := callerplace.ReadLinks(root)
 	if err != nil {
 		return 0, fmt.Errorf("the session mappings can't be read, so niwa can't tell whether other sessions depend on this one (%v)", err)
 	}
-	children := links.Children(sessionID)
+	children := links.NamedChildren(sessionID)
 	if len(children) == 0 {
 		return 0, nil
 	}

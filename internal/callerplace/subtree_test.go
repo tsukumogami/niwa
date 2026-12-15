@@ -154,3 +154,55 @@ func TestLinks_Children(t *testing.T) {
 		t.Errorf("children of an unmapped session = %v, want none", got)
 	}
 }
+
+// TestLinks_NamedChildren: the refusal's relation is the union of the
+// verified children and every mapping naming the session as its
+// parent_session_id, while Subtree, which grants authority, still follows
+// verified links only.
+func TestLinks_NamedChildren(t *testing.T) {
+	root := t.TempDir()
+	// The parent was resumed: its children's mappings name its first id,
+	// and only the keyed one's lineage entry reaches its dispatch.
+	first, resumed := sessionOf("p first"), sessionOf("p resumed")
+	addSession(t, root, "p", resumed, "", "")
+	named := func(name, source string) string {
+		s := sessionOf(name)
+		addSession(t, root, name, s, "p", source)
+		m, err := workspace.ReadSessionMapping(root, s)
+		if err != nil {
+			t.Fatalf("mapping for %s: %v", name, err)
+		}
+		m.ParentSessionID = first
+		if err := workspace.WriteSessionMapping(root, m); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	keyed := named("keyed", linksource.Keyed)
+	unverified := named("unverified", linksource.Unverified)
+	noEntry := named("no-entry", "")
+	// A mapping naming the resumed id directly, with no lineage entry.
+	direct := sessionOf("direct")
+	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{SessionID: direct, Origin: workspace.MappingOriginDispatch, ParentSessionID: resumed}); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err := ReadLinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sorted(l.NamedChildren(resumed)...), sorted(keyed, direct); !reflect.DeepEqual(got, want) {
+		t.Errorf("named children of the resumed id = %v, want %v", got, want)
+	}
+	if got, want := sorted(l.NamedChildren(first)...), sorted(keyed, unverified, noEntry); !reflect.DeepEqual(got, want) {
+		t.Errorf("named children of the first id = %v, want %v", got, want)
+	}
+
+	sub, err := Subtree(root, resumed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := sorted(resumed, keyed); !reflect.DeepEqual(keys(sub), want) {
+		t.Errorf("subtree = %v, want only the verified child %v", keys(sub), want)
+	}
+}
