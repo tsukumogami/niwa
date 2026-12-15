@@ -251,12 +251,15 @@ first-wins `add` means a listed name can't override it. Config validation
 gains a new refusal for the name in `[session.before_remove].env`; no such
 refusal exists today.
 
-**Where the bit comes from.** `removal.Verdict` today records each check
-that ran in `Checks`, and a unit reaches the gate only when the liveness
-check let it go, but the verdict doesn't say whether every mapped session
-was read rather than none being mapped. The change adds that as a field the
-liveness check fills, `SessionsEnded`, true only when at least one session
-was mapped and every one read gone on all three facts. `removalGate.check`
+**Where the bit comes from.** `removal.Evaluate` reads no sessions: the
+caller reads them with `ReadLiveness` and hands the rule one
+`Unit.Liveness` verdict and the mapped `Unit.Sessions`. The bit is derived
+from that same caller-side read, in one helper the callers share,
+`sessionsEnded(unit)`: true only when `Unit.Sessions` is non-empty and
+`Unit.Liveness` is `LivenessGone`. A unit let go as `LivenessStopped` on a
+valid mark (a stopped session that is still listed, which a person's
+retire of a marked unit goes through) is not ended under the three facts,
+so it gets false and its gate answers as today; that keeps R5 intact. `removalGate.check`
 and `ask` take the bit from their caller. Each caller passes `true` only from a value its own
 liveness read produced in the same call:
 

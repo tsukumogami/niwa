@@ -26,7 +26,10 @@ niwa tells the removal gate when every session mapped to a path has ended
 on its three liveness facts, koto stops keeping a path for an unfinished run
 when told so while still keeping it for anything it can't read, and dot-niwa
 connects the two. The removed instance's run stays in koto's store with its
-log. This answers koto#921; niwa#688 and niwa#769 stay outside it.
+log. This answers koto#921. niwa#688 and niwa#769 stay outside it, because each
+changes how one of the three liveness facts is read, which this work rules
+out. The run's anchor is left alone, and the after-removal hook keeps
+closing it as today.
 
 ## Decomposition Strategy
 
@@ -67,7 +70,7 @@ scratch workspace once all three are released.
 
 **Acceptance Criteria**:
 
-- [ ] `removal.Verdict` carries `SessionsEnded`, true only when at least one session was mapped and every one read gone on all three facts.
+- [ ] A shared helper derives the bit from the caller's own read: true only when the unit has at least one mapped session and its `Unit.Liveness` is `LivenessGone`; a marked unit let go as `LivenessStopped` gets false.
 - [ ] A stub gate that dumps its environment shows `NIWA_REMOVE_SESSIONS_ENDED=1` for reap, the age backstop and retire of an instance whose one mapped session reads gone on all three facts, and an empty value for an instance with no mapped session, with two sessions of which one is live, and with a session whose state can't be read.
 - [ ] Cleanup, destroy and destroy-workspace set it to `1` only after their own reads of the agent record, a rooted worker and the process listing have all run and read gone; a test that makes any one read live or unreadable sees an empty value or a refusal before the gate.
 - [ ] The worktree sweep and the staged-review discard pass it empty in every case.
@@ -86,11 +89,11 @@ scratch workspace once all three are released.
 
 **Complexity**: critical
 
-**Files**: `internal/removal/rule.go`, `internal/removal/liveness.go`, `internal/cli/removal_gate.go`, `internal/cli/pass.go`, `internal/cli/pass_marked.go`, `internal/cli/cleanup.go`, `internal/cli/destroy_preflight.go`, `internal/config/session.go`, `docs/guides/session-hooks.md`
+**Files**: `internal/cli/removal_gate.go`, `internal/cli/pass.go`, `internal/cli/pass_marked.go`, `internal/cli/cleanup.go`, `internal/cli/destroy_preflight.go`, `internal/config/session.go`, `docs/guides/session-hooks.md`
 
 ### Step 3: dot-niwa passes the finding to koto
 
-In tsukumogami/dot-niwa, `[session.before_remove].command` passes `--owner-ended` to `koto session needed` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`, once niwa and koto releases carry steps 1 and 2 and the workspace's koto pin, which the session-authority change owns, has moved to a koto carrying step 1. `[session.on_reap]` is untouched.
+In tsukumogami/dot-niwa, `[session.before_remove].command` becomes the two-line form in the design's Decision 2 and passes `--owner-ended` to `koto session needed` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`, once niwa and koto releases carry steps 1 and 2 and the workspace's koto pin, which the session-authority change owns, has moved to a koto carrying step 1. `[session.on_reap]` is untouched.
 
 ### Step 4: the milestone's three outcomes hold end to end
 

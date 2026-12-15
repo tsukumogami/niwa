@@ -168,7 +168,8 @@ Three terms carry through the requirements:
 - **R7. An unreadable koto still keeps.** With or without the finding, the
   instance is kept when koto can't judge it: its session store can't be
   listed, a run's header, log or template can't be read, whether a run
-  continued elsewhere can't be read, or koto doesn't answer before the
+  continued elsewhere can't be read, its later runs in the shared bucket
+  can't be checked, or koto doesn't answer before the
   gate's timeout. The kept line carries koto's own reason, the same with
   and without the finding.
 - **R8. Which steps give the finding.** The reap, its age backstop, a
@@ -177,7 +178,9 @@ Three terms carry through the requirements:
   session ended. A coordinator's teardown runs retire or cleanup, so it gets
   the same treatment. A step that doesn't read all three facts for
   the path, such as the worktree sweep or the discard of a staged review,
-  gives no finding.
+  gives no finding. A unit let go because its session is stopped on a
+  mark, rather than ended, gives no finding either: its gate answers as
+  today.
 - **R9. The run survives its instance.** Removing the instance doesn't
   cancel, finish, close or delete the run. Afterwards koto lists the run
   with the same state it had before the removal and returns the same log.
@@ -229,12 +232,14 @@ on disk after the step.
   these cases: the session store's directory is unreadable; one run's log
   file is unreadable; one run's header is unreadable; one run's template
   can't be read; one run's record of being continued elsewhere can't be
-  read; koto takes longer than the gate's configured timeout. The kept line is identical with and without the
+  read; one run's later runs in the shared bucket can't be checked; koto
+  takes longer than the gate's configured timeout. The kept line is identical with and without the
   finding.
 - [ ] A value of the finding's name and its valid value, placed in the
-  environment niwa runs in, in the workspace's gate pass-through list, or
-  in a file inside the instance, doesn't remove an instance whose session
-  niwa reads as live, resumable or unreadable.
+  environment niwa runs in or in a file inside the instance, doesn't remove
+  an instance whose session niwa reads as live, resumable or unreadable;
+  listing the name in the workspace's gate pass-through list fails the
+  configuration at load, and the value never reaches the gate.
 - [ ] Handed to koto with no finding, an empty value, a value in the wrong
   case, a value with trailing whitespace, an unknown value, or the valid
   value given twice, koto gives the same answer as with no finding.
@@ -270,6 +275,8 @@ on disk after the step.
   (niwa#769). Both are real refusals of finished instances, but fixing
   either changes how a liveness fact is read, which this PRD rules out. Both
   stay open as separate work.
+- **What happens to the run's anchor.** The run is left as it is; the
+  after-removal hook keeps closing the session's anchor as it does today.
 - **The after-removal hook and the koto release the workspace pins.** A
   separate change to session authority owns both and is editing the same
   hooks; this feature changes neither.
