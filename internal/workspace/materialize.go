@@ -501,6 +501,13 @@ func worktreeFromHookCommand(niwaPath string) string {
 // The path is slash-normalized so the emitted JSON is stable across platforms.
 // See DESIGN-niwa-default-worktree.md Decision 7.
 func guardedNiwaHookCommand(niwaPath, suffix string) string {
+	return GuardedNiwaHookCommand(niwaPath, suffix)
+}
+
+// GuardedNiwaHookCommand is guardedNiwaHookCommand, for a hook niwa puts in a
+// settings document other than a materialized file: one that, like those,
+// outlives the niwa that wrote it.
+func GuardedNiwaHookCommand(niwaPath, suffix string) string {
 	normalized := filepath.ToSlash(niwaPath)
 	return "command -v niwa >/dev/null 2>&1 && exec niwa " + suffix +
 		"; exec " + shellSingleQuote(normalized) + " " + suffix

@@ -1234,8 +1234,10 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // checkResumeSettings refuses a settings document holding anything dispatch
 // doesn't emit: the remote-control key (true), the cross-session acceptance
 // key ("accept"), the MCP approval list (names matching
-// authority.MCPServerNamePattern) and the env object (checked like the record's own
-// environment). Any other key, a hook or a permission rule, refuses it.
+// authority.MCPServerNamePattern), the env object (checked like the record's own
+// environment) and the hooks key holding only the resumed hook
+// (checkResumeHooks). Any other key, another hook or a permission rule,
+// refuses it.
 //
 // A dispatch profile's keys are admitted only as profile resolves now, and
 // every one of them must be there: the permissions key as a lone deny list of
@@ -1294,6 +1296,10 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			}
 		case profilePermissionsKey:
 			if err := checkResumeDenyList(raw, profile); err != nil {
+				return err
+			}
+		case launchHooksKey:
+			if err := checkResumeHooks(raw); err != nil {
 				return err
 			}
 		default:

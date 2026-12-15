@@ -279,11 +279,40 @@ const (
 const ClaimWindow = 120 * time.Second
 
 // Activity is when a person was last active: At with StateAt, Reason with
-// StateUnknown.
+// StateUnknown. Unattributed returns the same shape for the latest
+// unattributed turn.
 type Activity struct {
 	State  string
 	At     time.Time
 	Reason string
+}
+
+// Entry is one session-state ledger entry as the claim reads it: when a
+// program was about to put a prompt into the transcript, and whether the
+// entry is an outside-resume one, which niwa's resume hook writes on every
+// resume whoever started it.
+//
+// A program's entry (a retask, a watch continuation, a resume, an observer's
+// wake) claims a turn as the program's. An outside-resume entry within
+// ClaimWindow after an earlier entry of any kind is the hook firing for that
+// entry's relaunch: it claims no turn of its own, and the turn the earlier
+// entry claimed reads unattributed instead of the program's, so one relaunch
+// claims one turn. An outside-resume entry on its own claims the next turn
+// as unattributed. An unattributed turn isn't a person's: niwa can't tell
+// who resumed the session.
+type Entry struct {
+	At            time.Time
+	OutsideResume bool
+}
+
+// ProgramEntries is the entries of programs that put a prompt in at each of
+// times: none of them an outside-resume entry.
+func ProgramEntries(times ...time.Time) []Entry {
+	entries := make([]Entry, len(times))
+	for i, at := range times {
+		entries[i] = Entry{At: at}
+	}
+	return entries
 }
 
 // Resolve works out the activity a scan shows at time now. A person's turn is
@@ -296,10 +325,12 @@ type Activity struct {
 //
 // ledger is when programs put prompts of their own into the transcript (the
 // session-state ledger's entries: niwa's retasks, watch continuations and
-// resumes, and an outside observer's). Claude Code labels those prompts like
-// typing too, so each entry, oldest first, claims the first unclaimed
-// candidate turn dated at or after it and no later than ClaimWindow after it,
-// one turn per entry, and a claimed turn isn't a person's. An entry whose
+// resumes, and an outside observer's) and when a session was resumed (the
+// outside-resume entries; see Entry for how they pair). Claude Code labels
+// those prompts like typing too, so each claiming entry, oldest first, claims
+// the first unclaimed candidate turn dated at or after it and no later than
+// ClaimWindow after it, one turn per entry, and a claimed turn isn't a
+// person's, whether it reads as the program's or unattributed. An entry whose
 // window passed with nothing in it claims nothing later. When one entry's
 // window holds two or more candidate turns the read can't tell which is the
 // program's, so if the latest unclaimed turn is one of them the activity is
@@ -315,10 +346,10 @@ type Activity struct {
 // whole transcript was read, and unknown (beyond-read) when the turn could
 // sit in the part the read didn't reach. An answer in the tail is newer than
 // anything outside it, so it gives the activity even then.
-func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
+func Resolve(res Result, now time.Time, ledger ...Entry) Activity {
 	answer, answered := latestAnswer(res, now)
 	turns := candidates(res, now)
-	claimed, ambiguous := claim(turns, ledger)
+	claimed, ambiguous, _ := claim(turns, ledger)
 	for i := len(turns) - 1; i >= 0; i-- {
 		if claimed[i] {
 			continue
@@ -341,12 +372,42 @@ func Resolve(res Result, now time.Time, ledger ...time.Time) Activity {
 	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
 }
 
+// Unattributed works out when the latest unattributed turn was, at time now:
+// the latest candidate turn an outside-resume entry claimed, by itself or
+// through the entry it paired with (see Entry). It is at with that turn's
+// time; unknown with ambiguous-claim when that turn sits in a window holding
+// two or more candidate turns, since which of them the resume carried can't
+// be told; none when the whole transcript was read and no turn is
+// unattributed; and unknown with beyond-read when one could sit in the part
+// the read didn't reach. Answers to permission prompts are never turns, so
+// they play no part.
+func Unattributed(res Result, now time.Time, ledger ...Entry) Activity {
+	turns := candidates(res, now)
+	claimed, ambiguous, unattributed := claim(turns, ledger)
+	latest := -1
+	for i := range turns {
+		if claimed[i] && unattributed[i] && (latest < 0 || !turns[i].at.Before(turns[latest].at)) {
+			latest = i
+		}
+	}
+	switch {
+	case latest >= 0 && ambiguous[latest]:
+		return Activity{State: StateUnknown, Reason: ReasonAmbiguousClaim}
+	case latest >= 0:
+		return Activity{State: StateAt, At: turns[latest].at}
+	case res.Whole:
+		return Activity{State: StateNone}
+	}
+	return Activity{State: StateUnknown, Reason: ReasonBeyondRead}
+}
+
 // Checkpoint is an activity a writing command resolved earlier: the latest
-// person's activity it found (nil for none) and the transcript's size when it
-// scanned it.
+// person's activity it found (nil for none), the latest unattributed turn it
+// found (nil for none) and the transcript's size when it scanned it.
 type Checkpoint struct {
-	LastPersonAt *time.Time
-	ScannedSize  int64
+	LastPersonAt       *time.Time
+	LastUnattributedAt *time.Time
+	ScannedSize        int64
 }
 
 // ApplyCheckpoint settles a beyond-read activity from a checkpoint. It
@@ -365,10 +426,29 @@ func ApplyCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
 	if cp.ScannedSize < res.Start || cp.ScannedSize > res.Size {
 		return a
 	}
-	if cp.LastPersonAt == nil {
+	return checkpointFact(cp.LastPersonAt)
+}
+
+// ApplyUnattributedCheckpoint is ApplyCheckpoint for the unattributed fact
+// Unattributed resolved: a beyond-read result whose tail reaches back to the
+// checkpoint's size takes the checkpoint's last unattributed turn, and any
+// other result stays as it is.
+func ApplyUnattributedCheckpoint(a Activity, res Result, cp *Checkpoint) Activity {
+	if cp == nil || a.State != StateUnknown || a.Reason != ReasonBeyondRead {
+		return a
+	}
+	if cp.ScannedSize < res.Start || cp.ScannedSize > res.Size {
+		return a
+	}
+	return checkpointFact(cp.LastUnattributedAt)
+}
+
+// checkpointFact is the activity a checkpoint's time gives: none for nil.
+func checkpointFact(at *time.Time) Activity {
+	if at == nil {
 		return Activity{State: StateNone}
 	}
-	return Activity{State: StateAt, At: *cp.LastPersonAt}
+	return Activity{State: StateAt, At: *at}
 }
 
 // latestAnswer is the latest time a person answered a permission prompt that
@@ -392,14 +472,14 @@ func latestAnswer(res Result, now time.Time) (time.Time, bool) {
 // a scan found, the turn a command run now is running in, is a person's by
 // the same rule Resolve applies: human-labelled and readable, not the opening
 // turn, not dated past FutureSlack after now, and neither claimed by a ledger
-// entry nor in an ambiguous window. Anything less certain is false: a scan
+// entry (as a program's or as unattributed) nor in an ambiguous window. Anything less certain is false: a scan
 // that didn't read the transcript from its start (the claims could reach
 // turns it didn't see), a scan with no turn, and a latest turn that is
 // something else (a self-wake, a message from another session, a task
 // notification, an unreadable line). Tool results and answers to permission
 // prompts carry no origin labels, so they are never the latest turn, and
 // Result.Answers isn't read: answering a prompt isn't typing one.
-func PersonTyped(res Result, now time.Time, ledger ...time.Time) bool {
+func PersonTyped(res Result, now time.Time, ledger ...Entry) bool {
 	if !res.Whole || len(res.Turns) == 0 {
 		return false
 	}
@@ -416,7 +496,7 @@ func PersonTyped(res Result, now time.Time, ledger ...time.Time) bool {
 		}
 	}
 	turns := candidates(res, now)
-	claimed, ambiguous := claim(turns, ledger)
+	claimed, ambiguous, _ := claim(turns, ledger)
 	for i, t := range turns {
 		if t.index == last {
 			return !claimed[i] && !ambiguous[i]
@@ -458,27 +538,47 @@ func candidates(res Result, now time.Time) []candidate {
 	return turns
 }
 
-// claim applies the claiming rule to turns, in time order: each ledger
-// entry, oldest first, claims the first unclaimed turn dated at or after it
-// and no later than ClaimWindow after it, and every turn in a window holding
-// two or more turns is ambiguous.
-func claim(turns []candidate, ledger []time.Time) (claimed, ambiguous []bool) {
+// claim applies the claiming rule to turns, in time order: each claiming
+// ledger entry, oldest first, claims the first unclaimed turn dated at or
+// after it and no later than ClaimWindow after it, and every turn in a window
+// holding two or more turns is ambiguous. An outside-resume entry no later
+// than ClaimWindow after the entry before it pairs with that entry: it claims
+// nothing and opens no window of its own, and the turn its partner claimed,
+// if any, is unattributed. An outside-resume entry that pairs with nothing
+// claims as any entry does, and its turn is unattributed.
+func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed []bool) {
 	sends := slices.Clone(ledger)
-	slices.SortFunc(sends, func(a, b time.Time) int { return a.Compare(b) })
+	slices.SortStableFunc(sends, func(a, b Entry) int { return a.At.Compare(b.At) })
 
 	claimed = make([]bool, len(turns))
 	ambiguous = make([]bool, len(turns))
-	for _, s := range sends {
-		end := s.Add(ClaimWindow)
+	unattributed = make([]bool, len(turns))
+	// claimOf is the turn each entry's claim landed on, through its partner
+	// for a paired entry, or -1.
+	claimOf := make([]int, len(sends))
+	for k, s := range sends {
+		claimOf[k] = -1
+		if s.OutsideResume && k > 0 && !s.At.After(sends[k-1].At.Add(ClaimWindow)) {
+			claimOf[k] = claimOf[k-1]
+			if i := claimOf[k]; i >= 0 {
+				unattributed[i] = true
+			}
+			continue
+		}
+		end := s.At.Add(ClaimWindow)
 		var in []int
 		for i, t := range turns {
-			if !t.at.Before(s) && !t.at.After(end) {
+			if !t.at.Before(s.At) && !t.at.After(end) {
 				in = append(in, i)
 			}
 		}
 		for _, i := range in {
 			if !claimed[i] {
 				claimed[i] = true
+				claimOf[k] = i
+				if s.OutsideResume {
+					unattributed[i] = true
+				}
 				break
 			}
 		}
@@ -488,5 +588,5 @@ func claim(turns []candidate, ledger []time.Time) (claimed, ambiguous []bool) {
 			}
 		}
 	}
-	return claimed, ambiguous
+	return claimed, ambiguous, unattributed
 }

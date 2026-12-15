@@ -1236,15 +1236,22 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
 		}
 	}
-	// The first-read guard is the fifth contributor. resolveFirstRead already
-	// refused a --first-read this agent can't carry, so the settings flag is
-	// there whenever firstRead is set.
-	if firstRead != nil && spec.Flags.Settings != "" {
+	// The hooks key is the fifth contributor, shared by two hooks. The
+	// first-read guard: resolveFirstRead already refused a --first-read this
+	// agent can't carry, so the settings flag is there whenever firstRead is
+	// set. And the resumed hook, on every launch that carries a settings
+	// document, which records each resume of the session in its state ledger
+	// so the resumed turn reads unattributed (instance_resumed_hook.go). The
+	// settings document is what a resume re-applies the hook from, so a
+	// launch without one has nowhere to hold it.
+	withFirstRead := firstRead != nil && spec.Flags.Settings != ""
+	withResumed := spec.Flags.Settings != ""
+	if withFirstRead || withResumed {
 		niwaPath, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("niwa: error: locating niwa for the first-read guard: %w", err)
 		}
-		launchSettings[launchHooksKey] = firstReadGuardHooks(niwaPath)
+		launchSettings[launchHooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
 	}
 	// A dispatch profile's settings keys are the sixth contributor, and its
 	// deny list the fourth non-constant value (see renderLaunchSettings). The

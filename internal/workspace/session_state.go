@@ -171,10 +171,15 @@ func ValidLedgerKind(kind string) bool {
 }
 
 // needsV2 reports whether st holds a fact only v2 has a field for: an
-// attribution on the mode, a via on an agent's change, or an outside-resume
-// ledger entry.
+// attribution on the mode, a via on an agent's change, an outside-resume
+// ledger entry, or a checkpoint's last unattributed turn. The last keeps a
+// niwa that reads v2 but doesn't write it from rewriting the checkpoint
+// without it.
 func needsV2(st SessionState) bool {
 	if m := st.Mode; m != nil && (m.Attribution != nil || (m.SetBy == ModeSetByAgent && m.Via != "")) {
+		return true
+	}
+	if cp := st.Checkpoint; cp != nil && cp.LastUnattributedAt != nil {
 		return true
 	}
 	for _, e := range st.Ledger {
@@ -198,12 +203,15 @@ func schemaFor(st SessionState) string {
 // Checkpoint is the activity a writing command resolved from the session's
 // transcript, saved so a later read whose 8 MiB tail no longer reaches the
 // person's last turn still knows it. LastPersonAt is nil when the command
-// found no person's activity at all; ScannedSize is the transcript's size
-// when it was scanned, and At is when the checkpoint was saved.
+// found no person's activity at all; LastUnattributedAt, likewise, when it
+// found no unattributed turn (one a resume claimed), and only a v2 file
+// carries it. ScannedSize is the transcript's size when it was scanned, and
+// At is when the checkpoint was saved.
 type Checkpoint struct {
-	LastPersonAt *time.Time `json:"last_person_at,omitempty"`
-	ScannedSize  int64      `json:"scanned_size"`
-	At           time.Time  `json:"at"`
+	LastPersonAt       *time.Time `json:"last_person_at,omitempty"`
+	LastUnattributedAt *time.Time `json:"last_unattributed_at,omitempty"`
+	ScannedSize        int64      `json:"scanned_size"`
+	At                 time.Time  `json:"at"`
 }
 
 // SessionState is the session-state file. Mode is nil until someone changes
@@ -338,6 +346,14 @@ func checkSessionState(st SessionState, sessionID string) error {
 		if cp.LastPersonAt != nil && cp.LastPersonAt.IsZero() {
 			return errors.New("the session state's checkpoint has an empty last_person_at")
 		}
+		if u := cp.LastUnattributedAt; u != nil {
+			if !v2 {
+				return errors.New("the session state's checkpoint has a last_unattributed_at, which only v2 carries")
+			}
+			if u.IsZero() {
+				return errors.New("the session state's checkpoint has an empty last_unattributed_at")
+			}
+		}
 	}
 	return nil
 }
@@ -420,6 +436,13 @@ func readSessionStateFile(root, sessionID string) (SessionState, string, error) 
 // The lock is waited for up to sessionStateLockTimeout; an error wrapping
 // ErrSessionStateBusy says it wasn't taken. Readers never lock.
 func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn func(*SessionState) error) (SessionState, error) {
+	return updateSessionState(ctx, root, sessionID, holder, false, fn)
+}
+
+// updateSessionState is UpdateSessionState. With keepUnreadable, a file that
+// fails its strict read is left as it is and its read error returned, before
+// fn runs, instead of being set aside.
+func updateSessionState(ctx context.Context, root, sessionID, holder string, keepUnreadable bool, fn func(*SessionState) error) (SessionState, error) {
 	path, err := SessionStatePath(root, sessionID)
 	if err != nil {
 		return SessionState{}, err
@@ -439,6 +462,8 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 	case err == nil:
 	case errors.Is(err, fs.ErrNotExist):
 		st = SessionState{}
+	case keepUnreadable:
+		return SessionState{}, err
 	default:
 		unreadable = true
 		st = SessionState{}
@@ -518,10 +543,14 @@ func RefreshCheckpoint(ctx context.Context, root, sessionID, holder string, fn f
 		at := cp.LastPersonAt.UTC()
 		cp.LastPersonAt = &at
 	}
+	if cp.LastUnattributedAt != nil {
+		at := cp.LastUnattributedAt.UTC()
+		cp.LastUnattributedAt = &at
+	}
 	// A checkpoint that says what the saved one says, over the same bytes,
 	// adds nothing; the file is left as it was rather than rewritten for a
 	// newer at.
-	if old := st.Checkpoint; old != nil && old.ScannedSize == cp.ScannedSize && sameTimePtr(old.LastPersonAt, cp.LastPersonAt) {
+	if old := st.Checkpoint; old != nil && old.ScannedSize == cp.ScannedSize && sameTimePtr(old.LastPersonAt, cp.LastPersonAt) && sameTimePtr(old.LastUnattributedAt, cp.LastUnattributedAt) {
 		return nil
 	}
 	st.Checkpoint = &cp
@@ -556,15 +585,33 @@ func AppendSessionLedgerBy(ctx context.Context, root, sessionID, holder, kind st
 	if !ValidLedgerKind(kind) {
 		return fmt.Errorf("%q is not a ledger kind", kind)
 	}
-	_, err := UpdateSessionState(ctx, root, sessionID, holder, func(st *SessionState) error {
-		st.Ledger = append(st.Ledger, LedgerEntry{At: at.UTC(), Kind: kind, By: by})
+	_, err := UpdateSessionState(ctx, root, sessionID, holder, appendLedgerEntry(LedgerEntry{At: at.UTC(), Kind: kind, By: by}))
+	return err
+}
+
+// AppendOutsideResume records, under sessionID's state lock, an
+// outside-resume ledger entry dated at: the session was resumed, by niwa or
+// by anyone else. The file moves to v2. Unlike AppendSessionLedger it never
+// sets an unreadable file aside: the entry comes from a hook that fires on
+// every resume, and setting the file aside would drop the mode a person set,
+// so a file that fails its strict read is left as it is and its error
+// returned. A newer schema is refused as every write refuses it.
+func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time) error {
+	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendLedgerEntry(LedgerEntry{At: at.UTC(), Kind: LedgerKindOutsideResume}))
+	return err
+}
+
+// appendLedgerEntry is the update that adds e to the ledger, keeps it oldest
+// first and keeps the newest MaxLedgerEntries entries.
+func appendLedgerEntry(e LedgerEntry) func(*SessionState) error {
+	return func(st *SessionState) error {
+		st.Ledger = append(st.Ledger, e)
 		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
 		if n := len(st.Ledger); n > MaxLedgerEntries {
 			st.Ledger = slices.Clone(st.Ledger[n-MaxLedgerEntries:])
 		}
 		return nil
-	})
-	return err
+	}
 }
 
 // lockSessionState makes the session-state store's directories, 0700, and
