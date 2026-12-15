@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A dispatched session keeps the named authorities and level it launched
   with until it ends. When it turns out mid-run to need one more authority,
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 Two framing details are deferred downstream: whether a change carries a
 stated reason goes to the requirements, and what the retask does when the
