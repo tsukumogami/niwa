@@ -36,7 +36,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] `niwa authority check --json` for the peer has no `parent` member and a `launcher` object whose `session_id`, `session_name` and `dispatch_id` name the launcher and whose `relation` is `"peer"`.
 - [ ] Under level `supervised`, every point in the peer's check names decider `person`, and each point whose decider is `dispatcher` in the child's check carries the ` (no dispatcher)` suffix on its `source` in the peer's.
 - [ ] The child's check, taken in the same run, still names decider `dispatcher`, has a `parent` member naming the launcher, and has no `launcher` key.
-- [ ] The peer's authority record and its lineage entry (both root copies) hold `"relation": "peer"`, and the parent fields point at the launcher exactly as the child's do.
+- [ ] The peer's authority record (both root copies and the instance copy) and its lineage entry hold `"relation": "peer"`, and the parent fields point at the launcher exactly as the child's do.
 - [ ] The child's authority record and lineage entry hold no `relation` member at all.
 - [ ] `niwa dispatch --peer --grant merge-pr` from a launcher that doesn't hold merge-pr exits non-zero with the same "wider than the dispatcher's grant" refusal text a child gets for the same grant, and creates no instance, record or job.
 - [ ] After the launcher's role is narrowed to drop merge-pr, `niwa authority check` for the already-running peer reports merge-pr as not held, with no new dispatch made in between.
@@ -67,7 +67,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] A unit test asserts that when the two root copies disagree (one says peer, one doesn't), the session is still read as a child and stays in L's subtree, matching `IsPeer`'s all-copies rule.
 - [ ] A unit test asserts that a missing or unparseable root record leaves the edge in place, so a peer mark that can't be read never hides a child from a refusal that depends on `NamedChildren`.
 
-**Check**: Run the new functional scenario under `test/functional/features/` (tagged `@critical`). It dispatches a peer and a child from one launcher session, then runs `niwa mode set`, `niwa wait` and `niwa retire` as the launcher against each. It expects the three refusals above for the peer and success for the child, and success for all three when run with no caller session. Run it with `make test-functional-critical`. Also run `go test ./internal/callerplace/... ./internal/cli/...`, which includes the mismatched-mapping unit test.
+**Check**: Run the new functional scenario in `test/functional/features/dispatch-peer.feature` (tagged `@critical`). It dispatches a peer and a child from one launcher session, then runs `niwa mode set`, `niwa wait` and `niwa retire` as the launcher against each. It expects the three refusals above for the peer and success for the child, and success for all three when run with no caller session. Run it with `make test-functional-critical`. Also run `go test ./internal/callerplace/... ./internal/cli/...`, which includes the mismatched-mapping unit test.
 
 **Dependencies**: Step 1
 

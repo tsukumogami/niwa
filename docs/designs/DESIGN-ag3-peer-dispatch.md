@@ -669,8 +669,8 @@ these amendments. Each entry names the line as it stands and the change.
    test also feeds a hostile launcher session name and shows it rendered
    through the sanitiser in the started-as-a-peer clause."
 5. Issue 2. Insert a new criterion immediately after the one beginning
-   "The hostile-input fixture is exported from the test package" (so after
-   the criterion amendment 4 adds), which holds whichever lands first: "An answer with no `parent` and a `launcher` member renders the
+   "The hostile-input fixture is exported from the test package". The new
+   criterion: "An answer with no `parent` and a `launcher` member renders the
    escalation target as `a person (started as a peer by session <name>)`,
    never the launcher's name as target; an answer with no `launcher` member
    renders as today." The renderer then needs no dependency on peer dispatch.
