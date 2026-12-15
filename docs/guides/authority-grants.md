@@ -810,12 +810,14 @@ runs into:
 
 - `! niwa retire` typed into a Claude Code chat runs under `claude`, so it's
   placed as that chat's agent. Run it from a separate terminal.
-- A call with no controlling terminal is unknown and refused: a timer, a
-  hook, a detached process, or a command run over `ssh` without one. When you
-  script one of these commands over ssh, `ssh -t` gives the call a terminal.
+- A call with no controlling terminal is unknown and refused.
 - On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
   the processes above your shell that belong to root (`sshd` and `init`
   among them), so a person there is placed unknown and refused.
+
+**A person's own script over ssh.** A person who runs one of these commands
+from their own script over ssh can add `-t` to that ssh command so the script
+has a terminal.
 
 ### What placement leaves open
 
@@ -835,9 +837,8 @@ list of them, and the other guides point here.
   reads past it.** Both walks skip a process the kernel withholds from every
   process of the user, because sshd's session process and `systemd --user`
   are such processes and sit above every person's terminal. A non-dumpable
-  process is withheld. Placement still checks a skipped process's command
-  name and `argv[0]` against the agent binaries, but it can't read the
-  variable names the process started with. `niwa retire`'s check that the
+  process is withheld. Placement reads less about a skipped process, so it
+  can miss an agent there. `niwa retire`'s check that the
   caller isn't inside the instance it removes reads past it the same way,
   so it doesn't see that process's working directory.
 
@@ -847,12 +848,9 @@ yet.
 
 The rest are open by the same user too:
 
-- **Reading another session's key**: from its job record (Claude Code keeps
-  the settings document, env included, in the owner-only `state.json`), from
-  niwa's launch record for it, from the session's process environment, or
-  from the command line niwa launches a Claude Code worker with, which
-  carries the settings document and which `ps` shows. A caller holding the
-  key acts as that session over its whole subtree.
+- **Reading another session's key** from any of that session's own records
+  or processes. A caller holding the key acts as that session over its whole
+  subtree.
 - **Writing niwa's own state**: a caller that writes a session mapping can
   record any hash it likes, one that writes a launch record chooses the key,
   and so the hash, the session gets when it's resumed, and one that writes a

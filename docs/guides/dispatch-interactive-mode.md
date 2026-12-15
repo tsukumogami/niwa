@@ -145,8 +145,9 @@ session nor the setter.
 - **Any other caller** changes nothing. An agent no caller key identifies is
   refused with `unbound-session`, and a caller niwa can't place, such as one
   with no controlling terminal, with `caller-unplaced`. That includes a
-  person on a host whose `/proc` is mounted with `hidepid`, and a script run
-  over ssh without a terminal; `ssh -t` gives a scripted call one.
+  person on a host whose `/proc` is mounted with `hidepid`. For a person's
+  own script over ssh, see [Placing the
+  caller](authority-grants.md#placing-the-caller).
 
 ## How sticky a mode is
 

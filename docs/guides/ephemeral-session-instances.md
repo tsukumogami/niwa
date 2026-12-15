@@ -906,10 +906,9 @@ refused, writes no mark, and is told to ask a person:
 - an identified agent whose target is outside its subtree gets
   `session-context`;
 - a caller niwa can't place, because it has no controlling terminal or an
-  ancestor can't be read, gets `caller-unplaced`. A timer or a script run
-  over ssh without a terminal is one, and so is a person on a host whose
-  `/proc` is mounted with `hidepid`. `ssh -t` gives a scripted call a
-  terminal.
+  ancestor can't be read, gets `caller-unplaced`. A person on a host whose
+  `/proc` is mounted with `hidepid` is one. For a person's own script over
+  ssh, see [Placing the caller](authority-grants.md#placing-the-caller).
 
 Unsetting variables doesn't make an agent a person: niwa reads the process
 tree, not only the caller's environment. A person who types `! niwa retire`
@@ -1656,8 +1655,8 @@ clear` refuses it with `person-set`. A person clears it with `niwa wait clear
 `wait clear` places its caller the way [Placing the
 caller](authority-grants.md#placing-the-caller) describes, so a call with no
 controlling terminal, a person's on a host whose `/proc` is mounted with
-`hidepid` included, is refused with `caller-unplaced`. `ssh -t` gives a
-scripted call a terminal.
+`hidepid` included, is refused with `caller-unplaced`. That section also
+covers a person's own script over ssh.
 
 Both forms take `--json` and print a `niwa.wait/v1` document. They refuse with
 these words, stable for scripts:
