@@ -183,7 +183,8 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 // worktree's HEAD (the HEAD of a worktree with the branch checked out). A
 // detached release takes no ref with it: a detached HEAD has no upstream,
 // so a remote-tracking ref at the same commit is one the release never
-// named, and it stays to be judged on its own. A repository the walk
+// named, and so is another worktree's HEAD at the same commit; each stays
+// to be judged on its own. A repository the walk
 // didn't find in the instance (t.releaseRepo empty) releases nothing.
 func releasedOf(t repoTarget, pending []ref) (still []ref, released []release.Release) {
 	if t.releaseRepo == "" || t.releases.Len() == 0 {
@@ -204,11 +205,13 @@ func releasedOf(t repoTarget, pending []ref) (still []ref, released []release.Re
 			}
 		}
 		// A worktree's HEAD a detached release names, by the worktree's
-		// path inside the instance, at the commit it was pinned to.
+		// path inside the instance, at the commit it was pinned to. It lets
+		// go of that one HEAD only: its commit isn't marked, so another
+		// worktree's HEAD at the same commit still keeps the unit unless a
+		// release names it too.
 		if isHeadLabel(rf.Name) && rf.Worktree != "" {
 			if r, ok := t.releases.Applies(t.releaseRepo, release.Item{Repo: t.releaseRepo, Kind: release.KindDetached, Name: rf.Worktree}, rf.OID); ok {
 				released = append(released, r)
-				commits[rf.OID] = true
 				continue
 			}
 		}

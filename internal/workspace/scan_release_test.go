@@ -193,4 +193,16 @@ func TestScanInstanceLetsAReleasedDetachedHeadGoOnlyAtItsCommit(t *testing.T) {
 	if detachedLosses(scan) != 1 || len(scan.Repos[0].Released) != 1 {
 		t.Fatalf("a detached HEAD moved past its release was let go: %+v", scan)
 	}
+
+	// Both HEADs at the same commit, one released: the other is still a
+	// loss, since a detached release names its worktree as well as its
+	// commit.
+	gitRun(t, wt, "checkout", "-q", "--detach", primary)
+	scan, err = ScanInstance(instanceDir, withPlainGit(), WithReleases(release.NewSet(rel("myrepo", primary))))
+	if err != nil {
+		t.Fatalf("ScanInstance: %v", err)
+	}
+	if detachedLosses(scan) != 1 || len(scan.Repos[0].Released) != 1 || scan.Repos[0].Released[0].Item.Name != "myrepo" {
+		t.Fatalf("a release of one worktree let another at the same commit go: %+v", scan)
+	}
 }

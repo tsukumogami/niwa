@@ -206,6 +206,36 @@ func TestReleaseLetsADetachedHeadGoByItsWorktree(t *testing.T) {
 	}
 }
 
+// TestADetachedReleaseLetsGoOnlyTheWorktreeItNames: two linked worktrees
+// detached at the same squash-merged commit, one of them released. The
+// other worktree's HEAD still keeps the unit; releasing it too lets both go.
+func TestADetachedReleaseLetsGoOnlyTheWorktreeItNames(t *testing.T) {
+	h := newHeldFixture(t)
+	tip := squashMerged(t, h, "feature")
+	for _, name := range []string{"wt", "wt2"} {
+		gitRun(t, h.clone, "worktree", "add", "-q", "--detach", filepath.Join(h.instance, name), tip)
+	}
+	gitRun(t, h.clone, "branch", "-q", "-D", "feature")
+	gitRun(t, h.clone, "fetch", "-q", "--prune", "origin")
+
+	u := h.unit()
+	u.Releases = release.NewSet(detachedReleaseOf("tools/app", "wt", tip))
+	v := Evaluate(context.Background(), u, h.policy(t))
+	if v.Kind != Keep {
+		t.Fatalf("verdict %s, released %+v; want wt2's HEAD at the same commit to keep the unit", v.Kind, v.Released)
+	}
+	keepWith(t, v, "wt2")
+	if len(v.Released) != 1 || v.Released[0].Item.Name != "wt" {
+		t.Fatalf("released %+v; want only wt's detached HEAD", v.Released)
+	}
+
+	u.Releases = release.NewSet(detachedReleaseOf("tools/app", "wt", tip), detachedReleaseOf("tools/app", "wt2", tip))
+	v = Evaluate(context.Background(), u, h.policy(t))
+	if v.Kind != Reap || len(v.Released) != 2 {
+		t.Fatalf("verdict %s, released %+v; want both detached HEADs let go", v.Kind, v.Released)
+	}
+}
+
 // TestReadWorktreeHeadsNamesEachWorktreeInsideTheInstance: every worktree a
 // repository lists inside the instance comes back with its path there, its
 // HEAD and whether that HEAD is detached.
