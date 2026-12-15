@@ -258,8 +258,13 @@ whole subtree.
 - A **person** acts on any dispatched session in the workspace, as today.
 
 `niwa wait clear --session` follows the same table. A session lifting its
-own hold (no `--session`) still needs nothing more than its mapping, since
-lifting one's own hold is its own business.
+own hold (no `--session`) is placed too. Today that path finds its session
+through `CLAUDE_CODE_SESSION_ID` alone, so an agent that sets the variable
+to another session's id lifts that session's hold, a person's included.
+After this design the caller must be an identified agent whose caller key's
+session is the session it clears, and a hold a person asked for is refused
+with `person-set` there as well. The variable no longer chooses the
+session.
 
 Alternatives considered:
 
@@ -428,9 +433,9 @@ turn as unattributed, which holds.
 behaviours that nothing in niwa checks today: that a background job's
 resume re-applies the `hooks` from the saved settings document (the guides
 confirm only that it re-applies `env`), and that a daemon-hosted `--bg`
-resume fires `SessionStart` with source `resume`. Issue 5 verifies both
-before it's built on. Where the hook doesn't run, the turn reads exactly as
-it does today: as a person's. That covers a foreground `claude -p --resume`
+resume fires `SessionStart` with source `resume`. Issue 8 verifies both,
+on a disposable VM, before issue 9 builds on them. Where the hook doesn't
+run, the turn reads exactly as it does today: as a person's. That covers a foreground `claude -p --resume`
 with no niwa settings (the exact command in #920), an agent passing its own
 settings, and a session dispatched before the hook existed (whose saved
 settings the wake's drift check keeps unchanged). Each reads as a person's
@@ -637,7 +642,11 @@ narrows, and an on-reap command has no reason to retire.
 attribution.
 
 **`niwa wait clear`** (`internal/cli/wait.go`). `--session` uses the same
-caller rows, with `person-set` for a hold a person asked for. The wait set
+caller rows, with `person-set` for a hold a person asked for. Without
+`--session`, `waitBoundSession` stops reading the session from
+`CLAUDE_CODE_SESSION_ID`: the caller must be an identified agent whose
+key's session is the one it clears, and a hold a person asked for is
+refused with `person-set`. The wait set
 records whether the turn that set it was person-labelled.
 
 **Activity** (`internal/activity`, `internal/cli/session_activity.go`).
@@ -654,7 +663,7 @@ id resolution and the unconditional append from Decision 5. Dispatch's
 settings rendering adds the hook to the shared `hooks` key, with the
 exception noted where `renderLaunchSettings` says which keys it writes.
 
-**Removal rule** (`internal/removal/session_keep.go`, `pass_marked.go`).
+**Removal rule** (`internal/removal/session_keep.go`, `mark.go`).
 `SessionFacts` gains `UnattributedActivity`, which keeps for
 `ActivityWindow` with its own line and voids a mark like a person's later
 activity. The mode keep line names the agent session for an agent's mode,
@@ -719,7 +728,7 @@ told to ask a person.
 
 ## Implementation Approach
 
-The work splits into nine issues. They're listed here and not filed yet;
+The work splits into eleven issues. They're listed here and not filed yet;
 `/plan` files them once this design is accepted.
 
 1. **Shared placement.** Add `internal/attribution` and
@@ -728,68 +737,90 @@ The work splits into nine issues. They're listed here and not filed yet;
    versioned-path match), and add `Terminal`, `Place` and `Subtree` (the
    lineage join over dispatch ids, `keyed` and `observed` only, shared with
    `liveDependants`). Dispatch reads `Ancestry` and `KeySession` and keeps
-   its rules and texts. Tests: every placement row; unreadable ancestors and
+   its rules and texts. Sharing the join changes what `wait set` counts as
+   a live dependant: today it follows `parent_session_id` one level, and
+   after this it follows the lineage links, so a child survives its
+   parent's resume. Tests: every placement row; unreadable ancestors and
    no terminal give unknown; a stripped agent and `exec env -i` in the tool
    shell give agent; pid reuse; subtree across a resumed parent; links that
-   aren't `keyed` or `observed` aren't followed.
+   aren't `keyed` or `observed` aren't followed; `wait set`'s new count.
 2. **Session-state reader for v2 (release A).** Read v1 and v2, and never
    set aside a newer schema. Writes are unchanged. This must ship in a
    release before issue 3 merges.
-3. **Attribution in records (release B).** v2 writes and their triggers,
-   attribution in the mode fact, launch record, removal mark, wait record
-   and documents, the "unverified" legacy reading, clidoc and
-   `program-results.md`. Depends on 1 and 2.
+3. **Attribution in records (release B).** The schema and write path for
+   every record: v2 writes and their triggers, and the attribution in the
+   mode fact, launch record, removal mark, wait record and documents. The
+   "unverified" legacy reading and the agent keep line ("mode interactive,
+   set by agent <id>"), clidoc and `program-results.md`. Issues 4 to 10 only
+   choose what attribution to pass. The v2 shape is tested at unit level,
+   since `via` and `outside-resume` entries come from issues 4 and 9.
+   Release B's notes say release A is the downgrade floor. Depends on 1
+   and 2.
 4. **`niwa mode set` and `niwa wait clear` on placement.** The table above,
    subtree scope, `person-set` (including in-session and person-dispatched
    modes), `caller-unplaced`, and refusal texts that tell an agent to ask a
-   person. Tests from #920: with the session variables removed, from an
-   agent's tree, the change isn't recorded as a person's. An identified
-   agent switches a worker in its subtree, recorded as the agent. A
-   coordinator can't move a worker off an in-session interactive. A person
-   at a terminal is still a person. Depends on 3.
-5. **Resume claims.** First verify the two Claude Code behaviours in
-   Decision 5. Then build the hook in the dispatch settings document, `niwa
-   instance resumed-hook` with its id resolution, the `outside-resume`
-   kind, kind-aware `Resolve` with the pairing rule, the
-   `last_unattributed_at` fact and checkpoint field, the removal keep and
-   mark voiding, and the watcher fact and `unattributed-active` row. Tests
-   from #920: a resumed turn an agent starts isn't counted as a person's; it
-   reads unattributed, keeps the unit and leaves the session. niwa's own
-   relaunch claims one turn and never reads `ambiguous-claim`. A hook
-   firing before a prompted `niwa resume` moves the state doesn't block the
-   move. Depends on 3.
-6. **`niwa retire` on placement.** Placement and subtree, the
+   person. `wait clear` without `--session` places the caller too, as
+   Decision 2 says. Tests from #920: with the session variables removed,
+   from an agent's tree, the change isn't recorded as a person's. An
+   identified agent switches a worker in its subtree, recorded as the
+   agent. A coordinator can't move a worker off an in-session interactive.
+   An agent that sets `CLAUDE_CODE_SESSION_ID` to another session's id
+   can't lift that session's hold. A person at a terminal is still a
+   person. Depends on 3.
+5. **`niwa retire` on placement.** Placement and subtree, the
    not-under-target check that fails closed, `--override-not-over` needing
-   a person, and the attribution in the mark. Tests from #920: with `NIWA_*`
-   unset, from an agent's tree, retire is refused or recorded as the agent,
-   never as a person. A coordinator retires its stopped worker. An
-   identified agent with a pseudo-terminal can't override. A person at a
-   terminal retires as before. Depends on 3.
-7. **`niwa instance state-path`.** The key check, the program-results read
+   a person, and the attribution in `retire --json` and the kept lines.
+   Tests from #920: with `NIWA_*` unset, from an agent's tree, retire is
+   refused or recorded as the agent, never as a person. A coordinator
+   retires its stopped worker. An identified agent with a pseudo-terminal
+   can't override. A person at a terminal retires as before. Depends on 3.
+6. **`niwa instance state-path`.** The key check, the program-results read
    order, and the no-writer rule written into the guide. Tests: a forged
-   variable naming another mapped session is ignored, a keyless caller gets
-   its own file, and a real prompted resume reads its entry before the
-   move. Depends on 1.
-8. **`niwa observe arm` uses the person test (#922).** Placement, then the
+   variable naming another mapped session is ignored, and a keyless caller
+   gets its own file. Depends on 1.
+7. **`niwa observe arm` uses the person test (#922).** Placement, then the
    typed code, the attribution in the marker, and the strict read. Tests
    from #922: arm from a dispatched session is refused and writes no
    marker. Arm with identity variables removed, from an agent's tree, is
    refused. A marker without a person attribution doesn't arm, including
    one written before the upgrade. A person at a terminal can still arm and
-   disarm. Depends on 1.
-9. **Guides.** `ephemeral-session-instances.md` (retire's refusals and the
-   agent route), `session-watcher.md` (the new row, arm and the re-arm after
-   upgrade), `authority-grants.md` ("Who is calling" points at the shared
-   test and lists one set of residuals), `dispatch-interactive-mode.md` (who
-   records a mode change, and stickiness), and `program-results.md`. Each
-   code issue updates its own section. This one checks they agree, and adds
-   the residuals, saying the tree escape stays open until worker
-   sandboxing (#908) lands. Depends on 4 to 8.
+   disarm. The release notes for the release carrying it tell a person to
+   arm again after the upgrade. Depends on 1.
+8. **Verify the two Claude Code behaviours in Decision 5.** It starts and
+   resumes real background sessions, so it runs only on a disposable VM,
+   never on a developer's machine. It records whether a background job's
+   resume re-applies `hooks` from the saved settings document, and whether
+   a daemon-hosted `--bg` resume fires `SessionStart` with source
+   `resume`. No code.
+9. **Resume claims.** The hook in the dispatch settings document, `niwa
+   instance resumed-hook` with its id resolution, the `outside-resume`
+   kind, kind-aware `Resolve` with the pairing rule, and the
+   `last_unattributed_at` fact and checkpoint field. Tests from #920: a
+   resumed turn an agent starts reads unattributed, not as a person's.
+   niwa's own relaunch claims one turn and never reads `ambiguous-claim`.
+   A hook firing before a prompted `niwa resume` moves the state doesn't
+   block the move, and in a test fixture standing in for a prompted
+   resume, `state-path` reads the entry before the move. Depends on 3, 6
+   and 8, and stops if issue 8 found either behaviour missing.
+10. **Removal and watcher readers of unattributed activity.** The removal
+    keep and mark voiding, and the watcher fact and `unattributed-active`
+    row. Tests: an unattributed turn keeps the unit for `ActivityWindow`,
+    voids a mark, and leaves the session. Depends on 9.
+11. **Guides.** `ephemeral-session-instances.md` (retire's refusals and
+    the agent route), `session-watcher.md` (the new row, arm and the re-arm
+    after upgrade), `authority-grants.md` ("Who is calling" points at the
+    shared test and lists one set of residuals, including that a person on
+    a `hidepid` host is placed unknown and that `ssh -t` gives a scripted
+    call a terminal), `dispatch-interactive-mode.md` (who records a mode
+    change, and stickiness), and `program-results.md`. Each code issue
+    updates its own section. This one checks they agree, and adds the
+    residuals, saying the tree escape stays open until worker sandboxing
+    (#908) lands. Depends on 4 to 7, 9 and 10.
 
-Issues 4, 6 and 8 each carry a functional scenario for the person-at-a-
+Issues 4, 5 and 7 each carry a functional scenario for the person-at-a-
 terminal path, run under the functional suite's ancestry stop
 (`testhook.AncestryStopPID`) with a pseudo-terminal. None needs a live
-host. Issue 5's verification step does, and waits for one.
+host. Issue 8 does, and runs only on a disposable VM.
 
 A follow-up outside this design: scope `niwa stop`, `niwa retask` and
 `niwa resume` to the caller's subtree using `Subtree`.
