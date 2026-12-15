@@ -99,6 +99,12 @@ var printScrubAllow = []printAllow{
 		why:  "each is one of removal's own Kind, CheckName, Class or Notice values",
 	},
 	{
+		file: "verdicts.go", fn: "printVerdictsText", what: "the over question's lines",
+		args: []string{"line"},
+		why: "verdictOverLines builds each line from niwa's own words and an over state or answer word, " +
+			"and passes every string from the unit or the over command (reason, note, mark fields) through removal.ScrubEvidence as it builds it",
+	},
+	{
 		file: "verdicts.go", fn: "printVerdictsJSON", what: "the niwa.verdicts/v1 document",
 		args: []string{"doc"},
 		why:  "the document holds niwa's own values and unit-sourced fields each passed through removal.ScrubEvidence as it is built above the encode",

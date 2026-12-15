@@ -60,8 +60,13 @@ const (
 	Keep Kind = iota
 	// Reap lets the unit go.
 	Reap
+	// KeepAndTrim leaves the unit in place and lets the trim remove the idle
+	// build trees Verdict.Trim lists.
+	KeepAndTrim
 )
 
+// String is the verdict's word: "reap", or "keep" for a unit that stays,
+// with or without a trim. Verdict.Trim says what a trim would remove.
 func (k Kind) String() string {
 	if k == Reap {
 		return "reap"
@@ -94,6 +99,13 @@ type Verdict struct {
 	// the tombstone read these same repositories and compare, so the unit
 	// is never walked a second time.
 	Repos []RepoRead
+	// Trim is every idle build tree the trim would remove from a unit that
+	// stays, relative to the instance and ending in "/", in path order. It
+	// is set only on a KeepAndTrim verdict.
+	Trim []string
+	// TrimKept is every build tree of a unit that stays that the trim
+	// leaves, with why.
+	TrimKept []TrimKept
 }
 
 // First returns the first keeping check, the one that decided the verdict.
@@ -167,6 +179,12 @@ type Unit struct {
 	// LaunchRecord is what the caller found of the unit's launch record. The
 	// rule reads it only for a marked unit.
 	LaunchRecord LaunchRecordState
+	// Helpers are the unit's registered helpers, as ReadPidRecords read
+	// them: pid records the ledger vouches for as written by niwa helper.
+	// A live process whose pid and start time match one is the unit's own
+	// helper and doesn't keep a unit whose session is gone or stopped; it
+	// changes nothing for a session that is working.
+	Helpers []PidRecord
 }
 
 // Policy is what the workspace and the pass give the rule.
@@ -222,8 +240,14 @@ type Policy struct {
 	// Now is the pass's one clock reading. Every date a keep carries is
 	// worked out from the unit's facts and this time, so a preview and a
 	// pass at the same time agree. A zero Now can date nothing: every keep
-	// that needs it is shown due.
+	// that needs it is shown due, and no build tree is trimmed.
 	Now time.Time
+	// Trim lets the rule offer a kept unit's idle build trees for the trim
+	// ([session.removal] trim). TrimAfter is how long a build tree must go
+	// without a write to be idle ([session.removal] trim_after); zero reads
+	// as DefaultTrimAfter.
+	Trim      bool
+	TrimAfter time.Duration
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,
@@ -245,6 +269,9 @@ type checkFunc func(ctx context.Context, u Unit, p Policy, s *evalState) []Check
 // Evaluate runs the rule over one unit and returns its verdict. It reads and
 // never writes. Every check runs even after one keeps, and the verdict lists
 // every keeping check in rule order and every judged path with its class.
+// A unit it keeps whose session is gone or stopped, with the trim on, gets
+// KeepAndTrim when it holds an idle build tree, each listed in Trim; every
+// build tree that isn't idle is listed in TrimKept with why.
 func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	checks := map[CheckName]checkFunc{
 		CheckLiveness:   checkLiveness,
@@ -275,6 +302,9 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	v.Repos = s.reads
 	if len(v.Checks) == 0 {
 		v.Kind = Reap
+	}
+	if p.ConfigError == nil && ctx.Err() == nil {
+		judgeTrim(ctx, u, p, &v)
 	}
 	return v
 }
@@ -316,8 +346,10 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 		return []Check{{Evidence: reason}}
 	}
 	// The tree reading the session watcher gets from ReadLiveness, so the two
-	// can't word a live process differently.
-	_, keeps := readTree(p.Processes, u.InstancePath)
+	// can't word a live process differently. The session is gone or stopped
+	// here, so the unit's registered helpers are left out of the listing:
+	// each matched by pid and start time, so a reused pid still keeps.
+	_, keeps := readTree(p.Processes.WithoutHelpers(u.Helpers), u.InstancePath)
 	return keeps
 }
 

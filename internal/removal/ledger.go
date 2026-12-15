@@ -347,6 +347,13 @@ func (s LedgerStore) WriteRecord(instancePath, name string, data []byte, writer 
 
 // ForgetRecord drops the ledger entry for name, for a record niwa removed.
 func (s LedgerStore) ForgetRecord(instancePath, name string) error {
+	// A ledger with no entry for name is left as it is, unwritten: a
+	// clean-up of a record niwa never vouched for changes nothing.
+	if l, err := s.Load(instancePath); err == nil {
+		if _, ok := l.Records[name]; !ok {
+			return nil
+		}
+	}
 	return s.update(instancePath, func(l *Ledger) error {
 		delete(l.Records, name)
 		return nil
