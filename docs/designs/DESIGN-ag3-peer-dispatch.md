@@ -704,6 +704,27 @@ these amendments. Each entry names the line as it stands and the change.
 
 ## Implementation Approach
 
+The phases below group the work by technical area. The PLAN cuts the same
+work into steps, each its own pull request, so that every step leaves a
+working peer behind it. A step follows its PLAN entry, and the phases here
+say what each piece involves:
+
+| PLAN step | Work from the phases |
+|-----------|----------------------|
+| 1 | Phase 1's mark, `IsPeer` and child golden fixtures; Phase 2's `--peer` option and its `--no-dispatch` refusal; Phase 3's check seat |
+| 2 | Phase 3's subtree skip |
+| 3 | Phase 3's koto dispatcher |
+| 4 | Phase 3's orphan path, watch coordinator, `niwa lineage show`, `niwa list --json` and the sanitising of the launcher name in those listings |
+| 5 | Phase 1's `workspace.RewriteAuthorityRecord` |
+| 6 | Phase 2's option checks before the policy and `documentingFlagError` |
+| 7 | Phase 4 |
+
+`RewriteAuthorityRecord` has no caller until the authority-change milestone,
+so nothing in steps 1 to 4 needs it. Between step 1 and steps 3 and 4 a
+peer's check already names a person while its koto questions and the
+watcher still follow the launcher; the build lands those steps before peer
+dispatch is announced in the guides (step 7).
+
 ### Phase 1: Record growth and the mark
 
 - `workspace.RewriteAuthorityRecord` with its lock, raw-object merge and

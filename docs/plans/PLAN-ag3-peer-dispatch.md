@@ -43,6 +43,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] Under level `supervised`, every point in the peer's check names decider `person`, and each point whose decider is `dispatcher` in the child's check carries the ` (no dispatcher)` suffix on its `source` in the peer's.
 - [ ] The child's check, taken in the same run, still names decider `dispatcher`, has a `parent` member naming the launcher, and has no `launcher` key.
 - [ ] The peer's authority record (both root copies and the instance copy) and its lineage entry hold `"relation": "peer"`, and the parent fields point at the launcher exactly as the child's do.
+- [ ] A test compares a child's authority record and lineage entry, written by this step's dispatch, with golden fixtures taken from the commit before it, and they match byte for byte.
 - [ ] The child's authority record and lineage entry hold no `relation` member at all.
 - [ ] `niwa dispatch --peer --grant merge-pr` from a launcher that doesn't hold merge-pr exits non-zero with the same "wider than the dispatcher's grant" refusal text a child gets for the same grant, and creates no instance, record or job.
 - [ ] After the launcher's role is narrowed to drop merge-pr, `niwa authority check` for the already-running peer reports merge-pr as not held, with no new dispatch made in between.
@@ -77,7 +78,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 **Dependencies**: Step 1
 
-**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `workspace.IsPeer` (built in Step 1), the `NamedChildren` doc comment, the `liveDependants` doc comment in `internal/cli/wait.go`, `internal/cli/mode_test.go`, `internal/cli/wait_test.go`, `internal/cli/retire_test.go`, `test/functional/features/`
+**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `internal/workspace` (`IsPeer`, built in Step 1), the `NamedChildren` doc comment, the `liveDependants` doc comment in `internal/cli/wait.go`, `internal/cli/mode_test.go`, `internal/cli/wait_test.go`, `internal/cli/retire_test.go`, `test/functional/features/`
 
 ### Step 3: a peer's workflow questions reach a person
 
