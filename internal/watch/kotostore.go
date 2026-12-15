@@ -1,0 +1,441 @@
+package watch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+)
+
+// KotoStoresDirName is the directory under a workspace's host directory
+// (~/.niwa/w-<key>/) that holds one koto store per staged document session.
+const KotoStoresDirName = "watch-koto"
+
+// KotoStoreDeniedNames are koto's trust and identity files, as koto 0.49
+// keeps them at the top of its home. A staged document session may write its
+// store's live/ directory but none of these inside it: with them it could
+// trust a template of its own or sign an answer to its own question. A name
+// ending in "/" is a directory, denied with everything under it; ".host-id.*"
+// is a glob over the files koto writes beside host-id.
+var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "prompt-uses/"}
+
+// The koto versions KotoStoreDeniedNames was written for: from
+// KotoMinVersion up to, and not including, KotoMaxVersion. Staging refuses an
+// installed koto outside the range, since a koto that keeps its trust or
+// identity somewhere new would leave that file writable.
+const (
+	KotoMinVersion = "0.49.0"
+	KotoMaxVersion = "0.50.0"
+)
+
+// KotoStore is the koto store a staged document session keeps its workflow
+// state in, and the paths around it the session must not read.
+type KotoStore struct {
+	// Live is ~/.niwa/w-<key>/watch-koto/<handle>/live/, the session's
+	// KOTO_HOME and its one write path outside its instance.
+	Live string
+	// StoresRoot is ~/.niwa/w-<key>/watch-koto/, every handle's store. It is
+	// read-denied apart from Live, which covers every other handle's store
+	// and this handle's decided/.
+	StoresRoot string
+	// KotoHome is the developer's own koto home, read-denied.
+	KotoHome string
+}
+
+// handleForm is the form niwa mints handles in. A handle is checked against
+// it before it is joined into a path.
+var handleForm = regexp.MustCompile(`^[a-z0-9][a-z0-9+_.-]{0,127}$`)
+
+// ValidHandle reports whether h has the form niwa mints handles in and is
+// safe to join into a path.
+func ValidHandle(h string) bool {
+	return handleForm.MatchString(h) && !strings.Contains(h, "..")
+}
+
+// documentHandleForm is the form a document session's handle is minted in:
+// the instance slug sanitizeInstanceSlug makes of "doc-<topic>" (doc_, then
+// the topic with each dash as an underscore, at most 40 runes in all and
+// never ending in an underscore), a dash, and the dispatch token's 8 hex
+// digits.
+var documentHandleForm = regexp.MustCompile(`^doc_[a-z0-9_]{1,36}-[0-9a-f]{8}$`)
+
+// ValidDocumentHandle reports whether h is a handle niwa mints for a staged
+// document session. niwa watch decide checks it before the handle is joined
+// into any path or any file is read.
+func ValidDocumentHandle(h string) bool {
+	if !documentHandleForm.MatchString(h) {
+		return false
+	}
+	// The form fixes the last nine bytes as "-<8hex>"; the slug before them
+	// never ends in an underscore.
+	if strings.HasSuffix(h[:len(h)-9], "_") {
+		return false
+	}
+	return ValidHandle(h) && isSafeHandle(h)
+}
+
+// DraftsDirName is the directory under a workspace's host directory that
+// holds one export per accepted document, and ScratchDirName the one niwa
+// watch decide keeps its snapshots and koto workflow directories in while it
+// runs.
+const (
+	DraftsDirName  = "watch-drafts"
+	ScratchDirName = "watch-scratch"
+)
+
+// DraftsDir is where niwa watch decide exports an accepted draft's docs/
+// tree: ~/.niwa/w-<key>/watch-drafts/<handle>/. Nothing is created.
+func DraftsDir(home, workspaceRoot, handle string) (string, error) {
+	if !ValidHandle(handle) {
+		return "", fmt.Errorf("drafts directory: handle %q isn't one niwa mints", handle)
+	}
+	return filepath.Join(hostdir.WorkspaceDir(home, workspaceRoot), DraftsDirName, handle), nil
+}
+
+// ScratchDir is the workspace's decide scratch directory,
+// ~/.niwa/w-<key>/watch-scratch/. Nothing is created.
+func ScratchDir(home, workspaceRoot string) string {
+	return filepath.Join(hostdir.WorkspaceDir(home, workspaceRoot), ScratchDirName)
+}
+
+// NewKotoStore names the koto store for handle in the workspace at
+// workspaceRoot. home is the developer's home directory and kotoHome the
+// developer's koto home (KOTO_HOME, or ~/.koto when unset). Nothing is
+// created.
+func NewKotoStore(home, workspaceRoot, kotoHome, handle string) (KotoStore, error) {
+	if !ValidHandle(handle) {
+		return KotoStore{}, fmt.Errorf("koto store: handle %q isn't one niwa mints", handle)
+	}
+	root := filepath.Join(hostdir.WorkspaceDir(home, workspaceRoot), KotoStoresDirName)
+	s := KotoStore{Live: filepath.Join(root, handle, "live"), StoresRoot: root, KotoHome: kotoHome}
+	return s, s.validate()
+}
+
+// DeveloperKotoHome is the koto home the developer's own koto uses: KOTO_HOME
+// when getenv has it, and ~/.koto otherwise.
+func DeveloperKotoHome(getenv func(string) string, home string) string {
+	if v := getenv("KOTO_HOME"); v != "" && filepath.IsAbs(v) {
+		return filepath.Clean(v)
+	}
+	return filepath.Join(home, ".koto")
+}
+
+func (s KotoStore) validate() error {
+	for name, p := range map[string]string{"live": s.Live, "stores root": s.StoresRoot, "koto home": s.KotoHome} {
+		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
+			return fmt.Errorf("koto store: the %s path %q must be absolute and clean", name, p)
+		}
+	}
+	if !withinDir(s.Live, s.StoresRoot) || s.Live == s.StoresRoot {
+		return fmt.Errorf("koto store: %s isn't under %s", s.Live, s.StoresRoot)
+	}
+	return nil
+}
+
+// Dir is the handle's store directory, holding live/ and decided/.
+func (s KotoStore) Dir() string { return filepath.Dir(s.Live) }
+
+// Decided is the store's decided/ directory: the copy of live/ niwa watch
+// decide records the decision and the answer in. The staged session's
+// sandbox never names it, so nothing the session runs can write it.
+func (s KotoStore) Decided() string { return filepath.Join(s.Dir(), "decided") }
+
+// IsDeniedStoreName reports whether rel, a path relative to a store's live/
+// directory, is one of KotoStoreDeniedNames or under one of its directories.
+func IsDeniedStoreName(rel string) bool { return isDeniedStoreName(rel) }
+
+// Create makes the store's directories, each private to the developer. A
+// missing ~/.niwa is created 0700 first; an existing one is left as it is.
+func (s KotoStore) Create() error {
+	niwaDir := filepath.Dir(filepath.Dir(s.StoresRoot))
+	if err := os.MkdirAll(niwaDir, 0o700); err != nil {
+		return fmt.Errorf("creating the koto store: %w", err)
+	}
+	for _, d := range []string{filepath.Dir(s.StoresRoot), s.StoresRoot, s.Dir(), s.Live} {
+		if err := hostdir.EnsurePrivateDir(d); err != nil {
+			return fmt.Errorf("creating the koto store: %w", err)
+		}
+	}
+	return nil
+}
+
+// Remove deletes the handle's store directory, live/ and decided/ with it.
+// It is never called on a decided handle: the decision lives in decided/.
+func (s KotoStore) Remove() error {
+	return os.RemoveAll(s.Dir())
+}
+
+// RemoveLive deletes the store's live/ directory and nothing else, so a
+// decided handle keeps its decided/ copy. niwa watch decide seals live/
+// read-only once a decision is recorded, so the owner's write bits are put
+// back on live/ and every directory under it first; links are never
+// followed. A missing live/ is already removed and is no error.
+func (s KotoStore) RemoveLive() error {
+	if err := s.validate(); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(s.Live)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("removing %s: %w", s.Live, err)
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 || !fi.IsDir() {
+		// Not the directory Create made: remove the entry itself, never what
+		// a link points at.
+		if err := os.Remove(s.Live); err != nil {
+			return fmt.Errorf("removing %s: %w", s.Live, err)
+		}
+		return nil
+	}
+	// A sealed directory can't be listed or emptied until its owner can
+	// write and search it again, so each directory is opened up before the
+	// walk descends into it.
+	err = filepath.WalkDir(s.Live, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 || !d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, info.Mode().Perm()|0o700)
+	})
+	if err != nil {
+		return fmt.Errorf("restoring write access to %s: %w", s.Live, err)
+	}
+	if err := os.RemoveAll(s.Live); err != nil {
+		return fmt.Errorf("removing %s: %w", s.Live, err)
+	}
+	return nil
+}
+
+// deniedPaths is KotoStoreDeniedNames under Live, without the directory
+// marker.
+func (s KotoStore) deniedPaths() []any {
+	out := make([]any, 0, len(KotoStoreDeniedNames))
+	for _, n := range KotoStoreDeniedNames {
+		out = append(out, filepath.Join(s.Live, strings.TrimSuffix(n, "/")))
+	}
+	return out
+}
+
+// filesystemStanza is the sandbox's filesystem block for the store: Live is
+// the one added write path, koto's trust and identity files in it are
+// write-denied, and the developer's koto home and every store but Live are
+// read-denied.
+func (s KotoStore) filesystemStanza() map[string]any {
+	return map[string]any{
+		"allowWrite": []any{s.Live},
+		"denyWrite":  s.deniedPaths(),
+		"denyRead":   []any{s.KotoHome, s.StoresRoot},
+		"allowRead":  []any{s.Live},
+	}
+}
+
+// verifyFilesystemStanza checks the sandbox's filesystem block: absent for a
+// review, and exactly the store's for a document session.
+func verifyFilesystemStanza(got any, store *KotoStore) error {
+	if store == nil {
+		if got != nil {
+			return fmt.Errorf("review settings check: sandbox.filesystem is set; a review session holds no write path outside its instance")
+		}
+		return nil
+	}
+	// Compare through JSON, so a document read back from disk and the one
+	// built here agree on their types.
+	want, _ := json.Marshal(store.filesystemStanza())
+	have, err := json.Marshal(got)
+	if err != nil {
+		return fmt.Errorf("review settings check: sandbox.filesystem can't be read: %w", err)
+	}
+	var w, h any
+	_ = json.Unmarshal(want, &w)
+	_ = json.Unmarshal(have, &h)
+	if !reflect.DeepEqual(w, h) {
+		return fmt.Errorf("review settings check: sandbox.filesystem isn't the koto store's (want %s, got %s)", want, have)
+	}
+	return nil
+}
+
+// isDeniedStoreName reports whether rel, a path relative to a store's live/
+// directory, is one of KotoStoreDeniedNames or under one of its directories.
+// The comparison ignores case, as the instance settings check does.
+func isDeniedStoreName(rel string) bool {
+	if rel == "." || rel == "" {
+		return false
+	}
+	first := strings.Split(rel, string(os.PathSeparator))[0]
+	for _, n := range KotoStoreDeniedNames {
+		name := strings.TrimSuffix(n, "/")
+		if strings.ContainsAny(name, "*?[") {
+			if ok, _ := filepath.Match(strings.ToLower(name), strings.ToLower(first)); ok {
+				return true
+			}
+			continue
+		}
+		if strings.EqualFold(first, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// classifyStoreWrite decides a write that classifyWrite found outside the
+// instance against the store's live/ directory: inside it and on no denied
+// name is writeInside; a denied name is writeStoreDenied; anywhere else under
+// the stores root is writeStoreOther; a target it can't resolve is
+// writeUnresolvable, one with other hard links writeHardLinked; anything else
+// stays writeOutside.
+//
+// The stores root is taken as <root>/<handle>/live's grandparent, the layout
+// NewKotoStore makes. The read guard gets the same root as --stores-root, so
+// a layout change must move both.
+//
+// As in classifyWrite, the path as written and the resolved path
+// are both checked, and a file with other hard links is refused. A ".." is
+// judged in both spellings (bothSpellings): a denied name in either refuses,
+// and the write is allowed only when every spelling lands in live/.
+func classifyStoreWrite(target, live string) writeClass {
+	spellings, err := bothSpellings(target)
+	if err != nil {
+		return writeUnresolvable
+	}
+	// The same ranking as classifyWrite (stricterWrite), except that a denied
+	// name on any spelling is reported as writeStoreDenied, so its refusal
+	// names koto's files rather than a generic hard deny.
+	class := writeInside
+	for _, s := range spellings {
+		c := classifyCleanStoreWrite(s, live)
+		if c == writeStoreDenied {
+			return c
+		}
+		class = stricterWrite(class, c)
+	}
+	return class
+}
+
+// classifyCleanStoreWrite is classifyStoreWrite for one absolute, cleaned
+// spelling of the target.
+func classifyCleanStoreWrite(target, live string) writeClass {
+	live = filepath.Clean(live)
+	liveReal, ok := resolveDeepestExisting(live)
+	if !ok {
+		return writeUnresolvable
+	}
+	targetReal, ok := resolveDeepestExisting(target)
+	if !ok {
+		return writeUnresolvable
+	}
+	for _, pair := range [][2]string{{target, live}, {target, liveReal}, {targetReal, liveReal}} {
+		if withinDir(pair[0], pair[1]) {
+			rel, _ := filepath.Rel(pair[1], pair[0])
+			if isDeniedStoreName(rel) {
+				return writeStoreDenied
+			}
+		}
+	}
+	if !withinDir(targetReal, liveReal) || targetReal == liveReal {
+		// Anywhere else under the stores root (this handle's decided/, another
+		// handle's store, live/ itself) is a hard deny in both postures, never
+		// an operator ask: decide trusts a decided/ that holds a decision, so a
+		// write there would let the session approve its own draft. live/ sits
+		// at <stores root>/<handle>/live.
+		roots := filepath.Dir(filepath.Dir(live))
+		rootsReal, ok := resolveDeepestExisting(roots)
+		if !ok {
+			return writeUnresolvable
+		}
+		// Compared without regard to case, as the read guard compares it, so
+		// another spelling of decided/ on a case-insensitive volume is
+		// refused too rather than falling to an outside ask.
+		for _, pair := range [][2]string{{target, roots}, {targetReal, rootsReal}} {
+			if withinFold(pair[0], pair[1]) {
+				return writeStoreOther
+			}
+		}
+		return writeOutside
+	}
+	if hasOtherHardLinks(targetReal) {
+		return writeHardLinked
+	}
+	return writeInside
+}
+
+// ErrKotoVersion is returned when the installed koto is outside the range
+// KotoStoreDeniedNames was written for, or its version can't be read.
+var ErrKotoVersion = errors.New("koto version outside the supported range")
+
+// kotoVersionLine matches `koto 0.49.0 (...)`.
+var kotoVersionLine = regexp.MustCompile(`^koto (\d+)\.(\d+)\.(\d+)(?:[-+ ]|$)`)
+
+// KotoVersionFunc reads the installed koto's version line. A package
+// variable so tests can stand in for koto.
+var KotoVersionFunc = func(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "koto", "version").Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// CheckKotoVersion refuses an installed koto outside [KotoMinVersion,
+// KotoMaxVersion). The error names the installed version and the range.
+func CheckKotoVersion(ctx context.Context) error {
+	line, err := KotoVersionFunc(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: couldn't read the installed koto's version (%v); a document session needs koto >= %s and < %s", ErrKotoVersion, err, KotoMinVersion, KotoMaxVersion)
+	}
+	installed, ok := parseVersion(line)
+	if !ok {
+		return fmt.Errorf("%w: couldn't read the installed koto's version from %q; a document session needs koto >= %s and < %s", ErrKotoVersion, SanitizeErrorLine(line), KotoMinVersion, KotoMaxVersion)
+	}
+	lo, _ := parseVersion("koto " + KotoMinVersion)
+	hi, _ := parseVersion("koto " + KotoMaxVersion)
+	if compareVersion(installed, lo) < 0 || compareVersion(installed, hi) >= 0 {
+		return fmt.Errorf("%w: installed koto is %d.%d.%d; a document session needs koto >= %s and < %s, the versions its store's deny list was written for", ErrKotoVersion, installed[0], installed[1], installed[2], KotoMinVersion, KotoMaxVersion)
+	}
+	return nil
+}
+
+func parseVersion(line string) ([3]int, bool) {
+	m := kotoVersionLine.FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return [3]int{}, false
+	}
+	var v [3]int
+	for i := 0; i < 3; i++ {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
+func compareVersion(a, b [3]int) int {
+	for i := 0; i < 3; i++ {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}

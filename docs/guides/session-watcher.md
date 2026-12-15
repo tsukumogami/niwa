@@ -669,21 +669,41 @@ Acting is off on every host until a person turns it on there:
 niwa observe arm --guard-reads-wake-record
 ```
 
-`arm` scores the record once, as `niwa observe summary` does, and refuses
-unless all four accuracy conditions hold (see [Correcting the record and
-scoring it](#correcting-the-record-and-scoring-it)). It exits non-zero,
+**Arming is a person's decision.** Before anything else, `arm` places its
+caller the way [Placing the
+caller](authority-grants.md#placing-the-caller) describes, and goes on only
+for a person at a terminal, outside every agent session. A dispatched
+session, which carries a caller key, is refused, and so is a caller with an
+agent among its ancestors after it removed every identity variable. A
+caller niwa can't place is refused too: one with no controlling terminal,
+one whose ancestors can't be read, and a person on a host whose `/proc` is
+mounted with `hidepid`. Each refusal names what niwa saw, writes nothing, and
+tells an agent to ask a person to arm the host. What a placement can't catch
+is listed once, in [What placement leaves
+open](authority-grants.md#what-placement-leaves-open).
+
+`arm` then scores the record once, as `niwa observe summary` does, and
+refuses unless all four accuracy conditions hold (see [Correcting the record
+and scoring it](#correcting-the-record-and-scoring-it)). It exits non-zero,
 names each condition that fails, and writes nothing. It also refuses
-without `--guard-reads-wake-record`. On success it writes
-`~/.niwa/observer/armed`, 0600 in the 0700 observer directory and renamed
-into place, with schema `niwa.observe.armed/v1`: `armed_at`, the summary
-that passed, `guard_ack` and `armed_by`, who armed the host: the
-operating-system `user` who ran `arm` and niwa's configured `principal`, when
-one is set. `arm` refuses when it can't name the user, when niwa's global
+without `--guard-reads-wake-record`. When both pass, it shows a code on the
+controlling terminal, the same prompt `niwa retire --override-not-over`
+uses, and goes on only once you type it; a code that doesn't match, or no
+terminal to ask on, refuses and writes nothing. A person isn't asked for a
+code for an arm the record or the flag would refuse anyway. On success it
+writes `~/.niwa/observer/armed`, 0600 in the 0700 observer directory and
+renamed into place, with schema `niwa.observe.armed/v1`: `armed_at`, the
+summary that passed, `guard_ack` and `armed_by`, who armed the host: the
+operating-system `user` who ran `arm`, niwa's configured `principal`, when
+one is set, and `attribution`, niwa's placement of the caller, whose `kind`
+is `person` (see [Attribution](program-results.md#attribution)). `arm` refuses when it can't name the user, when niwa's global
 config can't be read, and when the config declares a principal that isn't
 valid; it never arms under a principal it couldn't read. It also removes a
 ledger latch left from an earlier disarm (see [Acting on an armed
 host](#acting-on-an-armed-host)), and refuses when it can't. `niwa observe
-disarm` removes the marker, and succeeds on a host that isn't armed.
+disarm` removes the marker, and succeeds on a host that isn't armed. Unlike
+`arm`, it's open to every caller, an agent session included, since turning
+acting off only leaves sessions where they are.
 
 A marker written before `armed_by` existed reads as unarmed: run `niwa
 observe arm` again to act on that host.
@@ -703,8 +723,9 @@ the workspace root's `.niwa-launch/session-state/` (see the
 [deny list](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)).
 
 **Every pass reads the marker strictly.** A marker that doesn't parse, has
-another schema, lacks `guard_ack`, names no `armed_by` user or isn't a
-private file of yours reads as unarmed, and the pass says so once in the observer's log.
+another schema, lacks `guard_ack`, names no `armed_by` user, doesn't record
+a person in `armed_by.attribution` or isn't a private file of yours reads as
+unarmed, and the pass says so once in the observer's log.
 
 **The daily re-check.** Once a day the pass scores the record again. If a
 condition no longer holds, it removes the marker and writes one decision

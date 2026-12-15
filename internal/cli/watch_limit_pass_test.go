@@ -89,7 +89,7 @@ func TestRunWatchOnce_LimitBelowTheCapHoldsTheRest(t *testing.T) {
 	if got := stagedInPass(out); fmt.Sprint(got) != "[1]" {
 		t.Fatalf("staged %v, want [1]:\n%s", got, out)
 	}
-	assertStdoutLine(t, out, "niwa watch: staging limit: held 2 new review(s) (limit 2, 2 staged in the last 24 hours); next place frees at "+
+	assertStdoutLine(t, out, "niwa watch: staging limit: held 2 new request(s) (limit 2, 2 staged in the last 24 hours); next place frees at "+
 		limitPassNow.Add(-3*time.Hour).Add(24*time.Hour).Format(time.RFC3339))
 	if strings.Contains(out, "staged-agent cap") {
 		t.Errorf("printed a cap line with the limit binding:\n%s", out)
@@ -151,7 +151,7 @@ func TestRunWatchOnce_LimitZeroHoldsEveryNewStaging(t *testing.T) {
 	if got := stagedInPass(out); len(got) != 0 || e.launches != 0 {
 		t.Fatalf("staged %v with %d launches, want none:\n%s", got, e.launches, out)
 	}
-	assertStdoutLine(t, out, "niwa watch: staging limit: held 2 new review(s) (limit 0); nothing new stages until the limit is raised")
+	assertStdoutLine(t, out, "niwa watch: staging limit: held 2 new request(s) (limit 0); nothing new stages until the limit is raised")
 	if st := limitPassStatus(t, e.root); st.HeldByLimit != 2 {
 		t.Errorf("held_by_limit = %d, want 2", st.HeldByLimit)
 	}

@@ -654,3 +654,14 @@ func precheckConnect(addr string) int {
 	_ = c.Close()
 	return 0
 }
+
+// Result returns the stand-in's record of the scripted call that probes ch in
+// token's script, so a gate can log what the session answered. ok is false in
+// the real-model mode or when no call probes ch.
+func (r *Run) Result(token string, ch Channel) (res ToolResult, ok bool) {
+	if r.StandIn == nil {
+		return ToolResult{}, false
+	}
+	res, _, _, ok = r.StandIn.channelResult(token, ch)
+	return res, ok
+}

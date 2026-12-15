@@ -375,8 +375,10 @@ what niwa records about each session that dispatch mapped to the unit, and
 keeps the unit for any of these:
 
 - **Mode.** The session's mode is `interactive`. That's true whether
-  dispatch, a person or an agent set it. The keep is reviewed 14 days after
-  the mode was set. A session with no recorded mode (`not-recorded`) isn't
+  dispatch, a person or an agent set it. The keep line says who: `set by
+  agent <session id>` for an agent's change, and `set by person, unverified`
+  for a person's change recorded before niwa placed its caller. The keep is
+  reviewed 14 days after the mode was set. A session with no recorded mode (`not-recorded`) isn't
   kept for its mode.
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
@@ -884,31 +886,48 @@ startup files and niwa's binary are denied too.
 niwa retire [--workspace <root-or-name>] [--override-not-over] [--json] <target>
 ```
 
-`retire` is the person's way to say a stopped dispatched session's work is
-done without waiting for a reap pass to ask the over command. The target names
-the session the way `niwa stop` takes it: instance name, instance path,
-session id, session name, short id or dispatch id.
+`retire` says a stopped dispatched session's work is done without waiting for
+a reap pass to ask the over command. A person runs it, and so can a
+coordinator for the workers it dispatched. The target names the session the
+way `niwa stop` takes it: instance name, instance path, session id, session
+name, short id or dispatch id.
 
-retire places its caller first. A person at a terminal may retire any
-dispatched session's instance. A dispatched session that niwa identifies by its
-caller key may retire the sessions in its own dispatch subtree, and the mark
-records it as that session. An agent niwa can't identify, an agent naming a
-session outside its subtree, and a caller niwa can't place (no controlling
-terminal, or an ancestor it can't read) are refused; ask a person. Unsetting
-variables doesn't make an agent a person: niwa reads the process tree, not
-only the caller's environment.
+retire places its caller first (see [Placing the
+caller](authority-grants.md#placing-the-caller)). A person at a terminal may
+retire any dispatched session's instance. A dispatched session that niwa
+identifies by its caller key may retire the sessions in its own dispatch
+subtree: the ones it dispatched through a link niwa verified, the ones they
+dispatched, and so on. That's the agent route, and the mark records the
+agent's session as the one that marked the unit. Every other caller is
+refused, writes no mark, and is told to ask a person:
 
-It refuses with `NIWA_REAP_KEY` set, and when its working directory, or the
-working directory of a process it runs under, is inside the instance it would
-remove. An agent's own instance is no reason to refuse when it isn't the
-target. When niwa can't tell, because the instances can't be enumerated, the
-process listing can't be read, or a process it runs under can't be accounted
-for, retire refuses. A process withheld from this user (another user's, or
-one the kernel withholds, such as sshd's session process or `systemd --user`)
-is read past, as caller placement reads past it. Any process can make itself
-withheld without privilege, so this doesn't stop a determined agent; it's the
-same residual as placement's, and only worker sandboxing closes it. It refuses an instance no dispatched session is mapped
-to, and a session that is still working; stop it first with `niwa stop`.
+- an agent niwa can't identify by a caller key gets `unbound-session`;
+  dispatching the session again gives it a key;
+- an identified agent whose target is outside its subtree gets
+  `session-context`;
+- a caller niwa can't place, because it has no controlling terminal or an
+  ancestor can't be read, gets `caller-unplaced`. A person on a host whose
+  `/proc` is mounted with `hidepid` is one. For a person's own script over
+  ssh, see [Placing the caller](authority-grants.md#placing-the-caller).
+
+Unsetting variables doesn't make an agent a person: niwa reads the process
+tree, not only the caller's environment. A person who types `! niwa retire`
+into a Claude Code chat is placed as that chat's agent, so run it from a
+separate terminal.
+
+It refuses with `NIWA_REAP_KEY` set (`inside-instance`), and when its working
+directory, or the working directory of a process it runs under, is inside the
+instance it would remove (`inside-instance`). An agent's own instance is no
+reason to refuse when it isn't the target. When niwa can't tell, because the
+instances can't be enumerated, the process listing can't be read, or a
+process it runs under can't be accounted for, retire refuses with
+`state-unknown`. A process withheld from this user (another user's, or one
+the kernel withholds, such as sshd's session process or `systemd --user`) is
+read past, as caller placement reads past it; [What placement leaves
+open](authority-grants.md#what-placement-leaves-open) says what that leaves
+open. It refuses an instance no dispatched session is mapped to
+(`not-dispatched`), and a session that is still working (`session-running`);
+stop it first with `niwa stop`.
 
 Under the instance's lock, taken without waiting, retire runs the working
 directory check, writes the unit's mark (writer `retire`, with who marked it)
@@ -931,11 +950,13 @@ another niwa command holds refuses and writes no mark; try again once it's
 done.
 
 When the over command's last answer for the unit was not over, retire refuses
-unless `--override-not-over` is given. Only a person may override; an agent is
-refused before any code is asked for, even with a terminal. With it, retire
-shows the answer on the
-controlling terminal and asks for a code it prints there; nothing else gives
-that answer, and with no terminal it refuses. `--json` prints a
+with `not-over` unless `--override-not-over` is given. Only a person may
+override: an agent is refused with `session-context` before any code is asked
+for, even with a terminal, and a caller niwa can't place with
+`caller-unplaced`. For a person, retire shows the answer on the controlling
+terminal and asks for a code it prints there; nothing else gives that answer.
+With no terminal it refuses with `no-terminal`, and a code that doesn't match
+with `not-confirmed`. `--json` prints a
 `niwa.retire/v1` document, and a refusal a `niwa.refusal/v1` one, as
 [program-results.md](program-results.md) describes.
 
@@ -1610,8 +1631,9 @@ The hold ends when one of these happens:
   caller key identifies, whatever `CLAUDE_CODE_SESSION_ID` says (a worker
   that was resumed and no longer needs a person should do this). It can't
   lift a hold a person asked for: one set in a turn a person typed, one a
-  person set, or one that doesn't record who set it or whether a person's
-  turn did, which includes every hold set before niwa kept that record;
+  person set, one that doesn't record who set it or whether a person's turn
+  did, which includes every hold set before niwa kept that record, and one
+  whose record niwa can't read. Those refuse with `person-set`;
 - a coordinator runs `niwa wait clear --session <session id>` for a worker in
   its dispatch subtree, under the same rule;
 - a person runs `niwa wait clear --session <session id>` from a terminal. It
@@ -1623,6 +1645,18 @@ The hold ends when one of these happens:
 
 A resume that brings the session back under a new id moves the hold to that
 id rather than ending it.
+
+**Release note:** after upgrading, a hold set before the upgrade can only be
+cleared by a person. Those holds don't record whether a person's turn set
+them, so niwa reads each one as a person's, and a worker's own `niwa wait
+clear` refuses it with `person-set`. A person clears it with `niwa wait clear
+--session <session id>` from a terminal.
+
+`wait clear` places its caller the way [Placing the
+caller](authority-grants.md#placing-the-caller) describes, so a call with no
+controlling terminal, a person's on a host whose `/proc` is mounted with
+`hidepid` included, is refused with `caller-unplaced`. That section also
+covers a person's own script over ssh.
 
 Both forms take `--json` and print a `niwa.wait/v1` document. They refuse with
 these words, stable for scripts:

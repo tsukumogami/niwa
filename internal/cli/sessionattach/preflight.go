@@ -34,12 +34,52 @@ func EncodeProjectDir(cwd string) string {
 	return b.String()
 }
 
+// ConfigDirEnv is the variable Claude Code reads its config directory from.
+// When it is set, Claude Code keeps everything it would otherwise keep under
+// ~/.claude there instead: transcripts, jobs and session records alike.
+const ConfigDirEnv = "CLAUDE_CONFIG_DIR"
+
+// ClaudeDir returns the directory Claude Code keeps a person's sessions in:
+// the value of CLAUDE_CONFIG_DIR, read through getenv, when it is set and not
+// blank, and <homeDir>/.claude otherwise. It is "" when the variable is unset
+// and homeDir is empty, since then there is no directory to name.
+//
+// The variable is read from niwa's own environment, the same rule niwa reads
+// a worker's job entry under (removal.RecordStoreRoot, the jobs root): a
+// dispatched worker inherits the dispatcher's CLAUDE_CONFIG_DIR unchanged,
+// because [session.dispatch_env] can't unset a CLAUDE_ name, and resume,
+// retask and attach start the session again from the calling shell, so the
+// transcript sits under the same directory as the job entry niwa finds it by.
+// A niwa run with a different value can't see that job entry either.
+func ClaudeDir(homeDir string, getenv func(string) string) string {
+	if getenv != nil {
+		if v := strings.TrimSpace(getenv(ConfigDirEnv)); v != "" {
+			return filepath.Clean(v)
+		}
+	}
+	if homeDir == "" {
+		return ""
+	}
+	return filepath.Join(homeDir, ".claude")
+}
+
 // TranscriptPath returns the deterministic path Claude Code writes a
 // session's transcript to:
-// <homeDir>/.claude/projects/<encoded(workerCWD)>/<convID>.jsonl.
+// <claude dir>/projects/<encoded(workerCWD)>/<convID>.jsonl, where the claude
+// dir is ClaudeDir(homeDir) under this process's environment:
+// $CLAUDE_CONFIG_DIR when it is set, <homeDir>/.claude otherwise.
 func TranscriptPath(homeDir, workerCWD, convID string) string {
+	return TranscriptPathIn(ClaudeDir(homeDir, os.Getenv), workerCWD, convID)
+}
+
+// TranscriptPathIn is TranscriptPath under a given Claude Code directory,
+// read from no environment. It is "" when claudeDir is.
+func TranscriptPathIn(claudeDir, workerCWD, convID string) string {
+	if claudeDir == "" {
+		return ""
+	}
 	return filepath.Join(
-		homeDir, ".claude", "projects",
+		claudeDir, "projects",
 		EncodeProjectDir(workerCWD),
 		convID+".jsonl",
 	)
