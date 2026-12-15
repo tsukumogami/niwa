@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
 	"github.com/tsukumogami/niwa/internal/testutil/livegate"
@@ -80,7 +81,9 @@ func TestMain(m *testing.M) {
 	// test comparing two launches compares what it changed.
 	newCallerKey = func() (string, error) { return suiteCallerKey, nil }
 	if os.Getenv(callerBindingHelperEnv) == "" {
-		readCallerAncestry = func() callerAncestry { return callerAncestry{Verdict: ancestryNone} }
+		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
+		})
 	}
 	os.Exit(runWithAgentStubs(m))
 }
