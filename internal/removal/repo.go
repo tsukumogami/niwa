@@ -741,7 +741,8 @@ type worktreeHead struct {
 }
 
 // label names a worktree's HEAD in evidence: "HEAD" for the repository's own
-// work tree, "HEAD of worktree <path>" for any other.
+// work tree, "HEAD of worktree <path>" for any other. isHeadLabel (held.go)
+// matches these two forms; a change here changes it too.
 func (h worktreeHead) label(workTree string) string {
 	if h.Main || (workTree != "" && filepath.Clean(h.Path) == filepath.Clean(workTree)) {
 		return "HEAD"

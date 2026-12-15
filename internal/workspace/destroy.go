@@ -128,7 +128,9 @@ func WithPluginRecordBaseDir(dir string) DestroyOption {
 // instance directory: write records the released items the removal lets go,
 // in niwa's host store. When write fails the directory is kept and the
 // destroy returns an *UnwrittenRemovalRecordError, so a released item never
-// goes without a record that outlives it.
+// goes without a record that outlives it. Reap and retire don't use it: they
+// write their record in the pass (internal/cli/pass_act.go) before the
+// worktree walk, and take it back when a later step keeps the instance.
 func WithRemovalRecord(write func() error) DestroyOption {
 	return func(o *destroyOptions) { o.removalRecord = write }
 }
