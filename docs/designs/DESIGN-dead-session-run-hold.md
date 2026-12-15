@@ -95,9 +95,9 @@ instance's run.
 
 ## Considered Options
 
-Resolved inline. ### Decision 1: Who answers whether an ended session's run still needs its instance
+### Decision 1: Who answers whether an ended session's run still needs its instance
 
-The gate asks one question, "does anything still need this path?", and gets
+Resolved inline. The gate asks one question, "does anything still need this path?", and gets
 one answer. Today koto supplies all of it. Three parties could supply the
 part koto can't see: the gate's own command could stop asking koto about
 runs, koto could learn which session owns each run, or niwa could hand the
@@ -150,9 +150,9 @@ would also need its own reading of whether a session is alive, which is
 the new liveness fact the PRD rules out, and would disagree with niwa's
 whenever the two readings drift.
 
-Resolved inline. ### Decision 2: The form of the finding
+### Decision 2: The form of the finding
 
-niwa has to carry one bit across a shell command to koto, in a way the
+Resolved inline. niwa has to carry one bit across a shell command to koto, in a way the
 session being removed can't set. The gate's command already receives
 niwa-built environment values, so the question is the name, the value, how
 the command passes it on, and what koto accepts.
@@ -191,9 +191,9 @@ would then act on a value any caller's environment could carry, including
 a person's shell. A flag the workspace command adds on purpose keeps the
 decision visible in one line of configuration.
 
-Resolved inline. ### Decision 3: What becomes of a removed instance's run
+### Decision 3: What becomes of a removed instance's run
 
-Once the path is gone, the run's execution directory no longer exists. The
+Resolved inline. Once the path is gone, the run's execution directory no longer exists. The
 run could be closed by niwa, closed by koto, or left alone.
 
 #### Chosen: leave the run alone
