@@ -133,8 +133,8 @@ removal's record names it, and anything else unique in the unit still keeps.
 - Who may make a release. That belongs with who may approve a teardown, which
   is decided separately; this work leaves a place for the check and leaves it
   open.
-- Making `niwa cleanup` and `niwa destroy` as strict as the automatic reap.
-  That follows once this route has reached hosts.
+- Making hand removal as strict as the automatic reap. That follows once
+  this route has reached hosts.
 - Any change to the existing waive-everything route, or any new option or
   setting that waives the check for a whole instance or a whole repository.
 - Teaching the automatic checks to recognise this squash-merge case on their
