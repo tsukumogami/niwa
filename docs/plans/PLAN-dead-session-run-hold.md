@@ -1,6 +1,6 @@
 ---
 schema: plan/v2
-status: Draft
+status: Active
 execution_mode: multi-pr
 split_mode_source: intent
 split_rationale: |
@@ -18,7 +18,7 @@ step_count: 4
 
 ## Status
 
-Draft
+Active
 
 ## Scope Summary
 
