@@ -147,7 +147,8 @@ was, and the session isn't retasked.
 - Stronger enforcement. The record stays advisory, as the authority-grants
   requirements already state; this feature changes what the record says, not
   what stops a session that ignores it.
-- Changing a session's permission mode, which `niwa mode set` already covers.
+- Changing a session's permission mode, which already has its own
+  after-launch change.
 
 ## References
 
