@@ -131,7 +131,7 @@ func removalMode(f clidoc.ModeFact) removal.SessionMode {
 	if f.Unreadable {
 		return removal.SessionMode{Unreadable: true}
 	}
-	m := removal.SessionMode{Value: f.Value, SetBy: f.SetBy}
+	m := removal.SessionMode{Value: f.Value, SetBy: f.SetBy, Attribution: f.Attribution}
 	if t, err := time.Parse(time.RFC3339, f.SetAt); err == nil {
 		m.SetAt = t
 	}

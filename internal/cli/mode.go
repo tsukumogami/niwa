@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -109,6 +110,11 @@ type modeDoc struct {
 	Via     string         `json:"via,omitempty"`
 	SetAt   string         `json:"set_at,omitempty"`
 	Changed bool           `json:"changed"`
+	// Attribution is who set the mode in force, as niwa placed them; left
+	// out when the record holds none. Unverified marks a person's change
+	// recorded without one.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unverified  bool                     `json:"unverified,omitempty"`
 }
 
 func runModeSet(cmd *cobra.Command, args []string) error {
@@ -291,13 +297,15 @@ func recordMode(ctx context.Context, out io.Writer, jsonOut bool, root string, c
 	session := sessionIdentity(c)
 	if jsonOut {
 		return clidoc.Encode(out, modeDoc{
-			Schema:  clidoc.KindMode,
-			Session: session,
-			Mode:    fact.Value,
-			SetBy:   fact.SetBy,
-			Via:     fact.Via,
-			SetAt:   fact.SetAt,
-			Changed: changed,
+			Schema:      clidoc.KindMode,
+			Session:     session,
+			Mode:        fact.Value,
+			SetBy:       fact.SetBy,
+			Via:         fact.Via,
+			SetAt:       fact.SetAt,
+			Changed:     changed,
+			Attribution: fact.Attribution,
+			Unverified:  fact.Unverified,
 		})
 	}
 	if changed {

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/jobstate"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -383,6 +384,9 @@ func stampReaped(kind string, rec *workspace.LaunchRecord) {
 type retireResult struct {
 	Removed bool
 	Outcome unitOutcome
+	// MarkedBy is the attribution on the mark niwa retire wrote, nil when
+	// the mark carries none.
+	MarkedBy *attribution.Attribution
 }
 
 // oneUnitJobsRoot is the Claude Code jobs root a one-unit command reads: the

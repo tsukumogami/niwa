@@ -104,13 +104,13 @@ func TestReadSessionStateRefusesASchemaItDoesntKnow(t *testing.T) {
 	}
 }
 
-// Every write against a file of a newer schema is refused, names the
-// schema, and leaves the file byte for byte, with nothing set aside. v3 here
-// is a shape this niwa can't even parse.
+// Every write against a file of a schema newer than v2 is refused, names the
+// schema, and leaves the file byte for byte, with nothing set aside. One v3
+// file here is a shape this niwa can't even parse, the other one it could.
 func TestSessionStateWritesRefuseANewerSchema(t *testing.T) {
 	files := map[string]string{
-		"niwa.session-state/v2": v2StateFile,
-		"niwa.session-state/v3": `{"schema":"niwa.session-state/v3","session_id":"` + stateSID + `","ledger":{"entries":[]}}`,
+		"niwa.session-state/v3":         `{"schema":"niwa.session-state/v3","session_id":"` + stateSID + `","ledger":{"entries":[]}}`,
+		"niwa.session-state/v3 (as v2)": strings.Replace(v2StateFile, SessionStateSchemaV2, "niwa.session-state/v3", 1),
 	}
 	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	ctx := context.Background()
@@ -164,7 +164,7 @@ func TestSessionStateWritesRefuseANewerSchema(t *testing.T) {
 				if !errors.Is(err, ErrSessionStateNewer) {
 					t.Fatalf("err = %v; want ErrSessionStateNewer", err)
 				}
-				if !strings.Contains(err.Error(), schema) {
+				if want, _, _ := strings.Cut(schema, " "); !strings.Contains(err.Error(), want) {
 					t.Errorf("err = %q; want it to name %s", err, schema)
 				}
 				if called != nil && *called {
@@ -200,9 +200,10 @@ func TestUpdateSessionStateStillSetsAsideASchemaThatIsntNewer(t *testing.T) {
 	}
 }
 
-// Every write produces a v1 file with no v2 field in it, and a write that
-// tries to add one is refused.
-func TestSessionStateWritesStayV1(t *testing.T) {
+// Every write that adds no fact needing v2 produces a v1 file with no v2
+// field in it: the four ledger kinds a v1 file holds, a mode with no
+// attribution, a checkpoint and a move.
+func TestSessionStateWritesWithNoV2FactStayV1(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	at := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
@@ -230,18 +231,6 @@ func TestSessionStateWritesStayV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoV2Field(t, data)
-
-	// What only v2 holds can't be written.
-	if err := AppendSessionLedger(ctx, root, moved, "t", LedgerKindOutsideResume, at); err == nil {
-		t.Error("appended an outside-resume entry")
-	}
-	if _, err := UpdateSessionState(ctx, root, moved, "t", setMode("interactive", ModeSetByAgent, ModeViaInSessionTurn)); err == nil {
-		t.Error("wrote an agent's change with a via")
-	}
-	after, _ := os.ReadFile(filepath.Join(SessionStateDir(root), moved+".json"))
-	if !bytes.Equal(data, after) {
-		t.Error("a refused v2 field changed the file")
-	}
 }
 
 // assertNoV2Field fails unless data is a v1 file holding none of v2's fields:
@@ -289,8 +278,8 @@ func TestSessionStateSchemaVersion(t *testing.T) {
 			t.Errorf("%q = %d, %v; want %d", schema, n, ok, want)
 		}
 	}
-	if newerSessionStateSchema(SessionStateSchema) || !newerSessionStateSchema(SessionStateSchemaV2) {
-		t.Error("newer: v1 must not be newer, v2 must be")
+	if newerSessionStateSchema(SessionStateSchema) || newerSessionStateSchema(SessionStateSchemaV2) || !newerSessionStateSchema("niwa.session-state/v3") {
+		t.Error("newer: v1 and v2 must not be newer, v3 must be")
 	}
 }
 
@@ -314,10 +303,12 @@ func TestUpdateSessionStateSetsAsideATruncatedV2File(t *testing.T) {
 	}
 }
 
-// A v2 file that fails v2's own strict read is still a newer niwa's file:
-// every write refuses it and leaves it byte for byte, never set aside.
-func TestSessionStateWritesRefuseAV2FileThatFailsItsRead(t *testing.T) {
-	data := []byte(strings.Replace(v2StateFile, `"kind": "outside-resume"`, `"kind": "something-new"`, 1))
+// A file of a newer schema than v2 that fails its strict read is still a
+// newer niwa's file: every write refuses it and leaves it byte for byte,
+// never set aside.
+func TestSessionStateWritesRefuseANewerFileThatFailsItsRead(t *testing.T) {
+	v3 := strings.Replace(v2StateFile, SessionStateSchemaV2, "niwa.session-state/v3", 1)
+	data := []byte(strings.Replace(v3, `"kind": "outside-resume"`, `"kind": "something-new"`, 1))
 	if bytes.Equal(data, []byte(v2StateFile)) {
 		t.Fatal("the fixture didn't change")
 	}
@@ -340,11 +331,11 @@ func TestSessionStateWritesRefuseAV2FileThatFailsItsRead(t *testing.T) {
 			root := t.TempDir()
 			path := writeStateBytes(t, root, stateSID, data, 0o600)
 			if _, err := ReadSessionState(root, stateSID); err == nil {
-				t.Fatal("the bogus v2 file read")
+				t.Fatal("the bogus v3 file read")
 			}
 			err := write(root)
-			if !errors.Is(err, ErrSessionStateNewer) || !strings.Contains(err.Error(), SessionStateSchemaV2) {
-				t.Fatalf("err = %v; want ErrSessionStateNewer naming %s", err, SessionStateSchemaV2)
+			if !errors.Is(err, ErrSessionStateNewer) || !strings.Contains(err.Error(), "niwa.session-state/v3") {
+				t.Fatalf("err = %v; want ErrSessionStateNewer naming niwa.session-state/v3", err)
 			}
 			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, data) {
 				t.Errorf("the file changed: %q, %v", after, err)

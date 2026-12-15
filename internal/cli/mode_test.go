@@ -225,7 +225,7 @@ func TestModeSetTextOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "already interactive") || !strings.Contains(out, "set by person (outside)") {
+	if !strings.Contains(out, "already interactive") || !strings.Contains(out, "set by person (outside, unverified)") {
 		t.Errorf("text = %q", out)
 	}
 }
