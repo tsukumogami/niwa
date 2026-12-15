@@ -107,8 +107,8 @@ gate and these refusals will grow with it.
   session has ended and left no process to be removed even though a koto run
   under it never finished, so that I don't have to force removals or clear
   directories by hand.
-- As a coordinator tearing down a unit I dispatched, I want the teardown to
-  remove the unit without forcing when its worker stopped mid-workflow, so
+- As a coordinator tearing down a unit I dispatched with retire, I want the
+  teardown to remove the unit without forcing when its worker stopped mid-workflow, so
   that I don't report a stuck unit that is really finished.
 - As a workspace owner who points cleanup at a worker that is still running,
   I want the removal refused with the running session named, so that I can't
@@ -173,13 +173,14 @@ Three terms carry through the requirements:
   can't be checked, or koto doesn't answer before the
   gate's timeout. The kept line carries koto's own reason, the same with
   and without the finding.
-- **R8. Which steps give the finding.** The reap, a person's retire of
-  one unit, cleanup and destroy give the finding when,
-  for that removal, they have read the three facts and found every mapped
-  session ended. A coordinator's teardown runs retire or cleanup, so it gets
-  the same treatment. A step that doesn't read all three facts for
-  the path, such as the worktree sweep or the discard of a staged review,
-  gives no finding. A unit let go because its session is stopped on a
+- **R8. Which steps give the finding.** The reap and a person's retire of
+  one unit give the finding when, for that removal, their evaluation has
+  read the three facts and found every mapped session ended. A
+  coordinator's teardown that runs retire gets the same treatment. A step
+  that doesn't read all three facts before it asks the gate gives no
+  finding: cleanup and destroy ask the gate before their own process
+  listing, and the worktree sweep and the discard of a staged review read
+  none of them. Each of those answers as today. A unit let go because its session is stopped on a
   mark, rather than ended, gives no finding either: its gate answers as
   today. The age backstop gives none: it only takes an instance no session
   mapping names, so there is no mapped session to read as ended.
@@ -217,7 +218,9 @@ on disk after the step.
   niwa reads as ended and which has no process in it, is removed by a reap.
   Afterwards `koto session list --state` shows the run with the state it
   had before the reap, and the run's log reads the same as before.
-- [ ] The same setup is removed by cleanup, and by destroy.
+- [ ] The same setup is removed by a person's retire of that unit.
+- [ ] The same setup is kept by cleanup and by destroy, with koto's
+  unfinished-run line as the reason, as before the change.
 - [ ] The same setup with its mapped session still running is not removed
   by cleanup, and the refusal names the running session.
 - [ ] The same setup with its session stopped but still listed as
@@ -296,6 +299,11 @@ on disk after the step.
   run's instance.** Such a session is resumable, so it isn't ended under
   the three facts and gets no finding. Teardowns stop needing force only
   once the session reads gone.
+- **Cleanup and destroy keep their current answer.** Each asks the gate
+  before it has read all three facts, and giving them the finding would
+  need a new read or a reordering that changes which refusal they print.
+  A teardown that should benefit runs retire, which already reads all
+  three.
 
 - **niwa's finding is what lets the run go, not koto's own reading.** koto
   could instead learn which agent session owns each run and decide for

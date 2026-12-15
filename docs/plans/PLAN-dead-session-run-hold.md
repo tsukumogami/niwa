@@ -66,13 +66,14 @@ scratch workspace once all three are released.
 
 ### Step 2: niwa tells the removal gate when every mapped session has ended
 
-**Goal**: In tsukumogami/niwa, every gate environment carries `NIWA_REMOVE_SESSIONS_ENDED`, set by niwa before any workspace-listed name: `1` when the step's own liveness read found every mapped session gone on all three facts, empty otherwise. Reap, retire, cleanup, destroy and destroy-workspace pass `1` only from that read; the age backstop (which only takes instances no mapping names), the worktree sweep and the staged-review discard always pass it empty. Config loading refuses the name in `[session.before_remove].env`.
+**Goal**: In tsukumogami/niwa, every gate environment carries `NIWA_REMOVE_SESSIONS_ENDED`, set by niwa before any workspace-listed name: `1` when the step's own liveness read found every mapped session gone on all three facts, empty otherwise. Reap and retire pass `1` only from that read; the age backstop (which only takes instances no mapping names), cleanup, destroy, destroy-workspace (which ask the gate before reading all three facts), the worktree sweep and the staged-review discard always pass it empty. Config loading refuses the name in `[session.before_remove].env`.
 
 **Acceptance Criteria**:
 
 - [ ] A shared helper, `sessionsEnded(unit)` in `internal/cli/pass_act.go`, derives the bit from the caller's own read: true only when the unit has at least one mapped session and its `Unit.Liveness` is `LivenessGone`; a marked unit let go as `LivenessStopped` gets false.
 - [ ] A stub gate that dumps its environment shows `NIWA_REMOVE_SESSIONS_ENDED=1` for reap and retire of an instance whose one mapped session reads gone on all three facts, and an empty value for an instance with no mapped session, with two sessions of which one is live, and with a session whose state can't be read.
-- [ ] Cleanup, destroy and destroy-workspace set it to `1` only after their own reads of the agent record, a rooted worker and the process listing have all run and read gone; a test that makes any one read live or unreadable sees an empty value or a refusal before the gate.
+- [ ] Cleanup, destroy and destroy-workspace pass it empty in every case, and their order of reads and refusals is unchanged.
+- [ ] A reap makes the same number of process listings and session reads with and without the change.
 - [ ] The age backstop, the worktree sweep, the staged-review discard and the discard's rollback in `watch.go` pass it empty in every case.
 - [ ] A test pins the gate's environment to its allow-list: with extra variables set in niwa's own environment, a stub gate that dumps its environment sees only `PATH`, `HOME`, niwa's own values and the listed names that are set.
 - [ ] With `NIWA_REMOVE_SESSIONS_ENDED=1` in niwa's own environment and the name listed nowhere, an instance whose session is live is refused before the gate with a message naming the session, and the stub gate records no invocation.

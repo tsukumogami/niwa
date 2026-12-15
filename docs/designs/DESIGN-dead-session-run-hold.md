@@ -219,13 +219,15 @@ lose data instead of just a directory.
 ## Decision Outcome
 
 niwa hands its liveness answer to the gate. After its removal rule lets a
-unit go, the steps that read all three facts for a mapped session (reap,
-retire, cleanup and destroy) set `NIWA_REMOVE_SESSIONS_ENDED=1` in the
+unit go, the two steps whose evaluation reads all three facts for a
+mapped session before the gate (reap and retire) set `NIWA_REMOVE_SESSIONS_ENDED=1` in the
 gate's environment when every mapped session reads gone. With no mapped
 session, a mixed set, or a session whose state can't be read, the value is
-empty. The age backstop, which only takes instances no mapping names, the
-worktree sweep and the discard of a staged review always pass it
-empty, since they don't read the facts.
+empty. Every other step always passes it empty: the age backstop, which
+only takes instances no mapping names; cleanup and destroy, which ask the
+gate before their own process listing; and the worktree sweep and the
+discard of a staged review, which read none of the facts. Those steps keep
+today's answer, so the change adds no read and reorders nothing.
 
 dot-niwa's command turns exactly `1` into `koto session needed
 --owner-ended`. Under that flag koto doesn't keep a path for a run that
@@ -275,8 +277,8 @@ liveness read produced in the same call:
 | reap (`pass_act.go`, the gate calls at lines 381 and 384) | `sessionsEnded(unit)` on the unit that evaluation let go |
 | reap-backstop (`pass_act.go`) | always false: the backstop takes only instances no mapping names, and reads two of the facts through `guardLiveness` |
 | retire (`reapOneUnit`) | `sessionsEnded(unit)`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
-| cleanup | its own reads of the agent record, a rooted worker and the process listing; the process listing already runs before the gate today, and the change asserts in a test that all three have run before the bit is set |
-| destroy, destroy-workspace | the shared preflight, only when it read all three facts for every mapped session; otherwise false |
+| cleanup (`cleanup.go`) | always false: the gate is asked at line 538, before the process listing at line 551 |
+| destroy, destroy-workspace (`destroy_preflight.go`) | always false: the preflight reads only whether Claude lists a mapped session as running |
 | worktree-sweep (`reap_worktrees.go`), watch-discard (`watch_discard.go`, and the rollback through `discardStagedRecord` in `watch.go`) | always false |
 
 A unit with no mapped session gets false. So does any unit where one
@@ -329,7 +331,7 @@ The pieces land in an order where each is inert until the next arrives.
    session-hooks guide). Add the environment value, the refused name, and
    the per-step source of the bit. Test that only the steps listed above
    set it, that a listed or inherited value never reaches the command, and
-   that destroy and cleanup set it only after reading all three facts.
+   that cleanup and destroy always pass it empty.
    Released alone, the current command ignores the value.
 3. **dot-niwa: the command.** Pass the flag, once the koto pin carries a
    koto with it. The pin belongs to the session-authority change, so this
@@ -396,8 +398,9 @@ before printing it.
 
 ### Positive
 
-- Drains and teardowns of finished workers remove their instances without
-  force, and the run they left stays readable.
+- Reaps and retires of finished workers remove their instances without
+  force, and the run they left stays readable. Cleanup and destroy keep
+  today's answer.
 - The unreadable keep and the continued-elsewhere release are unchanged.
 - koto's answer stops calling an unfinished run "running" and tells the
   reader how to release it.
