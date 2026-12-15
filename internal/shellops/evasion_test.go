@@ -4,9 +4,48 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// classifyCPUBound is the CPU time one Classify call may take on the worst
+// inputs MaxInput admits. It guards a real property: the gate classifies
+// every Bash call before it runs, so a line built to make the walk's work
+// grow faster than its length (work the step and expansion budgets don't
+// count) must not stall it. Such work, quadratic in these inputs, takes from
+// several seconds to tens of seconds; the slowest input here takes about a
+// third of a second of CPU under the race detector, and about twice that on
+// a host with three times more busy threads than cores. The bound is CPU
+// time, not wall time, so a loaded runner, which delays the call but doesn't
+// make it do more work, doesn't trip it.
+const classifyCPUBound = 2 * time.Second
+
+// classifyCost runs Classify on cmd and returns its result, the CPU time the
+// process used meanwhile and the bytes it allocated. The CPU time counts
+// every thread, the garbage collector's included, so it reads a little over
+// the walk's own; no test in this package runs in parallel with another.
+func classifyCost(t *testing.T, cmd string) (Result, time.Duration, uint64) {
+	t.Helper()
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := processCPU(t)
+	r := Classify(cmd, testOpts())
+	cpu := processCPU(t) - start
+	runtime.ReadMemStats(&after)
+	return r, cpu, after.TotalAlloc - before.TotalAlloc
+}
+
+// processCPU is the user and system CPU time this process has used.
+func processCPU(t *testing.T) time.Duration {
+	t.Helper()
+	var ru syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &ru); err != nil {
+		t.Fatalf("getrusage: %v", err)
+	}
+	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+}
 
 // doublingInput builds v0=x, then vN="$v(N-1)$v(N-1)" up to levels, then
 // runs $v<levels> and a merge: a few hundred input bytes whose last value
@@ -85,20 +124,13 @@ func TestResolvedValueSizeCap(t *testing.T) {
 			if len(cmd) > MaxInput {
 				t.Fatalf("input is %d bytes, want at most MaxInput", len(cmd))
 			}
-			runtime.GC()
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			start := time.Now()
-			r := Classify(cmd, testOpts())
-			elapsed := time.Since(start)
-			runtime.ReadMemStats(&after)
-			alloc := after.TotalAlloc - before.TotalAlloc
-			t.Logf("%s: %d input bytes, %v, %d KB allocated, %q", levels, len(cmd), elapsed, alloc>>10, summary(r))
+			r, cpu, alloc := classifyCost(t, cmd)
+			t.Logf("%s: %d input bytes, %v CPU, %d KB allocated, %q", levels, len(cmd), cpu, alloc>>10, summary(r))
 			if !r.Unresolved() {
 				t.Errorf("Classify(%s) = %q, want an unresolved operation", levels, summary(r))
 			}
-			if elapsed > time.Second {
-				t.Errorf("Classify(%s) took %v, want well under a second", levels, elapsed)
+			if cpu > classifyCPUBound {
+				t.Errorf("Classify(%s) took %v of CPU, want at most %v", levels, cpu, classifyCPUBound)
 			}
 			if alloc > 64<<20 {
 				t.Errorf("Classify(%s) allocated %d MB, want at most 64 MB", levels, alloc>>20)
@@ -203,17 +235,10 @@ func TestWordListsStayLinear(t *testing.T) {
 			if len(tc.cmd) > MaxInput {
 				t.Fatalf("input is %d bytes, want at most MaxInput", len(tc.cmd))
 			}
-			runtime.GC()
-			var before, after runtime.MemStats
-			runtime.ReadMemStats(&before)
-			start := time.Now()
-			r := Classify(tc.cmd, testOpts())
-			elapsed := time.Since(start)
-			runtime.ReadMemStats(&after)
-			alloc := after.TotalAlloc - before.TotalAlloc
-			t.Logf("%s: %d input bytes, %v, %d KB allocated, %q", tc.name, len(tc.cmd), elapsed, alloc>>10, summary(r))
-			if elapsed > time.Second {
-				t.Errorf("Classify(%s) took %v, want well under a second", tc.name, elapsed)
+			r, cpu, alloc := classifyCost(t, tc.cmd)
+			t.Logf("%s: %d input bytes, %v CPU, %d KB allocated, %q", tc.name, len(tc.cmd), cpu, alloc>>10, summary(r))
+			if cpu > classifyCPUBound {
+				t.Errorf("Classify(%s) took %v of CPU, want at most %v", tc.name, cpu, classifyCPUBound)
 			}
 			if alloc > 64<<20 {
 				t.Errorf("Classify(%s) allocated %d MB, want at most 64 MB", tc.name, alloc>>20)
