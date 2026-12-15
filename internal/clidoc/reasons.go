@@ -216,6 +216,16 @@ var reasons = []Reason{
 	{ReasonRepoUnknown, "The instance's configuration lists no repository of that name."},
 	{ReasonRepoCloned, "The repository is already cloned."},
 	{ReasonRepoPathOccupied, "The repository's directory exists and isn't empty, or it or its group directory is a symlink."},
+
+	// niwa watch decide's words. A watcher pass holding the workspace's
+	// watch lock past the wait is busy.
+	{"not-eligible", "The caller isn't the developer at a terminal: it runs in a staged session or inside a staged instance, in a session a niwa launch started, or niwa can't tell."},
+	{"not-waiting", "The staged session has no open question addressed to it, or koto can't read one."},
+	{"stop-unconfirmed", "niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store."},
+	{"store-tampered", "The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record."},
+	{"copy-limit", "The koto store or the exported docs/ tree is over 4096 entries or 64 MiB."},
+	{"koto-failed", "koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read."},
+	{"already-decided", "The staged document was decided already; decide finished any step left undone and recorded no new decision."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page

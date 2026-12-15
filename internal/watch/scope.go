@@ -1,6 +1,9 @@
 package watch
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // WorkspaceScope decides whether a PR's repository belongs to the developer's
 // niwa workspace. It supports two membership forms so it maps cleanly onto
@@ -38,6 +41,35 @@ func (s *WorkspaceScope) Contains(owner, repo string) bool {
 		return true
 	}
 	return s.wholeOrgs[strings.ToLower(owner)]
+}
+
+// DocumentRepos is the set of repositories the document source polls, as
+// sorted RepoKey values: every exact repository, plus each of applied (an
+// "owner/repo" an apply recorded in an instance) that the scope contains. A
+// whole-org source can't be listed without an organization call on every
+// pass, so its repositories come in only through applied, which is read
+// locally. An applied entry outside the scope or not of the owner/repo form
+// is dropped, and a repository named twice is kept once.
+func (s *WorkspaceScope) DocumentRepos(applied []string) []string {
+	if s == nil {
+		return nil
+	}
+	set := s.RepoSet()
+	for _, r := range applied {
+		owner, repo, ok := strings.Cut(r, "/")
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") {
+			continue
+		}
+		if s.Contains(owner, repo) {
+			set[RepoKey(owner, repo)] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // RepoSet returns the exact-repo membership map for use with Select. A
