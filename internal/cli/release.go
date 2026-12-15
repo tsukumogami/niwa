@@ -271,7 +271,7 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 		Item:        item,
 		Commit:      commit,
 		Proof:       verdict.Proof,
-		APIBase:     github.NewAPIClient("").BaseURL,
+		APIBase:     os.Getenv("NIWA_GITHUB_API_URL"),
 		Checked:     true,
 		ReleasedBy:  releaseAttribution(ctx, root),
 		NiwaVersion: buildinfo.Version(),

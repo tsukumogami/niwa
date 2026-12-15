@@ -361,9 +361,10 @@ func syncDir(dir string) error {
 }
 
 // Remove deletes the instance's release file. A missing file is no error.
-// Every removal of an instance calls it once the instance is gone, and niwa
-// create calls it for a new instance, so a release never outlives the
-// instance it was made for.
+// The destroy path (workspace.DestroyPlan.Remove) calls it once the
+// instance directory is gone. A file another removal path leaves behind
+// releases nothing in a later instance of the same name, since Load binds
+// every file to the instance's creation time.
 func Remove(home, workspaceRoot, instance string) error {
 	if home == "" || !validInstance(instance) {
 		return nil

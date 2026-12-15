@@ -234,9 +234,6 @@ func (p *DestroyPlan) Remove(at string) error {
 		return err
 	}
 
-	// Prune the records and withdraw the trust grant this instance owns
-	// before removing the directory. An instance prepared under
-	// leave_user_config gets neither.
 	// The removal record comes before anything is changed for this
 	// removal, so a write that fails leaves the instance as it was.
 	if p.o.removalRecord != nil {
@@ -245,6 +242,9 @@ func (p *DestroyPlan) Remove(at string) error {
 		}
 	}
 
+	// Prune the records and withdraw the trust grant this instance owns
+	// before removing the directory. An instance prepared under
+	// leave_user_config gets neither.
 	p.trust.pruneRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
 	p.trust.apply(p.o.reporter)
 
