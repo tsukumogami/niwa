@@ -641,6 +641,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerDispatchInterruptSteps(ctx)
 	registerDispatchSpillSteps(ctx)
 	registerReapLossScanSteps(ctx)
+	registerReleaseSteps(ctx)
 	registerReapSessionKeepSteps(ctx)
 	registerDispatchLineageSteps(ctx)
 	registerNiwaResumeSteps(ctx)

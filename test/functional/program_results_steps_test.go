@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -102,6 +103,15 @@ func lastDocument(ctx context.Context) (*testState, map[string]any, error) {
 func field(doc map[string]any, path string) (any, bool) {
 	var cur any = doc
 	for _, part := range strings.Split(path, ".") {
+		// A numeric part indexes an array.
+		if arr, ok := cur.([]any); ok {
+			i, err := strconv.Atoi(part)
+			if err != nil || i < 0 || i >= len(arr) {
+				return nil, false
+			}
+			cur = arr[i]
+			continue
+		}
 		obj, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false

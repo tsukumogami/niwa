@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // ResolveInstanceTarget determines the absolute path of the target instance
@@ -101,6 +102,11 @@ type destroyOptions struct {
 	// Code's plugin registry. Empty means the real ~/.claude. It exists for
 	// tests, which point the prune at a t.TempDir.
 	pluginRecordBaseDir string
+
+	// removalRecord, when set, writes the removal record of the released
+	// items the removal lets go. It runs right before the directory is
+	// removed, after every other check, and an error keeps the directory.
+	removalRecord func() error
 }
 
 // DestroyOption configures a DestroyInstance call.
@@ -117,6 +123,25 @@ func WithDestroyReporter(r *Reporter) DestroyOption {
 func WithPluginRecordBaseDir(dir string) DestroyOption {
 	return func(o *destroyOptions) { o.pluginRecordBaseDir = dir }
 }
+
+// WithRemovalRecord makes the destroy call write before it removes the
+// instance directory: write records the released items the removal lets go,
+// in niwa's host store. When write fails the directory is kept and the
+// destroy returns an *UnwrittenRemovalRecordError, so a released item never
+// goes without a record that outlives it.
+func WithRemovalRecord(write func() error) DestroyOption {
+	return func(o *destroyOptions) { o.removalRecord = write }
+}
+
+// UnwrittenRemovalRecordError is a destroy that kept the instance because
+// its removal record couldn't be written.
+type UnwrittenRemovalRecordError struct{ Err error }
+
+func (e *UnwrittenRemovalRecordError) Error() string {
+	return fmt.Sprintf("the removal record couldn't be written, so the instance was kept: %v", e.Err)
+}
+
+func (e *UnwrittenRemovalRecordError) Unwrap() error { return e.Err }
 
 // DestroyInstance validates that dir is a proper instance directory directly
 // under workspaceRoot, prunes the Claude Code plugin records owned by that
@@ -212,6 +237,14 @@ func (p *DestroyPlan) Remove(at string) error {
 	// Prune the records and withdraw the trust grant this instance owns
 	// before removing the directory. An instance prepared under
 	// leave_user_config gets neither.
+	// The removal record comes before anything is changed for this
+	// removal, so a write that fails leaves the instance as it was.
+	if p.o.removalRecord != nil {
+		if err := p.o.removalRecord(); err != nil {
+			return &UnwrittenRemovalRecordError{Err: err}
+		}
+	}
+
 	p.trust.pruneRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
 	p.trust.apply(p.o.reporter)
 
@@ -219,7 +252,23 @@ func (p *DestroyPlan) Remove(at string) error {
 		return fmt.Errorf("removing instance directory: %w", err)
 	}
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
+	removeInstanceReleases(p.root, p.dir, p.o.reporter)
 	return nil
+}
+
+// removeInstanceReleases removes the release file niwa kept for the instance
+// at dir once the instance is gone, beside its ledger. A failure is reported
+// and never fails the destroy: a leftover file is bound to the removed
+// instance's creation time, so it releases nothing in a later instance of
+// the same name.
+func removeInstanceReleases(root, dir string, r *Reporter) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	if err := release.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
+		r.Warn("could not remove the releases of %s: %v", filepath.Base(dir), err)
+	}
 }
 
 // removeInstanceLedger removes the ledger niwa kept for the instance at dir

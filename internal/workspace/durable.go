@@ -39,6 +39,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // HeadPRState is a forge's answer about the pull requests whose head is a
@@ -78,6 +80,10 @@ type ScanOption func(*scanConfig)
 type scanConfig struct {
 	forge          Forge
 	networkTimeout time.Duration
+
+	// releases are the instance's releases (WithReleases); the zero set
+	// releases nothing.
+	releases release.Set
 
 	// git builds every git call the scan makes, the git version read
 	// included: nothing in the scan starts git any other way. It is the only
@@ -188,6 +194,15 @@ const DefaultScanNetworkTimeout = 20 * time.Second
 // be deleted.
 func WithForge(f Forge) ScanOption {
 	return func(c *scanConfig) { c.forge = f }
+}
+
+// WithReleases lets the scan honour the instance's releases: a branch whose
+// commits aren't durable, but that a release made for its current tip
+// covers, is listed in RepoScan.Released instead of as a loss. The caller
+// loads the set from niwa's host store; the scan reads nothing else for it
+// and makes no forge call because of it.
+func WithReleases(s release.Set) ScanOption {
+	return func(c *scanConfig) { c.releases = s }
 }
 
 // WithNetworkTimeout overrides DefaultScanNetworkTimeout.
@@ -579,14 +594,14 @@ func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*rem
 			if live {
 				if isAncestor(cfg, dir, sha, tip) {
 					ahead := countRange(cfg, dir, sha, tip)
-					return LossUnpushedCommits, fmt.Sprintf("%s; %s beyond %s/%s not pushed", base, commits(ahead), r.name, n)
+					return LossUnpushedCommits, fmt.Sprintf("%s; %s beyond %s/%s not pushed", base, commits(ahead), r.name, n) + pushedNotMatched(branch, upstream)
 				}
 				if !hasCommit(cfg, dir, sha) {
 					return LossUnverified, fmt.Sprintf("%s; %s/%s has commits this clone hasn't fetched, so whether it holds these couldn't be checked", base, r.name, n)
 				}
-				return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s has diverged from this branch", base, r.name, n)
+				return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s has diverged from this branch", base, r.name, n) + pushedNotMatched(branch, upstream)
 			}
-			return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s no longer exists on the remote", base, r.name, n)
+			return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s no longer exists on the remote", base, r.name, n) + pushedNotMatched(branch, upstream)
 		}
 	}
 
@@ -594,6 +609,20 @@ func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*rem
 		return LossUnverified, base + "; " + strings.Join(unreachable, "; ")
 	}
 	return LossLocalOnlyBranch, base + "; no remote branch holds them"
+}
+
+// pushedNotMatched is what a finding adds for a branch a remote held, one
+// with an upstream configured, whose commits the remote branch no longer
+// holds and the default branch doesn't hold by ancestry or content: the
+// usual shape of a commit a squash merge landed after later commits
+// rewrote the same lines. It names the release route for that one branch.
+// A branch with no upstream, and a detached HEAD, get nothing: nothing says
+// they were ever pushed.
+func pushedNotMatched(branch, upstream string) string {
+	if branch == "" || upstream == "" {
+		return ""
+	}
+	return fmt.Sprintf("; pushed but not matched by content: if a merged pull request holds these commits, release branch %s with niwa release add", branch)
 }
 
 // landedByContent reports whether every change tip carries relative to its

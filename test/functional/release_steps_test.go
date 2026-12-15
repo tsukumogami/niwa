@@ -1,0 +1,331 @@
+package functional
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/cucumber/godog"
+)
+
+// registerReleaseSteps wires the steps the release scenarios use: a branch
+// pushed and then squash-merged on the local git server, with the pull
+// request's last head kept at refs/pull/<n>/head, and a fake GitHub API
+// that answers the release check's pull request reads and compare calls
+// from that bare repository and logs every request.
+func registerReleaseSteps(ctx *godog.ScenarioContext) {
+	ctx.Step(`^repo "([^"]*)" of the dispatch instance has its origin at source repo "([^"]*)"$`, repoHasItsOriginAtSourceRepo)
+	ctx.Step(`^a fake forge serves source repo "([^"]*)" as "([^"]*)"$`, aFakeForgeServes)
+	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is pushed and squash-merged as pull request (\d+)$`, branchIsPushedAndSquashMerged)
+	ctx.Step(`^pull request (\d+) is open with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head$`, pullRequestIsOpen)
+	ctx.Step(`^the fake forge saw a read of pull request (\d+) and (\d+) compare calls?$`, theFakeForgeSaw)
+	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is deleted, with "([^"]*)" checked out$`, branchIsDeleted)
+	ctx.Step(`^the output names the worker's instance$`, theOutputNamesTheWorkersInstance)
+	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
+		if f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge); ok {
+			f.srv.Close()
+		}
+		return ctx, err
+	})
+}
+
+type fakeForgeKey struct{}
+
+// fakeForge is a GitHub API that knows one repository, backed by a bare
+// repository on the local git server.
+type fakeForge struct {
+	srv      *httptest.Server
+	bare     string // the bare repository's path
+	fullName string // owner/repo
+
+	mu    sync.Mutex
+	pulls map[int]fakePull
+	log   []string
+}
+
+type fakePull struct {
+	merged  bool
+	baseSHA string
+	headSHA string
+}
+
+func forgeFrom(ctx context.Context) (*fakeForge, error) {
+	f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge)
+	if !ok {
+		return nil, fmt.Errorf("no fake forge is running")
+	}
+	return f, nil
+}
+
+var (
+	forgePullRe    = regexp.MustCompile(`^/repos/([^/]+/[^/]+)/pulls/(\d+)$`)
+	forgeCompareRe = regexp.MustCompile(`^/repos/([^/]+/[^/]+)/compare/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$`)
+)
+
+func (f *fakeForge) handle(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	f.log = append(f.log, r.Method+" "+r.URL.Path)
+	f.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	if m := forgePullRe.FindStringSubmatch(r.URL.Path); m != nil && m[1] == f.fullName {
+		n, _ := strconv.Atoi(m[2])
+		f.mu.Lock()
+		p, ok := f.pulls[n]
+		f.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"number": n,
+			"merged": p.merged,
+			"base": map[string]any{
+				"ref": "main",
+				"sha": p.baseSHA,
+				"repo": map[string]any{
+					"full_name":      f.fullName,
+					"default_branch": "main",
+				},
+			},
+			"head": map[string]any{"sha": p.headSHA},
+		})
+		return
+	}
+	if m := forgeCompareRe.FindStringSubmatch(r.URL.Path); m != nil && m[1] == f.fullName {
+		base, head := m[2], m[3]
+		if _, err := proofGit(f.bare, "cat-file", "-e", base+"^{commit}"); err != nil {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		if _, err := proofGit(f.bare, "cat-file", "-e", head+"^{commit}"); err != nil {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		status := "diverged"
+		switch {
+		case base == head:
+			status = "identical"
+		case isAncestorIn(f.bare, base, head):
+			status = "ahead"
+		case isAncestorIn(f.bare, head, base):
+			status = "behind"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": status})
+		return
+	}
+	http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+}
+
+func isAncestorIn(dir, a, b string) bool {
+	_, err := proofGit(dir, "merge-base", "--is-ancestor", a, b)
+	return err == nil
+}
+
+func bareRepoPath(s *testState, source string) (string, error) {
+	u, ok := s.repoURLs[source]
+	if !ok {
+		return "", fmt.Errorf("no source repo %q", source)
+	}
+	p, ok := strings.CutPrefix(u, "file://")
+	if !ok {
+		return "", fmt.Errorf("source repo %q is not a file URL: %s", source, u)
+	}
+	return p, nil
+}
+
+// repoHasItsOriginAtSourceRepo points the clone's origin at the bare
+// repository itself. The scan's network calls read the clone's own origin
+// with no global git configuration, so the sandbox's insteadOf that cloned
+// it doesn't reach them.
+func repoHasItsOriginAtSourceRepo(ctx context.Context, repo, source string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	u, ok := s.repoURLs[source]
+	if !ok {
+		return ctx, fmt.Errorf("no source repo %q", source)
+	}
+	_, err = proofGit(dir, "remote", "set-url", "origin", u)
+	return ctx, err
+}
+
+func aFakeForgeServes(ctx context.Context, source, fullName string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	bare, err := bareRepoPath(s, source)
+	if err != nil {
+		return ctx, err
+	}
+	f := &fakeForge{bare: bare, fullName: fullName, pulls: map[int]fakePull{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
+	s.envOverrides["NIWA_GITHUB_API_URL"] = f.srv.URL
+	s.envOverrides["GITHUB_TOKEN"] = "fake-forge-token"
+	s.envOverrides["GH_TOKEN"] = ""
+	return context.WithValue(ctx, fakeForgeKey{}, f), nil
+}
+
+// branchIsPushedAndSquashMerged makes the shape a squash merge leaves: the
+// branch gets a commit that writes a line and is pushed with an upstream; a
+// later commit on the pull request rewrites the same line; main gets the
+// pull request squashed into one commit; the remote branch is deleted. The
+// branch's own commit is then in no remote branch, and main doesn't hold its
+// content, but it is an ancestor of the pull request's last head.
+func branchIsPushedAndSquashMerged(ctx context.Context, branch, repo string, n int) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "squashed.txt"), []byte("first version\n"), 0o644); err != nil {
+		return ctx, err
+	}
+	for _, args := range [][]string{
+		{"checkout", "-q", "-b", branch},
+		{"add", "squashed.txt"},
+		{"commit", "-q", "-m", "first version"},
+		{"push", "-q", "-u", "origin", branch},
+	} {
+		if _, err := proofGit(dir, args...); err != nil {
+			return ctx, err
+		}
+	}
+	baseSHA, err := proofGit(f.bare, "rev-parse", "refs/heads/main")
+	if err != nil {
+		return ctx, err
+	}
+
+	scratch, err := os.MkdirTemp(s.tmpDir, "squash-")
+	if err != nil {
+		return ctx, err
+	}
+	if _, err := proofGit(scratch, "clone", "-q", "file://"+f.bare, "work"); err != nil {
+		return ctx, err
+	}
+	work := filepath.Join(scratch, "work")
+	if _, err := proofGit(work, "checkout", "-q", branch); err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(filepath.Join(work, "squashed.txt"), []byte("second version\n"), 0o644); err != nil {
+		return ctx, err
+	}
+	if _, err := proofGit(work, "commit", "-q", "-am", "second version"); err != nil {
+		return ctx, err
+	}
+	headSHA, err := proofGit(work, "rev-parse", "HEAD")
+	if err != nil {
+		return ctx, err
+	}
+	for _, args := range [][]string{
+		{"push", "-q", "origin", fmt.Sprintf("HEAD:refs/pull/%d/head", n)},
+		{"checkout", "-q", "main"},
+		{"merge", "-q", "--squash", headSHA},
+		{"commit", "-q", "-m", fmt.Sprintf("squashed pull request %d", n)},
+		{"push", "-q", "origin", "main"},
+		{"push", "-q", "origin", "--delete", branch},
+	} {
+		if _, err := proofGit(work, args...); err != nil {
+			return ctx, err
+		}
+	}
+	f.mu.Lock()
+	f.pulls[n] = fakePull{merged: true, baseSHA: baseSHA, headSHA: headSHA}
+	f.mu.Unlock()
+	return ctx, nil
+}
+
+// pullRequestIsOpen adds an unmerged pull request whose head is the
+// branch's tip.
+func pullRequestIsOpen(ctx context.Context, n int, branch, repo string) (context.Context, error) {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	head, err := proofGit(dir, "rev-parse", "refs/heads/"+branch)
+	if err != nil {
+		return ctx, err
+	}
+	base, err := proofGit(f.bare, "rev-parse", "refs/heads/main")
+	if err != nil {
+		return ctx, err
+	}
+	f.mu.Lock()
+	f.pulls[n] = fakePull{merged: false, baseSHA: base, headSHA: head}
+	f.mu.Unlock()
+	return ctx, nil
+}
+
+// theFakeForgeSaw checks the forge's request log, from its last reset:
+// exactly one read of pull request n and count compare calls. The log is
+// cleared after the check.
+func theFakeForgeSaw(ctx context.Context, n, count int) error {
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pullPath := fmt.Sprintf("GET /repos/%s/pulls/%d", f.fullName, n)
+	reads, compares := 0, 0
+	for _, l := range f.log {
+		switch {
+		case l == pullPath:
+			reads++
+		case strings.HasPrefix(l, "GET /repos/"+f.fullName+"/compare/"):
+			compares++
+		}
+	}
+	if reads != 1 || compares != count {
+		return fmt.Errorf("the fake forge saw %d reads of pull request %d and %d compare calls, want 1 and %d:\n%s", reads, n, compares, count, strings.Join(f.log, "\n"))
+	}
+	f.log = nil
+	return nil
+}
+
+func branchIsDeleted(ctx context.Context, branch, repo, keep string) (context.Context, error) {
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	if _, err := proofGit(dir, "checkout", "-q", keep); err != nil {
+		return ctx, err
+	}
+	_, err = proofGit(dir, "branch", "-q", "-D", branch)
+	return ctx, err
+}
+
+func theOutputNamesTheWorkersInstance(ctx context.Context) error {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(s.stdout, "instance "+rs.instanceName) {
+		return fmt.Errorf("the output doesn't name instance %s:\n%s", rs.instanceName, s.stdout)
+	}
+	return nil
+}

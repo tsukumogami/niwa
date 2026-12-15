@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // LossKind enumerates categories of work that would be lost when the
@@ -93,6 +95,11 @@ type RepoScan struct {
 	Name    string // path relative to the instance dir
 	Losses  []Loss
 	Skipped string // non-empty if the scan failed; treat as dirty
+
+	// Released are the items the scan would have listed as losses but that
+	// a release made for their current commit lets go (WithReleases). A
+	// released item is never also a loss.
+	Released []release.Release
 }
 
 // HasLoss reports whether this repo has any findings (loss or unknown).
@@ -341,7 +348,9 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 	}
 
 	// Branches and stashes, once per repo.
-	scan.Losses = append(scan.Losses, scanBranches(primary, remotes, branchPath, cfg)...)
+	branchLosses, released := scanBranches(primary, filepath.ToSlash(rel), remotes, branchPath, cfg)
+	scan.Losses = append(scan.Losses, branchLosses...)
+	scan.Released = append(scan.Released, released...)
 	if n, err := scanStashes(cfg, primary); err != nil {
 		scan.Losses = append(scan.Losses, Loss{Kind: LossScanError, Detail: fmt.Sprintf("listing stashes failed: %v", err)})
 	} else if n > 0 {
@@ -427,14 +436,20 @@ func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked int, err error
 
 // scanBranches judges every local branch with judgeTip and reports the ones
 // whose commits aren't durable. branchPath maps a checked-out branch to the
-// relative path of its worktree, so the finding points at it.
-func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) []Loss {
+// relative path of its worktree, so the finding points at it. repo is the
+// repository's slash path inside the instance: a branch that isn't durable
+// but that a release made for its current tip covers (WithReleases) is
+// returned among the released items instead of as a loss. The release is
+// asked only after judgeTip, so a branch that is durable anyway is never
+// listed as released.
+func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) ([]Loss, []release.Release) {
 	const fmtSpec = "%(refname:short)|%(objectname)|%(upstream:short)"
 	out, err := gitOutput(cfg, dir, "for-each-ref", "--format="+fmtSpec, "refs/heads")
 	if err != nil {
-		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}
+		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}, nil
 	}
 	var losses []Loss
+	var released []release.Release
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if line == "" {
 			continue
@@ -448,6 +463,14 @@ func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]strin
 		if v.durable {
 			continue
 		}
+		// A scan-error verdict means the check couldn't run, not that the
+		// commits are at risk; a release doesn't answer that.
+		if v.kind != LossScanError {
+			if r, ok := cfg.releases.Applies(repo, release.Item{Repo: repo, Kind: release.KindBranch, Name: branch}, tip); ok {
+				released = append(released, r)
+				continue
+			}
+		}
 		losses = append(losses, Loss{
 			Kind:   v.kind,
 			Branch: branch,
@@ -455,7 +478,7 @@ func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]strin
 			Path:   branchPath[branch],
 		})
 	}
-	return losses
+	return losses, released
 }
 
 // scanStashes returns the count of `git stash list` entries. A builder from

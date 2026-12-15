@@ -1,0 +1,358 @@
+package release
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	commitA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	commitB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	commitC = "cccccccccccccccccccccccccccccccccccccccc"
+)
+
+func sample(name string) Release {
+	return Release{
+		Item:        Item{Repo: "tools/app", Kind: KindBranch, Name: name},
+		Commit:      commitA,
+		Proof:       "https://github.com/o/app/pull/7",
+		Checked:     true,
+		ReleasedBy:  Attribution{Kind: AttributionUnknown},
+		NiwaVersion: "dev",
+		ReleasedAt:  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+	}
+}
+
+func TestSetAppliesOnlyToTheSameItemAtTheSameCommit(t *testing.T) {
+	r := sample("feature")
+	s := NewSet(r)
+	if _, ok := s.Applies("tools/app", r.Item, commitA); !ok {
+		t.Fatal("the release doesn't apply to its own item and commit")
+	}
+	for _, c := range []struct {
+		repo string
+		it   Item
+		oid  string
+	}{
+		{"tools/app", r.Item, commitB},
+		{"tools/other", Item{Repo: "tools/other", Kind: KindBranch, Name: "feature"}, commitA},
+		{"tools/app", Item{Repo: "tools/app", Kind: KindBranch, Name: "other"}, commitA},
+		{"tools/app", Item{Repo: "tools/app", Kind: KindDetached, Name: "feature"}, commitA},
+	} {
+		if _, ok := s.Applies(c.repo, c.it, c.oid); ok {
+			t.Errorf("the release applies to %+v at %s", c.it, c.oid)
+		}
+	}
+}
+
+func TestPutAndLoadRoundTripBoundToTheInstance(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if err := Put(home, root, "inst", created, sample("feature")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Put(home, root, "inst", created, sample("other")); err != nil {
+		t.Fatal(err)
+	}
+	// Replacing an item's release keeps one entry for it.
+	again := sample("feature")
+	again.Commit = commitB
+	if err := Put(home, root, "inst", created, again); err != nil {
+		t.Fatal(err)
+	}
+	s := Load(home, root, "inst", created)
+	if s.Len() != 2 {
+		t.Fatalf("Load holds %d releases, want 2: %+v", s.Len(), s.All())
+	}
+	if _, ok := s.Applies("tools/app", again.Item, commitB); !ok {
+		t.Fatal("the replaced release isn't at its new commit")
+	}
+	info, err := os.Stat(FilePath(home, root, "inst"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("release file mode = %v, %v; want 0600", info.Mode(), err)
+	}
+
+	// Another instance of the same name, created later, holds nothing.
+	if Load(home, root, "inst", created.Add(time.Second)).Len() != 0 {
+		t.Fatal("a release outlived its instance's creation time")
+	}
+	if err := Remove(home, root, "inst"); err != nil {
+		t.Fatal(err)
+	}
+	if Load(home, root, "inst", created).Len() != 0 {
+		t.Fatal("a removed release file still releases")
+	}
+	if err := Remove(home, root, "inst"); err != nil {
+		t.Fatalf("removing a missing file: %v", err)
+	}
+}
+
+func TestLoadRefusesFilesNotNiwasOwn(t *testing.T) {
+	created := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	setup := func(t *testing.T) (string, string) {
+		home := t.TempDir()
+		if err := Put(home, "/ws", "inst", created, sample("feature")); err != nil {
+			t.Fatal(err)
+		}
+		return home, FilePath(home, "/ws", "inst")
+	}
+	t.Run("wider mode", func(t *testing.T) {
+		home, p := setup(t)
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if Load(home, "/ws", "inst", created).Len() != 0 {
+			t.Fatal("a 0644 file was read")
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		home, p := setup(t)
+		real := filepath.Join(t.TempDir(), "real.json")
+		data, _ := os.ReadFile(p)
+		if err := os.WriteFile(real, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(p)
+		if err := os.Symlink(real, p); err != nil {
+			t.Fatal(err)
+		}
+		if Load(home, "/ws", "inst", created).Len() != 0 {
+			t.Fatal("a symlinked file was read")
+		}
+	})
+	t.Run("unknown field", func(t *testing.T) {
+		home, p := setup(t)
+		data, _ := os.ReadFile(p)
+		data = []byte(strings.Replace(string(data), `"schema"`, `"extra": 1, "schema"`, 1))
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if Load(home, "/ws", "inst", created).Len() != 0 {
+			t.Fatal("a file with an unknown field was read")
+		}
+	})
+	t.Run("bad entry voids only itself", func(t *testing.T) {
+		home, p := setup(t)
+		var f map[string]any
+		data, _ := os.ReadFile(p)
+		if err := json.Unmarshal(data, &f); err != nil {
+			t.Fatal(err)
+		}
+		bad := map[string]any{"repo": "../x", "kind": "branch", "name": "b", "commit": commitA}
+		f["releases"] = append(f["releases"].([]any), bad)
+		data, _ = json.Marshal(f)
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n := Load(home, "/ws", "inst", created).Len(); n != 1 {
+			t.Fatalf("Load holds %d releases, want the one good entry", n)
+		}
+	})
+}
+
+func TestRemovalsListNewestFirstAndPruneOnlyOldRecords(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	for i, at := range []time.Time{now.Add(-31 * 24 * time.Hour), now.Add(-2 * time.Hour), now.Add(-time.Hour)} {
+		name := "inst"
+		if i == 1 {
+			name = "other"
+		}
+		if err := WriteRemoval(home, root, Removal{Instance: name, Created: now.Add(-48 * time.Hour), RemovedAt: at, Released: []Release{sample("feature")}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now}); err == nil {
+		t.Fatal("a removal record with no released item was written")
+	}
+	recs, err := Removals(home, root, now, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 || recs[0].Instance != "inst" || recs[1].Instance != "other" {
+		t.Fatalf("Removals = %+v, want inst then other", recs)
+	}
+	if len(recs[0].Released) != 1 || recs[0].Released[0].Item.Name != "feature" {
+		t.Fatalf("the record's released items = %+v", recs[0].Released)
+	}
+	only, err := Removals(home, root, now, "other")
+	if err != nil || len(only) != 1 {
+		t.Fatalf("Removals(other) = %+v, %v", only, err)
+	}
+}
+
+func TestRemovalsNeverPruneAnUnreadableRecord(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	if err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now.Add(-40 * 24 * time.Hour), Released: []Release{sample("feature")}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := filepath.Glob(filepath.Join(home, ".niwa", "*", "removals", "*.json"))
+	if len(entries) != 1 {
+		t.Fatalf("found %d records", len(entries))
+	}
+	if err := os.Chmod(entries[0], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Removals(home, root, now, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(entries[0]); err != nil {
+		t.Fatalf("an unreadable record was pruned: %v", err)
+	}
+}
+
+func TestParseProof(t *testing.T) {
+	cases := []struct {
+		raw    string
+		github bool
+		url    string
+		err    bool
+	}{
+		{"7", true, "https://github.com/o/app/pull/7", false},
+		{"https://github.com/o/app/pull/7", true, "https://github.com/o/app/pull/7", false},
+		{"https://github.com/o/app/pull/7/", true, "https://github.com/o/app/pull/7", false},
+		{"https://gitlab.com/o/app/-/merge_requests/7", false, "https://gitlab.com/o/app/-/merge_requests/7", false},
+		{"http://github.com/o/app/pull/7", false, "", true},
+		{"https://github.com/o/app/issues/7", false, "", true},
+		{"https://user@github.com/o/app/pull/7", false, "", true},
+		{"https://github.com/o/app/pull/7?x=1", false, "", true},
+		{"https://github.com/o/../pull/7", false, "", true},
+		{"0", false, "", true},
+		{"-1", false, "", true},
+		{"pr7", false, "", true},
+	}
+	for _, c := range cases {
+		p, err := ParseProof(c.raw, "o", "app")
+		if (err != nil) != c.err {
+			t.Errorf("ParseProof(%q) error = %v, want error %v", c.raw, err, c.err)
+			continue
+		}
+		if err == nil && (p.GitHub != c.github || p.URL != c.url) {
+			t.Errorf("ParseProof(%q) = %+v", c.raw, p)
+		}
+	}
+}
+
+// fakeForge answers from fixed values and logs its calls.
+type fakeForge struct {
+	repo    RepoInfo
+	repoErr error
+	pull    PullInfo
+	pullErr error
+	compare map[string]string
+	cmpErr  error
+	calls   []string
+}
+
+func (f *fakeForge) Repo(_ context.Context, owner, repo string) (RepoInfo, error) {
+	f.calls = append(f.calls, "repo")
+	return f.repo, f.repoErr
+}
+
+func (f *fakeForge) Pull(_ context.Context, owner, repo string, n int) (PullInfo, error) {
+	f.calls = append(f.calls, "pull")
+	return f.pull, f.pullErr
+}
+
+func (f *fakeForge) Compare(_ context.Context, owner, repo, base, head string) (string, error) {
+	f.calls = append(f.calls, "compare "+base[:1]+"..."+head[:1])
+	if f.cmpErr != nil {
+		return "", f.cmpErr
+	}
+	return f.compare[base+"..."+head], nil
+}
+
+func mergedForge() *fakeForge {
+	return &fakeForge{
+		pull: PullInfo{Merged: true, BaseRef: "main", BaseSHA: commitC, BaseRepo: "o/app", BaseDefault: "main", HeadSHA: commitB},
+		compare: map[string]string{
+			commitA + "..." + commitB: "ahead",
+			commitC + "..." + commitA: "ahead",
+		},
+	}
+}
+
+func TestVerifyPassesAMergedPullRequestHoldingTheCommit(t *testing.T) {
+	f := mergedForge()
+	v, err := Verify(context.Background(), f, "https://github.com/o/app", "7", commitA)
+	if err != nil || !v.Passed() {
+		t.Fatalf("Verify = %+v, %v; want passed", v, err)
+	}
+	if strings.Join(f.calls, ",") != "pull,compare a...b,compare c...a" {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	if v.Proof != "https://github.com/o/app/pull/7" {
+		t.Fatalf("Proof = %q", v.Proof)
+	}
+}
+
+func TestVerifyContradictions(t *testing.T) {
+	cases := map[string]func(f *fakeForge){
+		ReasonNotMerged: func(f *fakeForge) { f.pull.Merged = false },
+		ReasonWrongBase: func(f *fakeForge) { f.pull.BaseRef = "release" },
+		ReasonOtherRepository: func(f *fakeForge) {
+			f.pull.BaseRepo = "x/app"
+			f.repo = RepoInfo{DefaultBranch: "main"}
+		},
+		ReasonCommitNotInPR + " not ancestor": func(f *fakeForge) { f.compare[commitA+"..."+commitB] = "diverged" },
+		ReasonCommitNotInPR + " in base":      func(f *fakeForge) { f.compare[commitC+"..."+commitA] = "behind" },
+		ReasonCommitNotInPR + " unknown":      func(f *fakeForge) { f.cmpErr = &StatusError{Code: 422} },
+	}
+	for name, mutate := range cases {
+		f := mergedForge()
+		mutate(f)
+		v, err := Verify(context.Background(), f, "https://github.com/o/app", "7", commitA)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		want := strings.SplitN(name, " ", 2)[0]
+		if v.Contradiction != want {
+			t.Errorf("%s: verdict %+v, want contradiction %s", name, v, want)
+		}
+	}
+}
+
+func TestVerifyForkParentIsTheClonesRepository(t *testing.T) {
+	f := mergedForge()
+	f.pull.BaseRepo = "up/app"
+	f.repo = RepoInfo{DefaultBranch: "main", Fork: true, Parent: "up/app"}
+	v, err := Verify(context.Background(), f, "https://github.com/o/app", "https://github.com/up/app/pull/7", commitA)
+	if err != nil || !v.Passed() {
+		t.Fatalf("Verify = %+v, %v; want passed through the fork parent", v, err)
+	}
+}
+
+func TestVerifyCauses(t *testing.T) {
+	cases := []struct {
+		clone, proof string
+		pullErr      error
+		want         string
+	}{
+		{"https://gitlab.com/o/app", "7", nil, CauseNotGitHub},
+		{"https://github.com/o/app", "https://gitlab.com/o/app/-/merge_requests/7", nil, CauseNotGitHub},
+		{"https://github.com/o/app", "7", &StatusError{Code: 403}, CauseAccessDenied},
+		{"https://github.com/o/app", "7", &StatusError{Code: 404}, CauseNotFound},
+		{"https://github.com/o/app", "7", errors.New("timeout"), CauseForgeError},
+	}
+	for _, c := range cases {
+		f := mergedForge()
+		f.pullErr = c.pullErr
+		v, err := Verify(context.Background(), f, c.clone, c.proof, commitA)
+		if err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+		if v.Cause != c.want || v.Passed() {
+			t.Errorf("%+v: verdict %+v, want cause %s", c, v, c.want)
+		}
+	}
+	if _, err := Verify(context.Background(), mergedForge(), "https://github.com/o/app", "not a proof", commitA); !errors.Is(err, ErrProofInvalid) {
+		t.Fatalf("an invalid proof gave %v", err)
+	}
+}

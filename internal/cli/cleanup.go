@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -134,17 +135,19 @@ document on a refusal.`,
 
 // cleanupDoc is the niwa.cleanup/v1 document.
 type cleanupDoc struct {
-	Schema  string                 `json:"schema"`
-	Session clidoc.Session         `json:"session"`
-	Records []clidoc.RecordOutcome `json:"records"`
-	Losses  []clidoc.Loss          `json:"losses,omitempty"`
+	Schema   string                 `json:"schema"`
+	Session  clidoc.Session         `json:"session"`
+	Records  []clidoc.RecordOutcome `json:"records"`
+	Losses   []clidoc.Loss          `json:"losses,omitempty"`
+	Released []clidoc.Released      `json:"released,omitempty"`
 }
 
-// cleanupResult is what a cleanup did: every record's outcome and the
-// unpushed work --discard-unpushed let go.
+// cleanupResult is what a cleanup did: every record's outcome, the unpushed
+// work --discard-unpushed let go, and the released items the removal let go.
 type cleanupResult struct {
-	Records []clidoc.RecordOutcome
-	Losses  []clidoc.Loss
+	Records  []clidoc.RecordOutcome
+	Losses   []clidoc.Loss
+	Released []clidoc.Released
 }
 
 // cleanupRefusal is a cleanup refusal that carries the losses or the records
@@ -237,10 +240,11 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	session := sessionIdentity(c)
 	if jsonOut {
 		return clidoc.Encode(out, cleanupDoc{
-			Schema:  clidoc.KindCleanup,
-			Session: session,
-			Records: res.Records,
-			Losses:  res.Losses,
+			Schema:   clidoc.KindCleanup,
+			Session:  session,
+			Records:  res.Records,
+			Losses:   res.Losses,
+			Released: res.Released,
 		})
 	}
 	outcome := map[string]string{}
@@ -252,7 +256,57 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 	for _, l := range res.Losses {
 		fmt.Fprintln(out, cleanupLossLine(l))
 	}
+	for _, r := range res.Released {
+		fmt.Fprintln(out, cleanupReleasedLine("let go", r))
+	}
 	return nil
+}
+
+// cleanupReleasedLine is the human line for one released item, with verb
+// saying what the cleanup did with it.
+func cleanupReleasedLine(verb string, r clidoc.Released) string {
+	line := fmt.Sprintf("niwa: released: %s %s %s in %s at %s on %s, %s", verb, r.Kind, r.Name, r.Repo, r.Commit, r.Proof, r.Check)
+	if r.Cause != "" {
+		line += " (" + r.Cause + ")"
+	}
+	return line
+}
+
+// cleanupReleased is the scan's released items as the released entries a
+// cleanup document lists, the values passing clidoc.Clean or the entry left
+// out. rels returns the releases themselves, for the removal record.
+func cleanupReleased(scan workspace.InstanceScan) (docs []clidoc.Released, rels []release.Release) {
+	for _, r := range scan.Repos {
+		for _, rel := range r.Released {
+			d := clidoc.Released{
+				Repo:   rel.Item.Repo,
+				Kind:   string(rel.Item.Kind),
+				Name:   rel.Item.Name,
+				Commit: rel.Commit,
+				Proof:  rel.Proof,
+				Check:  "checked",
+			}
+			if !rel.Checked {
+				d.Check, d.Cause = "unchecked", rel.Cause
+			}
+			rels = append(rels, rel)
+			if !cleanReleased(d) {
+				continue
+			}
+			docs = append(docs, d)
+		}
+	}
+	return docs, rels
+}
+
+// cleanReleased reports whether every value of d passes clidoc.Clean.
+func cleanReleased(d clidoc.Released) bool {
+	for _, v := range []string{d.Repo, d.Kind, d.Name, d.Commit, d.Proof, d.Check, d.Cause} {
+		if c, ok := clidoc.Clean(v); !ok || c != v {
+			return false
+		}
+	}
+	return true
 }
 
 // The verbs a loss's human line uses for what became of the work.
@@ -540,21 +594,35 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	}
 
 	var (
-		env       *removal.Env
-		worktrees *destroyWorktrees
-		losses    []clidoc.Loss
+		env          *removal.Env
+		worktrees    *destroyWorktrees
+		losses       []clidoc.Loss
+		released     []clidoc.Released
+		releasedRels []release.Release
+		created      time.Time
 	)
+	home := userHomeDir()
 	if p.onDisk {
-		env = newRemovalEnv(root, userHomeDir(), os.Getenv("PATH"))
+		env = newRemovalEnv(root, home, os.Getenv("PATH"))
 		defer env.Close()
 
 		if err := listingRefusal(env); err != nil {
 			return cleanupResult{}, err
 		}
 
+		// The instance's releases, read once at its own path under the
+		// lock, bound to the creation time its state records. One that
+		// can't be read is no release, so the scan keeps what it finds.
+		var releases release.Set
+		if t, err := removal.InstanceCreated(dir); err == nil {
+			created = t
+			releases = release.Load(home, root, filepath.Base(dir), created)
+		}
+
 		worktrees = newDestroyWorktrees(ctx, root, dir, false)
 		defer worktrees.close()
 		scan, err := workspace.ScanInstance(dir,
+			workspace.WithReleases(releases),
 			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
 			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(env), worktrees.found)),
 			workspace.WithGitCommand(env.ScanCommand),
@@ -567,9 +635,19 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			return refuse(retaskStateUnknown, "the unpushed-work scan of the worktrees in instance %s couldn't finish", c.InstanceName)
 		}
 		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
+		released, releasedRels = cleanupReleased(scan)
 		if len(losses) > 0 && !p.discard {
 			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
-			return cleanupResult{}, cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
+			err := cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
+			// A released item isn't what keeps the instance; the refusal
+			// names it so the person sees that.
+			var cr *cleanupRefusal
+			if errors.As(err, &cr) {
+				for _, r := range released {
+					cr.Detail += "\n" + cleanupReleasedLine("would let go", r)
+				}
+			}
+			return cleanupResult{}, err
 		}
 
 		// The worktrees' recheck, split from their removal so it runs before
@@ -654,7 +732,22 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		if err := worktrees.removeChecked(errOut); err != nil {
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
-		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {
+		opts := []workspace.DestroyOption{workspace.WithDestroyReporter(workspace.NewReporter(errOut))}
+		if len(releasedRels) > 0 {
+			// The removal record lists every released item this removal
+			// lets go. It is written right before the directory is
+			// removed, and a write that fails keeps the instance.
+			rec := release.Removal{Instance: filepath.Base(dir), Created: created, WorkspaceRoot: root, Released: releasedRels}
+			opts = append(opts, workspace.WithRemovalRecord(func() error {
+				rec.RemovedAt = time.Now()
+				return release.WriteRemoval(home, root, rec)
+			}))
+		}
+		if err := workspace.DestroyInstance(root, dir, opts...); err != nil {
+			var unwritten *workspace.UnwrittenRemovalRecordError
+			if errors.As(err, &unwritten) {
+				return incomplete(&instance, "the removal record of the released items couldn't be written, so the instance was kept")
+			}
 			return incomplete(&instance, "the instance directory couldn't be removed")
 		}
 		instance.Outcome = cleanupRemoved
@@ -672,7 +765,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		return incomplete(&session, "the workspace's on-reap command didn't succeed, so the session record was kept for a later reap")
 	}
 
-	return cleanupResult{Records: records(), Losses: losses}, nil
+	return cleanupResult{Records: records(), Losses: losses, Released: released}, nil
 }
 
 // cleanupClaudeRm removes the agent's entry through the guarded claude rm,
