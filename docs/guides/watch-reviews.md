@@ -768,7 +768,7 @@ Like the session's other hooks, it's part of what the settings check requires
 before a document session launches. On Linux
 the sandbox doesn't honor the `.host-id.*` glob, so a temp file of that name
 can be written there; the link that would put it in place as `host-id` is
-refused. The deny list names koto's files as koto 0.49 keeps them, so staging
+refused. The deny list names koto's files as koto 0.49 through 0.51 keep them, so staging
 refuses when the installed koto is outside the supported range, naming both
 versions, before anything is created.
 

@@ -23,7 +23,7 @@ import (
 const KotoStoresDirName = "watch-koto"
 
 // KotoStoreDeniedNames are koto's trust and identity files, as koto 0.49
-// keeps them at the top of its home. A staged document session may write its
+// through 0.51 keep them at the top of its home. A staged document session may write its
 // store's live/ directory but none of these inside it: with them it could
 // trust a template of its own or sign an answer to its own question. A name
 // ending in "/" is a directory, denied with everything under it; ".host-id.*"
@@ -33,10 +33,14 @@ var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host
 // The koto versions KotoStoreDeniedNames was written for: from
 // KotoMinVersion up to, and not including, KotoMaxVersion. Staging refuses an
 // installed koto outside the range, since a koto that keeps its trust or
-// identity somewhere new would leave that file writable.
+// identity somewhere new would leave that file writable. Every koto release in
+// the range (0.49.0, 0.50.0, 0.51.0) was checked against the list in koto's
+// source at its tag, so KotoMaxVersion stops just past the newest of them.
+// Before raising it, check the new release the same way;
+// TestKotoRangeCoversNewestRelease fails in CI once koto releases past it.
 const (
 	KotoMinVersion = "0.49.0"
-	KotoMaxVersion = "0.50.0"
+	KotoMaxVersion = "0.51.1"
 )
 
 // KotoStore is the koto store a staged document session keeps its workflow
