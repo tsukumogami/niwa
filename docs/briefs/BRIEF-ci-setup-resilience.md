@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   Pull requests and main runs in koto, niwa and shirabe go red when a tool the
   CI job downloads can't be fetched on the first try, or when a setup or
@@ -20,7 +20,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -148,18 +148,6 @@ This validates that the protection holds for jobs written after this work.
   gate.
 - Other tsukumogami repositories (tsuku, bunki, dot-niwa). Their CI may share
   the pattern, but this work covers the three where the failures were counted.
-
-## Open Questions
-
-- Whether the reliable path for each download is a retry, a cache, or a
-  pinned binary fetched once. The PRD and design decide per tool.
-- Where the shared install step lives: one copy per repository, or a single
-  action the three repositories share.
-- Whether koto's advisory audit moves to a scheduled run instead of running
-  on every pull request.
-
-None of these block the brief; each is a choice the downstream PRD or design
-owns.
 
 ## References
 
