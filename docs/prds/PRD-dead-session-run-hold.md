@@ -152,7 +152,8 @@ Three terms carry through the requirements:
   anything it can write (its environment, files in its instance, the
   workspace's configured environment pass-through to the gate), can't set
   or forge it: a value of the finding's name found in any of those places
-  is ignored. A finding that is missing, empty, or anything but its one
+  is ignored, and listing the name in the pass-through list fails the
+  configuration at load. A finding that is missing, empty, or anything but its one
   valid value reads as no finding, and koto's answer is today's.
 - **R4. The finding needs every mapped session ended.** A step gives the
   finding only when the path has at least one mapped session and every
@@ -287,6 +288,11 @@ on disk after the step.
 - **Forced removal.** Its behavior doesn't change.
 
 ## Decisions and Trade-offs
+
+- **A retire of a stopped, still-listed worker still keeps an unfinished
+  run's instance.** Such a session is resumable, so it isn't ended under
+  the three facts and gets no finding. Teardowns stop needing force only
+  once the session reads gone.
 
 - **niwa's finding is what lets the run go, not koto's own reading.** koto
   could instead learn which agent session owns each run and decide for

@@ -265,9 +265,9 @@ liveness read produced in the same call:
 
 | Step | Source of the bit |
 |------|-------------------|
-| reap (`pass.go`) | the `removal.Evaluate` result that let the unit go: every mapped session gone on all three facts |
-| reap-backstop | the same, from the backstop's evaluation |
-| retire (`reapOneUnit`) | the same, from its evaluation |
+| reap (`pass.go`) | `sessionsEnded(unit)` on the unit that evaluation let go |
+| reap-backstop | `sessionsEnded(unit)` on the unit the backstop let go |
+| retire (`reapOneUnit`) | `sessionsEnded(unit)`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
 | cleanup | its own reads of the agent record, a rooted worker and the process listing; the process listing already runs before the gate today, and the change asserts in a test that all three have run before the bit is set |
 | destroy, destroy-workspace | the shared preflight, only when it read all three facts for every mapped session; otherwise false |
 | worktree-sweep, watch-discard | always false |
@@ -301,7 +301,7 @@ unchanged.
 ### Data flow
 
 ```
-removal.Evaluate -> unit let go, all mapped sessions gone? -> sessionsEnded
+ReadLiveness -> Unit.Liveness; Evaluate lets unit go -> sessionsEnded(unit)
 gate env: NIWA_REMOVE_SESSIONS_ENDED = "1" | ""
 dot-niwa command: "1" -> --owner-ended
 koto session needed [--owner-ended] PATH -> exit 0 | 1 | 2
@@ -316,7 +316,7 @@ The pieces land in an order where each is inert until the next arrives.
    `src/cli/session.rs`, the CLI usage guide). Add `--owner-ended`, change the
    running wording, and test every case in the PRD's unreadable list with
    and without the flag. Released alone, nothing passes the flag.
-2. **niwa: the finding** (`internal/removal`, `internal/cli/removal_gate.go`
+2. **niwa: the finding** (`internal/cli/removal_gate.go`
    and its callers, the refusal in `internal/config/session.go`, the
    session-hooks guide). Add the environment value, the refused name, and
    the per-step source of the bit. Test that only the steps listed above
