@@ -3,10 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -167,10 +170,37 @@ func TestRetire_AnAgentOutsideTheSubtreeIsRefused(t *testing.T) {
 	}
 }
 
+// withoutAgentVariables removes, for this test only, the caller key and every
+// variable that marks a launchable agent's session, so a run from inside an
+// agent session doesn't place the caller from its own environment. Place reads
+// a variable that is set at all, so each is unset, not blanked; t.Setenv first
+// so the cleanup puts back whatever was there.
+func withoutAgentVariables(t *testing.T) {
+	t.Helper()
+	names := []string{config.CallerKeyEnv}
+	for _, ag := range agent.All() {
+		spec, ok := agentplan.For(ag).LaunchSpec()
+		if !ok {
+			continue
+		}
+		l := spec.Lineage
+		names = append(names, l.ParentSessionEnv, l.SessionRecordEnv)
+		names = append(names, l.SessionMarkerEnv...)
+	}
+	for _, n := range names {
+		if n == "" {
+			continue
+		}
+		t.Setenv(n, "")
+		os.Unsetenv(n)
+	}
+}
+
 // With its identity variables gone, an agent's own process tree still
 // places it as an agent, never a person: retire refuses and writes no mark.
 func TestRetire_AnAgentTreeWithItsVariablesGoneIsNotAPerson(t *testing.T) {
 	f := newRetireFixture(t, true)
+	withoutAgentVariables(t)
 	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "ancestor 4211 is claude"}
 	}))

@@ -55,7 +55,8 @@ place, is refused; ask a person to retire the instance.
 
 retire refuses when its working directory, or the working directory of a
 process it runs under, is inside the instance it would remove, and when niwa
-can't tell because the instances or the process listing can't be read. It
+can't tell because the instances or the process listing can't be read, or a
+process it runs under can't be accounted for. It
 refuses from a reap's on-reap command. It refuses a session that is still
 working; stop it first with niwa stop.
 
@@ -248,12 +249,6 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err := retireCallerRefusal(root, name, place, onInstance); err != nil {
 		return retireResult{}, err
 	}
-	switch verdict, why := underTarget(ctx, root, c.InstancePath); verdict {
-	case guardUnder:
-		return retireResult{}, retireRefuse(clidoc.ReasonInsideInstance, "cannot retire %s from inside it; run it from a shell outside that instance (%s)", name, why)
-	case guardUnknown:
-		return refuse(retaskStateUnknown, "niwa can't tell whether this runs from inside instance %s: %s; no mark was written", name, why)
-	}
 	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
 		return refuse(retaskStateUnknown, "%s", why)
@@ -267,6 +262,19 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		return refuse(retaskConcurrency, "%s; try again once it is done; no mark was written", instanceLockReason(err))
 	}
 	defer release()
+
+	// The not-under-target check runs with the instance lock held, so no
+	// other niwa command acts on the instance between the check and the mark.
+	// The lock doesn't stop a process changing directory into the instance
+	// after the check: the removal rule's tree reading (removal.readTree,
+	// under this same lock in reapOneUnit) keeps the unit while any live
+	// process has its working directory there.
+	switch verdict, why := underTarget(ctx, root, c.InstancePath); verdict {
+	case guardUnder:
+		return retireResult{}, retireRefuse(clidoc.ReasonInsideInstance, "cannot retire %s from inside it; run it from a shell outside that instance (%s)", name, why)
+	case guardUnknown:
+		return refuse(retaskStateUnknown, "niwa can't tell whether this runs from inside instance %s: %s; no mark was written", name, why)
+	}
 
 	jobsDir, err := oneUnitJobsRoot()
 	if err != nil {

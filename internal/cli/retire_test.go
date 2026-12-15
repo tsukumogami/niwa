@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -35,12 +36,17 @@ func newRetireFixture(t *testing.T, withRecord bool) retireFixture {
 
 	prevJobs, prevTTY, prevCode := oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc
 	prevCwd, prevPPID, prevProcs := guardGetwd, guardParentPID, listProcessesFunc
-	prevPlace, prevInstances := retirePlace, guardInstances
+	prevPlace, prevInstances, prevReadProc, prevLock := retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc
 	t.Cleanup(func() {
 		oneUnitJobsRoot, openTerminalFunc, confirmCodeFunc = prevJobs, prevTTY, prevCode
 		guardGetwd, guardParentPID, listProcessesFunc = prevCwd, prevPPID, prevProcs
-		retirePlace, guardInstances = prevPlace, prevInstances
+		retirePlace, guardInstances, guardReadProc, tryInstanceLockFunc = prevPlace, prevInstances, prevReadProc, prevLock
 	})
+	// The guard never reads a real process: a process the listing leaves out
+	// can't be read unless a test says otherwise.
+	guardReadProc = func(pid int) (callerplace.ProcInfo, error) {
+		return callerplace.ProcInfo{}, fmt.Errorf("process %d isn't in this test", pid)
+	}
 	// A person at a terminal unless a test places the caller otherwise.
 	retirePlace = func(string) attribution.Attribution { return testPerson }
 	oneUnitJobsRoot = func() (string, error) { return f.jobsDir, nil }
@@ -332,6 +338,32 @@ func TestRetire_TheGuardRefusesWhenItCantTell(t *testing.T) {
 		{"an unreadable working directory", func() {
 			guardGetwd = func() (string, error) { return "", errors.New("no cwd") }
 		}, "the working directory can't be read: no cwd"},
+		{"an ancestor missing from the listing", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
+			}
+		}, "process 701, which this command runs under, can't be read"},
+		{"a missing ancestor this user may read", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 701, Cwd: "/"}}}
+			}
+			guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{PPid: 1}, nil }
+		}, "the process listing has no working directory for process 701"},
+		{"an ancestor with no working directory", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				return &removal.Listing{Procs: []removal.Process{{PID: 700, PPID: 1}}}
+			}
+			guardReadProc = func(int) (callerplace.ProcInfo, error) { return callerplace.ProcInfo{PPid: 1}, nil }
+		}, "the process listing has no working directory for process 700"},
+		{"a tree deeper than the cap", func() {
+			listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+				var procs []removal.Process
+				for pid := 700; pid < 700+maxGuardAncestors+1; pid++ {
+					procs = append(procs, removal.Process{PID: pid, PPID: pid + 1, Cwd: "/"})
+				}
+				return &removal.Listing{Procs: procs}
+			}
+		}, fmt.Sprintf("the process tree is deeper than %d levels", maxGuardAncestors)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRetireFixture(t, true)
@@ -343,6 +375,98 @@ func TestRetire_TheGuardRefusesWhenItCantTell(t *testing.T) {
 			}
 			f.unmarked(t)
 		})
+	}
+}
+
+// A process withheld from this user (another user's, or one the kernel
+// withholds, like sshd's session process) is absent from the listing. The
+// walk reads past it to its parent, so a person over ssh isn't refused and
+// an ancestor above it inside the target still is.
+func TestRetire_TheGuardWalksPastAWithheldAncestor(t *testing.T) {
+	withheld := func(pid int) (callerplace.ProcInfo, error) {
+		if pid != 701 {
+			return callerplace.ProcInfo{}, fmt.Errorf("process %d isn't in this test", pid)
+		}
+		return callerplace.ProcInfo{PPid: 702, Withheld: true}, nil
+	}
+	t.Run("to the top", func(t *testing.T) {
+		f := newRetireFixture(t, true)
+		guardParentPID = func() int { return 700 }
+		guardReadProc = withheld
+		listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			return &removal.Listing{Procs: []removal.Process{
+				{PID: 700, PPID: 701, Cwd: "/"},
+				{PID: 702, PPID: 1, Cwd: "/"},
+			}}
+		}
+		if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+			t.Fatalf("retire = %v, output %q; want the unit removed", err, out)
+		}
+	})
+	t.Run("to an ancestor inside the target", func(t *testing.T) {
+		f := newRetireFixture(t, true)
+		guardParentPID = func() int { return 700 }
+		guardReadProc = withheld
+		listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+			return &removal.Listing{Procs: []removal.Process{
+				{PID: 700, PPID: 701, Cwd: "/"},
+				{PID: 702, PPID: 1, Cwd: f.inst},
+			}}
+		}
+		doc, _ := f.refusal(t, "test-ws-pass")
+		if doc.Reason != clidoc.ReasonInsideInstance {
+			t.Fatalf("refusal %+v; want inside-instance for the ancestor above the withheld one", doc)
+		}
+		f.unmarked(t)
+	})
+}
+
+// A parent loop in the listing ends the walk at the pid it has seen, clear.
+func TestRetire_TheGuardEndsCleanAtASeenPID(t *testing.T) {
+	f := newRetireFixture(t, true)
+	guardParentPID = func() int { return 700 }
+	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		return &removal.Listing{Procs: []removal.Process{
+			{PID: 700, PPID: 701, Cwd: "/"},
+			{PID: 701, PPID: 700, Cwd: "/"},
+		}}
+	}
+	if out, _, err := f.run(t, "test-ws-pass"); err != nil || !strings.Contains(out, "and removed it") {
+		t.Fatalf("retire = %v, output %q; want the unit removed", err, out)
+	}
+}
+
+// The not-under-target check runs with the instance lock held.
+func TestRetire_TheGuardRunsUnderTheInstanceLock(t *testing.T) {
+	f := newRetireFixture(t, true)
+	held := false
+	lock := tryInstanceLockFunc
+	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+		release, err := lock(instancePath, holder)
+		if err != nil {
+			return nil, err
+		}
+		held = true
+		return func() {
+			held = false
+			if release != nil {
+				release()
+			}
+		}, nil
+	}
+	checked := false
+	guardGetwd = func() (string, error) {
+		if !held {
+			t.Error("the guard read the working directory before the instance lock was taken")
+		}
+		checked = true
+		return filepath.Dir(f.root), nil
+	}
+	if _, _, err := f.run(t, "test-ws-pass"); err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	if !checked {
+		t.Fatal("the guard never ran")
 	}
 }
 

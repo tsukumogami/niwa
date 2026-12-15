@@ -69,3 +69,11 @@ Feature: niwa retire marks a stopped dispatched unit over and removes it
     And the output contains "niwa.retire/v1"
     And the output contains "controlling terminal, no agent ancestor"
     And the dispatch instance still exists
+
+  Scenario: niwa retire with no controlling terminal is refused as a caller niwa can't place
+    Given the dispatch session "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1" has exited
+    When I run "niwa retire --json e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1" from the workspace root with no controlling terminal
+    Then the exit code is not 0
+    And the output contains "caller-unplaced"
+    And the dispatch instance still exists
+    And the fake claude removed no session

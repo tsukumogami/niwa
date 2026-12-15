@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -21,6 +23,7 @@ var (
 	guardLookupEnv = os.LookupEnv
 	guardParentPID = os.Getppid
 	guardInstances = workspace.EnumerateInstances
+	guardReadProc  = callerplace.ReadProc
 )
 
 // maxGuardAncestors bounds the walk up the process tree, so a listing with a
@@ -60,9 +63,12 @@ const (
 // with symlinks resolved.
 //
 // The check fails closed: when the workspace's instances can't be enumerated,
-// the working directory can't be read, or the process listing can't be read,
-// it gives guardUnknown and the command refuses.
+// the working directory can't be read, the process listing can't be read, an
+// ancestor can't be accounted for, or the tree is deeper than
+// maxGuardAncestors, it gives guardUnknown and the command refuses.
 func underTarget(ctx context.Context, workspaceRoot, target string) (guardVerdict, string) {
+	// The instance list is only a health probe: a workspace niwa can't
+	// enumerate is one it can't judge. Only target is compared.
 	if _, err := guardInstances(workspaceRoot); err != nil {
 		return guardUnknown, "the workspace's instances can't be enumerated: " + err.Error()
 	}
@@ -86,20 +92,39 @@ func underTarget(ctx context.Context, workspaceRoot, target string) (guardVerdic
 	for _, p := range listing.Procs {
 		byPID[p.PID] = p
 	}
+	// The walk ends clear only at the top of the tree (pid 1 or below) or at
+	// a pid it has already seen. Every other way it can stop reads as
+	// unknown: an ancestor it can't account for, or a tree deeper than the
+	// cap.
 	seen := map[int]bool{}
 	pid := guardParentPID()
-	for i := 0; i < maxGuardAncestors && pid > 1 && !seen[pid]; i++ {
+	for i := 0; pid > 1 && !seen[pid]; i++ {
+		if i == maxGuardAncestors {
+			return guardUnknown, fmt.Sprintf("the process tree is deeper than %d levels", maxGuardAncestors)
+		}
 		seen[pid] = true
 		p, ok := byPID[pid]
-		if !ok {
-			break
-		}
-		if p.Cwd != "" {
+		if ok && p.Cwd != "" {
 			if _, ok := pathInInstance(p.Cwd, targets); ok {
 				return guardUnder, "a process this command runs under is inside instance " + filepath.Base(target)
 			}
+			pid = p.PPID
+			continue
 		}
-		pid = p.PPID
+		// The listing leaves out, or has no working directory for, a process
+		// it can't read. That is expected only of a process withheld from
+		// this user (another user's, or one the kernel withholds from every
+		// process of this user, as with sshd's session process or systemd
+		// --user), the processes caller placement also reads past. The walk
+		// goes on above such a process; any other gap reads as unknown.
+		info, err := guardReadProc(pid)
+		if err != nil {
+			return guardUnknown, fmt.Sprintf("process %d, which this command runs under, can't be read: %v", pid, err)
+		}
+		if !info.Withheld {
+			return guardUnknown, fmt.Sprintf("the process listing has no working directory for process %d, which this command runs under", pid)
+		}
+		pid = info.PPid
 	}
 	return guardClear, ""
 }

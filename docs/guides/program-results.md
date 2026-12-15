@@ -978,17 +978,20 @@ session is mapped to (`not-dispatched`). It places its caller: a person may
 retire any dispatched session's instance, and an agent niwa identifies by its
 caller key may retire the sessions in its own dispatch subtree. Another
 identified agent's target refuses with `session-context`, an agent niwa can't
-identify with `unbound-session`, and a caller niwa can't place with
-`caller-unplaced`. It refuses when its working directory, or the working
-directory of a process it runs under, is inside the instance it would remove
-(`inside-instance`), and with `state-unknown` when niwa can't tell because the
-workspace's instances or the process listing can't be read. An agent's own
-instance is no reason to refuse when it isn't the target. It refuses an
-instance that is gone (`instance-gone`). It then
-takes the instance's lock without waiting: a lock another niwa command holds
-refuses with `concurrency` and writes no mark. Under the lock a session that is
-working refuses with `session-running`, whose `detail` names the `niwa stop`
-command to run, and a liveness niwa can't read refuses with `state-unknown`.
+identify by a caller key (it has none, or the key matches no dispatched
+session) with `unbound-session`, and a caller niwa can't place with
+`caller-unplaced`. It refuses an instance that is gone (`instance-gone`). It
+then takes the instance's lock without waiting: a lock another niwa command
+holds refuses with `concurrency` and writes no mark. Under the lock it refuses
+when its working directory, or the working directory of a process it runs
+under, is inside the instance it would remove (`inside-instance`), and with
+`state-unknown` when niwa can't tell: the workspace's instances or the process
+listing can't be read, a process it runs under is missing from the listing or
+has no working directory there and isn't one withheld from this user, or the
+process tree is deeper than 64 levels. An agent's own instance is no reason to
+refuse when it isn't the target. A session that is working refuses with
+`session-running`, whose `detail` names the `niwa stop` command to run, and a
+liveness niwa can't read refuses with `state-unknown`.
 When the over command's last answer for the unit was not over, retire refuses
 with `not-over` unless `--override-not-over` was given. Only a person may
 override: an agent refuses with `session-context` before any code is asked
@@ -1505,7 +1508,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
 | `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
 | `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
-| `unbound-session` | wait set, wait clear, mode set, retire | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa retire`, the caller is an agent whose caller key identifies no dispatched session |
+| `unbound-session` | wait set, wait clear, mode set, retire | `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa retire`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire | `niwa wait clear --session` was run inside a session, which only a person outside one may do, or `niwa mode set` inside a session named another session with `--session`; for `niwa retire`, an agent named a session outside its dispatch subtree, or asked for `--override-not-over`, which only a person may give |
