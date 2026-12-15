@@ -1600,8 +1600,9 @@ func theFileInInstanceDoesNotContain(ctx context.Context, relPath, instance, tex
 
 // --- Claude integration steps ---
 
-// claudeIsAvailable checks that the claude CLI can authenticate. Returns
-// godog.ErrPending to skip the scenario when it cannot.
+// claudeIsAvailable checks that the claude CLI can authenticate, and skips
+// the scenario with a reason when it cannot (the scenario is in the
+// exemptions table).
 //
 // CI has no interactive Claude session, so it authenticates the CLI through
 // ANTHROPIC_API_KEY and skips when the key is absent. Locally, the scenario
@@ -1610,10 +1611,10 @@ func theFileInInstanceDoesNotContain(ctx context.Context, relPath, instance, tex
 // without setting an API key.
 func claudeIsAvailable(ctx context.Context) (context.Context, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("claude is not on PATH")
 	}
 	if runningInCI() && os.Getenv("ANTHROPIC_API_KEY") == "" {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("ANTHROPIC_API_KEY is not set in CI")
 	}
 	return ctx, nil
 }
@@ -1649,11 +1650,12 @@ func iRunClaudePFromRepoInInstance(ctx context.Context, groupRepo, instance stri
 
 // runClaudeP executes claude -p <prompt> in cwd with a sandboxed environment.
 // stdout is stored lowercased so callers can assert "yes"/"no" without caring
-// about capitalisation. Returns godog.ErrPending if claude is not on PATH.
+// about capitalisation. The scenario's "claude is available" gate has already
+// skipped it when claude is missing, so a lookup failure here is an error.
 func runClaudeP(s *testState, cwd, prompt string) error {
 	claudeBin, err := exec.LookPath("claude")
 	if err != nil {
-		return godog.ErrPending
+		return fmt.Errorf("claude is not on PATH: %w", err)
 	}
 	var env []string
 	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {

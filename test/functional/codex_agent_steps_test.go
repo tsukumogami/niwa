@@ -1782,8 +1782,8 @@ func thePrintedResumeCommandGrantsTheInstance(ctx context.Context, handle string
 // --- live, codex-gated -------------------------------------------------
 
 // codexIsAvailable gates the live scenarios: `codex` on PATH and a login the
-// session can actually use. Either one missing leaves the scenario pending
-// rather than failed, so the @critical set stays offline and CI stays green
+// session can actually use. Either one missing skips the scenario with a
+// reason rather than failing it (the scenario is in the exemptions table), so the @critical set stays offline and CI stays green
 // with neither present.
 //
 // The login needs seeding because the sandbox redirects $HOME, and that
@@ -1800,20 +1800,20 @@ func codexIsAvailable(ctx context.Context) (context.Context, error) {
 		return ctx, fmt.Errorf("no test state")
 	}
 	if _, err := exec.LookPath("codex"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("codex is not on PATH")
 	}
 
 	developerHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if developerHome == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return ctx, godog.ErrPending
+			return ctx, skipBecause("no home directory to find a Codex login in")
 		}
 		developerHome = filepath.Join(home, ".codex")
 	}
 	credential, err := os.ReadFile(filepath.Join(developerHome, codexCredentialName))
 	if err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("no Codex login to seed the sandbox with")
 	}
 
 	sandboxHome := filepath.Join(s.homeDir, ".codex")
@@ -1854,12 +1854,12 @@ func theCodexSandboxCanRunHere(ctx context.Context) (context.Context, error) {
 		return ctx, nil
 	}
 	if _, err := exec.LookPath("unshare"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("unshare is not on PATH")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := exec.CommandContext(probeCtx, "unshare", "--user", "--map-root-user", "true").Run(); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("unprivileged user namespaces are unavailable here")
 	}
 	return ctx, nil
 }
@@ -2082,7 +2082,7 @@ const codexPromptInputHomeDir = ".codex-prompt-input"
 // signed in is exactly where this check is worth having.
 func theCodexBinaryIsOnPath(ctx context.Context) (context.Context, error) {
 	if _, err := exec.LookPath("codex"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("codex is not on PATH")
 	}
 	return ctx, nil
 }

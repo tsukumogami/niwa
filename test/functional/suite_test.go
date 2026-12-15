@@ -289,22 +289,35 @@ func TestFeatures(t *testing.T) {
 		paths = strings.Split(p, string(os.PathListSeparator))
 	}
 
+	// Strict fails a scenario on an undefined or pending step, which godog
+	// otherwise lets pass. The live-agent gates skip with a reason instead of
+	// going pending, so Strict trips only on a step that really didn't run.
 	opts := &godog.Options{
 		Format:   "pretty",
 		Paths:    paths,
 		TestingT: t,
+		Strict:   true,
 	}
 	if tags := os.Getenv("NIWA_TEST_TAGS"); tags != "" {
 		opts.Tags = tags
 	}
 
+	record := newRunRecord(exemptions)
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			// First, so a scenario whose own Before hook fails is counted.
+			record.hooks(ctx)
 			initializeScenario(ctx, binPath)
 		},
 		Options: opts,
 	}
-	if suite.Run() != 0 {
+	code := suite.Run()
+	// The record goes to stdout unindented, so `grep '^exempt:'` finds it in
+	// a -v log; t.Log would prefix each line.
+	for _, problem := range record.report(os.Stdout) {
+		t.Error(problem)
+	}
+	if code != 0 {
 		t.Fatal("functional tests failed")
 	}
 }
