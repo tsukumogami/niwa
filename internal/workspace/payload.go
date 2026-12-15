@@ -237,13 +237,25 @@ func SessionPostureFromConfig(cfg *config.WorkspaceConfig) agentplan.SessionPost
 // carries the table in an unexpected shape degrades to a reported skip of the
 // collision check -- which is safe on the merits, because a configuration the
 // agent itself cannot load runs no session that could see a merged server.
+//
+// An agent directory override that is set but isn't an absolute path is
+// reported the same way, naming the variable, and nothing is read: taken as
+// given it would name a file under niwa's own working directory. No home and
+// no override reads nothing and reports nothing, as before: that is a caller
+// not wired to the developer's files, which is how the unit suites build
+// their Appliers, and the trust delivery stays silent for it too.
 func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]string, string) {
 	if spec.IsZero() {
 		return nil, ""
 	}
-	path, err := declaredMCPConfigPath(home, spec)
-	if err != nil {
-		return nil, ""
+	path, reason := declaredMCPConfigPath(home, spec)
+	if path == "" {
+		if reason == "" {
+			return nil, ""
+		}
+		return nil, fmt.Sprintf(
+			"%s, so niwa could not check the MCP server names it defines against the ones this workspace declares; a session there merges the two definitions field by field if they share a name",
+			reason)
 	}
 
 	data, err := os.ReadFile(path)
@@ -285,16 +297,26 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 // declaredMCPConfigPath resolves the developer-side configuration the spec
 // names: the agent's own directory override when it is set, otherwise the
 // declared directory under the developer's home.
-func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (string, error) {
-	if spec.ConfigDirEnv != "" {
-		if dir := os.Getenv(spec.ConfigDirEnv); dir != "" {
-			return filepath.Join(dir, spec.ConfigFile), nil
-		}
+//
+// It resolves through agentplan's agent-home rule, the one the session-record
+// readers use. An override that is set but isn't an absolute path --
+// relative, or starting with "~", which nothing expands -- is refused rather
+// than resolved against niwa's own working directory: the path comes back
+// empty with a reason naming the variable. No home and no override comes back
+// empty with no reason, for the caller to skip quietly.
+func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (path, reason string) {
+	// The override replaces the agent's own directory under home, which is
+	// the first component of ConfigDir; everything below it is unchanged (see
+	// MCPCollisionSpec.ConfigDir).
+	where := agentplan.SessionRecords{HomeEnv: spec.ConfigDirEnv, HomePath: spec.ConfigDir}
+	if dir := where.AgentDir(home, os.Getenv); dir != "" {
+		return filepath.Join(append(append([]string{dir}, spec.ConfigDir[1:]...), spec.ConfigFile)...), ""
 	}
-	if home == "" {
-		return "", fmt.Errorf("no home directory to resolve the configuration under")
+	if where.HomeOverrideRefused(os.Getenv) {
+		return "", fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which configuration a session reads",
+			spec.ConfigDirEnv, where.HomeOverride(os.Getenv))
 	}
-	return filepath.Join(append(append([]string{home}, spec.ConfigDir...), spec.ConfigFile)...), nil
+	return "", ""
 }
 
 // PayloadInstall is what one generated payload configuration produced.

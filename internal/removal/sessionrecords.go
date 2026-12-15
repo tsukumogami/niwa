@@ -73,22 +73,17 @@ type SessionRecord struct {
 //
 // An override that is set but not an absolute path also yields an empty root,
 // never the default under home: see HomeOverrideRefused.
+//
+// The agent's own directory comes from agentplan's AgentDir, the one rule
+// every reader of an agent's files resolves through.
 func RecordStoreRoot(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
-	if len(r.HomePath) == 0 {
+	dir := r.AgentDir(home, lookupEnv)
+	if dir == "" {
 		return ""
 	}
-	if override, set := homeOverride(r, lookupEnv); set {
-		if !filepath.IsAbs(override) {
-			return ""
-		}
-		// The override replaces the agent's own directory under home -- the
-		// first component -- and everything below it is unchanged.
-		return filepath.Join(append([]string{override}, r.HomePath[1:]...)...)
-	}
-	if home == "" {
-		return ""
-	}
-	return filepath.Join(append([]string{home}, r.HomePath...)...)
+	// The override replaces the agent's own directory under home -- the
+	// first component -- and everything below it is unchanged.
+	return filepath.Join(append([]string{dir}, r.HomePath[1:]...)...)
 }
 
 // WriterLockDir resolves the directory an agent keeps its per-session advisory
@@ -101,19 +96,14 @@ func RecordStoreRoot(r agentplan.SessionRecords, home string, lookupEnv func(str
 // An override that is set but not an absolute path yields an empty string too,
 // as it does for RecordStoreRoot, and the activity rule reads that as unknown.
 func WriterLockDir(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
-	if len(r.WriterLockPath) == 0 || len(r.HomePath) == 0 {
+	if len(r.WriterLockPath) == 0 {
 		return ""
 	}
-	if override, set := homeOverride(r, lookupEnv); set {
-		if !filepath.IsAbs(override) {
-			return ""
-		}
-		return filepath.Join(append([]string{override}, r.WriterLockPath...)...)
-	}
-	if home == "" {
+	dir := r.AgentDir(home, lookupEnv)
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(append([]string{home, r.HomePath[0]}, r.WriterLockPath...)...)
+	return filepath.Join(append([]string{dir}, r.WriterLockPath...)...)
 }
 
 // HomeOverrideRefused reports whether the variable an agent relocates its own
@@ -125,10 +115,10 @@ func WriterLockDir(r agentplan.SessionRecords, home string, lookupEnv func(strin
 // wrote, and falling back to the default directory under home would be worse:
 // a liveness reader would find no record there for a session living elsewhere
 // and take it for gone. RecordStoreRoot and WriterLockDir return "" for it,
-// and every reader of those reads "" as "can't tell".
+// and every reader of those reads "" as "can't tell". The rule itself is
+// agentplan's SessionRecords.HomeOverrideRefused.
 func HomeOverrideRefused(r agentplan.SessionRecords, lookupEnv func(string) string) bool {
-	override, set := homeOverride(r, lookupEnv)
-	return set && !filepath.IsAbs(override)
+	return r.HomeOverrideRefused(lookupEnv)
 }
 
 // StoreRootUnresolved says why RecordStoreRoot can't name an agent's record
@@ -144,16 +134,6 @@ func StoreRootUnresolved(r agentplan.SessionRecords, home string, lookupEnv func
 		return fmt.Sprintf("%s is set to a path that isn't absolute, so niwa can't find the agent's session records", r.HomeEnv)
 	}
 	return "the home directory can't be resolved, so niwa can't find the agent's session records"
-}
-
-// homeOverride is the agent's home override, trimmed, and whether it is set
-// at all. A blank value is unset.
-func homeOverride(r agentplan.SessionRecords, lookupEnv func(string) string) (string, bool) {
-	if r.HomeEnv == "" || lookupEnv == nil {
-		return "", false
-	}
-	v := strings.TrimSpace(lookupEnv(r.HomeEnv))
-	return v, v != ""
 }
 
 // RecordActivityLive answers, for an agent whose records are never removed,
