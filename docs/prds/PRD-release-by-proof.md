@@ -233,10 +233,10 @@ the repository's remotes, whether or not that remote branch still exists.
 - **R10. The release names who made it.** The release record holds
   `released_by`, in the attribution form niwa uses for facts that loosen
   removal: a kind of `person`, `agent` or `unknown`, the session when niwa
-  knows it, and the evidence for the kind. Until niwa can place a caller as
-  a person or an agent, it writes `released_by` with the kind `unknown`
-  explicitly, never leaving the field out. It also holds the version of niwa
-  that wrote it.
+  knows it, and the evidence for the kind. The kind comes from where niwa
+  places the caller; a caller niwa can't place gets the kind `unknown`
+  written explicitly, never a missing field. It also holds the version of
+  niwa that wrote it.
 - **R11. A place for an authorization check.** `niwa release add` asks one
   authorization check before it writes the record. The check receives the
   item, the commit, the proof, whether it is unchecked, and `released_by`. In
@@ -326,8 +326,8 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] After that removal, with the instance directory gone,
       `niwa release log` prints a record naming the repository, the branch,
       the commit, the pull request, `checked`, a `released_by` whose kind is
-      `unknown` (until niwa can place a caller), and the niwa version
-      `niwa version` prints.
+      where niwa places the caller (`unknown` when it can't), and the niwa
+      version `niwa version` prints.
 - [ ] A removal record dated 29 days ago is still printed by
       `niwa release log`.
 - [ ] Two removals of instances that shared a name print as two records,

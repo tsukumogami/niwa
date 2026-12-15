@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 )
@@ -55,6 +56,34 @@ func TestWriteReleaseLogPrintsOneLinePerReleasedItem(t *testing.T) {
 	for _, want := range []string{"instance inst", "tools/app branch feature", strings.Repeat("a", 40), "pull/7", "checked"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("log line %q doesn't hold %q", line, want)
+		}
+	}
+}
+
+func TestReleaseAttributionTakesThePlacement(t *testing.T) {
+	prev := releasePlace
+	t.Cleanup(func() { releasePlace = prev })
+	sid := "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1"
+	for _, tc := range []struct {
+		place attribution.Attribution
+		want  release.Attribution
+	}{
+		{attribution.Attribution{Kind: attribution.Agent, Session: sid, Evidence: "caller key"},
+			release.Attribution{Kind: release.AttributionAgent, Session: sid, Evidence: []string{"caller key"}}},
+		{attribution.Attribution{Kind: attribution.Person, Evidence: "controlling terminal, no agent ancestor"},
+			release.Attribution{Kind: release.AttributionPerson, Evidence: []string{"controlling terminal, no agent ancestor"}}},
+		{attribution.Attribution{Kind: attribution.Unknown, Evidence: "no controlling terminal"},
+			release.Attribution{Kind: release.AttributionUnknown, Evidence: []string{"no controlling terminal"}}},
+		// A placement that can't stand in a record reads unknown.
+		{attribution.Attribution{Kind: attribution.Agent, Session: "not a session id", Evidence: "caller key"},
+			release.Attribution{Kind: release.AttributionUnknown, Evidence: []string{evidenceUnrecordablePlacement}}},
+		{attribution.Attribution{Kind: "robot", Evidence: "x"},
+			release.Attribution{Kind: release.AttributionUnknown, Evidence: []string{evidenceUnrecordablePlacement}}},
+	} {
+		releasePlace = func(string) attribution.Attribution { return tc.place }
+		got := releaseAttribution("/ws")
+		if got.Kind != tc.want.Kind || got.Session != tc.want.Session || strings.Join(got.Evidence, "|") != strings.Join(tc.want.Evidence, "|") {
+			t.Errorf("releaseAttribution for %+v = %+v, want %+v", tc.place, got, tc.want)
 		}
 	}
 }

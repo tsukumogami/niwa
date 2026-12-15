@@ -85,3 +85,113 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the output contains "tools/myapp branch feature"
     And the output contains "https://github.com/acme/myapp/pull/7"
     And the output contains "checked"
+
+  # The clone's origin is the source repository's file URL, which no proof
+  # remote prefix may name, so the rule proves against an https copy of the
+  # forge's branches under a proof_remotes prefix instead. The copy leaves
+  # out the forge's refs/pull/ refs, which would hold the squash-merged
+  # branch by ancestry.
+  @critical
+  Scenario: a released branch lets retire remove the instance, and a moved one keeps it again
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And an https git server is running
+    And the https git server serves "acme/myapp.git" holding the fake forge's branches
+    And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
+    And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
+    And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+
+    When I run "niwa retire {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "pushed but not matched by content: branch feature"
+    And the output contains "niwa release add"
+    And the output contains "branch unreleased (isn't pushed)"
+    And the worker's instance directory and session record exist
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
+    Then the exit code is 0
+    When branch "feature" of repo "tools/myapp" in the dispatch instance moves on by one commit
+    And branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
+    And I run "niwa retire {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "pushed but not matched by content: branch feature"
+    And the worker's instance directory and session record exist
+
+    When branch "feature" of repo "tools/myapp" in the dispatch instance moves back one commit
+    And I run "niwa retire {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "and removed it"
+    And the worker's instance directory and session record are gone
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output names the worker's instance
+    And the output contains "tools/myapp branch feature"
+    And the output contains "https://github.com/acme/myapp/pull/7"
+
+  Scenario: a retire that keeps the instance after writing the removal record takes the record back
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And an https git server is running
+    And the https git server serves "acme/myapp.git" holding the fake forge's branches
+    And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
+    And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
+    Then the exit code is 0
+
+    # The plant makes the tombstone read as a workspace root, which the
+    # destroy refuses before it removes anything.
+    Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to "removal-record"
+    And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to "touch $NIWA_PLANT_INSTANCE_PATH/.niwa/workspace.toml"
+    When I run "niwa retire {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "removing it failed"
+    And the worker's instance directory and session record exist
+    When I run "niwa release log" on the worker
+    Then the exit code is 0
+    And the output contains "no removal let released work go"

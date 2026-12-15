@@ -133,6 +133,17 @@ func WithRemovalRecord(write func() error) DestroyOption {
 	return func(o *destroyOptions) { o.removalRecord = write }
 }
 
+// RemovalStartedError is a destroy whose removal of the directory began and
+// failed part way: some of the instance may be gone. Every other error
+// Remove returns comes before anything in the directory is deleted.
+type RemovalStartedError struct{ Err error }
+
+func (e *RemovalStartedError) Error() string {
+	return fmt.Sprintf("removing instance directory: %v", e.Err)
+}
+
+func (e *RemovalStartedError) Unwrap() error { return e.Err }
+
 // UnwrittenRemovalRecordError is a destroy that kept the instance because
 // its removal record couldn't be written.
 type UnwrittenRemovalRecordError struct{ Err error }
@@ -249,7 +260,7 @@ func (p *DestroyPlan) Remove(at string) error {
 	p.trust.apply(p.o.reporter)
 
 	if err := os.RemoveAll(at); err != nil {
-		return fmt.Errorf("removing instance directory: %w", err)
+		return &RemovalStartedError{Err: err}
 	}
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
 	removeInstanceReleases(p.root, p.dir, p.o.reporter)

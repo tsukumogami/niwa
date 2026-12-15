@@ -29,6 +29,9 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the fake forge saw a read of pull request (\d+) and (\d+) compare calls?$`, theFakeForgeSaw)
 	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance is deleted, with "([^"]*)" checked out$`, branchIsDeleted)
 	ctx.Step(`^the output names the worker's instance$`, theOutputNamesTheWorkersInstance)
+	ctx.Step(`^the https git server serves "([^"]*)" holding the fake forge's branches$`, theServerServesTheForgesBranches)
+	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance moves on by one commit$`, branchMovesOn)
+	ctx.Step(`^branch "([^"]*)" of repo "([^"]*)" in the dispatch instance moves back one commit$`, branchMovesBack)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		if f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge); ok {
 			f.srv.Close()
@@ -328,4 +331,61 @@ func theOutputNamesTheWorkersInstance(ctx context.Context) error {
 		return fmt.Errorf("the output doesn't name instance %s:\n%s", rs.instanceName, s.stdout)
 	}
 	return nil
+}
+
+// theServerServesTheForgesBranches copies the fake forge's branches, and
+// nothing else, into a repository the https git server serves at path. The
+// forge keeps each pull request's last head at refs/pull/<n>/head, which a
+// proof remote's listing would show and hold the squash-merged branch by
+// ancestry; the copy leaves them out, as a remote that doesn't advertise
+// them would.
+func theServerServesTheForgesBranches(ctx context.Context, path string) error {
+	g, err := gitServerFrom(ctx)
+	if err != nil {
+		return err
+	}
+	f, err := forgeFrom(ctx)
+	if err != nil {
+		return err
+	}
+	dir, err := g.repoDir(path)
+	if err != nil {
+		return err
+	}
+	_, err = proofGit(f.bare, "push", "-q", dir, "refs/heads/*:refs/heads/*")
+	return err
+}
+
+// branchMovesOn checks branch out and commits a change on it.
+func branchMovesOn(ctx context.Context, branch, repo string) (context.Context, error) {
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	if _, err := proofGit(dir, "checkout", "-q", branch); err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "moved-on.txt"), []byte("later work\n"), 0o644); err != nil {
+		return ctx, err
+	}
+	for _, args := range [][]string{{"add", "moved-on.txt"}, {"commit", "-q", "-m", "later work"}} {
+		if _, err := proofGit(dir, args...); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+// branchMovesBack checks branch out and resets it to its parent commit.
+func branchMovesBack(ctx context.Context, branch, repo string) (context.Context, error) {
+	dir, err := instanceRepo(ctx, repo)
+	if err != nil {
+		return ctx, err
+	}
+	for _, args := range [][]string{{"checkout", "-q", branch}, {"reset", "-q", "--hard", "HEAD~1"}} {
+		if _, err := proofGit(dir, args...); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
 }

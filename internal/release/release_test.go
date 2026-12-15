@@ -164,11 +164,11 @@ func TestRemovalsListNewestFirstAndPruneOnlyOldRecords(t *testing.T) {
 		if i == 1 {
 			name = "other"
 		}
-		if err := WriteRemoval(home, root, Removal{Instance: name, Created: now.Add(-48 * time.Hour), RemovedAt: at, Released: []Release{sample("feature")}}); err != nil {
+		if _, err := WriteRemoval(home, root, Removal{Instance: name, Created: now.Add(-48 * time.Hour), RemovedAt: at, Released: []Release{sample("feature")}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now}); err == nil {
+	if _, err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now}); err == nil {
 		t.Fatal("a removal record with no released item was written")
 	}
 	recs, err := Removals(home, root, now, "")
@@ -187,10 +187,41 @@ func TestRemovalsListNewestFirstAndPruneOnlyOldRecords(t *testing.T) {
 	}
 }
 
+func TestDropRemovalTakesBackTheRecordItWrote(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	kept, err := WriteRemoval(home, root, Removal{Instance: "other", RemovedAt: now.Add(-time.Hour), Released: []Release{sample("feature")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now, Released: []Release{sample("feature")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name == kept {
+		t.Fatal("two records share a name")
+	}
+	if err := DropRemoval(home, root, name); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := Removals(home, root, now, "")
+	if err != nil || len(recs) != 1 || recs[0].Instance != "other" {
+		t.Fatalf("Removals after the drop = %+v, %v; want only the other record", recs, err)
+	}
+	if err := DropRemoval(home, root, name); err != nil {
+		t.Errorf("dropping a record already gone: %v", err)
+	}
+	for _, bad := range []string{"", "../x.json", "sub/x.json", ".hidden.json", "x.txt"} {
+		if err := DropRemoval(home, root, bad); err == nil {
+			t.Errorf("DropRemoval(%q) wasn't refused", bad)
+		}
+	}
+}
+
 func TestRemovalsNeverPruneAnUnreadableRecord(t *testing.T) {
 	home, root := t.TempDir(), "/ws"
 	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
-	if err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now.Add(-40 * 24 * time.Hour), Released: []Release{sample("feature")}}); err != nil {
+	if _, err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now.Add(-40 * 24 * time.Hour), Released: []Release{sample("feature")}}); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := filepath.Glob(filepath.Join(home, ".niwa", "*", "removals", "*.json"))

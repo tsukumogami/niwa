@@ -14,4 +14,9 @@ const (
 	// the re-read and right before the rename to the tombstone. The command
 	// gets the instance's own path as NIWA_PLANT_INSTANCE_PATH.
 	StageTombstoneLock = "tombstone-lock"
+	// StageRemovalRecord is the pass right after it wrote the removal
+	// record of a unit's released items, inside the tombstone and before
+	// anything in it is removed. The command gets the tombstone's path as
+	// NIWA_PLANT_INSTANCE_PATH.
+	StageRemovalRecord = "removal-record"
 )

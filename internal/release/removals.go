@@ -54,19 +54,21 @@ type removalFile struct {
 // part, so two removals of instances that shared a name stay two records. It
 // syncs the file and then the directory before it returns, so a removal that
 // deletes the instance after it can't lose the record to a crash. A removal
-// whose record write fails must keep the instance.
-func WriteRemoval(home, workspaceRoot string, r Removal) error {
+// whose record write fails must keep the instance. It returns the record's
+// file name, which DropRemoval takes when a later step keeps the instance
+// after all.
+func WriteRemoval(home, workspaceRoot string, r Removal) (string, error) {
 	if home == "" {
-		return errors.New("the home directory can't be resolved")
+		return "", errors.New("the home directory can't be resolved")
 	}
 	if !validInstance(r.Instance) {
-		return fmt.Errorf("instance name %q can't name a removal record", r.Instance)
+		return "", fmt.Errorf("instance name %q can't name a removal record", r.Instance)
 	}
 	if r.RemovedAt.IsZero() {
-		return errors.New("the removal has no time")
+		return "", errors.New("the removal has no time")
 	}
 	if len(r.Released) == 0 {
-		return errors.New("a removal record lists at least one released item")
+		return "", errors.New("a removal record lists at least one released item")
 	}
 	f := removalFile{
 		Schema:        RemovalSchema,
@@ -80,23 +82,48 @@ func WriteRemoval(home, workspaceRoot string, r Removal) error {
 	}
 	data, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
 	data = append(data, '\n')
 
 	dir := hostdir.RemovalsDir(home, workspaceRoot)
 	if err := ensureStoreDir(home, workspaceRoot, dir); err != nil {
-		return err
+		return "", err
 	}
 	var rnd [4]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
-		return err
+		return "", err
 	}
 	name := fmt.Sprintf("%s-%d-%d-%s.json", r.Instance, r.Created.UTC().Unix(), r.RemovedAt.UTC().UnixNano(), hex.EncodeToString(rnd[:]))
 	if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-		return fmt.Errorf("a removal record named %s already exists", name)
+		return "", fmt.Errorf("a removal record named %s already exists", name)
 	}
-	return atomicWrite(dir, name, data)
+	if err := atomicWrite(dir, name, data); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// DropRemoval deletes the removal record WriteRemoval wrote under name, for
+// a removal that wrote its record and then kept the instance after all, so
+// the log shows no removal that didn't happen. It then syncs the directory.
+// A missing record is no error; a name that isn't a record's plain file
+// name is refused.
+func DropRemoval(home, workspaceRoot, name string) error {
+	if home == "" {
+		return errors.New("the home directory can't be resolved")
+	}
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
+		return fmt.Errorf("%q doesn't name a removal record", name)
+	}
+	dir := hostdir.RemovalsDir(home, workspaceRoot)
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return syncDir(dir)
 }
 
 // Removals lists the removal records in the workspace's store, newest

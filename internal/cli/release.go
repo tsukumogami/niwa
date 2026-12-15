@@ -13,10 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/buildinfo"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const (
@@ -273,7 +276,7 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 		Proof:       verdict.Proof,
 		APIBase:     os.Getenv("NIWA_GITHUB_API_URL"),
 		Checked:     true,
-		ReleasedBy:  releaseAttribution(ctx, root),
+		ReleasedBy:  releaseAttribution(root),
 		NiwaVersion: buildinfo.Version(),
 		ReleasedAt:  time.Now().UTC(),
 	}
@@ -284,22 +287,24 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// releaseAttribution says who made a release as far as niwa can tell. It
-// can't tell a person from an agent, so the kind is unknown and the
-// evidence says what it saw.
-func releaseAttribution(ctx context.Context, root string) release.Attribution {
-	a := release.Attribution{Kind: release.AttributionUnknown, Evidence: []string{}}
-	if inside, why := insideInstance(ctx, root); inside {
-		a.Evidence = append(a.Evidence, why)
-	} else {
-		a.Evidence = append(a.Evidence, "nothing showed it ran inside an instance")
+// releasePlace places release add's caller. A variable so tests can fix the
+// placement.
+var releasePlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+
+// releaseAttribution is released_by for a new release: the kind, session
+// and evidence callerplace.Place gives for the caller. A placement that
+// can't stand in a record reads unknown with evidenceUnrecordablePlacement,
+// so the release says niwa couldn't tell rather than say nothing.
+func releaseAttribution(root string) release.Attribution {
+	a := releasePlace(root)
+	if a.Check(workspace.ValidSessionID) != nil {
+		a = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordablePlacement}
 	}
-	if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
-		a.Evidence = append(a.Evidence, "standard input is a terminal")
-	} else {
-		a.Evidence = append(a.Evidence, "standard input isn't a terminal")
+	r := release.Attribution{Kind: string(a.Kind), Session: a.Session, Evidence: []string{}}
+	if a.Evidence != "" {
+		r.Evidence = append(r.Evidence, a.Evidence)
 	}
-	return a
+	return r
 }
 
 func runReleaseLog(cmd *cobra.Command, args []string) error {

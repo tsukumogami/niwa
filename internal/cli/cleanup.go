@@ -740,7 +740,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			rec := release.Removal{Instance: filepath.Base(dir), Created: created, WorkspaceRoot: root, Released: releasedRels}
 			opts = append(opts, workspace.WithRemovalRecord(func() error {
 				rec.RemovedAt = time.Now()
-				return release.WriteRemoval(home, root, rec)
+				_, err := release.WriteRemoval(home, root, rec)
+				return err
 			}))
 		}
 		if err := workspace.DestroyInstance(root, dir, opts...); err != nil {

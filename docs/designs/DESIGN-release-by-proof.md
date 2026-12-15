@@ -374,7 +374,11 @@ or refusing, so it never shows up in `losses`. Anything else the repository
 or the instance holds is judged exactly as before.
 
 Before deleting the instance, the removal writes a removal record listing the
-released items it let go, and it keeps the instance if that write fails. The
+released items it let go, and it keeps the instance if that write fails.
+Reap and retire write it after the last check that could still keep the
+instance and before the worktree walk; a later failure that puts the
+instance back takes the record back with it, so the log never names a
+removal that didn't happen. The
 pieces fit because they share one key (repository, item, commit) and one
 store, and because the only network call happens when the person runs `niwa
 release add`, never at removal time.
@@ -420,9 +424,12 @@ path before deletion.
   `Request` carries the item, commit, proof, the unchecked flag and
   `released_by`. The default allows everyone. A refusal gives
   `release-not-authorized`.
-- **Removal rule** (`internal/removal`): `checkHeld` and `Check` change as
-  Decision 3 says. `Evaluate` loads the set once per unit, and `listRefs`
-  adds `%(upstream)`.
+- **Removal rule** (`internal/removal`): `checkHeld` changes as Decision 3
+  says. The caller loads the set once per unit into `Unit.Releases`, and
+  `Evaluate` returns the items it released in `Verdict.Released`. `listRefs`
+  adds `%(upstream)`. A released branch also lets go of its upstream's
+  remote-tracking ref at the same commit and of a HEAD at that commit, so a
+  branch checked out in the clone or a linked worktree is released once.
 - **Unpushed-work scan** (`internal/workspace/scan.go`, `durable.go`): adds
   the `WithReleases(Set)` option and `RepoScan.Released`, and changes the
   `whyNoHome` wording.
@@ -490,10 +497,10 @@ type Forge interface {
 func Verify(ctx context.Context, f Forge, clone, proof, commit string) (Verdict, error)
 ```
 
-`released_by` takes its kind from the caller placement the actor-attribution
-design describes when that lands. Until then niwa records `unknown` with
-the evidence it has (the `insideInstance` result and whether a controlling
-terminal is present), so the form doesn't change later.
+`released_by` takes its kind, session and evidence from the caller placement
+(`callerplace.Place`) the actor-attribution design describes. A placement
+that can't be recorded (a malformed session) is written as `unknown` with
+the evidence saying so; the field is never left out.
 
 ### Data Flow
 
@@ -657,10 +664,9 @@ release adds no new power over the work itself; what it adds is a removal
 that looks sanctioned. Two things bound it. The removal record names the
 release, its cause and `released_by`, so the event is visible afterwards.
 And the authorization check in front of every release is where a stricter
-answer goes: requiring a caller niwa can place as a person for
-`--unchecked`, once actor attribution lands, is the expected first rule.
-Until then `released_by` reads `unknown` for every caller, and this
-document says so rather than claiming more. The sessions this covers are
+answer goes: requiring a caller niwa places as a person for `--unchecked`
+is the expected first rule. `released_by` records where niwa placed the
+caller, and a caller it can't place reads `unknown`. The sessions this covers are
 the ones the gate doesn't run for (a Codex worker, and a session niwa didn't
 dispatch, which gets only the gate's undispatched default) on a host that
 hasn't adopted the sandbox deny. Operators who run unsandboxed,
@@ -756,8 +762,9 @@ git.
   write now keeps an instance that would have been removed.
 - Releases don't follow an instance when the workspace root moves, as the
   ledger and the locks already don't.
-- `released_by` reads `unknown` until actor attribution lands; Security
-  Considerations names what that leaves open.
+- `released_by` is only as good as the caller placement: a caller niwa
+  can't place reads `unknown`; Security Considerations names what that
+  leaves open.
 
 ### Mitigations
 
