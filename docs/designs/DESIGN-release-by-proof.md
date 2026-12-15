@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa's two removal engines, the removal rule (internal/removal) behind the
   reap and retire, and the unpushed-work scan (internal/workspace/scan.go)
@@ -10,14 +10,39 @@ problem: |
   rule has no forge client at all, and nothing records what a removal let go.
   A release has to be checked once, stored where only niwa can vouch for it,
   matched per ref in both engines, and survive the instance's removal.
+decision: |
+  A person releases one item with `niwa release add`, naming a pull request.
+  niwa checks it against GitHub once, in at most four bounded calls (merged
+  into the default branch of the clone's repository or its fork parent, and
+  the item's commit an ancestor of the pull request's last head but not of
+  its base), and writes the release, pinned to the item's commit, into a
+  per-instance file in niwa's host store under ~/.niwa/w-<key>/releases/.
+  A new leaf package, internal/release, holds the stores and one matcher
+  both engines consult at the point each already judges a single ref, so a
+  matching item moves to a `released` list instead of keeping. Every
+  removal path writes a removal record under ~/.niwa/w-<key>/removals/
+  before deleting, and keeps the instance if that write fails.
+rationale: |
+  The host store sits inside the protection niwa already gives ~/.niwa (the
+  gate's protected tree and the documented sandbox deny), so it needs no
+  hash, no copy inside the instance and no change to the ledger, which
+  older niwa binaries decode strictly. Checking once at release time keeps
+  the reap git-only, and pinning to the commit means new work is judged
+  again. Two compare calls answer ancestry for a pull request of any size,
+  where the commit list stops at 250. Matching at the engines' existing
+  per-ref points keeps each change small and gives both engines the same
+  answer. The guard in front of `niwa release add` is best-effort, so the
+  gate's command rule and the sandbox rule are the barrier, and the
+  residual case of an ungated, unsandboxed agent is named.
 upstream: docs/prds/PRD-release-by-proof.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: release-by-proof
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
