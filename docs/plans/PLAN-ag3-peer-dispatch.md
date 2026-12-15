@@ -1,8 +1,14 @@
 ---
 schema: plan/v2
 status: Active
-execution_mode: single-pr
-split_mode_source: none
+execution_mode: multi-pr
+split_mode_source: default
+split_rationale: |
+  Hard Constraint. This plan's design lands on the default branch before any
+  step is built: the build waits on the AG1 milestone and on other work, and
+  the steps are started later, as separate pull requests, once that work has
+  landed. A single pull request would have to hold the design open until the
+  whole build is done.
 tracking_level: none
 upstream: docs/designs/DESIGN-ag3-peer-dispatch.md
 milestone: "Peer dispatch"
