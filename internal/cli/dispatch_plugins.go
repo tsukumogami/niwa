@@ -367,6 +367,8 @@ func marketplaceAddTarget(src marketplaceSource) string {
 // error when the file is absent or not valid JSON; callers treat any error as
 // "nothing to pre-warm."
 func readInstanceSettings(instancePath string) (*instanceSettings, error) {
+	// The instance's project .claude, not Claude Code's config directory, so
+	// CLAUDE_CONFIG_DIR doesn't apply.
 	data, err := os.ReadFile(filepath.Join(instancePath, ".claude", "settings.json"))
 	if err != nil {
 		return nil, err

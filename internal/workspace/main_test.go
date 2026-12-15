@@ -41,5 +41,13 @@ func runWithPrivateStateHome(m *testing.M) int {
 			return 1
 		}
 	}
+	// Claude Code's config directory, where the plugin install and the
+	// trust writes land, follows CLAUDE_CONFIG_DIR, so a run from a shell
+	// that sets it would write into the developer's own directory instead
+	// of the throwaway HOME. Tests that want it set it with t.Setenv.
+	if err := os.Unsetenv("CLAUDE_CONFIG_DIR"); err != nil {
+		fmt.Fprintf(os.Stderr, "unsetting CLAUDE_CONFIG_DIR: %v\n", err)
+		return 1
+	}
 	return m.Run()
 }

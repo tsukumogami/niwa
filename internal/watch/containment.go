@@ -578,6 +578,8 @@ func ApplyDocumentSettings(instancePath string, ask bool, store KotoStore) error
 }
 
 func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoStore) error {
+	// The instance's project .claude, not Claude Code's config directory, so
+	// CLAUDE_CONFIG_DIR doesn't apply.
 	claudeDir := filepath.Join(instancePath, ".claude")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
 	settings := map[string]any{}
@@ -1026,6 +1028,7 @@ func checkLocalSettingsSource(claudeDir string) error {
 // it stops the review session, so a re-apply that would refuse never costs
 // the session its process.
 func CheckReviewSettingsSources(instancePath string) error {
+	// The instance's project .claude, as in applyContainedSettings.
 	claudeDir := filepath.Join(instancePath, ".claude")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
 	if data, err := os.ReadFile(settingsPath); err == nil {

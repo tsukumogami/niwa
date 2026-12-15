@@ -280,6 +280,8 @@ func (h *HooksMaterializer) Materialize(ctx *MaterializeContext) ([]string, erro
 					}
 				}
 
+				// The repo's own project .claude, not Claude Code's config
+				// directory, so CLAUDE_CONFIG_DIR doesn't apply.
 				targetDir := filepath.Join(ctx.RepoDir, ".claude", "hooks", event)
 				target := filepath.Join(targetDir, localRename(filepath.Base(scriptPath)))
 

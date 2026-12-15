@@ -277,6 +277,9 @@ func newAnchors(env PathEnv) *anchors {
 	addTree(h, ".config", "niwa")
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
+	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
+	// the config directory is guarded below as well: a guard covers both
+	// places rather than only the one claudeconfig.Dir would pick.
 	addTree(h, ".claude", "plugins")
 	addTree(h, ".claude", "shell-snapshots")
 	addFile(h, ".gitconfig")
@@ -435,6 +438,10 @@ func (a *anchors) sameFile(p string) bool {
 // in the protected trees and the instance's .claude directory.
 func (a *anchors) concreteFiles() []string {
 	out := append([]string(nil), a.files...)
+	// Both Claude Code config directories are listed, CLAUDE_CONFIG_DIR's
+	// and home's .claude, for the reason given where the trees are added.
+	// The instance's and workspace root's .claude below are project
+	// directories, which CLAUDE_CONFIG_DIR doesn't move.
 	for _, base := range []string{a.env.Instance, a.env.WorkspaceRoot, a.env.ClaudeConfigDir, joinIf(a.env.Home, ".claude")} {
 		if base == "" || !filepath.IsAbs(base) {
 			continue
