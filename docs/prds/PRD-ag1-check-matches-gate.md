@@ -2,7 +2,7 @@
 schema: prd/v1
 absorbed:
   - docs/briefs/BRIEF-ag1-check-matches-gate.md
-status: Accepted
+status: In Progress
 problem: |
   niwa answers "may this dispatched session do X?" twice: `niwa authority
   check` reports who decides each point, and the gate hook enforces a verdict
@@ -23,7 +23,7 @@ source_issue: 787
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF](docs/briefs/BRIEF-ag1-check-matches-gate.md); carried in Absorbed Brief.
 
