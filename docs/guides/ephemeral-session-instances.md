@@ -1613,6 +1613,8 @@ these words, stable for scripts:
 | `session-context` | An agent's `niwa wait clear --session` named a session outside its dispatch subtree. |
 | `person-set` | An agent tried to lift a hold a person asked for. Ask a person to lift it. |
 | `caller-unplaced` | niwa can place the caller of `wait clear` neither as a person nor as an agent. |
+| `state-unknown` | An agent's `wait clear --session` couldn't read the dispatch lineage, so niwa can't tell whether the session is in its subtree. |
+| `concurrency` | Another niwa command held the session's state lock for more than five seconds. `wait set` writes, and `wait clear` reads, checks and removes, the hold under that lock. |
 
 A hold is a coordination signal, not an access boundary. Anything that can run
 niwa as you can set `CLAUDE_CODE_SESSION_ID` to another session's id and hold

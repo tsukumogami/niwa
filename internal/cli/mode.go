@@ -185,6 +185,9 @@ func placeSessionCaller(command, root string) (attribution.Attribution, error) {
 	return a, nil
 }
 
+// callerSubtree is the subtree read inCallerSubtree makes, a seam for tests.
+var callerSubtree = callerplace.Subtree
+
 // inCallerSubtree refuses with session-context a target outside the dispatch
 // subtree of the identified agent caller: its own session and every session
 // it dispatched through a verified link, and theirs.
@@ -192,9 +195,11 @@ func inCallerSubtree(command, root string, caller attribution.Attribution, targe
 	if target == caller.Session {
 		return nil
 	}
-	sub, err := callerplace.Subtree(root, caller.Session)
+	sub, err := callerSubtree(root, caller.Session)
 	if err != nil {
-		return waitRefuse(command, "", "%v", err)
+		// The lineage can't be read, so niwa can't tell whether the target is
+		// in the caller's subtree.
+		return waitRefuse(command, retaskStateUnknown, "niwa can't tell whether session %s is in this session's dispatch subtree: %v", target, err)
 	}
 	if !sub[target] {
 		return waitRefuse(command, clidoc.ReasonSessionContext, outsideSubtreeDetail, flag)

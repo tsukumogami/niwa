@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -241,6 +242,115 @@ func TestWaitSetAttributionComesFromPlacement(t *testing.T) {
 	}
 	if !strings.Contains(out, `"attribution":{"kind":"agent","session":"`+modeTestSession+`"`) {
 		t.Errorf("document = %s", out)
+	}
+	// The caller didn't run in the named session's turn, so the hold records
+	// no turn and reads as a person's.
+	if hold.PersonTurn != nil {
+		t.Errorf("person_turn = %v, want none for a hold set in another session's name", *hold.PersonTurn)
+	}
+	if !hold.PersonAsked() {
+		t.Error("a hold set in another session's name doesn't read as a person's")
+	}
+}
+
+// wait set reads the person's turn from the caller's own session only. A
+// coordinator holding its worker, through the variable, in a turn a person
+// typed in the worker's transcript records no turn, and a person's hold
+// records none either.
+func TestWaitSetRecordsNoTurnForAnotherCaller(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		by   attribution.Attribution
+	}{
+		{"a coordinator", coordAgent},
+		{"a person", suitePerson},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newModeFixture(t, "auto")
+			f.withCoordinator(t)
+			f.typedTranscript(t)
+			placeAs(t, tc.by)
+			t.Setenv(waitSessionEnv(), modeTestSession)
+			if out, err := f.wait(t, "set", "--reason", "needs a decision"); err != nil {
+				t.Fatalf("wait set: %v (%s)", err, out)
+			}
+			hold, err := workspace.ReadHold(f.root, modeTestSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hold.PersonTurn != nil {
+				t.Errorf("person_turn = %v, want none", *hold.PersonTurn)
+			}
+			if !hold.PersonAsked() {
+				t.Error("the hold doesn't read as a person's")
+			}
+		})
+	}
+}
+
+// An agent's wait clear reads, checks and removes the hold under the lock
+// wait set takes. A person's hold set after the agent's check, in place of
+// the agent's own, waits for the clear and is kept.
+func TestWaitClearKeepsAHoldSetAfterItsCheck(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	f.holdBy(t, modeTestSession, &workerAgent, boolPtr(false))
+	placeAgent(t, modeTestSession)
+
+	written := make(chan error, 1)
+	old := afterHoldCheck
+	t.Cleanup(func() { afterHoldCheck = old })
+	afterHoldCheck = func() {
+		go func() {
+			release, err := workspace.LockHold(context.Background(), f.root, modeTestSession, "test")
+			if err != nil {
+				written <- err
+				return
+			}
+			_, err = workspace.WriteHoldBy(f.root, modeTestSession, "a person's question", &suitePerson)
+			release()
+			written <- err
+		}()
+		// Give the writer time to reach the lock; without it, the write
+		// would land here and the removal below would take it.
+		time.Sleep(200 * time.Millisecond)
+	}
+	out, err := f.wait(t, "clear")
+	if err != nil {
+		t.Fatalf("wait clear: %v (%s)", err, out)
+	}
+	if !strings.Contains(out, `"cleared":true`) {
+		t.Errorf("document = %s, want the agent's own hold cleared", out)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	hold, err := workspace.ReadHold(f.root, modeTestSession)
+	if err != nil {
+		t.Fatalf("the person's hold set after the check is gone: %v", err)
+	}
+	if hold.Reason != "a person's question" || !hold.PersonAsked() {
+		t.Errorf("hold = %+v, want the person's", hold)
+	}
+}
+
+// A subtree that can't be read refuses an agent's --session with
+// state-unknown, for mode set and wait clear, and changes nothing.
+func TestSubtreeUnreadableIsStateUnknown(t *testing.T) {
+	f := newModeFixture(t, "auto")
+	f.withCoordinator(t)
+	f.holdBy(t, modeTestSession, &workerAgent, boolPtr(false))
+	placeAgent(t, modeTestOther)
+	old := callerSubtree
+	t.Cleanup(func() { callerSubtree = old })
+	callerSubtree = func(string, string) (map[string]bool, error) {
+		return nil, errors.New("the session mappings can't be read")
+	}
+	out, err := f.set(t, "interactive", "--session", modeTestSession, "--json")
+	assertModeRefused(t, err, out, retaskStateUnknown)
+	out, err = f.wait(t, "clear", "--session", modeTestSession)
+	assertWaitRefused(t, err, out, waitClearCommand, retaskStateUnknown)
+	if !f.held(t, modeTestSession) {
+		t.Error("a refused clear removed the hold")
 	}
 }
 

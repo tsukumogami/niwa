@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,6 +286,16 @@ func ReadHold(root, sessionID string) (Hold, error) {
 		}
 	}
 	return hold, nil
+}
+
+// LockHold takes sessionID's session-state lock, which niwa wait set holds
+// while it writes a hold and niwa wait clear holds from reading a hold to
+// removing it, so a hold written between that read and the removal waits
+// rather than being removed unread. It waits up to the session-state lock's
+// timeout; an error wrapping ErrSessionStateBusy says the lock wasn't taken.
+// holder names the caller in the lock file.
+func LockHold(ctx context.Context, root, sessionID, holder string) (func(), error) {
+	return lockSessionState(ctx, root, sessionID, holder)
 }
 
 // RemoveHold removes the hold for sessionID and reports whether there was

@@ -257,15 +257,31 @@ func waitSet(ctx context.Context, out io.Writer, jsonOut, wsSet bool, wsValue, r
 	if by.Check(workspace.ValidSessionID) != nil {
 		by = attribution.Attribution{Kind: attribution.Unknown, Evidence: evidenceUnrecordable}
 	}
+	// The write happens under the lock niwa wait clear holds from reading a
+	// hold to removing it, so a clear never removes a hold it didn't read.
+	release, err := workspace.LockHold(ctx, root, sessionID, waitSetCommand)
+	if err != nil {
+		if errors.Is(err, workspace.ErrSessionStateBusy) {
+			return waitRefuse(waitSetCommand, retaskConcurrency, "another niwa command holds the session's state lock; try again")
+		}
+		return waitRefuse(waitSetCommand, "", "the hold couldn't be written: %v", err)
+	}
 	var hold workspace.Hold
-	if c, rerr := resolveSessionTarget(root, waitSetCommand, sessionID); rerr == nil {
-		// Read without the state lock: a ledger entry landing meanwhile can
+	c, rerr := resolveSessionTarget(root, waitSetCommand, sessionID)
+	if rerr == nil && by.Identified() && by.Session == sessionID {
+		// The turn is read from the caller's own session, the one placement
+		// found, so it is the turn this call ran in. Read without the state
+		// ledger's lock order mattering: a ledger entry landing meanwhile can
 		// only make a turn read as a person's here, which holds.
 		hold, err = workspace.WriteHoldInTurn(root, sessionID, reason, &by, sessionPersonTyped(c, time.Now()))
 	} else {
-		// With no record of the turn, the hold reads as a person asked for it.
+		// A caller that isn't the session the variable names didn't run in
+		// that session's turn, and a session that doesn't resolve has no turn
+		// to read; with no record of the turn, the hold reads as a person
+		// asked for it.
 		hold, err = workspace.WriteHoldBy(root, sessionID, reason, &by)
 	}
+	release()
 	if err != nil {
 		return waitRefuse(waitSetCommand, "", "the hold couldn't be written: %v", err)
 	}
@@ -334,20 +350,21 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 		if err := inCallerSubtree(waitClearCommand, root, caller, sessionID, waitSessionFlag); err != nil {
 			return err
 		}
-		hold, err := workspace.ReadHold(root, sessionID)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return waitRefuse(waitClearCommand, clidoc.ReasonPersonSet,
-				"session %s's hold can't be read, so niwa can't tell who asked for it and reads it as a person's; ask a person to lift it", sessionID)
-		case hold.PersonAsked():
-			return waitRefuse(waitClearCommand, clidoc.ReasonPersonSet,
-				"a person asked for session %s's hold, or niwa has no record that one didn't, so only a person can lift it; ask a person to do it", sessionID)
-		}
 	}
-	removed, err := workspace.RemoveHold(root, sessionID)
+	// The read, the check and the removal happen under the lock niwa wait
+	// set holds while it writes, so a hold written after the check waits and
+	// is kept rather than removed unread.
+	release, err := workspace.LockHold(context.Background(), root, sessionID, waitClearCommand)
 	if err != nil {
+		if errors.Is(err, workspace.ErrSessionStateBusy) {
+			return waitRefuse(waitClearCommand, retaskConcurrency, "another niwa command holds the session's state lock; try again")
+		}
 		return waitRefuse(waitClearCommand, "", "the hold of session %s couldn't be removed: %v", sessionID, err)
+	}
+	removed, err := clearHoldLocked(root, sessionID, caller)
+	release()
+	if err != nil {
+		return err
 	}
 	// waitClear takes no context; the refresh's wait for the state lock is
 	// bounded by its own timeout.
@@ -367,6 +384,35 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 		fmt.Fprintf(out, "niwa: session %s held nothing; nothing to lift\n", sessionID)
 	}
 	return nil
+}
+
+// afterHoldCheck runs once clearHoldLocked has checked the hold and before it
+// removes one, a seam for tests.
+var afterHoldCheck = func() {}
+
+// clearHoldLocked is wait clear's read, check and removal, run under the
+// session's hold lock. A person removes any hold, an unreadable one included.
+// An agent is refused with person-set for a hold niwa can't read or one a
+// person asked for, and removes only the hold it read.
+func clearHoldLocked(root, sessionID string, caller attribution.Attribution) (bool, error) {
+	if !caller.IsPerson() {
+		hold, err := workspace.ReadHold(root, sessionID)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return false, waitRefuse(waitClearCommand, clidoc.ReasonPersonSet,
+				"session %s's hold can't be read, so niwa can't tell who asked for it and reads it as a person's; ask a person to lift it", sessionID)
+		case hold.PersonAsked():
+			return false, waitRefuse(waitClearCommand, clidoc.ReasonPersonSet,
+				"a person asked for session %s's hold, or niwa has no record that one didn't, so only a person can lift it; ask a person to do it", sessionID)
+		}
+	}
+	afterHoldCheck()
+	removed, err := workspace.RemoveHold(root, sessionID)
+	if err != nil {
+		return false, waitRefuse(waitClearCommand, "", "the hold of session %s couldn't be removed: %v", sessionID, err)
+	}
+	return removed, nil
 }
 
 // liveDependants counts the sessions sessionID dispatched directly whose job

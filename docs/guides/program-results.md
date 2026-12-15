@@ -323,7 +323,14 @@ person's, so after upgrading, a session can't lift a hold it set before the
 upgrade; a person has to. An agent no caller key identifies gives
 `unbound-session`, and a caller niwa can place neither as a person nor as an
 agent gives `caller-unplaced`. Clearing a hold that isn't there succeeds with
-`cleared` false, and `attribution` names who cleared it.
+`cleared` false, and `attribution` names who cleared it. `wait set` writes
+and `wait clear` reads, checks and removes the hold under the session's state
+lock, so a clear never removes a hold set after its check; a lock not taken
+within five seconds gives `concurrency`. A clear whose dispatch lineage can't
+be read, so niwa can't tell whether the session is in the caller's subtree,
+gives `state-unknown`. Holds set in the caller's own session record whether a
+person typed the turn; a hold an agent sets in another session's name records
+no turn, and reads as a person's.
 
 A refusal prints `niwa.refusal/v1`. A session id that isn't one, a missing
 `--workspace` or `--session` value, a person's clear without `--session` and
@@ -407,8 +414,9 @@ A session `niwa dispatch` didn't start refuses with `not-dispatched`, and an
 unknown target with `unknown-target`; neither writes anything. A state record
 niwa can't read is set aside as `<session-id>.json.unreadable` and replaced.
 Another writer holding the session's state lock for more than five seconds
-gives `concurrency`. A mode other than `interactive` or `auto`, a person's
-call without `--session` and a flag error give `usage`.
+gives `concurrency`. An agent's `--session` when its dispatch lineage can't
+be read gives `state-unknown`. A mode other than `interactive` or `auto`, a
+person's call without `--session` and a flag error give `usage`.
 
 ### niwa.dispatch/v1
 
@@ -1485,13 +1493,13 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |
 | `job-entry-gone` | retask | Claude Code no longer lists the session |
-| `state-unknown` | retask, resume, stop, cleanup, retire | niwa can't tell what state the session is in |
+| `state-unknown` | retask, resume, stop, cleanup, retire, mode set, wait clear | niwa can't tell what state the session is in |
 | `held-for-person` | retask | The session set a hold with `niwa wait set`, or its hold record can't be read; retask leaves it alone until the hold is lifted |
 | `busy` | retask | The worker is in the middle of a turn |
 | `policy-tightened` | retask, resume | The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it |
 | `options-drift` | retask | The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake |
 | `stray-session` | retask | Another session is rooted in the instance |
-| `concurrency` | retask, resume, stop, cleanup, retire, mode set | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
+| `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear | Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
 | `stop-failed` | retask, stop | `claude stop` failed |
