@@ -57,8 +57,8 @@ launcher, at launch or on any later read:
   `internal/cli/dispatch_authority.go` feed `authority.CapByDispatcher`
   (`internal/authority/check.go`), which refuses anything wider than the
   dispatcher's grant;
-- on every later read, `dispatchersCap` in `internal/authority/grant_resolve.go`
-  walks the lineage `parent_dispatch` chain, so narrowing a launcher's role
+- on every later read, `dispatchersCap`, a method on `grantResolver` in
+  `internal/cli/grant_resolve.go`, walks the lineage `parent_dispatch` chain, so narrowing a launcher's role
   narrows everything under it.
 
 The reports-to readers must stop following it for a peer, because a peer
@@ -211,7 +211,11 @@ Key assumptions:
 
 #### Chosen: one predicate, applied at each reader's entry point
 
-`internal/authority` gains `IsPeer(root, dispatchID string) bool`. It reads
+`internal/workspace` gains `IsPeer(root, dispatchID string) bool`, beside
+`ReadLineageEntry` and `ReadAuthorityRecord`. It goes there, not in
+`internal/authority`, because `workspace` owns the root paths and readers,
+and both `internal/lineage` and `internal/workspace` import `authority`, so
+`authority` can't read either file without an import cycle. It reads
 `relation` from the two root copies for that dispatch, the authority record
 at `<root>/.niwa-lineage-authority/<dispatchID>.json` and the lineage entry
 at `<root>/.niwa-lineage/<dispatchID>.json`, and answers true only when both
@@ -225,12 +229,12 @@ takes the parent link:
   the existing `WithoutDispatcher` path, so decider `dispatcher` becomes
   `person` with the existing ` (no dispatcher)` suffix, and the answer
   gains a separate `launcher` object;
-- `callerplace.ReadLinks` and `NamedChildren` skip an edge whose child is a
-  peer, so the launcher's subtree, and every subtree above it, doesn't hold
-  the peer. They build some edges from the session mapping's
-  `parent_session_id`; for each such edge they look up the child's dispatch
-  id and ask `IsPeer`, so the skip rests on the root copies, never on a
-  mapping field;
+- `callerplace.ReadLinks` skips a lineage edge whose child is a peer, so
+  `Subtree` and `Children` from the launcher, and from every session above
+  it, don't hold the peer. `NamedChildren` also reads edges built from the
+  session mapping's `parent_session_id`; for each of those it looks up the
+  child's dispatch id and asks `IsPeer`, so the skip rests on the root
+  copies, never on a mapping field;
 - dispatch writes no koto dispatcher for a peer (Decision 5);
 - the orphan path and `FindEligibleCoordinator` treat a peer as having no
   parent session.
@@ -238,8 +242,9 @@ takes the parent link:
 Filtering inside the subtree helpers covers every command that checks its
 caller against the subtree, including the later authority-change command, so
 a launcher can't change a peer's authority later (R16) without that command
-having to know about peers. A test asserts that each caller-checked command
-goes through the subtree helper, so a new command can't skip it unnoticed.
+having to know about peers. This feature tests `mode set`, `wait` and
+`retire` against a peer; the authority-change milestone carries the same
+refusal on a peer in its own acceptance criteria.
 
 #### Alternatives Considered
 
@@ -273,18 +278,24 @@ Key assumptions:
 
 #### Chosen: one read-modify-write helper that keeps unowned members
 
-`authority.Rewrite(path, change)` is the only way to rewrite a record after
-launch. It:
+`workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, change)`
+is the only way to rewrite a record after launch. It sits in
+`internal/workspace` beside `writeRecordAt` and `ErrNewerVersionRecord`,
+which it builds on, for the same import reason as `IsPeer`. It:
 
-1. takes an exclusive lock on a lock file beside the root copy;
-2. reads the file as a raw JSON object and refuses a newer-version record
-   with `ErrNewerVersionRecord`, as launch does;
+1. takes an exclusive lock on a lock file beside the root copy, which it
+   holds across both writes;
+2. reads the root copy as a raw JSON object and refuses a newer-version
+   record with `ErrNewerVersionRecord`, as launch does;
 3. parses the typed record, applies `change` to it, and marshals only the
    members the typed record owns;
 4. merges those over the raw object, so every member the writer doesn't own
    keeps its bytes;
-5. writes both copies atomically (temporary file and rename) and releases
-   the lock.
+5. writes the root copy, then the instance copy, each atomically on its own
+   (temporary file and rename), and releases the lock.
+
+Atomicity is per file. A failure after the root copy is written leaves the
+two copies differing only in members the rewrite owns.
 
 Two rules go with it. A new field enters `v1Optional` with a default that
 reads as no more authority than when the field is absent. And no new field is
@@ -302,13 +313,13 @@ read several files that can't be replaced together, and a missing sidecar
 would be ambiguous between "not set" and "lost".
 
 **Leave the rule to the later milestone, with only a round-trip test now.**
-Rejected: a test of today.s writer can.t stop the next milestone from writing
+Rejected: a test of today's writer can't stop the next milestone from writing
 through `MarshalJSON`, and the peer mark would be the first field its first
 rewrite dropped. The helper is small, and landing it with its tests now means
 that milestone starts from a writer that already keeps unowned members.
-`relation` itself is written only at launch; `Rewrite` doesn.t own it, so a
-rewrite that fails between the two copies leaves the copies differing only in
-the members that rewrite owns.
+`relation` itself is written only at launch; `RewriteAuthorityRecord` doesn't own it, so a
+rewrite that fails between the two copies can't change whether the session
+is a peer.
 
 ### Decision 4: The option, and how option mistakes are reported
 
@@ -338,9 +349,14 @@ that any session allowed to dispatch may start a peer.
 conflict described at the end of this section. Every one of those mistakes goes through `dispatchUsage`.
 That includes an empty `--mcp-server` entry, an invalid server name, too many
 servers, and an empty or relative `--parent-from`. An unknown option is a
-cobra error raised before `RunE`; dispatch sets a flag-error function that
-turns it into a `niwa.refusal/v1` document with reason `usage` naming the
-option, whenever `--json` appears anywhere in the arguments. Nothing is
+cobra error raised before `RunE`, and dispatch already routes it through
+`documentingFlagError` (`internal/cli/json_refusal.go`), which emits a
+`niwa.refusal/v1` document only when the parsed `--json` flag is set. When
+parsing stops at the unknown option, a `--json` after it was never parsed, so
+no document is printed. The change is to that function: it also treats a
+literal `--json` among the raw arguments as set, and the document carries
+reason `usage` and names the option. A value given to the boolean
+(`--peer=maybe`) is a cobra parse error and takes the same path. Nothing is
 created on any of these paths. `--peer` with `--no-dispatch` is refused as a
 usage error, since that dispatch records no relation.
 
@@ -448,10 +464,12 @@ later reads
 
 - **`internal/cli/dispatch.go`, `dispatch_authority.go`**: the `--peer` flag;
   option checks moved ahead of `config.AuthorityPolicy`; `dispatchUsage` for
-  every option mistake; a flag-error function for unknown options.
+  every option mistake; `documentingFlagError` finding a `--json` that
+  parsing never reached.
 - **`internal/authority/record.go`**: `relation` in `v1Optional` with
-  default absent; `Record.Relation`; `IsPeer(root, dispatchID)`, reading the
-  two root copies; `Rewrite`.
+  default absent; `Record.Relation`.
+- **`internal/workspace`**: `IsPeer(root, dispatchID)`, reading the two root
+  copies; `RewriteAuthorityRecord`.
 - **Session mapping**: `relation` as a display copy for `niwa list --json`;
   no decision reads it.
 - **`internal/lineage/entry.go`**: `relation` as a typed member of the entry;
@@ -533,7 +551,11 @@ At dispatch, the caller is found as today. `--peer` changes two writes: the
 records gain `relation: "peer"`, and the launch environment gets no koto
 dispatcher. When `--peer` is given from a plain terminal with no caller, the
 records hold no parent link and `relation: "peer"`. No reader's answer changes
-there, since there was no launcher to stop following (R3).
+there, since there was no launcher to stop following (R3). The check takes the
+peer form only when `IsPeer` is true and the parent fields name a launcher;
+with empty parent fields it prints today's no-dispatcher answer with no peer
+clause and no `launcher` key, `niwa lineage show` prints no "started as a peer
+by" line, and `niwa list --json` shows only the `relation` member.
 
 On a later read, the cap readers never consult `relation`. The reports-to
 readers consult it through `IsPeer` on the root copies, and take child on
@@ -563,8 +585,9 @@ these amendments. Each entry names the line as it stands and the change.
    <name>)'". The launcher name goes through the same sanitiser as the
    parent's session name.
 3. R4, statement 4, "A step the session can't take goes to its escalation
-   target, named again here." No text change; add a note that for a peer the
-   target named is a person.
+   target, named again here." No text change to the statement. Add after R4:
+   "For a session started as a peer, the escalation target statement 4 names
+   is a person, never the launching session."
 4. R9, "With decider `dispatcher`, or author exclusion on, the step goes to
    the escalation target." Add: "A peer's check answer never names decider
    `dispatcher`; its dispatcher points read as `person`."
@@ -596,17 +619,21 @@ these amendments. Each entry names the line as it stands and the change.
    escalation target". Add a sibling criterion: "A dispatch with `--peer` and
    `--role coordinator` delivers a block whose escalation target is a person
    and whose launcher name appears only in the started-as-a-peer clause."
-4. Issue 2, the hostile-input golden test. Add the launcher session name to
-   the values it feeds.
-5. Issue 2, dependencies. Add: "Blocked by peer dispatch's record and check
-   fields (`relation`, `launcher`)", or, if Issue 2 lands first, a criterion
-   that an answer with `parent: null` and any `launcher` renders the person
-   form, never the launcher's name as target.
-6. Issue 3 (`niwa instance context`). Add: "Renders the escalation target
-   with the same rule as Issue 2, including the peer form."
-7. Issue 4 (the guide), the line "a step the session can't take goes to its
-   escalation target". Add the peer case: a person, with the launcher named
-   as the session that started it.
+4. Issue 2, the hostile-input golden test. Add the criterion: "The golden
+   test also feeds a hostile launcher session name and shows it rendered
+   through the sanitiser in the started-as-a-peer clause."
+5. Issue 2, dependencies. Add the criterion, which holds whichever lands
+   first: "An answer with `parent: null` and a `launcher` member renders the
+   escalation target as `a person (started as a peer by session <name>)`,
+   never the launcher's name as target; an answer with no `launcher` member
+   renders as today." The renderer then needs no dependency on peer dispatch.
+6. Issue 3 (`niwa instance context`). Add the criterion: "Renders the
+   escalation target with the same rule as Issue 2, including the
+   started-as-a-peer form."
+7. Issue 4 (the guide), after the line "a step the session can't take goes
+   to its escalation target". Add: "For a session started as a peer, that
+   target is a person; the session that launched it is named only as the
+   session that started it, and takes no steps for it."
 8. Issue 6, "Decider `dispatcher` or author exclusion on sends the step to
    the escalation target". No change: a peer's answer never carries decider
    `dispatcher`, and author exclusion goes to the escalation target, which
@@ -624,8 +651,8 @@ these amendments. Each entry names the line as it stands and the change.
 
 ### Phase 1: Record growth and the mark
 
-- `authority.Rewrite` with its lock, raw-object merge and atomic writes to
-  both copies; tests that two simulated features' unknown members survive two
+- `workspace.RewriteAuthorityRecord` with its lock, raw-object merge and
+  per-file atomic writes, root copy first; tests that two simulated features' unknown members survive two
   rewrites byte for byte, and that a newer-version record is refused.
 - `relation` in `v1Optional`, `Record.Relation`, the lineage member, and
   `IsPeer` (both copies must say peer; disagreement or a read failure reads
@@ -636,7 +663,8 @@ these amendments. Each entry names the line as it stands and the change.
 ### Phase 2: The option and its errors
 
 - Options checked before `config.AuthorityPolicy`; every option mistake
-  through `dispatchUsage`; the flag-error function for unknown options.
+  through `dispatchUsage`; `documentingFlagError` finding a `--json` that
+  parsing never reached.
 - `--peer` writes `relation` in all records; `--peer` with `--no-dispatch`
   refused.
 - Tests: each mistake in R17 gives reason `usage`, names the option, and
@@ -646,10 +674,9 @@ these amendments. Each entry names the line as it stands and the change.
 
 - Check seat, `launcher` key and text line; subtree skip; no koto dispatcher;
   orphan path; watch coordinator; `niwa lineage show`; `niwa list --json`.
-- The launcher name sanitised at every site that prints it; the check.s
-  warning line when the two root copies disagree about `relation`.
+- The launcher name sanitised at every site that prints it.
 - A subtree test where the mapping names the launcher as parent and the root
-  copies say peer: the peer stays out of the launcher.s subtree.
+  copies say peer: the peer stays out of the launcher's subtree.
 - Tests listed under Acceptance evidence below.
 
 ### Phase 4: Skill text, guides and shirabe
@@ -684,8 +711,8 @@ Each item below is a test the build adds; the PRD lists the full set.
 - From the launcher, `niwa mode set`, `niwa wait` and `niwa retire` on the
   peer are refused with the outside-the-subtree wording, and each succeeds on
   a child the launcher dispatched beside it; a person at a terminal succeeds
-  on the peer. A test asserts every caller-checked command goes through the
-  subtree helper, so the later authority-change command is covered.
+  on the peer. The later authority-change command checks its caller through
+  the same subtree helper and repeats this refusal in its own tests.
 - A peer dispatch asking for a level, named authority or tool server the
   launcher doesn't hold is refused as wider than its dispatcher.
 - After the launcher's role is narrowed to drop `merge-pr`, with no new
@@ -731,8 +758,8 @@ both directions.
 - *Peer to child.* Deleting or editing one root copy, or a read failure,
   makes a peer read as a child, which gives the launcher its direction back.
   That is the fail-safe direction for authority, and it's the state before
-  this feature. So it isn't silent, `niwa authority check` adds a warning
-  line when one copy says `peer` and the other doesn't, naming both files.
+  this feature. It shows in the peer's own `niwa authority check`, which
+  names a dispatcher again.
 - *Mapping edges.* The subtree helpers build some edges from the session
   mapping, which any process running as the same user can write. The peer
   skip never reads a mapping field: for each mapping edge the helper asks
@@ -746,7 +773,7 @@ misused. `niwa retask` doesn't check its caller today, for a peer or for a
 child, so a launcher can still retask a peer by name. A caller check for
 retask, reusing the subtree helper, is proposed as follow-up work.
 
-`Rewrite` refuses a newer-version record and never writes a member it
+`RewriteAuthorityRecord` refuses a newer-version record and never writes a member it
 doesn't own, so a rewrite can't turn an unknown field into held authority. It
 doesn't own `relation`, which only launch writes, so a rewrite that stops
 between the two copies can't change whether the session is a peer. Its lock

@@ -287,8 +287,8 @@ The readers that mean "reports to":
   (R8).
 - [ ] The subtree function every caller-checked command uses (today `mode
   set`, `wait` and `retire`) returns the child and not the peer for the
-  launcher, and a test asserts that any command registered as changing
-  authority uses that function (R8, R16).
+  launcher. The later authority-change command checks its caller through
+  that function, and its tests repeat the refusal on a peer (R8, R16).
 - [ ] With `KOTO_DISPATCHER_ANCHOR` and `KOTO_DISPATCHER_PREFIX` set in the
   launcher's environment, the peer's launch record and launch environment
   hold neither, and a resume, a retask and a session start of the peer set

@@ -41,6 +41,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] `niwa dispatch --peer --grant merge-pr` from a launcher that doesn't hold merge-pr exits non-zero with the same "wider than the dispatcher's grant" refusal text a child gets for the same grant, and creates no instance, record or job.
 - [ ] After the launcher's role is narrowed to drop merge-pr, `niwa authority check` for the already-running peer reports merge-pr as not held, with no new dispatch made in between.
 - [ ] `niwa dispatch --peer --no-dispatch` exits non-zero with a usage error naming `--peer`.
+- [ ] `niwa dispatch --peer` from a plain terminal, outside any session, writes `relation: "peer"` with empty parent fields, and that session's `niwa authority check` prints today's no-dispatcher answer with no peer clause and no `launcher` key.
 
 **Check**: Run the new Gherkin scenario in `test/functional/features/dispatch-peer.feature` with `make test-functional-critical`, using the `localGitServer` helper to build the throwaway workspace. The scenario has the launcher dispatch one peer and one child, then compares `niwa authority check --json` for both: the peer shows `parent` null, a `launcher` object and decider `person` with the ` (no dispatcher)` suffix, and the child shows decider `dispatcher`. It then asserts the `relation` member in the peer's records and its absence in the child's, and that `--peer --grant merge-pr` from a launcher without merge-pr is refused as wider than the dispatcher. Finally it narrows the launcher's role and checks that the peer reports merge-pr not held.
 
@@ -50,7 +51,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 ### Step 2: a launcher can't set a peer's mode, wait on it or retire it
 
-**Goal**: `callerplace.ReadLinks` and `Links.NamedChildren` skip every edge whose child is a peer, asking `authority.IsPeer` for each edge, including the edges built from the session mapping's `parent_session_id`. A launcher, or any session above it, then gets today's outside-the-subtree refusal from `niwa mode set`, `niwa wait` and `niwa retire` when the target is its peer, while a child it dispatched still works and a person at a terminal can still act on the peer.
+**Goal**: `callerplace.ReadLinks` and `Links.NamedChildren` skip every edge whose child is a peer, asking `workspace.IsPeer` for each edge, including the edges built from the session mapping's `parent_session_id`. A launcher, or any session above it, then gets today's outside-the-subtree refusal from `niwa mode set`, `niwa wait` and `niwa retire` when the target is its peer, while a child it dispatched still works and a person at a terminal can still act on the peer.
 
 **Acceptance Criteria**:
 
@@ -60,16 +61,15 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] The same three commands run by L against a child L dispatched without `--peer` succeed exactly as before this change.
 - [ ] The same three commands run by a session above L (L's own launcher) against the peer are refused with the same wording, because the peer is absent from every enclosing subtree.
 - [ ] The same three commands run by a person at a terminal (no caller session) against the peer succeed.
-- [ ] When the session mapping names L as `parent_session_id` of a session but the root authority record and lineage entry both say `relation: "peer"`, `Links.NamedChildren(L)` and `Links.Children(L)` omit that session and `Subtree` leaves it out. A unit test in `internal/callerplace` builds exactly this mismatch and asserts it.
+- [ ] When the session mapping names L as `parent_session_id` of a session but the root authority record and lineage entry both say `relation: "peer"`, `Links.NamedChildren(L)` omits that session. A unit test in `internal/callerplace` builds exactly this mismatch and asserts it; a second asserts that `Subtree(L)` and `Children(L)`, which read lineage edges only, leave the peer out.
 - [ ] A unit test asserts that when the two root copies disagree (one says peer, one doesn't), the session is still read as a child and stays in L's subtree, matching `IsPeer`'s all-copies rule.
 - [ ] A unit test asserts that a missing or unparseable root record leaves the edge in place, so a peer mark that can't be read never hides a child from a refusal that depends on `NamedChildren`.
-- [ ] A test asserts that every command that checks its caller against the dispatch subtree gets its answer through the `callerplace` subtree helper and not through its own walk of the mapping or lineage. It does this by listing the call sites and failing when a new one reads `ParentSessionID` or the lineage parent directly, so the later authority-change command is covered without knowing about peers.
 
-**Check**: Run the new functional scenario under `test/functional/features/` (tagged `@critical`). It dispatches a peer and a child from one launcher session, then runs `niwa mode set`, `niwa wait` and `niwa retire` as the launcher against each. It expects the three refusals above for the peer and success for the child, and success for all three when run with no caller session. Run it with `make test-functional-critical`. Also run `go test ./internal/callerplace/... ./internal/cli/...`, which includes the mismatched-mapping unit test and the subtree-helper routing test.
+**Check**: Run the new functional scenario under `test/functional/features/` (tagged `@critical`). It dispatches a peer and a child from one launcher session, then runs `niwa mode set`, `niwa wait` and `niwa retire` as the launcher against each. It expects the three refusals above for the peer and success for the child, and success for all three when run with no caller session. Run it with `make test-functional-critical`. Also run `go test ./internal/callerplace/... ./internal/cli/...`, which includes the mismatched-mapping unit test.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `internal/authority/` (the `IsPeer` call), `internal/cli/mode.go`, `internal/cli/wait.go`, `internal/cli/retire.go`, `test/functional/features/`
+**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `internal/workspace/` (`IsPeer`), `internal/cli/mode.go`, `internal/cli/wait.go`, `internal/cli/retire.go`, `test/functional/features/`
 
 ### Step 3: a peer's workflow questions reach a person
 
@@ -81,11 +81,11 @@ The watcher raises no orphan and niwa watch names no review coordinator for a pe
 
 ### Step 5: a rewrite of an authority record keeps every field it does not own
 
-authority.Rewrite keeps unowned members byte for byte across two simulated features, and niwa authority check warns when the two root copies disagree about the peer mark.
+workspace.RewriteAuthorityRecord keeps unowned members byte for byte across two simulated features, writing the root copy then the instance copy under one lock, and refuses a newer-version record.
 
 ### Step 6: dispatch option mistakes are usage errors reported before the policy
 
-Each niwa#876 case and any unknown option prints a usage refusal naming the option, ahead of any authority policy error, with nothing launched.
+Each option mistake the PRD lists for niwa#876, an unknown option and a value given to --peer prints a usage refusal naming the option, ahead of any authority policy error, with nothing launched.
 
 ### Step 7: the dispatch skill and guides say when to start a peer
 
