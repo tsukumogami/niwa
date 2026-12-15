@@ -225,10 +225,19 @@ session mapping. Each reports-to reader calls it once, with the dispatch id
 of the session it's about to treat as a dependant, at the point where it
 takes the parent link:
 
-- the check's dispatcher seat reads a peer as having no dispatcher. It runs
-  the existing `WithoutDispatcher` path, so decider `dispatcher` becomes
-  `person` with the existing ` (no dispatcher)` suffix, and the answer
-  gains a separate `launcher` object;
+- the check's dispatcher seat reads a peer as having no dispatcher. Today
+  `WithoutDispatcher` is applied only on the never-dispatched path
+  (`bindNotDispatched`, `internal/authority/bind.go`); a dispatched session
+  goes through `CheckBound` (`internal/authority/check.go`), which calls
+  `Decide` directly. So `BindReader.Parent` changes to return a launcher
+  beside the `*CheckParent`, and its CLI implementation, `checkParent` in
+  `internal/cli/authority_check.go`, calls `workspace.IsPeer` and, for a
+  peer, returns no parent and the launcher. `CheckBound` takes the launcher
+  and, when it is set, wraps each answer in `WithoutDispatcher`, so decider
+  `dispatcher` becomes `person` with the existing ` (no dispatcher)` suffix,
+  and the answer gains a separate `launcher` object. The peer fact is
+  computed in `internal/cli` and passed in, because `authority` can't import
+  `workspace`;
 - `callerplace.ReadLinks` skips a lineage edge whose child is a peer, so
   `Subtree` and `Children` from the launcher, and from every session above
   it, don't hold the peer. `NamedChildren` also reads edges built from the
@@ -278,21 +287,27 @@ Key assumptions:
 
 #### Chosen: one read-modify-write helper that keeps unowned members
 
-`workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, change)`
-is the only way to rewrite a record after launch. It sits in
+`workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, change)`,
+where `change` is a `func(*authority.Record) error`, is the only way to rewrite a record after launch. It sits in
 `internal/workspace` beside `writeRecordAt` and `ErrNewerVersionRecord`,
 which it builds on, for the same import reason as `IsPeer`. It:
 
-1. takes an exclusive lock on a lock file beside the root copy, which it
-   holds across both writes;
+1. takes an exclusive lock on `<root>/.niwa-lineage-authority/<dispatchID>.lock`,
+   beside the root copy, which it holds across both writes;
 2. reads the root copy as a raw JSON object and refuses a newer-version
    record with `ErrNewerVersionRecord`, as launch does;
 3. parses the typed record, applies `change` to it, and marshals only the
-   members the typed record owns;
+   members the rewrite owns: every typed member except `relation`, which it
+   leaves as read;
 4. merges those over the raw object, so every member the writer doesn't own
    keeps its bytes;
-5. writes the root copy, then the instance copy, each atomically on its own
-   (temporary file and rename), and releases the lock.
+5. writes the same merged bytes to the root copy, then to the instance copy,
+   each atomically on its own (temporary file and rename), and releases the
+   lock.
+
+`relation` is written only at launch. The rewrite doesn't own it, so a
+rewrite that fails between the two copies can't change whether the session
+is a peer.
 
 Atomicity is per file. A failure after the root copy is written leaves the
 two copies differing only in members the rewrite owns.
@@ -317,9 +332,6 @@ Rejected: a test of today's writer can't stop the next milestone from writing
 through `MarshalJSON`, and the peer mark would be the first field its first
 rewrite dropped. The helper is small, and landing it with its tests now means
 that milestone starts from a writer that already keeps unowned members.
-`relation` itself is written only at launch; `RewriteAuthorityRecord` doesn't own it, so a
-rewrite that fails between the two copies can't change whether the session
-is a peer.
 
 ### Decision 4: The option, and how option mistakes are reported
 
@@ -353,8 +365,11 @@ cobra error raised before `RunE`, and dispatch already routes it through
 `documentingFlagError` (`internal/cli/json_refusal.go`), which emits a
 `niwa.refusal/v1` document only when the parsed `--json` flag is set. When
 parsing stops at the unknown option, a `--json` after it was never parsed, so
-no document is printed. The change is to that function: it also treats a
-literal `--json` among the raw arguments as set, and the document carries
+no document is printed. The change is to that function: since cobra hands a
+flag-error function only the command and the error, it also reads the raw
+arguments after the verb from `os.Args` and treats a literal `--json` among
+them as set. Resume and retask share the function, so they gain the same
+document for the same mistake, and the document carries
 reason `usage` and names the option. A value given to the boolean
 (`--peer=maybe`) is a cobra parse error and takes the same path. Nothing is
 created on any of these paths. `--peer` with `--no-dispatch` is refused as a
@@ -553,8 +568,10 @@ dispatcher. When `--peer` is given from a plain terminal with no caller, the
 records hold no parent link and `relation: "peer"`. No reader's answer changes
 there, since there was no launcher to stop following (R3). The check takes the
 peer form only when `IsPeer` is true and the parent fields name a launcher;
-with empty parent fields it prints today's no-dispatcher answer with no peer
-clause and no `launcher` key, `niwa lineage show` prints no "started as a peer
+with empty parent fields `checkParent` returns no launcher, so the check
+prints today's answer for a dispatch with no parent session (no `dispatcher:`
+line, deciders as today, `dispatcher` included) with no peer clause and no
+`launcher` key, `niwa lineage show` prints no "started as a peer
 by" line, and `niwa list --json` shows only the `relation` member.
 
 On a later read, the cap readers never consult `relation`. The reports-to

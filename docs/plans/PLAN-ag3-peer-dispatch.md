@@ -41,13 +41,13 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 - [ ] `niwa dispatch --peer --grant merge-pr` from a launcher that doesn't hold merge-pr exits non-zero with the same "wider than the dispatcher's grant" refusal text a child gets for the same grant, and creates no instance, record or job.
 - [ ] After the launcher's role is narrowed to drop merge-pr, `niwa authority check` for the already-running peer reports merge-pr as not held, with no new dispatch made in between.
 - [ ] `niwa dispatch --peer --no-dispatch` exits non-zero with a usage error naming `--peer`.
-- [ ] `niwa dispatch --peer` from a plain terminal, outside any session, writes `relation: "peer"` with empty parent fields, and that session's `niwa authority check` prints today's no-dispatcher answer with no peer clause and no `launcher` key.
+- [ ] `niwa dispatch --peer` from a plain terminal, outside any session, writes `relation: "peer"` with empty parent fields, and that session's `niwa authority check` prints today's answer for a dispatch with no parent session (no `dispatcher:` line, deciders unchanged), with no peer clause and no `launcher` key.
 
 **Check**: Run the new Gherkin scenario in `test/functional/features/dispatch-peer.feature` with `make test-functional-critical`, using the `localGitServer` helper to build the throwaway workspace. The scenario has the launcher dispatch one peer and one child, then compares `niwa authority check --json` for both: the peer shows `parent` null, a `launcher` object and decider `person` with the ` (no dispatcher)` suffix, and the child shows decider `dispatcher`. It then asserts the `relation` member in the peer's records and its absence in the child's, and that `--peer --grant merge-pr` from a launcher without merge-pr is refused as wider than the dispatcher. Finally it narrows the launcher's role and checks that the peer reports merge-pr not held.
 
 **Dependencies**: None
 
-**Files**: `internal/cli/dispatch.go`, `internal/cli/dispatch_authority.go`, `internal/authority/record.go`, `internal/authority/check.go`, `internal/lineage/entry.go`, `test/functional/features/dispatch-peer.feature`
+**Files**: `internal/cli/dispatch.go`, `internal/cli/dispatch_authority.go`, `internal/authority/record.go`, `internal/authority/check.go`, `internal/authority/bind.go`, `internal/cli/authority_check.go`, `internal/lineage/entry.go`, `internal/workspace/` (`IsPeer`, reading `relation` from both root copies; the session mapping's `relation` write), `test/functional/features/dispatch-peer.feature`
 
 ### Step 2: a launcher can't set a peer's mode, wait on it or retire it
 
@@ -69,7 +69,7 @@ Walking skeleton. Step 1 starts a real peer and a real child from one launcher s
 
 **Dependencies**: Step 1
 
-**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `internal/workspace/` (`IsPeer`), `internal/cli/mode.go`, `internal/cli/wait.go`, `internal/cli/retire.go`, `test/functional/features/`
+**Files**: `internal/callerplace/subtree.go`, `internal/callerplace/subtree_test.go`, `workspace.IsPeer` (built in Step 1), `internal/cli/mode.go`, `internal/cli/wait.go`, `internal/cli/retire.go`, `test/functional/features/`
 
 ### Step 3: a peer's workflow questions reach a person
 
