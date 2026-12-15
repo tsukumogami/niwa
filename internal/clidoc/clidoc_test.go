@@ -29,9 +29,10 @@ func TestKindConstants(t *testing.T) {
 		KindWatchScheduleStatus: "niwa.watch.schedule.status/v1",
 		KindWatchStaged:         "niwa.watch.staged/v1",
 		KindStatePath:           "niwa.instance.statepath/v1",
+		KindWatchDecide:         "niwa.watch.decide/v1",
 	}
-	if len(cases) != 20 {
-		t.Fatalf("want 20 distinct kinds, got %d", len(cases))
+	if len(cases) != 21 {
+		t.Fatalf("want 21 distinct kinds, got %d", len(cases))
 	}
 	for got, want := range cases {
 		if got != want {
