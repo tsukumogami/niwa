@@ -495,7 +495,10 @@ session is gone or stopped, an acting reap (and the pass before a dispatch)
 removes each of its idle build trees and leaves everything else: the
 instance directory, its clones, every other file and the session itself. A
 person can resume the session afterwards; the next build makes the tree
-again.
+again. A unit whose session niwa can't read as gone or stopped is never
+trimmed, and that includes a unit kept because an agent's session records
+can't be found, such as when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a
+relative path.
 
 Two `[session.removal]` keys control it:
 

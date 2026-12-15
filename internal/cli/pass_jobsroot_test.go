@@ -74,8 +74,11 @@ func TestPassJobsRoot_ReadsTheConfigDirWithATrailingSeparator(t *testing.T) {
 				t.Fatal(err)
 			}
 			if entry {
-				if !strings.Contains(text, "test-ws-pass: keep\n") || !strings.Contains(text, "its session is still there") {
-					t.Errorf("verdict-only output:\n%s\nwant the unit kept as live, read under %s/", text, cfg)
+				// The entry carries no status, so the session reads as
+				// stopped, and verdict-only judges it as the acting pass
+				// does: kept, with no retire mark.
+				if !strings.Contains(text, "test-ws-pass: keep\n") || !strings.Contains(text, "liveness check: "+removal.EvidenceStoppedUnmarked) {
+					t.Errorf("verdict-only output:\n%s\nwant the unit kept as stopped and unmarked, read under %s/", text, cfg)
 				}
 				if n != 0 || len(*f.destroyed) != 0 {
 					t.Fatalf("reaped %d, destroyed %v; the entry under %s/ makes the session live", n, *f.destroyed, cfg)

@@ -54,9 +54,10 @@ var (
 	// helperReadParent reads one process's parent pid, for the walk up
 	// niwa's ancestors. callerplace.ReadProc reads more than that (the
 	// command line and environment too), but it doesn't fail on a field
-	// another user's process hides. Only the read behind the parent pid and
-	// start time can fail it, and any user may make that read. Everything
-	// but the parent pid is dropped here.
+	// another user's process hides. It fails only when the read behind the
+	// parent pid and start time fails (which any user may make, unless /proc
+	// hides other users' processes) or when the process was replaced while
+	// it was read. Everything but the parent pid is dropped here.
 	helperReadParent = func(pid int) (int, error) {
 		info, err := callerplace.ReadProc(pid)
 		return info.PPid, err

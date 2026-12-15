@@ -135,11 +135,17 @@ func TestPassTrim_UnresolvedAgentStoreTrimsNothing(t *testing.T) {
 	f, target := newTrimFixture(t)
 	t.Setenv(records.HomeEnv, "rel-agent-home")
 	var res passResult
-	// The spared-instance report goes to the process's own stderr.
+	// The spared-instance report goes to the process's own stderr, not the
+	// pass's writer, so wantTreeKept checks no reason and the report is
+	// captured here.
 	spared := captureOSStderr(t, func() { res = runActingPass(t, f) })
 	wantTreeKept(t, f, res, target, "")
 	if !strings.Contains(spared, "test-ws-pass") || !strings.Contains(spared, records.HomeEnv) {
 		t.Errorf("spared report %q doesn't name the unit and %s", spared, records.HomeEnv)
+	}
+	// The reason is the store's, not a worker nobody saw.
+	if strings.Contains(spared+f.stderr.String(), "still rooted") {
+		t.Errorf("report claims a rooted worker: %q %q", spared, f.stderr.String())
 	}
 }
 
