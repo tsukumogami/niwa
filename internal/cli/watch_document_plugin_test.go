@@ -238,6 +238,57 @@ func TestStageDocument_RefusesWithoutTheWorkflowPlugin(t *testing.T) {
 	}
 }
 
+// TestStageDocument_RefusesACopyTheSessionCanWrite covers a copy apply placed
+// inside the instance, as a github marketplace fetched into the instance or a
+// repo marketplace's own clone is. The document session reads untrusted input
+// and can write its instance, so a hostile document could rewrite the
+// plugin's skills or hooks there. Staging refuses such a copy, naming the
+// plugin and the cause, before anything launches.
+func TestStageDocument_RefusesACopyTheSessionCanWrite(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+	setReviewCallerEnv(t)
+	prev := provisionInstanceFunc
+	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
+		res, err := prev(ctx, root, cwd, namePrefix, sep, workers)
+		if err != nil {
+			return res, err
+		}
+		inside := placeDocPlugin(t, res.Path, docPluginName, "scope")
+		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: docPluginName, Root: inside}}, nil)
+		return res, nil
+	}
+	t.Cleanup(func() { provisionInstanceFunc = prev })
+	destroyed := 0
+	destroyInstanceFunc = func(string) error { destroyed++; return nil } // installWatchCharFakes restores the original
+
+	s, key := newTestDocumentSource(t, root, true)
+	_, err := stageOneDocument(t, s)
+	if err == nil {
+		var dirs []string
+		if len(fakes.launches) > 0 {
+			dirs = pluginDirValues(fakes.launches[0].Passthrough)
+		}
+		t.Fatalf("Stage launched with a plugin dir inside the instance where the session can write it: --plugin-dir %q", dirs)
+	}
+	for _, want := range []string{`workflow plugin "` + docPluginName + `"`, "/" + docPluginName + ":scope", "where the session can write it"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal doesn't say %q: %v", want, err)
+		}
+	}
+	if len(fakes.launches) != 0 {
+		t.Errorf("launches = %d; want none", len(fakes.launches))
+	}
+	if destroyed != 1 {
+		t.Errorf("destroyed %d instances; want the refused stage's one removed", destroyed)
+	}
+	if e := s.state.Documents[key]; e.State != watch.DocPending {
+		t.Errorf("entry state = %s; want pending", e.State)
+	}
+}
+
 // TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir pins that the
 // plugin directory rides the document launch alone: a review's launch is
 // woken later with its saved options, and that check refuses one.
