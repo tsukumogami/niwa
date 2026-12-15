@@ -36,21 +36,23 @@ type DecisionReason string
 // in the session's wake history and the host's act history, so either one
 // unreadable is attempts-unreadable.
 const (
-	WhyPromptOwned           DecisionReason = "prompt-owned"
-	WhyPromptOwnerUnreadable DecisionReason = "prompt-owner-unreadable"
-	WhyModeUnreadable        DecisionReason = "mode-unreadable"
-	WhyHoldUnreadable        DecisionReason = "hold-unreadable"
-	WhyAttemptsUnreadable    DecisionReason = "attempts-unreadable"
-	WhyActivityUnreadable    DecisionReason = "activity-unreadable"
-	WhyAgeUnknown            DecisionReason = "age-unknown"
-	WhyInteractive           DecisionReason = "interactive"
-	WhyHeld                  DecisionReason = "held"
-	WhyAttemptsUsed          DecisionReason = "attempts-used"
-	WhyDailyLimit            DecisionReason = "daily-limit"
-	WhyHostLimit             DecisionReason = "host-limit"
-	WhyPersonActive          DecisionReason = "person-active"
-	WhyTooSoon               DecisionReason = "too-soon"
-	WhyNobodyThere           DecisionReason = "nobody-there"
+	WhyPromptOwned            DecisionReason = "prompt-owned"
+	WhyPromptOwnerUnreadable  DecisionReason = "prompt-owner-unreadable"
+	WhyModeUnreadable         DecisionReason = "mode-unreadable"
+	WhyHoldUnreadable         DecisionReason = "hold-unreadable"
+	WhyAttemptsUnreadable     DecisionReason = "attempts-unreadable"
+	WhyActivityUnreadable     DecisionReason = "activity-unreadable"
+	WhyUnattributedUnreadable DecisionReason = "unattributed-unreadable"
+	WhyAgeUnknown             DecisionReason = "age-unknown"
+	WhyInteractive            DecisionReason = "interactive"
+	WhyHeld                   DecisionReason = "held"
+	WhyAttemptsUsed           DecisionReason = "attempts-used"
+	WhyDailyLimit             DecisionReason = "daily-limit"
+	WhyHostLimit              DecisionReason = "host-limit"
+	WhyPersonActive           DecisionReason = "person-active"
+	WhyUnattributedActive     DecisionReason = "unattributed-active"
+	WhyTooSoon                DecisionReason = "too-soon"
+	WhyNobodyThere            DecisionReason = "nobody-there"
 )
 
 // The reason words a decision line carries from outside the table: an act
@@ -105,7 +107,8 @@ const (
 	// DialogWait is how long a dialog stands before the observer would get
 	// it moving.
 	DialogWait = 10 * time.Minute
-	// PersonWindow is how recent a person's activity leaves a session alone.
+	// PersonWindow is how recent a person's activity, or an unattributed
+	// turn, leaves a session alone.
 	PersonWindow = 30 * time.Minute
 	// MaxAttempts is the attempt count at which a session is left alone.
 	MaxAttempts = 3
@@ -130,13 +133,20 @@ type Fact[T any] struct {
 }
 
 // SessionFacts are the facts the session-facts document gives for a session:
-// its mode, whether it holds a wait record, and when a person was last active
-// in it (the zero time, read, means no person has been). Package cli supplies
-// them; the observer reads nothing of the kind itself.
+// its mode, whether it holds a wait record, when a person was last active in
+// it (the zero time, read, means no person has been), and when its last
+// unattributed turn was: a human-labelled turn a resume started that niwa
+// can't tell from a person's. Package cli supplies them; the observer reads
+// nothing of the kind itself.
+//
+// An unattributed turn only ever holds: it leaves the session alone as a
+// person's turn does, and it never resets the attempt count, which a person's
+// activity does.
 type SessionFacts struct {
-	Mode               Fact[string]
-	Wait               Fact[bool]
-	LastPersonActivity Fact[time.Time]
+	Mode                     Fact[string]
+	Wait                     Fact[bool]
+	LastPersonActivity       Fact[time.Time]
+	LastUnattributedActivity Fact[time.Time]
 }
 
 // PromptOwner says whether something other than a person in the session owns
@@ -216,6 +226,8 @@ func Decide(in DecideInput) (Decision, DecisionReason) {
 		return DecisionCantTell, WhyAttemptsUnreadable
 	case !in.Facts.LastPersonActivity.OK:
 		return DecisionCantTell, WhyActivityUnreadable
+	case !in.Facts.LastUnattributedActivity.OK:
+		return DecisionCantTell, WhyUnattributedUnreadable
 	case in.FirstSeen.IsZero():
 		return DecisionCantTell, WhyAgeUnknown
 	}
@@ -240,6 +252,9 @@ func Decide(in DecideInput) (Decision, DecisionReason) {
 	}
 	if at := in.Facts.LastPersonActivity.Value; !at.IsZero() && in.Now.Sub(at) < PersonWindow {
 		return DecisionLeave, WhyPersonActive
+	}
+	if at := in.Facts.LastUnattributedActivity.Value; !at.IsZero() && in.Now.Sub(at) < PersonWindow {
+		return DecisionLeave, WhyUnattributedActive
 	}
 	if in.Now.Sub(in.FirstSeen) < DialogWait {
 		return DecisionLeave, WhyTooSoon
@@ -303,6 +318,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyHoldUnreadable, DecisionCantTell, "whether the session holds a wait record couldn't be read"},
 	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is"},
 	{WhyActivityUnreadable, DecisionCantTell, "when a person was last active in the session couldn't be read"},
+	{WhyUnattributedUnreadable, DecisionCantTell, "the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's"},
 	{WhyAgeUnknown, DecisionCantTell, "the kept state holds no first-seen time for the dialog"},
 	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode"},
 	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls"},
@@ -310,6 +326,7 @@ var decisionReasons = []decisionReasonRow{
 	{WhyDailyLimit, DecisionLeave, "the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one, whatever its attempt count reset to"},
 	{WhyHostLimit, DecisionLeave, "the host began 12 acts in the last hour, across every session"},
 	{WhyPersonActive, DecisionLeave, "a person was active in the session within the last 30 minutes"},
+	{WhyUnattributedActive, DecisionLeave, "the session had an unattributed turn within the last 30 minutes: a human-labelled turn a resume started, which niwa can't tell from a person's, so it is left alone as a person's would be"},
 	{WhyTooSoon, DecisionLeave, "the dialog has stood less than 10 minutes since the pass that first saw it"},
 	{WhyNobodyThere, DecisionWouldAct, "nothing above applies: `act` where acting is on, `would-act` where it's off"},
 	{WhyOutcomeLost, DecisionCantTell, "the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted"},
