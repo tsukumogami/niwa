@@ -75,7 +75,11 @@ is `failed`.
 The launch record (`.niwa-launch/`) and the session mapping
 (`.niwa/sessions/`) both hold the mode as `dispatch_mode`, beside the
 profile's name. A record written before the mark existed has no
-`dispatch_mode` key.
+`dispatch_mode` key. The launch record also names who dispatched, as an
+`attribution`: niwa places dispatch's caller the way [Placing the
+caller](authority-grants.md#placing-the-caller) describes. That decides who
+may later switch the session off its dispatch mode (see below). A launch
+record written before niwa recorded it has none.
 
 ## Resume and retask
 
@@ -112,12 +116,58 @@ grant: it changes nothing about what the worker may do (see
 [authority-grants.md](authority-grants.md) for that).
 
 The mode a session is in now is a separate record. `niwa mode set
-<interactive|auto> --session <target>`, run from outside any session, records
-a new mode in the session's state record in the launch store. It leaves the
-variable, the launch record and the saved settings as they were, so retask and
-resume still accept the worker, and it doesn't wake the session. `niwa
-sessions <target>` shows the mode in force, who set it and how, beside the
-session's wait. Inside a session, `niwa mode set` switches that session's own
-mode: the agent can set `auto` in any turn, and `interactive` only in a turn a
-person typed, which niwa records as the person's change. Like the mark, the
-record grants no authority.
+<interactive|auto>` records a new mode in the session's state record in the
+launch store. It leaves the variable, the launch record and the saved
+settings as they were, so retask and resume still accept the worker, and it
+doesn't wake the session. `niwa sessions <target>` shows the mode in force,
+who set it and how, beside the session's wait. Like the mark, the record
+grants no authority.
+
+## Who records a mode change
+
+`niwa mode set` places its caller (see [Placing the
+caller](authority-grants.md#placing-the-caller)), and the change is recorded
+under whoever niwa finds. `CLAUDE_CODE_SESSION_ID` chooses neither the
+session nor the setter.
+
+- **A person** at a terminal, outside every agent session, names the session
+  with `--session <target>`, which takes the forms `niwa stop` accepts. A
+  person always needs `--session`: without it the call is refused with
+  `usage`, since a person has no session of their own. The change is recorded
+  `set_by: person`, `via: outside`, with the person's attribution.
+- **An agent** whose caller key identifies its session switches its own
+  session with no flag, or with `--session` any session in its dispatch
+  subtree. The change is recorded `set_by: agent` under the agent's own
+  session, not the target's. When an agent switches its own session in a turn
+  a person typed, the record adds `via: in-session-turn`: the person asked,
+  and the agent ran the command. Naming a session outside its subtree is
+  refused with `session-context`.
+- **Any other caller** changes nothing. An agent no caller key identifies is
+  refused with `unbound-session`, and a caller niwa can't place, such as one
+  with no controlling terminal, with `caller-unplaced`. That includes a
+  person on a host whose `/proc` is mounted with `hidepid`, and a script run
+  over ssh without a terminal; `ssh -t` gives a scripted call one.
+
+## How sticky a mode is
+
+A switch to `interactive` holds the session, so anyone allowed to call
+`mode set` on it may make that switch. The removal rule keeps the session's
+unit and the session watcher leaves it alone, whether a person or an agent
+set it.
+
+A switch back to `auto` releases that hold, and only a person may release an
+`interactive` mode a person asked for. A person asked for it when:
+
+- a person set it, whether the record carries an attribution or was written
+  before niwa placed its caller (it reads as a person's, marked
+  `unverified`);
+- an agent set it in a turn a person typed (`via: in-session-turn`);
+- it's the dispatch mode, and the launch record doesn't name an identified
+  agent as the dispatcher. A person, a dispatcher niwa couldn't place, an
+  agent it couldn't identify, and a launch record with no attribution or no
+  recorded dispatch mode all read as a person's.
+
+An agent's switch to `auto` off such a mode is refused with `person-set`,
+and the refusal tells it to ask a person. An agent may switch a mode an
+identified agent set, at dispatch or later outside a person's turn, either
+way within its subtree. A person may switch any mode either way.
