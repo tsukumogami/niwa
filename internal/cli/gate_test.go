@@ -1009,3 +1009,43 @@ func TestExplainMatchesHook(t *testing.T) {
 		}
 	}
 }
+
+// TestGateFollowsTheLiveLevel: the gate hook and gate explain answer a bound
+// session at the live level the check reports, and a machine config that
+// can't load denies the gated command.
+func TestGateFollowsTheLiveLevel(t *testing.T) {
+	gateTestEnv(t)
+	for _, tc := range []struct {
+		name                 string
+		ws, overlay, machine string
+		verdict, reason      string
+	}{
+		{"machine strict", "", "", machineLevel("strict"), gate.VerdictDeny, "level strict; merge-pr settled by person"},
+		{"overlay strict", "", "strict", "", gate.VerdictDeny, "level strict; merge-pr settled by person"},
+		{"workspace supervised", "supervised", "", "", "", "level supervised"},
+		{"unparseable machine config", "", "", "[global\nauthority_level = \"strict\"\n", gate.VerdictDeny, ""},
+		{"lenient machine level", "", "", machineLevel("lenient"), gate.VerdictDeny, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, inst := liveLevelWorkspace(t, authority.Autonomous, authority.LayerWorkspace, tc.ws, tc.overlay, tc.machine)
+			hook := bash(t, inst, showSessionA, "gh pr merge 12", "bypassPermissions")
+			if tc.verdict != "" && hook.Verdict != tc.verdict || !strings.Contains(hook.Reason, tc.reason) {
+				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: hook %s %q, want %s with %q", hook.Verdict, hook.Reason, tc.verdict, tc.reason)
+			}
+			if tc.reason == "" {
+				return
+			}
+			r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--command", "gh pr merge 12")
+			if r.code != 0 {
+				t.Fatalf("explain exited %d: %s", r.code, r.stderr)
+			}
+			var doc gate.ExplainDoc
+			if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+				t.Fatalf("%v\n%s", err, r.stdout)
+			}
+			if got := doc.Results[0]; got.Verdict != hook.Verdict || got.Reason != hook.Reason {
+				t.Errorf("explain %s %q, hook %s %q", got.Verdict, got.Reason, hook.Verdict, hook.Reason)
+			}
+		})
+	}
+}

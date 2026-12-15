@@ -24,6 +24,11 @@ type fakeBindReader struct {
 	resumed      string
 	policyErr    error
 	grantCalls   int
+	// ceiling and ceilingLayer are the live effective level NoRecordLevel
+	// reports; an empty layer reports the built-in autonomous.
+	ceiling      Level
+	ceilingLayer Layer
+	levelDirs    []string
 }
 
 func (f *fakeBindReader) SessionMapping(_, _, _ string) (BindMapping, bool, error) {
@@ -75,8 +80,12 @@ func (f *fakeBindReader) ResumedDispatch(string, Instance) (string, bool) {
 	return f.resumed, f.resumed != ""
 }
 
-func (f *fakeBindReader) NoRecordLevel(string) (Level, Layer, error) {
-	return Autonomous, LayerBuiltIn, f.policyErr
+func (f *fakeBindReader) NoRecordLevel(dir string) (Level, Layer, error) {
+	f.levelDirs = append(f.levelDirs, dir)
+	if f.ceilingLayer == "" {
+		return Autonomous, LayerBuiltIn, f.policyErr
+	}
+	return f.ceiling, f.ceilingLayer, f.policyErr
 }
 
 func (f *fakeBindReader) Grant(_ string, rec Record) ([]GrantEntry, error) {
@@ -212,5 +221,108 @@ func TestBindNotDispatchedPointsNarrowToTheRecord(t *testing.T) {
 	}
 	if doc.State != StateNotDispatched || len(doc.Points) != 1 || doc.Points[0].Decider != "person" {
 		t.Errorf("doc = %+v, want a not-dispatched answer settled by person", doc)
+	}
+}
+
+// boundReader is a reader binding bindSessionA through its dispatch mapping
+// to a record at level from source holding grants, with the live effective
+// level ceiling from layer.
+func boundReader(level Level, source Layer, ceiling Level, layer Layer, grants ...Authority) *fakeBindReader {
+	rec := &Record{Schema: SchemaV1, Present: true, DispatchID: bindDispatchA, Level: level, LevelSource: source, Grant: []GrantEntry{}}
+	for _, a := range grants {
+		rec.Grant = append(rec.Grant, GrantEntry{Authority: a, Sources: []Source{SourceDispatch}})
+	}
+	return &fakeBindReader{mapping: &BindMapping{FromDispatch: true, NamesInstance: true, DispatchID: bindDispatchA}, record: rec,
+		ceiling: ceiling, ceilingLayer: layer}
+}
+
+// TestBindNarrowsToTheLiveLevel: a bound session answers at the stricter of
+// its record's level and the live effective level ceiling, which names the
+// narrowing layer; a ceiling no stricter than the record changes nothing.
+func TestBindNarrowsToTheLiveLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		r                    *fakeBindReader
+		level, source        string
+		decider, pointSource string
+	}{
+		{"machine strict over autonomous", boundReader(Autonomous, LayerWorkspace, Strict, LayerMachine, MergePR), "strict", "machine", "person", "machine"},
+		{"overlay strict over supervised", boundReader(Supervised, LayerFlag, Strict, LayerOverlay, MergePR), "strict", "overlay", "person", "overlay"},
+		{"workspace supervised over autonomous", boundReader(Autonomous, LayerFlag, Supervised, LayerWorkspace, MergePR), "supervised", "workspace", "dispatcher", "workspace"},
+		{"equal level keeps the record", boundReader(Strict, LayerFlag, Strict, LayerMachine, MergePR), "strict", "flag", "person", "flag"},
+		{"a wider ceiling keeps the record", boundReader(Supervised, LayerWorkspace, Autonomous, LayerMachine, MergePR), "supervised", "workspace", "dispatcher", "workspace"},
+		{"no level anywhere keeps the record", boundReader(Autonomous, LayerFlag, Autonomous, "", MergePR), "autonomous", "flag", "session", "flag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Bind(bindSessionA, bindInst, []string{"merge-pr"}, tc.r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc.Level != tc.level || doc.LevelSource != tc.source {
+				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: level %s from %s, want %s from %s", doc.Level, doc.LevelSource, tc.level, tc.source)
+			}
+			if len(doc.Points) != 1 || doc.Points[0].Decider != tc.decider || doc.Points[0].Source != tc.pointSource {
+				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: points %+v, want decider %s from %s", doc.Points, tc.decider, tc.pointSource)
+			}
+			if len(tc.r.levelDirs) != 1 || tc.r.levelDirs[0] != bindInst.WorkspaceRoot {
+				t.Errorf("live level read from %v, want once from the workspace root the grant is read from", tc.r.levelDirs)
+			}
+		})
+	}
+}
+
+// TestBindNarrowingKeepsTheNotHeldSource: a point named after a grant the
+// session lacks keeps its holds/needs source under a narrowed level.
+func TestBindNarrowingKeepsTheNotHeldSource(t *testing.T) {
+	r := boundReader(Autonomous, LayerWorkspace, Strict, LayerMachine, MergePR, CloseIssue)
+	doc, err := Bind(bindSessionA, bindInst, []string{"release", "cut-release", "merge-pr"}, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CheckPoint{
+		{Point: "release", Decider: "person", AuthorExclusion: "on", Source: "holds merge-pr,close-issue; needs cut-release"},
+		{Point: "cut-release", Decider: "person", AuthorExclusion: "on", Source: "holds merge-pr,close-issue; needs cut-release"},
+		{Point: "merge-pr", Decider: "person", AuthorExclusion: "on", Source: "machine"},
+	}
+	if len(doc.Points) != len(want) {
+		t.Fatalf("points = %+v", doc.Points)
+	}
+	for i := range want {
+		if doc.Points[i] != want[i] {
+			t.Errorf("gate does not apply a lowered machine authority_level to running sessions: point %d = %+v, want %+v", i, doc.Points[i], want[i])
+		}
+	}
+}
+
+// TestBindNeverWidensTheRecord: for every record level against every live
+// level, the reported level is never wider than the record's and no point's
+// decider widens.
+func TestBindNeverWidensTheRecord(t *testing.T) {
+	rank := map[string]int{"session": 0, "dispatcher": 1, "person": 2}
+	points := []string{"merge-pr", "close-issue", "teardown", "observe-unstick"}
+	for _, recLevel := range []Level{Autonomous, Supervised, Strict} {
+		base, err := Bind(bindSessionA, bindInst, points, boundReader(recLevel, LayerFlag, Autonomous, "", MergePR, CloseIssue))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, live := range []Level{Autonomous, Supervised, Strict} {
+			doc, err := Bind(bindSessionA, bindInst, points, boundReader(recLevel, LayerFlag, live, LayerMachine, MergePR, CloseIssue))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := ParseLevel(doc.Level)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := *parsed
+			if got < recLevel || got != Narrower(recLevel, live) {
+				t.Errorf("record %s, machine %s: level %s, want %s", recLevel, live, doc.Level, Narrower(recLevel, live))
+			}
+			for i, p := range doc.Points {
+				if rank[p.Decider] < rank[base.Points[i].Decider] {
+					t.Errorf("record %s, machine %s: %s widened from %s to %s", recLevel, live, p.Point, base.Points[i].Decider, p.Decider)
+				}
+			}
+		}
 	}
 }
