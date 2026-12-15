@@ -64,9 +64,12 @@ the whole file runs instead of the one scenario (tsukumogami/niwa#515).
 
 A niwa contributor or reviewer looks at a green functional run and can trust
 it: every scenario that was supposed to run did run and passed. A scenario
-that couldn't run turns the run red and is named, except for the few
-scenarios that need a live agent session, which the run lists by name, with
-the reason, in an exemption record it prints every time.
+that didn't run is never silent. An undefined or pending scenario turns the
+run red; a scenario skipped because the host can't run it is named with its
+reason, and in CI it turns the run red unless that skip is declared expected
+for the platform. The few scenarios that need a live agent session are
+exempt: the run lists them by name, with the reason, in an exemption record
+it prints every time.
 
 A developer who runs the plain package tests without the suite's setup is told
 the suite didn't run, through a non-zero exit rather than a passing line. A
@@ -79,9 +82,12 @@ file and line.
   definition to fail the pull request's functional check and name the step,
   so that a typo can't leave my scenario silently unrun.
 - As a maintainer reading a green functional run on main, I want the summary
-  to show zero undefined and zero pending scenarios, and the live-agent
-  scenarios CI can't run listed by name with their reasons, so that I know
-  exactly what the green result covers.
+  to show zero undefined and zero non-exempt pending scenarios, and the
+  live-agent scenarios CI can't run listed by name with their reasons, so
+  that I know exactly what the green result covers.
+- As a contributor who renames or deletes a live-agent scenario, I want the
+  full-suite run to fail and name the exemption entry that no longer matches
+  anything, so that the exemption list can't quietly cover nothing.
 - As a developer running every Go test before pushing, I want the functional
   package to exit non-zero with a line saying no scenario ran when its binary
   isn't set, so that I don't mistake an empty run for a passing one.
@@ -95,6 +101,11 @@ file and line.
 
 ## Requirements
 
+Two terms recur below. A **full-suite run** is a functional run with neither
+`NIWA_TEST_PATHS` nor `NIWA_TEST_TAGS` set, which is what the Linux CI job's
+`make test-functional` is. A scenario is **selected** when the run's paths and
+tags include it.
+
 ### Functional
 
 - **R1. Undefined steps fail.** A functional run fails when any selected
@@ -104,96 +115,135 @@ file and line.
   `go test` with the binary set.
 - **R2. Pending steps fail unless exempt.** A functional run fails when any
   selected scenario ends pending, unless that scenario is on the live-agent
-  exemption list (R3). A pending exempt scenario doesn't fail the run.
+  exemption list (R3).
 - **R3. Live-agent exemption list.** The exemption covers exactly the
   scenarios that need a live agent session or an agent binary CI doesn't
   install: today the two `@codex-live` scenarios, the `@codex-discovery`
   scenario, the `@codex-posture` scenario and the `@claude-integration`
-  scenario. Each entry carries a reason a reader can act on (what the
-  scenario needs, and where it does run, if anywhere). The list lives in one
-  committed place in the test harness or CI configuration.
-- **R4. Printed exemption record.** Every functional run prints an exemption
-  record: one line per exempt scenario the run selected, naming the scenario
-  (feature file and scenario name) and its reason, and saying whether it ran,
-  went pending or was left out. A run that selects no exempt scenario prints
-  that the record is empty.
-- **R5. Stale exemptions are caught.** An exemption entry that no longer
-  matches any scenario in the suite fails the full-suite run, so the list
-  can't drift away from the features it describes.
-- **R6. Skips are named.** A scenario that ends skipped (a step returned
+  scenario. Each entry names its scenario by feature file and scenario name
+  and carries a reason in a fixed shape: the binary, login or credential the
+  scenario needs, and the CI job where it does run, or "none". The list lives
+  in one committed file in the test harness.
+- **R4. What exemption allows.** An exempt scenario may end pending or
+  skipped without failing the run, and R7 doesn't apply to it. An exempt
+  scenario that runs and fails, or has an undefined step, fails the run like
+  any other.
+- **R5. Printed exemption record.** Every functional run prints an exemption
+  record: one line per exemption entry, naming the scenario and its reason
+  and giving its status in this run as one of `ran`, `pending`, `skipped` or
+  `not selected`. A full-suite run on a host without `codex` and `claude`
+  therefore lists all five.
+- **R6. Stale entries are caught.** In a full-suite run, an exemption entry
+  or a declared skip expectation (R8) that matches no scenario in the suite
+  fails the run and is named. A run that isn't a full-suite run doesn't
+  report entries as stale.
+- **R7. Skips are named.** A scenario that ends skipped (a step returned
   godog's skip result, for a missing host tool, a privilege, a platform or a
-  tool version) appears in a skip record the run prints, by name with the
-  reason it skipped. godog's own summary counts such a scenario as passed, so
-  this record is where a reader learns it didn't run.
-- **R7. Skips fail in CI only.** In CI (detected the way the suite already
-  detects it, `CI` or `GITHUB_ACTIONS` set), a skipped scenario fails the run
-  unless its skip is declared expected for that platform in a committed
-  record with a reason, and that declaration is printed with the run. Locally,
-  a skipped scenario never fails the run; it is only named (R6).
-- **R8. The macOS pending is resolved.** The watch-schedule cron scenario no
-  longer ends pending on macOS: it either skips with a stated reason covered
-  by R7, or runs. The macOS shards pass under R1 and R2.
-- **R9. No silent empty package run.** Running the functional package with
-  `NIWA_TEST_BINARY` unset exits non-zero and prints a line saying no
-  functional scenario ran and how to run the suite. It never prints a passing
-  line for the package.
-- **R10. Unit runs that skip the suite say so.** CI's and the Makefile's
+  tool version) appears in a skip record the run prints: one line naming the
+  scenario and the reason it skipped. Every skip site in the step
+  definitions supplies a reason, including those that print nothing today.
+  godog's own summary counts such a scenario as passed, so this record is
+  where a reader learns it didn't run.
+- **R8. Skips fail in CI only.** In CI (detected the way the suite already
+  detects it, `CI` or `GITHUB_ACTIONS` set), a skipped scenario that isn't
+  exempt fails the run unless its skip is declared expected for the host's
+  operating system (Linux or macOS) in a committed record that names the
+  scenario, the operating system and a reason. The run prints each declared
+  skip that applied. Locally, a skipped scenario never fails the run; it is
+  only named (R7).
+- **R9. The macOS pending is resolved.** The watch-schedule cron scenario no
+  longer ends pending on macOS. Either outcome is acceptable: it skips with a
+  reason and a declared macOS expectation (R8), or it runs and passes.
+- **R10. No silent empty package run.** Running the functional package with
+  `NIWA_TEST_BINARY` unset exits non-zero and prints a line containing
+  `no functional scenario ran` and saying how to run the suite. It never
+  prints `ok` for the package. The package's other test that skips on an
+  unset binary today follows the same rule or is covered by it.
+- **R11. Unit runs that leave the suite out.** CI's and the Makefile's
   plain unit-test invocations, which run the whole package tree without the
   binary today (`go test -race ./...` in the Linux job, the macOS unit
   shards' package list, and `make test-authority`'s unit step), keep passing.
-  Each either leaves the functional package out or opts out of R9 explicitly,
-  and an opt-out prints that the suite was deliberately not run.
-- **R11. A run that selects nothing fails.** A functional run whose paths
-  and tags select zero scenarios (a mistyped tag or path) exits non-zero and
-  says no scenario was selected. godog itself exits zero in that case.
-- **R12. One scenario by file and line.** `NIWA_TEST_PATHS` accepts a
-  `path:line` entry and passes it to godog intact, so exactly the scenario at
-  that line runs. It still accepts several paths in one value, as the
-  Makefile targets and the macOS shards pass them today.
+  Each either leaves the functional package out of its package list or opts
+  out of R10 explicitly; an opt-out prints a line containing
+  `functional suite not run`.
+- **R12. A run that selects nothing fails.** A functional run whose paths
+  and tags select zero scenarios exits non-zero and prints a line containing
+  `no scenario selected`. godog itself exits zero in that case.
+- **R13. One scenario by file and line.** In `NIWA_TEST_PATHS`, an entry is a
+  feature path optionally followed by `:<line>`, where the line is all
+  digits. Such an entry reaches godog intact, so exactly the scenario at that
+  line runs. A value can still carry several entries, as the Makefile
+  targets and the macOS shards pass them today: for example
+  `features/a.feature:features/b.feature` runs both files, and
+  `features/a.feature:12:features/b.feature` runs the scenario at line 12 of
+  `a.feature` and all of `b.feature`. A line that holds no scenario selects
+  nothing (R12).
+- **R14. The docs describe the new rules.** `docs/guides/functional-testing.md`
+  documents `NIWA_TEST_PATHS` with the `path:line` form, the exemption list,
+  the skip record and the CI-only skip rule. The local verification command
+  in `.claude/shirabe-extensions/work-on.md` and its verification map stay
+  consistent with what CI runs.
 
 ### Non-functional
 
-- **R13. Tests, harness and CI only.** The change touches only files under
-  `test/`, the `Makefile`, `.github/workflows/` and the docs and verification
-  map that describe how the suite runs. No product code under `cmd/` or
-  `internal/` changes behaviour.
-- **R14. No extra CI cost.** The change installs no agent binary and makes no
-  billed model call in CI, and the Linux and macOS functional jobs take no
-  noticeably longer than today.
+- **R15. Tests, harness, CI and their docs only.** The change touches only
+  files under `test/`, the `Makefile`, `.github/workflows/`, and the docs and
+  verification map named in R14. No file under `cmd/` or `internal/` changes.
+- **R16. No extra CI cost.** The change installs no agent binary, makes no
+  billed model call and adds no CI job.
 
 ## Acceptance Criteria
 
-- [ ] With one added scenario whose step matches no definition, the
-  functional suite run as CI runs it (`make test-functional`) exits non-zero
-  and its output names the undefined step; with that scenario removed, the
-  same run passes.
-- [ ] With a scenario that isn't exempt made to return pending, the run exits
-  non-zero and names the scenario; the same pending result in an exempt
-  scenario doesn't fail the run.
-- [ ] A green run on a host without `codex` or `claude` reports zero
-  undefined and zero pending scenarios, or lists each pending scenario in the
-  printed exemption record, and the record names all five live-agent
-  scenarios with a reason each.
+- [ ] With one added scenario whose step matches no definition, a full-suite
+  `make test-functional` exits non-zero and its output names the undefined
+  step; with that scenario removed, the same run passes. The same added
+  scenario also fails a direct
+  `NIWA_TEST_BINARY=<binary> go test -run TestFeatures ./test/functional/`.
+- [ ] With a non-exempt scenario made to return pending, the run exits
+  non-zero and names the scenario.
+- [ ] On a host without `codex` and `claude`, a full-suite run exits zero,
+  reports zero undefined scenarios and no pending scenario outside the
+  exemption record, and its exemption record has five lines, each with a
+  reason and a status of `pending` or `skipped`.
+- [ ] A run with `NIWA_TEST_PATHS` set to a feature file holding no exempt
+  scenario prints all five exemption lines with status `not selected`.
+- [ ] With an exempt scenario made to fail an assertion, the run exits
+  non-zero.
 - [ ] Renaming one exempt scenario so its exemption entry matches nothing
-  makes the full-suite run fail and name the stale entry.
+  makes the full-suite run fail and name the stale entry; the same rename
+  doesn't fail a run with `NIWA_TEST_PATHS` set to another feature file.
+- [ ] A declared skip expectation that matches no scenario makes the
+  full-suite run fail and name it.
 - [ ] A run in which a non-exempt scenario skips prints that scenario's name
   and skip reason. With `CI` set and no declared expectation for that skip,
-  the run exits non-zero; without `CI` set, it passes.
-- [ ] The macOS functional shards pass with strict checking on, and the
-  watch-schedule cron scenario no longer reports pending there.
+  the run exits non-zero; without `CI` set, it exits zero.
+- [ ] With `CI` set and a declared expectation for that skip on the host's
+  operating system, the run exits zero and prints the declaration.
+- [ ] Every scenario in the skip record of the Linux job and of the macOS
+  shards has a non-empty reason.
+- [ ] The Linux CI functional job and all four macOS functional shards pass
+  on the pull request, and no macOS shard reports the watch-schedule cron
+  scenario as pending.
 - [ ] `go test ./test/functional/` with `NIWA_TEST_BINARY` unset exits
-  non-zero and prints a line saying no functional scenario ran; no `ok` line
-  is printed for the package.
+  non-zero and prints `no functional scenario ran`; no `ok` line is printed
+  for the package.
 - [ ] CI's Linux unit step, the macOS unit shards and `make test-authority`
-  still pass, and each run's output says the functional suite was not run
-  there or doesn't list the package.
+  still pass, and each either doesn't list the functional package or prints
+  `functional suite not run`.
 - [ ] A run with `NIWA_TEST_TAGS` set to a tag no scenario carries exits
-  non-zero and says no scenario was selected.
+  non-zero and prints `no scenario selected`; so does a run with
+  `NIWA_TEST_PATHS` set to a feature file and a line that holds no scenario.
 - [ ] `NIWA_TEST_PATHS=features/<file>.feature:<line>` runs exactly one
-  scenario; a value joining two feature files still runs both files.
-- [ ] The diff touches no file under `cmd/` or `internal/`.
-- [ ] The pull request references tsukumogami/niwa#305, #304 and #515, and
-  closes those it resolves.
+  scenario; `features/a.feature:features/b.feature` runs both files; and
+  `features/a.feature:<line>:features/b.feature` runs the one scenario from
+  the first file and all of the second.
+- [ ] `docs/guides/functional-testing.md` describes the `path:line` form, the
+  exemption list, the skip record and the CI-only skip rule.
+- [ ] The diff touches no file under `cmd/` or `internal/`, and no workflow
+  step installs `codex` or `claude` beyond what the existing Claude
+  integration step already does.
+- [ ] The pull request closes tsukumogami/niwa#305 and #515 and references
+  #304 without closing it.
 
 ## Out of Scope
 
@@ -231,7 +281,7 @@ file and line.
 - **The package-run check fails rather than warns.** A loud warning with a
   zero exit would still let `go test ./...` print `ok`, which is the false
   signal the brief names. The callers that legitimately run the package tree
-  without the binary opt out explicitly (R10).
+  without the binary opt out explicitly (R11).
 
 ## Known Limitations
 
@@ -239,7 +289,7 @@ file and line.
   makes their absence visible on every run; it doesn't measure them.
 - Two scenarios skip on every CI host today (the git-older-than-2.45 keep and
   the second-uid owner scenarios), and the job-directory scenarios that need
-  `hdiutil` or root skip on Linux. Under R7 each needs a declared
+  `hdiutil` or root skip on Linux. Under R8 each needs a declared
   expectation; they remain unmeasured in CI.
 - godog's strict mode also fails a step that matches more than one
   definition. Any step that is ambiguous today becomes a failure and has to
