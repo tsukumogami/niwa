@@ -34,9 +34,16 @@ const (
 // give for a session niwa dispatch didn't start.
 const ReasonNotDispatched = "not-dispatched"
 
-// ReasonPersonTurnRequired is the reason niwa mode set gives inside a session
-// for a switch to interactive in a turn niwa can't tell a person typed.
+// ReasonPersonTurnRequired is the reason niwa mode set gave inside a session
+// for a switch to interactive in a turn niwa couldn't tell a person typed. No
+// command gives it now; it stays in the set so documents an earlier niwa
+// wrote still parse.
 const ReasonPersonTurnRequired = "person-turn-required"
+
+// ReasonPersonSet is the reason niwa mode set and niwa wait clear give an
+// agent that tries to release what a person asked for: an interactive mode or
+// a hold.
+const ReasonPersonSet = "person-set"
 
 // The reasons the host-wide listings and the folder check give. Retask,
 // resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
@@ -77,9 +84,10 @@ const (
 	ReasonRepoPathOccupied     = "repo-path-occupied"
 )
 
-// ReasonCallerUnplaced is the reason a command that places its caller gives
-// when niwa can't place it: nothing marks it an agent, but an ancestor
-// couldn't be read or it has no controlling terminal.
+// ReasonCallerUnplaced is the reason a command that places its caller (niwa
+// mode set, niwa wait clear and niwa retire) gives when niwa can't place it:
+// nothing marks it an agent, but an ancestor couldn't be read or it has no
+// controlling terminal.
 const ReasonCallerUnplaced = "caller-unplaced"
 
 // The reasons only niwa retire gives. It gives session-running, concurrency,
@@ -158,12 +166,13 @@ var reasons = []Reason{
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// Wait.
-	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa retire, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session."},
+	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa wait clear, niwa mode set and niwa retire, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "niwa wait clear --session was run inside a session, which only a person outside one may do, or niwa mode set inside a session named another session with --session; for niwa retire, an agent named a session outside its dispatch subtree, or asked for --override-not-over, which only a person may give."},
+	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},
 	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused."},
-	{ReasonPersonTurnRequired, "niwa mode set interactive was run inside a session in a turn niwa can't tell a person typed: the latest prompt is niwa's or an observer's, the dispatch prompt, a self-wake, a task notification or a message from another session, sits in an ambiguous window, or the transcript or the state record can't be read in full."},
+	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
+	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},
