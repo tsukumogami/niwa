@@ -84,10 +84,11 @@ func ledgerCounts(ledger []LedgerEntry) (niwa, hook int, newest time.Time) {
 	return niwa, hook, newest
 }
 
-// Hook entries and niwa's own are bounded apart: with no pruning, hook
-// entries past MaxOutsideResumeEntries drop the oldest hook entry and leave
-// every niwa entry, and niwa's appends past MaxLedgerEntries drop the oldest
-// niwa entry and leave every hook entry.
+// Hook entries and niwa's own are bounded apart. With no pruning, hook
+// entries past MaxOutsideResumeEntries go without proof, so the file records
+// hook_evicted_through, the newest of them, and every niwa entry stays; niwa's
+// appends past MaxLedgerEntries drop the oldest niwa entry and leave every
+// hook entry and the record.
 func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -112,6 +113,13 @@ func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
 	if niwa, hook, newest := ledgerCounts(st.Ledger); niwa != 4 || hook != MaxOutsideResumeEntries || !newest.Equal(last) {
 		t.Errorf("ledger holds %d niwa and %d hook entries, newest hook %v; want 4, %d, %v", niwa, hook, newest, MaxOutsideResumeEntries, last)
 	}
+	evicted := start.Add(19 * OutsideResumeSpacing)
+	if w := st.HookEvictedThrough; w == nil || !w.Equal(evicted) {
+		t.Errorf("hook_evicted_through = %v, want %v, the newest dropped entry", w, evicted)
+	}
+	if st.Schema != SessionStateSchemaV2 {
+		t.Errorf("schema = %q, want v2", st.Schema)
+	}
 
 	later := last.Add(time.Hour)
 	for i := 0; i < MaxLedgerEntries+5; i++ {
@@ -124,6 +132,76 @@ func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
 	}
 	if niwa, hook, _ := ledgerCounts(st.Ledger); niwa != MaxLedgerEntries || hook != MaxOutsideResumeEntries {
 		t.Errorf("after niwa's appends the ledger holds %d niwa and %d hook entries; want %d and %d", niwa, hook, MaxLedgerEntries, MaxOutsideResumeEntries)
+	}
+	if w := st.HookEvictedThrough; w == nil || !w.Equal(evicted) {
+		t.Errorf("after niwa's appends hook_evicted_through = %v, want %v", w, evicted)
+	}
+}
+
+// Entries the pruning proves spent leave without a record; only what the
+// backstop drops on top of them moves hook_evicted_through, and only to the
+// newest unproved one.
+func TestAppendOutsideResumeRecordsOnlyUnprovedEvictions(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	start := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	n := MaxOutsideResumeEntries
+	for i := 0; i < n; i++ {
+		if err := AppendOutsideResume(ctx, root, stateSID, "t", start.Add(time.Duration(i)*OutsideResumeSpacing), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Marking the oldest entry spent frees room for the new one: nothing goes
+	// unproved, so nothing is recorded.
+	first := func(st SessionState) []bool {
+		out := make([]bool, len(st.Ledger))
+		out[0] = true
+		return out
+	}
+	if err := AppendOutsideResume(ctx, root, stateSID, "t", start.Add(time.Duration(n)*OutsideResumeSpacing), first); err != nil {
+		t.Fatal(err)
+	}
+	st, err := ReadSessionState(root, stateSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hook, _ := ledgerCounts(st.Ledger); hook != MaxOutsideResumeEntries || st.HookEvictedThrough != nil {
+		t.Fatalf("after a proved drop: %d hook entries, hook_evicted_through %v; want %d and none", hook, st.HookEvictedThrough, MaxOutsideResumeEntries)
+	}
+	// Pruning that proves nothing leaves the backstop to drop the oldest,
+	// which is recorded.
+	none := func(st SessionState) []bool { return make([]bool, len(st.Ledger)) }
+	if err := AppendOutsideResume(ctx, root, stateSID, "t", start.Add(time.Duration(n+1)*OutsideResumeSpacing), none); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = ReadSessionState(root, stateSID); err != nil {
+		t.Fatal(err)
+	}
+	want := start.Add(OutsideResumeSpacing)
+	if w := st.HookEvictedThrough; w == nil || !w.Equal(want) {
+		t.Errorf("hook_evicted_through = %v, want %v", w, want)
+	}
+}
+
+// hook_evicted_through is a v2 fact: a v1 file holding it, or a v2 file
+// holding an empty one, fails its read.
+func TestHookEvictedThroughIsV2(t *testing.T) {
+	for name, body := range map[string]string{
+		"v1":    `{"schema":"` + SessionStateSchema + `","session_id":"` + stateSID + `","hook_evicted_through":"2026-12-01T09:00:00Z"}`,
+		"empty": `{"schema":"` + SessionStateSchemaV2 + `","session_id":"` + stateSID + `","hook_evicted_through":"0001-01-01T00:00:00Z"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeStateBytes(t, root, stateSID, []byte(body), 0o600)
+			if _, err := ReadSessionState(root, stateSID); err == nil {
+				t.Error("read a file it should refuse")
+			}
+		})
+	}
+	root := t.TempDir()
+	writeStateBytes(t, root, stateSID, []byte(`{"schema":"`+SessionStateSchemaV2+`","session_id":"`+stateSID+`","hook_evicted_through":"2026-12-01T09:00:00Z"}`), 0o600)
+	if st, err := ReadSessionState(root, stateSID); err != nil || st.HookEvictedThrough == nil {
+		t.Errorf("v2 read = %+v, %v; want the time", st, err)
 	}
 }
 
@@ -143,9 +221,9 @@ func TestAppendOutsideResumePrunesSpentEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	var seen int
-	all := func(ledger []LedgerEntry) []bool {
-		seen = len(ledger)
-		out := make([]bool, len(ledger))
+	all := func(st SessionState) []bool {
+		seen = len(st.Ledger)
+		out := make([]bool, len(st.Ledger))
 		for i := range out {
 			out[i] = true
 		}

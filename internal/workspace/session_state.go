@@ -184,6 +184,9 @@ func needsV2(st SessionState) bool {
 	if cp := st.Checkpoint; cp != nil && cp.LastUnattributedAt != nil {
 		return true
 	}
+	if st.HookEvictedThrough != nil {
+		return true
+	}
 	for _, e := range st.Ledger {
 		if e.Kind == LedgerKindOutsideResume {
 			return true
@@ -228,6 +231,13 @@ type SessionState struct {
 	Mode       *ModeFact     `json:"mode,omitempty"`
 	Ledger     []LedgerEntry `json:"ledger,omitempty"`
 	Checkpoint *Checkpoint   `json:"checkpoint,omitempty"`
+	// HookEvictedThrough is the newest time of an outside-resume entry the
+	// ledger dropped without proof that no turn's reading rested on it
+	// (AppendOutsideResume's backstop), or nil when none was. Readers take
+	// every turn no entry claims, dated at or before it plus the claim
+	// window, as unattributed, so a dropped entry's turn never reads as a
+	// person's. Only a v2 file carries it.
+	HookEvictedThrough *time.Time `json:"hook_evicted_through,omitempty"`
 }
 
 // SessionStateDir is the session-state directory under root.
@@ -336,6 +346,14 @@ func checkSessionState(st SessionState, sessionID string) error {
 		}
 		if e.At.IsZero() {
 			return errors.New("the session state's ledger holds an entry with no at")
+		}
+	}
+	if w := st.HookEvictedThrough; w != nil {
+		if !v2 {
+			return errors.New("the session state has a hook_evicted_through, which only v2 carries")
+		}
+		if w.IsZero() {
+			return errors.New("the session state has an empty hook_evicted_through")
 		}
 	}
 	if cp := st.Checkpoint; cp != nil {
@@ -608,11 +626,16 @@ func AppendSessionLedgerBy(ctx context.Context, root, sessionID, holder, kind st
 // toward MaxLedgerEntries, so they never push niwa's own entries out. Once
 // the entry is added, spent, when not nil, is asked which ledger entries can
 // go (activity.Spent over the session's transcript: hook entries whose window
-// has passed and whose removal changes no turn's reading), and those go. Only
-// past MaxOutsideResumeEntries hook entries, which spent pruning keeps a
-// session from reaching unless its transcript can't be read, is the oldest
-// dropped regardless.
-func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time, spent func([]LedgerEntry) []bool) error {
+// has passed and whose removal changes no turn's reading), and those go.
+//
+// Past MaxOutsideResumeEntries hook entries, which spent pruning keeps a
+// session from reaching unless its transcript can't be read (or spent is
+// nil), the oldest hook entries go without that proof, and
+// HookEvictedThrough moves up to the newest of them. Readers then take every
+// turn no entry claims, dated up to it plus the claim window, as
+// unattributed, so whatever a caller controls, a dropped entry's turn never
+// reads as a person's.
+func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time, spent func(SessionState) []bool) error {
 	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendOutsideResumeEntry(at.UTC(), spent))
 	return err
 }
@@ -627,7 +650,7 @@ const MaxOutsideResumeEntries = 256
 
 // appendOutsideResumeEntry is the update AppendOutsideResume makes. A skipped
 // entry leaves the state unchanged, so nothing is written.
-func appendOutsideResumeEntry(at time.Time, spent func([]LedgerEntry) []bool) func(*SessionState) error {
+func appendOutsideResumeEntry(at time.Time, spent func(SessionState) []bool) func(*SessionState) error {
 	return func(st *SessionState) error {
 		if n := len(st.Ledger); n > 0 {
 			last := st.Ledger[n-1]
@@ -639,7 +662,9 @@ func appendOutsideResumeEntry(at time.Time, spent func([]LedgerEntry) []bool) fu
 			return err
 		}
 		if spent != nil {
-			if drop := spent(slices.Clone(st.Ledger)); len(drop) == len(st.Ledger) {
+			view := *st
+			view.Ledger = slices.Clone(st.Ledger)
+			if drop := spent(view); len(drop) == len(st.Ledger) {
 				kept := st.Ledger[:0:0]
 				for i, e := range st.Ledger {
 					if drop[i] && e.Kind == LedgerKindOutsideResume && !e.At.Equal(at) {
@@ -662,6 +687,10 @@ func appendOutsideResumeEntry(at time.Time, spent func([]LedgerEntry) []bool) fu
 			for _, e := range st.Ledger {
 				if drop > 0 && e.Kind == LedgerKindOutsideResume {
 					drop--
+					if w := st.HookEvictedThrough; w == nil || e.At.After(*w) {
+						evicted := e.At.UTC()
+						st.HookEvictedThrough = &evicted
+					}
 					continue
 				}
 				kept = append(kept, e)

@@ -124,17 +124,21 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 		unattributed = activity.ApplyUnattributedCheckpoint(unattributed, res, saved)
 	}
 	if unattributed.State == activity.StateUnknown && unattributed.Reason == activity.ReasonBeyondRead &&
-		workspace.NiwaLedgerEntries(st.Ledger) < workspace.MaxLedgerEntries && !hasOutsideResume(st.Ledger) {
+		workspace.NiwaLedgerEntries(st.Ledger) < workspace.MaxLedgerEntries && !hasOutsideResume(st.Ledger) && st.HookEvictedThrough == nil {
 		unattributed = activity.Activity{State: activity.StateNone}
 	}
 	return person, unattributed
 }
 
-// ledgerEntries is st's ledger as the activity claim reads it.
+// ledgerEntries is st's ledger as the activity claim reads it, with st's
+// HookEvictedThrough, when set, as an EvictedThrough entry last.
 func ledgerEntries(st workspace.SessionState) []activity.Entry {
-	entries := make([]activity.Entry, 0, len(st.Ledger))
+	entries := make([]activity.Entry, 0, len(st.Ledger)+1)
 	for _, e := range st.Ledger {
 		entries = append(entries, activity.Entry{At: e.At, OutsideResume: e.Kind == workspace.LedgerKindOutsideResume})
+	}
+	if w := st.HookEvictedThrough; w != nil {
+		entries = append(entries, activity.Entry{At: *w, EvictedThrough: true})
 	}
 	return entries
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -130,6 +131,174 @@ func TestResumedHookFloodKeepsTheResumedTurnUnattributed(t *testing.T) {
 	want := clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}
 	if doc.Activity != want {
 		t.Errorf("activity = %+v, want %+v: the resumed turn must stay unattributed", doc.Activity, want)
+	}
+}
+
+// floodHook runs the hook on payload at resume (the genuine resume) and then
+// n times more, each OutsideResumeSpacing plus a second after the last, and
+// returns that spacing.
+func floodHook(t *testing.T, genuine, payload string, resume time.Time, n int) time.Duration {
+	t.Helper()
+	if errOut := runHook(t, genuine, resume); errOut != "" {
+		t.Fatalf("genuine resume: standard error = %q", errOut)
+	}
+	spacing := workspace.OutsideResumeSpacing + time.Second
+	for i := 1; i <= n; i++ {
+		if errOut := runHook(t, payload, resume.Add(time.Duration(i)*spacing)); errOut != "" {
+			t.Fatalf("flood call %d: standard error = %q", i, errOut)
+		}
+	}
+	return spacing
+}
+
+// resumedTurnTranscript is a transcript holding the dispatch prompt an hour
+// before resume and, when turn isn't zero, a human-labelled turn at turn.
+func resumedTurnTranscript(resume, turn time.Time) string {
+	s := transcriptTurn(resume.Add(-time.Hour).Format(time.RFC3339Nano), "human", "the dispatch prompt "+inSessionMarker)
+	if !turn.IsZero() {
+		s += transcriptTurn(turn.Format(time.RFC3339Nano), "human", "the resumed turn "+inSessionMarker)
+	}
+	return s
+}
+
+// A flood whose pruning can't read the transcript (the hook's home has none)
+// proves nothing, so the backstop drops the genuine resume's entry with the
+// rest of the oldest. The file records the newest dropped entry's time, and
+// the resumed turn still reads unattributed, never as a person's.
+func TestResumedHookFloodWithAnUnreadableTranscript(t *testing.T) {
+	f := newStatePathFixture(t, false)
+	inst := f.hookInstance(t)
+	resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	turn := resume.Add(3 * time.Second)
+	f.writeTranscript(t, resumedTurnTranscript(resume, turn))
+	elsewhere := t.TempDir()
+	resumedHookHomeDir = func() (string, error) { return elsewhere, nil }
+	t.Cleanup(func() { resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil } })
+
+	payload := resumePayload(modeTestSession, inst)
+	const flood = 300
+	spacing := floodHook(t, payload, payload, resume, flood)
+
+	st, err := workspace.ReadSessionState(f.root, modeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evicted := flood + 1 - workspace.MaxOutsideResumeEntries
+	want := resume.Add(time.Duration(evicted-1) * spacing)
+	if len(st.Ledger) != workspace.MaxOutsideResumeEntries || st.HookEvictedThrough == nil || !st.HookEvictedThrough.Equal(want) {
+		t.Fatalf("ledger holds %d entries, hook_evicted_through %v; want %d and %v", len(st.Ledger), st.HookEvictedThrough, workspace.MaxOutsideResumeEntries, want)
+	}
+	doc, _ := f.facts(t, modeTestSession)
+	if w := (clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}); doc.Activity != w {
+		t.Errorf("activity = %+v, want %+v: the dropped entry's turn must not read as a person's", doc.Activity, w)
+	}
+}
+
+// The hook's pruning reads the transcript under the home the account
+// database names, not HOME: a caller pointing HOME at a transcript of its
+// own, one with no resumed turn in it, can't have the genuine resume's entry
+// proved droppable. The flood prunes against the real transcript, keeps the
+// genuine entry and drops nothing unproved.
+func TestResumedHookPruningIgnoresHOME(t *testing.T) {
+	f := newStatePathFixture(t, false)
+	inst := f.hookInstance(t)
+	resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	turn := resume.Add(3 * time.Second)
+	f.writeTranscript(t, resumedTurnTranscript(resume, turn))
+	home := userHomeDir()
+	resumedHookHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil } })
+	forged := t.TempDir()
+	fake := sessionattach.TranscriptPath(forged, inst, modeTestSession)
+	if err := os.MkdirAll(filepath.Dir(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fake, []byte(resumedTurnTranscript(resume, time.Time{})), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", forged)
+
+	payload := resumePayload(modeTestSession, inst)
+	floodHook(t, payload, payload, resume, 300)
+	t.Setenv("HOME", home)
+
+	st, err := workspace.ReadSessionState(f.root, modeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Ledger) == 0 || !st.Ledger[0].At.Equal(resume) || st.HookEvictedThrough != nil {
+		t.Fatalf("ledger = %+v, hook_evicted_through %v; want the genuine entry first and nothing dropped unproved", st.Ledger, st.HookEvictedThrough)
+	}
+	doc, _ := f.facts(t, modeTestSession)
+	if w := (clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}); doc.Activity != w {
+		t.Errorf("activity = %+v, want %+v", doc.Activity, w)
+	}
+}
+
+// A flood through the resume tie lands on the recorded id's ledger and gets
+// no pruning, so the backstop drops the genuine resume's entry. The file
+// records it, and the resumed turn still reads unattributed, never as a
+// person's; the new id gets no file.
+func TestResumedHookTieFloodKeepsTheTurnUnattributed(t *testing.T) {
+	f := newStatePathFixture(t, false)
+	inst := f.hookInstance(t)
+	resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	turn := resume.Add(3 * time.Second)
+	f.writeTranscript(t, resumedTurnTranscript(resume, turn))
+	resumedRecordDir(t, modeTestSession, statePathNewID, inst)
+
+	floodHook(t, resumePayload(modeTestSession, inst), resumePayload(statePathNewID, inst), resume, 300)
+
+	st, err := workspace.ReadSessionState(f.root, modeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Ledger) == 0 || st.Ledger[0].At.Equal(resume) || st.HookEvictedThrough == nil {
+		t.Fatalf("ledger starts %+v, hook_evicted_through %v; want the genuine entry dropped and recorded", st.Ledger[:1], st.HookEvictedThrough)
+	}
+	doc, _ := f.facts(t, modeTestSession)
+	if w := (clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}); doc.Activity != w {
+		t.Errorf("activity = %+v, want %+v: the dropped entry's turn must not read as a person's", doc.Activity, w)
+	}
+	if _, err := os.Lstat(f.stateFile(statePathNewID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the new id got a state file: %v", err)
+	}
+}
+
+// A flood entry that claims a turn is load-bearing: pruning keeps it long
+// past its window, while the entries around it that claim nothing go, and
+// its turn reads unattributed.
+func TestResumedHookKeepsALoadBearingFloodEntry(t *testing.T) {
+	f := newStatePathFixture(t, false)
+	inst := f.hookInstance(t)
+	resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	turn := resume.Add(3 * time.Second)
+	spacing := workspace.OutsideResumeSpacing + time.Second
+	bearing := resume.Add(100 * spacing)
+	second := bearing.Add(2 * time.Second)
+	f.writeTranscript(t, resumedTurnTranscript(resume, turn)+
+		transcriptTurn(second.Format(time.RFC3339Nano), "human", "a second resumed turn "+inSessionMarker))
+
+	payload := resumePayload(modeTestSession, inst)
+	floodHook(t, payload, payload, resume, 300)
+
+	st, err := workspace.ReadSessionState(f.root, modeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept bool
+	for _, e := range st.Ledger {
+		kept = kept || e.At.Equal(bearing)
+	}
+	if !kept || !st.Ledger[0].At.Equal(resume) || st.HookEvictedThrough != nil {
+		t.Fatalf("ledger = %+v, hook_evicted_through %v; want the genuine and the load-bearing entries kept", st.Ledger, st.HookEvictedThrough)
+	}
+	if limit := int(activity.ClaimWindow/spacing) + 4; len(st.Ledger) > limit {
+		t.Errorf("ledger holds %d entries, want at most %d", len(st.Ledger), limit)
+	}
+	doc, _ := f.facts(t, modeTestSession)
+	if w := (clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: second.Format(time.RFC3339)}); doc.Activity != w {
+		t.Errorf("activity = %+v, want %+v", doc.Activity, w)
 	}
 }
 

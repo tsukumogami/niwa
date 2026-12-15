@@ -293,16 +293,22 @@ type Activity struct {
 // resume whoever started it.
 //
 // A program's entry (a retask, a watch continuation, a resume, an observer's
-// wake) claims a turn as the program's. An outside-resume entry within
-// ClaimWindow after an earlier entry of any kind is the hook firing for that
-// entry's relaunch: it claims no turn of its own, and the turn the earlier
-// entry claimed reads unattributed instead of the program's, so one relaunch
+// wake) claims a turn as the program's. An outside-resume entry that pairs
+// with an earlier niwa entry (claim) is the hook firing for that entry's
+// relaunch: it claims no turn of its own, and the turn the earlier entry
+// claimed reads unattributed instead of the program's, so one relaunch
 // claims one turn. An outside-resume entry on its own claims the next turn
 // as unattributed. An unattributed turn isn't a person's: niwa can't tell
 // who resumed the session.
+//
+// An EvictedThrough entry stands for outside-resume entries the ledger
+// dropped without proof that no turn rested on them, the newest dated At:
+// it claims no turn of its own, and every turn no other entry claims, dated
+// at or before At plus ClaimWindow, reads unattributed.
 type Entry struct {
-	At            time.Time
-	OutsideResume bool
+	At             time.Time
+	OutsideResume  bool
+	EvictedThrough bool
 }
 
 // ProgramEntries is the entries of programs that put a prompt in at each of
@@ -566,6 +572,9 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 	paired := make([]bool, len(sends))
 	for k, s := range sends {
 		claimOf[k] = -1
+		if s.EvictedThrough {
+			continue
+		}
 		if s.OutsideResume {
 			if p := partner(sends, paired, k); p >= 0 {
 				paired[p] = true
@@ -596,6 +605,20 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 		if len(in) >= 2 {
 			for _, i := range in {
 				ambiguous[i] = true
+			}
+		}
+	}
+	// What dropped entries could have claimed: every turn still unclaimed up
+	// to the newest one's window's end reads unattributed.
+	for _, s := range sends {
+		if !s.EvictedThrough {
+			continue
+		}
+		end := s.At.Add(ClaimWindow)
+		for i, t := range turns {
+			if !claimed[i] && !t.at.After(end) {
+				claimed[i] = true
+				unattributed[i] = true
 			}
 		}
 	}
@@ -649,7 +672,7 @@ func Spent(res Result, now time.Time, ledger []Entry) []bool {
 func partner(sends []Entry, paired []bool, k int) int {
 	from := sends[k].At.Add(-ClaimWindow)
 	for j := 0; j < k; j++ {
-		if sends[j].OutsideResume || paired[j] || sends[j].At.Before(from) {
+		if sends[j].OutsideResume || sends[j].EvictedThrough || paired[j] || sends[j].At.Before(from) {
 			continue
 		}
 		return j

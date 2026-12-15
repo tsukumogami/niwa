@@ -242,6 +242,42 @@ func TestSpentKeepsTheEntriesTurnsRestOn(t *testing.T) {
 	}
 }
 
+// An EvictedThrough entry stands for hook entries the ledger dropped without
+// proof: every turn no other entry claims, up to its time plus ClaimWindow,
+// reads unattributed, never as a person's, while a turn past that, or one a
+// niwa entry claims, reads as before. It is never itself spent.
+func TestEvictedThroughReadsUnattributed(t *testing.T) {
+	evicted := at(time.Hour)
+	early := at(10 * time.Minute)
+	edge := evicted.Add(ClaimWindow)
+	typed := evicted.Add(ClaimWindow + time.Second)
+	res := openedTranscript(humanTurn(early), humanTurn(edge), humanTurn(typed))
+	ledger := []Entry{{At: evicted, EvictedThrough: true}}
+	now := at(3 * time.Hour)
+
+	if got := Resolve(res, now, ledger...); got.State != StateAt || !got.At.Equal(typed) {
+		t.Errorf("Resolve = %+v, want the turn past the window as a person's", got)
+	}
+	if u := Unattributed(res, now, ledger...); u.State != StateAt || !u.At.Equal(edge) {
+		t.Errorf("Unattributed = %+v, want the turn at the window's end", u)
+	}
+	inside := openedTranscript(humanTurn(early), humanTurn(edge))
+	if got := Resolve(inside, now, ledger...); got != (Activity{State: StateNone}) {
+		t.Errorf("Resolve with no turn past the window = %+v, want none", got)
+	}
+	if PersonTyped(inside, now, ledger...) {
+		t.Error("PersonTyped is true on a turn up to the evicted time")
+	}
+	// A niwa entry's turn stays niwa's, not unattributed.
+	withNiwa := append([]Entry{program(edge.Add(-time.Second))}, ledger...)
+	if u := Unattributed(openedTranscript(humanTurn(edge)), now, withNiwa...); u != (Activity{State: StateNone}) {
+		t.Errorf("Unattributed with niwa's turn = %+v, want none", u)
+	}
+	if s := Spent(inside, now, ledger); s[0] {
+		t.Error("Spent marked the EvictedThrough entry")
+	}
+}
+
 // An outside-resume entry past the earlier entry's window pairs with
 // nothing: each claims its own turn, and only the resume's is unattributed.
 func TestOutsideResumePastTheWindowClaimsItsOwn(t *testing.T) {

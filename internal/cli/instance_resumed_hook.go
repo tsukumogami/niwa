@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -113,7 +115,7 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	if !ok {
 		return
 	}
-	var spent func([]workspace.LedgerEntry) []bool
+	var spent func(workspace.SessionState) []bool
 	if target == p.SessionID {
 		if m, err := authorityReadSessionMapping(found.WorkspaceRoot, target); err == nil && m.InstancePath != "" {
 			spent = spentHookEntries(m.InstancePath, target, now)
@@ -129,18 +131,43 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 // over the session's transcript, read at the path the sessions listing reads
 // it (the mapping's instance path, as the listing takes it), so an entry goes
 // only when no turn that listing can read would read any differently without
-// it. A transcript that isn't there or can't be read prunes nothing, since
-// niwa can't tell which turns an entry claims. The tie's case gets no
-// pruning: its ledger is the recorded id's, while the turns are about to be
-// read under the new one.
-func spentHookEntries(instancePath, sessionID string, now time.Time) func([]workspace.LedgerEntry) []bool {
-	return func(ledger []workspace.LedgerEntry) []bool {
-		res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), instancePath, sessionID), activity.MaxRead)
-		if err != nil {
-			return nil
-		}
-		return activity.Spent(res, now, ledgerEntries(workspace.SessionState{Ledger: ledger}))
+// it. It is nil, and prunes nothing, when the transcript isn't there or can't
+// be read, since niwa can't tell which turns an entry claims; the backstop
+// then keeps the ledger bounded and records what it drops
+// (workspace.SessionState.HookEvictedThrough). The tie's case gets no
+// pruning either: its ledger is the recorded id's, while the turns are about
+// to be read under the new one.
+//
+// The transcript is scanned here, before AppendOutsideResume takes the state
+// lock niwa's own writers wait on, and its directory comes from
+// resumedHookHomeDir, never from the caller's environment: a caller that
+// could point the scan at a transcript of its own making could have Spent
+// prove an entry droppable that the real transcript rests on, and drop it
+// with nothing recorded.
+func spentHookEntries(instancePath, sessionID string, now time.Time) func(workspace.SessionState) []bool {
+	home, err := resumedHookHomeDir()
+	if err != nil || home == "" || !filepath.IsAbs(home) {
+		return nil
 	}
+	res, err := activity.Scan(sessionattach.TranscriptPath(home, instancePath, sessionID), activity.MaxRead)
+	if err != nil {
+		return nil
+	}
+	return func(st workspace.SessionState) []bool {
+		return activity.Spent(res, now, ledgerEntries(st))
+	}
+}
+
+// resumedHookHomeDir is the running user's home directory from the account
+// database, looked up by the process's user id: the caller can't set it, as
+// it can HOME. A user the database doesn't hold has none, and the hook then
+// prunes nothing. A variable so tests can point it at their own home.
+var resumedHookHomeDir = func() (string, error) {
+	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	if err != nil {
+		return "", err
+	}
+	return u.HomeDir, nil
 }
 
 // resumedHookTarget is the id the state of the session sessionID, running in
