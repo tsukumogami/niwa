@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -111,8 +113,33 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 	if !ok {
 		return
 	}
-	if err := workspace.AppendOutsideResume(ctx, found.WorkspaceRoot, target, resumedHookHolder, now); err != nil {
+	var spent func([]workspace.LedgerEntry) []bool
+	if target == p.SessionID {
+		if m, err := authorityReadSessionMapping(found.WorkspaceRoot, target); err == nil && m.InstancePath != "" {
+			spent = spentHookEntries(m.InstancePath, target, now)
+		}
+	}
+	if err := workspace.AppendOutsideResume(ctx, found.WorkspaceRoot, target, resumedHookHolder, now, spent); err != nil {
 		fmt.Fprintf(stderr, "niwa resumed hook: could not record the resume of session %s: %v\n", target, err)
+	}
+}
+
+// spentHookEntries is the pruning AppendOutsideResume runs for the session
+// sessionID whose mapping names the instance at instancePath: activity.Spent
+// over the session's transcript, read at the path the sessions listing reads
+// it (the mapping's instance path, as the listing takes it), so an entry goes
+// only when no turn that listing can read would read any differently without
+// it. A transcript that isn't there or can't be read prunes nothing, since
+// niwa can't tell which turns an entry claims. The tie's case gets no
+// pruning: its ledger is the recorded id's, while the turns are about to be
+// read under the new one.
+func spentHookEntries(instancePath, sessionID string, now time.Time) func([]workspace.LedgerEntry) []bool {
+	return func(ledger []workspace.LedgerEntry) []bool {
+		res, err := activity.Scan(sessionattach.TranscriptPath(userHomeDir(), instancePath, sessionID), activity.MaxRead)
+		if err != nil {
+			return nil
+		}
+		return activity.Spent(res, now, ledgerEntries(workspace.SessionState{Ledger: ledger}))
 	}
 }
 

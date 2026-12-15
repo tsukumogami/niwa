@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -85,6 +87,49 @@ func TestResumedHookAppendsUnderTheMappedID(t *testing.T) {
 	}
 	if d := ledger[0].At.Sub(now); d < -time.Minute || d > time.Minute {
 		t.Errorf("entry at %s, want about %s", ledger[0].At, now)
+	}
+}
+
+// An agent that runs the hook again and again after a genuine resume can't
+// evict the resume's own entry and so turn its resumed turn into a person's:
+// an entry goes only once dropping it changes no turn's reading, and the
+// resume's entry is what makes its turn unattributed. The flood here runs
+// well past any count limit, every call past OutsideResumeSpacing, the first
+// one within seconds of the resume and the rest stretching past its window.
+// Expired flood entries that claim nothing do go, so the ledger stays small.
+func TestResumedHookFloodKeepsTheResumedTurnUnattributed(t *testing.T) {
+	f := newStatePathFixture(t, false)
+	inst := f.hookInstance(t)
+	resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	turn := resume.Add(3 * time.Second)
+	f.writeTranscript(t,
+		transcriptTurn(resume.Add(-time.Hour).Format(time.RFC3339Nano), "human", "the dispatch prompt "+inSessionMarker)+
+			transcriptTurn(turn.Format(time.RFC3339Nano), "human", "the resumed turn "+inSessionMarker))
+	payload := resumePayload(modeTestSession, inst)
+	if errOut := runHook(t, payload, resume); errOut != "" {
+		t.Fatalf("genuine resume: standard error = %q", errOut)
+	}
+	const flood = 300
+	spacing := workspace.OutsideResumeSpacing + time.Second
+	for i := 1; i <= flood; i++ {
+		if errOut := runHook(t, payload, resume.Add(time.Duration(i)*spacing)); errOut != "" {
+			t.Fatalf("flood call %d: standard error = %q", i, errOut)
+		}
+	}
+
+	ledger, _ := hookLedger(t, f.root, modeTestSession)
+	if len(ledger) == 0 || !ledger[0].At.Equal(resume) {
+		t.Fatalf("ledger = %+v, want the genuine resume's entry kept first", ledger)
+	}
+	// The genuine entry, the flood entries still inside their window, and the
+	// one past it the newest call saw as young.
+	if limit := int(activity.ClaimWindow/spacing) + 3; len(ledger) > limit {
+		t.Errorf("ledger holds %d entries, want at most %d: expired flood entries that claim nothing go", len(ledger), limit)
+	}
+	doc, _ := f.facts(t, modeTestSession)
+	want := clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}
+	if doc.Activity != want {
+		t.Errorf("activity = %+v, want %+v: the resumed turn must stay unattributed", doc.Activity, want)
 	}
 }
 

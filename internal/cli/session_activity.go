@@ -95,7 +95,7 @@ func scanSessionTranscript(c sessionCandidate) (activity.Result, bool) {
 // stands; a human-labelled turn could then be unattributed too, so the
 // unattributed fact is unknown with ambiguous-claim whenever one is in reach.
 //
-// A complete ledger, one holding fewer entries than niwa keeps, that holds no
+// A complete ledger, one holding fewer of niwa's own entries than it keeps, that holds no
 // outside-resume entry says no turn of the session is unattributed, however
 // far back the read reached: every unattributed turn is claimed through such
 // an entry.
@@ -124,7 +124,7 @@ func resolveActivity(res activity.Result, now time.Time, st workspace.SessionSta
 		unattributed = activity.ApplyUnattributedCheckpoint(unattributed, res, saved)
 	}
 	if unattributed.State == activity.StateUnknown && unattributed.Reason == activity.ReasonBeyondRead &&
-		len(st.Ledger) < workspace.MaxLedgerEntries && !hasOutsideResume(st.Ledger) {
+		workspace.NiwaLedgerEntries(st.Ledger) < workspace.MaxLedgerEntries && !hasOutsideResume(st.Ledger) {
 		unattributed = activity.Activity{State: activity.StateNone}
 	}
 	return person, unattributed

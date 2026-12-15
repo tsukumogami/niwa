@@ -16,7 +16,7 @@ import (
 func TestAppendOutsideResume(t *testing.T) {
 	root := t.TempDir()
 	at := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
-	if err := AppendOutsideResume(context.Background(), root, stateSID, "t", at); err != nil {
+	if err := AppendOutsideResume(context.Background(), root, stateSID, "t", at, nil); err != nil {
 		t.Fatal(err)
 	}
 	st, err := ReadSessionState(root, stateSID)
@@ -37,7 +37,7 @@ func TestAppendOutsideResumeSpacing(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
 	add := func(at time.Time) {
 		t.Helper()
-		if err := AppendOutsideResume(ctx, root, stateSID, "t", at); err != nil {
+		if err := AppendOutsideResume(ctx, root, stateSID, "t", at, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -70,8 +70,24 @@ func TestAppendOutsideResumeSpacing(t *testing.T) {
 	}
 }
 
-// However many hook entries are appended, the ledger keeps at most
-// MaxOutsideResumeEntries of them, the newest, and every niwa entry stays.
+// ledgerCounts is how many niwa and hook entries ledger holds, and the newest
+// hook entry's time.
+func ledgerCounts(ledger []LedgerEntry) (niwa, hook int, newest time.Time) {
+	for _, e := range ledger {
+		if e.Kind == LedgerKindOutsideResume {
+			hook++
+			newest = e.At
+		} else {
+			niwa++
+		}
+	}
+	return niwa, hook, newest
+}
+
+// Hook entries and niwa's own are bounded apart: with no pruning, hook
+// entries past MaxOutsideResumeEntries drop the oldest hook entry and leave
+// every niwa entry, and niwa's appends past MaxLedgerEntries drop the oldest
+// niwa entry and leave every hook entry.
 func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -82,8 +98,9 @@ func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
 		}
 	}
 	start := t0.Add(time.Hour)
-	for i := 0; i < 3*MaxLedgerEntries; i++ {
-		if err := AppendOutsideResume(ctx, root, stateSID, "t", start.Add(time.Duration(i)*OutsideResumeSpacing)); err != nil {
+	n := MaxOutsideResumeEntries + 20
+	for i := 0; i < n; i++ {
+		if err := AppendOutsideResume(ctx, root, stateSID, "t", start.Add(time.Duration(i)*OutsideResumeSpacing), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,19 +108,62 @@ func TestAppendOutsideResumeKeepsNiwaEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var niwa, hook int
-	var newest time.Time
-	for _, e := range st.Ledger {
-		if e.Kind == LedgerKindOutsideResume {
-			hook++
-			newest = e.At
-		} else {
-			niwa++
+	last := start.Add(time.Duration(n-1) * OutsideResumeSpacing)
+	if niwa, hook, newest := ledgerCounts(st.Ledger); niwa != 4 || hook != MaxOutsideResumeEntries || !newest.Equal(last) {
+		t.Errorf("ledger holds %d niwa and %d hook entries, newest hook %v; want 4, %d, %v", niwa, hook, newest, MaxOutsideResumeEntries, last)
+	}
+
+	later := last.Add(time.Hour)
+	for i := 0; i < MaxLedgerEntries+5; i++ {
+		if err := AppendSessionLedger(ctx, root, stateSID, "t", LedgerKindRetask, later.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	last := start.Add(time.Duration(3*MaxLedgerEntries-1) * OutsideResumeSpacing)
-	if niwa != 4 || hook != MaxOutsideResumeEntries || !newest.Equal(last) {
-		t.Errorf("ledger holds %d niwa and %d hook entries, newest hook %v; want 4, %d, %v", niwa, hook, newest, MaxOutsideResumeEntries, last)
+	if st, err = ReadSessionState(root, stateSID); err != nil {
+		t.Fatal(err)
+	}
+	if niwa, hook, _ := ledgerCounts(st.Ledger); niwa != MaxLedgerEntries || hook != MaxOutsideResumeEntries {
+		t.Errorf("after niwa's appends the ledger holds %d niwa and %d hook entries; want %d and %d", niwa, hook, MaxLedgerEntries, MaxOutsideResumeEntries)
+	}
+}
+
+// The pruning AppendOutsideResume is given drops the hook entries it marks
+// spent, and never a niwa entry or the entry just added, even when marked.
+func TestAppendOutsideResumePrunesSpentEntries(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	if err := AppendOutsideResume(ctx, root, stateSID, "t", t0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendSessionLedger(ctx, root, stateSID, "t", LedgerKindRetask, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := AppendOutsideResume(ctx, root, stateSID, "t", t0.Add(2*time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	var seen int
+	all := func(ledger []LedgerEntry) []bool {
+		seen = len(ledger)
+		out := make([]bool, len(ledger))
+		for i := range out {
+			out[i] = true
+		}
+		return out
+	}
+	at := t0.Add(time.Hour)
+	if err := AppendOutsideResume(ctx, root, stateSID, "t", at, all); err != nil {
+		t.Fatal(err)
+	}
+	st, err := ReadSessionState(root, stateSID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != 4 {
+		t.Errorf("pruning saw %d entries, want 4 with the new one", seen)
+	}
+	if len(st.Ledger) != 2 || st.Ledger[0].Kind != LedgerKindRetask || st.Ledger[1].Kind != LedgerKindOutsideResume || !st.Ledger[1].At.Equal(at) {
+		t.Errorf("ledger = %+v, want the retask and the new hook entry", st.Ledger)
 	}
 }
 
@@ -114,7 +174,7 @@ func TestAppendOutsideResumeLeavesAnUnreadableFile(t *testing.T) {
 	root := t.TempDir()
 	bad := []byte("not json")
 	path := writeStateBytes(t, root, stateSID, bad, 0o600)
-	if err := AppendOutsideResume(context.Background(), root, stateSID, "t", time.Now()); err == nil {
+	if err := AppendOutsideResume(context.Background(), root, stateSID, "t", time.Now(), nil); err == nil {
 		t.Error("appended to an unreadable file")
 	}
 	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, bad) {

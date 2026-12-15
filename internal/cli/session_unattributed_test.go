@@ -18,7 +18,7 @@ func (f *modeFixture) resumedTranscript(t *testing.T) time.Time {
 	f.writeTranscript(t,
 		transcriptTurn(turn.Add(-time.Hour).Format(time.RFC3339Nano), "human", "the dispatch prompt "+inSessionMarker)+
 			transcriptTurn(turn.Format(time.RFC3339Nano), "human", "carry on "+inSessionMarker))
-	if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", turn.Add(-3*time.Second)); err != nil {
+	if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", turn.Add(-3*time.Second), nil); err != nil {
 		t.Fatal(err)
 	}
 	return turn
@@ -108,13 +108,13 @@ func TestHookRunBeforeARealResumeKeepsItUnattributed(t *testing.T) {
 			turn := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 			early := turn.Add(-4 * time.Second)
 			resumed := turn.Add(-2 * time.Second)
-			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "agent", early); err != nil {
+			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "agent", early, nil); err != nil {
 				t.Fatal(err)
 			}
 			if viaNiwa {
 				f.appendLedger(t, workspace.LedgerKindResume, early.Add(time.Second))
 			}
-			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", resumed); err != nil {
+			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", resumed, nil); err != nil {
 				t.Fatal(err)
 			}
 			st, err := workspace.ReadSessionState(f.root, modeTestSession)
@@ -162,7 +162,7 @@ func TestNiwaRelaunchWithTheHookClaimsOneTurn(t *testing.T) {
 				transcriptTurn(turn.Add(-time.Hour).Format(time.RFC3339Nano), "human", "go")+
 					transcriptTurn(turn.Format(time.RFC3339Nano), "human", "the relaunch's message"))
 			f.appendLedger(t, kind, turn.Add(-10*time.Second))
-			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", turn.Add(-5*time.Second)); err != nil {
+			if err := workspace.AppendOutsideResume(t.Context(), f.root, modeTestSession, "test", turn.Add(-5*time.Second), nil); err != nil {
 				t.Fatal(err)
 			}
 			doc, _ := f.facts(t, modeTestSession)

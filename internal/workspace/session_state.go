@@ -135,7 +135,9 @@ const (
 // moves the file to v2.
 const LedgerKindOutsideResume = "outside-resume"
 
-// MaxLedgerEntries is how many ledger entries niwa keeps: the newest ones.
+// MaxLedgerEntries is how many of its own ledger entries niwa keeps: the
+// newest ones. Outside-resume entries are bounded apart from it
+// (AppendOutsideResume).
 // A file another writer left longer still reads; niwa's next append trims it.
 const MaxLedgerEntries = 32
 
@@ -598,14 +600,20 @@ func AppendSessionLedgerBy(ctx context.Context, root, sessionID, holder, kind st
 // returned. A newer schema is refused as every write refuses it.
 //
 // Anyone who can run the hook can call it, so it limits what a run of calls
-// can do to the ledger. An entry is skipped when the ledger's newest entry is
-// an outside-resume entry less than OutsideResumeSpacing before it: the kept
-// entry is earlier, has no niwa entry after it, and so claims the same next
-// turn the skipped one would have, which still reads unattributed. And the
-// ledger keeps at most MaxOutsideResumeEntries of them, dropping the oldest,
-// so hook entries never push niwa's own entries out of the ledger.
-func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time) error {
-	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendOutsideResumeEntry(at.UTC()))
+// can do to the ledger without ever dropping an entry a turn's reading rests
+// on. An entry is skipped when the ledger's newest entry is an outside-resume
+// entry less than OutsideResumeSpacing before it: the kept entry is earlier,
+// has no niwa entry after it, and so claims the same next turn the skipped
+// one would have, which still reads unattributed. Hook entries don't count
+// toward MaxLedgerEntries, so they never push niwa's own entries out. Once
+// the entry is added, spent, when not nil, is asked which ledger entries can
+// go (activity.Spent over the session's transcript: hook entries whose window
+// has passed and whose removal changes no turn's reading), and those go. Only
+// past MaxOutsideResumeEntries hook entries, which spent pruning keeps a
+// session from reaching unless its transcript can't be read, is the oldest
+// dropped regardless.
+func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time, spent func([]LedgerEntry) []bool) error {
+	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendOutsideResumeEntry(at.UTC(), spent))
 	return err
 }
 
@@ -613,13 +621,13 @@ func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at
 // with nothing between them; a closer one is skipped.
 const OutsideResumeSpacing = 5 * time.Second
 
-// MaxOutsideResumeEntries is how many outside-resume entries the ledger
-// keeps: the newest ones.
-const MaxOutsideResumeEntries = 8
+// MaxOutsideResumeEntries is the most outside-resume entries the ledger
+// keeps, a backstop for a session whose spent entries can't be found.
+const MaxOutsideResumeEntries = 256
 
 // appendOutsideResumeEntry is the update AppendOutsideResume makes. A skipped
 // entry leaves the state unchanged, so nothing is written.
-func appendOutsideResumeEntry(at time.Time) func(*SessionState) error {
+func appendOutsideResumeEntry(at time.Time, spent func([]LedgerEntry) []bool) func(*SessionState) error {
 	return func(st *SessionState) error {
 		if n := len(st.Ledger); n > 0 {
 			last := st.Ledger[n-1]
@@ -629,6 +637,18 @@ func appendOutsideResumeEntry(at time.Time) func(*SessionState) error {
 		}
 		if err := appendLedgerEntry(LedgerEntry{At: at, Kind: LedgerKindOutsideResume})(st); err != nil {
 			return err
+		}
+		if spent != nil {
+			if drop := spent(slices.Clone(st.Ledger)); len(drop) == len(st.Ledger) {
+				kept := st.Ledger[:0:0]
+				for i, e := range st.Ledger {
+					if drop[i] && e.Kind == LedgerKindOutsideResume && !e.At.Equal(at) {
+						continue
+					}
+					kept = append(kept, e)
+				}
+				st.Ledger = kept
+			}
 		}
 		count := 0
 		for _, e := range st.Ledger {
@@ -653,16 +673,39 @@ func appendOutsideResumeEntry(at time.Time) func(*SessionState) error {
 }
 
 // appendLedgerEntry is the update that adds e to the ledger, keeps it oldest
-// first and keeps the newest MaxLedgerEntries entries.
+// first and keeps the newest MaxLedgerEntries niwa entries. Outside-resume
+// entries don't count toward that limit and aren't dropped by it:
+// AppendOutsideResume bounds them.
 func appendLedgerEntry(e LedgerEntry) func(*SessionState) error {
 	return func(st *SessionState) error {
 		st.Ledger = append(st.Ledger, e)
 		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
-		if n := len(st.Ledger); n > MaxLedgerEntries {
-			st.Ledger = slices.Clone(st.Ledger[n-MaxLedgerEntries:])
+		drop := NiwaLedgerEntries(st.Ledger) - MaxLedgerEntries
+		if drop > 0 {
+			kept := make([]LedgerEntry, 0, len(st.Ledger)-drop)
+			for _, l := range st.Ledger {
+				if drop > 0 && l.Kind != LedgerKindOutsideResume {
+					drop--
+					continue
+				}
+				kept = append(kept, l)
+			}
+			st.Ledger = kept
 		}
 		return nil
 	}
+}
+
+// NiwaLedgerEntries is how many entries of ledger niwa wrote itself: every
+// entry but the outside-resume ones.
+func NiwaLedgerEntries(ledger []LedgerEntry) int {
+	n := 0
+	for _, e := range ledger {
+		if e.Kind != LedgerKindOutsideResume {
+			n++
+		}
+	}
+	return n
 }
 
 // lockSessionState makes the session-state store's directories, 0700, and

@@ -202,6 +202,46 @@ func TestTwoNiwaRelaunchesCloseTogether(t *testing.T) {
 	}
 }
 
+// Spent never marks the entry a turn's reading rests on: the genuine resume's
+// entry, followed by a flood of hook entries, stays, while expired flood
+// entries that claim nothing are spent. Entries still inside their window and
+// niwa's own entries are never spent, nor is a flood entry that has taken
+// over a claim no other entry would make.
+func TestSpentKeepsTheEntriesTurnsRestOn(t *testing.T) {
+	resume := at(time.Hour)
+	turn := resume.Add(3 * time.Second)
+	ledger := []Entry{program(at(30 * time.Minute)), outside(resume)}
+	for i := 1; i <= 40; i++ {
+		ledger = append(ledger, outside(resume.Add(time.Duration(i)*6*time.Second)))
+	}
+	now := resume.Add(40*6*time.Second + time.Second)
+	res := openedTranscript(humanTurn(turn))
+	spent := Spent(res, now, ledger)
+	for i, e := range ledger {
+		young := !e.At.Before(now.Add(-ClaimWindow))
+		switch {
+		case i < 2 && spent[i]:
+			t.Errorf("entry %d at %s is spent, want kept", i, e.At)
+		case i >= 2 && young && spent[i]:
+			t.Errorf("entry %d at %s is spent inside its window", i, e.At)
+		case i >= 2 && !young && !spent[i]:
+			t.Errorf("entry %d at %s is kept, want spent: it claims nothing", i, e.At)
+		}
+	}
+	var kept []Entry
+	for i, e := range ledger {
+		if !spent[i] {
+			kept = append(kept, e)
+		}
+	}
+	if u := Unattributed(res, now, kept...); u.State != StateAt || !u.At.Equal(turn) {
+		t.Errorf("Unattributed over the kept entries = %+v, want at %s", u, turn)
+	}
+	if got := Resolve(res, now, kept...); got != (Activity{State: StateNone}) {
+		t.Errorf("Resolve over the kept entries = %+v, want none", got)
+	}
+}
+
 // An outside-resume entry past the earlier entry's window pairs with
 // nothing: each claims its own turn, and only the resume's is unattributed.
 func TestOutsideResumePastTheWindowClaimsItsOwn(t *testing.T) {

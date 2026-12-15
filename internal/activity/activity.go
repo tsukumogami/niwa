@@ -602,6 +602,46 @@ func claim(turns []candidate, ledger []Entry) (claimed, ambiguous, unattributed 
 	return claimed, ambiguous, unattributed
 }
 
+// Spent reports, for each entry of ledger, whether it is an outside-resume
+// entry the ledger can drop without changing how any turn the scan res holds
+// reads: dated more than ClaimWindow before now, so no turn still to come can
+// fall in its window, and, taken oldest first with every entry already found
+// spent left out, removable without changing which turns are claimed,
+// ambiguous or unattributed. Every other entry, a niwa entry among them, is
+// never spent. A turn the scan doesn't reach isn't weighed: it reads beyond
+// read, never as a person's, whatever the ledger holds.
+func Spent(res Result, now time.Time, ledger []Entry) []bool {
+	spent := make([]bool, len(ledger))
+	turns := candidates(res, now)
+	keep := func() []Entry {
+		var out []Entry
+		for i, e := range ledger {
+			if !spent[i] {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	c0, a0, u0 := claim(turns, keep())
+	order := make([]int, len(ledger))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return ledger[order[a]].At.Before(ledger[order[b]].At) })
+	cutoff := now.Add(-ClaimWindow)
+	for _, i := range order {
+		if !ledger[i].OutsideResume || !ledger[i].At.Before(cutoff) {
+			continue
+		}
+		spent[i] = true
+		c, a, u := claim(turns, keep())
+		if !slices.Equal(c, c0) || !slices.Equal(a, a0) || !slices.Equal(u, u0) {
+			spent[i] = false
+		}
+	}
+	return spent
+}
+
 // partner is the index of the entry the outside-resume entry at k pairs
 // with, or -1: the oldest earlier entry in sends, sorted by time, that isn't
 // an outside-resume, isn't already paired and is no more than ClaimWindow
