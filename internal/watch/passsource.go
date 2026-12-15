@@ -9,9 +9,13 @@ import "context"
 // identity, its dedup state and what it stages.
 //
 // A pass runs Poll on every enabled source, then prunes and reads liveness,
-// then takes the sources in a fixed order, reviews first and then documents.
-// For each, Decide returns its plans; the pass stages each Fresh plan while
-// the shared budget lasts and calls Commit on each plan that stages nothing.
+// then calls Decide on each, reviews first and then documents, before the
+// pause step: a paused pass records the plans as waiting and stages nothing.
+// Decide can act as well as plan: the document source's settles a staging an
+// earlier pass cut short, paused or not. An unpaused pass then stages each
+// source's Fresh plans in the same order, reviews first, while the shared
+// budget and daily limit last, and calls Commit on each plan that stages
+// nothing.
 // A Fresh plan the budget doesn't reach is reported and never committed, so
 // the source sees it again on a later pass.
 //

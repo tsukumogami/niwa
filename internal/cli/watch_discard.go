@@ -58,11 +58,13 @@ A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again until it gets a new head.
 
 --source documents discards staged document sessions the same way, and
-removes each one's koto store with its record. It keeps one that was
-decided, which the next pass cleans up by its outcome, and one whose
-session recorded a decision before it stopped, which niwa watch decide
-finishes. A discarded document stays recorded as staged, so the next pass
-doesn't stage it again.
+removes each one's koto store with its record. It leaves one that was
+decided untouched, and the next pass cleans it up by its outcome. Whether a
+session recorded a decision can only be read once it has stopped, so discard
+stops and removes the session first; when the store then holds a decision,
+or can't be read, discard keeps the record, instance and koto store, and
+niwa watch decide finishes a recorded decision. A discarded document stays
+recorded as staged, so the next pass doesn't stage it again.
 
 Discard takes the workspace's pass lock, waiting up to 60 seconds for a
 running pass, and exits 1 naming the pass if it still runs.`,
@@ -287,10 +289,14 @@ type discarder struct {
 	onReap *onReapStep
 }
 
-// discard removes one staged review, in order: the instance lock, the
-// session id, the pre-removal check, claude stop and claude rm, then the
-// teardown a pass gives a review whose session is gone. It returns why the review was kept, or
-// "" once its record is gone.
+// discard removes one staged review or document session, in order: the
+// instance lock, a document record's checks (not decided, its own koto
+// store), the session id, the pre-removal check, claude stop and claude rm,
+// for a document the decision read on the stopped session, then the teardown
+// a pass gives a request whose session is gone, and for a document the koto
+// store's removal. It returns why the request was kept, or "" once its
+// record is gone. A document kept at the decision read has already lost its
+// session.
 func (d *discarder) discard(row discardRow) string {
 	rec := row.rec
 	release, err := takeInstanceLock(rec.InstancePath, "watch discard")
@@ -337,7 +343,7 @@ func (d *discarder) discard(row discardRow) string {
 		case decidedHoldsUnknown:
 			return "its session is stopped, but whether " + store.Decided() + " holds a decision can't be read (" + watch.SanitizeErrorLine(why) + ")"
 		case decidedHoldsDecision:
-			return "its session recorded decision " + safeText(listed.ID) + " before it stopped; run niwa watch decide " + row.handle + " to finish it"
+			return "its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it"
 		}
 	}
 	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard") {

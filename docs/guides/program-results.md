@@ -1111,8 +1111,8 @@ same order and with the same values:
 | `source` | Where the session came from: `github` for a review, `documents` for a document session. A review record written before niwa recorded the source reads as `github` |
 | `request` | The request, `owner/repo#number` for `github` and `owner/repo:path` for `documents` |
 | `handle` | The staged session's handle |
-| `state` | What the last watch pass found: `fresh` (still requested, head not force-pushed away), `stale` (no longer worth reviewing, kept because its session is live) or `halted` (its continuation halted). A record no pass has written a state to yet reads as `halted` when its continuation is halted and `fresh` otherwise |
-| `reason` | `ready` or `draft`, then `, opened ` and when the pull request was opened, RFC 3339 in UTC, or `, opened unknown` when the record doesn't say |
+| `state` | What the last watch pass found: `fresh` (still requested, head not force-pushed away), `stale` (no longer worth reviewing, kept because its session is live) or `halted` (its continuation halted). A record no pass has written a state to yet reads as `halted` when its continuation is halted and `fresh` otherwise. A pass writes no state to a document session's record, so a document row always reads by that rule |
+| `reason` | `ready` or `draft`, then `, opened ` and when the pull request was opened, RFC 3339 in UTC, or `, opened unknown` when the record doesn't say. A document row always reads `ready, opened unknown`: a document has no draft flag or open time |
 | `open` | The command that opens it: `niwa watch open <handle>` |
 
 The order is ready before draft, then oldest first by when the request was

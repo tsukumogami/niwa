@@ -887,10 +887,14 @@ no open time, so they rank after the ready pull requests that have one.
 
 `niwa watch discard --source documents` discards every undecided document
 session the way it discards reviews, and removes each one's koto store with
-its record. It keeps one that was decided, which the next pass cleans up by
-its outcome, and one whose session recorded a decision before it stopped,
-which `niwa watch decide <handle>` finishes. A discarded document stays
-staged in `documents.json`, so no later pass stages it again.
+its record. It leaves a decided one untouched, and the next pass cleans it
+up by its outcome. A session's decision can only be read once the session
+has stopped, so discard stops and removes the session first. If the store
+then holds a decision the session recorded before discard stopped it, or
+can't be read, discard keeps the record, the instance and the koto store
+without the session, and `niwa watch decide <handle>` finishes a recorded
+decision. A discarded document stays staged in `documents.json`, so no later
+pass stages it again.
 
 ## The daily staging limit: watch_daily_stage_limit
 
