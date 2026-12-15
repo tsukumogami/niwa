@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   niwa's two removal engines, the removal rule (internal/removal) behind the
   reap and retire, and the unpushed-work scan (internal/workspace/scan.go)
@@ -42,7 +42,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

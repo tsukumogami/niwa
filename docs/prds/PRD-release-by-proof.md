@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   niwa refuses to remove a finished instance when one branch reads as
   unpushed, even when the branch's work reached the default branch through a
@@ -25,7 +25,7 @@ source_issue: 685
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-release-by-proof](docs/briefs/BRIEF-release-by-proof.md); carried in Absorbed Brief.
 
