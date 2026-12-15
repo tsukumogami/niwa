@@ -32,7 +32,6 @@ const (
 	releaseItemUnknown  = "release-item-unknown"
 	releaseProofInvalid = "release-proof-invalid"
 	releaseUnchecked    = "release-unchecked"
-	releaseNotAllowed   = "release-not-allowed"
 	releaseUnwritten    = "release-unwritten"
 )
 
@@ -113,18 +112,6 @@ func (e *releaseRefusal) RefusalReason() string { return e.Word }
 func releaseRefuse(target, word, format string, args ...any) error {
 	return &releaseRefusal{Target: target, Word: word, Detail: fmt.Sprintf(format, args...)}
 }
-
-// ReleaseRequest is what an authorizer is asked about one release.
-type ReleaseRequest struct {
-	WorkspaceRoot string
-	Instance      string
-	Release       release.Release
-}
-
-// releaseAuthorizer decides whether the caller may make a release. It runs
-// after the proof check and before the write; an error refuses the release
-// with release-not-allowed. The default allows everyone.
-var releaseAuthorizer = func(ctx context.Context, req ReleaseRequest) error { return nil }
 
 // releaseForge is the forge release add checks proofs against. A variable
 // so tests can hand it a fake; the real one is the GitHub API, with the
@@ -289,9 +276,6 @@ func runReleaseAdd(cmd *cobra.Command, args []string) error {
 		ReleasedBy:  releaseAttribution(ctx, root),
 		NiwaVersion: buildinfo.Version(),
 		ReleasedAt:  time.Now().UTC(),
-	}
-	if err := releaseAuthorizer(ctx, ReleaseRequest{WorkspaceRoot: root, Instance: instance, Release: rel}); err != nil {
-		return releaseRefuse(instance, releaseNotAllowed, "%v", err)
 	}
 	if err := release.Put(home, root, instance, created, rel); err != nil {
 		return releaseRefuse(instance, releaseUnwritten, "the release couldn't be written: %v", err)
