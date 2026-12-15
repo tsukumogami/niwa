@@ -135,7 +135,23 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 6: A session can't release
 
-The fail-closed guard refuses with release-inside-instance, the gate's command rule and protected tree refuse a gated session, and the authorizer hook refuses with release-not-authorized.
+**Goal**: Close the two routes a session has to create or drop a release: running `niwa release add` or `niwa release withdraw` itself, and writing the store under `~/.niwa/w-<key>/releases/` or `removals/` directly. `add` and `withdraw` (step 5 added `withdraw`; it goes through `releaseWithdraw` in `internal/cli/release.go`, which takes the instance lock) run the `insideInstance` guard from `internal/cli/guard.go` before the lock and refuse with `release-inside-instance` when `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` is set, the working directory is inside an instance, or an ancestor process's working directory is. For these two commands the guard fails closed: a process listing it can't read, or an instance list it can't enumerate, refuses instead of going on (`insideInstance` itself fails open today, so this needs a fail-closed variant or a flag, leaving `retire`'s behaviour unchanged). `list` and `log` read only and stay unguarded. The gate's built-in command rules (`internal/gate/commands.go`) gain `niwa release add` and `niwa release withdraw`, matched the way `niwa destroy` is, so a gated session is refused whatever its environment; the existing `~/.niwa` tree anchor in `internal/gate/protect.go` already covers both stores and gets tests pinning it. `add` asks an authorization hook (`type Authorizer func(ctx, Request) error`, `Request` carrying the item, commit, proof, the unchecked flag and `released_by`) before `Verify`; the default allows everyone, a refusal gives `release-not-authorized` and writes nothing.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa release add` and `niwa release withdraw` with `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` set, or run from a working directory inside the instance, are refused with `release-inside-instance`, ask the forge nothing, and leave the release file byte-for-byte as it was.
+- [ ] A process listing or instance list the guard can't read refuses `add` and `withdraw` with `release-inside-instance`; `niwa retire`'s guard still lets the command go on in the same case.
+- [ ] `niwa release list` and `niwa release log` are not refused by the guard.
+- [ ] The gate denies `niwa release add` and `niwa release withdraw` for a gated session, including the shapes it already matches for `niwa destroy`, and still allows `niwa release list` and `niwa release log`.
+- [ ] Gate tests pin the verdict for `niwa release add ... --unchecked` (denied like the plain form) and for a session no dispatch started, which gets the same undispatched default `niwa destroy` gets.
+- [ ] The gate denies a Write, Edit or Bash write to a path under `~/.niwa/w-<key>/releases/` and `removals/`, and `niwa gate explain` on such a path names the protection.
+- [ ] An authorizer that refuses makes `add` fail with `release-not-authorized` before any forge call, writing no release; the default authorizer allows, so every earlier scenario still passes.
+
+**Check**: Unit tests in `internal/cli/release_test.go` for the guard on `add` and `withdraw` (each trigger, the fail-closed cases with the process listing and instance enumeration stubbed to fail, no forge call, release file unchanged) and the authorizer refusal; in `internal/cli/guard_test.go` that `retire`'s guard still fails open; in `internal/gate` for the command rule (`add`, `withdraw` denied, `list`, `log` allowed) and the protected `releases/` and `removals/` paths. A functional `release.feature` scenario: `niwa release add` and `niwa release withdraw` run inside the dispatched worker's instance (working directory there, or `NIWA_DISPATCH_ID` set) are refused with `release-inside-instance` and `niwa release list` from the root still shows the release as it was. Earlier scenarios run `niwa release ...` "on the worker"; confirm that path runs from outside the instance with neither variable set, or those scenarios start failing under the guard.
+
+**Dependencies**: Step 5
+
+**Files**: `internal/cli/release.go`, `internal/cli/release_test.go`, `internal/cli/guard.go`, `internal/cli/guard_test.go`, `internal/release/release.go`, `internal/gate/commands.go`, `internal/gate/protect_test.go`, `internal/gate/` command rule tests, `test/functional/features/release.feature`, `test/functional/release_steps_test.go`
 
 ### Step 7: Detached HEADs, the gone-worktree destroy and a failed record write
 
