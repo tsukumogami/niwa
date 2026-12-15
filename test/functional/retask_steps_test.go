@@ -11,7 +11,6 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/testutil/claudestub"
 )
 
@@ -232,7 +231,7 @@ func theRetaskWorkerIsStoppedWithItsJobEntryKept(ctx context.Context) (context.C
 }
 
 func (rs *retaskScenario) transcriptPrompts(s *testState) ([]string, error) {
-	return claudestub.TranscriptPrompts(sessionattach.TranscriptPath(s.homeDir, rs.instancePath, rs.sessionID))
+	return claudestub.TranscriptPrompts(s.transcriptPath(rs.instancePath, rs.sessionID))
 }
 
 func theWorkersTranscriptHoldsThen(ctx context.Context, first, second string) error {
@@ -356,7 +355,7 @@ func theWorkerIsStillOneSessionUnderItsDispatchHandle(ctx context.Context) error
 		return fmt.Errorf("job entries rooted at the instance are %q, want only %s=%s", rooted, rs.handle, rs.sessionID)
 	}
 
-	projectDir := filepath.Dir(sessionattach.TranscriptPath(s.homeDir, rs.instancePath, rs.sessionID))
+	projectDir := filepath.Dir(s.transcriptPath(rs.instancePath, rs.sessionID))
 	entries, err := os.ReadDir(projectDir)
 	if err != nil {
 		return err
