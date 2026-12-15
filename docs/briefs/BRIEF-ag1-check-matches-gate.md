@@ -105,36 +105,34 @@ a session past what it was dispatched with.
 
 **IN:**
 
-- Point answers from `niwa authority check` for points that correspond to an
-  action the gate checks against a named authority, made to agree with the
-  gate's verdict for that session, and saying which grant is missing when that
-  is the reason.
-- The machine's current level applied on every gate decision and every
-  `niwa authority check` answer for a bound session (and so in `niwa gate
-  explain`, which decides through the same lookup), taken as the stricter of
-  it and the record's level, the same way the machine ceiling already narrows
-  the grant.
-- Tests covering both directions of the level change and the missing-grant
-  answer, and the existing words in the check's output (decider, author
-  exclusion, and the gate's own reason wording) as the only vocabulary used.
+- The check's answer about who decides an action the gate checks against a
+  named grant, made to agree with what the gate does for that session, and
+  naming the missing grant when that is why the session doesn't decide.
+- The machine's current level, applied to running dispatched sessions on every
+  gate decision and every check answer, as the stricter of it and the level
+  the session was dispatched with, the same way the machine's ceiling already
+  narrows the grant.
+- Tests that cover lowering and raising the machine's level and the
+  missing-grant answer.
 
 **OUT:**
 
-- Changing a running session's grants or level record, or giving a session
+- Changing a running session's grants or recorded level, or giving a session
   more than it was dispatched with. Re-granting a running session is separate
   work.
 - Dispatching between peer sessions, and passing a session's authority on to
   another. Both are later work on the same authority model.
-- New point names, a new decider, or any new output vocabulary. The check
-  answers in the words its readers already accept.
+- A new kind of decider or any new wording in the check's answer. The check
+  answers in the words the gate and its readers already use.
 - Changes to what the gate decides for a session that holds the grant. The
-  gate's verdict table stays as it is; this aligns the check with it and makes
-  both follow the machine's level.
-- Undispatched sessions' answers, which already read the machine's level live.
+  gate's verdict rules stay as they are; this aligns the check with them and
+  makes both follow the machine's level.
+- Answers for sessions niwa didn't dispatch, which already follow the
+  machine's level as it stands.
 
 ## Open Questions
 
-- Whether a free-form point name such as `release`, which isn't an authority
-  name, should be read as the authority the gate maps that action to, or
-  answered as today with the missing grant named only for authority-named
-  points. The PRD settles which names count.
+- Which point names, beyond the three grant names, count as naming an action
+  the gate checks. The reported case asked about `release`, not
+  `cut-release`, and the coordinator still deserved the gate's answer. The
+  PRD settles which names count and how each maps to a grant.
