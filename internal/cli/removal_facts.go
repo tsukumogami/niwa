@@ -60,12 +60,14 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		if c.Mapping == nil || review[c.Mapping.SessionID] || (c.Mapping.Handle != "" && review[c.Mapping.Handle]) {
 			continue
 		}
+		act := sessionActivity(c, now)
 		facts = append(facts, removal.SessionFacts{
-			ID:       c.SessionID,
-			Deleted:  sessionDeleted(jobsDir, c),
-			Mode:     removalMode(sessionModeFact(c.WorkspaceRoot, c)),
-			Wait:     removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
-			Activity: removalActivity(sessionActivity(c, now)),
+			ID:                   c.SessionID,
+			Deleted:              sessionDeleted(jobsDir, c),
+			Mode:                 removalMode(sessionModeFact(c.WorkspaceRoot, c)),
+			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
+			Activity:             removalActivity(act),
+			UnattributedActivity: removalUnattributed(act),
 		})
 	}
 	return facts, true
@@ -100,6 +102,20 @@ func removalActivity(a clidoc.Activity) time.Time {
 		return time.Time{}
 	}
 	t, err := time.Parse(time.RFC3339, a.At)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// removalUnattributed is the removal rule's form of a session's last
+// unattributed turn, read like removalActivity: zero when there was none or
+// it isn't known.
+func removalUnattributed(a clidoc.Activity) time.Time {
+	if a.LastUnattributedAt == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, a.LastUnattributedAt)
 	if err != nil {
 		return time.Time{}
 	}

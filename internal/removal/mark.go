@@ -120,8 +120,9 @@ func (s MarkState) Disagreement() *Disagreement {
 	return s.Entry.Disagreement
 }
 
-// VoidInput is what voids a mark: the latest session activity in the unit,
-// and the branches as they are now. Branches is called only when the mark
+// VoidInput is what voids a mark: the latest session activity in the unit
+// (a person's or an unattributed turn's, SessionFacts.LatestActivity), and
+// the branches as they are now. Branches is called only when the mark
 // is otherwise valid and its basis names a branch.
 type VoidInput struct {
 	LastActivity time.Time
