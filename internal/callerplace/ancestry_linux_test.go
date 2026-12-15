@@ -154,6 +154,44 @@ func TestReadProc_Environments(t *testing.T) {
 	}
 }
 
+// TestReadProc_PidReusedMidRead: a process replaced by another under the
+// same pid while it was read fails the read, since its environment or
+// withheld status may be the other process's.
+func TestReadProc_PidReusedMidRead(t *testing.T) {
+	root := fakeProc(t)
+	writeProc(t, root, 42, map[string]string{
+		"stat":    fakeStat(42, 7, 100, 0),
+		"cmdline": "bash\x00",
+		"comm":    "bash\n",
+		"environ": "HOME=/h\x00",
+	}, nil)
+	prev := procReadHook
+	t.Cleanup(func() { procReadHook = prev })
+	procReadHook = func(dir string) {
+		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(fakeStat(42, 7, 200, 0)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if info, err := ReadProc(42); err == nil {
+		t.Fatalf("read = %+v, want an error for a process replaced mid-read", info)
+	}
+	// Read through the walk, it's unknown.
+	tree := func(pid int) (ProcInfo, error) {
+		if pid == fakeSelf {
+			return ProcInfo{PPid: 42, Start: math.MaxUint64}, nil
+		}
+		return ReadProc(pid)
+	}
+	if got := walkAncestry(fakeSelf, tree, func() int { return 42 }, processSignals()); got.Verdict != AncestryUnknown {
+		t.Errorf("verdict = %v (%s), want unknown", got.Verdict, got.Detail)
+	}
+	// With the start time unchanged the read succeeds.
+	procReadHook = func(string) {}
+	if _, err := ReadProc(42); err != nil {
+		t.Errorf("a stable process failed to read: %v", err)
+	}
+}
+
 // TestReadProc_ThisProcess: the real reader finds this process's parent and
 // a start time no earlier than its parent's.
 func TestReadProc_ThisProcess(t *testing.T) {
@@ -265,6 +303,8 @@ func startNondumpable(t *testing.T, argv0 string) int {
 // named claude places as an agent, while one named for sshd is skipped and
 // leaves a person at a terminal a person.
 func TestWalk_RealNondumpableProcess(t *testing.T) {
+	// Root reads a non-dumpable process's environment.
+	skipAsRoot(t)
 	for _, tc := range []struct {
 		argv0 string
 		want  attribution.Kind

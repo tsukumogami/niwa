@@ -45,24 +45,9 @@ func statFields(stat []byte) ([]string, error) {
 // it can be checked.
 func ReadProc(pid int) (ProcInfo, error) {
 	dir := filepath.Join(procRoot, strconv.Itoa(pid))
-	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	ppid, start, err := readStat(dir)
 	if err != nil {
 		return ProcInfo{}, err
-	}
-	fields, err := statFields(stat)
-	if err != nil {
-		return ProcInfo{}, err
-	}
-	if len(fields) < 20 {
-		return ProcInfo{}, fmt.Errorf("malformed stat")
-	}
-	ppid, err := strconv.Atoi(fields[1])
-	if err != nil {
-		return ProcInfo{}, fmt.Errorf("malformed stat: %w", err)
-	}
-	start, err := strconv.ParseUint(fields[19], 10, 64)
-	if err != nil {
-		return ProcInfo{}, fmt.Errorf("malformed stat: %w", err)
 	}
 	info := ProcInfo{PPid: ppid, Start: start}
 	namesRead := false
@@ -80,23 +65,55 @@ func ReadProc(pid int) (ProcInfo, error) {
 	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
 		info.Exe = exe
 	}
-	env, err := os.ReadFile(filepath.Join(dir, "environ"))
-	if err == nil {
+	if env, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil {
 		info.EnvNames = envNamesOf(env)
-		return info, nil
+	} else {
+		switch withheld, ok := withheldFromSameUser(dir); {
+		case !ok:
+			info.EnvUnreadable = true
+		case withheld && !namesRead:
+			info.Withheld = true
+			info.EnvUnreadable = true
+		case withheld:
+			info.Withheld = true
+		default:
+			info.EnvUnreadable = true
+		}
 	}
-	switch withheld, ok := withheldFromSameUser(dir); {
-	case !ok:
-		info.EnvUnreadable = true
-	case withheld && !namesRead:
-		info.Withheld = true
-		info.EnvUnreadable = true
-	case withheld:
-		info.Withheld = true
-	default:
-		info.EnvUnreadable = true
+	// Every file above was read after the first stat. If the pid was reused
+	// in between, they may describe another process, so a start time that
+	// changed makes the whole read fail, and the walk reads it as unknown.
+	procReadHook(dir)
+	if _, again, err := readStat(dir); err != nil || again != start {
+		return ProcInfo{}, fmt.Errorf("process %d changed while it was read", pid)
 	}
 	return info, nil
+}
+
+// procReadHook runs between a process's reads and the start time's re-check.
+// Tests use it to replace the process mid-read.
+var procReadHook = func(string) {}
+
+// readStat reads a /proc/<pid> entry's parent pid and start time.
+func readStat(dir string) (ppid int, start uint64, err error) {
+	stat, err := os.ReadFile(filepath.Join(dir, "stat"))
+	if err != nil {
+		return 0, 0, err
+	}
+	fields, err := statFields(stat)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(fields) < 20 {
+		return 0, 0, fmt.Errorf("malformed stat")
+	}
+	if ppid, err = strconv.Atoi(fields[1]); err != nil {
+		return 0, 0, fmt.Errorf("malformed stat: %w", err)
+	}
+	if start, err = strconv.ParseUint(fields[19], 10, 64); err != nil {
+		return 0, 0, fmt.Errorf("malformed stat: %w", err)
+	}
+	return ppid, start, nil
 }
 
 // withheldFromSameUser reports whether the kernel withholds dir's process
@@ -104,15 +121,18 @@ func ReadProc(pid int) (ProcInfo, error) {
 // about the process: true for another user's process, for a non-dumpable
 // one (sshd's per-user session process is one; the kernel then shows the
 // files in its /proc entry, though not the directory, as root's), and for
-// one holding a capability this process
-// lacks (the user's own `systemd --user` is one; reading it needs the
-// capability too). Those are skipped by the walk, as another user's process
-// always was, after their command name and argv[0] are checked. ok is false
-// when it can't tell, which the caller reads as unreadable.
+// one holding a capability this process lacks (the user's own
+// `systemd --user` is one; reading it needs the capability too). Those are
+// skipped by the walk, as another user's process always was, after their
+// command name and argv[0] are checked. ok is false when it can't tell,
+// which the caller reads as unreadable.
 //
-// What this leaves open: an agent that makes a process of its own
-// non-dumpable hides that process's variable names, though not its command
-// name or argv[0], and not the ancestors above it.
+// What this leaves open: the command name and argv[0] that check reads are
+// the process's own to rewrite (Node's process.title sets both), and once a
+// process is withheld its exe link can't be read either, so the versioned
+// install check can't fire. An agent that makes a process of its own
+// non-dumpable and renames it is skipped, its variable names unread. The
+// ancestors above it are still read. Only a sandbox closes this.
 func withheldFromSameUser(dir string) (withheld, ok bool) {
 	fi, err := os.Stat(filepath.Join(dir, "environ"))
 	if err != nil {

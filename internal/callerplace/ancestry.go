@@ -156,12 +156,14 @@ func processSignals() agentSignals {
 // executable, or its executable's place under a versioned install. "" when
 // it runs none.
 func (s agentSignals) agentBinary(info ProcInfo) string {
-	for _, name := range []string{info.Argv0, info.Comm, info.Exe} {
+	// A binary replaced on disk while it runs reads as "<path> (deleted)".
+	exe := strings.TrimSuffix(info.Exe, " (deleted)")
+	for _, name := range []string{info.Argv0, info.Comm, exe} {
 		if base := filepath.Base(name); name != "" && s.binaries[base] {
 			return base
 		}
 	}
-	if exe := strings.TrimSuffix(info.Exe, " (deleted)"); exe != "" {
+	if exe != "" {
 		dir := string(filepath.Separator) + filepath.Dir(exe)
 		for _, d := range s.installDirs {
 			if strings.HasSuffix(dir, string(filepath.Separator)+d) {

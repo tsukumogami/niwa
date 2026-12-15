@@ -50,6 +50,8 @@ func TestWalkAncestry(t *testing.T) {
 		// Claude Code's native install names its binary for the version, so
 		// with argv[0] rewritten only the executable's directory says claude.
 		{"claude by its versioned install, argv0 rewritten", fakeTree{10: {PPid: 5, Argv0: "bash"}, 5: {PPid: 1, Argv0: "worker", Comm: "2.1.346", Exe: claudeExe}, 1: {}}, AncestryAgent, "process 5 is claude"},
+		// A binary replaced on disk while it runs reads "<path> (deleted)".
+		{"codex replaced on disk", fakeTree{10: {PPid: 1, Exe: "/opt/tools/codex (deleted)"}, 1: {}}, AncestryAgent, "process 10 is codex"},
 		{"versioned install replaced on disk", fakeTree{10: {PPid: 1, Argv0: "x", Exe: claudeExe + " (deleted)"}, 1: {}}, AncestryAgent, "process 10 is claude"},
 		{"a versions directory of something else", fakeTree{10: {PPid: 1, Exe: "/opt/node/versions/20.1.0"}, 1: {}}, AncestryNone, ""},
 		{"shell started with the agent marker", fakeTree{10: {PPid: 5, EnvNames: []string{"HOME", "CLAUDECODE"}}, 5: {PPid: 1}, 1: {}}, AncestryAgent, "process 10 started with CLAUDECODE set"},
