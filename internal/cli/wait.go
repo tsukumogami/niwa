@@ -11,7 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/agent"
-	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -315,28 +315,25 @@ func waitClear(out io.Writer, jsonOut, wsSet bool, wsValue string, targetSet boo
 	return nil
 }
 
-// liveDependants counts the sessions dispatched by sessionID whose job
-// entries Claude Code still lists: mappings under root whose parent_session_id
-// is sessionID, found in the listing. A mapping whose job entry is gone no
-// longer depends on anything. The listing is read only when a mapping names
-// the session as its parent, and one that can't be read is an error: niwa
-// can't tell whether anything depends on the session.
+// liveDependants counts the sessions sessionID dispatched directly whose job
+// entries Claude Code still lists. A child is any session
+// callerplace.Links.NamedChildren finds: one whose mapping names sessionID as
+// its parent_session_id, whatever its lineage link's source, and one whose
+// lineage entry names sessionID's dispatch as parent_dispatch through a keyed
+// or observed link. The second keeps a child counting after its parent is
+// resumed under a new session id. This is wider than callerplace.Subtree on
+// purpose: Subtree grants authority, so it follows verified links only,
+// while this backs a refusal, and a child it missed would be stranded behind
+// its parent's hold. A mapping whose job entry is gone no longer depends on
+// anything. The listing is read only when there is a child, and one that
+// can't be read is an error: niwa can't tell whether anything depends on the
+// session.
 func liveDependants(ctx context.Context, root, sessionID string) (int, error) {
-	mappings, err := workspace.ListSessionMappings(root)
+	links, err := callerplace.ReadLinks(root)
 	if err != nil {
 		return 0, fmt.Errorf("the session mappings can't be read, so niwa can't tell whether other sessions depend on this one (%v)", err)
 	}
-	var children []string
-	for _, m := range mappings {
-		// Mapping files are writable by any process of the same user, so each
-		// id is checked before it is compared.
-		if m.SessionID == sessionID || !workspace.ValidSessionID(m.SessionID) {
-			continue
-		}
-		if authority.ValidSessionID(m.ParentSessionID) && m.ParentSessionID == sessionID {
-			children = append(children, m.SessionID)
-		}
-	}
+	children := links.NamedChildren(sessionID)
 	if len(children) == 0 {
 		return 0, nil
 	}

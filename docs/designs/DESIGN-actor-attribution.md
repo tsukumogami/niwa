@@ -176,6 +176,20 @@ Claude Code's versioned install directory counts as an agent binary even
 when its `argv[0]` has been rewritten. Today the native install's binary
 name is a version number, and only `argv[0]` matches.
 
+One kind of same-user ancestor is skipped, not read as unreadable: one the
+kernel withholds from every process of the user. On Linux that's a
+non-dumpable process, whose `/proc` files the kernel shows as root's (sshd's
+per-user session process is one), and a process holding a capability the
+caller lacks (the user's own `systemd --user` is one). These sit above
+every SSH and desktop terminal, so reading them as unknown would leave no
+person at a terminal placed as a person, and dispatch would hold a person's
+root dispatch to none. A withheld process is skipped only after its
+command name and `argv[0]` are checked against the agent binaries, so one
+that looks like an agent places as an agent. One whose command name and
+line are hidden too (`hidepid`) gives unknown. Skipping never ends the
+walk: every ancestor above a skipped one is still read, so a `claude`
+further up still places the caller as an agent.
+
 **What this test is, and isn't.** It catches an agent that strips its
 variables where it stands, which is what #920 reproduced, and any honest
 mistake. It doesn't stop a deliberate same-user adversary. A process can
@@ -234,9 +248,15 @@ mapping whose lineage entry names that dispatch as its `parent_dispatch`,
 then repeats. A link is followed only when the lineage entry's parent
 source is `keyed` or `observed`, the two sources niwa verified. `handed`,
 `mapped` and `unverified` are caller-claimed and aren't followed. A missing
-or unreadable lineage entry isn't followed either. The walk shares one
-children helper with `liveDependants` in `internal/cli/wait.go`, which
-walks the same relation today.
+or unreadable lineage entry isn't followed either. The walk reads the same
+links as `liveDependants` in `internal/cli/wait.go`, which backs `wait
+set`'s has-dependants refusal, but the two don't count the same children.
+The refusal counts the union: every mapping whose `parent_session_id` names
+the session, whatever its lineage link says, plus every child reached
+through a `keyed` or `observed` link. A live child linked only by a
+caller-claimed source must still block its parent's hold, or it's stranded
+behind a hold that retask leaves alone. The subtree grants authority, so it
+follows `keyed` and `observed` links only.
 
 A coordinator therefore manages the workers it dispatched and their
 workers. A worker can't reach its siblings, its coordinator, or sessions a
@@ -738,15 +758,19 @@ The work splits into eleven issues. They're listed here and not filed yet;
    `internal/callerplace`. Move the walk and key lookup, add the hardening
    from Decision 1 (unreadable same-user environment, start-time check,
    versioned-path match), and add `Terminal`, `Place` and `Subtree` (the
-   lineage join over dispatch ids, `keyed` and `observed` only, shared with
-   `liveDependants`). Dispatch reads `Ancestry` and `KeySession` and keeps
-   its rules and texts. Sharing the join changes what `wait set` counts as
-   a live dependant: today it follows `parent_session_id` one level, and
-   after this it follows the lineage links, so a child survives its
-   parent's resume. Tests: every placement row; unreadable ancestors and
-   no terminal give unknown; a stripped agent and `exec env -i` in the tool
-   shell give agent; pid reuse; subtree across a resumed parent; links that
-   aren't `keyed` or `observed` aren't followed; `wait set`'s new count.
+   lineage join over dispatch ids, `keyed` and `observed` only). Dispatch
+   reads `Ancestry` and `KeySession` and keeps its rules and texts.
+   `liveDependants` reads the same links but counts the union: each
+   mapping whose `parent_session_id` names the session, as today, plus each
+   child reached through a `keyed` or `observed` link, so a child survives
+   its parent's resume. An unverified live child still blocks the hold,
+   since a hold over it would strand it; only the subtree, which grants
+   authority, is limited to verified links. Tests: every placement row;
+   unreadable ancestors and no terminal give unknown; a stripped agent and
+   `exec env -i` in the tool shell give agent; pid reuse; subtree across a
+   resumed parent; links that aren't `keyed` or `observed` aren't followed
+   by the subtree; `wait set` still refuses over an unverified child and
+   over a child of a resumed parent.
 2. **Session-state reader for v2 (release A).** Read v1 and v2, and never
    set aside a newer schema. Writes are unchanged. This must ship in a
    release before issue 3 merges.
@@ -848,6 +872,12 @@ user, and most are also open against #498's dispatch cap:
   a sandbox that denies the escape can, and niwa doesn't sandbox its
   workers: the owner moved worker sandboxing (#908) to the backlog on
   2026-12-14. Until it lands, this route is open, not covered.
+- **Hide behind a withheld process.** Skipping a withheld ancestor widens
+  this residual. An agent that makes a process of its own non-dumpable,
+  and also renames its command name and `argv[0]`, is skipped, and its
+  variable names go unread. That's the same class as leaving the tree:
+  the rule stops accidental and lazy impersonation, not a determined agent,
+  and only a sandbox (#908) closes it.
 - **Read another session's caller key** from any process in that session,
   its job record, its launch record or its command line, then act as that
   session over its subtree, siblings included.
