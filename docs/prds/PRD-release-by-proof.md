@@ -116,17 +116,22 @@ the repository's remotes, whether or not that remote branch still exists.
   `--repo` is the repository's path inside the instance; `--branch` names a
   local branch and `--detached` names the worktree whose detached HEAD is the
   item. The release is pinned to the commit the item points at when the
-  command runs. A repository, branch or worktree the instance doesn't have is
-  refused with `release-item-unknown`.
+  command runs. Exactly one of `--branch` and `--detached` is given; both or
+  neither is a usage error. A repository, branch or worktree the instance
+  doesn't have is refused with `release-item-unknown`. The command doesn't
+  ask whether the item is unsaved: a release for an item that is already
+  held is recorded and changes nothing.
 - **R2. Ahead of removal, not a removal flag.** `niwa release add` writes a
   release record and removes nothing: the instance's directory, repositories
   and refs are unchanged after it runs. `niwa cleanup`, `niwa destroy`,
   `niwa retire` and the reap gain no flag for releases.
 - **R3. A release always names its proof.** A release with no `--pr` is
   refused with `release-no-proof`. `<proof>` is a pull request URL on
-  github.com (`https://github.com/<owner>/<repo>/pull/<n>`) or a bare number,
-  read as a pull request in the repository the item's configured clone URL
-  names. Anything else is refused with `release-proof-invalid`.
+  github.com (`https://github.com/<owner>/<repo>/pull/<n>`), any other
+  `https` URL (a pull or merge request on another forge, which niwa can't
+  read, R6), or a bare number, read as a pull request in the repository the
+  item's configured clone URL names. Anything else is refused with
+  `release-proof-invalid`.
 - **R4. What the check proves.** niwa accepts a pull request as proof when the
   forge says all of: it is merged; its base is the default branch of the
   repository the item's configured clone URL names, or of that repository's
@@ -144,7 +149,8 @@ the repository's remotes, whether or not that remote branch still exists.
 - **R6. A proof niwa can't check.** When niwa can't read the pull request,
   the release is refused with `release-unchecked` and one cause from the
   closed set `not-github` (the clone URL or the named pull request isn't on
-  github.com), `no-credential` (the forge refused an unauthenticated read),
+  github.com), `access-denied` (the forge answered 401 or
+  403, with or without a credential),
   `not-found` (the forge answered that the pull request doesn't exist or
   isn't visible), and `forge-error` (no answer within the time bound, an
   answer over the size bound, a server error, or a network failure). The same
@@ -160,13 +166,16 @@ the repository's remotes, whether or not that remote branch still exists.
 - **R8. Every removal path honours a release.** The automatic reap,
   `niwa retire`, `niwa cleanup`, `niwa destroy`, and the forced destroy of a
   dispatched session whose worktree is already gone treat an item whose
-  release applies as held. Nothing else changes: a repository that keeps or
+  release applies as held. Where the item's worktree is already gone, a
+  release of its branch applies while the branch still points at the pinned
+  commit. Nothing else changes: a repository that keeps or
   refuses for another reason (an unreachable clone URL, a dirty work tree, a
   stash, untracked files, another unsaved item) still does, naming that
   reason.
 - **R9. Only niwa-written releases count.** When niwa writes a release
   record, it also writes, in a place outside the instance that the instance's
-  agent isn't given, an entry holding the record's hash. A release record
+  agent can't write to (outside the instance directory), an entry holding the
+  record's hash. A release record
   with no matching entry releases nothing, and the item is judged as before.
 - **R10. The release names who made it.** The release record holds
   `released_by`, in the attribution form niwa uses for facts that loosen
@@ -184,9 +193,12 @@ the repository's remotes, whether or not that remote branch still exists.
   lists every released item it let go: repository, branch or detached HEAD,
   commit, proof, `checked` or `unchecked` with its cause, `released_by`, the
   release time and the removal time. A removal that refuses or keeps writes no
-  record. niwa keeps each removal record for at least 30 days and may delete
+  record. When the removal record can't be written, the removal doesn't
+  happen: the instance is kept and the result says the record couldn't be
+  written. niwa keeps each removal record for at least 30 days and may delete
   it after that. `niwa release log [<instance>]` prints the records, most
   recent first, and two removals of instances that shared a name stay two
+  records. `niwa release log <instance>` prints only that instance's
   records.
 - **R13. Results name released items.** The result of a removal that let a
   released item go names it in its human output and in a `released` member of
@@ -196,20 +208,29 @@ the repository's remotes, whether or not that remote branch still exists.
 - **R14. A refusal tells the two kinds apart.** When the scan or the rule
   keeps or refuses for a branch a remote held (its remote branch was deleted,
   or the remote branch doesn't contain the local tip), the refusal says the
-  branch was pushed but niwa couldn't match it to the default branch by
-  content, and names `niwa release add` for that item. A branch no remote
+  branch was "pushed but not matched by content" and names
+  `niwa release add` for that item. This holds for the removal rule's kept
+  evidence (reap and retire) as for the scan's refusal (cleanup and
+  destroy). A branch no remote
   held, and a detached HEAD, keep the "isn't pushed" wording without that
   pointer.
 - **R15. A suggested proof.** When the unpushed-work scan already found a
   merged pull request for a refused branch by its head branch name, the
-  refusal names that pull request as a candidate proof. niwa never releases on
-  that finding by itself.
+  refusal names that pull request as a candidate proof; when several merged
+  pull requests share the name, it names the most recently merged. The
+  removal rule makes no forge call, so the reap's kept evidence names no
+  candidate. niwa never releases on that finding by itself.
 - **R16. Listing and withdrawing.** `niwa release list <instance>` prints the
   releases the instance holds and whether each still applies (R7).
   `niwa release withdraw <instance> --repo <path> (--branch <name> |
   --detached <worktree-path>)` removes one; the item is then judged as before.
-  Withdrawing a release that doesn't exist is refused with
-  `release-item-unknown`.
+  A release can be withdrawn whether or not it still applies, including one
+  whose branch was deleted. Withdrawing a release that doesn't exist is
+  refused with `release-item-unknown`.
+- **R16a. JSON results.** Every `niwa release` command takes `--json` and
+  prints one document of kind `niwa.release/v1` under the program-results
+  rules; a refusal prints a `niwa.refusal/v1` document carrying the reason
+  word.
 
 ### Non-functional
 
@@ -239,7 +260,7 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] An instance holds a branch whose tip is one commit of a pull request
       that was squash-merged after later commits rewrote the same lines, and
       whose remote branch was deleted. `niwa cleanup` refuses the instance,
-      names the branch, says it was pushed but not matched by content, and
+      names the branch, carries "pushed but not matched by content", and
       names `niwa release add`.
 - [ ] `niwa release add` for that branch naming the merged pull request by URL
       succeeds, and the instance's directory and refs are unchanged. The next
@@ -249,13 +270,21 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] The same release naming the pull request by bare number succeeds.
 - [ ] After that removal, with the instance directory gone,
       `niwa release log` prints a record naming the repository, the branch,
-      the commit, the pull request, `checked`, a `released_by` with kind
-      `person`, `agent` or `unknown`, and the niwa version `niwa version`
-      prints.
+      the commit, the pull request, `checked`, a `released_by` equal to the
+      attribution a retire mark written in the same environment records, and
+      the niwa version `niwa version` prints.
 - [ ] A removal record dated 29 days ago is still printed by
       `niwa release log`.
-- [ ] Two removals of instances that shared a name print as two records.
-- [ ] `niwa release add` with no `--pr` is refused with `release-no-proof`;
+- [ ] Two removals of instances that shared a name print as two records,
+      the later first; `niwa release log <instance>` for another instance
+      prints neither.
+- [ ] When the place the removal record goes is made unwritable,
+      `niwa cleanup` keeps the instance and says the record couldn't be
+      written.
+- [ ] A `niwa cleanup` that refuses for another item writes no removal
+      record.
+- [ ] `niwa release add` with both `--branch` and `--detached`, or neither,
+      exits with a usage error. `niwa release add` with no `--pr` is refused with `release-no-proof`;
       with `--pr not-a-pr` it is refused with `release-proof-invalid`; for a
       branch the repository doesn't have it is refused with
       `release-item-unknown`. None writes a record.
@@ -276,9 +305,13 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] A pull request with 300 commits whose 10th commit is the item's tip is
       accepted.
 - [ ] The fake forge answering 404 gives `release-unchecked` with
-      `not-found`; answering 401 to an unauthenticated read gives
-      `no-credential`; a clone URL not on github.com gives `not-github`; a
+      `not-found`; answering 401, or 403 with a token set, gives
+      `access-denied`; a clone URL not on github.com gives `not-github`; a
       500 gives `forge-error`. Each writes no record.
+- [ ] A proof URL on another forge
+      (`https://gitlab.example/o/r/-/merge_requests/4`) gives
+      `release-unchecked` with `not-github`, and with `--unchecked` is
+      recorded as unchecked with `not-github`.
 - [ ] The 404 case repeated with `--unchecked` records the release as
       unchecked with `not-found`; the removal record says `unchecked` and
       `not-found`. A second item in the same instance released without
@@ -291,7 +324,11 @@ github.com and a fake forge, unless it says otherwise.
       release.
 - [ ] After a release, a new commit on the branch makes
       `niwa release list` show the release as not applying, and
-      `niwa cleanup` refuses naming the branch again.
+      `niwa cleanup` refuses naming the branch again. A second
+      `niwa release add` at the new commit replaces the first, and
+      `niwa release list` shows one release. Deleting a released branch
+      leaves its release listed as not applying, and `niwa release withdraw`
+      removes it.
 - [ ] A detached HEAD in a linked worktree, at a commit of a merged pull
       request, released with `--detached` lets cleanup remove the instance;
       moving that HEAD to another commit after the release makes cleanup
@@ -315,6 +352,9 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] A release record copied into the instance by hand, with no matching
       entry niwa wrote, releases nothing: `niwa cleanup` still refuses naming
       the branch.
+- [ ] For the squash-merged branch of the first criterion, the reap's kept
+      line and `niwa retire`'s refusal both carry "pushed but not matched by
+      content" and name `niwa release add`.
 - [ ] A branch with no upstream on any remote is refused with the "isn't
       pushed" wording and no mention of `niwa release add`.
 - [ ] When the fake forge has a merged pull request whose head branch is the
@@ -330,6 +370,9 @@ github.com and a fake forge, unless it says otherwise.
       `niwa release add`'s output, the release record or the removal record.
 - [ ] No removal command accepts a release flag, and `--discard-unpushed`
       behaves as before.
+- [ ] `niwa release add --json`, `list --json`, `withdraw --json` and
+      `log --json` each print one `niwa.release/v1` document, and a refused
+      `add --json` prints a `niwa.refusal/v1` document with the reason word.
 - [ ] In a unit test, an authorization check that refuses makes
       `niwa release add` fail with `release-not-authorized` and write no
       record.
