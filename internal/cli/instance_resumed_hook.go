@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/activity"
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -139,17 +140,19 @@ func runResumedHook(ctx context.Context, stdin io.Reader, stderr io.Writer, now 
 // to be read under the new one.
 //
 // The transcript is scanned here, before AppendOutsideResume takes the state
-// lock niwa's own writers wait on, and its directory comes from
-// resumedHookHomeDir, never from the caller's environment: a caller that
-// could point the scan at a transcript of its own making could have Spent
-// prove an entry droppable that the real transcript rests on, and drop it
-// with nothing recorded.
+// lock niwa's own writers wait on, and its directory is the .claude directory
+// under resumedHookHomeDir, never one from the caller's environment (HOME or
+// CLAUDE_CONFIG_DIR): a caller that could point the scan at a transcript of
+// its own making could have Spent prove an entry droppable that the real
+// transcript rests on, and drop it with nothing recorded. On a host whose
+// Claude Code keeps its transcripts under CLAUDE_CONFIG_DIR the scan finds
+// nothing, so the hook prunes nothing and the backstop records what it drops.
 func spentHookEntries(instancePath, sessionID string, now time.Time) func(workspace.SessionState) []bool {
 	home, err := resumedHookHomeDir()
 	if err != nil || home == "" || !filepath.IsAbs(home) {
 		return nil
 	}
-	res, err := activity.Scan(sessionattach.TranscriptPath(home, instancePath, sessionID), activity.MaxRead)
+	res, err := activity.Scan(sessionattach.TranscriptPathIn(claudeconfig.Dir(home, nil), instancePath, sessionID), activity.MaxRead)
 	if err != nil {
 		return nil
 	}

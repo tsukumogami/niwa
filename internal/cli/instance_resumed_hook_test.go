@@ -194,44 +194,54 @@ func TestResumedHookFloodWithAnUnreadableTranscript(t *testing.T) {
 	}
 }
 
-// The hook's pruning reads the transcript under the home the account
-// database names, not HOME: a caller pointing HOME at a transcript of its
-// own, one with no resumed turn in it, can't have the genuine resume's entry
-// proved droppable. The flood prunes against the real transcript, keeps the
-// genuine entry and drops nothing unproved.
+// The hook's pruning reads the transcript under the .claude directory of the
+// home the account database names, and reads neither HOME nor
+// CLAUDE_CONFIG_DIR: a caller pointing either at a transcript of its own, one
+// with no resumed turn in it, can't have the genuine resume's entry proved
+// droppable. After a genuine resume the flood runs under the forged variable,
+// prunes against the real transcript, keeps the genuine entry and drops
+// nothing unproved, and the resumed turn still reads unattributed.
 func TestResumedHookPruningIgnoresHOME(t *testing.T) {
-	f := newStatePathFixture(t, false)
-	inst := f.hookInstance(t)
-	resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
-	turn := resume.Add(3 * time.Second)
-	f.writeTranscript(t, resumedTurnTranscript(resume, turn))
-	home := userHomeDir()
-	resumedHookHomeDir = func() (string, error) { return home, nil }
-	t.Cleanup(func() { resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil } })
-	forged := t.TempDir()
-	fake := sessionattach.TranscriptPath(forged, inst, modeTestSession)
-	if err := os.MkdirAll(filepath.Dir(fake), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fake, []byte(resumedTurnTranscript(resume, time.Time{})), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", forged)
+	for _, forge := range []string{"HOME", "CLAUDE_CONFIG_DIR"} {
+		t.Run(forge, func(t *testing.T) {
+			f := newStatePathFixture(t, false)
+			inst := f.hookInstance(t)
+			resume := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+			turn := resume.Add(3 * time.Second)
+			f.writeTranscript(t, resumedTurnTranscript(resume, turn))
+			home := userHomeDir()
+			resumedHookHomeDir = func() (string, error) { return home, nil }
+			t.Cleanup(func() { resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil } })
+			forged := t.TempDir()
+			fake := sessionattach.TranscriptPathIn(filepath.Join(forged, ".claude"), inst, modeTestSession)
+			if forge == "CLAUDE_CONFIG_DIR" {
+				fake = sessionattach.TranscriptPathIn(forged, inst, modeTestSession)
+			}
+			if err := os.MkdirAll(filepath.Dir(fake), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(fake, []byte(resumedTurnTranscript(resume, time.Time{})), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			prev := os.Getenv(forge)
+			t.Setenv(forge, forged)
 
-	payload := resumePayload(modeTestSession, inst)
-	floodHook(t, payload, payload, resume, 300)
-	t.Setenv("HOME", home)
+			payload := resumePayload(modeTestSession, inst)
+			floodHook(t, payload, payload, resume, 300)
+			t.Setenv(forge, prev)
 
-	st, err := workspace.ReadSessionState(f.root, modeTestSession)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(st.Ledger) == 0 || !st.Ledger[0].At.Equal(resume) || st.HookEvictedThrough != nil {
-		t.Fatalf("ledger = %+v, hook_evicted_through %v; want the genuine entry first and nothing dropped unproved", st.Ledger, st.HookEvictedThrough)
-	}
-	doc, _ := f.facts(t, modeTestSession)
-	if w := (clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}); doc.Activity != w {
-		t.Errorf("activity = %+v, want %+v", doc.Activity, w)
+			st, err := workspace.ReadSessionState(f.root, modeTestSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(st.Ledger) == 0 || !st.Ledger[0].At.Equal(resume) || st.HookEvictedThrough != nil {
+				t.Fatalf("ledger = %+v, hook_evicted_through %v; want the genuine entry first and nothing dropped unproved", st.Ledger, st.HookEvictedThrough)
+			}
+			doc, _ := f.facts(t, modeTestSession)
+			if w := (clidoc.Activity{State: clidoc.ActivityNone, LastUnattributedAt: turn.Format(time.RFC3339)}); doc.Activity != w {
+				t.Errorf("activity = %+v, want %+v", doc.Activity, w)
+			}
+		})
 	}
 }
 
