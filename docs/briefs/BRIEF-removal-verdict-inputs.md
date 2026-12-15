@@ -71,7 +71,7 @@ hears about it when a value was ignored.
 A hook teardown only touches files inside the instance it belongs to. A bad
 session record costs a warning line, not another worktree's lock.
 
-None of this removes anything that is kept today. Each change can only keep
+None of these changes removes anything that is kept today. Each change can only keep
 more, so a workspace that already names its programs by absolute path and
 never sets the idle grace sees no difference beyond the guide's wording.
 
@@ -86,21 +86,24 @@ reap asks the pre-removal check, niwa runs the person's real program, or none
 at all, and the planted one never decides the removal. The same holds for the
 on-reap command after a session is removed.
 
-### An agent that starts niwa with a tiny idle grace
+### A person who stepped away from a paused session
 
-An agent runs `niwa dispatch` with `NIWA_REAP_IDLE_GRACE=1s` in its
-environment. The dispatch reaps first. A sibling session that went quiet a
-minute ago, whose liveness is its activity record, stays live, and its
-hook-made worktrees stay too. niwa prints one line saying the value was below
-the floor and what it used instead.
+A person leaves a session paused over lunch; its liveness is its activity
+record. Meanwhile one of their agents runs `niwa dispatch` with
+`NIWA_REAP_IDLE_GRACE=1s` in its environment, and the dispatch reaps first.
+When the person comes back, the paused session's instance and its hook-made
+worktrees are still there. The dispatch's output carries one line saying the
+value was below the floor and what niwa used instead.
 
-### A hook teardown reading a bad session record
+### A person whose other worktree holds an attach lock
 
-A session record in the instance names a `worktree_path` outside the instance,
-because it was corrupted or edited. When the session ends, the SessionEnd hook
-tears it down. The `attach.state` at that outside path is still there
-afterwards; niwa prints a warning naming the session, and the worktree removal
-refuses the record as it does today.
+A person has a worktree attached in one terminal, holding its attach lock.
+In another instance, a session record has been corrupted or edited so that its
+worktree path names that attached worktree. When that other session ends and
+its teardown runs, the person's attach lock is still in place and their
+worktree stays attached; the teardown prints a warning naming the session it
+couldn't release, and the worktree removal refuses the record as it does
+today.
 
 ## Scope Boundary
 
