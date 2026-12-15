@@ -822,7 +822,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, out, cwdOut))
 		got[k] = v
 	}
 	want := map[string]string{
-		"PATH":               os.Getenv("PATH"),
+		"PATH":               configuredCommandPATH(root),
 		"HOME":               os.Getenv("HOME"),
 		"NIWA_REAP_KEY":      onReapDispatchID,
 		"NIWA_SESSION_ID":    reapDeadSessionID,

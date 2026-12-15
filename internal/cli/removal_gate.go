@@ -179,7 +179,7 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 	run := runConfiguredCommand(configuredCommand{
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs),
+		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, configuredCommandPATH(g.workspaceRoot)),
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,
@@ -208,13 +208,15 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 	}
 }
 
-// removalGateEnv is the command's whole environment: PATH and HOME from
-// niwa's, the three values that say what is about to be removed and by which
-// step, and each name the workspace lists that is set in niwa's environment.
-// Nothing else from niwa's environment reaches it. NIWA_SESSION_IDS carries
-// only ids that are well-formed session ids, space-separated, and is empty
-// when niwa maps no session to the path.
-func removalGateEnv(declared []string, path, step string, sessionIDs []string) []string {
+// removalGateEnv is the command's whole environment: commandPATH (from
+// configuredCommandPATH) as PATH, HOME from niwa's, the three values that say
+// what is about to be removed and by which step, and each name the workspace
+// lists that is set in niwa's environment. Nothing else from niwa's
+// environment reaches it. PATH goes first, so a PATH the workspace lists is
+// dropped as already seen. NIWA_SESSION_IDS carries only ids that are
+// well-formed session ids, space-separated, and is empty when niwa maps no
+// session to the path.
+func removalGateEnv(declared []string, path, step string, sessionIDs []string, commandPATH string) []string {
 	var env []string
 	seen := map[string]bool{}
 	add := func(name, value string) {
@@ -224,10 +226,9 @@ func removalGateEnv(declared []string, path, step string, sessionIDs []string) [
 		seen[name] = true
 		env = append(env, name+"="+value)
 	}
-	for _, name := range []string{"PATH", "HOME"} {
-		if v, ok := os.LookupEnv(name); ok {
-			add(name, v)
-		}
+	add("PATH", commandPATH)
+	if v, ok := os.LookupEnv("HOME"); ok {
+		add("HOME", v)
 	}
 	var ids []string
 	for _, id := range sessionIDs {

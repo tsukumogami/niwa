@@ -357,10 +357,21 @@ func jobOfAny(dir, recorded string, ids []string) bool {
 // one listing a pass through it.
 func NewProcessEnv(pathEnv, root string) *Env {
 	canonRoot := canonical(root)
-	dirs := filterPATH(pathEnv, canonRoot)
 	return &Env{
 		Root: canonRoot,
-		PATH: strings.Join(dirs, string(os.PathListSeparator)),
-		Lsof: lookIn(dirs, "lsof", canonRoot),
+		PATH: FilteredPATH(pathEnv, root),
+		Lsof: lookIn(filterPATH(pathEnv, canonRoot), "lsof", canonRoot),
 	}
+}
+
+// FilteredPATH is pathEnv as the removal pass searches it for root: every
+// entry filterPATH keeps, against root canonicalized as NewProcessEnv does,
+// joined with the list separator. It is empty when no entry survives.
+//
+// The workspace's configured commands ([session.on_reap] and
+// [session.before_remove]) take their PATH from here too, so a program the
+// pass wouldn't start can't stand in for one a command names, and a later
+// change to the filter reaches both.
+func FilteredPATH(pathEnv, root string) string {
+	return strings.Join(filterPATH(pathEnv, canonical(root)), string(os.PathListSeparator))
 }

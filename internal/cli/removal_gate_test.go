@@ -205,7 +205,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, envOut, cwdOut, stdinOut))
 	}
 	delete(got, "NIWA_SESSION_IDS")
 	want := map[string]string{
-		"PATH":             os.Getenv("PATH"),
+		"PATH":             configuredCommandPATH(root),
 		"HOME":             os.Getenv("HOME"),
 		"NIWA_REMOVE_PATH": inst,
 		"NIWA_REMOVE_STEP": "reap",

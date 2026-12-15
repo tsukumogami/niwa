@@ -691,16 +691,17 @@ Bash gets past it.
   outside the root that the agent can write, such as `~/.local/bin`, a
   native `claude` install or a user-owned Homebrew prefix, lets it replace
   the program that decides what is pushed and which sessions are live.
-- **Every directory on niwa's whole `PATH`, when the workspace sets an
-  on-reap or pre-removal command.** The `[session.on_reap]` and
-  `[session.before_remove]` commands run under `/bin/sh -c` from the
-  workspace root with niwa's own `PATH`, not the filtered one. A relative
-  entry resolves against the workspace root, and an entry inside the root is
-  searched like any other, so either can supply a program a command names.
-  Deny writes to every directory on that `PATH`, or have the commands name
-  each program by absolute path and deny writes to those programs. A
-  replaced pre-removal program can approve a removal the workspace's own
-  check would refuse.
+- **Every directory on the filtered `PATH`, and the fallback directories,
+  when the workspace sets an on-reap or pre-removal command.** The
+  `[session.on_reap]` and `[session.before_remove]` commands run under
+  `/bin/sh -c` from the workspace root with the same filtered `PATH` the
+  removal pass uses, or `/usr/local/bin:/usr/bin:/bin` when nothing survives
+  the filter. A relative entry or one inside the root can't supply a program
+  a command names, but a directory outside the root that the agent can
+  write still can. Deny writes to every directory on that `PATH`, or have the
+  commands name each program by absolute path and deny writes to those
+  programs. A replaced pre-removal program can approve a removal the
+  workspace's own check would refuse.
 - **The program a configured answer command runs, and every file it
   reads.** The `[session.answers]` commands run under `/bin/sh -c` from the
   workspace root, with the table's `path` (or `/usr/local/bin:/usr/bin:/bin`),
@@ -970,7 +971,8 @@ niwa runs `command` under `sh -c` from the workspace root (the removed
 instance may already be gone), in its own process group, with stdin at
 `/dev/null` and this environment and nothing else:
 
-- `PATH` and `HOME` from niwa's environment;
+- `PATH`, the command `PATH` described under "The commands' `PATH`" below;
+- `HOME` from niwa's environment;
 - `NIWA_REAP_KEY`, the recomputed key;
 - `NIWA_SESSION_ID`, the removed session's id;
 - `NIWA_INSTANCE_PATH`, the instance the session ran in, by its original
@@ -1075,7 +1077,8 @@ env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
 niwa runs `command` under `sh -c` from the workspace root, in its own process
 group, with stdin at `/dev/null` and this environment and nothing else:
 
-- `PATH` and `HOME` from niwa's environment;
+- `PATH`, the command `PATH` described under "The commands' `PATH`" below;
+- `HOME` from niwa's environment;
 - `NIWA_REMOVE_PATH`, the absolute path about to be removed;
 - `NIWA_REMOVE_STEP`, the step asking: `reap` for the mapped reap,
   `reap-backstop` for the reap's backstop removing an unmapped dispatch
@@ -1140,6 +1143,34 @@ after its own checks of the session's state and before the process listing,
 the unpushed-work scan and any removal. A refusal there refuses the cleanup
 with `removal-gate` and the gate's reason, and nothing is removed;
 `--discard-unpushed` doesn't override it.
+
+## The commands' `PATH`
+
+The `[session.on_reap]` and `[session.before_remove]` commands search for
+programs on the same filtered `PATH` the removal pass starts git, ssh,
+`claude`, `gh` and `lsof` from, computed for the same workspace root. niwa takes
+its own `PATH` and drops every empty or relative entry, every entry that
+doesn't resolve, and every entry that resolves, through symbolic links, inside
+the workspace root. The commands run from the workspace root, so a relative
+entry would resolve there, and an agent could plant a program in either place
+named like one a command calls.
+
+When no entry survives, including when niwa runs with `PATH` unset or empty,
+the commands get `PATH=/usr/local/bin:/usr/bin:/bin`, the same fixed list a
+`[session.answers]` command gets without a `path` of its own, rather than an
+empty `PATH` or the shell's built-in search list.
+
+A command's `env` can't change this. A `PATH` listed there is ignored: the
+command's environment holds exactly one `PATH`, the filtered one.
+
+A command whose program was found only through a relative or in-root entry
+stops finding it. A pre-removal command then keeps every path it's asked
+about, and an on-reap command fails and is dropped after ten failed runs. Name
+the program by absolute path in `command` instead, and deny the agent writes
+to it. The filter can't tell a directory outside the root that the agent can
+write, such as `~/.local/bin`, from the person's own, so keep denying agent
+writes to every directory on the filtered `PATH` (see "What to deny the agent
+writes to").
 
 ## The launch store
 
