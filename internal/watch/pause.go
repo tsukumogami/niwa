@@ -167,6 +167,16 @@ type Arrivals struct {
 // Total is every arrival.
 func (a Arrivals) Total() int { return a.New + a.Updates }
 
+// stagedHead is the head a staged record was staged at, in the terms a paused
+// pass records a waiting request's head: a review's dispatched SHA, or a
+// document's commit.
+func stagedHead(r StagedRecord) string {
+	if r.IsDocument() {
+		return r.Commit
+	}
+	return r.DispatchedSHA
+}
+
 // CountArrivals splits p's waiting requests against the staged records as
 // they stand now: one with no staged record is new, one whose staged review
 // was dispatched at a different head is an update, and one staged at the
@@ -179,7 +189,7 @@ func CountArrivals(p *Pause, recs []StagedRecord) Arrivals {
 	heads := map[string][]string{}
 	for _, r := range recs {
 		k := WaitingKey(SourceOf(r), RequestIdentity(r))
-		heads[k] = append(heads[k], r.DispatchedSHA)
+		heads[k] = append(heads[k], stagedHead(r))
 	}
 	for k, item := range p.Waiting {
 		staged, ok := heads[k]

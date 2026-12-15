@@ -60,6 +60,20 @@ func TakePassLockForKey(home, key string, pid int, started time.Time) (func(), e
 	return filelock.TryFileLock(PassLockPathForKey(home, key), PassLockHolder(pid, started))
 }
 
+// DecideLockHolder is the holder line niwa watch decide writes into the pass
+// lock: "niwa watch decide <handle> (pid <pid>, started <RFC3339>)". It ends
+// the way a pass's line does, so a skipped pass's hung check reads its start
+// time too.
+func DecideLockHolder(handle string, pid int, started time.Time) string {
+	return fmt.Sprintf("niwa watch decide %s (pid %d, started %s)", handle, pid, started.UTC().Format(time.RFC3339))
+}
+
+// TakePassLockAs takes the workspace's pass lock without waiting, writing
+// holder as the holder line. Its errors are TakePassLock's.
+func TakePassLockAs(home, workspaceRoot, holder string) (func(), error) {
+	return filelock.TryFileLock(PassLockPath(home, workspaceRoot), holder)
+}
+
 // HolderFromLockError returns the holder line carried by a TakePassLock error
 // that wraps filelock.ErrLockHeld, or "" for any other error. filelock words
 // that error "<ErrLockHeld> by <holder>", with the holder's control characters

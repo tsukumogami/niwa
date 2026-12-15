@@ -125,7 +125,7 @@ Feature: staging controls for niwa watch
     And the output contains "staged review for acme/widget#2"
     When I run "niwa watch discard --source gitlab --yes" from the workspace root
     Then the exit code is not 0
-    And the error output contains "the registered sources are github"
+    And the error output contains "the registered sources are documents, github"
     When I run "niwa watch discard --source github" from the workspace root
     Then the exit code is not 0
     And the error output contains "--yes"
@@ -180,7 +180,7 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     And the output contains "staged review for acme/widget#1"
     And the output does not contain "staged review for acme/widget#2"
-    And the output contains "staging limit: held 1 new review(s) (limit 1, 1 staged in the last 24 hours); next place frees at "
+    And the output contains "staging limit: held 1 new request(s) (limit 1, 1 staged in the last 24 hours); next place frees at "
     When I run "niwa watch schedule status --json" from the workspace root
     Then the exit code is 0
     And the schedule status JSON shows the last pass held 1 by the limit

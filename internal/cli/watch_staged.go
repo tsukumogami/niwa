@@ -26,14 +26,16 @@ func init() {
 // network, no token and no lock, and works while a pass runs or offline.
 var watchStagedCmd = &cobra.Command{
 	Use:   "staged",
-	Short: "List the workspace's staged reviews, the one to look at first on top",
-	Long: `List the staged reviews in this workspace, one row each: the source, the
-request, the handle, the state, the reason for its place and the command
-that opens it.
+	Short: "List the workspace's staged sessions, the one to look at first on top",
+	Long: `List the staged reviews and document sessions in this workspace, one row
+each: the source (github or documents), the request, the handle, the state,
+the reason for its place and the command that opens it.
 
 Ready pull requests come before drafts. Within each group the one opened
 longest ago comes first, then by repository and number. A pull request's
-title, body and labels are never read, so they can't change the order.
+title, body and labels are never read, so they can't change the order. A
+document session's request is its repository and path; it has no open time,
+so it ranks after the ready pull requests that have one.
 
 The state is what the last watch pass found: fresh (still requested and not
 force-pushed away), stale (kept because its session is still live) or halted

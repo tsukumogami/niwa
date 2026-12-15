@@ -103,23 +103,41 @@ const MaxAncestryDepth = 128
 // readAncestry is the walk Ancestry runs. Tests replace it through
 // StubAncestry.
 var readAncestry = func() AncestryVerdict {
-	read := ReadProc
-	if stop := testhook.AncestryStopPID(); stop > 0 {
-		// Only the functional test build sets a stop: the walk ends at the
-		// suite's own process, as if it were the top of the tree.
-		read = func(pid int) (ProcInfo, error) {
-			if pid == stop {
-				return ProcInfo{}, nil
-			}
-			return ReadProc(pid)
-		}
+	return walkAncestry(os.Getpid(), walkReader(), os.Getppid, processSignals())
+}
+
+// walkReader is the process reader a walk uses. Only the functional test
+// build sets a stop: the walk ends at the suite's own process, as if it were
+// the top of the tree.
+func walkReader() func(int) (ProcInfo, error) {
+	stop := testhook.AncestryStopPID()
+	if stop <= 0 {
+		return ReadProc
 	}
-	return walkAncestry(os.Getpid(), read, os.Getppid, processSignals())
+	return func(pid int) (ProcInfo, error) {
+		if pid == stop {
+			return ProcInfo{}, nil
+		}
+		return ReadProc(pid)
+	}
 }
 
 // Ancestry walks this process's ancestors: none, agent, or unknown, with the
 // detail dispatch prints.
 func Ancestry() AncestryVerdict { return readAncestry() }
+
+// EnvAncestry walks this process's ancestors for one started with any of
+// names set, reading names only, as Ancestry does. It looks for nothing
+// else: an agent binary among the ancestors is no match. niwa watch decide
+// uses it to find a staged session above a command run through a wrapper
+// that dropped the staged-session variable.
+func EnvAncestry(names ...string) AncestryVerdict {
+	sig := agentSignals{envNames: make(map[string]bool, len(names))}
+	for _, n := range names {
+		sig.envNames[n] = true
+	}
+	return walkAncestry(os.Getpid(), walkReader(), os.Getppid, sig)
+}
 
 // StubAncestry makes Ancestry return what f returns until the returned
 // function restores the walk. A test binary that runs from inside an agent

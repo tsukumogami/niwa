@@ -578,6 +578,15 @@ func (a SessionAnswersConfig) Any() bool {
 // provisioned an instance for.
 const ReapKeyEnv = "NIWA_REAP_KEY"
 
+// StagedSessionEnv is the staged-session marker niwa watch sets on a document
+// session it stages: the koto session name the session's workflow addresses
+// its acceptance question to. A process carrying it is a staged session.
+const StagedSessionEnv = "NIWA_STAGED_SESSION"
+
+// KotoHomeEnv is koto's own variable naming its home. niwa watch sets it on a
+// staged document session to the handle's koto store.
+const KotoHomeEnv = "KOTO_HOME"
+
 // DispatchIDEnv and WorkspaceEnv carry a dispatched worker's identity: the
 // dispatch id and the workspace name. Only `niwa dispatch` sets them; every
 // other launch removes an inherited value.
