@@ -142,8 +142,9 @@ Each kind carries its own version, so a change to one never moves another.
 
 The `attribution` fields below were added under this rule, so every kind
 that carries one keeps its version: `held_for_person` on the session object,
-`niwa.wait/v1`, `mode` in `niwa.session.facts/v1` (with `unverified`),
-`niwa.mode/v1` (with `unverified`) and `niwa.retire/v1`. Each is left out
+`niwa.wait/v1`, `mode` and `wait` in `niwa.session.facts/v1` (`mode` with
+`unverified`), `niwa.mode/v1` (with `unverified`) and `niwa.retire/v1`. Each
+is left out
 when there is nothing to say, so a reader that doesn't know them sees the
 document it saw before.
 
@@ -158,10 +159,12 @@ Where a document or record says who did something, it carries an
 | `session` | `agent` only: the agent session niwa identified, a lowercase UUID. Left out when the caller is an agent niwa couldn't identify, and always for `person` and `unknown` |
 | `evidence` | One short phrase saying what niwa saw, such as `caller key` or `controlling terminal, no agent ancestor`. It holds no values from the caller's environment. Show it to a person and never parse it |
 
-niwa places the caller when the command runs: an agent when its caller key or
-an ancestor process says so, a person only when every ancestor was read, none
-is an agent and the process has a controlling terminal, and `unknown`
-otherwise. A record written before niwa recorded attributions has none, and
+niwa places the caller when the command runs: an agent when its caller key,
+its own environment or an ancestor process says so, a person only when every
+ancestor was read, none is an agent and the process has a controlling
+terminal, and `unknown` otherwise. [Placing the
+caller](authority-grants.md#placing-the-caller) has the full test and what it
+leaves open. A record written before niwa recorded attributions has none, and
 reads as it did before; a person's mode fact without one reads as a person's,
 marked unverified.
 
@@ -319,8 +322,8 @@ session gives `session-context`. An agent can't lift a hold a person asked
 for and gets `person-set`: one a person set, one set in a turn a person
 typed, one that doesn't record who set it or whether a person's turn did, and
 one niwa can't read. Every hold set before niwa kept that record reads as a
-person's, so after upgrading, a session can't lift a hold it set before the
-upgrade; a person has to. An agent no caller key identifies gives
+person's, so after upgrading, a hold set before the upgrade can only be
+cleared by a person, even when the session set it itself. An agent no caller key identifies gives
 `unbound-session`, and a caller niwa can place neither as a person nor as an
 agent gives `caller-unplaced`. Clearing a hold that isn't there succeeds with
 `cleared` false, and `attribution` names who cleared it. `wait set` writes
@@ -343,7 +346,7 @@ a flag error give `usage`; an error with no word of its own gives `failed`.
 | `schema` | `niwa.session.facts/v1` |
 | `session` | The session object, without `held_for_person`: the hold is `wait` here |
 | `mode` | The session's current mode. `value` is `interactive` or `auto`. `set_by` is `dispatch` while the mode is still the one the session was dispatched with, `person` or `agent` after a change, and `not-recorded` when the launch record holds no dispatch mode, which reads as `interactive` with a `reason`. `via` says how a change arrived: `outside` for a person's `niwa mode set --session`, and `in-session-turn` for an agent's switch of its own session in a turn a person typed (a person's fact with `in-session-turn` was written by an earlier niwa). `set_at` is when the mode was set (RFC 3339). `attribution` is who set it (see [Attribution](#attribution)): for `dispatch`, the caller the launch record names. `unverified` is `true` for a `person` fact written with no attribution, which is what every person's change recorded before attribution reads as; it's left out otherwise. When the session's state record is there but can't be read, `mode` is `{"unreadable": true}` and nothing else |
-| `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason` and `set_at`, or `unreadable` set to `true`. The wait record and the hold are one record under two names: it is `wait` here and `held_for_person` on the session object `niwa sessions`, `niwa stop`, `niwa retask` and `niwa resume` print, and `niwa wait clear` removes it from all of them |
+| `wait` | `null` when the session has no hold. Otherwise the hold it set with `niwa wait set`, as `held_for_person` shows it: `reason`, `set_at` and `attribution` (left out for a hold written without one), or `unreadable` set to `true`. The wait record and the hold are one record under two names: it is `wait` here and `held_for_person` on the session object `niwa sessions`, `niwa stop`, `niwa retask` and `niwa resume` print, and `niwa wait clear` removes it from all of them |
 | `activity` | When a person was last active in the session: the latest prompt a person typed, or permission prompt a person answered. `state` is `at` (with `at`), `none`, or `unknown` with a `reason`: `no-transcript`, `agent-unsupported`, `beyond-read` or `ambiguous-claim`. niwa reads it from the labels Claude Code writes on each transcript entry, never the message text, and looks at no more than the transcript's last 8 MiB. The session's opening turn (the dispatch prompt), messages from other sessions, task notifications, keep-alive self-wakes and turns dated more than a minute ahead don't count. A permission answer counts when its `permissionDecision.source` begins with `user_` (`user_temporary` for an approval, `user_reject` for a refusal; Claude Code 2.1.312 to 2.1.337 write these); one decided by a setting, the permission mode, the classifier or a hook (`config`, `hook`) doesn't, nor does a subagent's. No ledger entry claims an answer, since niwa never answers a prompt, and an answer is never a turn a person typed for `niwa mode set`. `none` means niwa read the whole transcript and found no person's turn or answer, or that the activity checkpoint found none; `beyond-read` means the transcript is longer than the read, no person's turn sits in its tail, and no checkpoint saved inside the tail answers it ([the activity checkpoint](#the-session-state-file) carries a time past the read). A Codex session reads `agent-unsupported`, and a missing transcript, or one that isn't a regular file, reads `no-transcript`. The prompts niwa itself puts into the transcript (a retask, a watch continuation, a resume with a prompt) are recorded in the session's state ledger and never count; when one delivery's window holds more than one human-labelled turn and the latest uncounted turn is among them, the read can't tell niwa's from a person's and gives `ambiguous-claim`, as it does for any person's turn while the state file can't be read. [The session-state file](#the-session-state-file) has the claiming rule |
 
 `niwa sessions <target>` prints one session's facts; `--workspace` names the
@@ -1134,7 +1137,7 @@ empty `sessions` (or `nothing staged` without `--json`) and exits 0.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.refusal/v1` |
-| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `retire`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set` or `wait clear` |
+| `command` | The command that refused: `retask`, `resume`, `stop`, `cleanup`, `retire`, `workspace list`, `sessions`, `workspace check`, `dispatch`, `workspace make`, `workspace retry`, `wait set`, `wait clear`, `mode set` or `instance state-path` |
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
@@ -1535,7 +1538,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
 | `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
 | `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
-| `unbound-session` | wait set, wait clear, mode set, retire | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa wait clear`, `niwa mode set` and `niwa retire`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session |
+| `unbound-session` | wait set, wait clear, mode set, retire, instance state-path | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa wait clear`, `niwa mode set` and `niwa retire`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
@@ -1551,7 +1554,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `folder-missing` | workspace check | The folder doesn't exist or isn't a directory |
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
-| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
+| `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
 | `config-unreadable` | workspace check | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
