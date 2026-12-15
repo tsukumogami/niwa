@@ -89,92 +89,137 @@ gate and these refusals will grow with it.
 
 ## Requirements
 
+Three terms carry through the requirements:
+
+- **Ended.** niwa reads a session as ended when its removal rule's three
+  existing liveness facts all say gone: the agent's own record of the
+  session says it's finished with, no worker is rooted in the instance, and
+  no process has its working directory there.
+- **Unfinished run.** A koto workflow run, anchored in the instance, whose
+  log doesn't end in a terminal or cancelled state.
+- **The finding.** niwa's statement, made for one gate run, that every
+  session mapped to the path is ended. It is a single input niwa hands the
+  workspace's before-removal gate alongside the path and session ids it
+  already hands it, and the gate passes it on to koto. Its exact name and
+  form are the design's to fix; it has exactly one valid value, and any
+  other value, or none, is "no finding".
+
 ### Functional
 
 - **R1. An ended session's unfinished run doesn't keep its instance.** When
-  niwa has found every session mapped to an instance ended, and no process
-  is in the instance, a koto run anchored in the instance that hasn't reached
-  a terminal state doesn't, on that ground alone, stop the removal.
-- **R2. niwa decides that the session ended, from what it reads today.** The
-  finding R1 depends on comes from niwa's removal rule and the three liveness
-  facts it already reads: the agent's own record of the session, a worker
-  rooted in the instance, and the process tree. No new liveness fact is added
-  to the rule, and an unfinished koto run is never itself treated as a sign
-  that a session is alive or gone.
-- **R3. Only niwa's removal rule can state that the session ended.** The
-  statement R1 relies on is produced by niwa's own removal step for that
-  removal. The session being removed, and anything it can write (its
-  environment, files in its instance, the workspace's configured environment
-  pass-through), can't set or forge it. A statement that is missing, empty or
-  malformed is read as no statement, and the answer is today's.
-- **R4. A quiet but resumable session still keeps its run.** "Ended" means
-  exactly what niwa's three facts already call gone. A session that is
-  stopped but still resumable, which those facts read as live, keeps its
-  instance and its run as it does today.
-- **R5. A live session still refuses removal by name.** While a session
+  a removal step gives the finding, an unfinished run anchored in the path
+  doesn't, on that ground alone, stop the removal. Every other reason koto
+  or niwa has to keep the path still applies.
+- **R2. niwa makes the finding from what it reads today.** The finding
+  comes from niwa's removal rule and its three existing liveness facts. No
+  new liveness fact is added to the rule, and an unfinished koto run is
+  never itself treated as a sign that a session is alive or ended.
+- **R3. Only niwa's removal step can give the finding.** niwa produces the
+  finding itself for each gate run. The session being removed, and
+  anything it can write (its environment, files in its instance, the
+  workspace's configured environment pass-through to the gate), can't set
+  or forge it: a value of the finding's name found in any of those places
+  is ignored. A finding that is missing, empty, or anything but its one
+  valid value reads as no finding, and koto's answer is today's.
+- **R4. The finding needs every mapped session ended.** A step gives the
+  finding only when the path has at least one mapped session and every
+  mapped session is ended. A path with no mapped session, or with any
+  mapped session live, resumable or unreadable, gets no finding.
+- **R5. A quiet but resumable session still keeps its run.** A session
+  that is stopped but still resumable, which niwa's facts read as live,
+  keeps its instance and its run as it does today.
+- **R6. A live session still refuses removal by name.** While a session
   mapped to the instance is alive, removal is refused and the refusal names
-  that session, exactly as today. The unfinished run plays no part in that
-  answer.
-- **R6. An unreadable koto still keeps.** When koto can't judge the instance
-  (its store can't be listed, a run's header, log or template can't be read,
-  or whether a run continued elsewhere can't be read), the instance is kept
-  and the kept line says koto couldn't decide or couldn't read the run. This
-  holds with or without the statement from R1.
-- **R7. Steps that haven't found the session ended answer as today.** A
-  removal step that reaches the gate without having found the instance's
-  sessions ended (for example one that reads no liveness of its own) gives
-  no statement, and koto's answer for it is unchanged.
-- **R8. The run survives its instance.** Removing the instance doesn't
-  cancel, finish, close or delete the run. Afterwards koto still lists the
-  run, with its last state, and returns its log. Anything that wants to
-  carry on with the run later does so through koto's existing ways of
-  continuing a run in another directory.
-- **R9. koto words what it knows.** When koto keeps a path for a run that
-  merely hasn't finished, its line says the run is unfinished (non-terminal)
-  rather than running, and says how such a run stops holding a path, so a
-  person reading a kept instance can tell a leftover run from a live one.
-- **R10. Older parts keep today's answer.** A koto that doesn't understand
-  the statement, or a workspace whose gate command doesn't pass it on, keeps
-  answering as today: such a mismatch can keep an instance, never remove one
+  that session, exactly as today.
+- **R7. An unreadable koto still keeps.** With or without the finding, the
+  instance is kept when koto can't judge it: its session store can't be
+  listed, a run's header, log or template can't be read, whether a run
+  continued elsewhere can't be read, or koto doesn't answer before the
+  gate's timeout. The kept line carries koto's own reason, the same with
+  and without the finding.
+- **R8. Which steps give the finding.** The reap, its age backstop, a
+  person's retire of one unit, cleanup and destroy give the finding when,
+  for that removal, they have read the three facts and found every mapped
+  session ended. A coordinator's teardown goes through one of these steps
+  and gets the same treatment. A step that doesn't read all three facts for
+  the path, such as the worktree sweep or the discard of a staged review,
+  gives no finding.
+- **R9. The run survives its instance.** Removing the instance doesn't
+  cancel, finish, close or delete the run. Afterwards koto lists the run
+  with the same state it had before the removal and returns the same log.
+  Anything that wants to carry on with the run later does so through
+  koto's existing ways of continuing a run in another directory.
+- **R10. koto words what it knows.** When koto keeps a path for an
+  unfinished run, its line says the run is unfinished or non-terminal,
+  doesn't say it is running, and names at least one existing koto command
+  that releases such a run, so a person reading a kept instance can tell a
+  leftover run from a live one.
+- **R11. Older parts keep today's answer.** A koto that doesn't understand
+  the finding, or a workspace gate command that doesn't pass it on, keeps
+  answering as today: a mismatch can keep an instance, never remove one
   that would have been kept.
 
 ### Non-functional
 
-- **R11. No added cost per removal beyond one value.** Handing the finding
-  to the gate adds no process listing, no session read and no network call
-  beyond those the removal step already makes.
-- **R12. The same answer every time.** For a fixed state of the instance,
+- **R12. One input, no new reads.** Giving the finding adds one input to
+  the gate run and nothing else: no extra process listing, session read or
+  network call beyond those the removal step already makes.
+- **R13. The same answer every time.** For a fixed state of the instance,
   its sessions and koto's store, repeated removal passes reach the same
-  verdict, so a kept instance stays kept for the same reason until something
-  changes.
+  verdict with the same kept reason.
 
 ## Acceptance Criteria
 
-- [ ] In a scratch workspace, a koto run started in an instance and stopped
-  partway (non-terminal), whose mapped session niwa reads as gone and which
-  has no process in it, is removed by a reap; afterwards `koto session list`
-  still shows the run with its last state and koto returns its log.
-- [ ] The same instance, with its mapped session still running, is not
-  removed by cleanup, and the refusal names the running session.
-- [ ] The same instance, with its session gone but koto's session store
-  unreadable, is kept, and the kept line gives koto's unreadable or
-  undecided answer as the reason.
-- [ ] The same instance, with its session stopped but still listed as
-  resumable (niwa reads it live), is kept.
-- [ ] Setting the statement's value in the environment niwa runs in, in the
-  workspace's configured pass-through list, or in a file inside the instance
-  doesn't cause a removal: with niwa's own finding absent, the instance is
-  kept as today.
-- [ ] A missing, empty or malformed statement gives today's answer.
-- [ ] A removal step that reads no liveness of its own (the worktree sweep,
-  for one) gives today's answer for an instance holding an unfinished run.
-- [ ] With a koto that doesn't recognise the statement, an instance holding
-  an unfinished run is kept.
-- [ ] koto's line for a path kept by an unfinished run, with no statement,
-  says the run is unfinished rather than running and names how it stops
-  holding the path.
-- [ ] niwa's removal rule reads the same three liveness facts before and
-  after the change: no check is added to or removed from its liveness step.
+All criteria run in a scratch workspace under the tester's own instance,
+never against real sessions. "Kept" means the instance directory is still
+on disk after the step.
+
+- [ ] An instance holding one unfinished run, whose one mapped session
+  niwa reads as ended and which has no process in it, is removed by a reap.
+  Afterwards `koto session list --state` shows the run with the state it
+  had before the reap, and the run's log reads the same as before.
+- [ ] The same setup is removed by cleanup, and by destroy.
+- [ ] The same setup with its mapped session still running is not removed
+  by cleanup, and the refusal names the running session.
+- [ ] The same setup with its session stopped but still listed as
+  resumable (niwa reads it live) is kept by a reap and refused by cleanup.
+- [ ] The same setup with a process whose working directory is in the
+  instance is kept.
+- [ ] An instance with two mapped sessions, one ended and one live, is
+  kept; so is an instance with an unfinished run and no mapped session.
+- [ ] An instance holding two unfinished runs and one finished run, with
+  its session ended, is removed, and all three runs are listed afterwards.
+- [ ] With the session ended and koto unable to judge the instance, the
+  instance is kept, and the kept line carries koto's reason, in each of
+  these cases: the session store's directory is unreadable; one run's log
+  file is unreadable; one run's header is unreadable; koto takes longer
+  than the gate's timeout. The kept line is identical with and without the
+  finding.
+- [ ] A value of the finding's name and its valid value, placed in the
+  environment niwa runs in, in the workspace's gate pass-through list, or
+  in a file inside the instance, doesn't remove an instance whose session
+  niwa reads as live, resumable or unreadable.
+- [ ] Handed to koto with no finding, an empty value, a value in the wrong
+  case, a value with trailing whitespace, an unknown value, or the valid
+  value given twice, koto gives the same answer as with no finding.
+- [ ] The worktree sweep, given an instance holding an unfinished run,
+  gives koto's answer as before the change.
+- [ ] With the workspace's currently pinned koto release (which predates
+  the change), or with a gate command that doesn't pass the finding on, an
+  instance holding an unfinished run is kept.
+- [ ] koto's line for a path kept by an unfinished run, with no finding,
+  contains "unfinished" or "non-terminal", doesn't contain "is running",
+  and names a koto command that releases the run.
+- [ ] An instance with an ended session is kept when, in turn, its
+  session's own record still reads live, a worker is rooted in it, or a
+  process is in it; with all three reading gone it is removed. No fourth
+  condition changes that outcome.
+- [ ] With the finding, a reap makes the same number of process listings
+  and session reads as without it, counted with niwa's test doubles.
+- [ ] Two reaps in a row over an unchanged kept instance print the same
+  kept reason.
+- [ ] After removal, the run can be continued in another directory through
+  koto's existing continue route, and its earlier log is kept.
 
 ## Out of Scope
 
@@ -200,14 +245,14 @@ gate and these refusals will grow with it.
   itself. It was set aside at this level because most runs carry no such
   link today (two of five held runs sampled on one host did), so koto would
   still hold the rest. Dropping the koto question from the gate entirely was
-  set aside too, because it would lose R6's keep on an unreadable koto and
+  set aside too, because it would lose R7's keep on an unreadable koto and
   koto's existing release for a run continued elsewhere. The design records
   the technical choice in full.
 - **niwa#688 and niwa#769 are left out.** Both keep finished instances, but
   each is a fix to how niwa reads a liveness fact, and R2 forbids changing
   those here. Folding them in would also tie this feature's release to two
   unrelated readings.
-- **The statement is unforgeable by construction, not by checking.** A
+- **The finding is unforgeable by construction, not by checking.** A
   value the removed session could write would let a session declare itself
-  gone. R3 places the statement where only niwa's removal step can produce
+  gone. R3 places the finding where only niwa's removal step can produce
   it, and treats anything else as absent.
