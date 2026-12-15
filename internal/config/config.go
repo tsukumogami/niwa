@@ -375,6 +375,15 @@ type WorkspaceConfig struct {
 	Files     map[string]string `toml:"files,omitempty"`
 	Instance  InstanceConfig    `toml:"instance,omitempty"`
 	Root      RootConfig        `toml:"root,omitempty"`
+
+	// Gate is the [gate] table: the gate's operation mappings, command
+	// rules and recogniser data. It is decoded untyped, whole, so a wrong
+	// type reaches gate.ValidateConfig (through GatePolicy) as an invalid
+	// value instead of failing Parse, which would stop niwa apply from
+	// pulling the fix. MergeWorkspaceOverlay never touches it; the overlay's
+	// own [gate] is resolved beside it.
+	Gate any `toml:"gate,omitempty"`
+
 	// OverlayInstanceFiles is not parsed from TOML (toml:"-"). It is set
 	// exclusively by MergeWorkspaceOverlay from the overlay's
 	// [instance.files] table. It is kept separate from Instance.Files
@@ -510,7 +519,7 @@ type WorkspaceMeta struct {
 	// over this value in both directions; ShareGitHistoryEnabled is the
 	// cascade. The cascade knows nothing of the layout: in one with no
 	// workspace root it still answers on, and internal/workspace's
-	// planBorrowing makes the clones full there.
+	// planMirrors makes the clones full there.
 	ShareGitHistory *bool `toml:"share_git_history,omitempty"`
 }
 
@@ -928,12 +937,15 @@ func Parse(data []byte) (*ParseResult, error) {
 	// authority.ValidateConfig, so they're taken out of the generic warning.
 	unknownAuthority, undecoded := splitAuthorityKeys(md.Undecoded(), "authority", "root")
 	cfg.Authority.UnknownKeys = unknownAuthority
+	// [gate] is decoded untyped and checked by gate.ValidateConfig, which
+	// reports its unknown keys itself.
+	undecoded = dropTableKeys(undecoded, "gate")
 	// An unknown key under [session.answers] is refused rather than warned
 	// about: a misspelt question or key would otherwise leave a command the
 	// owner meant to run silently unconfigured.
 	for _, key := range undecoded {
 		if k := key.String(); strings.HasPrefix(k, "session.answers.") || k == "session.answers" {
-			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing and reason_gone, each with command, timeout, path and env", k)
+			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing, reason_gone and question_owner, each with command, timeout, path and env", k)
 		}
 	}
 	for _, key := range undecoded {

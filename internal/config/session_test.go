@@ -381,7 +381,7 @@ func TestSessionAnswersTimeout(t *testing.T) {
 }
 
 // TestSessionAnswersParse pins the authored shape of [session.answers]: every
-// documented key of the three tables decodes with no warning, and an unknown
+// documented key of the four tables decodes with no warning, and an unknown
 // key, or a table for a question niwa doesn't ask, is refused at load naming
 // it.
 func TestSessionAnswersParse(t *testing.T) {
@@ -395,6 +395,9 @@ path = "/opt/engine/bin:/usr/bin"
 env = ["ENGINE_URL"]
 [session.answers.reason_gone]
 command = "r"
+[session.answers.question_owner]
+command = "q"
+timeout = "8s"
 `)))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -404,13 +407,20 @@ command = "r"
 	}
 	a := result.Config.Session.Answers
 	if a.Mode.Command != "m" || a.ReasonGone.Command != "r" || a.LeaveStanding.PathValue() != "/opt/engine/bin:/usr/bin" ||
-		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath {
+		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath ||
+		a.QuestionOwner.Command != "q" || a.QuestionOwner.TimeoutDuration() != 8*time.Second {
 		t.Errorf("answers = %+v", a)
+	}
+	// question_owner isn't a dialog question, so a workspace with only it
+	// configures no dialog command.
+	if (SessionAnswersConfig{QuestionOwner: a.QuestionOwner}).Any() {
+		t.Error("a question_owner table alone counts as a dialog command")
 	}
 	for name, body := range map[string]string{
 		"session.answers.leave_standing.comand": "[session.answers.leave_standing]\ncomand = \"x\"\n",
 		"session.answers.leave-standing":        "[session.answers.leave-standing]\ncommand = \"x\"\n",
-		"session.answers.question_owner":        "[session.answers.question_owner]\ncommand = \"x\"\n",
+		"session.answers.question-owner":        "[session.answers.question-owner]\ncommand = \"x\"\n",
+		"session.answers.due_question":          "[session.answers.due_question]\ncommand = \"x\"\n",
 	} {
 		_, err := Parse([]byte(sessionConfigWith(body)))
 		if err == nil || !strings.Contains(err.Error(), name) {

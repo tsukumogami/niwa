@@ -266,7 +266,7 @@ var factReaderUses = map[string]string{
 	"watch.go:stageReview:reapOpportunistically":             "a watch stage reaps first",
 	"rollback_rule.go:keptByRule:unitSessionFactsFunc":       "the cleanups judge a unit with its sessions' facts",
 	"dispatch.go:runDispatch:keptByRule":                     "a failed dispatch's rollback keeps a unit in use",
-	"watch.go:discardStagedRecord:keptByRule":                "a watch discard keeps a unit in use",
+	"watch.go:teardownStagedRecord:keptByRule":               "a watch discard keeps a unit in use",
 	"watch.go:stageReview:keptByRule":                        "a watch stage that fails keeps a unit in use",
 	"watch_documents.go:Stage:reapOpportunistically":         "a watch document stage reaps first, as a review stage does",
 	"watch_documents.go:Stage:keptByRule":                    "a watch document stage that fails keeps a unit in use",

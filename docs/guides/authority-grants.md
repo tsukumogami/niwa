@@ -299,14 +299,23 @@ A caller is in an agent session when any of these holds:
 - one of an agent's variables is set (for Claude Code, `CLAUDECODE`,
   `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`), or `NIWA_CALLER_KEY` is;
 - one of niwa's ancestor processes is an agent (`claude` or `codex`, by its
-  executable or its `argv[0]`), or started with one of those variables set;
+  executable, its command name or its `argv[0]`, or because its executable
+  sits under Claude Code's versioned install directory,
+  `.../claude/versions/`), or started with one of those variables set;
 - niwa can't read its ancestors: a platform it doesn't read process
   information on (only Linux and macOS are read), a process that went away
-  during the walk, or a tree deeper than 128 levels.
+  during the walk, a tree deeper than 128 levels, a parent that started
+  after its child or a parent pid that changed during the walk (a reused
+  pid), or an ancestor of the caller's own whose environment can't be read.
 
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
-environment; it never reads, keeps or prints a value.
+environment; it never reads, keeps or prints a value. Another user's
+process, and one the kernel withholds from every process of the user (on
+Linux a non-dumpable process such as sshd's per-user session process, or
+one holding a capability niwa lacks such as `systemd --user`), is checked
+by its command name and `argv[0]` and then skipped; the walk goes on above
+it. If its command name and line are hidden too, niwa can't read it.
 
 Such a caller is the session whose dispatch-written mapping records its
 key's hash, compared in constant time against every mapping. A key that
@@ -1549,63 +1558,44 @@ since the held rule and the settle rule above don't read `parent` at all.
 
 ## Writing a gate that honours the grant
 
-niwa ships no gate. This is the model a gate follows when it's written to
-read the grant.
+niwa ships the gate: `niwa gate hook` reads a PreToolUse payload, finds the
+merges, closes, releases and tag pushes a command would run, and decides
+each from the workspace's `[gate]` table and the session's grant. Its
+policy, its two commands and documents, its verdict table and failure rules,
+and the log it keeps are in [gate-policy.md](gate-policy.md). A workspace's
+hook script should call it rather than match command text itself.
+
+This section is the contract `niwa gate` follows, for anyone reading its
+verdicts or writing a gate of their own.
 
 ### A gate on the binding
 
 A gate built on `niwa authority check` judges the session it guards, not the
-instance. It keeps its own text match to spot a merge, a close or a release,
-and for those only it makes one bounded call, with the payload's
-`session_id`, its own directory and a `--point` per authority the command
-needs, then decides by the answer:
-
-| `check` answer | Each needed authority |
-|----------------|-----------------------|
-| `bound`, held, decider `session`, author exclusion `off` | allow |
-| `bound`, not held | deny, naming what the session holds and the authority it needs |
-| `bound`, held, decider `dispatcher` | deny, naming the level |
-| `bound`, held, decider `person`, or author exclusion `on` | the verdict an instance off the exemption list gets |
-| `record-unusable` | the verdict an instance off the exemption list gets |
-| `not-dispatched`, or the lookup failed | the gate's verdict today |
+instance. For an operation that needs an authority it makes one bounded
+call, with the payload's `session_id`, its own directory and a `--point` per
+authority the operation needs, and decides by the answer: a held grant the
+session settles allows; a grant not held, a point another decider settles, an
+author exclusion and an unusable record each get a fixed deny or ask; and a
+`not-dispatched` answer gets the verdict a session niwa didn't dispatch gets
+today. `niwa gate`'s table, cell by cell, is under
+[The verdicts](gate-policy.md#the-verdicts).
 
 A lookup failed when niwa can't be found, exits non-zero, runs past the
 bound, or prints a document whose `schema` isn't exactly
 `niwa.authority.check/v1` or whose `state`, authority, level, decider or
-`author_exclusion` falls outside niwa's vocabularies. The grant never lifts a
-verdict the gate reached without it: a command the gate can't read, or one
-that also does something the grant doesn't cover, keeps its verdict.
+`author_exclusion` falls outside niwa's vocabularies. A failed lookup never
+widens. The grant never lifts a verdict the gate reached without it: a
+command the gate can't read, or one that also does something the grant
+doesn't cover, keeps its verdict.
 
-A release workflow dispatch is a release. The gate reads `gh workflow run`
-naming the repository's release workflow, and a `gh api` call other than a
-GET to that workflow's `actions/workflows/<workflow>/dispatches` endpoint,
-as needing `cut-release`, and decides it by the table above as it decides
-`gh release create`. Which workflows count is the gate's to declare: by file
-name, such as `prepare-release.yml` or `release-prepare.yml`, and by display
-name, such as "Prepare Release", compared in any case. A dispatch whose
-workflow the gate can't read (a numeric workflow id, a shell expansion, a
-glob, a path, another character bash or GitHub would expand or decode
-before matching, no name, or more than one) is asked for every
-session, since the gate can't tell it isn't a release, and no grant lifts
-that. So is a `gh api` call whose endpoint is wholly a shell expansion and
-that sets a method other than GET or passes a body flag. Dispatches of other
-workflows keep their verdict.
-
-"The gate's verdict today" is the verdict for a command the gate already
-gated. A release workflow dispatch is often one it didn't, so the gate
-chooses that verdict when it adds the rule. For a release it asks a session
-niwa didn't dispatch, a person's own included, rather than keep the allow it
-gave before. That makes the gate stricter, never wider.
-
-A gate that reads command text covers only the commands it reads, so the
-table above isn't a full account of what `cut-release` guards. It stops a
+A gate that reads commands covers only the commands it reads, so a grant
+isn't a full account of what `cut-release` or `merge-pr` guards. It stops a
 mistake, and an injected instruction that types a release command, but a
-session set on releasing can reach a release with no command the gate reads:
-pushing a tag a workflow publishes from, `gh release edit --draft=false` on a
-draft, a call to the REST releases endpoint, or a script file, a `gh` alias or
-a program in another language that does any of these. The control that holds
-against that is on the hosting side, such as a protected environment with
-required reviewers on each release workflow.
+session set on releasing can reach a release through a program the gate
+doesn't read. The control that holds against that is on the hosting side,
+such as a protected environment with required reviewers on each release
+workflow. [What the gate doesn't cover](gate-policy.md#what-the-gate-doesnt-cover)
+says which routes are left to it.
 
 A release tool can make the same bounded `check` call for its own session.
 A held `cut-release` grant the session decides answers the tool's go: it

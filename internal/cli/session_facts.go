@@ -74,11 +74,12 @@ func namesWatchReview(root, arg string) bool {
 
 // launchModeFact is the mode a session reads before anyone changes it: the
 // dispatch mode its launch record holds, set by dispatch when the record was
-// written, or interactive, not recorded, when there is no record or it holds
-// no mode niwa knows.
+// written and attributed to dispatch's caller when the record says who that
+// was, or interactive, not recorded, when there is no record or it holds no
+// mode niwa knows.
 func launchModeFact(rec *workspace.LaunchRecord) clidoc.ModeFact {
 	if rec != nil && (rec.DispatchMode == config.DispatchModeInteractive || rec.DispatchMode == config.DispatchModeAuto) {
-		f := clidoc.ModeFact{Value: rec.DispatchMode, SetBy: clidoc.ModeSetByDispatch}
+		f := clidoc.ModeFact{Value: rec.DispatchMode, SetBy: clidoc.ModeSetByDispatch, Attribution: rec.Attribution}
 		if !rec.WrittenAt.IsZero() {
 			f.SetAt = rec.WrittenAt.UTC().Format(time.RFC3339)
 		}
@@ -91,13 +92,16 @@ func launchModeFact(rec *workspace.LaunchRecord) clidoc.ModeFact {
 	}
 }
 
-// stateModeFact is the mode fact a session-state record holds.
+// stateModeFact is the mode fact a session-state record holds. A person's
+// change recorded without an attribution reads as a person's, unverified.
 func stateModeFact(m *workspace.ModeFact) clidoc.ModeFact {
 	return clidoc.ModeFact{
-		Value: m.Value,
-		SetBy: m.SetBy,
-		Via:   m.Via,
-		SetAt: m.SetAt.UTC().Format(time.RFC3339),
+		Value:       m.Value,
+		SetBy:       m.SetBy,
+		Via:         m.Via,
+		SetAt:       m.SetAt.UTC().Format(time.RFC3339),
+		Attribution: m.Attribution,
+		Unverified:  m.Unverified(),
 	}
 }
 
@@ -197,8 +201,18 @@ func modeLine(c sessionCandidate, m clidoc.ModeFact) string {
 		line += ", set by dispatch"
 	default:
 		line += ", set by " + m.SetBy
+		if a := m.Attribution; a != nil && m.SetBy == clidoc.ModeSetByAgent && a.Identified() {
+			line += " " + a.Session
+		}
+		var notes []string
 		if m.Via != "" {
-			line += " (" + m.Via + ")"
+			notes = append(notes, m.Via)
+		}
+		if m.Unverified {
+			notes = append(notes, "unverified")
+		}
+		if len(notes) > 0 {
+			line += " (" + strings.Join(notes, ", ") + ")"
 		}
 	}
 	if m.SetAt != "" {

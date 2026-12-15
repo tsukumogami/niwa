@@ -1,48 +1,120 @@
 package watch
 
-import "context"
+import "sort"
 
-// Source is one origin of staged sessions in a watch pass: review requests
-// or accepted documents. The pass owns everything the sources share -- the
-// lock, the preflight, the scope, the prune of staged records, the liveness
-// walk and the staging budget -- and each source owns its poll, its item
-// identity, its dedup state and what it stages.
-//
-// A pass runs Poll on every enabled source, then prunes and reads liveness,
-// then takes the sources in a fixed order, reviews first and then documents.
-// For each, Decide returns its plans; the pass stages each Fresh plan while
-// the shared budget lasts and calls Commit on each plan that stages nothing.
-// A Fresh plan the budget doesn't reach is reported and never committed, so
-// the source sees it again on a later pass.
-//
-// Whether a staged Fresh plan is also committed is the source's own
-// contract: the document source records its staging in Commit, and the review
-// source records it inside Stage (the handled set is written there), so the
-// pass doesn't commit a staged review. Today the pass drives the two sources
-// with one loop each in the cli package rather than through this interface.
-type Source interface {
-	// Name is the source's name in the pass's output.
-	Name() string
-	// Poll reads the forge. A failure is the source's own; the pass reports
-	// it.
-	Poll(ctx context.Context) error
-	// Decide returns the source's plans for this pass, in the order the
-	// source offers them.
-	Decide(ctx context.Context) ([]SourcePlan, error)
-	// Stage stages one Fresh plan.
-	Stage(ctx context.Context, p SourcePlan) error
-	// Commit records a plan in the source's own state: a Fresh plan after
-	// Stage succeeded, or a plan that stages nothing.
-	Commit(ctx context.Context, p SourcePlan) error
+// SourceGitHub is the name of the pull-request source, and what a staged
+// record with no source field reads as.
+const SourceGitHub = "github"
+
+// Source describes one place staged reviews come from. It is data, not a
+// command: a second source adds an entry to the registry, and every command
+// that takes a source name (the staged list, and later discard and pause)
+// looks it up here.
+type Source struct {
+	// Name is the registry key and the word records and commands use.
+	Name string
+	// HasDraft says whether the source's requests carry a draft flag. Only a
+	// source that has one lets a record's Draft field move it in the order.
+	HasDraft bool
+	// Identity is the request identity of a record from this source, the text
+	// the staged list shows and the key other per-request state uses.
+	Identity func(rec StagedRecord) string
+	// DiscardsSession is the source's discard step: each of its staged
+	// reviews runs in a Claude Code session that niwa watch discard stops
+	// and removes from the agent view before the record's instance and the
+	// record go.
+	DiscardsSession bool
 }
 
-// SourcePlan is one item a source decided on: the source it came from, a key
-// stable across passes, the kind of action (the review kinds: Fresh, Noop,
-// Defer, Continue) and the source's own payload. Only Fresh consumes the
-// staging budget.
-type SourcePlan struct {
-	Source string
-	Key    string
-	Kind   PlanKind
-	Item   any
+// SourceDocuments is the name of the document source: staged /scope sessions
+// for accepted documents (see RecordKindDocument).
+const SourceDocuments = "documents"
+
+// githubIdentity is the PR source's request identity: "owner/repo#number".
+func githubIdentity(rec StagedRecord) string {
+	return HandledIdentity(rec.Owner, rec.Repo, rec.Number)
+}
+
+// documentIdentity is the document source's request identity:
+// "owner/repo:path", the key the document state uses (DocKey).
+func documentIdentity(rec StagedRecord) string {
+	return DocKey(rec.Owner+"/"+rec.Repo, rec.Path)
+}
+
+// sources is the registry: the pull-request source and the document source.
+var sources = map[string]Source{
+	SourceGitHub:    {Name: SourceGitHub, HasDraft: true, Identity: githubIdentity, DiscardsSession: true},
+	SourceDocuments: {Name: SourceDocuments, Identity: documentIdentity, DiscardsSession: true},
+}
+
+// RecordsOf returns the records among recs that belong to the source named
+// name, in their input order.
+func RecordsOf(recs []StagedRecord, name string) []StagedRecord {
+	var out []StagedRecord
+	for _, r := range recs {
+		if SourceOf(r) == name {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// LookupSource returns the registered source named name.
+func LookupSource(name string) (Source, bool) {
+	s, ok := sources[name]
+	return s, ok
+}
+
+// SourceNames returns every registered source name, sorted, for flag help and
+// refusal text.
+func SourceNames() []string {
+	names := make([]string, 0, len(sources))
+	for n := range sources {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SourceOf is the source a record belongs to. A document record (its Kind) is
+// always the document source's, whatever its Source field says, so no
+// document record is ever read as a pull request. Any other record written
+// before the field existed has none and came from github, the only source
+// there was.
+func SourceOf(rec StagedRecord) string {
+	if rec.IsDocument() {
+		return SourceDocuments
+	}
+	if rec.Source == "" {
+		return SourceGitHub
+	}
+	return rec.Source
+}
+
+// RequestIdentity is the request identity of rec through its source. A record
+// naming a source this version doesn't register (a hand-edited file) falls
+// back to the PR identity shape, so listing it never fails.
+func RequestIdentity(rec StagedRecord) string {
+	if s, ok := LookupSource(SourceOf(rec)); ok && s.Identity != nil {
+		return s.Identity(rec)
+	}
+	return githubIdentity(rec)
+}
+
+// recordIsDraft is whether rec counts as a draft in the order: its Draft field,
+// when its source carries a draft flag. An unregistered source's record is
+// taken at its field.
+func recordIsDraft(rec StagedRecord) bool {
+	if s, ok := LookupSource(SourceOf(rec)); ok {
+		return s.HasDraft && rec.Draft
+	}
+	return rec.Draft
+}
+
+// WaitingKey is the key per-request state uses across sources: the source
+// name, a "|", and the request identity. Pause's waiting map is keyed this
+// way, so the same request seen by several paused passes is one entry and
+// two sources can't collide on an identity.
+func WaitingKey(source, identity string) string {
+	return source + "|" + identity
 }

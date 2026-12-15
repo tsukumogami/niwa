@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // The document kinds. Each command's success is its own kind, and every
@@ -53,6 +55,9 @@ const (
 	// KindWatchScheduleStatus is the result of niwa watch schedule status.
 	KindWatchScheduleStatus = "niwa.watch.schedule.status/v1"
 
+	// KindWatchStaged is the result of niwa watch staged.
+	KindWatchStaged = "niwa.watch.staged/v1"
+
 	// KindVerdicts is the removal rule's verdict on each unit, printed by
 	// niwa reap --verdict-only --json.
 	KindVerdicts = "niwa.verdicts/v1"
@@ -60,6 +65,10 @@ const (
 	// KindRetire is the result of niwa retire: the unit was marked and either
 	// removed or kept.
 	KindRetire = "niwa.retire/v1"
+
+	// KindStatePath is the session-state file a session should read, printed
+	// by niwa instance state-path.
+	KindStatePath = "niwa.instance.statepath/v1"
 
 	// KindWatchDecide is the decision niwa watch decide --json prints.
 	KindWatchDecide = "niwa.watch.decide/v1"
@@ -87,6 +96,8 @@ func Kinds() []string {
 		KindWatchScheduleStatus,
 		KindVerdicts,
 		KindRetire,
+		KindWatchStaged,
+		KindStatePath,
 		KindWatchDecide,
 	}
 }
@@ -113,11 +124,13 @@ type Session struct {
 
 // HeldForPerson is a session's hold as a document shows it. Reason and SetAt
 // are left out when the hold's record can't be read, and Unreadable says so.
-// The reason is session-written text that passed Clean.
+// The reason is session-written text that passed Clean. Attribution is who
+// set the hold, left out on a hold recorded without one.
 type HeldForPerson struct {
-	Reason     string `json:"reason,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Reason      string                   `json:"reason,omitempty"`
+	SetAt       string                   `json:"set_at,omitempty"`
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unreadable  bool                     `json:"unreadable,omitempty"`
 }
 
 // The words a session's mode fact takes. SetBy is who set the current mode:
@@ -149,14 +162,20 @@ const (
 )
 
 // ModeFact is a session's current mode as a document shows it. When the
-// session's state record can't be read, only Unreadable is set.
+// session's state record can't be read, only Unreadable is set. Attribution
+// is who set the mode, as niwa placed them: the person or agent behind a
+// change, or dispatch's caller for the dispatch mode; it is left out when the
+// record holds none. Unverified marks a person's change recorded without
+// one, before niwa placed callers: it still reads as a person's.
 type ModeFact struct {
-	Value      string `json:"value,omitempty"`
-	SetBy      string `json:"set_by,omitempty"`
-	Via        string `json:"via,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Value       string                   `json:"value,omitempty"`
+	SetBy       string                   `json:"set_by,omitempty"`
+	Via         string                   `json:"via,omitempty"`
+	SetAt       string                   `json:"set_at,omitempty"`
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unverified  bool                     `json:"unverified,omitempty"`
+	Reason      string                   `json:"reason,omitempty"`
+	Unreadable  bool                     `json:"unreadable,omitempty"`
 }
 
 // Activity is when a person was last active in a session. At is set with State
@@ -238,6 +257,24 @@ type WatchScheduleStatus struct {
 	Schedules  []WatchSchedule           `json:"schedules"`
 	Orphans    []WatchScheduleOrphan     `json:"orphans"`
 	Unreadable []WatchScheduleUnreadable `json:"unreadable"`
+	// Pause is the workspace's pause, read from its pause file with no
+	// network call; left out when the workspace isn't paused or status runs
+	// outside a workspace.
+	Pause *WatchPause `json:"pause,omitempty"`
+	// LastPass is the workspace's last pass, read from its outcome record,
+	// whether or not a schedule is installed, so a pass run by hand reads
+	// back too; left out outside a workspace and before the first pass.
+	LastPass *WatchPass `json:"last_pass,omitempty"`
+}
+
+// WatchPause is a paused workspace: since when, and how many requests the
+// paused passes would have staged or continued. Error is set, and Since and
+// Waiting left out, when the pause file is there but can't be read.
+type WatchPause struct {
+	Paused  bool   `json:"paused"`
+	Since   string `json:"since,omitempty"`
+	Waiting int    `json:"waiting"`
+	Error   string `json:"error,omitempty"`
 }
 
 // WatchSchedule is one installed schedule: what its install record says,
@@ -273,8 +310,11 @@ type WatchPass struct {
 	FailingSince        string `json:"failing_since,omitempty"`
 	Staged              int    `json:"staged"`
 	Deferred            int    `json:"deferred"`
-	WaitingSince        string `json:"waiting_since,omitempty"`
-	Scheduled           bool   `json:"scheduled"`
+	// HeldByLimit is how many new requests the daily staging limit held;
+	// left out when zero.
+	HeldByLimit  int    `json:"held_by_limit,omitempty"`
+	WaitingSince string `json:"waiting_since,omitempty"`
+	Scheduled    bool   `json:"scheduled"`
 }
 
 // WatchScheduleOrphan is a niwa-named unit with no install record.
@@ -288,6 +328,26 @@ type WatchScheduleOrphan struct {
 type WatchScheduleUnreadable struct {
 	Key   string `json:"key"`
 	Error string `json:"error"`
+}
+
+// WatchStaged is the niwa.watch.staged/v1 document: the workspace's staged
+// reviews in priority order. Sessions is present, empty when nothing is
+// staged.
+type WatchStaged struct {
+	Schema   string               `json:"schema"`
+	Sessions []WatchStagedSession `json:"sessions"`
+}
+
+// WatchStagedSession is one staged review: the six columns the text form
+// prints, field for field. Request, Handle and Reason are display text that
+// passed the pass's sanitizer; a reader must not treat them as trusted.
+type WatchStagedSession struct {
+	Source  string `json:"source"`
+	Request string `json:"request"`
+	Handle  string `json:"handle"`
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Open    string `json:"open"`
 }
 
 // Encode writes doc as one JSON object followed by one newline. HTML escaping

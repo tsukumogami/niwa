@@ -19,11 +19,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -192,8 +192,13 @@ func (c decideCaller) who() string {
 // refusal without a session, a process table or koto.
 var (
 	decideCallerAuthority = realDecideCallerAuthority
-	decideStagedAncestry  = readStagedAncestry
-	decideListProcesses   = func(ctx context.Context, root, home string) *removal.Listing {
+	// decideStagedAncestry walks this process's ancestors for one started
+	// with the staged-session marker, so a command a staged session runs
+	// through a wrapper that dropped the variable is still caught.
+	decideStagedAncestry = func() callerplace.AncestryVerdict {
+		return callerplace.EnvAncestry(config.StagedSessionEnv)
+	}
+	decideListProcesses = func(ctx context.Context, root, home string) *removal.Listing {
 		return removal.NewEnv(root, home, os.Getenv("PATH")).ListProcesses(ctx)
 	}
 	decideKillGroup = func(pgid int) error { return syscall.Kill(-pgid, syscall.SIGKILL) }
@@ -409,9 +414,9 @@ func decideCallerCheck(root, cwd string, coord *watch.EligibleCoordinator) (deci
 	if os.Getenv(config.StagedSessionEnv) != "" {
 		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a staged session (%s is set); only the developer or the eligible coordinator decides", config.StagedSessionEnv)
 	}
-	if anc := decideStagedAncestry(); anc.Verdict != ancestryNone {
+	if anc := decideStagedAncestry(); anc.Verdict != callerplace.AncestryNone {
 		detail := anc.Detail
-		if anc.Verdict == ancestryAgent {
+		if anc.Verdict == callerplace.AncestryAgent {
 			return decideCaller{}, refuseDecide(decideNotEligible, "an ancestor of this process is a staged session (%s); only the developer or the eligible coordinator decides", detail)
 		}
 		return decideCaller{}, refuseDecide(decideNotEligible, "niwa can't read this process's ancestors to rule out a staged session (%s)", detail)
@@ -506,7 +511,7 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 			}
 			return ans, nil
 		}
-		if c.Marker == "" && c.Key == "" && readCallerAncestry().Verdict == ancestryNone {
+		if c.Marker == "" && c.Key == "" && callerplace.Ancestry().Verdict == callerplace.AncestryNone {
 			return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
 		}
 		return decideCallerAnswer{}, errors.New("this runs in an agent session whose id niwa can't read")
@@ -534,22 +539,6 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 		return decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + c.RecordID, SessionID: c.RecordID}, nil
 	}
 	return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil
-}
-
-// readStagedAncestry walks this process's ancestors for one started with
-// the staged-session marker, so a command a staged session runs through a
-// wrapper that dropped the variable is still caught.
-func readStagedAncestry() callerAncestry {
-	read := readProcInfo
-	if stop := testhook.AncestryStopPID(); stop > 0 {
-		read = func(pid int) (procInfo, error) {
-			if pid == stop {
-				return procInfo{}, nil
-			}
-			return readProcInfo(pid)
-		}
-	}
-	return walkAncestry(os.Getppid(), read, agentSignals{envNames: map[string]bool{config.StagedSessionEnv: true}})
 }
 
 // takeDecideLock takes the workspace's pass lock, waiting up to

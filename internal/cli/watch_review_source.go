@@ -13,7 +13,7 @@ import (
 // reviewSourceName is the review source's name in the pass's output.
 const reviewSourceName = "reviews"
 
-// reviewSource is the review-request source behind the watch.Source seam. It
+// reviewSource is the review-request source behind the watch.PassSource seam. It
 // wraps the review path as it was before the seam: the poll for pull requests
 // that request the developer's review, the handled set, watch.Decide,
 // stageReview and continueReview. Its state file (.niwa/watch-handled) and
@@ -39,7 +39,7 @@ type reviewSource struct {
 	heads   map[string]string
 }
 
-var _ watch.Source = (*reviewSource)(nil)
+var _ watch.PassSource = (*reviewSource)(nil)
 
 func (s *reviewSource) Name() string { return reviewSourceName }
 
@@ -69,6 +69,16 @@ func (s *reviewSource) requested() map[string]bool {
 		return nil
 	}
 	return requestedIdentities(s.prs)
+}
+
+// polledByIdentity is the poll indexed by PR identity, which the prune
+// refreshes a kept record's open time and draft flag from. It is nil when the
+// poll failed, so the prune refreshes the state only.
+func (s *reviewSource) polledByIdentity() map[string]github.PRRef {
+	if !s.polled {
+		return nil
+	}
+	return polledRequests(s.prs)
 }
 
 // Decide reads the handled set, confirms the current head of every

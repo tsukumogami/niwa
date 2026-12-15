@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -237,7 +238,9 @@ func swapDecideSeams(t *testing.T, f *watchDecideFixture) {
 	decideCallerAuthority = func(string, string) (decideCallerAnswer, error) {
 		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonNoMapping}, nil
 	}
-	decideStagedAncestry = func() callerAncestry { return callerAncestry{Verdict: ancestryNone} }
+	decideStagedAncestry = func() callerplace.AncestryVerdict {
+		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
+	}
 	decideListProcesses = func(context.Context, string, string) *removal.Listing { return &removal.Listing{} }
 	decideKillGroup = func(pg int) error { f.kills = append(f.kills, -pg); return nil }
 	decideKillPID = func(pid int) error { f.kills = append(f.kills, pid); return nil }
@@ -657,10 +660,14 @@ func TestDecideCallerCheckRefusesStagedCallers(t *testing.T) {
 			t.Setenv(config.StagedSessionEnv, "niwa-staged-x")
 		},
 		"staged ancestor": func(t *testing.T, f *watchDecideFixture) {
-			decideStagedAncestry = func() callerAncestry { return callerAncestry{Verdict: ancestryAgent, Detail: "process 9"} }
+			decideStagedAncestry = func() callerplace.AncestryVerdict {
+				return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "process 9"}
+			}
 		},
 		"unreadable ancestry": func(t *testing.T, f *watchDecideFixture) {
-			decideStagedAncestry = func() callerAncestry { return callerAncestry{Verdict: ancestryUnknown, Detail: "process 9"} }
+			decideStagedAncestry = func() callerplace.AncestryVerdict {
+				return callerplace.AncestryVerdict{Verdict: callerplace.AncestryUnknown, Detail: "process 9"}
+			}
 		},
 		"cwd inside the staged instance": func(t *testing.T, f *watchDecideFixture) {
 			chdir(t, filepath.Join(f.inst, "public", "app"))
@@ -1175,7 +1182,7 @@ func TestPruneLeavesADecidedDocumentAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	pruneStagedRecord(context.Background(), &out, f.root, decideTestHandle, f.rec, nil, nil, t.TempDir(), nil, nil)
+	pruneStagedRecord(context.Background(), &out, f.root, decideTestHandle, f.rec, nil, nil, nil, t.TempDir(), nil, nil)
 	if _, err := watch.LoadStagedRecord(f.root, decideTestHandle); err != nil {
 		t.Errorf("the decided record was pruned: %v", err)
 	}

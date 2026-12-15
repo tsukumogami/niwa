@@ -389,6 +389,52 @@ type StagedRecord struct {
 	// head (see FindEligibleCoordinator). Empty when none was found; then
 	// only the developer may decide.
 	EligibleCoordinator *EligibleCoordinator `json:"eligible_coordinator,omitempty"`
+	// Source names the source the record came from, a key into the source
+	// registry (see LookupSource). Empty in a record written before the field
+	// existed, which reads as SourceGitHub, unless Kind marks a document
+	// record, which always reads as SourceDocuments (see SourceOf).
+	Source string `json:"source,omitempty"`
+	// CreatedAt is when the request was opened, as the platform reported it
+	// (RFC 3339): the age the staged list orders by. It is the request's age,
+	// not when niwa staged it, so a PR noticed late still ranks by how long it
+	// has waited. The pass refreshes it from each poll. Empty in a record
+	// written before the field existed; such a record ranks last in its group.
+	CreatedAt string `json:"created_at,omitempty"`
+	// Draft is the pull request's draft flag from the last poll that returned
+	// it. It is not DraftPath, which is the review's own draft file. A draft
+	// lists after every ready request.
+	Draft bool `json:"draft,omitempty"`
+	// State is what the pass's prune last found for the record: StateFresh,
+	// StateStale or StateHalted. The staged list makes no network call, so it
+	// reports this instead of checking. Read it through RecordState.
+	State string `json:"state,omitempty"`
+}
+
+// The review states the prune records on a staged record.
+const (
+	// StateFresh: the freshness check passed (or a new review was just staged).
+	StateFresh = "fresh"
+	// StateStale: the freshness check failed and the record is kept because its
+	// session is still live.
+	StateStale = "stale"
+	// StateHalted: the record's continuation is halted.
+	StateHalted = "halted"
+)
+
+// RecordState is the state a staged list shows for rec. The on-disk halted
+// marker wins over the recorded state, so a continuation that halted after
+// this pass's prune shows as halted at once rather than a pass later. A record
+// written before State existed, or holding a word this version doesn't know,
+// reads as fresh until the next pass writes it.
+func RecordState(rec StagedRecord) string {
+	if rec.ContinuationHalted != "" {
+		return StateHalted
+	}
+	switch rec.State {
+	case StateFresh, StateStale, StateHalted:
+		return rec.State
+	}
+	return StateFresh
 }
 
 // The outcomes niwa watch decide records, in niwa's own words. koto's accept

@@ -17,8 +17,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
-// documentSourceName is the document source's name in the pass's output.
-const documentSourceName = "documents"
+// documentSourceName is the document source's name in the pass's output,
+// the same word its staged records carry and niwa watch discard --source
+// takes.
+const documentSourceName = watch.SourceDocuments
 
 // errDocumentSourceFailed is the pass's error when the document source
 // reported a failure (a repository it couldn't poll, a staging it couldn't
@@ -55,7 +57,7 @@ type documentSource struct {
 	jobsDir string
 }
 
-var _ watch.Source = (*documentSource)(nil)
+var _ watch.PassSource = (*documentSource)(nil)
 
 // newDocumentSource returns the document source when the workspace turns it
 // on, and nil when it doesn't. A pass with the source off removes the
@@ -423,6 +425,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 		ReapKey:        reapKey,
 		SettingsDigest: settingsDigest,
 		Kind:           watch.RecordKindDocument,
+		Source:         watch.SourceDocuments,
 		Path:           p.entry.Path,
 		Commit:         p.entry.Commit,
 		Topic:          p.topic,
@@ -494,15 +497,8 @@ type docPassResult struct {
 
 // runDocumentPlans runs the document source's plans against what the
 // reviews left of the budget, adding its stagings to res.
-func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, budget int, res *watchPassResult) docPassResult {
+func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, plans []watch.SourcePlan, st *passStaging, res *watchPassResult) docPassResult {
 	var dr docPassResult
-	dr.failed = docs.failed
-	plans, err := docs.Decide(ctx)
-	if err != nil {
-		fmt.Fprintf(out, "niwa watch: documents: %s\n", watch.SanitizeErrorLine(err.Error()))
-		dr.failed = true
-		return dr
-	}
 	for _, p := range plans {
 		if p.Kind != watch.Fresh {
 			if err := docs.Commit(ctx, p); err != nil {
@@ -516,12 +512,22 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 		// counts them. A document with nothing left is deferred: it isn't
 		// committed, so its entry stays pending with its head, and the next
 		// pass with room stages it.
-		if res.staged >= budget {
-			fmt.Fprintf(out, "niwa watch: documents: deferred %s:%s: the staged-agent cap and the per-pass bound leave no room this pass; left pending for a later pass\n", dp.entry.Repo, dp.entry.Path)
+		if !st.room(res) {
+			if !st.limitBinds {
+				fmt.Fprintf(out, "niwa watch: documents: deferred %s:%s: the staged-agent cap and the per-pass bound leave no room this pass; left pending for a later pass\n", dp.entry.Repo, dp.entry.Path)
+			}
+			dr.capBlocked = true
+			continue
+		}
+		// With watch_daily_stage_limit set, a document counts toward the
+		// limit as a review does: one ledger entry under its source and key.
+		entry, ok := st.reserve(watch.SourceDocuments, p.Key)
+		if !ok {
 			dr.capBlocked = true
 			continue
 		}
 		if err := docs.Stage(ctx, p); err != nil {
+			st.release(docs.cmd.ErrOrStderr(), entry, dp.entry.Repo+":"+dp.entry.Path)
 			var def *admissionDeferred
 			if errors.Is(err, errAdmissionDeferred) && errors.As(err, &def) {
 				v := def.Verdict

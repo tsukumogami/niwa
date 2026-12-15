@@ -163,6 +163,19 @@ type Config struct {
 	// nothing.
 	PassBegin func(now time.Time) []string
 	PassEnd   func()
+	// Parent, Owner and Ancestors are the orphan path's facts about a
+	// worker a pass classes as idle (orphan.go). Parent reads niwa's lineage
+	// for the worker's parent and the parent's job entry, and is read for
+	// every idle worker; nil reads as no parent niwa can check, which writes
+	// nothing. Owner asks the worker's workspace's question-owner command,
+	// only once the parent is gone for good, on the pass's answer budget and
+	// after every dialog's decision; nil reads as no command configured.
+	// Ancestors walks niwa's lineage above the parent, only on orphaned; nil
+	// reads as a walk that couldn't finish. Package cli supplies all three.
+	// None of them acts, and nothing the orphan path decides starts an act.
+	Parent    func(m Marker) ParentFacts
+	Owner     func(m Marker, parent string, goneSince, now time.Time) OwnerAnswer
+	Ancestors func(m Marker, parent string) AncestorFacts
 }
 
 // TreeQuery names one session whose reading a pass needs, the instance it ran
@@ -212,6 +225,9 @@ type Watcher struct {
 	// sessionReported holds reportSession's messages by session, pruned to
 	// the sessions the last recorded pass read, so it never outgrows them.
 	sessionReported map[string]map[string]bool
+	// orphanUnreadable holds the idle workers whose kept state the orphan
+	// path couldn't read and has said so, once per run.
+	orphanUnreadable map[string]bool
 	// faults holds each kind of listing fault already logged, keyed by the
 	// listing and the kind, so each is logged once per lifetime.
 	faults    map[string]bool
@@ -538,6 +554,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 	// Only a session niwa dispatched is ever decided about, so nothing the
 	// watcher does can reach a session it doesn't watch. The markers' entries
 	// come first, in marker order, so a marker's index is its entry's.
+	var idle []Marker
 	for _, i := range decideOrder(markers, first) {
 		m := markers[i]
 		r := next[m.SessionID]
@@ -553,6 +570,16 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		}
 		for _, d := range w.decide(m, r.Class, endedFree, questions[i], callIDs[i], &host, canAct, now) {
 			values = append(values, d)
+		}
+		if r.Class == ClassTurnEndedIdle {
+			idle = append(idle, m)
+		}
+	}
+	// Idle workers are decided after every dialog, so a crowd of them can't
+	// spend the answer budget a dialog's commands need.
+	for _, m := range idle {
+		if l := w.decideOrphan(m, now); l != nil {
+			values = append(values, *l)
 		}
 	}
 	values = append(values, pass)
@@ -588,6 +615,7 @@ func (w *Watcher) Pass(ctx context.Context) error {
 		delete(w.last, id)
 		delete(w.sizes, id)
 		delete(w.seenLive, id)
+		delete(w.orphanUnreadable, id)
 		if err := RemoveUnstickState(w.cfg.Home, id); err != nil {
 			w.reportOnce(err.Error())
 		}
@@ -611,7 +639,8 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // still stopped (finishPending). A session standing on a dialog goes through
 // the decision table; the first pass on a dialog keeps its first-seen time,
 // and a pass on no dialog drops it. A can't tell pass leaves the state as it
-// is, since it doesn't say the dialog is gone. The attempt count goes back
+// is, since it doesn't say the dialog is gone, though it drops an orphan note
+// as any class other than idle does. The attempt count goes back
 // to zero first when the pass says so (resetAttempts; endedFree says the pass
 // classes the session as a turn that ended with nothing waiting on a
 // person), and for a dialog when a person was active since the latest
@@ -622,7 +651,14 @@ func (w *Watcher) Pass(ctx context.Context) error {
 // then is the table's last row act, which starts the act and writes no line
 // until its outcome is drained.
 func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID string, host **hostHistory, canAct bool, now time.Time) []DecisionLine {
-	if w.actor.holds(m.SessionID) || class == ClassCantTell {
+	if w.actor.holds(m.SessionID) {
+		return nil
+	}
+	if class == ClassCantTell {
+		// A can't tell pass leaves the dialog state as it is, but like any
+		// class other than idle it drops an orphan note, so a worker that
+		// is idle again waits its own 10 minutes.
+		w.dropOrphanNote(m, now)
 		return nil
 	}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
@@ -637,6 +673,12 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	}
 	var lines []DecisionLine
 	changed := st.resetAttempts(endedFree, now)
+	if class != ClassTurnEndedIdle && st.Orphan != nil {
+		// A worker that leaves the idle class drops its note, so a later
+		// idle spell waits its own 10 minutes.
+		st.Orphan = nil
+		changed = true
+	}
 	if !st.InFlight.IsZero() {
 		lines = append(lines, w.recoverLostAct(m, class, &st, now)...)
 		changed = true
@@ -751,6 +793,18 @@ func (w *Watcher) hostFor(host **hostHistory) *hostHistory {
 }
 
 // writeState writes m's session's kept state, reporting a write that fails.
+// dropOrphanNote removes the session's orphan note, if it has one. A state
+// that can't be read is left alone; the idle path reports it.
+func (w *Watcher) dropOrphanNote(m Marker, now time.Time) {
+	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
+	if err != nil || st.Orphan == nil {
+		return
+	}
+	st.Orphan = nil
+	st.Updated = now
+	w.writeState(m, st)
+}
+
 func (w *Watcher) writeState(m Marker, st UnstickState) bool {
 	if err := WriteUnstickState(w.cfg.Home, m.SessionID, st); err != nil {
 		w.reportOnce(err.Error())
@@ -1394,4 +1448,63 @@ func fillIn(ctx context.Context, cfg Config) {
 			fmt.Fprintf(cfg.Log, "niwa observe: %v\n", err)
 		}
 	}
+}
+
+// decideOrphan is the orphan path for m's session, which the pass classed as
+// idle, and returns the line it writes, nil when nothing changed. It reads
+// the session's kept state again, after decide wrote it, and writes it only
+// when the note changes. A session with an act on it, in flight or owed a
+// wake, is left to that act. A state that can't be read writes a
+// state-unreadable line once per observer run and is left as it is.
+func (w *Watcher) decideOrphan(m Marker, now time.Time) *DecisionLine {
+	if w.actor.holds(m.SessionID) {
+		return nil
+	}
+	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
+	if err != nil {
+		if w.orphanUnreadable[m.SessionID] {
+			return nil
+		}
+		if w.orphanUnreadable == nil {
+			w.orphanUnreadable = map[string]bool{}
+		}
+		w.orphanUnreadable[m.SessionID] = true
+		return &DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: ClassTurnEndedIdle, Decision: DecisionCantTell, Reason: WhyStateUnreadable}
+	}
+	delete(w.orphanUnreadable, m.SessionID)
+	if !st.InFlight.IsZero() || st.PendingWake != nil {
+		return nil
+	}
+	in := OrphanInput{Kept: st.Orphan, Now: now}
+	if w.cfg.Parent != nil {
+		in.Parent = w.cfg.Parent(m)
+	} else {
+		in.Parent = ParentFacts{OK: true}
+	}
+	if w.cfg.Owner != nil {
+		in.Owner = func(parent string, goneSince time.Time) OwnerAnswer {
+			return w.cfg.Owner(m, parent, goneSince, now)
+		}
+	}
+	if w.cfg.Ancestors != nil {
+		in.Ancestors = func(parent string) AncestorFacts {
+			return w.cfg.Ancestors(m, parent)
+		}
+	}
+	r := DecideOrphan(in)
+	if !r.changedFrom(st.Orphan) {
+		if st.Orphan != nil && !st.Orphan.GoneSince.Equal(r.GoneSince) {
+			st.Orphan.GoneSince = r.GoneSince
+			st.Updated = now
+			w.writeState(m, st)
+		}
+		return nil
+	}
+	st.Orphan = r.note()
+	st.Updated = now
+	// A note that can't be kept is reported, and the line comes again on
+	// the next pass that can't compare against it.
+	w.writeState(m, st)
+	l := r.line(m, st.Attempts, now)
+	return &l
 }

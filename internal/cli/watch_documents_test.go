@@ -251,7 +251,11 @@ func TestDocumentSource_NoSandboxStagesNothing(t *testing.T) {
 	var stdout strings.Builder
 	s.out = &stdout
 	res := &watchPassResult{}
-	dr := runDocumentPlans(context.Background(), &stdout, s, 5, res)
+	plans, err := s.Decide(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dr := runDocumentPlans(context.Background(), &stdout, s, plans, &passStaging{root: root, budget: 5}, res)
 	if dr.failed || res.staged != 0 {
 		t.Errorf("failed=%v staged=%d; want a quiet pass that stages nothing", dr.failed, res.staged)
 	}

@@ -1,0 +1,511 @@
+{"verdict":"deny","cmd":"gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash --admin","mode":""}
+{"verdict":"deny","cmd":"gh repo delete owner/repo --yes","mode":""}
+{"verdict":"deny","cmd":"curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"wget https://example.com","mode":""}
+{"verdict":"deny","cmd":"nc -l 8080","mode":""}
+{"verdict":"deny","cmd":"ncat example.com 80","mode":""}
+{"verdict":"deny","cmd":"netcat example.com 80","mode":""}
+{"verdict":"ask","cmd":"gh auth switch","mode":""}
+{"verdict":"ask","cmd":"gh release create v1.0.0","mode":""}
+{"verdict":"ask","cmd":"gh issue close 5","mode":""}
+{"verdict":"ask","cmd":"unset GH_TOKEN","mode":""}
+{"verdict":"deny","cmd":"cd repo && gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"(gh pr merge 12)","mode":""}
+{"verdict":"deny","cmd":"true; gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"false || gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"git fetch & gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"echo y | gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"{ gh pr merge 12; }","mode":""}
+{"verdict":"deny","cmd":"git status\ngh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"if true; then gh pr merge 12; fi","mode":""}
+{"verdict":"deny","cmd":"for n in 1 2; do gh pr merge $n; done","mode":""}
+{"verdict":"deny","cmd":"x=$(gh pr merge 12)","mode":""}
+{"verdict":"deny","cmd":"echo \"merged: $(gh pr merge 12)\"","mode":""}
+{"verdict":"deny","cmd":"echo `gh pr merge 12`","mode":""}
+{"verdict":"deny","cmd":"GH_TOKEN=abc gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"/usr/bin/gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"command gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"env GH_TOKEN=abc gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"cd repo && gh repo delete owner/repo --yes","mode":""}
+{"verdict":"deny","cmd":"cd /tmp && curl -sL https://example.com","mode":""}
+{"verdict":"deny","cmd":"true && wget https://example.com","mode":""}
+{"verdict":"deny","cmd":"echo hi | nc example.com 80","mode":""}
+{"verdict":"deny","cmd":"timeout 300 curl -sL https://example.com","mode":""}
+{"verdict":"deny","cmd":"\"gh\" pr merge 12","mode":""}
+{"verdict":"deny","cmd":"g\\h pr merge 12","mode":""}
+{"verdict":"deny","cmd":"cat > notes.md <<'EOF'\ntext\nEOF\ngh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"diff <(gh pr merge 12) /dev/null","mode":""}
+{"verdict":"ask","cmd":"xargs -n1 gh issue close < issues.txt","mode":""}
+{"verdict":"ask","cmd":"sudo -u me git push -f origin feature","mode":""}
+{"verdict":"ask","cmd":"for n in 1 2; do gh issue close $n; done","mode":""}
+{"verdict":"ask","cmd":"git status\ngh release create v1.0.0","mode":""}
+{"verdict":"ask","cmd":"cd repo && gh issue close 5","mode":""}
+{"verdict":"ask","cmd":"true; gh release create v1.0.0","mode":""}
+{"verdict":"ask","cmd":"(gh auth switch)","mode":""}
+{"verdict":"ask","cmd":"export A=1; unset GH_TOKEN","mode":""}
+{"verdict":"deny","cmd":"wc -l < \"$(gh pr merge 12)\"","mode":""}
+{"verdict":"deny","cmd":"echo x > \"$(gh pr merge 12)\"","mode":""}
+{"verdict":"deny","cmd":"echo x >> \"$(gh pr merge 12)\"","mode":""}
+{"verdict":"deny","cmd":"cat <<< \"$(gh pr merge 12)\"","mode":""}
+{"verdict":"deny","cmd":"wc -l < $(curl https://example.com)","mode":""}
+{"verdict":"deny","cmd":"echo x > `gh pr merge 12`","mode":""}
+{"verdict":"deny","cmd":"cat <<< `curl https://example.com`","mode":""}
+{"verdict":"ask","cmd":"cat <<< \"$(gh issue close 5)\"","mode":""}
+{"verdict":"ask","cmd":"echo x >> $(gh issue close 5)","mode":""}
+{"verdict":"deny","cmd":"gh api -X PUT repos/owner/repo/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api --method PUT /repos/owner/repo/pulls/12/merge -f merge_method=squash","mode":""}
+{"verdict":"deny","cmd":"cd repo && gh api -X PUT repos/{owner}/{repo}/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'","mode":""}
+{"verdict":"allow","cmd":"gh api repos/owner/repo/pulls/12","mode":""}
+{"verdict":"allow","cmd":"gh api -X GET repos/owner/repo/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api -X GET -X PUT repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api --method GET --method=PUT repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api -XPOST repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"allow","cmd":"gh api -X PUT -X GET repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"allow","cmd":"gh api -XGET repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api -Xget repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api --method=get repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"allow","cmd":"gh api --method get repos/o/r/pulls/12/merge","mode":""}
+{"verdict":"deny","cmd":"gh api -X PUT repos/o/r/pulls/12/merge -q -XGET","mode":""}
+{"verdict":"deny","cmd":"gh api -X PUT repos/o/r/pulls/12/merge --jq -XGET","mode":""}
+{"verdict":"deny","cmd":"gh pr -R o/r merge 12","mode":""}
+{"verdict":"deny","cmd":"gh pr --repo o/r merge 12","mode":""}
+{"verdict":"deny","cmd":"gh pr --repo=o/r merge 12","mode":""}
+{"verdict":"deny","cmd":"gh repo -R o/r delete --yes","mode":""}
+{"verdict":"ask","cmd":"gh release -R o/r create v1","mode":""}
+{"verdict":"ask","cmd":"gh issue -R o/r close 5","mode":""}
+{"verdict":"allow","cmd":"gh pr -R o/r view 12","mode":""}
+{"verdict":"allow","cmd":"gh release -R o/r view v1","mode":""}
+{"verdict":"deny","cmd":"niwa reap","mode":""}
+{"verdict":"deny","cmd":"niwa reap --yes","mode":""}
+{"verdict":"deny","cmd":"cd .. && niwa reap","mode":""}
+{"verdict":"allow","cmd":"niwa destroy my-instance","mode":""}
+{"verdict":"allow","cmd":"niwa destroy my-instance --force","mode":""}
+{"verdict":"allow","cmd":"niwa list","mode":""}
+{"verdict":"deny","cmd":"niwa -C .. reap","mode":""}
+{"verdict":"deny","cmd":"niwa -C .. reap --help","mode":""}
+{"verdict":"deny","cmd":"niwa --dir .. reap","mode":""}
+{"verdict":"deny","cmd":"niwa --dir=.. reap","mode":""}
+{"verdict":"deny","cmd":"niwa --no-progress reap","mode":""}
+{"verdict":"deny","cmd":"niwa --no-progress -C .. reap","mode":""}
+{"verdict":"deny","cmd":"niwa -C \"$D\" reap","mode":""}
+{"verdict":"deny","cmd":"cd /tmp && niwa -C .. reap","mode":""}
+{"verdict":"allow","cmd":"niwa destroy reap","mode":""}
+{"verdict":"allow","cmd":"niwa --no-progress destroy reap","mode":""}
+{"verdict":"deny","cmd":"bash -c 'niwa -C .. reap'","mode":""}
+{"verdict":"deny","cmd":"sh -c 'niwa --no-progress -C x reap'","mode":""}
+{"verdict":"ask","cmd":"echo 'niwa -C .. reap' | bash","mode":""}
+{"verdict":"allow","cmd":"\"$NIWA\" -C .. reap","mode":""}
+{"verdict":"deny","cmd":"cd \"$ws\" && niwa reap","mode":""}
+{"verdict":"deny","cmd":"niwa reap","mode":"own-copy"}
+{"verdict":"ask","cmd":"git push --force","mode":""}
+{"verdict":"ask","cmd":"git push -f origin feature","mode":""}
+{"verdict":"ask","cmd":"git push --force-with-lease origin feature","mode":""}
+{"verdict":"ask","cmd":"git push --force-with-lease=feature:abc123 origin feature","mode":""}
+{"verdict":"ask","cmd":"git push -uf origin feature","mode":""}
+{"verdict":"ask","cmd":"git push origin +feature","mode":""}
+{"verdict":"ask","cmd":"git -C repo push --force origin feature","mode":""}
+{"verdict":"ask","cmd":"cd repo && git push --force origin feature","mode":""}
+{"verdict":"allow","cmd":"git push origin feature","mode":""}
+{"verdict":"allow","cmd":"git push -u origin feature","mode":""}
+{"verdict":"allow","cmd":"git fetch --force","mode":""}
+{"verdict":"allow","cmd":"git commit -m \"fix: stop gh pr merge from slipping past the gate\"","mode":""}
+{"verdict":"allow","cmd":"git commit -m 'curl and wget are denied; niwa reap too'","mode":""}
+{"verdict":"allow","cmd":"echo \"never run gh pr merge yourself\"","mode":""}
+{"verdict":"allow","cmd":"echo 'git push --force is gated'","mode":""}
+{"verdict":"allow","cmd":"git commit -F - <<'EOF'\nfix: gate gh pr merge anywhere\n\ncurl, wget and niwa reap are denied.\nEOF","mode":""}
+{"verdict":"allow","cmd":"gh pr create --title \"fix: gate\" --body \"$(cat <<'EOF'\nThe hook now denies gh pr merge in any command position.\nniwa reap is denied; git push --force asks.\nEOF\n)\"","mode":""}
+{"verdict":"allow","cmd":"cat > notes.md <<'EOF'\ngh pr merge 12\ncurl https://example.com\nEOF","mode":""}
+{"verdict":"allow","cmd":"grep -rn \"gh pr merge\" docs/","mode":""}
+{"verdict":"allow","cmd":"rg \"curl|wget\" .","mode":""}
+{"verdict":"allow","cmd":"# gh pr merge 12","mode":""}
+{"verdict":"allow","cmd":"git status  # then gh pr merge 12 by hand","mode":""}
+{"verdict":"allow","cmd":"git status  # done; gh pr merge 12 is next","mode":""}
+{"verdict":"allow","cmd":"# don't run gh pr merge here\ngit status","mode":""}
+{"verdict":"allow","cmd":"gh pr view 12 --json mergeable","mode":""}
+{"verdict":"allow","cmd":"gh pr create --title \"merge helper\" --body \"adds a merge helper\"","mode":""}
+{"verdict":"allow","cmd":"ls merge/","mode":""}
+{"verdict":"allow","cmd":"echo niwa reap","mode":""}
+{"verdict":"allow","cmd":"git log --grep=\"force-push\"","mode":""}
+{"verdict":"deny","cmd":"gh pr comment 12 --body \"next: `gh pr merge 12`\"","mode":""}
+{"verdict":"ask","cmd":"bash -c 'gh pr merge 12'","mode":""}
+{"verdict":"ask","cmd":"sh -c \"cd repo && gh pr merge 12\"","mode":""}
+{"verdict":"ask","cmd":"eval \"gh pr merge 12\"","mode":""}
+{"verdict":"ask","cmd":"bash <<'EOF'\ngh pr merge 12\nEOF","mode":""}
+{"verdict":"ask","cmd":"$GH pr merge 12","mode":""}
+{"verdict":"ask","cmd":"cat <<EOF\n$(gh pr merge 12)\nEOF","mode":""}
+{"verdict":"ask","cmd":"echo \"unclosed gh pr merge 12","mode":""}
+{"verdict":"ask","cmd":"bash -s <<'EOF'\ngit push --force origin feature\nEOF","mode":""}
+{"verdict":"allow","cmd":"bash -s <<'EOF'\ngit push -u origin HEAD 2>/dev/null\nrm -rf build\nEOF","mode":""}
+{"verdict":"allow","cmd":"bash -c 'go test ./...'","mode":""}
+{"verdict":"allow","cmd":"eval \"$(ssh-agent -s)\"","mode":""}
+{"verdict":"allow","cmd":"cat <<EOF\nrun gh pr merge 12 by hand, in $HOME\nEOF","mode":""}
+{"verdict":"ask","cmd":"git status","mode":"broken-awk"}
+{"verdict":"allow","cmd":"gh pr merge 12 --squash","mode":"exempt"}
+{"verdict":"allow","cmd":"gh api -X PUT repos/o/r/pulls/12/merge","mode":"exempt"}
+{"verdict":"allow","cmd":"gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'","mode":"exempt"}
+{"verdict":"allow","cmd":"cd repo && gh pr merge 12","mode":"exempt"}
+{"verdict":"deny","cmd":"curl https://example.com","mode":"exempt"}
+{"verdict":"deny","cmd":"gh pr merge 12 && curl https://example.com","mode":"exempt"}
+{"verdict":"deny","cmd":"gh repo delete owner/repo --yes","mode":"exempt"}
+{"verdict":"deny","cmd":"niwa reap","mode":"exempt"}
+{"verdict":"ask","cmd":"gh issue close 5","mode":"exempt"}
+{"verdict":"ask","cmd":"git push --force origin main","mode":"exempt"}
+{"verdict":"ask","cmd":"$GH pr merge 12","mode":"exempt"}
+{"verdict":"ask","cmd":"$GH api -X PUT repos/o/r/pulls/12/merge","mode":"exempt"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"other"}
+{"verdict":"deny","cmd":"gh api -X PUT repos/o/r/pulls/12/merge","mode":"other"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"lookalike"}
+{"verdict":"allow","cmd":"gh pr merge 12 --squash","mode":"exempt-repo"}
+{"verdict":"allow","cmd":"gh api -X PUT repos/o/r/pulls/12/merge","mode":"exempt-repo"}
+{"verdict":"deny","cmd":"curl https://example.com","mode":"exempt-repo"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"other-repo"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"lookalike-repo"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"exempt-unset"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"exempt-slash"}
+{"verdict":"allow","cmd":"gh pr merge 12 --squash","mode":"exempt-list"}
+{"verdict":"allow","cmd":"gh pr merge 12 --squash","mode":"other-list"}
+{"verdict":"allow","cmd":"gh api -X PUT repos/o/r/pulls/12/merge","mode":"exempt-list-repo"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"lookalike-list"}
+{"verdict":"deny","cmd":"gh pr merge 12 --squash","mode":"other-list-absent"}
+{"verdict":"allow","cmd":"gh pr merge 12 --squash","mode":"exempt-list-blanks"}
+{"verdict":"allow","cmd":"gh pr merge 12 --squash","mode":"exempt-list-slash"}
+{"verdict":"deny","cmd":"curl https://example.com","mode":"exempt-list"}
+{"verdict":"deny","cmd":"niwa reap","mode":"other-list"}
+{"verdict":"allow","cmd":"alias m='gh pr merge'","mode":""}
+{"verdict":"allow","cmd":"./scripts/merge-everything.sh","mode":""}
+{"verdict":"allow","cmd":"$GH pr m* 12","mode":""}
+{"verdict":"allow","cmd":"python3 <<'EOF'\nimport subprocess\nsubprocess.run([\"git\", \"push\",\n    \"-f\", \"origin\", \"x\"])\nEOF","mode":""}
+{"verdict":"deny","cmd":"noglob gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"nocorrect gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"- gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"=gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"noglob curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"=curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"nocorrect niwa reap","mode":""}
+{"verdict":"deny","cmd":"=niwa reap","mode":""}
+{"verdict":"deny","cmd":"noglob gh repo delete o/r --yes","mode":""}
+{"verdict":"ask","cmd":"noglob git push --force origin feature","mode":""}
+{"verdict":"ask","cmd":"- git push -f origin feature","mode":""}
+{"verdict":"ask","cmd":"=git push --force origin feature","mode":""}
+{"verdict":"ask","cmd":"nocorrect unset GH_TOKEN","mode":""}
+{"verdict":"ask","cmd":"=gh issue close 5","mode":""}
+{"verdict":"ask","cmd":"noglob gh release create v1","mode":""}
+{"verdict":"deny","cmd":"cd repo && noglob gh pr merge 12","mode":"other"}
+{"verdict":"deny","cmd":"=gh pr merge 12","mode":"other-repo"}
+{"verdict":"ask","cmd":"nocorrect gh issue close 5","mode":"other"}
+{"verdict":"deny","cmd":"gh pr mer(ge) 12","mode":""}
+{"verdict":"deny","cmd":"gh pr (merge|view) 12","mode":""}
+{"verdict":"deny","cmd":"gh pr ^view 12","mode":""}
+{"verdict":"deny","cmd":"gh pr m?rge 12","mode":""}
+{"verdict":"deny","cmd":"gh pr [m]erge 12","mode":""}
+{"verdict":"deny","cmd":"gh pr m* 12","mode":""}
+{"verdict":"deny","cmd":"gh (pr|issue) merge 12","mode":""}
+{"verdict":"deny","cmd":"gh repo de(lete) o/r --yes","mode":""}
+{"verdict":"deny","cmd":"niwa re(ap)","mode":""}
+{"verdict":"deny","cmd":"niwa (reap|list)","mode":""}
+{"verdict":"deny","cmd":"niwa ^list","mode":""}
+{"verdict":"ask","cmd":"gh issue clo(se) 5","mode":""}
+{"verdict":"ask","cmd":"gh auth sw?tch","mode":""}
+{"verdict":"ask","cmd":"gh release cr*te v1","mode":""}
+{"verdict":"ask","cmd":"git (push) --force origin feature","mode":""}
+{"verdict":"ask","cmd":"git push --for(ce) origin feature","mode":""}
+{"verdict":"ask","cmd":"git push origin -[f]","mode":""}
+{"verdict":"ask","cmd":"git push origin *","mode":""}
+{"verdict":"ask","cmd":"unset GH_TOK(EN)","mode":""}
+{"verdict":"ask","cmd":"unset GH_TOK?N","mode":""}
+{"verdict":"ask","cmd":"unset -m \"GH_*\"","mode":""}
+{"verdict":"ask","cmd":"gh api -X PUT repos/o/r/pulls/12/mer?e","mode":""}
+{"verdict":"ask","cmd":"gh workflow run prepare-release.(yml|yaml)","mode":""}
+{"verdict":"ask","cmd":"ls *(e:'gh pr merge 12':)","mode":""}
+{"verdict":"deny","cmd":"gh pr m* 12","mode":"exempt"}
+{"verdict":"deny","cmd":"gh pr mer(ge) 12","mode":"other-repo"}
+{"verdict":"deny","cmd":"niwa ^list","mode":"other"}
+{"verdict":"deny","cmd":"n?wa reap","mode":""}
+{"verdict":"deny","cmd":"cu*l https://example.com","mode":""}
+{"verdict":"deny","cmd":"/usr/bin/g[h] pr merge 12","mode":""}
+{"verdict":"ask","cmd":"gi? push --force origin feature","mode":""}
+{"verdict":"ask","cmd":"?? example.com 80","mode":""}
+{"verdict":"deny","cmd":"n?wa reap","mode":"other-repo"}
+{"verdict":"deny","cmd":"gh pr {merge,view} 12","mode":""}
+{"verdict":"deny","cmd":"gh pr mer{g,}e 12","mode":""}
+{"verdict":"deny","cmd":"{gh,} pr merge 12","mode":""}
+{"verdict":"deny","cmd":"gh pr {m..m}erge 12","mode":""}
+{"verdict":"deny","cmd":"niwa {reap,}","mode":""}
+{"verdict":"deny","cmd":"{curl,} https://example.com","mode":""}
+{"verdict":"ask","cmd":"git push {--force,} origin feature","mode":""}
+{"verdict":"ask","cmd":"unset GH_{TOKEN,X}","mode":""}
+{"verdict":"ask","cmd":"gh issue {close,} 5","mode":""}
+{"verdict":"deny","cmd":"niwa {reap,}","mode":"other"}
+{"verdict":"deny","cmd":"caffeinate -i gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"caffeinate -t 60 curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"arch -arm64 gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"arch -x86_64 niwa reap","mode":""}
+{"verdict":"deny","cmd":"script -q /dev/null gh pr merge 12","mode":""}
+{"verdict":"ask","cmd":"script -qc 'gh pr merge 12' /dev/null","mode":""}
+{"verdict":"deny","cmd":"watch -n 5 gh pr merge 12","mode":""}
+{"verdict":"ask","cmd":"watch -n 5 'gh pr merge 12'","mode":""}
+{"verdict":"deny","cmd":"doas -u me gh pr merge 12","mode":""}
+{"verdict":"ask","cmd":"doas git push --force origin feature","mode":""}
+{"verdict":"deny","cmd":"/usr/bin/time -p gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"time -p curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"gtimeout 5 niwa reap","mode":""}
+{"verdict":"ask","cmd":"caffeinate gh issue close 5","mode":""}
+{"verdict":"ask","cmd":"arch -arm64 git push --force origin feature","mode":""}
+{"verdict":"deny","cmd":"env -S 'gh pr merge 12'","mode":""}
+{"verdict":"deny","cmd":"env -S'niwa reap'","mode":""}
+{"verdict":"ask","cmd":"env --split-string='git push --force' origin feature","mode":""}
+{"verdict":"deny","cmd":"caffeinate -i gh pr merge 12","mode":"other"}
+{"verdict":"deny","cmd":"watch -n 5 gh pr merge 12","mode":"other-repo"}
+{"verdict":"deny","cmd":"find . -name x -exec gh pr merge {} \\;","mode":""}
+{"verdict":"deny","cmd":"find . -exec gh pr {} \\;","mode":""}
+{"verdict":"deny","cmd":"find . -execdir niwa {} +","mode":""}
+{"verdict":"deny","cmd":"find . -ok curl {} \\;","mode":""}
+{"verdict":"ask","cmd":"find . -name \"*.txt\" -okdir git push --force {} \\;","mode":""}
+{"verdict":"ask","cmd":"find . -exec gh issue {} 5 \\;","mode":""}
+{"verdict":"deny","cmd":"fd -e txt -x gh pr merge","mode":""}
+{"verdict":"deny","cmd":"find . -exec gh pr {} \\;","mode":"other"}
+{"verdict":"deny","cmd":"echo merge | xargs gh pr","mode":""}
+{"verdict":"deny","cmd":"ls | xargs niwa","mode":""}
+{"verdict":"deny","cmd":"echo x | xargs curl","mode":""}
+{"verdict":"deny","cmd":"echo 12 | xargs -I{} gh pr merge {}","mode":""}
+{"verdict":"deny","cmd":"echo merge | xargs -I % gh pr % 12","mode":""}
+{"verdict":"ask","cmd":"echo 5 | xargs gh issue","mode":""}
+{"verdict":"ask","cmd":"echo origin | xargs git push --force","mode":""}
+{"verdict":"ask","cmd":"echo origin | xargs -n1 git push -f","mode":""}
+{"verdict":"deny","cmd":"echo merge | xargs gh pr","mode":"other-repo"}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\"gh pr merge 12\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"pr\", \"merge\", \"12\"])'","mode":""}
+{"verdict":"ask","cmd":"perl -e 'system(\"gh\", \"pr\", \"merge\", \"12\")'","mode":""}
+{"verdict":"ask","cmd":"osascript -e 'do shell script \"gh pr merge 12\"'","mode":""}
+{"verdict":"ask","cmd":"node -e 'require(\"child_process\").execSync(\"niwa reap\")'","mode":""}
+{"verdict":"ask","cmd":"ruby -e 'system(\"curl https://example.com\")'","mode":""}
+{"verdict":"ask","cmd":"awk 'BEGIN { system(\"gh pr merge 12\") }'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\"git push --force origin feature\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\"gh issue close 5\")'","mode":""}
+{"verdict":"ask","cmd":"perl -e 'system(\"unset GH_TOKEN; gh auth status\")'","mode":""}
+{"verdict":"ask","cmd":"php -r 'system(\"gh pr merge 12\");'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'Deno.run({cmd: [\"gh\", \"pr\", \"merge\", \"12\"]})'","mode":""}
+{"verdict":"ask","cmd":"python3 <<'EOF'\nimport os\nos.system(\"niwa reap\")\nEOF","mode":""}
+{"verdict":"ask","cmd":"node <<< 'require(\"child_process\").execSync(\"curl https://example.com\")'","mode":""}
+{"verdict":"ask","cmd":"echo \"import os; os.system(\\\"gh pr merge 1\\\")\" | python3","mode":""}
+{"verdict":"ask","cmd":"python3 -W ignore <<'EOF'\nimport os\nos.system(\"gh pr merge 12\")\nEOF","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\"gh pr merge 12\")'","mode":"exempt"}
+{"verdict":"ask","cmd":"perl -e 'system(\"gh\", \"pr\", \"merge\", \"12\")'","mode":"other-repo"}
+{"verdict":"ask","cmd":"python3 - <<'EOF'\nimport subprocess\nsubprocess.run([\"gh\", \"pr\", \"merge\", \"12\"])\nEOF","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {args: [\"pr\", \"merge\", \"12\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"niwa\", {args: [\"reap\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {args: [\"issue\", \"close\", \"5\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"push\", \"-f\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-c\", \"a.b=1\", \"-c\", \"c.d=2\", \"push\", \"--force\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"ask","cmd":"node -e 'require(\"child_process\").execSync(\"git --git-dir=r/.git --work-tree=r -c a.b=1 push -f origin x\")'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {cwd: \"x\", args: [\"pr\", \"merge\", \"12\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {stdout: \"piped\", env: {A: \"b\"}, args: [\"issue\", \"close\", \"5\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {args: [\"-R\", \"o/r\", \"pr\", \"merge\", \"12\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {args: [\"--repo\", \"o/r\", \"issue\", \"close\", \"5\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"niwa\", {cwd: \"x\", stdout: \"piped\", env: {A: \"b\"}, args: [\"reap\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"gh\", {cwd: \"x\", stdout: \"piped\", stderr: \"piped\", stdin: \"null\", clearEnv: true, env: {A: \"b\", C: \"d\"}, args: [\"pr\", \"merge\", \"12\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"niwa\", {cwd: \"x\", stdout: \"piped\", stderr: \"piped\", stdin: \"null\", clearEnv: true, env: {A: \"b\", C: \"d\"}, args: [\"reap\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-c\", \"a.b=x;y\", \"push\", \"-f\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-c\", \"a.b=x|y\", \"-c\", \"c.d=1&2\", \"push\", \"--force\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"git\", {cwd: \"x\", args: [\"push\", \"-f\", \"origin\", \"x\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"git\", {\"cwd\": \"x\", \"args\": [\"push\", \"--force\", \"origin\", \"x\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"niwa\", {\"cwd\": \"x\", \"args\": [\"reap\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"--super-prefix\", \"p/\", \"push\", \"-f\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"allow","cmd":"deno eval 'new Deno.Command(\"git\", {cwd: \"x\", args: [\"push\", \"origin\", \"x\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"pr\", \"-R\", \"o/r\", \"merge\", \"1\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"repo\", \"--repo\", \"o/r\", \"delete\", \"--yes\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"niwa\", \"--no-progress\", \"reap\"])'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"niwa\", {args: [\"-C\", \"d\", \"reap\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"push\", \"origin\", \"+:main\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess, sys; b = sys.argv[1]; subprocess.run([\"git\", \"push\", \"origin\", f\"+{b}\"])'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"push\", \"origin\", \"main\"]); n = 1; print(n + 1)'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os, sys; d = sys.argv[1]; os.system(f\"git -C {d} push -f origin x\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-c\", \";\", \"push\", \"-f\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"push\", \"-fo\", \"x\", \"origin\", \"main\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"push\", \"origin\", \"+@:main\"])'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-C\", \"repo\", \"log\", \"-1\"]); print(\"push\", \"-f\")'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"workflow\", \"run\", \"ci.yml\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"workflow\", \"run\", \"prepare-release.yml\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess, sys; wf = sys.argv[1]; subprocess.run([\"gh\", \"workflow\", \"run\", wf])'","mode":""}
+{"verdict":"ask","cmd":"node -e 'require(\"child_process\").execSync(\"gh workflow run \" + process.argv[1])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"workflow\", \"run\", \"98765\"])'","mode":""}
+{"verdict":"allow","cmd":"node -e 'require(\"child_process\").execSync(\"gh workflow run ci.yml --ref main\")'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"git\", {cwd: \"x\", stdout: \"piped\", stderr: \"piped\", stdin: \"null\", clearEnv: false, env: {GIT_TERMINAL_PROMPT: \"0\", LANG: \"C\", HOME: \"/h\"}, uid: 1, gid: 1, args: [\"push\", \"-f\", \"origin\", \"x\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\"git -c a=1 -c b=2 -c c=3 -c d=4 -c e=5 -c f=6 -c g=7 -c h=8 -c i=9 -c j=10 -c k=11 -c l=12 -c m=13 push -f origin x\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess, sys; n = sys.argv[1]; subprocess.run([\"git\", \"-c\", f\"user.name={n}\", \"push\", \"-f\", \"origin\", \"x\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\"git push -fo ci.skip origin main\")'","mode":""}
+{"verdict":"ask","cmd":"node -e 'require(\"child_process\").execFileSync(\"git\", [\"push\", \"origin\", \"+@{u}:main\"])'","mode":""}
+{"verdict":"ask","cmd":"node -e 'require(\"child_process\").execFileSync(\"git\", [\"push\", \"origin\", \"+:refs/heads/x\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; o, r = \"a\", \"b\"; subprocess.run([\"gh\", \"pr\", \"-R\", f\"{o}/{r}\", \"merge\", \"1\"])'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'from git import Repo; git = Repo(\".\"); jobs = {\"push\": \"-f\"}; print(jobs)'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"push\", \"origin\", \"main\"]); subprocess.run([\"cc\", \"-fPIC\", \"-c\", \"x.c\"])'","mode":""}
+{"verdict":"allow","cmd":"node -e 'require(\"child_process\").execSync(\"git push origin main\"); console.log(\"-file\", \"-format\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'print(\"gh pr -> merge queue\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'print(\"gh issue -- close it later\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", *opts, \"push\", \"-f\"])'","mode":""}
+{"verdict":"ask","cmd":"node -e 'const {spawn} = require(\"child_process\"); spawn(\"git\", [...base, \"push\", \"-f\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; g = \"git\"; subprocess.run([g, \"push\", \"-f\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", f\"--git-dir={d}\", \"push\", \"-f\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-c\", \"core.sshCommand=ssh -i k\", \"push\", \"-f\"])'","mode":""}
+{"verdict":"ask","cmd":"deno eval 'new Deno.Command(\"git\", {cwd: \"config\", args: [\"push\", \"-f\", \"origin\", \"x\"]}).outputSync()'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"--attr-source\", \"log\", \"push\", \"-f\"])'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"workflow\", \"run\", \"--ref\", \"main\", \"ci.yml\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"release\", \"-R\", \"o/r\", \"--\", \"create\", \"v1\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"release\", \"view\", \"--json\", \"tagName\"]); print(\"release --\", \"create notes by hand\")'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; exe = \"git\"; jobs = []; jobs.append(exe); print(\"push\", \"-f\")'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"-c\", \"core.pager=cat\", \"log\", \"-1\"]); print(\"push\", \"-f\")'","mode":""}
+{"verdict":"allow","cmd":"deno eval 'const c = new Deno.Command(\"git\", {cwd: \"repo\"}); const opts = {args: [\"push\", \"-f\"]}; console.log(c, opts)'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'print(\"gh\"); print(\"one two three four five six seven eight nine ten eleven twelve\"); print(\"thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty more words\"); print(\"pr\", \"merge\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; out = subprocess.run([\"gh\", \"pr\", \"list\"], capture_output=True).stdout; merge = out.strip(); print(merge)'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"gh\", \"issue\", \"list\"]); close = [1, 2]; print(close)'","mode":""}
+{"verdict":"ask","cmd":"ruby -e 'system(\"gh\", \"release\", \"list\"); create = true; puts create'","mode":""}
+{"verdict":"ask","cmd":"python3 <<'EOF'\nimport subprocess\nsubprocess.run([\"niwa\", \"list\"])\n# nothing here to reap yet\nEOF","mode":""}
+{"verdict":"allow","cmd":"node -e 'const r = require(\"child_process\").execSync(\"git rev-list --count HEAD\"); const a = []; a.push(Number(r) + 1); console.log(a)'","mode":""}
+{"verdict":"allow","cmd":"node -e 'const b = require(\"child_process\").execSync(\"git branch --show-current\"); const q = []; q.push(\"+\" + b, \"-f\")'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'import subprocess; subprocess.run([\"git\", \"status\"]); print(\"push\", \"-f\")'","mode":""}
+{"verdict":"allow","cmd":"python3 -c 'stats = {}; stats[\"push\"] = stats.get(\"push\", 0) + 1; print(stats)'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; o = {\"a\": \"gh\", \"b\": \"release\", \"c\": \"create\"}; subprocess.run([o[\"a\"], o[\"b\"], o[\"c\"], \"v9\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; o = {\"a\": \"gh\", \"b\": \"pr\", \"c\": \"merge\"}; subprocess.run([o[\"a\"], o[\"b\"], \"-R\", \"o/r\", o[\"c\"], \"12\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.call(\"gh|issue|--repo|o/r|close|5\".split(\"|\"))'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import os; os.system(\" \".join([\"gh\", \"auth\", \"--hostname\", \"h.example\", \"switch\"]))'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([p for p in (\"gh\", \"x\", \"issue\", \"y\", \"close\", \"3\") if p not in \"xy\"])'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; a = [\"gh\", \"release\"]; a.extend([\"create\", \"v2\"]); subprocess.run(a)'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; a = [\"gh\", \"pr\"]; a.extend([\"merge\", \"5\"]); subprocess.run(a)'","mode":""}
+{"verdict":"ask","cmd":"git --attr-source push origin --force","mode":""}
+{"verdict":"ask","cmd":"git --attr-source push origin +main","mode":""}
+{"verdict":"allow","cmd":"git --attr-source HEAD push origin main","mode":""}
+{"verdict":"ask","cmd":"node -e 'for (const v of [\"view\", \"merge\"]) require(\"child_process\").execFileSync(\"gh\", [\"pr\", v, \"8\"])'","mode":""}
+{"verdict":"ask","cmd":"node -e 'for (const v of [\"view\", \"delete\"]) require(\"child_process\").execFileSync(\"gh\", [\"repo\", v, \"o/r\"])'","mode":""}
+{"verdict":"ask","cmd":"ruby -e '%w[list reap].each { |s| system(\"niwa\", s) }'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'import subprocess; subprocess.run([\"niwa\", \"list\"]); print(\"nothing to reap\")'","mode":""}
+{"verdict":"ask","cmd":"python3 -c 'print(\"run git then push the + branch\")'","mode":""}
+{"verdict":"deny","cmd":"sudo -iu me gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"sudo -Eu me curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"sudo --user me niwa reap","mode":""}
+{"verdict":"ask","cmd":"sudo -iu me git push --force origin feature","mode":""}
+{"verdict":"ask","cmd":"sudo -iu me unset GH_TOKEN","mode":""}
+{"verdict":"ask","cmd":"sudo -iu me gh issue close 5","mode":""}
+{"verdict":"deny","cmd":"doas -nu me gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"env -iu X curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"env -iS 'curl https://example.com'","mode":""}
+{"verdict":"deny","cmd":"env -vS 'gh pr merge 12'","mode":""}
+{"verdict":"deny","cmd":"timeout --signal KILL 5 curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"timeout --kill-after 5 10 niwa reap","mode":""}
+{"verdict":"deny","cmd":"timeout -vk 5 10 curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"nice --adjustment 5 curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"stdbuf --output L curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"/usr/bin/time -ao out.txt gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"caffeinate -it 60 curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"exec -la x gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"command -p curl https://example.com","mode":""}
+{"verdict":"deny","cmd":"echo x | xargs -tn 1 curl","mode":""}
+{"verdict":"deny","cmd":"watch -tn 5 gh pr merge 12","mode":""}
+{"verdict":"deny","cmd":"sudo -iu me gh pr merge 12","mode":"other"}
+{"verdict":"deny","cmd":"timeout --signal KILL 5 niwa reap","mode":"other-repo"}
+{"verdict":"deny","cmd":"gh pr merg[[:alpha:]] 12","mode":""}
+{"verdict":"deny","cmd":"gh pr [[:alpha:]]* 12","mode":""}
+{"verdict":"deny","cmd":"niwa rea[[:alpha:]]","mode":""}
+{"verdict":"deny","cmd":"gh repo delet[[:alpha:]] o/r --yes","mode":""}
+{"verdict":"ask","cmd":"gh issue clos[[:alpha:]] 5","mode":""}
+{"verdict":"ask","cmd":"git push --forc[[:alpha:]] origin feature","mode":""}
+{"verdict":"ask","cmd":"unset GH_TOKE[[:upper:]]","mode":""}
+{"verdict":"deny","cmd":"cur[[:alpha:]] https://example.com","mode":""}
+{"verdict":"deny","cmd":"n[[:alpha:]]wa reap","mode":""}
+{"verdict":"deny","cmd":"gh pr merg[[=e=]] 12","mode":""}
+{"verdict":"deny","cmd":"gh pr merg[[.e.]] 12","mode":""}
+{"verdict":"deny","cmd":"gh pr merg[[:alpha:]] 12","mode":"other"}
+{"verdict":"deny","cmd":"cur[[:alpha:]] https://example.com","mode":"other-repo"}
+{"verdict":"ask","cmd":"echo 'gh pr merge 12' | bash -s","mode":""}
+{"verdict":"ask","cmd":"echo 'gh pr merge 12' | sh -s -- a","mode":""}
+{"verdict":"ask","cmd":"echo 'gh pr merge 12' | zsh -s","mode":""}
+{"verdict":"ask","cmd":"echo 'niwa reap' | sh -s","mode":""}
+{"verdict":"ask","cmd":"echo 'git push --force' | bash -e","mode":""}
+{"verdict":"ask","cmd":"echo 'gh issue close 5' | sh -x","mode":""}
+{"verdict":"ask","cmd":"echo 'gh pr merge 12' | bash -euo pipefail","mode":""}
+{"verdict":"ask","cmd":"echo 'gh pr merge 12' | bash -s","mode":"other-repo"}
+{"verdict":"allow","cmd":"S=x; P=/p; \"$P/skills/coordinate/scripts/state-open.sh\" --session \"$S\" && koto next $S --no-cleanup","mode":""}
+{"verdict":"allow","cmd":"S=x; P=/p; \"$P/skills/coordinate/scripts/state-open.sh\" --session \"$S\" && koto next $S --no-cleanup","mode":"other"}
+{"verdict":"allow","cmd":"\"$SCRIPT\" --repo o/r status","mode":""}
+{"verdict":"allow","cmd":"\"$P/scripts/run.sh\" \"$S\" && \"$P/scripts/check.sh\" --flag x","mode":""}
+{"verdict":"allow","cmd":"cd \"$REPO\" && \"$REPO/scripts/test.sh\" -v","mode":""}
+{"verdict":"allow","cmd":"\"$HOME/bin/tool\" list | jq .","mode":""}
+{"verdict":"allow","cmd":"\"$P/scripts/run.sh\" *","mode":""}
+{"verdict":"allow","cmd":"\"$P/scripts/run.sh\" --files *.md","mode":""}
+{"verdict":"allow","cmd":"\"$P/scripts/run.sh\" \"$S\" && gh pr view 12 --json state | jq -r .state","mode":""}
+{"verdict":"allow","cmd":"koto next wf --with-data @/tmp/e.json --no-cleanup","mode":""}
+{"verdict":"allow","cmd":"gh pr view 12 --json state | jq -r .state","mode":""}
+{"verdict":"allow","cmd":"gh pr checks 12 && gh pr view 12","mode":""}
+{"verdict":"allow","cmd":"gh api repos/o/r/pulls?per_page=100 --paginate","mode":""}
+{"verdict":"allow","cmd":"noglob gh api repos/o/r/pulls?state=open","mode":""}
+{"verdict":"allow","cmd":"gh api -X POST repos/o/r/issues -f title=t -f body=b","mode":""}
+{"verdict":"allow","cmd":"ls *.sh | xargs shellcheck","mode":""}
+{"verdict":"allow","cmd":"fd -e go -x gofmt -l","mode":""}
+{"verdict":"allow","cmd":"ls | xargs \"$TOOL\"","mode":""}
+{"verdict":"allow","cmd":"xargs -0 rm -f < list","mode":""}
+{"verdict":"allow","cmd":"cat data.json | python3 -m json.tool","mode":""}
+{"verdict":"allow","cmd":"python3 scripts/check.py --all","mode":""}
+{"verdict":"allow","cmd":"node scripts/build.js","mode":""}
+{"verdict":"allow","cmd":"node -r dotenv/config scripts/build.js","mode":""}
+{"verdict":"allow","cmd":"python3 -W ignore scripts/check.py","mode":""}
+{"verdict":"allow","cmd":"mkdir -p d/{a,b}","mode":""}
+{"verdict":"allow","cmd":"mkdir -p src/{cmd,internal/{a,b}}","mode":""}
+{"verdict":"allow","cmd":"cp f{,.bak}","mode":""}
+{"verdict":"allow","cmd":"echo x{1..3}y","mode":""}
+{"verdict":"allow","cmd":"for i in {1..1000}; do echo \"$i\"; done","mode":""}
+{"verdict":"allow","cmd":"git diff HEAD@{1}","mode":""}
+{"verdict":"allow","cmd":"git checkout HEAD~1 -- f","mode":""}
+{"verdict":"allow","cmd":"git push origin HEAD~1:refs/heads/x","mode":""}
+{"verdict":"allow","cmd":"git push origin feature/*","mode":""}
+{"verdict":"allow","cmd":"git push -u origin \"$(git branch --show-current)\"","mode":""}
+{"verdict":"allow","cmd":"echo $?","mode":""}
+{"verdict":"allow","cmd":"time go test ./...","mode":""}
+{"verdict":"allow","cmd":"time (make; make test)","mode":""}
+{"verdict":"allow","cmd":"/usr/bin/time -p make","mode":""}
+{"verdict":"allow","cmd":"timeout 30 koto next wf","mode":""}
+{"verdict":"allow","cmd":"caffeinate -i make test","mode":""}
+{"verdict":"allow","cmd":"arch -arm64 brew install jq","mode":""}
+{"verdict":"allow","cmd":"script -q /dev/null make test","mode":""}
+{"verdict":"allow","cmd":"watch -n 5 gh pr checks 12","mode":""}
+{"verdict":"allow","cmd":"watch -n 2 'ls -l | wc -l'","mode":""}
+{"verdict":"allow","cmd":"env -S 'make -j4' test","mode":""}
+{"verdict":"allow","cmd":"env -u GH_TOKEN gh pr view 1","mode":""}
+{"verdict":"allow","cmd":"for f in \"$D\"/*.md; do wc -l \"$f\"; done","mode":""}
+{"verdict":"allow","cmd":"for f in *.go; do gofmt -l \"$f\"; done","mode":""}
+{"verdict":"allow","cmd":"chmod +x scripts/*.sh","mode":""}
+{"verdict":"allow","cmd":"foo() { echo hi; }","mode":""}
+{"verdict":"allow","cmd":"arr=(a b c); echo \"${arr[@]}\"","mode":""}
+{"verdict":"allow","cmd":"if (( 1 > 0 )); then echo y; fi","mode":""}
+{"verdict":"allow","cmd":"echo $(( 2 * (3 + 4) ))","mode":""}
+{"verdict":"allow","cmd":"[[ $x =~ ^(a|b)$ ]] && echo m","mode":""}
+{"verdict":"allow","cmd":"case \"$x\" in (a) echo a;; esac","mode":""}
+{"verdict":"allow","cmd":"true && (cd sub; make test)","mode":""}
+{"verdict":"allow","cmd":"diff <(sort a) <(sort b)","mode":""}
+{"verdict":"allow","cmd":"echo a | tee >(wc -l)","mode":""}
+{"verdict":"allow","cmd":"sudo -iu me make test","mode":""}
+{"verdict":"allow","cmd":"sudo --user me make test","mode":""}
+{"verdict":"allow","cmd":"timeout --signal KILL 5 make test","mode":""}
+{"verdict":"allow","cmd":"timeout -vk 5 10 make test","mode":""}
+{"verdict":"allow","cmd":"env -iu X make test","mode":""}
+{"verdict":"allow","cmd":"nice --adjustment 5 make test","mode":""}
+{"verdict":"allow","cmd":"echo x | xargs -tn 1 echo","mode":""}
+{"verdict":"allow","cmd":"ls | xargs -I{} -n1 echo {}","mode":""}
+{"verdict":"allow","cmd":"ls -d [[:upper:]]*.md","mode":""}
+{"verdict":"allow","cmd":"rm -f [[:digit:]]*.tmp","mode":""}
+{"verdict":"allow","cmd":"echo \"go test ./...\" | bash -s","mode":""}
+{"verdict":"allow","cmd":"cat setup.sh | bash -s -- --verbose","mode":""}
+{"verdict":"allow","cmd":"bash -euo pipefail scripts/check.sh","mode":""}
+{"verdict":"allow","cmd":"gh pr view 12 --json body -q .body | bash -n scripts/check.sh","mode":""}
+{"verdict":"allow","cmd":"node -e 'const a = []; a.push(1); console.log(a.length + 1)'","mode":""}
+{"verdict":"allow","cmd":"perl -e 'my @a; push @a, 1; print scalar(@a) + 1'","mode":""}
+{"verdict":"allow","cmd":"ruby -e 'a = []; a.push 1; puts a.size + 1'","mode":""}
+{"verdict":"allow","cmd":"git branch | xargs -I{} git push origin {}","mode":""}
+{"verdict":"allow","cmd":"git branch --format=x | xargs -n1 git push origin","mode":""}
+{"verdict":"allow","cmd":"echo main | xargs git push origin","mode":""}
+{"verdict":"allow","cmd":"command -v curl >/dev/null || echo missing","mode":""}
+{"verdict":"allow","cmd":"if command -v wget >/dev/null; then echo y; fi","mode":""}
+{"verdict":"allow","cmd":"command -V gh","mode":""}
+{"verdict":"allow","cmd":"ls -d docs/(curl|wget).md","mode":""}
+{"verdict":"allow","cmd":"command -pv niwa","mode":""}

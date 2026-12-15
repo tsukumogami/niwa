@@ -17,8 +17,9 @@ sets that up in one command.
 
 A pass runs in this order.
 
-1. **Preflight.** It reads `watch_sandbox` and `watch_max_staged` from
-   `~/.config/niwa/config.toml` and refuses an invalid value of either. With
+1. **Preflight.** It reads `watch_sandbox`, `watch_max_staged` and
+   `watch_daily_stage_limit` from `~/.config/niwa/config.toml` and refuses
+   an invalid value of any of them. With
    the sandbox required, it checks that the sandbox can be enforced on this
    host. Then it prints the posture it runs under:
 
@@ -48,8 +49,9 @@ A pass runs in this order.
    If a PR's current head can't be confirmed, the pass does nothing with it
    and tries again next time.
 5. **Stage and continue.** Fresh reviews are staged up to the pass's budget
-   (see [The staged cap](#the-staged-cap-watch_max_staged)). Continuations
-   don't count against it.
+   (see [The staged cap](#the-staged-cap-watch_max_staged) and
+   [The daily staging limit](#the-daily-staging-limit-watch_daily_stage_limit)).
+   Continuations don't count against it.
 
 When there's nothing to do, the pass prints `niwa watch: nothing to stage`.
 
@@ -305,7 +307,154 @@ part.
 ### Dismissing a review
 
 When you no longer need a review, dismiss its session in `claude agents` or
-with `claude rm <short id>`. The next pass cleans up after it.
+with `claude rm <short id>`. The next pass cleans up after it. To dismiss
+every staged review at once, see
+[Discarding a source's staged reviews](#discarding-a-sources-staged-reviews).
+
+## Listing staged reviews
+
+`niwa watch staged` lists the workspace's staged reviews, the one to look
+at first on top:
+
+```
+$ niwa watch staged
+SOURCE  REQUEST          HANDLE                 STATE  REASON                              OPEN
+github  acme/widgets#42  watch_acme_widgets_42  fresh  ready, opened 2026-12-02T09:00:00Z  niwa watch open watch_acme_widgets_42
+github  acme/widgets#45  watch_acme_widgets_45  stale  ready, opened 2026-12-03T14:10:00Z  niwa watch open watch_acme_widgets_45
+github  acme/api#7       watch_acme_api_7       fresh  draft, opened 2026-12-01T08:00:00Z  niwa watch open watch_acme_api_7
+```
+
+Ready pull requests come before drafts. Within each group the one that has
+waited longest comes first, by when the pull request was opened rather than
+when watch noticed it, then by repository and number. A pull request's
+title, body and labels are never read, so nothing its author writes can move
+it up the list. Each pass refreshes the draft flag and open time from its
+poll, so a pull request that leaves draft moves into the ready group on the
+next pass.
+
+The state is what the last pass found when it checked the review:
+
+- `fresh`: still open, still requesting your review, and its head hasn't
+  been force-pushed off the reviewed commit.
+- `stale`: no longer worth reviewing, kept because its session is still
+  listed. Dismiss the session and the next pass discards it.
+- `halted`: its continuation halted. Dismiss the session and a later pass
+  stages a fresh review.
+
+A review staged before niwa recorded these details lists as source `github`,
+last among the ready reviews with `opened unknown`, and as `halted` if its
+continuation halted or `fresh` otherwise. The next pass fills them in.
+
+The list reads only the staged records in `.niwa/watch/`: it makes no
+network call, needs no GitHub token and no installed schedule, and takes no
+lock, so it works offline and while a pass is running. With nothing staged
+it prints `nothing staged`. `--json` prints the same rows as one
+`niwa.watch.staged/v1` document; see
+[program results](program-results.md#niwawatchstagedv1).
+
+## Pausing staging
+
+`niwa watch pause` stops new staging in the workspace until
+`niwa watch resume`. It applies to every pass, scheduled or run by hand.
+A paused pass still polls GitHub and still prunes, so a staged review whose
+pull request closed is cleaned up as usual, but it stages no new review and
+continues none. Instead it records what it would have done and says so:
+
+```
+$ niwa watch --once
+niwa watch: staging paused since 2026-12-14T09:00:00Z: 2 waiting
+```
+
+A request counts once however many paused passes see it, and the per-pass
+bound of three doesn't cut the count. A pull request that closes, or stops
+requesting your review, drops out of the count on the next paused pass.
+
+`niwa watch resume` removes the pause and says what arrived, split into
+pull requests with no staged review and staged reviews whose pull request
+moved to a new head:
+
+```
+$ niwa watch resume
+niwa watch: staging resumed; 2 arrived while paused (1 new, 1 updates to staged reviews)
+```
+
+The next pass stages and continues them as it would have, under the staged
+cap and the per-pass bound. Resume counts from local files only, with no
+network call.
+
+The pause is a file, `~/.niwa/w-<key>/watch-pause.json`. Pause and resume
+leave the installed schedule alone: its unit files, crontab block and
+launchd agent don't change, and the timer keeps firing. Both take the
+workspace's pass lock, waiting up to 60 seconds for a running pass; if the
+pass is still running after that they exit 1 and name it, and nothing
+changes. Pausing a paused workspace prints `already paused`, and resuming one
+that isn't paused prints `not paused`; neither changes anything.
+
+A pause file that can't be read fails every pass with a message naming its
+path, so a damaged file never reads as "not paused". `niwa watch resume`
+removes it and says the count is unknown. The waiting list holds at most
+1,000 requests; past that the least recently seen are dropped and resume
+says its count may be low. `niwa watch schedule status` shows the pause;
+see [watch-scheduling.md](watch-scheduling.md#status).
+
+## Discarding a source's staged reviews
+
+`niwa watch discard --source github` removes every staged review from one
+source in one action. `github` is the only source today; any other name is
+refused with the list of registered sources, and nothing changes.
+
+Discard lists the reviews in the order `niwa watch staged` shows, then asks
+once. Answer `yes` to go on; any other answer changes nothing. The list
+names each review that holds a review draft and each whose session is
+waiting on a person, so you can see what you'd lose before you answer.
+`--yes` skips the question, for scripts. Without `--yes` and with no
+terminal on standard input, discard refuses and changes nothing.
+
+```
+$ niwa watch discard --source github --yes
+niwa watch: 2 staged reviews from github, in the order niwa watch staged shows:
+  acme/api#12  watch_acme_api_12  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
+  acme/api#7   watch_acme_api_7   draft, opened 2026-12-01T08:00:00Z
+niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard; the removal rule kept its instance
+niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7): discarded by niwa watch discard
+niwa watch: discarded 2 of 2 staged reviews from github
+```
+
+For each review, in that order, discard:
+
+1. takes the review instance's lock, so it never races a resume, destroy or
+   reap acting on the instance;
+2. runs the workspace's pre-removal command (`[session.before_remove]`);
+3. stops the review's Claude Code session if it's running, then removes it
+   from the agent view with `claude rm`, never with the option that throws
+   away unpushed work;
+4. destroys the instance and deletes the staged record, as a pass does for
+   a review whose session is gone.
+
+Nothing is forced. A review is kept, with its record, and reported with the
+reason when another niwa command holds its instance, its record holds no
+session id, the pre-removal command refuses it, or Claude Code won't stop or
+remove its session; discard goes on to the rest and exits 1 at the end.
+Before anything is removed, each record's handle must be a safe handle and
+its instance must be one of the workspace's instances, so a hand-edited
+record can't point discard at another directory; a record that fails either
+is kept and reported too.
+
+When niwa's removal rule keeps an instance, the session is already gone, so
+the record is still deleted and the review counts as discarded; the line
+says the rule kept its instance, and the instance waits for the normal
+lifecycle to reap it. A review draft in the instance is enough for the rule
+to keep it, so copy anything you want from the draft before you discard.
+
+A discarded pull request stays recorded at the head it was staged against,
+so the next pass doesn't stage it again. Once it gets a new head, a pass
+stages it fresh. Discard doesn't read or change the pause: a paused
+workspace can still be discarded.
+
+Discard takes the workspace's pass lock, waiting up to 60 seconds for a
+running pass; if the pass still runs after that, it exits 1 naming the
+pass and removes nothing. With nothing staged from the source it prints
+`nothing staged from github` and exits 0.
 
 ## Containment: watch_sandbox
 
@@ -726,6 +875,88 @@ instance (with `niwa destroy`), the handle's `decided/` under
 `~/.niwa/w-<key>/watch-koto/<handle>/`, and the export under
 `~/.niwa/w-<key>/watch-drafts/<handle>/`.
 
+### Pausing and discarding document sessions
+
+`niwa watch pause` covers documents too: a paused pass stages no document
+session, and records each accepted BRIEF it would have staged as new, at
+the BRIEF's commit, so `niwa watch resume` counts it with the reviews.
+
+`niwa watch staged` lists document sessions with the reviews, under the
+source `documents`. Their request is `<owner>/<repo>:<path>`, and they have
+no open time, so they rank after the ready pull requests that have one.
+
+`niwa watch discard --source documents` discards every undecided document
+session the way it discards reviews, and removes each one's koto store with
+its record. It keeps one that was decided, which the next pass cleans up by
+its outcome, and one whose session recorded a decision before it stopped,
+which `niwa watch decide <handle>` finishes. A discarded document stays
+staged in `documents.json`, so no later pass stages it again.
+
+## The daily staging limit: watch_daily_stage_limit
+
+`watch_daily_stage_limit` in `[global]` caps how many new review and
+document sessions passes stage in any rolling 24 hours, across every
+workspace on the host. The cap
+above bounds how many review sessions are live at once; the limit bounds how
+many start, so dismissing a review doesn't give its place back until 24
+hours after it was staged.
+
+| Value | Limit |
+|---|---|
+| unset | no limit; the ledger below is never read or written |
+| `0` | every new staging is held |
+| a positive number | that many new stagings in any 24 hours |
+| negative | refused: the pass stops with an error |
+
+Set it with `niwa config`, which refuses a negative number or anything that
+isn't a whole number, naming the key:
+
+```
+niwa config set watch-daily-stage-limit 10
+niwa config unset watch-daily-stage-limit   # no limit
+```
+
+The count lives in a per-user ledger, `~/.niwa/watch-ledger.json` (mode
+0600), with one entry per new staging: when, from which workspace, and which
+request. A pass with the limit set takes the ledger's lock,
+`~/.niwa/locks/watch-ledger.lock`, just before it starts staging and holds
+it until the pass ends, so passes in two workspaces never stage more than
+the limit between them. It drops entries 24 hours old or older (an entry
+exactly 24 hours old no longer counts) and treats an entry dated more than
+five minutes in the future as made now, so a clock set back can't hold a
+place forever. Then it stages the smaller of the cap's room and the limit's
+room, the limit minus the entries left.
+
+Each new staging writes its ledger entry before its session starts and
+removes it again if the stage fails, so a crash can only over-count. A
+review's entry names the `github` source and its pull request; a document's
+names the `documents` source and its `<owner>/<repo>:<path>`. Reviews take
+places first, then documents, in the same pass. Discarding a staged session
+doesn't touch the ledger: it still counts. Continuing a review never counts.
+
+When the limit's room is the smaller, the requests left over are held by the
+limit, and the pass says when the next place frees (the oldest counted entry
+plus 24 hours):
+
+```
+niwa watch: staging limit: held 1 new request(s) (limit 2, 2 staged in the last 24 hours); next place frees at 2026-12-15T09:00:00Z
+```
+
+When the cap's room is the smaller or the two are equal, the leftovers count
+as deferred instead. The outcome record and `niwa watch schedule status`
+show both counts; see [watch-scheduling.md](watch-scheduling.md#status).
+
+A pass that can't count stages nothing new, counts its eligible requests as
+held by the limit, and still continues reviews:
+
+- Another workspace's pass still holds the ledger lock after a 60-second
+  wait: `staging limit: ledger busy (<holder>)`.
+- The ledger can't be written: the line names the file.
+- File locking isn't supported on the host.
+
+A ledger that doesn't parse fails the pass, naming its path, so a damaged
+file never reads as "no stagings yet". Deleting it resets the count.
+
 ## Pruning and keeping staged reviews
 
 Watch keeps two kinds of state in the workspace's `.niwa/`. `.niwa/watch-handled`
@@ -761,7 +992,10 @@ it checks each staged record:
 - **Another niwa command holds its instance's lock.** A resume, destroy or
   reap is acting on it. It's kept this pass, and the next pass asks again.
 
-A live, fresh review is left alone. Watch never discards a review whose
+A live, fresh review is kept as it is. Every review the pass keeps after
+checking it gets the state it found (`fresh`, `stale` or `halted`) and the
+pull request's current draft flag and open time written to its record, for
+[`niwa watch staged`](#listing-staged-reviews). Watch never discards a review whose
 session is still listed, so a pass never stages a second review beside one
 you can still open.
 
