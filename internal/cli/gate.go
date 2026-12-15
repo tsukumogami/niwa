@@ -1,0 +1,733 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gate"
+	"github.com/tsukumogami/niwa/internal/shellops"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap
+// and the stores' own readers; tests stall a read or swap the reader to see
+// whether binding happened. Tests reach the verdict log through HOME.
+var (
+	gateWatchdog    = 1500 * time.Millisecond
+	gatePayloadCap  = int64(1 << 20)
+	gateBindReader  = func(p *loadedAuthorityPolicy) authority.BindReader { return cliBindReader{policy: p} }
+	gatePanicNotice = "niwa gate: recovered from an internal error; printed the failure verdict"
+)
+
+// gateLogFile is the verdict log's file name under ~/.niwa.
+const gateLogFile = "gate.log"
+
+// defaultGateLogPath is ~/.niwa/gate.log under the home niwa's other state
+// uses, or "" when there is no home.
+func defaultGateLogPath() string {
+	home := userHomeDir()
+	if home == "" || !filepath.IsAbs(home) {
+		return ""
+	}
+	return filepath.Join(home, ".niwa", gateLogFile)
+}
+
+// The tools the gate routes. Bash and Monitor carry a command; the edit
+// tools a path; a tool-server call is named mcp__<server>__<tool>.
+var (
+	gateCommandTools = map[string]bool{"Bash": true, "Monitor": true}
+	gateEditTools    = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true}
+)
+
+// gatePoints are the decision points a gate binds with: the authorities'
+// own names, as merge-exec.sh asks for merge-pr.
+var gatePoints = authority.AuthorityNames()
+
+var gateCmd = &cobra.Command{
+	Use:   "gate",
+	Short: "Decide whether a session may run a command or tool call",
+	Long: `Decide whether a session may run a command or tool call, from the
+workspace's [gate] policy and the authority the session's dispatch holds.
+
+hook is what a PreToolUse hook calls: it reads Claude Code's payload on stdin
+and prints one ` + gate.HookSchemaV1 + ` verdict. explain runs the same decision on
+commands or a tool call it is given and prints ` + gate.ExplainSchemaV1 + `.`,
+	// No persistent pre-run of its own: one would shadow the root's and keep
+	// NIWA_RESPONSE_FILE in the environment of everything the gate starts.
+	// The root's hook skips its setup for the gate instead (isGateCommand).
+	SilenceErrors: true,
+	SilenceUsage:  true,
+}
+
+// isGateCommand reports whether cmd is `niwa gate` or one of its
+// subcommands.
+func isGateCommand(cmd *cobra.Command) bool {
+	for c := cmd; c != nil; c = c.Parent() {
+		if c == gateCmd {
+			return true
+		}
+	}
+	return false
+}
+
+func init() {
+	gateCmd.AddCommand(newGateHookCmd(), newGateExplainCmd())
+	gateCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return &exitCodeError{code: 2, err: err}
+	})
+}
+
+// newGateHookCmd builds `niwa gate hook`. Each call returns a command with
+// its own flag state, so a test can run it more than once.
+func newGateHookCmd() *cobra.Command {
+	var dir string
+	cmd := &cobra.Command{
+		Use:   "hook",
+		Short: "Print the gate's verdict for a PreToolUse payload on stdin",
+		Long: `Print the gate's verdict for one Claude Code PreToolUse payload read on stdin
+(session_id, tool_name, tool_input, permission_mode, cwd; at most 1 MiB).
+
+-C names a directory in the instance the hook is installed in; the instance
+comes from there, never from the payload's cwd. A Bash or Monitor command is
+classified into operations; an Edit, Write, MultiEdit or NotebookEdit call is
+checked against the gate's protected paths; an mcp__ tool-server call is
+matched against [gate.tools]; any other tool gets none. The session is bound
+to its dispatch only when an operation needs it.
+
+It prints one ` + gate.HookSchemaV1 + ` line: verdict none, ask or deny, a reason
+built from niwa's own vocabularies (never the command's text) and the
+operation kinds. A dispatched session's ask is turned to deny unless the
+payload's permission mode, and the one recorded at launch, prompt.
+
+The payload's keys are read exactly: a duplicate key, a key matching a field
+the gate reads only when case is ignored, a Bash or Monitor command that
+isn't a string, or an edit tool's path that is missing, empty or not a string
+make the payload one it can't read. A NotebookEdit call's path is
+notebook_path; a Write, Edit or MultiEdit call's is file_path. The other key,
+present with a different value, makes the payload unreadable too.
+
+When niwa can't decide (a payload it can't read, a [gate] policy that can't
+load for a call that could be gated, a binding the call needed that failed,
+a stall past 1.5 s, or an internal error) it prints verdict deny with
+"failure" set, for every session.
+
+Ask and deny verdicts are appended to ~/.niwa/gate.log.
+
+Exit codes: 0 printed a document, 2 usage or a bad -C.`,
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := gateAnchor(cmd, dir); err != nil {
+				return err
+			}
+			stdin := cmd.InOrStdin()
+			return runGateUnderWatchdog(cmd, gate.LogCallHook, func() ([]byte, gate.LogEntry, error) {
+				doc, entry := gateHook(dir, stdin)
+				b, err := json.Marshal(doc)
+				if err != nil {
+					return nil, entry, err
+				}
+				return append(b, '\n'), entry, nil
+			})
+		},
+	}
+	cmd.Flags().StringVarP(&dir, "dir", "C", "", "an absolute directory in the instance the hook is installed in")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return &exitCodeError{code: 2, err: err}
+	})
+	return cmd
+}
+
+// newGateExplainCmd builds `niwa gate explain`.
+func newGateExplainCmd() *cobra.Command {
+	var sessionID, dir, tool, input string
+	var commands []string
+	var jsonOut bool
+	cmd := &cobra.Command{
+		Use:   "explain",
+		Short: "Explain the gate's verdict for commands or a tool call",
+		Long: `Run the gate's decision for each --command, or for one --tool call with its
+--input JSON object, as session --session in the instance holding -C, and
+print one ` + gate.ExplainSchemaV1 + ` document: per command or tool call, the
+operations with kind, resolved, could_be, via and argv, the verdict (none, ask
+or deny), the rule that produced it, the reason, and the check answer used
+(null when no call needed the binding).
+
+There is no payload, so the verdict is the one before the ask rule: an ask a
+dispatched session would see turned to deny in a mode that doesn't prompt
+carries ask_needs_prompting_mode. Relative paths resolve against -C.
+
+Every explain call is appended to ~/.niwa/gate.log.
+
+Exit codes: 0 printed a document, 2 usage or a bad -C.`,
+		Args: usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !jsonOut {
+				return usageError("--json is required: explain prints only %s", gate.ExplainSchemaV1)
+			}
+			if !cmd.Flags().Changed("session") {
+				return usageError("--session is required")
+			}
+			if err := gateAnchor(cmd, dir); err != nil {
+				return err
+			}
+			toolSet := cmd.Flags().Changed("tool")
+			if cmd.Flags().Changed("input") && !toolSet {
+				return usageError("--input needs --tool")
+			}
+			if len(commands) == 0 && !toolSet {
+				return usageError("pass at least one --command, or --tool")
+			}
+			if toolSet && tool == "" {
+				return usageError("--tool is empty")
+			}
+			toolInput := map[string]any{}
+			if input != "" {
+				if err := json.Unmarshal([]byte(input), &toolInput); err != nil || toolInput == nil {
+					return usageError("--input must be a JSON object")
+				}
+			}
+			return runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
+				doc, entry := gateExplain(sessionID, dir, commands, tool, toolInput)
+				b, err := json.Marshal(doc)
+				if err != nil {
+					return nil, entry, err
+				}
+				return append(b, '\n'), entry, nil
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "print one "+gate.ExplainSchemaV1+" JSON document (required)")
+	cmd.Flags().StringVar(&sessionID, "session", "", "the session id to decide for (a lowercase UUID)")
+	cmd.Flags().StringVarP(&dir, "dir", "C", "", "an absolute directory in the instance to decide in")
+	cmd.Flags().StringArrayVar(&commands, "command", nil, "a Bash command line to decide (repeatable)")
+	cmd.Flags().StringVar(&tool, "tool", "", "a tool name to decide (an mcp__ tool, an edit tool, Bash or Monitor)")
+	cmd.Flags().StringVar(&input, "input", "", "the --tool call's input, a JSON object")
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return &exitCodeError{code: 2, err: err}
+	})
+	return cmd
+}
+
+// gateAnchor checks -C: given, absolute, an existing directory. A bad anchor
+// is the caller's mistake, so it is a usage error with nothing on stdout.
+func gateAnchor(cmd *cobra.Command, dir string) error {
+	if !cmd.Flags().Changed("dir") {
+		return usageError("-C is required")
+	}
+	if err := checkAnchorDir(dir); err != nil {
+		return usageError("%v", unwrapExit(err))
+	}
+	return nil
+}
+
+// runGateUnderWatchdog runs work under the gate's watchdog. work's document
+// is printed, and logged when gate.ShouldLog says so. A stall past
+// gateWatchdog or a panic prints the failure document instead and still
+// exits 0: the hook's caller reads a document, never a missing answer. A
+// panic's value is never printed; stderr gets a fixed line.
+func runGateUnderWatchdog(cmd *cobra.Command, call string, work func() ([]byte, gate.LogEntry, error)) error {
+	type result struct {
+		out      []byte
+		entry    gate.LogEntry
+		err      error
+		panicked bool
+	}
+	done := make(chan result, 1)
+	timer := time.NewTimer(gateWatchdog)
+	defer timer.Stop()
+	go func() {
+		defer func() {
+			if recover() != nil {
+				done <- result{panicked: true}
+			}
+		}()
+		out, entry, err := work()
+		done <- result{out: out, entry: entry, err: err}
+	}()
+	select {
+	case r := <-done:
+		switch {
+		case r.panicked:
+			fmt.Fprintln(cmd.ErrOrStderr(), gatePanicNotice)
+			return printGateFailure(cmd, call, gate.FailurePanic)
+		case r.err != nil:
+			return printGateFailure(cmd, call, gate.FailureInternal)
+		}
+		if _, err := cmd.OutOrStdout().Write(r.out); err != nil {
+			return readError("writing the verdict: %v", err)
+		}
+		gateLog(r.entry)
+		return nil
+	case <-timer.C:
+		return printGateFailure(cmd, call, gate.FailureTimeout)
+	}
+}
+
+// printGateFailure prints the failure document for failure and logs it.
+func printGateFailure(cmd *cobra.Command, call, failure string) error {
+	doc := gate.FailureDoc(failure)
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return readError("encoding the failure verdict: %v", err)
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "%s\n", b)
+	gateLog(gate.LogEntry{Call: call, Verdict: doc.Verdict, Reason: doc.Reason, Failure: failure})
+	return nil
+}
+
+// gateLog appends e to the verdict log when it is one the log keeps. Every
+// failure is ignored: the log never changes a verdict.
+func gateLog(e gate.LogEntry) {
+	if e.Call == "" || !gate.ShouldLog(e.Call, e.Verdict) {
+		return
+	}
+	path := defaultGateLogPath()
+	if path == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	gate.AppendLog(path, e)
+}
+
+// gatePayload is the part of a PreToolUse payload the gate reads.
+type gatePayload struct {
+	SessionID      string          `json:"session_id"`
+	ToolName       string          `json:"tool_name"`
+	ToolInput      json.RawMessage `json:"tool_input"`
+	PermissionMode string          `json:"permission_mode"`
+	Cwd            string          `json:"cwd"`
+}
+
+// gatePayloadFields are the top-level keys the gate reads.
+var gatePayloadFields = []string{"session_id", "tool_name", "tool_input", "permission_mode", "cwd"}
+
+// gateInputFields are the tool_input keys the gate reads for a command tool
+// and for an edit tool.
+var (
+	gateCommandFields = []string{"command"}
+	gateEditFields    = []string{"file_path", "notebook_path"}
+)
+
+// readGatePayload reads at most gatePayloadCap bytes of payload. A payload
+// over the cap, one that isn't a JSON object, one with no tool name or a
+// tool_input that isn't an object is unreadable. So is one the gate can't
+// read exactly: a duplicate key, at the top level or in tool_input, or a key
+// that differs from a field the gate reads only by case (encoding/json would
+// let either override the field); a command tool's command that is missing,
+// null or not a string; and an edit tool's path that gateEditPath can't read.
+// Other unknown keys are allowed, since Claude Code adds fields.
+func readGatePayload(r io.Reader) (gatePayload, map[string]any, bool) {
+	raw, err := io.ReadAll(io.LimitReader(r, gatePayloadCap+1))
+	if err != nil || int64(len(raw)) > gatePayloadCap {
+		return gatePayload{}, nil, false
+	}
+	top, ok := exactObject(raw, gatePayloadFields)
+	if !ok {
+		return gatePayload{}, nil, false
+	}
+	var p gatePayload
+	for key, dst := range map[string]*string{
+		"session_id": &p.SessionID, "tool_name": &p.ToolName,
+		"permission_mode": &p.PermissionMode, "cwd": &p.Cwd,
+	} {
+		if v, present := top[key]; present {
+			if err := json.Unmarshal(v, dst); err != nil {
+				return gatePayload{}, nil, false
+			}
+		}
+	}
+	if p.ToolName == "" {
+		return gatePayload{}, nil, false
+	}
+	p.ToolInput = top["tool_input"]
+	var read []string
+	switch {
+	case gateCommandTools[p.ToolName]:
+		read = gateCommandFields
+	case gateEditTools[p.ToolName]:
+		read = gateEditFields
+	}
+	input := map[string]any{}
+	if t := bytes.TrimSpace(p.ToolInput); len(t) > 0 && !bytes.Equal(t, []byte("null")) {
+		if _, ok := exactObject(t, read); !ok {
+			return gatePayload{}, nil, false
+		}
+		if err := json.Unmarshal(t, &input); err != nil || input == nil {
+			return gatePayload{}, nil, false
+		}
+	}
+	switch {
+	case gateCommandTools[p.ToolName]:
+		if _, ok := input["command"].(string); !ok {
+			return gatePayload{}, nil, false
+		}
+	case gateEditTools[p.ToolName]:
+		if _, ok := gateEditPath(p.ToolName, input); !ok {
+			return gatePayload{}, nil, false
+		}
+	}
+	return p, input, true
+}
+
+// gateEditPath returns the path an edit tool writes: notebook_path for
+// NotebookEdit, file_path for Write, Edit and MultiEdit. It must be a
+// non-empty string. The other key, when present, must be the same string:
+// a different value, or one that isn't a string, could be a decoy the check
+// would read in place of the path the tool writes, so the call is unreadable.
+func gateEditPath(tool string, input map[string]any) (string, bool) {
+	key, other := "file_path", "notebook_path"
+	if tool == "NotebookEdit" {
+		key, other = other, key
+	}
+	p, ok := input[key].(string)
+	if !ok || p == "" {
+		return "", false
+	}
+	if v, present := input[other]; present {
+		if s, ok := v.(string); !ok || s != p {
+			return "", false
+		}
+	}
+	return p, true
+}
+
+// exactObject decodes raw as one JSON object and returns its members. It
+// fails on anything else, on trailing data, on a duplicate key, and on a key
+// that differs from one of read only by case, as encoding/json would match it.
+func exactObject(raw []byte, read []string) (map[string]json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, ok := t.(string)
+		if !ok {
+			return nil, false
+		}
+		if _, dup := out[key]; dup {
+			return nil, false
+		}
+		for _, f := range read {
+			if key != f && strings.EqualFold(key, f) {
+				return nil, false
+			}
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		out[key] = v
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return out, true
+}
+
+// gateHook decides one payload and returns the hook document and its log
+// entry.
+func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
+	p, input, ok := readGatePayload(stdin)
+	if !ok {
+		doc := gate.FailureDoc(gate.FailurePayload)
+		return doc, gate.LogEntry{Call: gate.LogCallHook, Verdict: doc.Verdict, Reason: doc.Reason, Failure: gate.FailurePayload}
+	}
+	g := newGateContext(dir, p.SessionID)
+	cwd := ""
+	if filepath.IsAbs(p.Cwd) {
+		cwd = filepath.Clean(p.Cwd)
+	}
+	entry := gate.LogEntry{Call: gate.LogCallHook, Session: p.SessionID, Instance: g.instanceName(), Tool: p.ToolName}
+	r := g.route(p.ToolName, input, cwd)
+	if r.failure != "" {
+		doc := gate.FailureDoc(r.failure)
+		entry.Verdict, entry.Reason, entry.Failure = doc.Verdict, doc.Reason, r.failure
+		return doc, entry
+	}
+	v := gate.Decide(r.in, g.policy, g.bind, gate.PayloadMode(p.PermissionMode))
+	if v.Failure != "" {
+		doc := gate.FailureDoc(v.Failure)
+		entry.Verdict, entry.Reason, entry.Failure, entry.Operations = doc.Verdict, doc.Reason, v.Failure, v.Operations
+		return doc, entry
+	}
+	entry.Verdict, entry.Rule, entry.Reason, entry.Operations = v.Verdict, v.Rule, v.Reason, v.Operations
+	return gate.NewHookDoc(v), entry
+}
+
+// gateExplain decides each command and the tool call as sessionID would see
+// them, before the ask rule, and returns the explain document and one log
+// entry for the call: its most restrictive verdict.
+func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry) {
+	g := newGateContext(dir, sessionID)
+	doc := gate.NewExplainDoc(sessionID)
+	entry := gate.LogEntry{Call: gate.LogCallExplain, Session: sessionID, Instance: g.instanceName(), Tool: tool, Verdict: gate.VerdictNone}
+	kinds := map[shellops.Kind]bool{}
+	add := func(command, tool string, r gateRoute) {
+		var v gate.Verdict
+		if r.failure != "" {
+			f := gate.FailureDoc(r.failure)
+			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason}
+			entry.Failure = r.failure
+		} else {
+			v = gate.Decide(r.in, g.policy, g.bind, gate.ModeUnknown)
+			if v.Failure != "" {
+				entry.Failure = v.Failure
+			}
+		}
+		doc.Add(command, tool, r.in.Operations, v)
+		for _, k := range v.Operations {
+			kinds[k] = true
+		}
+		if gateRank(v.Verdict) > gateRank(entry.Verdict) {
+			entry.Verdict, entry.Rule, entry.Reason = v.Verdict, v.Rule, v.Reason
+		}
+	}
+	for _, c := range commands {
+		add(c, "", g.route("Bash", map[string]any{"command": c}, dir))
+	}
+	if tool != "" {
+		add("", tool, g.route(tool, input, dir))
+	}
+	for k := range kinds {
+		entry.Operations = append(entry.Operations, k)
+	}
+	slices.Sort(entry.Operations)
+	return doc, entry
+}
+
+// gateRank orders verdicts so the log keeps the most restrictive.
+func gateRank(v string) int {
+	switch v {
+	case gate.VerdictDeny:
+		return 2
+	case gate.VerdictAsk:
+		return 1
+	}
+	return 0
+}
+
+// gateContext is what every decision in one call shares: the instance, the
+// policies from one config load, the dispatch marker and the binding, read
+// at most once.
+type gateContext struct {
+	sessionID string
+	found     workspace.FoundInstance
+	inInst    bool
+	root      string
+
+	policy         gate.Policy
+	policyErr      error
+	auth           *loadedAuthorityPolicy
+	defaultHarness string
+	marker         bool
+
+	bound   bool
+	binding gate.Binding
+	bindErr error
+}
+
+// newGateContext finds the instance holding dir and loads the config once
+// for both policies. Nothing here binds the session.
+func newGateContext(dir, sessionID string) *gateContext {
+	g := &gateContext{sessionID: sessionID}
+	if found, ok, err := workspace.FindInstance(dir); err == nil && ok {
+		g.found, g.inInst = found, true
+	}
+	policyDir := dir
+	if g.inInst {
+		policyDir = g.found.Instance
+		g.root = g.found.WorkspaceRoot
+	}
+	env := os.Getenv(harnessEnvName)
+	layers, err := loadPolicyLayers(policyDir)
+	if err != nil {
+		g.policyErr = err
+		g.auth = &loadedAuthorityPolicy{err: err}
+		g.defaultHarness = env
+	} else {
+		if g.root == "" {
+			g.root = layers.workspaceRoot
+		}
+		g.policy, _, g.policyErr = config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
+		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
+		g.defaultHarness = gateDefaultHarness(env, layers)
+	}
+	g.marker = os.Getenv(config.DispatchModeEnv) != ""
+	if g.inInst {
+		if _, err := os.Lstat(workspace.AuthorityRecordPath(g.found.Instance)); err == nil {
+			g.marker = true
+		}
+	}
+	return g
+}
+
+// harnessEnvName is the variable niwa dispatch reads its harness from.
+const harnessEnvName = "NIWA_DISPATCH_HARNESS"
+
+// gateDefaultHarness is the harness a niwa dispatch with no --harness would
+// launch, by dispatch's own precedence after the flag: the variable, the
+// workspace's default_agent, the machine's default_dispatch_harness. ""
+// reads as claude.
+func gateDefaultHarness(env string, layers policyLayers) string {
+	if env != "" {
+		return env
+	}
+	if layers.cfg != nil && layers.cfg.Workspace.DefaultAgent != "" {
+		return layers.cfg.Workspace.DefaultAgent
+	}
+	return layers.global.DefaultDispatchHarness()
+}
+
+func (g *gateContext) instanceName() string {
+	if !g.inInst {
+		return ""
+	}
+	return filepath.Base(g.found.Instance)
+}
+
+// errGateSession is the bind error for a session id that isn't a valid one:
+// no path is built from it, and the gate can't place the session.
+var errGateSession = errors.New("gate: invalid session id")
+
+// bind binds the session at most once per call. A session id that isn't
+// valid, or a lookup that fails, is an error, which Decide turns into the
+// failure verdict (failure bind) for a call that needed the binding. A
+// directory in no instance has no dispatch to bind to, so the session is
+// not-dispatched there, and the marker still turns that into
+// record-unusable.
+//
+// The gate reads points only from a bound answer, so a session with no
+// dispatch marker is bound without points for a not-dispatched answer: an
+// [authority] table that can't load doesn't fail a session the gate judges
+// by the undispatched verdicts. A session carrying a marker is asked them
+// there too, so that table fails it, as it fails a bound session.
+func (g *gateContext) bind() (gate.Binding, error) {
+	if g.bound {
+		return g.binding, g.bindErr
+	}
+	g.bound = true
+	if !workspace.ValidSessionID(g.sessionID) {
+		g.bindErr = errGateSession
+		return g.binding, g.bindErr
+	}
+	var doc authority.CheckDoc
+	if g.inInst {
+		inst := authority.Instance{WorkspaceRoot: g.found.WorkspaceRoot, Path: g.found.Instance}
+		bindFn := authority.BindDispatchedPoints
+		if g.marker {
+			bindFn = authority.Bind
+		}
+		d, err := bindFn(g.sessionID, inst, gatePoints, gateBindReader(g.auth))
+		if err != nil {
+			g.bindErr = err
+			return g.binding, g.bindErr
+		}
+		doc = d
+	} else {
+		doc = authority.CheckNotDispatched(authority.ReasonNoMapping, nil)
+	}
+	g.binding = gate.BindingFromCheck(doc, g.marker)
+	return g.binding, nil
+}
+
+// gateRoute is one call routed to the decision: its input, or the failure
+// that stops it being decided.
+type gateRoute struct {
+	in      gate.Input
+	failure string
+}
+
+// pathEnv is what the protected-path resolver needs about this host.
+func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
+	niwaBin, _ := os.Executable()
+	if v := os.Getenv("NIWA_BIN"); filepath.IsAbs(v) {
+		niwaBin = v
+	}
+	return gate.PathEnv{
+		WorkspaceRoot:   g.root,
+		Instance:        g.found.Instance,
+		Home:            userHomeDir(),
+		ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"),
+		PATH:            filepath.SplitList(os.Getenv("PATH")),
+		NiwaBin:         niwaBin,
+		Cwd:             cwd,
+	}
+}
+
+// route turns a tool call into the gate's input: a Bash or Monitor command
+// through the classifier and the write and ref resolvers, an edit tool's
+// path through the protected-path check, a tool-server call through
+// [gate.tools]. Any other tool gives no operation. With a policy that can't
+// load, a call that could be gated fails and any other gives none.
+func (g *gateContext) route(tool string, input map[string]any, cwd string) gateRoute {
+	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness}
+	env := g.pathEnv(cwd)
+	switch {
+	case gateCommandTools[tool]:
+		text, _ := input["command"].(string)
+		policy := g.policy
+		if g.policyErr != nil {
+			policy = gate.Floor()
+		}
+		opts := policy.ShellopsOptions()
+		opts.Identify = shellops.NewFileIdentify(os.Getenv("PATH"), cwd)
+		opts.Cwd = cwd
+		opts.Shell = os.Getenv("CLAUDE_CODE_SHELL")
+		if opts.Shell == "" {
+			opts.Shell = os.Getenv("SHELL")
+		}
+		res := shellops.Classify(text, opts)
+		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), env)
+		if g.policyErr != nil {
+			// A write to the gate's own files is gated whatever the
+			// policy says, so it fails too.
+			if gate.CouldBeGated(res, tool) || len(writes) > 0 {
+				return gateRoute{failure: gate.FailurePolicy}
+			}
+			return gateRoute{in: in}
+		}
+		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
+		in.Commands = res.Commands
+	case gateEditTools[tool]:
+		// The hook has already refused an unreadable path; explain's input
+		// hasn't been through readGatePayload, so it's checked here too.
+		p, ok := gateEditPath(tool, input)
+		if !ok {
+			return gateRoute{failure: gate.FailurePayload}
+		}
+		if gate.ProtectedWrite(p, env) {
+			if g.policyErr != nil {
+				return gateRoute{failure: gate.FailurePolicy}
+			}
+			in.Operations = []shellops.Operation{{Kind: shellops.GateWrite, Argv: []string{tool}}}
+		}
+	case strings.HasPrefix(tool, "mcp__"):
+		if g.policyErr != nil {
+			return gateRoute{failure: gate.FailurePolicy}
+		}
+		in.Operations = gate.ClassifyTool(tool, input, g.policy)
+	}
+	return gateRoute{in: in}
+}

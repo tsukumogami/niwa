@@ -613,7 +613,9 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 		op(TagPush)
 	}
 	if len(pos) == 0 {
-		// The current branch, by push.default: the gate resolves HEAD.
+		// The current branch, by push.default. The gate reads a HEAD
+		// target as a branch push and gives it no operation; it never
+		// looks HEAD up.
 		c.refs = append(c.refs, RefTarget{Name: "HEAD", Dir: sc.dirOrEmpty(), Via: via})
 		return
 	}

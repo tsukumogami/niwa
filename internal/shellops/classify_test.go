@@ -368,6 +368,52 @@ func TestUnresolved(t *testing.T) {
 	})
 }
 
+// TestBracketTestCommand: a lone [ is the POSIX test builtin, no glob (an
+// unclosed bracket matches itself in bash and zsh), so its operands are
+// data like test's. A real glob command word stays unresolved.
+func TestBracketTestCommand(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `[ -n "$X" ] && echo y`, want: ""},
+		{cmd: `if [ -f a ]; then echo; fi`, want: ""},
+		{cmd: `[ "$A" = merge ] || exit 1`, want: ""},
+		{cmd: `test -n "$X" && echo y`, want: ""},
+		{cmd: `[[ -n "$X" ]] && echo y`, want: ""},
+		{cmd: `[ -n "$X" ] && gh pr merge 12`, want: "pr-merge"},
+		{cmd: `./merge-*.sh`, want: "?script"},
+		{cmd: `./scr*pt`, want: ""}, // matches nothing gated: an unknown command
+		{cmd: `gh* pr merge 1`, want: ghAll},
+		{cmd: `[g]h pr merge 1`, want: ghAll},
+		{cmd: `[ pr merge 1`, want: ""},
+	})
+}
+
+// TestGhAPIRunTimeEndpoint: a gh api endpoint built at run time is
+// unresolved only when the call can write: an explicit method other than
+// GET or HEAD, or a body flag, which makes gh default to POST. A GET or HEAD
+// with no body changes nothing. An unquoted glob whose last part could
+// match graphql stays unresolved, since a graphql query may be a mutation.
+func TestGhAPIRunTimeEndpoint(t *testing.T) {
+	runCases(t, []tcase{
+		{cmd: `gh api "repos/$R/pulls/$N" --jq .state`, want: ""},
+		{cmd: `gh api "$EP"`, want: ""},
+		{cmd: `gh api -X GET "repos/$R/pulls/$N"`, want: ""},
+		{cmd: `gh api --method=get "repos/$R/pulls/$N"`, want: ""},
+		{cmd: `gh api repos/o/r/pulls/*`, want: ghAll},
+		{cmd: `gh api repos/o/r/pulls/1?`, want: ""},
+		{cmd: `gh api -X GET "repos/$R/pulls/$N" -f per_page=1`, want: ""},
+		{cmd: `gh api -X PUT "repos/$R/pulls/$N/merge"`, want: ghAll},
+		{cmd: `gh api -X GET -X PUT "repos/$R/pulls/$N/merge"`, want: ghAll},
+		{cmd: `gh api -X HEAD "repos/$R"`, want: ""},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" -f merge_method=squash`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" -F x=1`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" --field x=1`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" --raw-field x=1`, want: ghAll},
+		{cmd: `gh api "repos/$R/pulls/$N/merge" --input body.json`, want: ghAll},
+		{cmd: `gh api -X "$M" "repos/$R/pulls/$N/merge"`, want: ghAll},
+		{cmd: `gh api -X "$M" repos/o/r/pulls/1/merge`, want: ghAll},
+	})
+}
+
 func TestWrites(t *testing.T) {
 	type wcase struct {
 		cmd  string

@@ -432,15 +432,6 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		return
 	}
 	ep := r.pos[1]
-	// An unquoted ? or * makes the endpoint a glob (repos/o/r/pulls?state=all).
-	// Matching no file it is passed as written, or the command doesn't run
-	// (zsh); a match is a file's path. Either way only a GET or HEAD to it
-	// can be read below, so a glob is read like its written text there.
-	globEP := ep.glob && !ep.hasQual && !strings.Contains(ep.val, NonLiteral)
-	if !ep.literal && !globEP {
-		unres(ReasonNonLiteralWord, ghKinds...)
-		return
-	}
 	// Fields.
 	var fields []apiField
 	fieldsKnown := true
@@ -474,11 +465,17 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 		method = strings.ToUpper(f.value.val)
 	}
-	if globEP {
-		// A GET or HEAD changes nothing, unless a match is the graphql
-		// endpoint, whose query may be a mutation.
+	if !ep.literal || ep.glob {
+		// An endpoint built at run time, or an unquoted glob
+		// (repos/o/r/pulls?state=all), could be any path, so a call that
+		// can write could be any gh operation. A GET or HEAD (no -X other
+		// than those, and no body flag making gh default to POST) changes
+		// nothing, whatever the path, unless a glob could match the graphql
+		// endpoint, whose query may be a mutation. A glob qualifier can run
+		// code of its own.
 		read := method == "GET" || method == "HEAD"
-		if !read || globCouldBeGraphQL(ep.val) {
+		globGraphQL := ep.glob && !strings.Contains(ep.val, NonLiteral) && globCouldBeGraphQL(ep.val)
+		if !read || ep.hasQual || globGraphQL {
 			unres(ReasonNonLiteralWord, ghKinds...)
 		}
 		return

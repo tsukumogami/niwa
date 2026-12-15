@@ -75,6 +75,12 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 	if cmd == observeRunCmd {
 		return nil
 	}
+	// The gate stops here too. It runs before every tool call, so it skips
+	// the setup below: no watcher restart, no notices, nothing printed but
+	// its document.
+	if isGateCommand(cmd) {
+		return nil
+	}
 	noColor = os.Getenv("NO_COLOR") != ""
 	home := userHomeDir()
 	restartWatcher(cmd.ErrOrStderr(), home)
@@ -88,6 +94,9 @@ func rootPersistentPreRun(cmd *cobra.Command, args []string) error {
 
 func init() {
 	rootCmd.Version = buildinfo.Version()
+	// gate is a top-level command, so an older niwa answers "unknown
+	// command" (exit 1) to a shim that calls it rather than printing help.
+	rootCmd.AddCommand(gateCmd)
 	rootCmd.PersistentFlags().BoolVar(&noProgress, "no-progress", false,
 		"disable TTY status-line animations; use append-only output regardless of terminal state")
 }
