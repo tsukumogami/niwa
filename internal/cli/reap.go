@@ -607,13 +607,20 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// instance, a session is still working there and it must be spared.
 		//
 		// The record check is the same guard read agent-neutrally, for a worker
-		// whose harness keeps no job state niwa can see. Its reason is dropped
-		// here rather than reported: an instance that reaches this line already
-		// passed the liveness rule above, so anything permanent about it was
-		// reported there, and saying it twice about one instance would train
-		// the developer to skim both.
-		_, recorded := instanceHasRecordedSession(rec.Path, now)
-		if instanceHasLiveJob(jobsDir, rec.Path) || recorded {
+		// whose harness keeps no job state niwa can see. An instance that
+		// reaches this line had its mapped session read as gone above, so
+		// nothing about it has been reported yet. A reason the guard gives --
+		// another agent's store niwa can't find, or one it can't read -- is
+		// reported, since otherwise the instance would be kept on every sweep
+		// with nothing saying why (niwa#983). A plain rooted worker gives no
+		// reason and needs none: the instance goes when the worker does.
+		if instanceHasLiveJob(jobsDir, rec.Path) {
+			continue
+		}
+		if why, recorded := instanceHasRecordedSession(rec.Path, now); recorded {
+			if why != "" {
+				unreadable = append(unreadable, sparedInstance{Name: name, Reason: why})
+			}
 			continue
 		}
 

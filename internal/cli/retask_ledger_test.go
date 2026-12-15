@@ -328,7 +328,7 @@ func TestSessionFactsUnreadableLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := f.facts(t, modeTestSession)
-	want := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAmbiguousClaim}
+	want := clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAmbiguousClaim, UnattributedReason: clidoc.ActivityReasonAmbiguousClaim}
 	if got.Activity != want {
 		t.Errorf("activity = %+v, want %+v", got.Activity, want)
 	}

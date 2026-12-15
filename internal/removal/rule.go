@@ -331,6 +331,12 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 			return []Check{{Evidence: EvidenceStoppedUnmarked}}
 		}
 	case LivenessLive:
+		// A unit read live for a reason other than its own session -- a
+		// worker rooted in the instance, or an agent's store niwa can't
+		// find -- keeps with that reason, so the kept line says why.
+		if u.LivenessReason != "" {
+			return []Check{{Evidence: u.LivenessReason}}
+		}
 		return []Check{{Evidence: "its session is still there"}}
 	default:
 		reason := u.LivenessReason

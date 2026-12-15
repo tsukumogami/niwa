@@ -125,6 +125,24 @@ func TestPassTrim_RemovesAnIdleBuildTreeFromAKeptUnit(t *testing.T) {
 	}
 }
 
+// TestPassTrim_UnresolvedAgentStoreTrimsNothing: with an agent's home
+// override relative, niwa can't find that agent's session records, so it
+// can't tell whether a worker is rooted in the instance. The unit then reads
+// live, and a live unit's build trees are never trimmed: the pass removes
+// nothing, and the reason names the variable.
+func TestPassTrim_UnresolvedAgentStoreTrimsNothing(t *testing.T) {
+	_, records := activityAgent(t)
+	f, target := newTrimFixture(t)
+	t.Setenv(records.HomeEnv, "rel-agent-home")
+	var res passResult
+	// The spared-instance report goes to the process's own stderr.
+	spared := captureOSStderr(t, func() { res = runActingPass(t, f) })
+	wantTreeKept(t, f, res, target, "")
+	if !strings.Contains(spared, "test-ws-pass") || !strings.Contains(spared, records.HomeEnv) {
+		t.Errorf("spared report %q doesn't name the unit and %s", spared, records.HomeEnv)
+	}
+}
+
 func TestPassTrim_TrimsNothingWithTrimOff(t *testing.T) {
 	f, target := newTrimFixture(t)
 	f.appendConfig(t, "\n[session.removal]\ntrim = false\n")
