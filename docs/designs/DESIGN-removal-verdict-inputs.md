@@ -376,7 +376,42 @@ describes the teardown's release.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This design is a security fix: each change narrows what an agent session can
+influence in a removal decision niwa makes as the person. It downloads
+nothing and adds no network access, dependency or stored data.
+
+**Permission scope.** All three changes run inside niwa's existing process,
+as the person. The configured commands still run as the person under
+`/bin/sh -c`; what changes is only where they search for programs. The
+teardown change removes fewer files, never more.
+
+**Attack vectors covered.** A program planted in a relative or in-root
+`PATH` directory no longer runs in place of a configured command's program,
+including through an `env = ["PATH"]` entry or an empty `PATH` falling back
+to the shell's own list. An agent-set `NIWA_REAP_IDLE_GRACE` can't shorten
+the liveness window or the worktree sweep's age gate below 24 hours. A
+session record naming a path outside the instance, a relative or `..` path,
+or a path reaching outside through a symbolic link at any component below the
+instance root (the worktrees directory, the worktree, its `.niwa` directory,
+or `attach.state`) can't direct the teardown's lock release.
+
+**Residual risk.** The filter can't tell a writable directory outside the
+workspace root on the person's `PATH` (for example a per-user program
+directory) from the person's own; an agent running as the person can still
+plant a program there. The guide keeps its advice to deny agent writes to
+those directories. The fallback directories are system locations an agent
+running as an ordinary user normally can't write. A check-then-remove race
+remains in the teardown: an agent that swaps a path component for a link
+between `ResolveRecorded` and the removal could redirect it; the window is
+microseconds and the agent would already need write access inside the
+instance, where it can delete the lock directly. Other inherited settings
+(`HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and the `[session.over]`
+command's `PATH` aren't changed here and stay open for their own issues. No
+residual risk needs escalation beyond those issues.
+
+**Data exposure.** No new data is read or sent. The warnings name a session
+id and the idle-grace value the person or agent set, both already visible to
+whoever runs niwa.
 
 ## Consequences
 
