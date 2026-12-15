@@ -138,11 +138,10 @@ these technical problems.
 
 ### Decision 1: Where the release and removal records live, and how a release is vouched
 
-Delegated to /decision. Settled by the coordinator of this work on one
-condition: the record may live in niwa's host store only if nothing the
-released or removed session can write can create, alter or forge it. That
-condition is now PRD R9, and Security Considerations shows how this design
-meets it.
+Delegated to /decision. The record may live in niwa's host store only
+because nothing the released or removed session can write can create, alter
+or forge it. PRD R9 states that requirement, and Security Considerations
+shows how this design meets it.
 
 A release lets one item count as held in both removal engines, so only
 releases niwa wrote may count: the instance's own agent can write anything
@@ -191,8 +190,11 @@ so two removals of same-named instances stay two records. Each lists every
 released item let go (the fields above plus the removal time) and the
 workspace root. It is built from the releases the verdict loaded and written
 under the instance lock after the last pre-removal check: in the reap and
-retire right before the tombstone is removed (`pass_act.go`,
-`removeTombstoneFunc`), and in destroy and cleanup right before
+retire right after that check and before the worktrees inside the tombstone
+are removed (`pass_act.go`, ahead of the worktree walk that precedes
+`removeTombstoneFunc`), so a failed write puts back an instance whose
+worktrees, and any released detached HEAD in them, are still there; and in
+destroy and cleanup right before
 `os.RemoveAll` (`destroy.go`). A failed write keeps the instance with the
 new reason `removal-record-unwritten`. The write fsyncs the file and then
 the directory, so a crash after deletion can't lose the record.
@@ -341,8 +343,8 @@ exactly.
   type (`{OID, Name}` in `git.go`) gains an `Upstream` field. A pending branch
   with an upstream gets the note "pushed but not matched by content" naming
   `niwa release add`, and the others keep "commits the clone URL does not
-  show". The scan's `whyNoHome` already reads the upstream and uses the same
-  wording and pointer for a branch that has one. `local-only` and a detached
+  show". The scan's `whyNoHome` already reads the upstream; it gains the
+  same wording and pointer for a branch that has one. `local-only` and a detached
   HEAD keep "isn't pushed".
 
 #### Alternatives Considered
@@ -658,7 +660,10 @@ And the authorization check in front of every release is where a stricter
 answer goes: requiring a caller niwa can place as a person for
 `--unchecked`, once actor attribution lands, is the expected first rule.
 Until then `released_by` reads `unknown` for every caller, and this
-document says so rather than claiming more. Operators who run unsandboxed,
+document says so rather than claiming more. The sessions this covers are
+the ones the gate doesn't run for (a Codex worker, and a session niwa didn't
+dispatch, which gets only the gate's undispatched default) on a host that
+hasn't adopted the sandbox deny. Operators who run unsandboxed,
 ungated agents should know the release route is open to them.
 
 ### A false or stale proof
@@ -684,7 +689,8 @@ ungated agents should know the release route is open to them.
   `niwa release add` itself), which the gate and sandbox close. When it is
   set, the record stores the API base used, and `niwa release list` and the
   removal record show it, so a check made against a non-default server is
-  visible afterwards. The token is sent only to the API base in use. This
+  visible afterwards. Such a check still records the release as `checked`:
+  the override is trusted the way the rest of niwa trusts it. The token is sent only to the API base in use. This
   stays within the residual risk above.
 
 ### Untrusted input

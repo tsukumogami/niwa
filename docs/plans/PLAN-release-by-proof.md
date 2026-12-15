@@ -47,11 +47,13 @@ kinds and removal paths, and the program-facing documents.
 - [ ] `niwa release log` prints one record naming the instance, repository, branch, commit, pull request and `checked`.
 - [ ] A branch in the same instance that wasn't released still makes `niwa cleanup` refuse, naming that branch.
 
+This step needs only `release-not-merged` among the contradiction words; step 3 adds the rest. Its removal record write already keeps the instance when the write fails; step 7 adds the `removal-record-unwritten` word and the other removal paths.
+
 **Check**: Run the new functional scenario (`make test-functional` filtered to the release feature): a local bare repository behind a github.com clone URL and a fake forge through `NIWA_GITHUB_API_URL` take the instance from refused, to released, to removed, and `niwa release log` shows the record; the unmerged variant stays refused.
 
 **Dependencies**: None
 
-**Files**: `internal/release/`, `internal/github/pulls.go`, `internal/cli/release.go`, `internal/workspace/scan.go`, `internal/cli/cleanup.go`, `test/functional/features/release.feature`
+**Files**: `internal/release/`, `internal/hostdir/`, `internal/remoteurl/`, `internal/github/pulls.go`, `internal/cli/release.go`, `internal/workspace/scan.go`, `internal/workspace/durable.go`, `internal/workspace/destroy.go`, `internal/cli/cleanup.go`, `internal/clidoc/`, `test/functional/features/release.feature`
 
 ### Step 2: The reap and retire honour a release and word an unmatched pushed branch
 

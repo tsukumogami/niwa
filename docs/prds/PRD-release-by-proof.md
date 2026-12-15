@@ -185,7 +185,10 @@ the repository's remotes, whether or not that remote branch still exists.
   and it fails R4, the release is refused, nothing is recorded, and the
   refusal names the failed part with one of: `release-not-merged`,
   `release-wrong-base` (merged into a branch other than the default branch),
-  `release-other-repository`, `release-commit-not-in-pr`.
+  `release-other-repository`, `release-commit-not-in-pr`. A pull request
+  the forge holds whose comparison with the item's commit fails because the
+  forge doesn't know that commit is refused with `release-commit-not-in-pr`,
+  not treated as a proof niwa can't check.
 - **R6. A proof niwa can't check.** When niwa can't read the pull request,
   the release is refused with `release-unchecked` and one cause from the
   closed set `not-github` (the clone URL or the named pull request isn't on
@@ -195,7 +198,9 @@ the repository's remotes, whether or not that remote branch still exists.
   isn't visible), and `forge-error` (no answer within the time bound, an
   answer over the size bound, a server error, or a network failure). The same
   command repeated with `--unchecked` records the release as unchecked, with
-  that cause. `--unchecked` applies only to the item that command names.
+  that cause, and the command's output names the release as unchecked with
+  its cause. `--unchecked` applies only to the item that command names and
+  never releases any other item, branch, repository or instance.
   `--unchecked` never overrides R5: a proof the forge contradicts stays
   refused.
 - **R7. The release covers one commit.** A release applies only while the
@@ -228,7 +233,9 @@ the repository's remotes, whether or not that remote branch still exists.
 - **R10. The release names who made it.** The release record holds
   `released_by`, in the attribution form niwa uses for facts that loosen
   removal: a kind of `person`, `agent` or `unknown`, the session when niwa
-  knows it, and the evidence for the kind. It also holds the version of niwa
+  knows it, and the evidence for the kind. Until niwa can place a caller as
+  a person or an agent, it writes `released_by` with the kind `unknown`
+  explicitly, never leaving the field out. It also holds the version of niwa
   that wrote it.
 - **R11. A place for an authorization check.** `niwa release add` asks one
   authorization check before it writes the record. The check receives the
@@ -318,9 +325,9 @@ github.com and a fake forge, unless it says otherwise.
 - [ ] The same release naming the pull request by bare number succeeds.
 - [ ] After that removal, with the instance directory gone,
       `niwa release log` prints a record naming the repository, the branch,
-      the commit, the pull request, `checked`, a `released_by` equal to the
-      attribution a retire mark written in the same environment records, and
-      the niwa version `niwa version` prints.
+      the commit, the pull request, `checked`, a `released_by` whose kind is
+      `unknown` (until niwa can place a caller), and the niwa version
+      `niwa version` prints.
 - [ ] A removal record dated 29 days ago is still printed by
       `niwa release log`.
 - [ ] Two removals of instances that shared a name print as two records,
@@ -361,7 +368,8 @@ github.com and a fake forge, unless it says otherwise.
       `release-unchecked` with `not-github`, and with `--unchecked` is
       recorded as unchecked with `not-github`.
 - [ ] The 404 case repeated with `--unchecked` records the release as
-      unchecked with `not-found`; the removal record says `unchecked` and
+      unchecked with `not-found`, and the command's output says unchecked
+      and `not-found`; the removal record says `unchecked` and
       `not-found`. A second item in the same instance released without
       `--unchecked` against the same 404 is still refused.
 - [ ] `--unchecked` with a proof the forge contradicts (an unmerged pull
