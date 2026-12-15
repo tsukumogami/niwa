@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa stores one parent link per dispatched session and reads it in two
   senses: as the cap on what the session may hold, and as the session it
@@ -8,14 +8,34 @@ problem: |
   to stay where the cap readers find it while a mark tells the five
   reports-to readers to stop following it, in a record an older niwa still
   reads safely and a later rewrite can't strip.
+decision: |
+  `niwa dispatch --peer` writes the parent link exactly as for a child and
+  adds one optional member, `relation: "peer"`, to the two root records (the
+  authority record and the lineage entry). The cap readers never consult it,
+  so a peer stays capped by its launcher. One predicate, true only when both
+  root copies say peer, makes the five reports-to readers drop the launcher:
+  the check names no dispatcher and decider person, the caller subtree skips
+  the peer, no koto dispatcher is set, and the orphan and review-coordinator
+  paths see no parent. Every later rewrite of the authority record goes
+  through one helper that keeps unowned members, and options are checked
+  before the policy so mistakes are usage errors.
+rationale: |
+  Keeping the link and adding a mark that defaults to child means an older
+  niwa, and any reader that forgets the mark, still caps the peer; clearing
+  the link or bumping the schema would have read a peer as uncapped or
+  unreadable. Filtering inside the subtree helper covers mode set, wait,
+  retire and the later authority-change command at once. Reusing the
+  existing no-dispatcher path keeps the check's vocabulary closed, and the
+  rewrite helper settles record growth before the first rewrite exists.
 upstream: docs/prds/PRD-ag3-peer-dispatch.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Peer dispatch
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
