@@ -1385,12 +1385,16 @@ A downgrade also affects the launch record, which carries the dispatcher's
 `attribution` from this release on. 0.55.0 resumes and retasks such a
 session as usual. But its removal pass on a marked unit, and `niwa retire`,
 read the launch record strictly, so they keep the unit with the reason
-`launch record does not parse: json: unknown field "attribution"`. And when
-0.55.0 resumes a session under a new id, or lowers its permission mode, it
-rewrites the launch record and the hold without the attribution. After the
-upgrade, a missing attribution reads in the direction that holds: an
-interactive dispatch mode with no dispatcher attribution holds as an
-unverified person's would.
+`launch record does not parse: json: unknown field "attribution"`. When
+0.55.0 resumes a session under a new id, it rewrites the launch record and
+moves the hold, both without the attribution; when it only lowers the
+permission mode, it rewrites the launch record alone. Its `niwa wait set`
+also replaces a hold with one that has no attribution. After the upgrade, a
+missing attribution reads in the direction that holds. An interactive
+dispatch mode whose dispatcher isn't recorded as an identified agent holds
+as an unverified person's would. A hold with no attribution reads as one a
+person asked for, so an agent can't clear it, its own session's included;
+a person has to.
 
 **Writing.** A writer takes the lock file beside the state file,
 `<session id>.lock`, with `flock`, reads the file, changes it and writes it
