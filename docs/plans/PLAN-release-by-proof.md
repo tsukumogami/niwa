@@ -76,7 +76,23 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 3: A contradicted proof is refused with its reason word
 
-Not merged, wrong base, other repository and commit not in the pull request (including a compare 404 or 422) refuse with their reason words, and --unchecked never overrides them.
+**Goal**: `niwa release add` refuses a proof the forge contradicts with the word for that contradiction, records nothing, and gives no route past it. `release.Verify` already returns the four contradictions and `release add` already refuses on them ahead of the uncheckable causes; this step pins each word end to end through the command and the fake forge, and makes sure the uncheckable path step 4 opens can never be reached from a contradiction.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa release add` naming a pull request that isn't merged exits non-zero with `release-not-merged`, and `niwa release log` and the instance's release set are unchanged.
+- [ ] A merged pull request whose base is not the base repository's default branch is refused with `release-wrong-base`.
+- [ ] A merged pull request into a repository that is neither the clone URL's repository nor its fork parent is refused with `release-other-repository`.
+- [ ] A merged pull request whose head doesn't descend from the branch's commit, or whose base already holds the commit, is refused with `release-commit-not-in-pr`; so is a compare call the forge answers with 404 or 422 (a commit the forge doesn't know).
+- [ ] Each refusal's text names the pull request and says nothing was recorded; a release that was already in place for the item stays as it was.
+- [ ] The retire log scenario's record names the commit hash as well as the instance, branch and pull request.
+- [ ] In `release add`, the contradiction check comes before any uncheckable or acknowledged path, so the `--unchecked` flag step 4 adds can't turn a contradiction into a release (a comment at that branch says so, and step 4's tests rely on it).
+
+**Check**: Run the internal/release Verify tests and new internal/cli release add tests that drive each contradiction through a stub forge (no record, no release written, prior release kept), then functional `release.feature` scenarios against the fake forge for not merged, wrong base and commit not in the pull request (including a compare answered 422), each refused with its word and leaving `niwa release log` empty. The retire log scenario from step 2 also asserts the removed commit's hash.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/release/verify.go`, `internal/release/release_test.go`, `internal/cli/release.go`, `internal/cli/release_test.go`, `test/functional/features/release.feature`, `test/functional/release_steps_test.go`
 
 ### Step 4: An uncheckable proof is refused unless acknowledged per item
 
