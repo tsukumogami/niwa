@@ -412,7 +412,29 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The change stays inside the functional test package and the files that run
+it. It downloads nothing, adds no dependency (godog stays at v0.15.1, whose
+`Strict` option and hooks the design uses) and needs no new filesystem,
+network or process permission. Two points need care.
+
+**The opt-out can't silence a real run.** `NIWA_TEST_SKIP_FUNCTIONAL=1`
+turns the "no functional scenario ran" failure into a skip, and it applies
+only when `NIWA_TEST_BINARY` is unset. With the binary set, `TestFeatures`
+ignores it, so a functional job can't be switched off by adding the variable.
+The CI-only skip rule reads `CI` and `GITHUB_ACTIONS` the way the suite
+already does; making CI more lenient would mean editing a workflow file,
+which review sees.
+
+**Printed reasons never carry secrets.** The run record writes scenario
+names and reasons to the CI log, which is public. The Codex gate sits next
+to the developer's Codex credential, which it copies into the sandbox, and
+the Claude gate checks whether `ANTHROPIC_API_KEY` is set. Every reason is a
+fixed string in the step file that says what's missing, never a value; the
+exemption table's reasons are static; and the record never prints a step's
+captured output. The Codex model probe's response, which feeds a printed skip
+line today, is reduced to a fixed reason.
+
+No residual risk needs escalating.
 
 ## Consequences
 
