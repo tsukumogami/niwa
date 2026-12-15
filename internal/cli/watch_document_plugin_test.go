@@ -30,10 +30,50 @@ func placeDocPlugin(t *testing.T, instancePath, name string, skills ...string) s
 	return root
 }
 
-// docPluginCopy is where placeDocPlugin puts the workflow plugin's copy in
-// an instance.
+// docPluginRepo is the repo the test workspace's repo: marketplace lives in.
+const docPluginRepo = "wf"
+
+// placeManagedDocPlugin puts a copy of a plugin named name in the workspace
+// root's managed copy of docPluginRepo, as apply places a repo:
+// marketplace's plugins in a workspace of several instances, and returns the
+// copy's path as apply lists it, through the managed copy's current link. It
+// records the repo in the instance's state, since a managed copy is accepted
+// only for one of the instance's repos. skills may be empty.
+func placeManagedDocPlugin(t *testing.T, instancePath, name string, skills ...string) string {
+	t.Helper()
+	repoDir := filepath.Join(filepath.Dir(instancePath), workspace.StateDir, "marketplaces", docPluginRepo)
+	checkout := filepath.Join(repoDir, workspace.ManagedMarketplaceCheckoutsDir, "0123abcd")
+	writeTestFile(t, filepath.Join(checkout, ".claude-plugin", "marketplace.json"), `{"name":"wf"}`)
+	current := filepath.Join(repoDir, workspace.ManagedMarketplaceCurrentLink)
+	if _, err := os.Lstat(current); os.IsNotExist(err) {
+		if err := os.Symlink(filepath.Join(workspace.ManagedMarketplaceCheckoutsDir, "0123abcd"), current); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plugin := filepath.Join(checkout, "plugins", name)
+	writeTestFile(t, filepath.Join(plugin, ".claude-plugin", "plugin.json"), `{"name":"`+name+`","version":"0.1.0"}`)
+	for _, skill := range skills {
+		writeTestFile(t, filepath.Join(plugin, "skills", skill, "SKILL.md"), "---\nname: "+skill+"\n---\n")
+	}
+	state, err := workspace.LoadState(instancePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Repos == nil {
+		state.Repos = map[string]workspace.RepoState{}
+	}
+	state.Repos[docPluginRepo] = workspace.RepoState{Cloned: true}
+	if err := workspace.SaveState(instancePath, state); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(current, "plugins", name)
+}
+
+// docPluginCopy is where placeManagedDocPlugin puts the workflow plugin's
+// copy for an instance.
 func docPluginCopy(instancePath string) string {
-	return filepath.Join(instancePath, workspace.StateDir, "marketplaces", "wf", "plugins", docPluginName)
+	return filepath.Join(filepath.Dir(instancePath), workspace.StateDir, "marketplaces", docPluginRepo,
+		workspace.ManagedMarketplaceCurrentLink, "plugins", docPluginName)
 }
 
 // writeDocLaunchPlugins writes the instance's launch plugin list as apply
@@ -73,7 +113,7 @@ func provisionWithDocPlugin(t *testing.T) *string {
 		if err != nil {
 			return res, err
 		}
-		*copyPath = placeDocPlugin(t, res.Path, docPluginName, "scope")
+		*copyPath = placeManagedDocPlugin(t, res.Path, docPluginName, "scope")
 		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: docPluginName, Root: *copyPath}}, nil)
 		return res, nil
 	}
@@ -286,6 +326,146 @@ func TestStageDocument_RefusesACopyTheSessionCanWrite(t *testing.T) {
 	}
 	if e := s.state.Documents[key]; e.State != watch.DocPending {
 		t.Errorf("entry state = %s; want pending", e.State)
+	}
+}
+
+// TestStageDocument_SessionCannotWriteItsPluginCopy pins that the plugin
+// directory a staged document session is launched with is one the session
+// can't write. It runs the session's own write guard, as the hook the
+// instance's settings install runs it, on a Write and an Edit into the copy,
+// in both postures: the hard-deny one must deny and the operator-approval one
+// must ask, never allow. And it reads the sandbox's write paths from the
+// settings staging wrote: the copy must lie under none of them, nor under the
+// instance, which the sandbox lets the session write as its working
+// directory. If the copy ever moves into the session's writable area, this
+// fails.
+func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	fakes := installWatchCharFakes(t)
+	stubWatchTrust(t, home, false)
+	stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
+	setReviewCallerEnv(t)
+	provisionWithDocPlugin(t)
+
+	s, key := newTestDocumentSource(t, root, true)
+	if _, err := stageOneDocument(t, s); err != nil {
+		t.Fatalf("Stage: %v", err)
+	}
+	if len(fakes.launches) != 1 {
+		t.Fatalf("launches = %d; want 1", len(fakes.launches))
+	}
+	launch := fakes.launches[0]
+	dirs := pluginDirValues(launch.Passthrough)
+	if len(dirs) != 1 {
+		t.Fatalf("--plugin-dir values = %q; want one", dirs)
+	}
+	pluginDir := dirs[0]
+	instance := launch.InstanceDir
+	if instance == "" {
+		t.Fatal("the launch names no instance directory")
+	}
+	store, err := watch.NewKotoStore(home, root, watch.DeveloperKotoHome(os.Getenv, home), s.state.Documents[key].Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rel := range []string{
+		filepath.Join("skills", "scope", "SKILL.md"),
+		filepath.Join("hooks", "hooks.json"),
+		filepath.Join(".claude-plugin", "plugin.json"),
+	} {
+		for _, tool := range []string{"Write", "Edit"} {
+			input, err := json.Marshal(map[string]any{
+				"tool_name":  tool,
+				"cwd":        instance,
+				"tool_input": map[string]any{"file_path": filepath.Join(pluginDir, rel)},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr strings.Builder
+			if code := watch.GuardFSDecisionStore(strings.NewReader(string(input)), &stdout, &stderr, instance, store.Live, false); code != 2 {
+				t.Errorf("the write guard lets the session %s %s in its plugin copy: exit %d, want 2 (deny)", tool, rel, code)
+			}
+			stdout.Reset()
+			stderr.Reset()
+			code := watch.GuardFSDecisionStore(strings.NewReader(string(input)), &stdout, &stderr, instance, store.Live, true)
+			if code == 0 && !strings.Contains(stdout.String(), `"ask"`) {
+				t.Errorf("the write guard in its approval posture allows a %s to %s in the plugin copy without asking: %s", tool, rel, stdout.String())
+			}
+		}
+	}
+
+	// The sandbox's write paths, read by key from the settings staging wrote.
+	data, err := os.ReadFile(filepath.Join(instance, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Sandbox struct {
+			Filesystem struct {
+				AllowWrite []string `json:"allowWrite"`
+			} `json:"filesystem"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(pluginDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writable := append([]string{instance}, settings.Sandbox.Filesystem.AllowWrite...)
+	if len(settings.Sandbox.Filesystem.AllowWrite) == 0 {
+		t.Fatal("the document settings name no sandbox write path; the check below would prove nothing")
+	}
+	for _, w := range writable {
+		for _, p := range []string{pluginDir, resolved} {
+			if withinDir(filepath.Clean(w), p) {
+				t.Errorf("the session's plugin copy %s lies under %s, which its sandbox lets it write", p, w)
+			}
+			if rw, err := filepath.EvalSymlinks(w); err == nil && withinDir(rw, p) {
+				t.Errorf("the session's plugin copy %s lies under %s (%s), which its sandbox lets it write", p, w, rw)
+			}
+		}
+	}
+}
+
+// TestSessionWritableArea covers the areas a resolved plugin copy must lie
+// outside of: the instance and the koto stores root, each compared as
+// written and with its links resolved.
+func TestSessionWritableArea(t *testing.T) {
+	base := canonicalTempDir(t)
+	instance := filepath.Join(base, "ws", "inst")
+	stores := filepath.Join(base, "home", ".niwa", "w-k", "watch-koto")
+	for _, d := range []string{instance, stores, filepath.Join(base, "ws", ".niwa", "marketplaces")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkedInstance := filepath.Join(base, "linked-inst")
+	if err := os.Symlink(instance, linkedInstance); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, instance, resolved string
+		want                     string
+	}{
+		{"in the instance", instance, filepath.Join(instance, ".niwa", "marketplaces", "wf"), "the instance"},
+		{"the instance itself", instance, instance, "the instance"},
+		{"in the instance named through a link", linkedInstance, filepath.Join(instance, "x"), "the instance"},
+		{"in the koto stores", instance, filepath.Join(stores, "h", "live", "p"), "the koto stores"},
+		{"the workspace root's managed copy", instance, filepath.Join(base, "ws", ".niwa", "marketplaces", "wf", "checkouts", "c", "p"), ""},
+		{"a sibling whose name extends the instance's", instance, instance + "-other", ""},
+		{"the host plugin store", instance, filepath.Join(base, "home", ".claude", "plugins", "p"), ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := sessionWritableArea(tc.instance, stores, tc.resolved)
+			if ok != (tc.want != "") || got != tc.want {
+				t.Errorf("sessionWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
+			}
+		})
 	}
 }
 

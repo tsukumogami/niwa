@@ -38,13 +38,21 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 // one else can write, and a manifest naming the plugin. It must also hold the
 // command the prompt runs, as a skill or a command file.
 //
-// Only this one plugin is passed. The session reads it and can't write it:
-// the sandbox denies writes outside the instance and the session's koto
-// store, and nothing here changes the instance's settings.
+// The session reads the copy and must not be able to write it, since it
+// works on an untrusted document and a rewritten skill or hook would run in
+// its next turn. Its Bash sandbox and write guard let it write the instance
+// and its koto store's live directory, so the copy, with every link
+// resolved, must lie outside both the instance and the koto stores root
+// (storesRoot, KotoStore.StoresRoot). The workspace root's managed copy of a
+// repo: marketplace does, and so does an in-instance marketplace entry that
+// links into Claude Code's plugin store; a marketplace fetched into the
+// instance as a real directory doesn't, and is refused. Nothing here
+// changes the instance's settings or what the sandbox allows.
 //
-// Every failure is an *errDocumentPluginUnavailable naming the plugin, and
-// the caller refuses the stage before anything launches.
-func documentPluginDir(instancePath string) (string, error) {
+// Only this one plugin is passed. Every failure is an
+// *errDocumentPluginUnavailable naming the plugin, and the caller refuses
+// the stage before anything launches.
+func documentPluginDir(instancePath, storesRoot string) (string, error) {
 	name := watch.DocumentPlugin
 	refuse := func(format string, args ...any) (string, error) {
 		return "", &errDocumentPluginUnavailable{plugin: name, cause: fmt.Errorf(format, args...)}
@@ -91,6 +99,13 @@ func documentPluginDir(instancePath string) (string, error) {
 	if err := checkEnvironmentDir(root); err != nil {
 		return refuse("its copy %s %v", quoteEntry(root), err)
 	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return refuse("its copy %s can't be resolved: %v", quoteEntry(root), err)
+	}
+	if area, ok := sessionWritableArea(instancePath, storesRoot, resolved); ok {
+		return refuse("its copy %s resolves to %s, inside %s, where the session can write it; declare the plugin through a repo: marketplace, whose copy the workspace root keeps", quoteEntry(root), quoteEntry(resolved), area)
+	}
 	manifestName, err := readPluginName(root)
 	if err != nil {
 		return refuse("its copy %s: %v", quoteEntry(root), err)
@@ -102,6 +117,30 @@ func documentPluginDir(instancePath string) (string, error) {
 		return refuse("its copy %s has no %s command", quoteEntry(root), watch.DocumentCommand)
 	}
 	return root, nil
+}
+
+// sessionWritableArea reports whether resolved, a path with its links
+// resolved, lies in an area a staged document session can write: the
+// instance, or the koto stores root its live directory sits in. Each area is
+// compared as written and with its own links resolved, so a link in the
+// area's path doesn't hide the overlap. It returns the area's description.
+func sessionWritableArea(instancePath, storesRoot, resolved string) (string, bool) {
+	for _, a := range []struct{ desc, dir string }{
+		{"the instance", instancePath},
+		{"the koto stores", storesRoot},
+	} {
+		if a.dir == "" {
+			continue
+		}
+		dir := filepath.Clean(a.dir)
+		if withinDir(dir, resolved) {
+			return a.desc, true
+		}
+		if r, err := filepath.EvalSymlinks(dir); err == nil && withinDir(r, resolved) {
+			return a.desc, true
+		}
+	}
+	return "", false
 }
 
 // pluginHasCommand reports whether a plugin tree provides command, as a

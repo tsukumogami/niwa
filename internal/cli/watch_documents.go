@@ -397,7 +397,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) error {
 	// that plugin, from the copy apply placed for this instance. Without one
 	// the session couldn't run its prompt, so the stage is refused here,
 	// naming the plugin, and the rollback removes the instance.
-	pluginDir, err := documentPluginDir(instancePath)
+	pluginDir, err := documentPluginDir(instancePath, store.StoresRoot)
 	if err != nil {
 		return err
 	}

@@ -795,10 +795,23 @@ settings has to enable it, and niwa changes nothing there. Before it passes the
 copy, staging checks it the way `niwa dispatch` checks a declared plugin's
 copy (a clean path under the instance or the workspace's managed copy of one
 of its repos, not writable by everyone, a manifest naming `shirabe`) and
-checks that it holds `skills/scope/SKILL.md` or `commands/scope.md`. The copy
-is only read: the sandbox and the filesystem guard still deny every write
-outside the instance and the session's `live/` store. When the plugin isn't
-declared, apply found no copy of it, or the copy fails a check, staging
+checks that it holds `skills/scope/SKILL.md` or `commands/scope.md`.
+
+The session must be able to read the copy and not write it, because it works
+on a document someone else wrote and a rewritten skill or hook would run in
+its next turn. Its sandbox and filesystem guard let it write the instance and
+its own `live/` koto store and nothing else, so staging resolves the copy's
+path through every link and refuses a copy that lands inside the instance or
+under the koto stores in `~/.niwa/w-<key>/watch-koto/`. A `repo:` marketplace
+passes, since a workspace with several instances keeps its copy at the
+workspace root, in `.niwa/marketplaces/<repo>/`. So does a GitHub marketplace
+whose instance entry links into Claude Code's plugin store. A marketplace
+fetched into the instance as a plain directory, or the instance's own clone
+of a `repo:` marketplace in a single-instance layout, is refused. Nothing
+about the sandbox or the guard changes to make room for the plugin.
+
+When the plugin isn't declared, apply found no copy of it, or the copy fails
+a check, staging
 refuses before anything launches, names the plugin and the cause, removes the
 instance and leaves the document pending:
 
