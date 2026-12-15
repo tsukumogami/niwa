@@ -402,6 +402,7 @@ type Release struct {
     Item       Item
     Commit     string
     Proof      string // pull request URL as resolved
+    APIBase    string // set only when NIWA_GITHUB_API_URL overrode the default
     Checked    bool
     Cause      string // not-github | access-denied | not-found | forge-error, when !Checked
     ReleasedBy Attribution
@@ -515,7 +516,107 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+A release loosens what removal keeps, so the main risk is a release niwa
+didn't mean to honour: one the session forged, one made on a false proof,
+or one that outlives the commit it was made for. A wrong release deletes
+work, which is the harm the whole removal rule exists to prevent.
+
+### Forging or altering a release (PRD R9)
+
+The PRD requires that nothing the released or removed session can write may
+create, alter or forge a release record or a removal record. Four layers
+meet that requirement.
+
+- **niwa's own command refuses the session.** `niwa release add` and
+  `withdraw` run the `insideInstance` guard that `niwa retire` already uses
+  (`internal/cli/guard.go`). They refuse with `release-inside-instance` when
+  `NIWA_DISPATCH_ID` or `NIWA_REAP_KEY` is set, when the working directory
+  is inside an instance, or when any ancestor process's working directory is
+  inside one. A session therefore can't write a release through niwa itself.
+- **The gate refuses direct writes.** The niwa gate's protected paths
+  include the whole `~/.niwa` tree (`internal/gate/protect.go`), so a gated
+  session's Write, Edit or Bash call that would write under
+  `~/.niwa/w-<key>/releases/` or `removals/` is denied. A test pins that
+  both stores fall under that anchor.
+- **The sandbox rule refuses the rest.** The ephemeral-session guide already
+  tells operators to deny sandbox writes to `~/.niwa/`, all of it, which
+  covers Bash, including commands the gate can't parse. The guide's bullet
+  will name the two new stores.
+- **The reader refuses what isn't niwa's.** Nothing inside the instance is
+  ever read as a release. The store reader doesn't follow symlinks, requires
+  the file to be owned by the running user with mode 0600, caps its size,
+  decodes strictly, and requires the instance name and creation time to
+  match the live instance. Anything else reads as no release, so the
+  failure direction is keeping.
+
+**Residual risk.** A process running as the same user, outside both the
+gate and a sandbox write rule, can write any file in the home directory,
+including these stores, the ledger and the retire mark. That holds for
+every record niwa keeps today. The PRD names it as a known limitation, and
+the guarantee holds for sessions launched under the gate or the documented
+sandbox rules. A session at the workspace root, outside every instance,
+isn't refused by the guard. Deciding which of those callers may release is
+the authorization lane's question, and the `Authorizer` hook is where that
+answer goes.
+
+### A false or stale proof
+
+- **Contradiction always wins.** `--unchecked` covers only causes where
+  niwa couldn't read the forge. A pull request that isn't merged, merged
+  elsewhere, belongs to another repository, or doesn't hold the commit is
+  refused whatever flags are given.
+- **The repository comes from configuration.** The repository a pull
+  request must belong to comes from the clone URL in the workspace
+  configuration, parsed with the strict `internal/remoteurl`, never from the
+  instance's own `git remote`. The fork parent is read from the forge.
+- **Pinned to one commit.** A release applies only while the item's tip
+  equals the recorded commit, so new work on a released branch is judged
+  again. The instance lock covers the verdict through deletion, and the
+  removal paths' existing re-read before deletion catches a ref that moved
+  in between.
+- **The API base is visible.** `NIWA_GITHUB_API_URL` can point checks at
+  another server. It's an existing override set by whoever runs niwa, and
+  the guard keeps sessions from running `niwa release add`. When it is set,
+  the record stores the API base used, and `niwa release list` and the
+  removal record show it, so a check made against a non-default server is
+  visible.
+
+### Untrusted input
+
+- `--pr` is parsed strictly: an `https` URL with no userinfo, dot segments
+  or percent-encoding, or a bare decimal number.
+- Owner and repository names are path-escaped in API paths. Commit ids are
+  checked to be 40 hex characters before they go into a compare path.
+- `--repo` must name a repository that niwa's own repository walk found
+  inside the instance; a path with `..` or one outside the instance is
+  `release-item-unknown`. `--branch` is checked with
+  `git check-ref-format --branch`. `--detached` must name a worktree the
+  repository lists.
+- Every forge answer is read through a 1 MiB limit and a 20-second timeout,
+  and decoded into fixed structs. A failed decode is `forge-error`, never a
+  pass.
+
+### Data exposure
+
+The GitHub token is taken as the unpushed-work scan takes it, and it never
+reaches output, the release record or the removal record (a test with a
+known token value checks all three). The records hold:
+
+- the repository paths inside the instance;
+- branch names and commit ids;
+- the pull request URL;
+- the attribution;
+- the workspace root path.
+
+They sit in 0600 files in a 0700 directory, readable only by the user who
+already owns the instance. Nothing is sent anywhere except the four GitHub
+reads, which carry only the owner, repository, pull request number and
+commit ids, all of which the forge already holds.
+
+### Supply chain
+
+The design adds no new dependency. It uses niwa's existing GitHub client and
+git.
 
 ## Consequences
 
