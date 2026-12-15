@@ -323,6 +323,9 @@ func (s *liveOrphanScene) start(t *testing.T, ctx context.Context, name string, 
 	if s.h.run.StandIn != nil {
 		s.h.run.StandIn.Script(token, calls...)
 	}
+	// launch shapes the session's environment from the harness's ws root, not
+	// this scene's orphan-ws; harmless, since the observer reads the workspace
+	// from the marker.
 	_, sid, short, _ := s.h.launch(t, ctx, inst, prompt, false)
 	if err := workspace.CompleteLineageEntry(s.root, dispatch, sid); err != nil {
 		t.Fatalf("completing the lineage entry of %s: %v", name, err)
@@ -342,10 +345,14 @@ func (s *liveOrphanScene) start(t *testing.T, ctx context.Context, name string, 
 func (s *liveOrphanScene) awaitIdle(t *testing.T, ctx context.Context, sess liveOrphanSession, ready string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Minute)
+	last := "not listed yet"
 	for ctx.Err() == nil && time.Now().Before(deadline) {
-		if _, err := os.Stat(ready); err == nil {
-			rows, _, err := s.h.listing(ctx)
-			if err == nil {
+		rows, raw, err := s.h.listing(ctx)
+		if err != nil {
+			last = "listing failed: " + err.Error()
+		} else {
+			last = liveOrphanRowText(raw, sess.sid)
+			if _, ferr := os.Stat(ready); ferr == nil {
 				if row, ok := findSessionRow(rows, sess.sid); ok && row.PID != 0 && row.Status == "idle" {
 					return
 				}
@@ -353,7 +360,27 @@ func (s *liveOrphanScene) awaitIdle(t *testing.T, ctx context.Context, sess live
 		}
 		time.Sleep(2 * time.Second)
 	}
-	t.Fatalf("inconclusive: %s's turn didn't end with its session idle (instance holds: %s)", sess.short, liveGateInstFiles(sess.inst))
+	t.Fatalf("inconclusive: %s's turn didn't end with its session idle; its last row: %s (instance holds: %s)", sess.short, last, liveGateInstFiles(sess.inst))
+}
+
+// liveOrphanRowText describes sid's row in a raw listing: its status, what it
+// waits for, its state and its pid, or that it isn't listed. A wait that ran
+// out reads differently for a permission prompt and an exited session.
+func liveOrphanRowText(raw []map[string]json.RawMessage, sid string) string {
+	for _, m := range raw {
+		var id string
+		if json.Unmarshal(m["sessionId"], &id) != nil || id != sid {
+			continue
+		}
+		field := func(k string) string {
+			if v, ok := m[k]; ok {
+				return string(v)
+			}
+			return "absent"
+		}
+		return fmt.Sprintf("status=%s waitingFor=%s state=%s pid=%s", field("status"), field("waitingFor"), field("state"), field("pid"))
+	}
+	return "not listed"
 }
 
 // writeStub writes the question-owner stub and configures it. For each
@@ -460,26 +487,32 @@ type liveOrphanTouch struct {
 
 // untouched reads the worker's row and transcript. With before nil it
 // returns them; otherwise it fails unless the session is still idle on the
-// same process with no new prompt, and its kept state holds no act.
+// same process with no new prompt, and its kept state holds no act. A new
+// prompt, or a live process other than the one before, is a real failure:
+// something reached the worker. A process that died or isn't idle, with
+// neither of those, is inconclusive: the session went away on its own.
 func (s *liveOrphanScene) untouched(t *testing.T, ctx context.Context, sess liveOrphanSession, before *liveOrphanTouch) *liveOrphanTouch {
 	t.Helper()
-	rows, _, err := s.h.listing(ctx)
+	rows, raw, err := s.h.listing(ctx)
 	if err != nil {
-		t.Fatalf("listing sessions: %v", err)
+		t.Fatalf("inconclusive: listing sessions: %v", err)
 	}
 	row, ok := findSessionRow(rows, sess.sid)
-	if !ok || row.PID == 0 || row.Status != "idle" {
-		t.Fatalf("the worker %s isn't idle on a live process: listed=%v %+v", sess.short, ok, row)
-	}
+	live := ok && row.PID != 0
 	now := &liveOrphanTouch{pid: row.PID, prompts: s.prompts(t, sess.sid)}
+	if before != nil {
+		if now.prompts != before.prompts {
+			t.Fatalf("the worker %s was sent something: its transcript holds %d prompts, was %d", sess.short, now.prompts, before.prompts)
+		}
+		if live && now.pid != before.pid {
+			t.Fatalf("the worker %s was stopped or relaunched: pid %d, was %d", sess.short, now.pid, before.pid)
+		}
+	}
+	if !live || row.Status != "idle" {
+		t.Fatalf("inconclusive: the worker %s isn't idle on a live process: %s", sess.short, liveOrphanRowText(raw, sess.sid))
+	}
 	if before == nil {
 		return now
-	}
-	if now.pid != before.pid {
-		t.Fatalf("the worker %s was stopped or relaunched: pid %d, was %d", sess.short, now.pid, before.pid)
-	}
-	if now.prompts != before.prompts {
-		t.Fatalf("the worker %s was sent something: its transcript holds %d prompts, was %d", sess.short, now.prompts, before.prompts)
 	}
 	if st, err := observe.ReadUnstickState(s.h.run.Root.Home(), sess.sid); err != nil {
 		t.Fatalf("reading the worker's kept state: %v", err)
