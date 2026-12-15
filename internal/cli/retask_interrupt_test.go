@@ -199,16 +199,16 @@ func TestRetaskWokeWithDrift(t *testing.T) {
 		respawn func(base []string) []string
 		flag    string
 	}{
-		{"idle worker, model replaced", nil, false, func(b []string) []string {
+		{"idle worker, permission mode replaced", nil, false, func(b []string) []string {
 			out := slices.Clone(b)
-			out[slices.Index(out, "--model")+1] = "fable"
+			out[slices.Index(out, "--permission-mode")+1] = "fable"
 			return out
-		}, "--model"},
-		{"interrupted worker, model replaced", busyWorker, true, func(b []string) []string {
+		}, "--permission-mode"},
+		{"interrupted worker, permission mode replaced", busyWorker, true, func(b []string) []string {
 			out := slices.Clone(b)
-			out[slices.Index(out, "--model")+1] = "fable"
+			out[slices.Index(out, "--permission-mode")+1] = "fable"
 			return out
-		}, "--model"},
+		}, "--permission-mode"},
 		{"idle worker, only a default model left", nil, false, func([]string) []string {
 			return []string{"--model", "fable"}
 		}, "--permission-mode"},

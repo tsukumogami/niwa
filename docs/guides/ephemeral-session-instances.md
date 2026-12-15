@@ -1637,9 +1637,9 @@ still refused. Under the instance's lock, it:
 1. checks the Claude Code build with `claude --version` (2.1.314 or later);
 2. reads the worker's row in `claude agents --json --all`, its job state and
    the end of its transcript, refuses a worker that holds itself for a person
-   (below), and checks that the options Claude Code saved with the job are
-   the ones the launch record holds and that they carry a usable `--model`
-   (below);
+   (below), and checks that the options Claude Code saved with the job match
+   the launch record where it compares them and that they carry a usable
+   `--model` (below);
 3. writes a stop note for the session, then stops a live worker with
    `claude stop <short id>`, after matching the row's full session id to the
    mapping, and waits until the listing shows the row with no pid and no
@@ -1670,24 +1670,21 @@ still refused. Under the instance's lock, it:
 7. reads the options Claude Code saved for the woken session and checks them
    against the launch record again, as in step 2, and removes the stop note.
 
-Claude Code saves `--model` with a job even when the launch passed none: the
-model the session resolved at startup, often an alias such as `opus` (seen on
-Claude Code 2.1.335). So a launch record with no model is checked against the
-model the transcript shows the session first ran on, before the stop and
-after the wake alike: the saved `--model` must be that model id, or an alias
-Claude Code knows whose family the id carries (`opus` for `claude-opus-5-5`).
-A different model, or a transcript whose first reply names none, gives
-`options-drift` before the stop and `woke-with-drift` after the wake. A record
-that names a model is compared with the saved value exactly.
+The check compares the saved `--permission-mode`, `--settings` and
+`--plugin-dir` values with the launch record, and refuses any flag niwa never
+launches a worker with. It doesn't compare `--model` or `--name`. A person can
+switch a session's model or rename it after launch, and retask honours the
+session's current setup rather than its original one: the wake re-applies the
+saved name and carries the saved model, whatever the launch record says. The
+launch record keeps the values the session was dispatched with, so the
+recorded session name still addresses the worker after a rename.
 
-The last check exists because Claude Code writes the model a session resolved
-at startup into that session's own saved options. A wake that re-applies the
-saved `--model` keeps the dispatched model, but a session that comes back
-without it runs on the machine's default model, which may not be the one it
-was dispatched with. When the saved options differ after the wake, retask
-stops the woken session again (it keeps it; it never removes the worker's own
-session) and refuses with `woke-with-drift`, naming the flag but never its
-value.
+The check runs again after the wake because a wake re-applies whatever Claude
+Code saved, and a session must not come back on a permission mode, settings
+or plugin directories niwa didn't launch it with. When those differ after the
+wake, retask stops the woken session again (it keeps it; it never removes the
+worker's own session) and refuses with `woke-with-drift`, naming the flag but
+never its value.
 
 A wake that continues the session keeps its saved `--model` whatever
 `ANTHROPIC_MODEL` says. A copy keeps only the flags on its command line, and
@@ -2020,7 +2017,7 @@ so a script can act on them.
 | `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or `claude attach <short id>` to answer. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
-| `options-drift` | The options Claude Code saved for the job differ from the launch record, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. | Dispatch again. |
+| `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
 | `stray-session` | Another session is rooted in the instance; retask leaves it alone. | Stop or remove that session yourself. |
 | `concurrency` | Another niwa command holds the instance's lock (it is named), or the platform has no file locking. | Retry once it finishes. |
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
@@ -2030,7 +2027,7 @@ so a script can act on them.
 | `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
 | `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the `claude stop` and `claude rm` lines that do. | Run them, then retry. |
 | `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa list` and `claude logs <short id>`. |
-| `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record (the model, most often); retask stopped it again. | Dispatch again. |
+| `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 
 One more word can follow the target: `environment-unusable`, the word
 `niwa dispatch --environment` refuses with. Retask gives it, before it stops
