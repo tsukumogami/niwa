@@ -388,6 +388,21 @@ keeps the unit for any of these:
   ends with the window and is never shown due. The transcript read is
   bounded: a person's turn earlier than the last 8 MiB of the transcript
   isn't seen, unless a writing command saved a checkpoint the read reaches.
+- **An unattributed turn.** The session had an unattributed turn within the
+  last 72 hours: a human-labelled turn a resume carried, which niwa can't
+  tell from a person's (see [the resumed-turn
+  hook](program-results.md#the-resumed-turn-hook)). It keeps the unit
+  exactly as a person's turn does, and ends with the window. Its line,
+  `held by session <id>: an unattributed turn at <time>; look again
+  <time>`, comes after the person's when both apply. niwa's own retask or
+  resume of the session reads this way too, since the hook fires on every
+  resume. One unreadable case keeps as well: when a resume is followed
+  within the 2-minute claim window by a second human-labelled turn, niwa
+  can't tell which one the resume carried (`ambiguous-claim`), and the unit
+  is kept with the undated line `held by session <id>: its unattributed turn
+  can't be read`, due at once. An unattributed turn
+  niwa can't read for any other reason keeps nothing, as a person's
+  activity it can't read keeps nothing.
 - **A record niwa can't read.** A mode record or wait record that's there
   but can't be read keeps the unit. That keep has no date and is due at
   once.
@@ -401,6 +416,15 @@ niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-000000
 niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
 niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
 ```
+
+An unattributed turn also voids a removal mark as a person's turn does:
+the mark is checked against the later of each session's two times, so a
+resumed turn after the unit was marked makes the pass ask the over command
+again rather than remove the unit on its mark. The session watcher reads
+the same fact and leaves the session alone for 30 minutes after an
+unattributed turn, as it does after a person's (`unattributed-active` in
+[the session watcher's decision
+lines](session-watcher.md#decision-lines)).
 
 The look-again date is when a person should look at the keep again. Once it
 passes, the keep reads `due`: the text line ends `, due`, and the JSON
@@ -432,8 +456,9 @@ What doesn't keep:
 - A session the session watcher flags `waiting_on_person`, on a permission
   prompt or a question dialog. The keep's "waiting on a person" means a wait
   record set with `niwa wait`, not the watcher's flag, so a prompt nobody
-  answers keeps the unit only while a person's last turn is inside the 72
-  hours, or while the session is interactive or holds a wait record.
+  answers keeps the unit only while a person's last turn or an unattributed
+  turn is inside the 72 hours, or while the session is interactive or holds
+  a wait record.
 - The session watcher's own marker for a session. Whatever keeps the
   watcher watching a session doesn't keep its unit.
 
@@ -1537,7 +1562,11 @@ naming the argument and before it restores, maps or launches anything, when:
   [launch environment guide](launch-environment.md) has the list; under
   `--json` the reason is `environment-unusable`);
 - its settings document holds a key `niwa dispatch` never emits (anything but
-  the remote-control, cross-session and MCP approval keys and `env`);
+  the remote-control, cross-session and MCP approval keys, `env` and
+  `hooks`), or a `hooks` key holding anything but the resumed-turn hook
+  dispatch writes, alone (see [the resumed-turn
+  hook](program-results.md#the-resumed-turn-hook); a record carrying the
+  first-read guard still refuses);
 - its model or session name doesn't start with a letter or digit, or holds
   anything but letters, digits, `.`, `_` and `-` (a model may also hold `:`,
   `/`, `@`, `+`, `[` and `]`, since dispatch passes a full model id through);

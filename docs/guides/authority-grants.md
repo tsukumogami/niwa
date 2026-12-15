@@ -864,6 +864,27 @@ The rest are open by the same user too:
   `niwa resume` don't place their caller, so any session can stop, wake or
   resume any other it can name.
 
+The [resumed-turn hook](program-results.md#the-resumed-turn-hook), which
+records every resume so the turn it carries reads as unattributed rather
+than as a person's, leaves two more:
+
+- **A resume whose hook doesn't run reads as before the hook.** When the
+  hook doesn't run, or runs and records nothing, the resumed turn reads as a
+  person's. That covers a session dispatched before niwa added the hook,
+  whose saved settings document carries none, and a host running a niwa
+  that predates the hook.
+- **A host that keeps transcripts under `CLAUDE_CONFIG_DIR` never prunes.**
+  The hook reads the transcript only under the `.claude` directory of the
+  home the account database gives, so on such a host it can never prove an
+  entry spent. Its entries build up to the 256 the hook keeps, and from
+  then on it rests on the recorded backstop, `hook_evicted_through`, which
+  reads every unclaimed turn up to the newest dropped entry, plus the
+  claim window, as unattributed. That holds the session for those turns,
+  a person's own among them.
+
+A process that writes the session-state file itself is outside what the hook
+answers for: that is the "writing niwa's own state" route above.
+
 ## Sessions with no parent: the root share
 
 A session with no dispatcher still starts from somewhere. The root share is
