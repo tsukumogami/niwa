@@ -645,3 +645,40 @@ func writeFile(t *testing.T, p, body string) {
 		t.Fatal(err)
 	}
 }
+
+// TestGateNotHeldMatchesCheckWhateverThePoint: the gate refuses a not-held
+// authority with the check's holds/needs text, and its verdict doesn't move
+// whatever the point answer for that authority says, or whether there is one.
+func TestGateNotHeldMatchesCheckWhateverThePoint(t *testing.T) {
+	p := Floor()
+	b := bound(authority.Autonomous, "default", authority.CloseIssue, authority.MergePR)
+	text := b.Points[authority.CutRelease].Source
+	if want := "holds merge-pr,close-issue; needs cut-release"; text != want {
+		t.Fatalf("check's cut-release source = %q, want %q", text, want)
+	}
+	for _, mode := range []Mode{"default", "bypassPermissions"} {
+		base := decideCmd("gh release create --draft v1", p, b, mode)
+		if !strings.Contains(base.Reason, text) {
+			t.Errorf("%s: reason %q lacks the check's %q", mode, base.Reason, text)
+		}
+		for _, point := range []*authority.CheckPoint{
+			{Point: "cut-release", Decider: "session", AuthorExclusion: "off", Source: "workspace"},
+			{Point: "cut-release", Decider: "person", AuthorExclusion: "on", Source: text},
+			nil,
+		} {
+			alt := b
+			alt.Points = map[authority.Authority]authority.CheckPoint{}
+			for k, v := range b.Points {
+				alt.Points[k] = v
+			}
+			delete(alt.Points, authority.CutRelease)
+			if point != nil {
+				alt.Points[authority.CutRelease] = *point
+			}
+			v := decideCmd("gh release create --draft v1", p, alt, mode)
+			if v.Verdict != base.Verdict || v.Reason != base.Reason || v.Rule != base.Rule {
+				t.Errorf("%s, point %+v: %+v, want %+v", mode, point, v, base)
+			}
+		}
+	}
+}

@@ -142,3 +142,57 @@ func TestValidIDs(t *testing.T) {
 }
 
 func lvl(l Level) *Level { return &l }
+
+// TestPointAuthority pins the closed table of point names that are answered
+// from the grant: the three authority names and their three short names,
+// matched exactly.
+func TestPointAuthority(t *testing.T) {
+	for name, want := range map[string]Authority{
+		"merge-pr":    MergePR,
+		"close-issue": CloseIssue,
+		"cut-release": CutRelease,
+		"merge":       MergePR,
+		"close":       CloseIssue,
+		"release":     CutRelease,
+	} {
+		if got, ok := PointAuthority(name); !ok || got != want {
+			t.Errorf("PointAuthority(%q) = %q, %v; want %q", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{"", "Release", "RELEASE", " release", "release ", "release-create", "merges", "teardown", "observe-unstick", "pr-merge", "issue-close"} {
+		if got, ok := PointAuthority(name); ok {
+			t.Errorf("PointAuthority(%q) = %q, want no authority", name, got)
+		}
+	}
+}
+
+// TestNotHeldText pins the gate's not-held words: the held list joined with
+// commas and no space, "none" when empty, and anything this niwa doesn't know
+// written as "unknown".
+func TestNotHeldText(t *testing.T) {
+	for _, tc := range []struct {
+		held []Authority
+		a    Authority
+		want string
+	}{
+		{[]Authority{MergePR, CloseIssue}, CutRelease, "holds merge-pr,close-issue; needs cut-release"},
+		{nil, MergePR, "holds none; needs merge-pr"},
+		{[]Authority{}, CloseIssue, "holds none; needs close-issue"},
+		{[]Authority{MergePR, "bogus\x1b"}, Authority("x\ny"), "holds merge-pr,unknown; needs unknown"},
+	} {
+		if got := NotHeldText(tc.held, tc.a); got != tc.want {
+			t.Errorf("NotHeldText(%q, %q) = %q, want %q", tc.held, tc.a, got, tc.want)
+		}
+	}
+}
+
+// TestKnownHeld: the grant's known authorities, in grant order.
+func TestKnownHeld(t *testing.T) {
+	grant := []GrantEntry{{Authority: MergePR}, {Authority: "later"}, {Authority: CutRelease}}
+	if got, want := KnownHeld(grant), []Authority{MergePR, CutRelease}; !reflect.DeepEqual(got, want) {
+		t.Errorf("KnownHeld = %q, want %q", got, want)
+	}
+	if got := KnownHeld(nil); len(got) != 0 {
+		t.Errorf("KnownHeld(nil) = %q", got)
+	}
+}
