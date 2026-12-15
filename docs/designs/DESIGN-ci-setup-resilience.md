@@ -259,12 +259,16 @@ Key assumptions:
 - In a callee, a workflow-level concurrency group built from
   `github.workflow` resolves to the caller's name, so every callee would share
   one group unless it names its own.
+- GitHub dispatches only a workflow file that already exists on the default
+  branch, running the version of it on the ref named. So the proof's entry
+  point must be a workflow that is on `main` before the change lands; a new
+  file can't be dispatched from a scratch branch.
 
-#### Chosen: An environment switch the helper reads, and a dispatch-only proof workflow that calls the rest
+#### Chosen: An environment switch the helper reads, and proof jobs in a workflow already on main
 
 Each workflow with covered downloads declares a boolean input
 `inject-download-failure`, default false, under `workflow_dispatch` (and under
-`workflow_call` where a proof workflow calls it), and sets one workflow-level
+`workflow_call` where a proof job calls it), and sets one workflow-level
 environment variable:
 
 ```yaml
@@ -278,13 +282,28 @@ that fails the same way, so the first `uses:` attempt is skipped and counted
 as failed. On `pull_request` and `push` the expression is `false`, and so is a
 dispatch with the input left off.
 
-To reach everything in one run, niwa dispatches `test.yml` directly. koto and
-shirabe each add `.github/workflows/ci-download-proof.yml`, triggered only by
-`workflow_dispatch` with the same input. Its jobs call every workflow in that
-repository's inventory with `uses: ./.github/workflows/<file>`, passing
-`inject-download-failure: ${{ inputs.inject-download-failure }}` and
-`secrets: inherit`, under a `permissions` block holding the union of what the
-callees ask for. Three small edits make a callee safe to call:
+To reach everything in one run, each repository's proof dispatches a workflow
+already on `main`, and that workflow calls the rest:
+
+- **niwa** dispatches `test.yml`, which already has `workflow_dispatch` and
+  holds every niwa covered download.
+- **koto** dispatches `validate.yml`, which gains `workflow_dispatch` (it
+  exists on `main` already) and one proof job, `template-freshness-proof`,
+  that runs only when `inputs.inject-download-failure` is true and calls
+  `./.github/workflows/check-template-freshness.yml` with
+  `template-paths: plugins/koto-skills/skills/*/koto-templates/*.md` and the
+  input. The aggregate `validate` job doesn't list it.
+- **shirabe** dispatches `build-and-test.yml`, which already has
+  `workflow_dispatch` (the release uses it with no inputs). It gains one proof
+  job per other inventoried workflow, each running only when
+  `inputs.inject-download-failure` is true and calling
+  `./.github/workflows/<file>` with the input. A release dispatch leaves the
+  input false, so it calls nothing.
+
+The proof jobs pass no secrets: every callee's downloads use `github.token`,
+and a callee that needs a secret for a later step gets that one secret by
+name. Each proof job carries the `permissions` its callee declares, no more.
+Three small edits make a callee safe to call:
 
 - a concurrency group that starts with `github.workflow` uses the workflow's
   literal name instead, which leaves its own runs grouped exactly as before;
@@ -307,6 +326,9 @@ proves the real steps, which a synthetic exercise of the helper wouldn't.
   and steps, which it never runs.
 - **One dispatch per workflow.** Rejected: the proof is one hand-triggered
   run per repository.
+- **A new dispatch-only proof workflow per repository.** Rejected: a file
+  that isn't on `main` yet can't be dispatched, so the proof couldn't run
+  from the scratch branch before the change merges.
 - **A choice input (`first` or `all`) that can also fail every attempt.**
   Rejected as more than asked. The all-attempts case is shown by pointing one
   download at a version that doesn't exist, on the scratch branch.
@@ -339,10 +361,13 @@ Key assumptions:
 The static-checks job gains a ci-download step that installs
 `cargo-audit@<pinned version>` through taiki-e/install-action at the same
 pinned ref, with `fallback: none` and the token set, as a guarded pair of
-attempts. The list entry becomes `bash scripts/ci/audit.sh`, which runs
-`retry_download rustsec-advisory-db main git clone --depth 1 https://github.com/rustsec/advisory-db.git "$db"`
-into a fresh temporary directory and then
-`cargo audit --no-fetch --db "$db"`. The entry's events stay `pr,push`, and
+attempts. The list entry becomes `bash scripts/ci/audit.sh`, which passes
+`retry_download rustsec-advisory-db main` a function that removes any partial
+`"$db"`, runs `git clone --depth 1 https://github.com/rustsec/advisory-db.git "$db"`
+into a fresh temporary directory, and fails the attempt unless `"$db/crates"`
+exists and holds at least one advisory. Only then does the script run
+`cargo audit --no-fetch --db "$db"`, so an empty or partial clone can't let
+the audit pass on no data. The entry's events stay `pr,push`, and
 `scripts/ci/run-suites_test.sh`'s pins table changes with it.
 
 It reuses the pattern koto already trusts for two other cargo tools, removes
@@ -463,8 +488,10 @@ The pieces meet in the injection switch. One workflow-level variable,
 `inject-download-failure` input is on; the helper and the action's guard steps
 read it and fail attempt 1 on purpose. Because the variable reaches workflow
 steps, composite steps and CI scripts alike, one dispatch reaches every
-download. niwa dispatches its one workflow; koto and shirabe dispatch a proof
-workflow that calls each workflow in the inventory. koto's audit stops
+download. Each repository dispatches a workflow already on `main` (niwa's
+`test.yml`, koto's `validate.yml`, shirabe's `build-and-test.yml`), whose
+proof jobs, idle unless the input is on, call the inventory's other
+workflows. koto's audit stops
 compiling cargo-audit and installs the prebuilt, checksum-verified binary
 through the same composite action, and its database fetch runs through the
 helper, so the audit itself runs once, unretried, as today.
@@ -509,9 +536,14 @@ safe when sourced.
 - Escapes `%`, CR and LF in the tool and version before printing them in a
   workflow command, as GitHub's workflow-command encoding requires, so a
   caller-supplied version can't forge another command.
-- Has a test beside it, `retry-download_test.sh`, that stubs the command and
-  checks attempt counts, pauses as passed to a stubbed `sleep`, the three
-  message forms, exit status, the happy path's silence, and injection.
+- Never echoes the command it runs, never runs `set -x`, and never prints an
+  environment value: the only lines it adds are the three message forms.
+- Has a test, `retry-download_test.sh`, in the repository's CI script
+  directory (koto and niwa `scripts/ci/`, shirabe `scripts/`), which sources
+  the helper from the action directory, stubs the command and checks attempt
+  counts, pauses as passed to a stubbed `sleep`, the three message forms, exit
+  status, the happy path's silence, injection, and that a command argument
+  never appears in the helper's own output.
 
 **The composite action.** koto and niwa: `.github/actions/ci-download/action.yml`.
 shirabe: the existing `setup-suites` and `setup-floor-koto` actions.
@@ -539,17 +571,26 @@ shirabe: the existing `setup-suites` and `setup-floor-koto` actions.
   after koto. setup-floor-koto does the same with its own tsuku pair and its
   floor install.
 
-**The proof workflow**, `.github/workflows/ci-download-proof.yml` in koto and
-shirabe: `workflow_dispatch` only, input `inject-download-failure` (boolean,
-default false), one job per inventoried workflow calling it with
-`uses: ./.github/workflows/<file>`, `with: inject-download-failure: ...`,
-`secrets: inherit`.
+**The proof jobs.** koto: one job in `validate.yml`,
+`template-freshness-proof`. shirabe: one job per other inventoried workflow in
+`build-and-test.yml`, named `proof-<file stem>`. Each runs only when
+`inputs.inject-download-failure` is true, calls
+`uses: ./.github/workflows/<file>` with
+`with: inject-download-failure: ${{ inputs.inject-download-failure }}`,
+passes no secrets beyond any one a callee names, and declares the callee's
+own `permissions`. The called workflows gain a `workflow_call` trigger
+holding the same input.
 
 **The static check.** shirabe: `scripts/check-tsuku-install-token.sh` and its
 test, extended. koto and niwa: `scripts/ci/check-ci-downloads.sh` and
 `scripts/ci/check-ci-downloads_test.sh`, copies with the shared action path
 changed. niwa also adds `.github/workflows/check-ci-downloads.yml`. Exit 0
 clean, 1 on findings, 2 when yq or jq is missing or a file can't be parsed.
+It matches `tsuku` and `install` separated by any whitespace, after removing
+comment lines. It is a guard against drift by contributors working in good
+faith, not a security boundary: an install spelled through a variable, a
+same-line trailing comment naming the helper, or an edit to the check itself
+gets past it, and a reviewer is the control for those.
 
 ### Key Interfaces
 
@@ -558,7 +599,7 @@ clean, 1 on findings, 2 when yq or jq is missing or a file can't be parsed.
 - **Injection switch:** `CI_INJECT_DOWNLOAD_FAILURE=true|false`, set at
   workflow level as shown in Decision 3.
 - **Workflow input:** `inject-download-failure`, boolean, default false, under
-  `workflow_dispatch` and, for workflows a proof workflow calls,
+  `workflow_dispatch` and, for workflows a proof job calls,
   `workflow_call`.
 - **Messages:** the three lines in Decision 2, with `title=download`.
 - **Static check finding:** `<file>:<line>: <reason>` on stdout, one per
@@ -579,8 +620,8 @@ change. "Helper" means a call of `retry-download.sh` or `retry_download`;
 | `.github/workflows/test.yml` | test | Install Infisical CLI | `tsuku install infisical@0.43.132` | helper, token already set |
 | `.github/workflows/test.yml` | test | Verify recipe installs via tsuku | `tsuku install tsukumogami/niwa:niwa --force` (latest) | helper, token added (niwa#556) |
 
-**koto** (proof: dispatch `ci-download-proof.yml`, which calls
-`validate.yml` and `check-template-freshness.yml`)
+**koto** (proof: dispatch `validate.yml` with the input on; its
+`template-freshness-proof` job calls `check-template-freshness.yml`)
 
 | File | Job | Step | Download | After |
 |------|-----|------|----------|-------|
@@ -597,8 +638,9 @@ In `floor-koto.sh install`, one attempt is the whole fetch-verify-install
 unit for a version (the installer fetch, its SHA-256 check and its run, or the
 asset fetch and its check), passed to `retry_download` as a function, so the
 tool is `koto` and the version is the one being installed. `validate.yml`
-gains `workflow_dispatch` and `workflow_call` triggers with the input and the
-workflow-level switch; its `validate` aggregate job isn't edited.
+gains a `workflow_dispatch` trigger with the input, the workflow-level switch
+and the `template-freshness-proof` job; its `validate` aggregate job isn't
+edited.
 `check-template-freshness.yml` gains the input under `workflow_call`; callers
 that pass nothing get `false`.
 
@@ -606,8 +648,8 @@ Not in koto's inventory: the `tsuku-distributed-install` entry (the recipe
 step, owned elsewhere), `claude-code-conventions.yml`'s npm fetch (not
 GitHub), and release workflows.
 
-**shirabe** (proof: dispatch `ci-download-proof.yml`, which calls the ten
-workflows below)
+**shirabe** (proof: dispatch `build-and-test.yml` with the input on; its
+proof jobs call the other nine workflows below)
 
 | File | Job | Step | Download | After |
 |------|-----|------|----------|-------|
@@ -634,8 +676,9 @@ workflows below)
 
 All shirabe paths are under `.github/workflows/`. In `cancel-closed-pr-macos-runs.yml`
 the cancel step gains `if: github.event_name == 'pull_request'`, so the proof
-run installs yq and cancels nothing. shirabe's jq installs through apt or
-Homebrew stay as they are: they don't fetch from GitHub.
+run installs yq and cancels nothing; the proof run's log is where that shows
+(the step reads as skipped). shirabe's jq installs through apt or Homebrew
+stay as they are: they don't fetch from GitHub.
 
 ### Data Flow
 
@@ -646,8 +689,8 @@ prints the warning, waits, and tries again; a later success lets the step
 pass, and a final failure prints the `::error` line and fails the step on
 that download, before any test runs.
 
-On the proof dispatch, the input sets the switch to `true` in every workflow
-the run reaches, through the proof workflow's `with:` for koto and shirabe.
+On the proof dispatch, the input sets the switch to `true` in the dispatched
+workflow and, through each proof job's `with:`, in every workflow it calls.
 Every helper call and every action guard fails attempt 1 with the injected
 line and the warning, waits, and succeeds on attempt 2. The run's log then
 holds, per inventory entry, the injected line, `attempt 1 of`, and the later
@@ -659,64 +702,66 @@ to stdout; it holds no state.
 ## Implementation Approach
 
 The three repositories change independently, one pull request each. Within a
-repository the order below keeps every commit's CI green.
+repository the steps run in the order listed, and the order is what keeps each
+commit's CI green: the helper and action land before anything calls them, the
+workflows move onto them next, and the static check lands last, once nothing
+it would flag is left.
 
 ### Phase 1: niwa
 
 The smallest repository goes first, so the helper and the action pair are
 proven on one workflow before they're copied.
 
-Deliverables:
-
-- `.github/actions/ci-download/action.yml` (the `setup-tsuku` input) and
-  `.github/actions/ci-download/retry-download.sh`, with
-  `scripts/ci/retry-download_test.sh` beside the other CI scripts (it sources
-  the helper from the action directory).
-- `.github/workflows/test.yml`: the input under its existing
-  `workflow_dispatch`, the workflow-level switch, setup-tsuku replaced by the
-  ci-download action, the Infisical install and the recipe install through
-  the helper, `GITHUB_TOKEN` on the recipe step.
-- `scripts/ci/check-ci-downloads.sh`, `scripts/ci/check-ci-downloads_test.sh`,
-  `.github/workflows/check-ci-downloads.yml`.
-- The proof dispatch and the all-attempts-fail dispatch on a scratch branch.
+1. `.github/actions/ci-download/action.yml` (the `setup-tsuku` input) and
+   `.github/actions/ci-download/retry-download.sh`, with
+   `scripts/ci/retry-download_test.sh`.
+2. `.github/workflows/test.yml`: the input under its existing
+   `workflow_dispatch`, the workflow-level switch, setup-tsuku replaced by the
+   ci-download action, the Infisical install and the recipe install through
+   the helper, `GITHUB_TOKEN` on the recipe step.
+3. `scripts/ci/check-ci-downloads.sh`, `scripts/ci/check-ci-downloads_test.sh`
+   and `.github/workflows/check-ci-downloads.yml`.
+4. On a scratch branch: the proof dispatch of `test.yml`, and an
+   all-attempts-fail dispatch with one download pointed at a version that
+   doesn't exist.
 
 ### Phase 2: koto
 
-Deliverables:
-
-- `.github/actions/ci-download/` (the `setup-tsuku` and `cargo-tools`
-  inputs) and its helper, with `scripts/ci/retry-download_test.sh`.
-- `.github/workflows/validate.yml`: the triggers, the input and the switch;
-  install-action steps and setup-tsuku (moved to 2e84519) through the action;
-  the new cargo-audit step; `permissions: contents: read` on
-  static-checks and release-suites.
-- `scripts/ci/floor-koto.sh` through `retry_download`; `scripts/ci/audit.sh`;
-  the `audit` entry in `scripts/ci/static-checks.list` and the pins in
-  `scripts/ci/run-suites_test.sh`.
-- `.github/workflows/check-template-freshness.yml`: the inline helper
-  function, the token, the `workflow_call` input.
-- `scripts/ci/check-ci-downloads.sh` and its test, as a static-checks list
-  entry.
-- `.github/workflows/ci-download-proof.yml`, then the two scratch-branch
-  dispatches.
+1. `.github/actions/ci-download/` (the `setup-tsuku` and `cargo-tools`
+   inputs) and its helper, with `scripts/ci/retry-download_test.sh`.
+2. `scripts/ci/floor-koto.sh` through `retry_download`, and
+   `scripts/ci/audit.sh`.
+3. `.github/workflows/validate.yml`: the `workflow_dispatch` trigger, the
+   input and the switch; install-action steps and setup-tsuku (moved to
+   2e84519) through the action; the new cargo-audit step;
+   `permissions: contents: read` on static-checks and release-suites; and
+   with it the `audit` entry in `scripts/ci/static-checks.list` and the pins
+   in `scripts/ci/run-suites_test.sh`.
+4. `.github/workflows/check-template-freshness.yml`: the inline helper
+   function, the token, the `workflow_call` input; then the
+   `template-freshness-proof` job in `validate.yml`.
+5. `scripts/ci/check-ci-downloads.sh` and its test, as a static-checks list
+   entry, with its pin.
+6. On a scratch branch: the proof dispatch of `validate.yml` and the
+   all-attempts-fail dispatch.
 
 ### Phase 3: shirabe
 
-Deliverables:
-
-- `.github/actions/setup-suites/retry-download.sh` and its test under
-  `scripts/`; setup-suites and setup-floor-koto reshaped to the five-step pairs
-  and helper calls; the `tools` input.
-- The five direct-call workflows moved to setup-suites; `build-and-test.yml`'s
-  inline installs, `macos-floor.yml`'s yq and niwa installs, and
-  `cancel-closed-pr-macos-runs.yml`'s yq moved to the shared path.
-- The input, the switch and the `workflow_call` trigger on the ten
-  workflows, with the concurrency literal, dispatch arms and the
-  pull-request-only gate where they apply.
-- `scripts/check-tsuku-install-token.sh` and its test extended; the list
-  entry's paths widened.
-- `.github/workflows/ci-download-proof.yml`, then the two scratch-branch
-  dispatches.
+1. `.github/actions/setup-suites/retry-download.sh` and its test under
+   `scripts/`; setup-suites and setup-floor-koto reshaped to the five-step
+   pairs and helper calls; the `tools` input.
+2. The five direct-call workflows moved to setup-suites;
+   `build-and-test.yml`'s inline installs, `macos-floor.yml`'s yq and niwa
+   installs, and `cancel-closed-pr-macos-runs.yml`'s yq moved to the shared
+   path.
+3. The input and the switch on all ten workflows, and on the nine that
+   `build-and-test.yml` calls, the `workflow_call` trigger, the concurrency
+   literal, dispatch arms and the pull-request-only gate where they apply;
+   then the proof jobs in `build-and-test.yml`.
+4. `scripts/check-tsuku-install-token.sh` and its test extended; the list
+   entry's paths widened.
+5. On a scratch branch: the proof dispatch of `build-and-test.yml` and the
+   all-attempts-fail dispatch.
 
 Each pull request references tsukumogami/niwa#556. niwa's closes it, and
 because closing is the last step of the effort, niwa's pull request merges
@@ -756,25 +801,39 @@ only on `workflow_dispatch`, which needs write access to trigger. A pull
 request that edits the expression changes only its own run's first attempts
 and gains nothing.
 
-**The proof workflow holds broad permissions briefly.** Its `permissions`
-block is the union its callees need, which in shirabe includes
-`actions: write` for cancel-closed-pr-macos-runs. It runs only when someone
-with write access dispatches it, and the cancel step is gated to
-`pull_request` events, so a proof run cancels nothing. `secrets: inherit`
-passes the repository's own secrets to the repository's own workflows, on a
-branch the dispatcher already controls.
+**The proof jobs hold only their callee's permissions.** Each proof job
+declares the `permissions` its callee does, so the one with
+`actions: write` is the job that calls cancel-closed-pr-macos-runs. Proof jobs
+run only on a dispatch with the input on, which needs write access, and the
+cancel step is gated to `pull_request` events, so a proof run cancels nothing;
+the proof run's log shows the step skipped. No proof job passes
+`secrets: inherit`: the downloads use `github.token`, and a callee that needs
+a secret for a later step is handed that one secret by name.
 
 **The trust root for cargo-audit moves.** koto stops building cargo-audit
 from crates.io source and installs the release binary checked against the
-SHA-256 in taiki-e/install-action's manifest at the pinned ref. koto already
-trusts that manifest for cargo-llvm-cov and cargo-nextest. koto's setup-tsuku
-pin moves from d45bd52 to 2e84519, a commit niwa and shirabe already use,
-still pinned by SHA. The advisory database clone stays unpinned, as
-`cargo audit`'s own fetch was.
+SHA-256 in taiki-e/install-action's manifest. The action is pinned by commit
+SHA (68a389c, tagged v2.88.1), not by the mutable tag, so neither the action's
+code nor its manifest can change under koto without an edit to the pin. koto
+already trusts that pin, without a token, for cargo-llvm-cov and
+cargo-nextest; what's new is that install-action now holds the read-only
+token, which a compromised pinned commit could read. koto's setup-tsuku pin
+moves from d45bd52 to 2e84519, a commit niwa and shirabe already use, still
+pinned by SHA. The advisory database clone stays unpinned, as `cargo audit`'s
+own fetch was, and `audit.sh` fails the attempt on an empty or partial clone
+before the audit runs, so the audit can't pass on missing data.
 
-**Residual risk.** A compromised install-action manifest entry would deliver a
-bad cargo-audit binary: the same exposure koto already accepts for two other
-tools, and not one this design widens enough to escalate.
+**The static check is a drift guard, not a boundary.** It catches a
+contributor who adds a bare install by habit. It doesn't stop a pull request
+that spells the install through a variable, hides the helper's name in a
+same-line comment, or edits the check, and it doesn't look at `gh` or `curl`
+downloads at all. Review is the control for those, as for any CI edit.
+
+**Residual risk.** A compromised install-action commit at the pinned SHA
+would deliver a bad cargo-audit binary and could read a read-only token: the
+binary exposure koto already accepts for two other tools, plus a token whose
+reach is `contents: read` on a public repository. Neither widens enough to
+escalate.
 
 ## Consequences
 
@@ -795,15 +854,16 @@ tools, and not one this design widens enough to escalate.
 
 - Three copies of the helper and the check, plus an inline copy of the
   helper's function in koto's reusable workflow, can drift apart.
-- Ten shirabe workflows and two koto workflows gain a `workflow_call`
-  trigger and an input used only by the proof run, and a few gain a
-  concurrency literal or a dispatch arm.
+- Nine shirabe workflows gain a `workflow_call` trigger used only by the
+  proof run, and a few gain a concurrency literal or a dispatch arm;
+  `build-and-test.yml` and koto's `validate.yml` gain proof jobs that sit
+  idle on every other run.
 - The shirabe proof run is expensive: it runs every called workflow,
   macOS legs included.
 - Retrying a 404 delays the failure of a bad pin by up to 15 seconds.
 - The cargo-audit version becomes a pin someone has to bump.
-- The static check trusts the helper's name on the line: a step that names
-  the helper in a comment on the same line as a bare install would pass.
+- The static check can be got past on purpose, as Security Considerations
+  says.
 
 ### Mitigations
 
@@ -812,11 +872,11 @@ tools, and not one this design widens enough to escalate.
   inline copy in check-template-freshness.yml carries a comment naming the
   helper it mirrors.
 - The callee edits keep each workflow's own runs unchanged: the concurrency
-  literal equals the old `github.workflow` value, and the input defaults to
-  false.
+  literal equals the old `github.workflow` value, the input defaults to
+  false, and a proof job whose input is false is skipped.
 - The proof run is triggered by hand, once per change to the install path,
   not on any schedule.
 - The `::error` line names the version, so a bad pin is found from the first
   failed run.
-- The static check strips comment lines before matching, as shirabe's check
-  does today, which leaves only a same-line trailing comment as the gap.
+- The static check strips comment lines and matches `tsuku` and `install`
+  across any whitespace, which leaves the deliberate cases to review.
