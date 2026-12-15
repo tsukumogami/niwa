@@ -133,6 +133,8 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     And the output lists "discarding staged review for acme/widget#2" before "discarding staged review for acme/widget#1"
     And the output contains "discarded 2 of 2 staged reviews from github"
+    And the output does not contain "the removal rule kept its instance"
+    And the output does not contain "pr-clone"
     When I run "niwa watch staged" from the workspace root
     Then the exit code is 0
     And the output contains "nothing staged"

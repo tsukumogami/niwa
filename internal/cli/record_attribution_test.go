@@ -151,7 +151,11 @@ func TestModeDocCarriesTheAttribution(t *testing.T) {
 		t.Errorf("doc = %s", out)
 	}
 
+	// A person's change recorded before niwa placed callers reads as a
+	// person's, unverified.
 	g := newModeFixture(t, "auto")
+	g.writeStateFile(t, `{"schema":"niwa.session-state/v1","session_id":"`+modeTestSession+`",
+	  "mode":{"value":"interactive","set_by":"person","via":"outside","set_at":"2026-12-01T10:00:00Z"}}`)
 	out, err = g.set(t, "interactive", "--session", modeTestSession, "--json")
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +165,16 @@ func TestModeDocCarriesTheAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	if doc["set_by"] != "person" || doc["unverified"] != true || doc["attribution"] != nil {
+		t.Errorf("doc = %s", out)
+	}
+
+	// A person's change now carries the person's placement.
+	h := newModeFixture(t, "auto")
+	out, err = h.set(t, "interactive", "--session", modeTestSession, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"attribution":{"kind":"person"`) || strings.Contains(out, "unverified") {
 		t.Errorf("doc = %s", out)
 	}
 }

@@ -155,6 +155,9 @@ type VetError struct {
 
 	// link is where a refused link sat, which picks its Remedy.
 	link linkPlace
+	// writable is set when the refusal is for group or other write on
+	// Path, the jobs root or the job directory.
+	writable bool
 }
 
 func (e *VetError) Error() string { return e.Reason }
@@ -167,6 +170,43 @@ func VetRemedy(err error) string {
 		return ve.Remedy
 	}
 	return ""
+}
+
+// VetWritablePath returns the directory a failed job-directory vet refused
+// because group or others can write to it, the jobs root or the job
+// directory, or "" when err isn't such a refusal.
+func VetWritablePath(err error) string {
+	var ve *VetError
+	if errors.As(err, &ve) && ve.writable {
+		return ve.Path
+	}
+	return ""
+}
+
+// writableRemedy is the way out for a jobs root or job directory refused
+// for group or other write. niwa changes no mode itself: the rule is that it
+// never removes a directory someone else could have written into, and
+// clearing the bits first would hide that the directory was open until then.
+// The person, who knows whether anyone else could have, clears them on that
+// one directory. A Claude Code daemon running under umask 0002 creates every
+// job directory this way.
+func writableRemedy(p string) string {
+	return "niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, " +
+		"and a Claude Code daemon running under umask 0002 creates them that way. " +
+		"If nobody else has written to it, remove that write with chmod go-w " + ShellWord(p) + " (not recursive) and run this again."
+}
+
+// ShellWord is p as one word a POSIX shell reads back as p: unchanged when
+// it holds only characters no shell treats specially, single-quoted
+// otherwise, so a printed chmod line pasted into a shell names exactly the
+// refused directory.
+func ShellWord(p string) string {
+	if p != "" && strings.IndexFunc(p, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:@,", r))
+	}) < 0 {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 // linkPlace is where a symbolic link the vet refused sat.
@@ -355,12 +395,18 @@ func vetLinkFail(place linkPlace, path, format string, args ...any) error {
 	return &VetError{Path: path, Reason: fmt.Sprintf(format, args...), link: place}
 }
 
-// run is the vet, with the way out filled in on a refused link.
+// run is the vet, with the way out filled in on a refused link and on a
+// directory refused for group or other write.
 func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) error {
 	err := v.check(ctx, jobsRoot, home, id, rmID)
 	var ve *VetError
-	if errors.As(err, &ve) && ve.link != noLink {
-		ve.Remedy = linkRemedy(ve.link, rmID)
+	if errors.As(err, &ve) {
+		switch {
+		case ve.link != noLink:
+			ve.Remedy = linkRemedy(ve.link, rmID)
+		case ve.writable:
+			ve.Remedy = writableRemedy(ve.Path)
+		}
 	}
 	return err
 }
@@ -496,7 +542,7 @@ func (v jobDirVet) checkDir(p string, info os.FileInfo) (uint64, error) {
 		return 0, vetFail(p, "%s is owned by uid %d, not the person's", p, uid)
 	}
 	if info.Mode().Perm()&0o022 != 0 {
-		return 0, vetFail(p, "%s is writable by group or others (mode %o)", p, info.Mode().Perm())
+		return 0, &VetError{Path: p, Reason: fmt.Sprintf("%s is writable by group or others (mode %o)", p, info.Mode().Perm()), writable: true}
 	}
 	return dev, nil
 }
