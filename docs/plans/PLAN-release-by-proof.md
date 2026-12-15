@@ -177,7 +177,25 @@ This step needs only `release-not-merged` among the contradiction words; step 3 
 
 ### Step 8: Programs and people can read it all
 
-The --json documents, the released member and reason words in program-results with its page test, the release guide, and the deny-list bullet naming the two stores.
+**Goal**: Everything steps 1 to 7 added is readable by a program through `--json` and by a person through a guide. `internal/clidoc` gains the release reason words, so `--json` stops mapping them to `failed`: `release-not-merged`, `release-commit-not-in-pr`, `release-wrong-base`, `release-other-repository`, `release-proof-invalid`, `release-unchecked`, `release-item-unknown`, `release-not-authorized`, `release-inside-instance`, `release-unwritten` and `removal-record-unwritten` (each with the command that prints it). The `released` member (`clidoc.Released`, already emitted by `niwa cleanup` in `internal/cli/cleanup.go`) is documented with its `branch` and `detached` kinds, and carried by every removal command that lets a released item go (cleanup, the reap, retire, destroy, the gone-worktree destroy). `niwa release add`, `list`, `withdraw` and `log` gain `--json` with their own versioned `schema` kinds, registered in clidoc, refusing through `niwa.refusal/v1`. `docs/guides/program-results.md` lists the new kinds, the `released` member and the reason words, and `internal/clidoc/page_test.go` passes against it. A new `docs/guides/release-by-proof.md` explains releasing work by proof: the four `release` subcommands, `--branch` and `--detached`, what the forge has to confirm, `--unchecked`, when a release stops applying, the removal log, the guard and authorizer that keep a session from releasing, and the reason words. `docs/guides/ephemeral-session-instances.md` gains a deny-list bullet naming the two stores an agent must not write to: `~/.niwa/w-<key>/releases/` and `~/.niwa/w-<key>/removals/`. niwa's CLAUDE.md contributor-guide list gains the new guide.
+
+**Acceptance Criteria**:
+
+- [ ] Each release reason word and `removal-record-unwritten` is in clidoc's closed set; a forced `removal-record` failure under `niwa cleanup --json` prints a `niwa.refusal/v1` document whose reason is `removal-record-unwritten`, not `failed`.
+- [ ] `niwa release add|list|withdraw|log --json` each print one JSON object with `schema` first; a refusal prints `niwa.refusal/v1` with the release reason word and the documented exit code.
+- [ ] The `released` member appears with `kind: detached` and the worktree path for a released detached HEAD, and with `kind: branch` for a branch, on cleanup, reap, retire, destroy and the gone-worktree destroy `--json` output.
+- [ ] `docs/guides/program-results.md` documents the new kinds, the `released` member and every new reason word, and `internal/clidoc/page_test.go` fails if one is removed from either side.
+- [ ] A detached release lets go only the worktree it names: another worktree whose detached HEAD is at the same commit still keeps the instance (fix `releasedOf` in `internal/removal/held.go` and the scan's detached match to compare the worktree path as well as the commit), with a unit test and a line in the release scenario.
+- [ ] `docs/guides/release-by-proof.md` exists and is listed in niwa's CLAUDE.md contributor guides.
+- [ ] `docs/guides/ephemeral-session-instances.md` names the `releases/` and `removals/` stores in its deny list.
+
+**Check**: Unit tests in `internal/clidoc` (page test, reasons) and `internal/cli` for the release `--json` documents and the `released` member on each removal path; a functional `program_results.feature` or `release.feature` scenario for `release list --json` and the `removal-record-unwritten` refusal document.
+
+**Dependencies**: Step 7
+
+**Files**: `internal/removal/held.go`, `internal/workspace/scan.go`, `internal/clidoc/reasons.go`, `internal/clidoc/clidoc.go`, `internal/clidoc/page_test.go`, `internal/cli/release.go`, `internal/cli/release_test.go`, `internal/cli/cleanup.go`, `internal/cli/pass_act.go`, `internal/cli/retire.go`, `internal/cli/destroy.go`, `internal/cli/worktree_destroy_gone.go`, `docs/guides/program-results.md`, `docs/guides/release-by-proof.md`, `docs/guides/ephemeral-session-instances.md`, `CLAUDE.md`, `test/functional/features/release.feature`, `test/functional/release_steps_test.go`
+
+**Left as follow-up (listed in the pull request body, not built here)**: the multi-instance workspace destroy (`ScanInstancesParallel` in `internal/cli/destroy.go`) doesn't load releases, so it keeps a released instance rather than removing it; destroy and cleanup take a removal record back only when no worktree removal was due and no `RemovalStartedError` came back, which differs slightly from the reap's take-back.
 
 ## Implementation Sequence
 
