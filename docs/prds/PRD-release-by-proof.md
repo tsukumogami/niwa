@@ -250,7 +250,7 @@ the repository's remotes, whether or not that remote branch still exists.
   release time and the removal time. A removal that refuses or keeps writes no
   record. When the removal record can't be written, the removal doesn't
   happen: the instance is kept and the result says the record couldn't be
-  written. niwa keeps each removal record for at least 30 days and may delete
+  written, with the reason `removal-record-unwritten`. niwa keeps each removal record for at least 30 days and may delete
   it after that. `niwa release log [<instance>]` prints the records, most
   recent first, and two removals of instances that shared a name stay two
   records. `niwa release log <instance>` prints only that instance's
@@ -335,7 +335,7 @@ github.com and a fake forge, unless it says otherwise.
       prints neither.
 - [ ] When the place the removal record goes is made unwritable,
       `niwa cleanup` keeps the instance and says the record couldn't be
-      written.
+      written, with the reason `removal-record-unwritten`.
 - [ ] A `niwa cleanup` that refuses for another item writes no removal
       record.
 - [ ] `niwa release add` with both `--branch` and `--detached`, or neither,

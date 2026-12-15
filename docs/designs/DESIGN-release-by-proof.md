@@ -107,8 +107,9 @@ these technical problems.
   keep "isn't pushed" for one without. New reason words join the closed set
   the program-results guide mirrors.
 - **Who and whether.** The record carries `released_by` in the attribution
-  form of the actor-attribution design (planned, not built), and an
-  authorization check sits in front of the write and allows everyone for now.
+  form of the actor-attribution design, filled from niwa's caller placement,
+  and an authorization check sits in front of the write and allows everyone
+  for now.
 
 ## Decision Drivers
 
