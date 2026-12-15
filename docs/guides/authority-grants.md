@@ -311,20 +311,27 @@ A caller is in an agent session when any of these holds:
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
 environment; it never reads, keeps or prints a value. Another user's process
-(`launchd`, `login`, the root `sshd`) is skipped: its environment is never
-readable, and an agent and the shell it starts run as the caller's user.
+(`launchd`, `login`, the root-owned `sshd` processes) is skipped: its
+environment is never readable, and an agent and the shell it starts run as
+the caller's user. The comparison is with niwa's effective user, so a
+dispatch run as root skips the caller's own processes the same way.
 
-**On macOS, the system's own shells count as unreadable.** macOS returns the
-arguments of a binary shipped with the OS (`/bin/zsh`, `/bin/bash`,
-`login`, `sshd`, Terminal) but not its environment, and what comes back
-can't be told from a process started with none. So a dispatch from the
-workspace root through the system shell, in any terminal app or over ssh,
-counts as an agent session, holds no named authority, and its warning names
-the shell and the cause. To dispatch with `--role` or `--grant` from the
-root on such a host, run `niwa dispatch` from a shell niwa can read, such as
-a zsh or bash installed with a package manager rather than the one in
-`/bin`. A dispatch from inside an instance is unaffected: there the
-instance's record caps the child.
+**On macOS, the system's own binaries count as unreadable.** macOS returns
+the arguments of a binary shipped with the OS but not its environment, and
+what comes back can't be told from a process started with none. Among the
+ancestors of a typical dispatch these are the shell (`/bin/zsh`,
+`/bin/bash`), Terminal, and over ssh the per-session `sshd` that runs as the
+caller's user. A dispatch from the workspace root with any of them above it
+counts as an agent session and holds no named authority, and its warning
+names the process and the cause.
+
+To dispatch with `--role` or `--grant` from the root on such a host, every
+same-user process above `niwa` has to be readable: run it from a terminal
+app that isn't shipped with macOS, in a shell installed with a package
+manager rather than the one in `/bin`. Over ssh the per-session `sshd`
+stays above the shell, so there is no such route; dispatch from a terminal
+on the machine instead. A dispatch from inside an instance is unaffected:
+there the instance's record caps the child and the ancestors aren't read.
 
 Such a caller is the session whose dispatch-written mapping records its
 key's hash, compared in constant time against every mapping. A key that

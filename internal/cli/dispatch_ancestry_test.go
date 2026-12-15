@@ -43,6 +43,11 @@ func TestWalkAncestry(t *testing.T) {
 		{"an unreadable orphan", fakeTree{10: {PPid: 0, Env: envUnreadable}}, ancestryUnknown},
 		{"an unreadable shell under an agent", fakeTree{10: {PPid: 5, Env: envUnreadable}, 5: {PPid: 1, Argv0: "claude"}, 1: {}}, ancestryAgent},
 		{"an unreadable shell under a readable terminal", fakeTree{10: {PPid: 5, Env: envUnreadable}, 5: {PPid: 1, Argv0: "ghostty", EnvNames: []string{"HOME"}}, 1: {}}, ancestryUnknown},
+		// The guide's way out on macOS: every same-user process above niwa
+		// readable. A readable shell under login and a readable terminal app
+		// is a terminal; the same shell under Terminal.app isn't.
+		{"a readable shell under login and a readable terminal app", fakeTree{10: {PPid: 5, Argv0: "-zsh", EnvNames: []string{"HOME"}}, 5: {PPid: 4, Argv0: "login", Env: envForeign}, 4: {PPid: 1, Argv0: "/Applications/Ghostty.app/Contents/MacOS/ghostty", EnvNames: []string{"HOME"}}, 1: {Env: envForeign}}, ancestryNone},
+		{"a readable shell under login and an unreadable terminal app", fakeTree{10: {PPid: 5, Argv0: "-zsh", EnvNames: []string{"HOME"}}, 5: {PPid: 4, Argv0: "login", Env: envForeign}, 4: {PPid: 1, Exe: "Terminal", Env: envUnreadable}, 1: {Env: envForeign}}, ancestryUnknown},
 		{"another user's processes are skipped", fakeTree{10: {PPid: 5, Argv0: "-zsh", EnvNames: []string{"HOME"}}, 5: {PPid: 1, Argv0: "login", Env: envForeign}, 1: {Env: envForeign}}, ancestryNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,7 +55,7 @@ func TestWalkAncestry(t *testing.T) {
 			if got.Verdict != tc.want {
 				t.Errorf("verdict = %v (%s), want %v", got.Verdict, got.Detail, tc.want)
 			}
-			if tc.want == ancestryUnknown && strings.Contains(tc.name, "unreadable") && !strings.Contains(got.Detail, "process 10") {
+			if tc.want == ancestryUnknown && strings.Contains(tc.name, "unreadable") && !strings.Contains(got.Detail, "process 10") && !strings.Contains(got.Detail, "process 4 (Terminal)") {
 				t.Errorf("detail = %q, want it to name the unreadable process 10", got.Detail)
 			}
 		})

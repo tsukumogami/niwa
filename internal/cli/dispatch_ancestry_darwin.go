@@ -13,7 +13,7 @@ import (
 
 // unreadableEnvHint ends the walk's reason for an unreadable environment
 // with the cause on this platform and the way out.
-const unreadableEnvHint = "; macOS withholds the environment of a binary shipped with the OS, such as /bin/zsh, /bin/bash, login or Terminal, so a dispatch through one counts as an agent session; a shell niwa can read, such as one installed with a package manager, doesn't"
+const unreadableEnvHint = "; macOS returns no environment for a binary shipped with the OS, such as /bin/zsh, /bin/bash, Terminal or a per-session sshd, which can't be told from one started with none, so a dispatch with one above it counts as an agent session; to keep an operator's standing, every same-user process above niwa has to be readable: a terminal app not shipped with macOS and a shell installed with a package manager"
 
 // readProcInfo reads one process through sysctl: kern.proc.pid for the parent
 // pid, command name and owner, kern.procargs2 for argv[0] and the environment
