@@ -545,6 +545,16 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 		if ag, err := agent.ParseAgent(m.Agent); err == nil {
 			if spec, ok := dispatchLaunchSpec(ag); ok {
 				jobsDir = recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
+				if jobsDir == "" {
+					// An empty root is a store niwa can't find, not an empty
+					// one: read as empty, a session listed by presence would
+					// read gone and its instance would be removed under it.
+					why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv)
+					if why == "" {
+						why = "niwa can't find the agent's session records"
+					}
+					return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "niwa can't tell whether another session uses instance %s: %s", c.InstanceName, why)
+				}
 			}
 		}
 		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict != sessionIsGone {

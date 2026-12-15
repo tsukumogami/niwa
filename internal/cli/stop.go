@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -242,7 +243,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	}
 	jobsDir := recordStoreRoot(spec.Records, userHomeDir(), os.Getenv)
 	if jobsDir == "" {
-		return refuse(retaskStateUnknown, "the home directory can't be resolved, so Claude Code's job state can't be read")
+		return refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv))
 	}
 	js, jsErr := readJobStateChecked(jobsDir, c.SessionID)
 	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{

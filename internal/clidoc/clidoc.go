@@ -197,10 +197,18 @@ type ModeFact struct {
 
 // Activity is when a person was last active in a session. At is set with State
 // at, Reason with State unknown.
+//
+// LastUnattributedAt is a second fact beside it: when the latest unattributed
+// turn landed, a human-labelled turn a resume claimed, which niwa can't tell
+// a person from an agent for. It is left out when there is none, and when
+// niwa can't tell, in which case UnattributedReason holds one of the activity
+// reason words.
 type Activity struct {
-	State  string `json:"state"`
-	At     string `json:"at,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	State              string `json:"state"`
+	At                 string `json:"at,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	LastUnattributedAt string `json:"last_unattributed_at,omitempty"`
+	UnattributedReason string `json:"unattributed_reason,omitempty"`
 }
 
 // SessionFacts is the niwa.session.facts/v1 document. Wait is the session's

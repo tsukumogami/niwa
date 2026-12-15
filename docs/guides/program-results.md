@@ -943,8 +943,33 @@ Each unit:
 | `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
-| `over` | Always `null` in this release. It is the one field this page's rule against `null` doesn't cover |
 | `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
+| `trim` | The idle build trees an acting pass would trim from a unit that stays, each relative to the instance and ending in `/`, in path order. Empty when there is none, and always empty for a unit the rule lets go or didn't reach |
+| `trim_kept` | The build trees of a unit that stays that the trim would leave, each `tree` and `reason` (human text, such as a process using it, a write within `trim_after`, or a repository inside it with its path). Never `null` |
+| `over` | What the preview found of the unit's over question, an object with the fields below. `null` for a unit the question doesn't apply to: one whose session is gone, one with no session mapping, one reap would never remove, and one the preview didn't reach. It and the over object's `mark` are the two fields this page's rule against `null` doesn't cover |
+
+The verdict a unit's `verdict` and `checks` give is the one its over answer
+leads to. A unit the command answered `over` is judged as if it carried the
+mark in `over.mark`, the way the next reap would judge it, and every check
+that would still keep it is listed. Any other answer, or none, is judged
+without a mark, so a stopped unit stays kept by its liveness. A marked unit
+is judged on its mark.
+
+Each over object:
+
+| Field | Value |
+|---|---|
+| `state` | One of the over states below |
+| `answer` | For `asked`, the command's answer: `over`, `not_over` or `unknown`, the values of the `answer` in `niwa list --json`'s unit object. `no_command` for `no-command`. Left out for the other states |
+| `exit` | The over command's exit status; left out when it had none (it was killed, timed out or couldn't start) or wasn't asked |
+| `reason` | The last non-empty line of the over command's standard output, scrubbed. Show it to a person; never parse it |
+| `note` | niwa's word on an `unknown` answer (a timeout, a signal, a start failure, a mark that couldn't be built), why a unit wasn't asked, or what keeps a working unit live |
+| `mark` | For an `over` answer, the mark the next reap would write; for `marked`, the unit's own mark; `null` otherwise. Its fields are the ones niwa writes into `.niwa/retired.json`: `schema` (`niwa.retire/v1`), `instance_name`, `instance_created`, `marked_at`, `marked_by` (`niwa` and `writer`) and `basis` (`sessions`, and `branches`, each `repo`, `name` and `head`) |
+
+The preview asks the over command, under the unit's instance lock and with
+the environment and timeout a reap gives it, once for each stopped unit with
+no valid mark that a reap would ask. It writes no mark, and a mark the
+command writes during the call is removed before the preview goes on.
 
 Each check:
 
@@ -1770,6 +1795,18 @@ four are a stopped unit nobody retired, the ones the dispatch line counts.
 | `retired` | A valid mark retires the unit and something kept it; `kept_by` or `disagreement` says what |
 | `kept` | The unit's session is gone, or it has none, and a check or step kept it |
 | `not-reached` | No pass has reached the unit yet in time |
+
+## Over states
+
+The `state` of a `niwa.verdicts/v1` unit's `over` object is one of these.
+
+| Word | Meaning |
+|---|---|
+| `asked` | The over command ran for the unit; `answer` says what it answered |
+| `no-command` | The unit is stopped with no valid mark, and the workspace has no `[session.over]` command, so no process started |
+| `working` | The unit's session is working, so it wasn't asked |
+| `marked` | The unit carries a valid mark its ledger vouches for, so it wasn't asked; `mark` is that mark |
+| `not-asked` | The unit is stopped with no valid mark and wasn't asked, for the reason in `note`: the dispatch-retain marker holds it, the preview's time ran out, or a reap wouldn't ask it either |
 
 ## Steps
 

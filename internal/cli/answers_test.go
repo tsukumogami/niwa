@@ -62,9 +62,10 @@ func newAnswerFixture(t *testing.T, answers string) *answerFixture {
 		class:      observe.ClassQuestionDialog,
 		waitingFor: "input needed",
 		facts: observe.SessionFacts{
-			Mode:               observe.Fact[string]{Value: observe.ModeAuto, OK: true},
-			Wait:               observe.Fact[bool]{OK: true},
-			LastPersonActivity: observe.Fact[time.Time]{OK: true},
+			Mode:                     observe.Fact[string]{Value: observe.ModeAuto, OK: true},
+			Wait:                     observe.Fact[bool]{OK: true},
+			LastPersonActivity:       observe.Fact[time.Time]{OK: true},
+			LastUnattributedActivity: observe.Fact[time.Time]{OK: true},
 		},
 	}
 	for _, d := range []string{f.inst, filepath.Join(f.root, ".niwa", "answers")} {

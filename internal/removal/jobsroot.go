@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 // ConfigDirVar is the variable Claude Code reads its config directory from.
@@ -14,21 +15,30 @@ const ConfigDirVar = "CLAUDE_CONFIG_DIR"
 // ~/.claude/jobs when it isn't. lookup reads the environment and home is the
 // person's home directory.
 //
-// The variable's value is used only when it is an absolute path that
-// already equals its cleaned form, so the root is exactly the path Claude
-// Code uses. A relative value, or one holding a "..", a "." or a repeated or
-// trailing separator, is an error naming the variable, and so is a value
-// starting with "~", which is never expanded. A pass that gets an error
-// keeps every unit: it can't tell which sessions are live.
+// The variable's value is used only when it is an absolute path that, once
+// any trailing separators are dropped, already equals its cleaned form, so
+// the root is exactly the path Claude Code uses. A trailing separator is
+// accepted because it names the same directory, and because claudeconfig.Dir
+// accepts it: the observer reads transcripts through that helper and job
+// entries through this function, and the two must agree on the same value. A
+// relative value, or one holding a "..", a "." or a repeated separator inside
+// it, is an error naming the variable, and so is a value starting with "~",
+// which is never expanded. A pass that gets an error keeps every unit: it
+// can't tell which sessions are live.
 func ResolveJobsRoot(lookup func(string) (string, bool), home string) (string, error) {
 	if v, ok := lookup(ConfigDirVar); ok && v != "" {
 		if !filepath.IsAbs(v) {
 			return "", fmt.Errorf("%s is not an absolute path: %q", ConfigDirVar, v)
 		}
-		if filepath.Clean(v) != v {
+		trimmed := strings.TrimRight(v, string(filepath.Separator))
+		if trimmed == "" {
+			// The filesystem root, however many separators spell it.
+			trimmed = string(filepath.Separator)
+		}
+		if filepath.Clean(trimmed) != trimmed {
 			return "", fmt.Errorf("%s is not a clean path: %q", ConfigDirVar, v)
 		}
-		return filepath.Join(v, "jobs"), nil
+		return filepath.Join(trimmed, "jobs"), nil
 	}
 	if home == "" || !filepath.IsAbs(home) {
 		return "", errors.New("the home directory can't be resolved, so the jobs root is unknown")

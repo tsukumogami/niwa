@@ -207,6 +207,10 @@ type testState struct {
 	// one of them runs (see dissociateState).
 	dissociate *dissociateScenario
 
+	// overInstances are the dispatch instances the over-command scenarios
+	// remembered, by the name they gave each (see over_command_steps_test.go).
+	overInstances map[string]string
+
 	// plugins is the plugin-release-hold scenario state: the marketplaces
 	// published to the fakes and the releases each one has (see
 	// pluginstore_steps_test.go).
@@ -740,4 +744,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// --- niwa workspace retry: the stream of a retry and the clone it
 	// leaves ---
 	registerWorkspaceRetrySteps(ctx)
+
+	// --- the over command's contract, answered by stub commands ---
+	registerOverCommandSteps(ctx)
 }

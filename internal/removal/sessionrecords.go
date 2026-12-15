@@ -70,16 +70,20 @@ type SessionRecord struct {
 // empty root, which every caller treats as "no records" rather than as an
 // error -- without a home directory there is no evidence either way, and a
 // reader with no evidence must not answer.
+//
+// An override that is set but not an absolute path also yields an empty root,
+// never the default under home: see HomeOverrideRefused.
 func RecordStoreRoot(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
 	if len(r.HomePath) == 0 {
 		return ""
 	}
-	if r.HomeEnv != "" && lookupEnv != nil {
+	if override, set := homeOverride(r, lookupEnv); set {
+		if !filepath.IsAbs(override) {
+			return ""
+		}
 		// The override replaces the agent's own directory under home -- the
 		// first component -- and everything below it is unchanged.
-		if override := strings.TrimSpace(lookupEnv(r.HomeEnv)); override != "" {
-			return filepath.Join(append([]string{override}, r.HomePath[1:]...)...)
-		}
+		return filepath.Join(append([]string{override}, r.HomePath[1:]...)...)
 	}
 	if home == "" {
 		return ""
@@ -94,19 +98,62 @@ func RecordStoreRoot(r agentplan.SessionRecords, home string, lookupEnv func(str
 //
 // An agent that declares no lock directory yields an empty string, which the
 // caller reads as "this agent takes no such lock" rather than as a path to try.
+// An override that is set but not an absolute path yields an empty string too,
+// as it does for RecordStoreRoot, and the activity rule reads that as unknown.
 func WriterLockDir(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
 	if len(r.WriterLockPath) == 0 || len(r.HomePath) == 0 {
 		return ""
 	}
-	if r.HomeEnv != "" && lookupEnv != nil {
-		if override := strings.TrimSpace(lookupEnv(r.HomeEnv)); override != "" {
-			return filepath.Join(append([]string{override}, r.WriterLockPath...)...)
+	if override, set := homeOverride(r, lookupEnv); set {
+		if !filepath.IsAbs(override) {
+			return ""
 		}
+		return filepath.Join(append([]string{override}, r.WriterLockPath...)...)
 	}
 	if home == "" {
 		return ""
 	}
 	return filepath.Join(append([]string{home, r.HomePath[0]}, r.WriterLockPath...)...)
+}
+
+// HomeOverrideRefused reports whether the variable an agent relocates its own
+// state directory with is set, read through lookupEnv, to a value that isn't
+// an absolute path. A value starting with "~" counts: nothing expands it.
+//
+// Such a value is refused rather than resolved. Taken as given it would
+// resolve against niwa's own working directory, which names nothing the agent
+// wrote, and falling back to the default directory under home would be worse:
+// a liveness reader would find no record there for a session living elsewhere
+// and take it for gone. RecordStoreRoot and WriterLockDir return "" for it,
+// and every reader of those reads "" as "can't tell".
+func HomeOverrideRefused(r agentplan.SessionRecords, lookupEnv func(string) string) bool {
+	override, set := homeOverride(r, lookupEnv)
+	return set && !filepath.IsAbs(override)
+}
+
+// StoreRootUnresolved says why RecordStoreRoot can't name an agent's record
+// store, or returns "" when it can or when the agent declares no store. A
+// caller whose answer decides whether something is removed, stopped or marked
+// gone uses this to refuse or spare instead of reading an empty root as an
+// empty store.
+func StoreRootUnresolved(r agentplan.SessionRecords, home string, lookupEnv func(string) string) string {
+	if len(r.HomePath) == 0 || RecordStoreRoot(r, home, lookupEnv) != "" {
+		return ""
+	}
+	if HomeOverrideRefused(r, lookupEnv) {
+		return fmt.Sprintf("%s is set to a path that isn't absolute, so niwa can't find the agent's session records", r.HomeEnv)
+	}
+	return "the home directory can't be resolved, so niwa can't find the agent's session records"
+}
+
+// homeOverride is the agent's home override, trimmed, and whether it is set
+// at all. A blank value is unset.
+func homeOverride(r agentplan.SessionRecords, lookupEnv func(string) string) (string, bool) {
+	if r.HomeEnv == "" || lookupEnv == nil {
+		return "", false
+	}
+	v := strings.TrimSpace(lookupEnv(r.HomeEnv))
+	return v, v != ""
 }
 
 // RecordActivityLive answers, for an agent whose records are never removed,
@@ -391,6 +438,10 @@ func RecordForInstance(r agentplan.SessionRecords, home string, lookupEnv func(s
 // than a rule written here, which is what keeps this one guard rather than one
 // per agent.
 //
+// An agent whose store niwa can't find -- its home override set to a path
+// that isn't absolute, or no home directory -- is spared with a reason to
+// print: that is a store niwa can't read, not one with nothing in it.
+//
 // An agent that removes a session's record when the session is deleted is
 // answered by presence: the sparing tracks the session and ends when it does.
 // An agent that never removes one cannot be answered that way -- presence would
@@ -436,6 +487,13 @@ func InstanceHasRecordedSessionBesides(home string, lookupEnv func(string) strin
 		spec, ok := agentplan.For(ag).LaunchSpec()
 		if !ok {
 			continue
+		}
+		if why := StoreRootUnresolved(spec.Records, home, lookupEnv); why != "" {
+			// A store niwa can't find is not an empty one. Reading it as
+			// empty would let every caller of this guard -- the backstop, the
+			// pass's rooted-worker check, a stopped unit's reread -- go on to
+			// remove or mark an instance a worker of this agent may be in.
+			return fmt.Sprintf("a %s worker may have been started in it, and %s", ag, why), true
 		}
 		records, err := ScanSessionRecords(RecordStoreRoot(spec.Records, home, lookupEnv), spec.Records)
 		if err != nil {
