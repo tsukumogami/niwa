@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa's removal decisions still take three inputs an agent session can set:
   the PATH the workspace's on-reap and pre-removal commands search, the
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-removal-verdict-inputs.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
