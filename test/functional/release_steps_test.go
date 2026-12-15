@@ -40,6 +40,8 @@ func registerReleaseSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the output contains the noted commit$`, theOutputContainsTheNotedCommit)
 	ctx.Step(`^pull request (\d+) is merged into main with branch "([^"]*)" of repo "([^"]*)" in the dispatch instance as its head, pushed to the forge$`, pullRequestIsMergedWithBranchAsHead)
 	ctx.Step(`^the fake forge saw no request$`, theFakeForgeSawNoRequest)
+	ctx.Step(`^I run "([^"]*)" in the worker's instance$`, iRunInTheWorkersInstance)
+	ctx.Step(`^I run "([^"]*)" on the worker with "([^"]*)" set to "([^"]*)"$`, iRunOnTheWorkerWithEnv)
 	ctx.After(func(ctx context.Context, _ *godog.Scenario, err error) (context.Context, error) {
 		if f, ok := ctx.Value(fakeForgeKey{}).(*fakeForge); ok {
 			f.srv.Close()
@@ -567,4 +569,36 @@ func theFakeForgeSawNoRequest(ctx context.Context) error {
 		return fmt.Errorf("the fake forge saw requests:\n%s", strings.Join(f.log, "\n"))
 	}
 	return nil
+}
+
+// iRunInTheWorkersInstance runs command with the worker's identifiers filled
+// in from the worker's instance directory, as a session working there would.
+// The dispatch variables stay stripped, so only the working directory places
+// the command inside the instance.
+func iRunInTheWorkersInstance(ctx context.Context, command string) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return ctx, runNiwa(s, rs.instancePath, fillWorkerPlaceholders(rs, command))
+}
+
+// iRunOnTheWorkerWithEnv runs command from the workspace root, as "on the
+// worker" does, with one variable set for this command only: a dispatched
+// session's NIWA_DISPATCH_ID, say, which the suite otherwise strips.
+func iRunOnTheWorkerWithEnv(ctx context.Context, command, name, value string) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	prev, had := s.envOverrides[name]
+	s.envOverrides[name] = fillWorkerPlaceholders(rs, value)
+	defer func() {
+		if had {
+			s.envOverrides[name] = prev
+		} else {
+			delete(s.envOverrides, name)
+		}
+	}()
+	return ctx, runNiwa(s, s.workspaceRoot, fillWorkerPlaceholders(rs, command))
 }

@@ -452,3 +452,64 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     Then the exit code is 0
     And the output contains "holds no release"
     And the fake forge saw no request
+
+  # A session can't release its own work or drop a release: release add and
+  # withdraw run from the worker's instance, or with the worker's
+  # NIWA_DISPATCH_ID set, are refused with release-inside-instance before the
+  # forge is asked anything, and the release already in place is left as it
+  # was. The other scenarios run niwa release from the workspace root with the
+  # dispatch variables stripped, which is outside the instance.
+  Scenario: release add and withdraw are refused from inside the worker's instance
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And the sandbox git config sends "https://github.com/acme/myapp" to source repo "myapp"
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "https://github.com/acme/myapp"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And the copy-rule claude stub is on PATH
+    And a fake forge serves source repo "myapp" as "acme/myapp"
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
+    And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
+    And I run "niwa stop {instance}" on the worker
+    Then the exit code is 0
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
+    Then the exit code is 0
+    And the fake forge saw a read of pull request 7 and 2 compare calls
+
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" in the worker's instance
+    Then the exit code is 1
+    And the error output contains "release-inside-instance"
+    And the error output contains "the working directory is inside instance"
+    When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" in the worker's instance
+    Then the exit code is 1
+    And the error output contains "release-inside-instance"
+    When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7 --unchecked" on the worker with "NIWA_DISPATCH_ID" set to "{dispatch-id}"
+    Then the exit code is 1
+    And the error output contains "release-inside-instance"
+    And the error output contains "NIWA_DISPATCH_ID is set"
+    When I run "niwa release withdraw {instance} --repo tools/myapp --branch feature" on the worker with "NIWA_DISPATCH_ID" set to "{dispatch-id}"
+    Then the exit code is 1
+    And the error output contains "release-inside-instance"
+    And the fake forge saw no request
+
+    # list reads only, so it runs from inside the instance too.
+    When I run "niwa release list {instance}" in the worker's instance
+    Then the exit code is 0
+    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    When I run "niwa release list {instance}" on the worker
+    Then the exit code is 0
+    And the output contains "https://github.com/acme/myapp/pull/7  checked  applies"
+    And the fake forge saw no request
