@@ -173,15 +173,16 @@ Three terms carry through the requirements:
   can't be checked, or koto doesn't answer before the
   gate's timeout. The kept line carries koto's own reason, the same with
   and without the finding.
-- **R8. Which steps give the finding.** The reap, its age backstop, a
-  person's retire of one unit, cleanup and destroy give the finding when,
+- **R8. Which steps give the finding.** The reap, a person's retire of
+  one unit, cleanup and destroy give the finding when,
   for that removal, they have read the three facts and found every mapped
   session ended. A coordinator's teardown runs retire or cleanup, so it gets
   the same treatment. A step that doesn't read all three facts for
   the path, such as the worktree sweep or the discard of a staged review,
   gives no finding. A unit let go because its session is stopped on a
   mark, rather than ended, gives no finding either: its gate answers as
-  today.
+  today. The age backstop gives none: it only takes an instance no session
+  mapping names, so there is no mapped session to read as ended.
 - **R9. The run survives its instance.** Removing the instance doesn't
   cancel, finish, close or delete the run. Afterwards koto lists the run
   with the same state it had before the removal and returns the same log.
@@ -246,9 +247,11 @@ on disk after the step.
   value given twice, koto gives the same answer as with no finding.
 - [ ] The worktree sweep and the discard of a staged review, each given a
   path holding an unfinished run, give koto's answer as before the change.
-- [ ] The age backstop and a person's retire of one unit each remove an
-  instance holding an unfinished run whose session is ended and which has
-  no process in it, and each keeps it while the session is live.
+- [ ] A person's retire of one unit removes an instance holding an
+  unfinished run whose session is ended and which has no process in it,
+  and keeps it while the session is live.
+- [ ] The age backstop, given an instance no session mapping names that
+  holds an unfinished run, gives koto's answer as before the change.
 - [ ] With a gate command that doesn't pass the finding on, cleanup of an
   instance whose session is still running is refused naming the session.
 - [ ] With the workspace's currently pinned koto release (which predates

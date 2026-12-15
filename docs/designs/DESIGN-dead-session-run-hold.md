@@ -219,11 +219,12 @@ lose data instead of just a directory.
 ## Decision Outcome
 
 niwa hands its liveness answer to the gate. After its removal rule lets a
-unit go, the steps that read all three facts (reap, the age backstop,
+unit go, the steps that read all three facts for a mapped session (reap,
 retire, cleanup and destroy) set `NIWA_REMOVE_SESSIONS_ENDED=1` in the
 gate's environment when every mapped session reads gone. With no mapped
 session, a mixed set, or a session whose state can't be read, the value is
-empty. The worktree sweep and the discard of a staged review always pass it
+empty. The age backstop, which only takes instances no mapping names, the
+worktree sweep and the discard of a staged review always pass it
 empty, since they don't read the facts.
 
 dot-niwa's command turns exactly `1` into `koto session needed
@@ -255,8 +256,14 @@ refusal exists today.
 caller reads them with `ReadLiveness` and hands the rule one
 `Unit.Liveness` verdict and the mapped `Unit.Sessions`. The bit is derived
 from that same caller-side read, in one helper the callers share,
-`sessionsEnded(unit)`: true only when `Unit.Sessions` is non-empty and
-`Unit.Liveness` is `LivenessGone`. A unit let go as `LivenessStopped` on a
+`sessionsEnded(unit)` in `internal/cli/pass_act.go`: true only when
+`Unit.Sessions` is non-empty and `Unit.Liveness` is `LivenessGone`. For a
+mapped unit that verdict already covers every mapped session:
+`rereadLiveness` reads the target session with `ReadLiveness`, then reads
+every other mapping that names the instance through `otherMappingsState`,
+and returns `LivenessLive` or `LivenessUnreadable` if any of them is still
+there or can't be read. So `LivenessGone` means every mapped session
+ended. A unit let go as `LivenessStopped` on a
 valid mark (a stopped session that is still listed, which a person's
 retire of a marked unit goes through) is not ended under the three facts,
 so it gets false and its gate answers as today; that keeps R5 intact. `removalGate.check`
@@ -265,12 +272,12 @@ liveness read produced in the same call:
 
 | Step | Source of the bit |
 |------|-------------------|
-| reap (`pass.go`) | `sessionsEnded(unit)` on the unit that evaluation let go |
-| reap-backstop | `sessionsEnded(unit)` on the unit the backstop let go |
+| reap (`pass_act.go`, the gate calls at lines 381 and 384) | `sessionsEnded(unit)` on the unit that evaluation let go |
+| reap-backstop (`pass_act.go`) | always false: the backstop takes only instances no mapping names, and reads two of the facts through `guardLiveness` |
 | retire (`reapOneUnit`) | `sessionsEnded(unit)`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
 | cleanup | its own reads of the agent record, a rooted worker and the process listing; the process listing already runs before the gate today, and the change asserts in a test that all three have run before the bit is set |
 | destroy, destroy-workspace | the shared preflight, only when it read all three facts for every mapped session; otherwise false |
-| worktree-sweep, watch-discard | always false |
+| worktree-sweep (`reap_worktrees.go`), watch-discard (`watch_discard.go`, and the rollback through `discardStagedRecord` in `watch.go`) | always false |
 
 A unit with no mapped session gets false. So does any unit where one
 mapped session reads live, quiet-but-resumable, or unreadable.
@@ -313,7 +320,8 @@ niwa: 0 removes; else keeps with the last line
 The pieces land in an order where each is inert until the next arrives.
 
 1. **koto: the flag and the wording** (`src/session/needed.rs`,
-   `src/cli/session.rs`, the CLI usage guide). Add `--owner-ended`, change the
+   `src/cli/session.rs`, the flag's declaration in `src/cli/mod.rs`, the
+   CLI usage guide). Add `--owner-ended`, change the
    running wording, and test every case in the PRD's unreadable list with
    and without the flag. Released alone, nothing passes the flag.
 2. **niwa: the finding** (`internal/cli/removal_gate.go`
