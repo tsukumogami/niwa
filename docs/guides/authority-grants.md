@@ -299,14 +299,23 @@ A caller is in an agent session when any of these holds:
 - one of an agent's variables is set (for Claude Code, `CLAUDECODE`,
   `CLAUDE_CODE_ENTRYPOINT` or `CLAUDE_JOB_DIR`), or `NIWA_CALLER_KEY` is;
 - one of niwa's ancestor processes is an agent (`claude` or `codex`, by its
-  executable or its `argv[0]`), or started with one of those variables set;
+  executable, its command name or its `argv[0]`, or because its executable
+  sits under Claude Code's versioned install directory,
+  `.../claude/versions/`), or started with one of those variables set;
 - niwa can't read its ancestors: a platform it doesn't read process
   information on (only Linux and macOS are read), a process that went away
-  during the walk, or a tree deeper than 128 levels.
+  during the walk, a tree deeper than 128 levels, a parent that started
+  after its child or a parent pid that changed during the walk (a reused
+  pid), or an ancestor of the caller's own whose environment can't be read.
 
 The ancestor walk reads `/proc` on Linux and `sysctl` on macOS. It looks only
 at whether a variable's name is present in an ancestor's starting
-environment; it never reads, keeps or prints a value.
+environment; it never reads, keeps or prints a value. Another user's
+process, and one the kernel withholds from every process of the user (on
+Linux a non-dumpable process such as sshd's per-user session process, or
+one holding a capability niwa lacks such as `systemd --user`), is checked
+by its command name and `argv[0]` and then skipped; the walk goes on above
+it. If its command name and line are hidden too, niwa can't read it.
 
 Such a caller is the session whose dispatch-written mapping records its
 key's hash, compared in constant time against every mapping. A key that

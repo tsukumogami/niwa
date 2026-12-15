@@ -176,6 +176,20 @@ Claude Code's versioned install directory counts as an agent binary even
 when its `argv[0]` has been rewritten. Today the native install's binary
 name is a version number, and only `argv[0]` matches.
 
+One kind of same-user ancestor is skipped, not read as unreadable: one the
+kernel withholds from every process of the user. On Linux that's a
+non-dumpable process, whose `/proc` files the kernel shows as root's (sshd's
+per-user session process is one), and a process holding a capability the
+caller lacks (the user's own `systemd --user` is one). These sit above
+every SSH and desktop terminal, so reading them as unknown would leave no
+person at a terminal placed as a person, and dispatch would hold a person's
+root dispatch to none. A withheld process is skipped only after its
+command name and `argv[0]` are checked against the agent binaries, so one
+that looks like an agent places as an agent. One whose command name and
+line are hidden too (`hidepid`) gives unknown. Skipping never ends the
+walk: every ancestor above a skipped one is still read, so a `claude`
+further up still places the caller as an agent.
+
 **What this test is, and isn't.** It catches an agent that strips its
 variables where it stands, which is what #920 reproduced, and any honest
 mistake. It doesn't stop a deliberate same-user adversary. A process can
@@ -848,6 +862,12 @@ user, and most are also open against #498's dispatch cap:
   a sandbox that denies the escape can, and niwa doesn't sandbox its
   workers: the owner moved worker sandboxing (#908) to the backlog on
   2026-12-14. Until it lands, this route is open, not covered.
+- **Hide behind a withheld process.** Skipping a withheld ancestor widens
+  this residual. An agent that makes a process of its own non-dumpable,
+  and also renames its command name and `argv[0]`, is skipped, and its
+  variable names go unread. That's the same class as leaving the tree:
+  the rule stops accidental and lazy impersonation, not a determined agent,
+  and only a sandbox (#908) closes it.
 - **Read another session's caller key** from any process in that session,
   its job record, its launch record or its command line, then act as that
   session over its subtree, siblings included.

@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -13,6 +15,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/linksource"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -52,8 +56,23 @@ func newWaitFixture(t *testing.T) *waitFixture {
 	return f
 }
 
-// mapping writes a session mapping for id whose parent is parent.
+// mapping writes a session mapping for id whose parent is parent. Every
+// mapping carries its own dispatch id (waitTestDispatchID), and a mapping
+// with a parent gets a lineage entry naming the parent's dispatch with
+// source keyed, the link liveDependants follows.
 func (f *waitFixture) mapping(t *testing.T, id, parent, origin string) {
+	t.Helper()
+	source := ""
+	if parent != "" {
+		source = linksource.Keyed
+	}
+	f.linkedMapping(t, id, parent, origin, parent, source)
+}
+
+// linkedMapping writes a session mapping for id whose parent_session_id is
+// parent and, when source isn't empty, a lineage entry for id's dispatch
+// whose parent_dispatch is parentOf's dispatch with that source.
+func (f *waitFixture) linkedMapping(t *testing.T, id, parent, origin, parentOf, source string) {
 	t.Helper()
 	err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
 		SessionID:       id,
@@ -61,11 +80,37 @@ func (f *waitFixture) mapping(t *testing.T, id, parent, origin string) {
 		InstancePath:    filepath.Join(f.root, "inst-"+id[:8]),
 		Created:         time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		Origin:          origin,
+		DispatchID:      waitTestDispatchID(id),
 		ParentSessionID: parent,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if source == "" {
+		return
+	}
+	if err := workspace.CreateLineageEntry(f.root, lineage.Entry{
+		DispatchID:     waitTestDispatchID(id),
+		Instance:       "inst-" + id[:8],
+		Agent:          "claude",
+		Origin:         lineage.OriginDispatch,
+		WrittenAt:      "2026-01-02T03:04:05Z",
+		SessionID:      id,
+		ParentSession:  lineage.Link{ID: parent, Source: source},
+		ParentDispatch: lineage.Link{ID: waitTestDispatchID(parentOf), Source: source},
+		Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitTestDispatchID is the dispatch id the fixture gives the session first
+// dispatched as id: fixed per id, so a resumed session keeps it under its
+// new id.
+func waitTestDispatchID(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	h := hex.EncodeToString(sum[:])
+	return h[0:8] + "-" + h[8:12] + "-4" + h[13:16] + "-8" + h[17:20] + "-" + h[20:32]
 }
 
 func (f *waitFixture) holdFile(sessionID string) string {
@@ -386,4 +431,68 @@ func TestWaitClear_RemovesHold(t *testing.T) {
 			t.Errorf("document = %q (%v), want a usage refusal", out, jerr)
 		}
 	})
+}
+
+// TestWaitSet_DependantsFollowLineageAcrossResume: the children wait set
+// counts are found through the lineage links, by dispatch id. A child keeps
+// counting after its parent is resumed under a new session id, though its
+// mapping still names the old id as its parent session.
+func TestWaitSet_DependantsFollowLineageAcrossResume(t *testing.T) {
+	f := newWaitFixture(t)
+	const resumed = "22222222-3333-4444-8555-666666666666"
+	// The parent was resumed: its mapping moved to the new id and kept its
+	// dispatch id.
+	if err := workspace.DeleteSessionMapping(f.root, waitTestSession); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteSessionMapping(f.root, workspace.SessionMapping{
+		SessionID:    resumed,
+		InstanceName: "inst-" + waitTestSession[:8],
+		InstancePath: filepath.Join(f.root, "inst-"+waitTestSession[:8]),
+		Created:      time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Origin:       workspace.MappingOriginDispatch,
+		DispatchID:   waitTestDispatchID(waitTestSession),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(waitSessionEnv(), resumed)
+	// The child names the parent's first session id and its dispatch, with
+	// an observed link.
+	f.linkedMapping(t, waitTestChild, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, linksource.Observed)
+	f.rows = []claudeSessionRow{{ID: "aaaa1111", SessionID: waitTestChild}}
+
+	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
+	assertWaitRefused(t, err, out, waitSetCommand, clidoc.ReasonHasDependants)
+	if _, serr := os.Stat(f.holdFile(resumed)); !errors.Is(serr, fs.ErrNotExist) {
+		t.Errorf("a hold was written: %v", serr)
+	}
+}
+
+// TestWaitSet_UnverifiedLinksAreNotDependants: a listed session whose
+// mapping names this session as its parent_session_id, but whose lineage
+// link to this session's dispatch has a source other than keyed or observed
+// (or that has no lineage entry), isn't counted. Before the shared join,
+// wait set counted each of these.
+func TestWaitSet_UnverifiedLinksAreNotDependants(t *testing.T) {
+	children := map[string]string{
+		"a0000001-0000-4000-8000-000000000001": linksource.Handed,
+		"a0000002-0000-4000-8000-000000000002": linksource.Mapped,
+		"a0000003-0000-4000-8000-000000000003": linksource.Unverified,
+		"a0000004-0000-4000-8000-000000000004": "",
+	}
+	f := newWaitFixture(t)
+	for id, source := range children {
+		f.linkedMapping(t, id, waitTestSession, workspace.MappingOriginDispatch, waitTestSession, source)
+		f.rows = append(f.rows, claudeSessionRow{ID: id[:8], SessionID: id})
+	}
+	out, err := f.run(t, "set", "--reason", "need the API key", "--json")
+	if err != nil {
+		t.Fatalf("set refused: %v\n%s", err, out)
+	}
+	if _, err := workspace.ReadHold(f.root, waitTestSession); err != nil {
+		t.Errorf("no hold was written: %v", err)
+	}
+	if f.lists != 0 {
+		t.Errorf("the listing was read %d times with no verified child", f.lists)
+	}
 }
