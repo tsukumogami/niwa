@@ -1026,10 +1026,11 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 // and the grant resolved for it, it returns the reason and the reason's
 // source for each authority the grant holds, by the precedence rule in
 // authority.ReasonInputs.For. It is the one place a reason enters a
-// dispatch: storage, the check's live resolution, show, check and the
-// authority block all take reasons from what it returns, so wiring in the
-// route the owner picks for where reasons are written changes this
-// function and nothing downstream of it.
+// dispatch record: stampDispatchRecord stores what it returns, and show
+// prints that record. The check doesn't read the record's role reasons; it
+// resolves them live from Policy.RoleReasons through the same For, so a
+// route that writes role reasons fills that field (config parsing) and a
+// route that writes dispatch reasons fills ReasonInputs.Dispatch here.
 //
 // Today no route gives a reason, so it returns none (authority.ReasonNone,
 // with an empty reason) for every authority, and every authority is still

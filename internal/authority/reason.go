@@ -43,7 +43,10 @@ type GrantReason struct {
 	Source ReasonSource
 }
 
-// Given says the reason was given: it has a known source and text.
+// Given says the reason was given: it has text and a source other than
+// none. Readers of a stored record map an unknown source to none first
+// (storedReason), so a reason read from a record that is Given has a known
+// source.
 func (r GrantReason) Given() bool {
 	return r.Text != "" && r.Source != "" && r.Source != ReasonNone
 }
