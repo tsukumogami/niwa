@@ -681,7 +681,11 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
 	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, func(configName string) (string, error) {
-		return computeInstanceName(configName, namePrefix, sep, workspaceRoot)
+		// An empty prefix gets a numbered name, claimed so two overlapping
+		// provisions can't both take it (issue #1030); Create populates the
+		// claimed directory, and removes it if it fails.
+		name, _, err := claimInstanceName(configName, namePrefix, sep, workspaceRoot)
+		return name, err
 	})
 }
 
