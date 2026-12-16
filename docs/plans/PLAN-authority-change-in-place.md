@@ -174,7 +174,26 @@ adds.
 
 ### Step 7: `niwa authority check` says since when each authority is held and names the gate table's fixed denies
 
-`check --json` carries the time each held authority and the level last changed (the history, else the dispatch time), and lists under each point the gate operations it covers, reporting one the `[gate]` table maps to `deny` as refused in the gate's own words and the whole point refused only when every operation is denied; the only gate change exports its reason text, and the guide says how a partly denied point reads. (PRD criteria R25a, R25b, R26; tsukumogami/niwa#1046.)
+**Goal**: `check --json` carries the time each held authority and the level last changed, and lists under each point the gate operations it covers, reporting one the `[gate]` table maps to `deny` as refused in the gate's own words. The whole point reads as refused only when every one of its operations is denied. The only change allowed in `internal/gate` is exporting its fixed-reason function (`fixedReason` in `internal/gate/reasons.go`); anything else in the gate's decision path is out of the step. The guide says how a partly denied point reads. (PRD criteria R25a, R25b, R26; tsukumogami/niwa#1046.)
+
+**Acceptance Criteria**:
+
+- [ ] Each held authority in a bound `check --json` answer carries a since-when time: the time of the newest history entry that added it, or the record's dispatch time when no history entry did. The level carries the time of the newest history entry that moved it, else the dispatch time. An authority removed and then added back reads from the re-add's time.
+- [ ] Once the history has been trimmed (the `change` member's `dropped` above zero) and no kept entry names an authority, its time reads as at or before the oldest kept entry rather than as the dispatch time, and the document says so in a field a program can read.
+- [ ] A record with no `change` member (a session nobody changed, and every record v0.56.0 wrote) gives the dispatch time for every held authority and the level, and its answer is otherwise unchanged from before this step.
+- [ ] Under each point, `check --json` lists the gate operations the point covers. An operation the `[gate]` table maps to `deny` is reported as refused, with the reason text the gate itself prints (the exported fixed-reason function), never a re-worded copy.
+- [ ] A point with some operations denied and some not keeps its held answer and lists the denied ones. A point whose every operation is denied reads as refused.
+- [ ] The text form of `check` shows the same facts in one line per point.
+- [ ] `internal/gate`'s only change is the export of the fixed-reason function; its decision code and every gate test are unchanged. A test compares the reason `check` prints for a denied operation with the reason `niwa gate hook` prints for the same operation under the same table.
+- [ ] `check` reads the `[gate]` table through the same loader the gate uses. When the table is missing it lists no denies. When the table is invalid, `check` answers as before and says the gate table couldn't be read, rather than failing.
+- [ ] Records changed through step 6's tests (the widest 32-entry history, and a restored record) give since-when times for every held authority, and the frozen v0.56.0 reader under `internal/authority/testdata/v0560` still reads them, unchanged by this step.
+- [ ] `docs/guides/authority-grants.md` describes the since-when fields and how a partly denied point reads, and the `niwa.authority.check` document's versioning note covers the new fields.
+
+**Check**: Unit tests in `internal/authority` and `internal/cli` cover the since-when times (no change, an addition, a level move, a removal and re-add, and a trimmed history), a point with one operation denied and one with every operation denied, and the reason match against `niwa gate hook`. `git diff` on `internal/gate` shows only the export and its callers. The frozen-reader tests from step 6 pass unchanged. The guide's notes are present. Unit tests only.
+
+**Dependencies**: Step 6
+
+**Files**: `internal/authority/check.go` (since-when fields on the check document), `internal/cli/authority_check.go` (composing the gate table's denies per point: `internal/gate` imports `internal/authority`, so the join happens in `cli`, not in `authority`), `internal/gate/reasons.go` (export only), tests beside each, `docs/guides/authority-grants.md`.
 
 ## Implementation Sequence
 
