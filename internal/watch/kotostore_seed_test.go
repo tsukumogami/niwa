@@ -15,7 +15,7 @@ import (
 // guard still refuses a Write to each denied name, the seeded config first.
 func TestKotoStore_SeedKeepsEveryDeniedNameWriteDenied(t *testing.T) {
 	s := testKotoStore(t)
-	st := s.filesystemStanza()
+	st := s.filesystemStanza(t.TempDir())
 	if got := st["allowWrite"].([]any); len(got) != 1 || got[0] != s.Live {
 		t.Errorf("allowWrite = %v; want only %s", got, s.Live)
 	}

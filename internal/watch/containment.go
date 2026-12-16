@@ -611,9 +611,12 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
 		// sandbox config can relax the no-egress posture.
+		// Its filesystem block denies the instance's .niwa/ to Bash in every
+		// contained session, and a document session's adds its koto store.
 		stanza := noEgressSandboxStanza()
+		stanza["filesystem"] = reviewFilesystemStanza(instancePath)
 		if store != nil {
-			stanza["filesystem"] = store.filesystemStanza()
+			stanza["filesystem"] = store.filesystemStanza(instancePath)
 		}
 		settings["sandbox"] = stanza
 	}
@@ -1110,8 +1113,8 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 		}
 		// The filesystem block is the only write path outside the instance a
 		// contained session can hold: none for a review, the one koto store
-		// for a document session.
-		if err := verifyFilesystemStanza(sb["filesystem"], store); err != nil {
+		// for a document session. Both deny the instance's .niwa/ to Bash.
+		if err := verifyFilesystemStanza(sb["filesystem"], instancePath, store); err != nil {
 			return err
 		}
 		perms, ok := merged["permissions"].(map[string]any)
