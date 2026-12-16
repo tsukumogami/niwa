@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -121,8 +122,28 @@ func TestListLaunchRecordsChecksEachFile(t *testing.T) {
 		}
 	})
 
-	// A file another user owns can't be made without root here; the owner
-	// check is the same checkOwnerMode call the mode case goes through.
+	// A file another user owns can't be made without root, so the record
+	// stays this user's and the check is told another user is running.
+	// Not parallel: currentUID is package state.
+	t.Run("another owner", func(t *testing.T) {
+		root := t.TempDir()
+		if err := WriteLaunchRecord(root, rec); err != nil {
+			t.Fatal(err)
+		}
+		other := os.Getuid() + 1
+		currentUID = func() int { return other }
+		t.Cleanup(func() { currentUID = os.Getuid })
+		e := listedEntry(t, root, name)
+		if e.Err == nil || !strings.Contains(e.Err.Error(), "not owned by the current user") {
+			t.Errorf("a record another user owns listed as %+v", e)
+		}
+		if !errors.Is(e.Err, ErrLaunchRecordUnchecked) {
+			t.Errorf("error = %v, want ErrLaunchRecordUnchecked", e.Err)
+		}
+		if e.Record.PermissionMode != "" {
+			t.Errorf("a record another user owns was read: %+v", e.Record)
+		}
+	})
 }
 
 // ReadLaunchRecord, the read by dispatch id, makes the same checks.

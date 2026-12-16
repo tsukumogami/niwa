@@ -323,10 +323,15 @@ func LaunchRecordPath(root, dispatchID string) (string, error) {
 	return launchRecordPath(root, dispatchID)
 }
 
+// currentUID is the user checkOwnerMode expects to own a file. Only a test
+// replaces it: a file another user owns can't be made without root, so a
+// test makes the files its own and names another user here instead.
+var currentUID = os.Getuid
+
 // checkOwnerMode refuses info unless the current user owns it and its
 // permission bits are exactly want.
 func checkOwnerMode(info fs.FileInfo, want fs.FileMode) error {
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != currentUID() {
 		return errors.New("not owned by the current user")
 	}
 	if got := info.Mode().Perm(); got != want {
