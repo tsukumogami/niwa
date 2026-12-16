@@ -1031,7 +1031,7 @@ func TestGateFollowsTheLiveLevel(t *testing.T) {
 			_, inst := liveLevelWorkspace(t, authority.Autonomous, authority.LayerWorkspace, tc.ws, tc.overlay, tc.machine)
 			hook := bash(t, inst, showSessionA, "gh pr merge 12", "bypassPermissions")
 			if tc.verdict != "" && hook.Verdict != tc.verdict || !strings.Contains(hook.Reason, tc.reason) {
-				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: hook %s %q, want %s with %q", hook.Verdict, hook.Reason, tc.verdict, tc.reason)
+				t.Errorf("a lowered configured level does not reach the running session: hook %s %q, want %s with %q", hook.Verdict, hook.Reason, tc.verdict, tc.reason)
 			}
 			if tc.reason == "" {
 				return

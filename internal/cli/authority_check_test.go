@@ -1285,7 +1285,7 @@ func TestCheckFollowsTheLiveLevel(t *testing.T) {
 			_, inst := liveLevelWorkspace(t, tc.level, tc.source, tc.ws, tc.overlay, tc.machine)
 			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
 			if !hasLine(r.stdout, tc.wantLevel) || !hasLine(r.stdout, tc.wantPoint) {
-				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: check printed\n%s\nwant lines %q and %q", r.stdout, tc.wantLevel, tc.wantPoint)
+				t.Errorf("a lowered configured level does not reach the running session: check printed\n%s\nwant lines %q and %q", r.stdout, tc.wantLevel, tc.wantPoint)
 			}
 		})
 	}

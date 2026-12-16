@@ -259,10 +259,10 @@ func TestBindNarrowsToTheLiveLevel(t *testing.T) {
 				t.Fatal(err)
 			}
 			if doc.Level != tc.level || doc.LevelSource != tc.source {
-				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: level %s from %s, want %s from %s", doc.Level, doc.LevelSource, tc.level, tc.source)
+				t.Errorf("a lowered configured level does not reach the running session: level %s from %s, want %s from %s", doc.Level, doc.LevelSource, tc.level, tc.source)
 			}
 			if len(doc.Points) != 1 || doc.Points[0].Decider != tc.decider || doc.Points[0].Source != tc.pointSource {
-				t.Errorf("gate does not apply a lowered machine authority_level to running sessions: points %+v, want decider %s from %s", doc.Points, tc.decider, tc.pointSource)
+				t.Errorf("a lowered configured level does not reach the running session: points %+v, want decider %s from %s", doc.Points, tc.decider, tc.pointSource)
 			}
 			if len(tc.r.levelDirs) != 1 || tc.r.levelDirs[0] != bindInst.WorkspaceRoot {
 				t.Errorf("live level read from %v, want once from the workspace root the grant is read from", tc.r.levelDirs)
@@ -289,7 +289,7 @@ func TestBindNarrowingKeepsTheNotHeldSource(t *testing.T) {
 	}
 	for i := range want {
 		if doc.Points[i] != want[i] {
-			t.Errorf("gate does not apply a lowered machine authority_level to running sessions: point %d = %+v, want %+v", i, doc.Points[i], want[i])
+			t.Errorf("a lowered configured level does not reach the running session: point %d = %+v, want %+v", i, doc.Points[i], want[i])
 		}
 	}
 }

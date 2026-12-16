@@ -140,11 +140,14 @@ func linkSourceText(source string) string {
 const SourceRecordUnusable = "record-unusable"
 
 // CheckPoint is one decision point's answer. For a bound session it is
-// decided from its record's level the way `niwa authority decide` decides it,
-// except a point named after an authority the live grant lacks (see
-// PointAuthority), which is person with author exclusion on and the gate's
-// NotHeldText as its source; for any other state, from the narrowing the CLI
-// applies. Source says where the answer came from.
+// decided the way `niwa authority decide` decides it, but at the level
+// bindToRecord settled: the record's level, narrowed to the live level
+// ceiling when that is stricter. A point named after an authority the live
+// grant lacks (see PointAuthority) is the exception: person with author
+// exclusion on and the gate's NotHeldText as its source. For a session that
+// isn't dispatched, it is decided at the level bindNotDispatched resolves;
+// for an unusable record, it is person with author exclusion on
+// (CheckRecordUnusable). Source says where the answer came from.
 type CheckPoint struct {
 	Point           string `json:"point"`
 	Decider         string `json:"decider"`

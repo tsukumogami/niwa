@@ -1,7 +1,5 @@
 ---
 schema: prd/v1
-absorbed:
-  - docs/briefs/BRIEF-ag1-check-matches-gate.md
 status: Done
 problem: |
   niwa answers "may this dispatched session do X?" twice: `niwa authority
@@ -19,13 +17,13 @@ goals: |
 source_issue: 787
 ---
 
-# PRD: ag1-check-matches-gate
+# PRD: authority check matches the gate
 
 ## Status
 
 Done
 
-Absorbed [BRIEF](docs/briefs/BRIEF-ag1-check-matches-gate.md); carried in Absorbed Brief.
+The feature's brief was absorbed into this PRD; it is carried in Absorbed Brief.
 
 ## Absorbed Brief
 

@@ -25,11 +25,11 @@ rationale: |
   grant and level on one snapshot, and a shared text helper avoids an import
   cycle and a second copy of the gate's words. For #787 the check moves to the
   gate; for #930 both move together.
-upstream: docs/prds/PRD-ag1-check-matches-gate.md
+upstream: docs/prds/PRD-authority-check-matches-gate.md
 decision_provenance: inline-resolved
 ---
 
-# DESIGN: ag1-check-matches-gate
+# DESIGN: authority check matches the gate
 
 ## Status
 
@@ -383,7 +383,8 @@ applies unchanged.
 **Residual risk.** After a lowering, `niwa authority show` and `niwa
 authority decide` still print the record, which can read wider than the gate.
 That is accepted here because moving them would change what they are (record
-readers, which AG2's re-granting work will revisit). Their help and the guide
+readers, which later work on changing a running session's authority will
+revisit). Their help and the guide
 say so and point to `niwa authority check`. The three short names change
 meaning for a session lacking the grant; shirabe's merge, release and posture
 scripts check the grant before reading a point, so none relied on the old
