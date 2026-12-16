@@ -156,8 +156,8 @@ niwa watch: acme/widgets#42: Claude Code refused its launch 2 time(s) at head 4e
 ```
 
 A pass that only waits out such a refusal, and stages nothing else (no
-other review and no document session), fails too, naming each waiting PR with its refusal count and when the
-retry is due:
+other review and no document session), fails too, naming each waiting PR
+with its refusal count and when the retry is due:
 
 ```
 niwa watch: Claude Code still refuses the review launch for 1 PR(s) at the same head: acme/widgets#42 (refused 2 time(s), next retry after 2026-12-14T12:15:00Z)
@@ -1019,13 +1019,25 @@ The next pass retries the first failure, printing a `staging ... failed`
 line and failing as before. From the second failure at the same commit, a
 pass waits before provisioning again: 15 minutes after the last attempt,
 doubling with each further failure, up to 6 hours. A pass inside the wait
-provisions nothing, doesn't fail, and says when the retry is due; its
+provisions nothing for the document and says when the retry is due; its
 outcome record counts the document under `waiting to retry`, as it counts a
 review waiting out a refused launch:
 
 ```
 niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "shirabe", ...); the next retry is after 2026-12-14T12:15:00Z
 ```
+
+The wait counts as a review's does. A pass that waits and stages nothing
+else (no review and no other document session) fails, naming each document
+whose staging still fails at its accepted commit, so a document that never
+stages keeps the failure streak growing and the failure notice fires:
+
+```
+niwa watch: documents: staging still fails for 1 document(s) at the same accepted commit: acme/app:docs/briefs/BRIEF-alpha.md (failed 2 time(s), next retry after 2026-12-14T12:15:00Z)
+```
+
+A pass that stages a review or another document while one waits ends ok,
+the wait still counted.
 
 A new acceptance of the document starts over, a successful stage clears the
 record, and a document that's no longer pending drops out of it. Once

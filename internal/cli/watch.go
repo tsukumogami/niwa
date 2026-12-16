@@ -553,7 +553,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: %w", err)
 	}
 	if paused {
-		return res, passFailure(reviewErr, nil, nil, docFailed)
+		return res, passFailure(reviewErr, nil, nil, nil, docFailed)
 	}
 
 	// Cross-run staged-agent cap (Issue 4): count the live staged agents (the prune
@@ -686,10 +686,12 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// reviews staged this pass are already in res.staged, and a review that
 	// failed took nothing.
 	docCapBlocked := false
+	var docWaits []docWait
 	if docs != nil {
 		dr := runDocumentPlans(ctx, out, docs, docPlans, st, &res)
 		docCapBlocked = dr.capBlocked
 		docFailed = docFailed || dr.failed
+		docWaits = dr.waits
 	}
 
 	st.settle(out, &res)
@@ -700,22 +702,24 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		// that eligible PRs stay pending, and a failed one says what failed.
 		fmt.Fprintln(out, "niwa watch: nothing to stage")
 	}
-	// A launch still refused at the PR's head fails a pass that waited it
-	// out and staged nothing, so the failure streak, and the notice that
-	// reads it, sees a refusal that never clears. A pass that staged
-	// something else succeeded for that and ends ok, the wait still counted.
+	// A launch still refused at the PR's head, or a document staging still
+	// failing at its accepted commit, fails a pass that waited it out and
+	// staged nothing, so the failure streak, and the notice that reads it,
+	// sees a failure that never clears. A pass that staged something else
+	// succeeded for that and ends ok, the wait still counted.
 	if res.staged > 0 {
 		waits = nil
+		docWaits = nil
 	}
-	return res, passFailure(reviewErr, refusedNames, waits, docFailed)
+	return res, passFailure(reviewErr, refusedNames, waits, docWaits, docFailed)
 }
 
 // passFailure is the pass's error from its sources' failures: the review
 // source's own error, the review launches Claude Code refused, the refused
-// launches a pass that staged nothing only waited on, and the document
-// source's sentinel, joined in that order. The first one present is wrapped,
-// so errors.Is still finds it.
-func passFailure(reviewErr error, refusedNames []string, waits []refusalWait, docFailed bool) error {
+// launches a pass that staged nothing only waited on, the failed document
+// stagings it only waited on, and the document source's sentinel, joined in
+// that order. The first one present is wrapped, so errors.Is still finds it.
+func passFailure(reviewErr error, refusedNames []string, waits []refusalWait, docWaits []docWait, docFailed bool) error {
 	var errs []error
 	if reviewErr != nil {
 		errs = append(errs, reviewErr)
@@ -725,6 +729,9 @@ func passFailure(reviewErr error, refusedNames []string, waits []refusalWait, do
 	}
 	if len(waits) > 0 {
 		errs = append(errs, refusalWaitError(waits))
+	}
+	if len(docWaits) > 0 {
+		errs = append(errs, docWaitError(docWaits))
 	}
 	if len(errs) == 0 {
 		if docFailed {
