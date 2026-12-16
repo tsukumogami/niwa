@@ -227,7 +227,16 @@ file of the clone's in effect. A recorded head that isn't a commit in
 that store keeps. The scan keeps skipping the pull-request clone through
 `reviewNotWork`, as it does today, so its forge checks never read the
 pull request's commits as `unlanded`; the rule is the clone's only judge,
-for destroy, cleanup, discard, the review rollbacks and reap alike.
+for destroy, cleanup, discard, the review rollbacks and reap alike. That
+means the rule itself stops receiving `reviewNotWork`: today `niwa watch
+discard` (`teardownStagedRecord`) and the review rollbacks
+(`rollbackUnit.NotWork` in `watch.go` and `rollback_rule.go`) pass it as
+`Policy.NotWork`, and `checkRepositories` skips a `NotWork` repository
+before `readRepo` runs, so the recorded head would never be read on those
+routes and a reviewer's commit would go with the instance. Those callers
+pass the review heads instead and leave `NotWork` empty; `reviewNotWork`
+stays only as the scan's skip list. A review instance with no record then
+keeps on every route, which is the fail-toward-keeping case R6 names.
 
 #### Alternatives Considered
 
@@ -384,7 +393,12 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
 - **`removal.EvaluateHand`** (`internal/removal/rule.go`). Filters
   `Evaluate`'s own check table to `checkHold`, `checkRecords`,
   `checkRepositories` and `checkOutside`, runs them in `checkOrder` with
-  the same `evalState`, and returns a `Verdict`. `Evaluate` is unchanged.
+  the same `evalState`, and returns a `Verdict`. The check table, a map
+  local to `Evaluate` today, moves to a package-level function both call,
+  along with the `ConfigError` handling, so neither copies the other;
+  `Evaluate`'s behavior is unchanged. Every hand route builds the
+  `Policy.Env` the repository check runs git with, not only the unforced
+  route that has worktrees to judge, as `destroyWorktrees` does today.
 - **Review heads** (`internal/removal/rule.go`, `repo.go`, `held.go`).
   `Unit.ReviewHeads []ReviewHead{Repo, Commit}`. `readRepo` passes the
   heads for its repository through `repoPolicy` into the proof set it
@@ -477,8 +491,10 @@ Hand removal of one instance:
 
 Whole workspace: take every listed instance's lock (as `--workspace`
 already does) and hold them until the root is gone; enumerate listed
-instances and `UnlistedDirs`; judge each; if any keeps, refuse naming each kept instance or directory and
-remove nothing; otherwise remove the root as today.
+instances and `UnlistedDirs`; judge each listed instance, then rename
+each unlisted directory to a holding name and judge it there; if any keeps,
+rename the unlisted directories back, refuse naming each kept instance or
+directory and remove nothing; otherwise remove the root as today.
 
 Review stage: write the review-head record, then fetch; on discard or
 rollback, judge through the rule with the record loaded.
@@ -572,8 +588,14 @@ nothing in the rule stops a session starting between the judgment and the
 removal. The commands already hold the instance lock across preflight and
 removal; the workspace path already takes every listed instance's lock
 before checking anything and keeps them until the root is removed. An
-unlisted directory has no lock, so it is judged last, after every listed
-instance, immediately before the root goes.
+unlisted directory has no lock, so the workspace path first renames each
+one into a niwa-owned holding name under the root (the rename is one
+filesystem operation, so a writer that had the old path open keeps
+writing into the same directory and nothing new can reach it by name),
+then judges it there, after every listed instance. If any directory keeps,
+every renamed directory is renamed back and nothing is removed; a rename
+back that fails is reported with both names and the root is left in
+place.
 
 **Copying from a clone the agent controls.** The copy into the rule's
 store runs with the clone's configuration, hooks, alternates and gitfile
@@ -594,7 +616,10 @@ from a name.
 other niwa commands, not another process writing into the instance after
 the judgment; the same window exists for reap today and is accepted. The
 workspace path enumerates the root again just before removal and refuses
-if anything new appeared.
+if anything new appeared. An unlisted directory is judged only after it
+has been renamed to its holding name, so a write into it by a process that
+had it open before the rename is the only change left in that window,
+the same window a listed instance has.
 
 **Permission scope.** No new privilege: the commands read files the user
 owns and write one small JSON file per review instance in a directory

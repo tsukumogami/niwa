@@ -208,7 +208,11 @@ not the person's work; anything else in the clone (a commit beyond that
 head, a stash, a dirty, untracked or index-hidden file) is judged as in
 any repository. The recorded head is a record niwa writes outside the
 instance for this purpose, keyed by the instance (the design names it), so
-the session under review can't change it. A review instance created before
+the session under review can't change it through the instance. The record
+is trusted as far as niwa's host store is: a process that can write
+`~/.niwa/` could forge a head that covers its own commit and let a removal
+take it, the same exposure releases carry, and a workspace that runs agents
+denies them writes there. A review instance created before
 this change has no such record. When no recorded head can be
 read, the whole clone is judged as in any repository, which keeps. The
 rollback niwa runs when a review stage fails for any other reason keeps
