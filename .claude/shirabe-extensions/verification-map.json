@@ -38,7 +38,7 @@
       "unattended": true
     },
     "docs-cli-scan": {
-      "run": ["go", "test", "-count=1", "./internal/cli/"],
+      "run": ["go", "test", "-count=1", "-timeout", "30m", "./internal/cli/"],
       "network": true,
       "unattended": true
     },
