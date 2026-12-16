@@ -119,6 +119,65 @@ func RewriteAuthorityRecord(root, instancePath, dispatchID string, change func(*
 	return writeRecordBytes(filepath.Join(instancePath, StateDir), AuthorityRecordPath(instancePath), data)
 }
 
+// RestoreAuthorityRecord writes an instance's authority record back from the
+// workspace root's copy: niwa resume calls it for an instance it restored
+// after a destroy, and niwa reset for the instance it recreated. Under the
+// record's lock it reads the root copy, checks it the way
+// RewriteAuthorityRecord does (a record that parses, of this schema version,
+// naming dispatchID), and writes the copy's bytes unchanged to the instance
+// copy. The bytes are copied rather than merged, so the instance copy is
+// identical to the root copy, every change, its history, its noticed count
+// and any member this build doesn't know included.
+//
+// restored is false with no error when there is no root copy: a dispatch
+// from before records existed has none, and its session runs without a
+// record. A copy that can't be used is an error and nothing is written: an
+// *AuthorityRecordError for a malformed, unreadable or foreign copy, and
+// ErrNewerVersionRecord for a later schema version, which this build can't
+// tell is any narrower than what it would restore. A lock not taken within
+// five seconds is ErrAuthorityRecordBusy. The root copy is never written.
+func RestoreAuthorityRecord(root, instancePath, dispatchID string) (restored bool, err error) {
+	if !authority.ValidDispatchID(dispatchID) {
+		return false, &AuthorityRecordError{Class: RecordClassMalformed, Err: errors.New("invalid dispatch id")}
+	}
+	copyPath := AuthorityCopyPath(root, dispatchID)
+	// A dispatch with no copy takes no lock: taking it would create the
+	// copy directory and a lock file for a record that was never written.
+	if _, err := os.Lstat(copyPath); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	release, err := filelock.WaitFileLock(context.Background(), AuthorityLockPath(root, dispatchID), "niwa authority record restore", authorityRecordLockWait)
+	if err != nil {
+		if errors.Is(err, filelock.ErrLockHeld) || errors.Is(err, filelock.ErrLockUnsupported) {
+			return false, fmt.Errorf("%w: %v", ErrAuthorityRecordBusy, err)
+		}
+		return false, fmt.Errorf("locking the authority record: %w", err)
+	}
+	defer release()
+
+	raw, found, err := readRecordBytes(copyPath)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	rec, err := authority.ParseRecord(raw)
+	if err != nil {
+		return false, &AuthorityRecordError{Class: RecordClassMalformed, Err: err}
+	}
+	if rec.NewerVersion != "" {
+		return false, ErrNewerVersionRecord
+	}
+	if rec.DispatchID != dispatchID {
+		return false, &AuthorityRecordError{Class: RecordClassMalformed, Err: errors.New("the copy names another dispatch")}
+	}
+	if err := writeRecordBytes(filepath.Join(instancePath, StateDir), AuthorityRecordPath(instancePath), raw); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // jsonMember is one member of a JSON object, its value compacted.
 type jsonMember struct {
 	key   string

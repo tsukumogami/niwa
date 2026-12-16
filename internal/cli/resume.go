@@ -600,6 +600,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(restoreOut, "  %s\n", line)
 		}
 		fmt.Fprintln(restoreOut, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
+		// The instance's authority record went with it; the root copy
+		// still holds it, every change and its history included. It goes
+		// back before the notice step below, which then advances noticed
+		// in both copies, and before anything can roll the restore back.
+		restoreAuthorityRecord(stderr, root, instancePath, rec.DispatchID)
 	}
 	// rollback destroys the instance without asking the removal rule, unlike
 	// dispatch's rollback and watch's. That is safe because it only ever

@@ -991,13 +991,31 @@ capped by that record, not by the root share, and its record carries no
 
 Every dispatch that launches a worker writes one record into the dispatched
 instance before the worker starts, and so does every review `niwa watch`
-stages (see [How `niwa watch` applies it](#how-niwa-watch-applies-it)). It's never rewritten: `niwa apply`, a
-config change, a resume and other dispatches leave it as it was. What the
+stages (see [How `niwa watch` applies it](#how-niwa-watch-applies-it)). It's never rewritten except by
+[`niwa authority change`](#changing-a-running-sessions-authority) and by the
+restore described below: `niwa apply`, a config change, a resume of a live
+instance and other dispatches leave it as it was. What the
 session holds isn't frozen with it, though: `check` and the never-wider check
 resolve the record's roles against the policy as it stands, as [When a role
 or the ceiling changes](#when-a-role-or-the-ceiling-changes) describes. It's removed with the instance (rollback,
-`niwa reset`, `niwa destroy`, `niwa reap`). To keep a copy before destroying
-an instance, save its document first:
+`niwa reset`, `niwa destroy`, `niwa reap`), but the copy dispatch keeps at the
+workspace root, under `.niwa-lineage-authority/`, outlives it.
+
+When `niwa resume` restores a destroyed instance, or `niwa reset` recreates
+one, the instance's record is written back from that root copy, byte for
+byte, before anything is launched: every change, its history and a notice
+still pending come back with it, along with any member this niwa doesn't
+know. The resume's notice step then runs on the restored record, so a
+notice pending at destroy goes ahead of the resume prompt once. A dispatch
+with no root copy (one an older niwa made) gets no record and no warning. A
+root copy that can't be used (malformed, unreadable, of a later schema
+version or naming another dispatch) restores nothing: resume and reset print
+one warning naming the dispatch and go on, and the session runs without a
+record rather than with one niwa guessed. The restore writes under the
+record's lock and never touches the root copy.
+
+To keep a copy of your own before destroying an instance, save its document
+first:
 
 ```sh
 niwa authority show --json -C /path/to/instance > record.json

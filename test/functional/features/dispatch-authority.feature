@@ -289,7 +289,7 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
       | r8a    | strict     |
       | strict | autonomous |
 
-  Scenario: the record survives apply, a machine config change and another dispatch, and goes with reset
+  Scenario: the record survives apply, a machine config change and another dispatch, and comes back after reset
     Given a config repo "ws" exists with authority fixture "r8a"
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -308,7 +308,7 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     And the remembered authority record is byte-for-byte unchanged
     When I run "niwa reset {instance} --force" against the remembered instance
     Then the exit code is 0
-    And the remembered instance has no authority record
+    And the remembered authority record is byte-for-byte unchanged
 
   Scenario: a grant or a level changes nothing a dispatch writes into its instance
     Given a config repo "ws" exists with authority fixture "r8a"

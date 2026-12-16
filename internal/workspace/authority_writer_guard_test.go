@@ -58,6 +58,9 @@ var guardAllowed = map[string]bool{
 	"internal/workspace/authority_record.go:WriteAuthorityRecord":    true,
 	"internal/workspace/authority_record.go:WriteAuthorityCopy":      true,
 	"internal/workspace/authority_rewrite.go:RewriteAuthorityRecord": true,
+	// The restore copies the root copy's bytes to the instance unchanged,
+	// under the same lock, for resume and reset.
+	"internal/workspace/authority_rewrite.go:RestoreAuthorityRecord": true,
 }
 
 // recordWriters returns "file:function" for every function in file's source
