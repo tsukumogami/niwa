@@ -43,6 +43,11 @@ func checkPlaceholders(s *testState, command string) (string, error) {
 		"{worktree}":       s.lastSessionWorktreePath,
 		"{workspace-root}": s.workspaceRoot,
 	}
+	// {session} is the retask worker's session id, in a scenario that
+	// dispatched one.
+	if s.retask != nil {
+		values["{session}"] = s.retask.sessionID
+	}
 	if strings.Contains(command, "{outside}") {
 		outside := filepath.Join(s.sandbox, "outside-every-workspace")
 		if err := os.MkdirAll(outside, 0o755); err != nil {
