@@ -156,7 +156,11 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   whether a unit's sessions have ended. If the worktree verdict can't be had
   without changing the function that holds that input, the design names it as
   an open risk.
-- **R3. Ignored files the workspace marks unique keep.** With `[session.removal]
+- **R3. Ignored files the workspace marks unique keep.** An ignored file here
+  is one the repository's own ignore rules match (its `.gitignore` files,
+  `.git/info/exclude` and an excludes file its own configuration names),
+  the files the rule reads as ignored; a file only the user's global excludes
+  match counts as untracked (R3a, Known Limitations). With `[session.removal]
   ignored_files = "unique"`, a worktree holding an ignored file that niwa didn't
   install is kept by every removal in R1. Under the default setting the rule
   lets such a file go, so the destroy command and `WorktreeRemove` remove it
@@ -220,8 +224,8 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   rule's repository check, including a git call, a walk or a ref read that
   failed (R13), which print `niwa: kept <worktree>: repository check:
   <evidence>` with the failure as the evidence. Only a verdict that never
-  ran, because the workspace configuration or its removal settings couldn't
-  be read or the deadline expired (R13, R14), prints
+  ran, because the workspace root, its configuration or its removal settings
+  couldn't be read or the deadline expired (R13, R14), prints
   `niwa: kept <worktree>: <reason>`. `<worktree>` is the
   worktree's path relative to its instance (such as
   `.niwa/worktrees/niwa-1a2b3c4d`), short enough that the scrub's length cap
@@ -264,7 +268,8 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
 - **R12. An empty worktree's session end removes it.** A worktree that holds
   only niwa's own files (R6), on a session branch with no commits of its own, is
   removed with its branch when `WorktreeRemove` or `SubagentStop` fires, with no
-  kept line.
+  kept line. A file only the user's global excludes ignore isn't niwa's, so a
+  worktree holding one isn't empty (R3).
 
 ### Non-functional
 
@@ -375,8 +380,9 @@ Empty worktrees and the session branch (R5, R6, R12):
   niwa-installed ignored file is kept by `WorktreeRemove` with a
   `repository check` kept line.
 - [ ] A test commits on the session branch in a worktree that holds nothing
-  else and fires `WorktreeRemove`: the worktree is removed, the session branch
-  and its commit remain, and the existing branch warning is printed.
+  else and fires `WorktreeRemove`: the worktree is removed and the session
+  branch and its commit remain. (The hook teardown prints no branch warning,
+  as today.)
 
 What niwa recorded as its own (R6):
 
@@ -458,6 +464,14 @@ Scratch isolation (R16):
 - A setup script that writes new files when a re-sync runs it again doesn't
   have that output added to the record, so under `unique` the worktree is
   kept afterwards. Only files niwa itself wrote in the re-sync are recorded.
+- A file only the user's global excludes ignore (`.DS_Store`, `.envrc`,
+  `.idea/`, editor swap files matched by `~/.config/git/ignore` or a global
+  `core.excludesFile`) keeps its worktree under either `ignored_files`
+  setting, because the rule's git doesn't read global configuration. Today's
+  `git status` guard reads such a file as ignored, so this is a change for
+  those worktrees. The instance rule and `niwa reset` already behave this
+  way; adding the pattern to the repository's `.gitignore` or
+  `.git/info/exclude` clears it.
 - `SubagentStop` stays stricter than the other removals: its unchanged check
   keeps a worktree whose session branch moved or whose ignored files changed,
   under either setting. That's today's behavior, kept.

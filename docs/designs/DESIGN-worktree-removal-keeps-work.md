@@ -139,8 +139,8 @@ the PRD:
   every file under it does (R6).
 - A keep the rule's evaluation returns, including one from a failed git
   call, walk or ref read, prints `niwa: kept <worktree>: repository check:
-  <evidence>`. Only an unreadable configuration, invalid removal settings
-  and the timeout, which stop the verdict before or outside the evaluation,
+  <evidence>`. Only a workspace root that can't be found, an unreadable
+  configuration, invalid removal settings and the timeout, which stop the verdict before or outside the evaluation,
   print `niwa: kept <worktree>: <reason>`. Both are scrubbed with niwa's
   evidence scrub (R7).
 - Destroy without `--force` exits non-zero on any keep, leaves the kept
@@ -489,10 +489,12 @@ Which failure points remove and which keep, with nothing else in the way:
 | The boundary callback (fingerprint failed or timed out) | removed | as for steps 1 to 3; step 4 has run, so `git status` is clean |
 | Step 5, a hook script failed, nothing changed since the boundary | removed | the diff is empty and the verdict, with the boundary baseline, lets it go |
 | Step 5, a hook script failed after changing any file | kept, setup-output line | R10, whatever `ignored_files` says |
+| Step 5, a hook script deleted a tracked file or an ignored file niwa installed | kept, setup-output line naming the path | the boundary fingerprint holds the path and the rollback's does not, so the diff shows it removed (R10) |
+| The rollback's own fingerprint (the step 5 re-fingerprint, or the rollback-time baseline before the boundary) fails or outlives the deadline | kept, `(the worktree was kept: <reason>)` naming the fingerprint failure | without it nothing shows the worktree holds only niwa's files, so it fails toward keeping (R13); nothing is removed |
 
 Step 6 (the repository's own setup scripts) reports failures as data and
 never fails the create, so it never reaches the rollback. The rollback
-doesn't pass `force` in the second row: that would also turn `git branch -d`
+doesn't pass `force` in the uncommitted-changes row: that would also turn `git branch -d`
 into `-D` and skip the attach check, and keeping one worktree whose cause
 the error names is the safe direction.
 
@@ -536,8 +538,10 @@ removal environment and policy the way `keptByRule` does, asks
 in the rule's kept-line form through `reportKeptUnit`) or the
 `SweptWorktree` the caller then passes to `DestroySession` as git invoker and
 remover. `DestroySession`'s attach lock and `git status` guard stay as the
-inner guard, so what git status keeps today stays kept (R3a), and its
-`git branch -d` still leaves a session branch with unmerged commits. The
+inner guard, so what git status keeps today stays kept (R3a). Run through
+the swept invoker, that guard reads no global excludes, as the verdict
+doesn't either, so a file only those ignore now keeps (Consequences,
+Negative). Its `git branch -d` still leaves a session branch with unmerged commits. The
 helper calls no removal gate, reads no session facts and lists no processes,
 so it doesn't reach `removalGateEnv`, `removalGate`, the new sessions-ended
 helper `sessionsEnded` or `unitSessionFacts`. The deadline is a new package
@@ -734,12 +738,30 @@ file is the same as today, so existing records still match. The format
 stays private to this package.
 
 **`internal/cli/worktree_verdict.go` (new).**
-`func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, keptReason string)`.
+`func worktreeVerdict(w io.Writer, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, keptReason string)`.
 A nil `swept` always comes with a non-empty `keptReason`: the first kept
 line's text after the worktree name, which the rollback puts in its
 `(the worktree was kept: <reason>)` error.
-It loads the workspace configuration (an unreadable one, or invalid removal
-settings, keeps with that reason), builds `newRemovalEnv` and
+It first finds the workspace root, since none of the four callers holds
+one: `teardownHookSession` and `reconcileFailedHookCreate` get only the
+instance `ResolveHookInstance` returned, and `destroyOneWorktree` only the
+instance `resolveInstanceRoot` found. The root is the instance's parent,
+`filepath.Dir(instanceRoot)`, the derivation `checkWorktreeMirror`,
+`workspace/status.go` and `workspace/apply.go` already use, and it is
+accepted only when it holds `.niwa/workspace.toml` and the instance itself
+doesn't (a new exported `workspace.IsWorkspaceRoot`, today's unexported
+`isWorkspaceRoot`). That parent is also the hook anchor when an ephemeral
+session was launched at the workspace root. Anything else keeps with "the
+instance's workspace root can't be found". The configuration is then read
+with `loadWorkspaceConfig(root)`, the fixed path under the root that
+`keptByRule`'s callers use, never with `config.Discover` from the instance,
+which `applyContentToWorktree` uses and which would take a
+`.niwa/workspace.toml` an agent planted inside the instance. `newRemovalEnv`
+gets the same root, so its `PATH` filter drops every entry under the root,
+the instance included. Neither the configuration nor the filter's root is
+ever read from inside the instance. It loads the workspace configuration (an
+unreadable one, or invalid removal settings, keeps with that reason), builds
+`newRemovalEnv` and
 `removalPolicy(cfg, env)` as `keptByRule` does, builds the query with
 `st.EffectiveBranchName()` and `worktree.BaselineMatcher(ctx, st.WorktreePath, baseline)`
 (nil when `baseline` is nil), runs `EvaluateWorktree` under
@@ -823,8 +845,8 @@ and an expiry fails the create before any hook script runs.
   `niwa: kept <worktree>: repository check: <evidence>` for anything
   `EvaluateWorktree` keeps, including a failed walk, configuration read,
   ref read or git call; `niwa: kept <worktree>: <reason>` only when the
-  verdict was never reached (configuration unreadable, invalid removal
-  settings, timeout);
+  verdict was never reached (workspace root not found, configuration
+  unreadable, invalid removal settings, timeout);
   `niwa: kept <worktree>: setup output: <path>` for a failed setup's
   output. All pass `ScrubEvidence` (name capped at 80, evidence at 400).
 - Failed-create error text: the existing
@@ -944,8 +966,9 @@ re-sync rewrites only the entries for files it wrote itself.
 **Network and credentials.** For a detached commit no local ref reaches, the
 held-ref proof may query a remote with the user's credential helpers. The
 proof reuses the rule's `selectProofs`, which accepts a remote only when its
-normalized URL equals the clone URL the workspace configuration gives the
-repository, so an agent that edits the clone's remote URL gets no network
+normalized URL equals the clone URL the workspace configuration at the
+workspace root gives the repository (never a configuration read from inside
+the instance; see `worktree_verdict.go`), so an agent that edits the clone's remote URL gets no network
 call to its host: no proof remote is found and the worktree keeps. Every
 git call goes through the removal package's `gitCommand`, whose environment
 sets `GIT_CONFIG_NOSYSTEM`, a null global config, `GIT_TERMINAL_PROMPT=0`, an
@@ -1026,6 +1049,20 @@ session is ending when that window opens, so this is accepted.
   `classifyLoose` has one more thing to hold in mind.
 - `EvaluateSweptWorktree`'s body moves into a helper, a large diff in
   `sweep.go` for no change in behavior.
+- A file only the user's global excludes ignore (`~/.config/git/ignore` or a
+  global `core.excludesFile`: `.DS_Store`, `.envrc`, `.idea/`, swap files)
+  now keeps the worktree under either `ignored_files` setting, where today's
+  `StdGitInvoker` status guard reads it as ignored and removes it. The
+  rule's git runs with a null global configuration and, when the repository
+  names no excludes file, `-c core.excludesFile=` (`internal/removal/git.go`),
+  so `readRepo` already reports such a file as untracked and unignored, and
+  the swept invoker's status guard (`--untracked-files=all`) agrees. Moving
+  the guard back to the caller's invoker wouldn't help, since the verdict
+  keeps the file first. This is the instance rule's behavior, which
+  `niwa reset` already documents; the fix is the same, adding the pattern to
+  the repository's `.gitignore` or `.git/info/exclude`. A per-user ignore
+  file isn't read because it's outside the workspace's control and would let
+  any file be declared ignored.
 
 ### Mitigations
 
