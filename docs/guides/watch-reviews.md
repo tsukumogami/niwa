@@ -804,7 +804,7 @@ With `documents = true` and no layout, the source stays off, and every pass
 that would have run it says why and keeps no document state:
 
 ```
-niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]]; no document is polled or staged
+niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]], which say what a staged document session runs and which documents stage one; no document is polled or staged
 ```
 
 A niwa older than these keys warns about each one as an unknown config field
@@ -1251,6 +1251,21 @@ refusal leaves its session running. `niwa watch discard --source documents`
 clears it, but no later pass stages that document again unless it leaves
 Accepted and is accepted again in a new commit. A review staged before the
 upgrade needs nothing: its next wake rewrites its settings.
+
+Add the layout before upgrading to the release that takes it from the
+workspace config. Earlier releases staged documents from a layout built into
+niwa; this one has none, so a workspace with `[watch] documents = true` and
+no `[watch.document_session]` and `[[watch.document_kinds]]` goes from
+staging documents to off on upgrade. Nothing fails: each pass prints this
+line, polls nothing and stages nothing.
+
+```
+niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]], which say what a staged document session runs and which documents stage one; no document is polled or staged
+```
+
+The config in [Accepted documents](#accepted-documents-watch-documents)
+keeps the behaviour earlier releases had. A niwa older than these keys warns
+about each one and ignores it, so the layout can go in before the upgrade.
 
 ## Turning reviews off: [watch] reviews
 
