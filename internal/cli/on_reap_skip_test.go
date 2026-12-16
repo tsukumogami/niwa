@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -55,6 +57,97 @@ func TestPass_SkipForTimeIsNeverAFailedRun(t *testing.T) {
 	}
 	if _, err := workspace.ReadSessionMapping(f.root, goneID); err == nil {
 		t.Error("the later reap did not settle the record once its command ran")
+	}
+}
+
+// TestPass_StoredMappingsRunBeforeTheUnitsFillThePass: a pass whose mapped
+// unit takes all its time (its session facts take until the pass's end)
+// still runs the stored mapping's on-reap command, because the stored
+// mappings go first, on a share of their own.
+func TestPass_StoredMappingsRunBeforeTheUnitsFillThePass(t *testing.T) {
+	f := newPassFixture(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	appendOnReapConfig(t, f.root, "command = \"touch "+marker+"\"")
+	const goneID = "88888888-8888-8888-8888-888888888888"
+	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
+	prev := passDeadline
+	passDeadline = 2 * time.Second
+	t.Cleanup(func() { passDeadline = prev })
+	prevFacts := unitSessionFactsFunc
+	filled := false
+	unitSessionFactsFunc = func(ctx context.Context, root, inst, jobsDir string, now time.Time) ([]removal.SessionFacts, bool) {
+		<-ctx.Done()
+		filled = true
+		return nil, false
+	}
+	t.Cleanup(func() { unitSessionFactsFunc = prevFacts })
+
+	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if !filled {
+		t.Fatal("the mapped unit's work did not run to the pass's end")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("the stored mapping's command did not run in a pass the mapped unit filled\n%s", f.stderr.String())
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, goneID); err == nil {
+		t.Error("the stored mapping was not settled")
+	}
+}
+
+// TestSettleStoredMappings_SkipsPastTheirShare: the stored mappings' runs get
+// no time past their share of the pass; one with none left is kept, its count
+// unchanged, with a line naming the share.
+func TestSettleStoredMappings_SkipsPastTheirShare(t *testing.T) {
+	f := newPassFixture(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile),
+		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+marker+"\"\n")
+	const goneID = "99999999-9999-9999-9999-999999999999"
+	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
+	stored, err := selectStoredMappingTargets(f.root, f.jobsDir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored) != 1 {
+		t.Fatalf("selected %d stored mappings, want 1", len(stored))
+	}
+	prev := passDeadline
+	passDeadline = 0
+	t.Cleanup(func() { passDeadline = prev })
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	settleStoredMappings(ctx, f.root, f.jobsDir, stored)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a stored mapping ran past its share of the pass")
+	}
+	m, err := workspace.ReadSessionMapping(f.root, goneID)
+	if err != nil || m.OnReapFailures != 0 {
+		t.Fatalf("mapping = %+v, %v; want it kept with no failed run", m, err)
+	}
+	if !strings.Contains(f.stderr.String(), storedShareRanOut) {
+		t.Errorf("output %q does not name the stored records' share", f.stderr.String())
+	}
+}
+
+// TestOrderStoredMappings: fewest failed runs first, then the oldest.
+func TestOrderStoredMappings(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	stored := []workspace.SessionMapping{
+		{SessionID: "c", OnReapFailures: 3, Created: t0},
+		{SessionID: "b", OnReapFailures: 0, Created: t0.Add(time.Hour)},
+		{SessionID: "a", OnReapFailures: 0, Created: t0},
+		{SessionID: "d", OnReapFailures: 1, Created: t0.Add(2 * time.Hour)},
+	}
+	orderStoredMappings(stored)
+	var got []string
+	for _, m := range stored {
+		got = append(got, m.SessionID)
+	}
+	if strings.Join(got, ",") != "a,b,d,c" {
+		t.Errorf("order = %v, want a,b,d,c", got)
 	}
 }
 

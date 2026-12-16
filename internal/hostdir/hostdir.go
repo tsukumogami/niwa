@@ -38,6 +38,12 @@ const KeptDirName = "kept"
 // by hash, so a record the unit's agent wrote can be told from one niwa did.
 const LedgerDirName = "ledger"
 
+// OnReapFailuresDirName is the directory under a workspace key directory
+// that holds an on-reap failure count for a session whose record couldn't
+// be written, one file per session id. The records live under the
+// workspace root, so the counts go when the root does.
+const OnReapFailuresDirName = "on-reap-failures"
+
 // LedgerDir is the workspace's ledger directory, ~/.niwa/w-<key>/ledger.
 func LedgerDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), LedgerDirName)

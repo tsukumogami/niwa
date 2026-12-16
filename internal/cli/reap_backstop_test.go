@@ -804,7 +804,7 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, out, cwdOut))
 	var buf bytes.Buffer
 	step := newOnReapStep(root, &buf)
 	inst := filepath.Join(root, "gone-instance")
-	if !step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: onReapDispatchID, InstancePath: inst}) {
+	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: onReapDispatchID, InstancePath: inst}) != onReapSucceeded {
 		t.Fatalf("run failed: %s", buf.String())
 	}
 	data, err := os.ReadFile(out)
@@ -879,7 +879,7 @@ func TestOnReap_FailuresPrintOneLine(t *testing.T) {
 			var buf bytes.Buffer
 			step := newOnReapStep(root, &buf)
 			start := time.Now()
-			ok := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+			ok := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == onReapSucceeded
 			if elapsed := time.Since(start); elapsed > 2*time.Second {
 				t.Errorf("run took %s, want within the timeout plus one second", elapsed)
 			}
@@ -938,7 +938,7 @@ func TestOnReap_TimeoutHonoredAndGrandchildren(t *testing.T) {
 			var buf bytes.Buffer
 			step := newOnReapStep(root, &buf)
 			start := time.Now()
-			ok := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID})
+			ok := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) == onReapSucceeded
 			elapsed := time.Since(start)
 			if elapsed > tc.limit {
 				t.Errorf("run took %s, want at most %s", elapsed, tc.limit)
@@ -960,8 +960,8 @@ func TestOnReap_ProcessGroupKilledOnTimeout(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "survived")
 	appendOnReapConfig(t, root, fmt.Sprintf("command = \"(sleep 2; touch '%s') & sleep 10\"\ntimeout = \"1s\"", marker))
 	step := newOnReapStep(root, io.Discard)
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) {
-		t.Fatal("a timed-out run reported success")
+	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
+		t.Fatal("a timed-out run did not report a failed run")
 	}
 	time.Sleep(2500 * time.Millisecond)
 	if _, err := os.Stat(marker); err == nil {
@@ -1244,6 +1244,7 @@ func TestReap_StepBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("takes 30 seconds")
 	}
+	keepStoredShareOffTheBudget(t)
 	root := setupHookWorkspace(t, true)
 	stderr := captureReapStderr(t)
 	appendOnReapConfig(t, root, "command = \"sleep 10\"\ntimeout = \"9s\"")
@@ -1292,10 +1293,26 @@ func TestReap_StepBudget(t *testing.T) {
 			t.Errorf("session %s lost its mapping after a failed run: %v", sid, err)
 			continue
 		}
-		if m.OnReapFailures != 1 {
-			t.Errorf("session %s: failure count %d, want 1", sid, m.OnReapFailures)
+		// A run that timed out counts; one skipped for lack of budget never
+		// started, so it doesn't.
+		want := 1
+		if strings.Contains(stderr.String(), "on-reap for session "+sid+": skipped") {
+			want = 0
+		}
+		if m.OnReapFailures != want {
+			t.Errorf("session %s: failure count %d, want %d", sid, m.OnReapFailures, want)
 		}
 	}
+}
+
+// keepStoredShareOffTheBudget widens the pass so the stored mappings' share of
+// it (passDeadline / storedMappingShareDivisor) is the whole on-reap step
+// budget: a test about that budget then sees the budget, not the share.
+func keepStoredShareOffTheBudget(t *testing.T) {
+	t.Helper()
+	prev := passDeadline
+	passDeadline = onReapStepBudget * storedMappingShareDivisor
+	t.Cleanup(func() { passDeadline = prev })
 }
 
 // TestReap_TwoSecondTimeoutFiveSessions is the criterion as written: five
@@ -1304,6 +1321,7 @@ func TestReap_StepBudget(t *testing.T) {
 // race its deadline), each session gets exactly one timeout line, the reap
 // ends well within 31 seconds, and every mapping is kept with one failure.
 func TestReap_TwoSecondTimeoutFiveSessions(t *testing.T) {
+	keepStoredShareOffTheBudget(t)
 	root := setupHookWorkspace(t, true)
 	stderr := captureReapStderr(t)
 	appendOnReapConfig(t, root, "command = \"sleep 10\"\ntimeout = \"2s\"")
@@ -1377,7 +1395,8 @@ func TestReap_StepBudgetScaled(t *testing.T) {
 
 // TestReap_ConfigurationReadability: a workspace with no configuration file
 // declares no command, so the mapping goes as it always did; a file that
-// exists but can't be parsed counts as a failed run, warns and keeps it.
+// exists but can't be parsed runs nothing, warns and keeps it, its count
+// unchanged.
 func TestReap_ConfigurationReadability(t *testing.T) {
 	t.Run("no configuration file", func(t *testing.T) {
 		root := setupHookWorkspace(t, true)
@@ -1407,8 +1426,10 @@ func TestReap_ConfigurationReadability(t *testing.T) {
 			t.Fatalf("an unreadable on-reap configuration failed the reap: %v", err)
 		}
 		m, err := workspace.ReadSessionMapping(root, reapDeadSessionID)
-		if err != nil || m.OnReapFailures != 1 {
-			t.Errorf("mapping = %+v, %v; want it kept with one failed run", m, err)
+		// The command never started, so nothing failed: the record is kept
+		// with its count unchanged.
+		if err != nil || m.OnReapFailures != 0 {
+			t.Errorf("mapping = %+v, %v; want it kept with no failed run counted", m, err)
 		}
 		if w := onReapWarnings(stderr.String()); len(w) != 1 || !strings.Contains(w[0], "could not read [session.on_reap]") {
 			t.Errorf("warnings = %q", w)
