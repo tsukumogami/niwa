@@ -1003,13 +1003,31 @@ capped by that record, not by the root share, and its record carries no
 
 Every dispatch that launches a worker writes one record into the dispatched
 instance before the worker starts, and so does every review `niwa watch`
-stages (see [How `niwa watch` applies it](#how-niwa-watch-applies-it)). It's never rewritten: `niwa apply`, a
-config change, a resume and other dispatches leave it as it was. What the
+stages (see [How `niwa watch` applies it](#how-niwa-watch-applies-it)). It's never rewritten except by
+[`niwa authority change`](#changing-a-running-sessions-authority) and by the
+restore described below: `niwa apply`, a config change, a resume of a live
+instance and other dispatches leave it as it was. What the
 session holds isn't frozen with it, though: `check` and the never-wider check
 resolve the record's roles against the policy as it stands, as [When a role
 or the ceiling changes](#when-a-role-or-the-ceiling-changes) describes. It's removed with the instance (rollback,
-`niwa reset`, `niwa destroy`, `niwa reap`). To keep a copy before destroying
-an instance, save its document first:
+`niwa reset`, `niwa destroy`, `niwa reap`), but the copy dispatch keeps at the
+workspace root, under `.niwa-lineage-authority/`, outlives it.
+
+When `niwa resume` restores a destroyed instance, or `niwa reset` recreates
+one, the instance's record is written back from that root copy, byte for
+byte, before anything is launched: every change, its history and a notice
+still pending come back with it, along with any member this niwa doesn't
+know. The resume's notice step then runs on the restored record, so a
+notice pending at destroy goes ahead of the resume prompt once. A dispatch
+with no root copy (one an older niwa made) gets no record and no warning. A
+root copy that can't be used (malformed, unreadable, of a later schema
+version or naming another dispatch) restores nothing: resume and reset print
+one warning naming the dispatch and go on, and the session runs without a
+record rather than with one niwa guessed. The restore writes under the
+record's lock and never touches the root copy.
+
+To keep a copy of your own before destroying an instance, save its document
+first:
 
 ```sh
 niwa authority show --json -C /path/to/instance > record.json
@@ -1196,6 +1214,184 @@ stored, its level included, so the by-instance reference checks below
 follow neither a role change nor a lowered level: a gate that should follow
 one reads `check`.
 
+## Changing a running session's authority
+
+A person at a terminal, or a dispatcher session for its own child, can
+change what a dispatched session holds while it runs, without stopping it:
+
+```text
+niwa authority change --session <target> [--add <a,...>] [--remove <a,...>]
+                      [--level <level>] [--reason <text>] [--json]
+```
+
+`--session` names the session the way `niwa stop` does. `--add` and
+`--remove` take authority names, comma-separated and repeatable, checked as
+`--grant` checks them; `--level` takes `autonomous`, `supervised` or
+`strict`. At least one of the three is needed, and naming an authority both
+to add and to remove is a usage error. `--reason` is one line of at most 200
+characters, recorded with the change and shown to the session as the
+changer's words.
+
+### Who may change a session, and how far
+
+niwa places the caller the way `niwa mode set` does (see
+[Placing the caller](#placing-the-caller)):
+
+- **A person at a terminal** may change any dispatched session.
+- **A dispatched session its caller key identifies** may change only its own
+  direct children. Naming itself is refused with `self-change`, adding and
+  removing alike. Naming any other session, a grandchild, a sibling's child
+  or a session a person started, is refused with `not-dispatcher`. The
+  target's parent is read from the copy of its record at the workspace root,
+  never the copy inside its instance, which the target could edit. The
+  history entry's `by` names the dispatcher's session id and dispatch id,
+  with `via` `caller-key`.
+- **Any other caller**, an agent session no caller key identifies included,
+  is refused with `caller-unplaced`.
+
+An addition, or a move to a level wider than the one the session holds, is
+then held to three bounds, checked in this order, each read when the change
+is made:
+
+1. **The ceilings** (`past-ceiling`): an authority outside the effective
+   grant ceiling, or a level wider than the level ceiling. The detail names
+   each and the layer the ceiling came from.
+2. **The changer** (`past-changer`): for a dispatcher, an authority it
+   doesn't hold now, as the never-wider check reads it, or a level wider than
+   its own. A person has no such bound.
+3. **The target's dispatcher** (`past-dispatcher`): an authority the
+   session's dispatcher doesn't hold now, or a level wider than its level;
+   the detail names the dispatcher's session. A session no other session
+   dispatched is bounded by the root share instead.
+
+The first bound that fails is the one reported, so a dispatcher adding what
+neither it nor the target's dispatcher holds gets `past-changer`. A removal
+and a move to a narrower level are never bounded. A request that changes
+nothing is answered before any bound is read. What counts as held is what
+the session holds now, so removing an authority the ceiling excludes is no
+change, and adding it back is `past-ceiling`. A refusal exits 1, writes
+neither copy of the record, adds no history entry and wakes nothing.
+
+Since the never-wider check reads a dispatcher's live grant, an authority a
+change gives a session reaches its next dispatch: a child given `merge-pr`
+can dispatch its own child with `--grant merge-pr` right after.
+
+The command applies the whole request or none of it, and prints one line per
+fact: `added close-issue`, `removed merge-pr`, `level strict -> autonomous`.
+It takes effect on the next read: `niwa authority check`, the gate and the
+never-wider check answer from the new grant and level on their next call.
+
+- **An addition** behaves like `--grant` for the rest of the session's life:
+  it survives a role being narrowed, and it stays inside the live ceiling and
+  what the session's dispatcher holds, as every authority does.
+- **A removal** holds against every source: the `--grant` the session was
+  dispatched with, a role, the root share or an earlier addition. A later
+  config edit doesn't bring it back, even one that gives the authority to
+  another role the session holds; only a later `--add` does. The session's
+  other role authorities stay held, and it keeps its roles.
+- **A level move** sets the level the record holds, with `change` as its
+  source, so `check` and `decide` move the decider of each point the level
+  answers: `autonomous` gives the session, `strict` the person. A lowered
+  configuration still narrows a raised level, as it narrows any record's.
+
+A removal stops the session's next guarded call. It doesn't recall an action
+the session already queued or started before the change: an auto-merge
+already enabled, a release workflow already dispatched or a merge already
+under way runs to its end. Undo those by hand if they shouldn't happen. The
+command's output for a removal carries a line saying it doesn't cancel an
+action the session already started.
+
+A request that changes nothing, where every addition is already held, every
+removal is already not held and the level is the one asked for, prints `no
+change`, exits 0, records nothing and wakes nothing.
+
+The change is written to both copies of the session's authority record, the
+workspace root's first, with one history entry saying when, who and what
+changed. Then the session is told: niwa stops it if it's idle and wakes it
+in the same session, through the same steps as `niwa retask`, with a notice
+naming its roles, the authorities it holds now, its level and each change.
+`notice delivered` means it was told; `notice pending: <word>` means it
+couldn't be told now, and the change stands all the same. The word is the
+retask state word that kept it from being told: `busy` for a worker in the
+middle of a turn, `held-for-person` for one holding for a person, or any
+other word `niwa retask` refuses with. Nothing is stopped that a retask
+wouldn't stop, and `niwa authority check` answers from the new authority at
+once. Under `--json` the document's `notice` carries `state` `pending` and the
+word as `reason`.
+
+When the root copy is written and the instance's copy can't be, the change
+still stands, because the root copy is the one every later change, wake and
+`niwa resume` reads. The session is still woken and told, and the output adds
+a line, `instance copy not written (<problem>)`, or `instance_copy` with
+`state` `unwritten` under `--json`. A session that can break writes to its own
+`.niwa` can't turn a removal into one that never happened this way. Until the
+instance copy is written again, though, `niwa authority check` and the gate
+read that stale copy, since both read the instance's record. Run the same
+command again: it changes nothing in the root copy, writes the root copy's
+bytes over the stale instance copy, and prints `instance copy repaired from
+the workspace root's copy`. Any later change that reaches the instance copy
+also writes it in full, and `niwa resume` writes it back for an instance it
+restores.
+
+A pending notice waits for the session's next niwa wake: `niwa retask`, a
+`niwa watch` continuation, the observer's wake, `niwa resume`, or another
+`niwa authority change`. That wake carries one notice of every change the
+session hasn't been told of, oldest first, naming what it holds after the
+last of them, ahead of its own prompt; a resume with no prompt sends the
+notice alone. A wake that doesn't deliver (a launch that fails, a wake
+retask can't confirm) leaves the notice pending, and a delivered notice is
+never sent again. A worker whose model was switched after launch is told
+like any other: its saved `--model` isn't compared with the launch record.
+
+`niwa authority show` lists what a changed session holds now, the roles it
+holds, what a change withheld, what dispatch resolved, and every change,
+oldest first, with when, who and what. The record keeps the last 32 changes
+and counts the ones it dropped. `show --json` carries the same history in the
+record's `change` member.
+
+### The size limit
+
+Every niwa reader refuses an authority record larger than 65,536 bytes, so
+the change command never writes one. The history's bound keeps a record well
+inside the limit: 32 entries of the widest kind, each naming a dispatcher
+session by its longest id, adding or removing every authority, moving the
+level and carrying a 200-character reason, come to about 59,000 bytes. A
+record only gets near the limit when something else has written into it,
+such as a member added by hand. A change whose record would pass the limit
+is refused with `target-unusable`, and the detail says the change would make
+the record larger than the limit. Like every refusal it exits 1, writes
+neither copy, adds no history entry and wakes nothing.
+
+### A host that also runs an older niwa
+
+A niwa from before `niwa authority change` (v0.56.0 and earlier) reads a
+changed record as valid, at the same level, and as holding the same
+authorities or fewer, never more. The record's top level is always written
+in a form that reader understands, and the change itself sits in a
+`change` member it ignores. On a host where both builds run, say a gate
+hook that calls an older binary, what the older one sees is:
+
+- **Additions** as `dispatch` sources, the way `--grant` appears, still
+  capped by the live ceiling and dispatcher.
+- **The level** as stored, with `change` as its source.
+- **After any removal, no role authority.** While a change withholds
+  anything, the top level lists no roles and no role sources, so the older
+  niwa holds only what was granted at dispatch, by the root share or by a
+  change, minus what was removed. The session keeps its role authorities
+  under this niwa; the older one denies them until every niwa on the host is
+  updated. A removed authority stays removed for both, whatever the config
+  says later.
+- **No history.** Its `show` prints the current grant and level but not who
+  changed them or when.
+
+The older niwa never rewrites an existing record: it writes one only when it
+launches a session. Every rewrite this niwa makes keeps the members it has
+no field for as stored, so a later niwa's additions to the record, and this
+niwa's `change` member when a build without it rewrites through the same
+path, come through byte for byte. The compatibility tests in
+`internal/authority` and `internal/workspace` check all of this against a
+copy of v0.56.0's reader.
+
 ## Reading it back
 
 ### `niwa authority show`
@@ -1335,7 +1531,7 @@ cover](#a-point-the-grant-doesnt-cover)). The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant` (each entry with its `since`, see [Since when](#since-when)), `level`, `level_source`, `level_since`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `gate_table` (only when the `[gate]` table can't be read, see [Operations the gate table denies](#operations-the-gate-table-denies)), `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -1345,7 +1541,14 @@ request. It doesn't prove who is asking, and it isn't the author of anything.
 `level`, `level_source`, `grant_ceiling_source`, `dispatch`,
 `dispatch_source`, `mcp_servers`, `mcp_servers_source`, `permission_mode`,
 `permission_mode_source` and `parent` stay bound-only,
-so nothing reads a non-bound answer as if it came from a record.
+so nothing reads a non-bound answer as if it came from a record. So do the
+since-when members and a point's `operations` and `refused`.
+
+`niwa.authority.check/v1` grows by adding members, never by changing one: the
+since-when members, `gate_table`, and a point's `operations` and `refused`
+came after the first v1 answers, each left out where it has nothing to say.
+A reader ignores a member it doesn't know, and reads a missing `since` as
+unknown and a missing `refused` as false.
 
 `permission_mode` is the permission mode the session's worker was last
 launched with: the mode `niwa dispatch` passed (from `--permission-mode`, the
@@ -1543,6 +1746,132 @@ caller combines it with its own permission reading and takes the stricter.
 `decider: session` never permits a teardown on its own, `dispatcher` or
 `person` sends the teardown to that seat, and the workspace's permission
 rules keep the final word, as they do for every step.
+
+#### Since when
+
+A bound answer says since when the session has held each authority in its
+grant and its level, so a reader can tell an authority added an hour ago
+from one it was dispatched with:
+
+```json
+"grant": [
+  {
+    "authority": "merge-pr",
+    "sources": ["dispatch"],
+    "reason": "",
+    "reason_source": "none",
+    "since": "2026-12-15T17:00:00Z"
+  },
+  {
+    "authority": "close-issue",
+    "sources": ["dispatch"],
+    "reason": "",
+    "reason_source": "none",
+    "since": "2026-12-15T18:00:00Z"
+  }
+],
+"level": "strict",
+"level_source": "change",
+"level_since": "2026-12-15T19:00:00Z",
+```
+
+Each time is RFC 3339 in UTC, to the second. An authority's `since` is the
+time of the newest change in the record's history that added it (see
+[Changing a running session's
+authority](#changing-a-running-sessions-authority)); `level_since` is the
+time of the newest change that moved the level. With no such change, either
+is the dispatch time, the `written_at` of the dispatch's launch record,
+which `niwa resume` keeps when it rewrites the record. So an authority
+removed and added back reads from when it was added back, and one held since
+dispatch reads the dispatch time however many other changes came after. An
+added authority carries a `dispatch` source, the same as one the session was
+dispatched with, so `since` tells the two apart, not `sources`.
+
+The history keeps the last 32 changes. Once older ones have been dropped, an
+authority or a level no kept change touched may have been given by a dropped
+one, so its time is the oldest kept change's and it carries
+`since_at_or_before: true` (`level_since_at_or_before` for the level): the
+session held it at that time or earlier. Without a launch record and with no
+change to date it, the member is left out; read that as unknown. A change
+entry niwa can't read dates nothing.
+
+`level_since` dates the record's level. When the live ceiling narrows it
+(see [The live level](#the-live-level)), the answer's `level` and
+`level_source` follow the ceiling but `level_since` is still the record's,
+since niwa doesn't record when a ceiling was set.
+
+The plain answer adds the times only for a session somebody changed, so an
+unchanged session prints exactly what it printed before:
+
+```text
+level: strict from change, since 2026-12-15T19:00:00Z
+point merge-pr: decider person, author exclusion on (change); held since 2026-12-15T17:00:00Z
+```
+
+A point named after an authority the session holds gets `; held since <time>`,
+with ` or earlier` after a time from a trimmed history.
+
+#### Operations the gate table denies
+
+A workspace's `[gate]` table can map an operation to `deny` (see
+[gate-policy.md](gate-policy.md)), and the gate then refuses it whatever the
+session holds. A bound point named after an authority lists the gate
+operations that authority covers, and marks each the table denies:
+
+```json
+{
+  "point": "close-issue",
+  "decider": "session",
+  "author_exclusion": "off",
+  "source": "workspace",
+  "operations": [
+    {
+      "operation": "pr-close",
+      "decider": "session"
+    },
+    {
+      "operation": "issue-close",
+      "refused": true,
+      "source": "[gate.operations] issue-close",
+      "reason": "issue-close is mapped to deny"
+    }
+  ]
+}
+```
+
+The operations under a point are those the effective table maps to the
+point's authority, and those the built-in floor maps to it that the table
+maps to `deny`: `pr-merge` under `merge-pr`, `pr-close` and `issue-close`
+under `close-issue`, and `release-create`, `release-workflow` and `tag-push`
+under `cut-release`, unless the table moves one elsewhere. An operation the
+gate lets through carries the point's `decider`. A denied one carries
+`refused: true`, the table entry as its `source`, and as its `reason` the
+words the gate hook and `niwa gate explain` give when they refuse that
+command.
+
+A point with some operations denied keeps its own answer: the session still
+settles what's left. A point whose every operation is denied answers
+`refused: true`, `decider: person`, `author_exclusion: on`, with the denied
+operations' reasons as its `source`, joined by `; ` when there are several,
+since nothing under it can go through. The plain answer marks both:
+
+```text
+point close-issue: decider session, author exclusion off (workspace); refused issue-close (issue-close is mapped to deny)
+point merge-pr: refused, decider person, author exclusion on (pr-merge is mapped to deny)
+```
+
+`check` reads the table the way the gate does, from the instance's
+workspace, overlay and machine config. A workspace with no `[gate]` table
+gets the floor, which denies none of these, so its points list their
+operations and refuse nothing. A table that can't be read, such as one
+mapping an operation to a value the gate doesn't know, lists no operations
+and adds `"gate_table": "unreadable"` to the answer, and the plain answer a
+`gate table: unreadable, so no operation is listed` line; the points answer
+as they did before operations were listed, and the gate itself refuses
+every operation under such a table. Only a bound answer lists operations,
+and a point that names no authority, such as `teardown`, lists none.
+
+The listing reads the gate's policy; it changes nothing the gate decides.
 
 #### The dispatcher seat
 

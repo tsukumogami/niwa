@@ -267,7 +267,7 @@ func authorityLines(ans CheckDoc) string {
 			continue
 		}
 		done = append(done, a)
-		b.WriteString("Authority: " + string(a) + " -- " + reasonText(g) + "\n")
+		b.WriteString("Authority: " + string(a) + " -- " + reasonText(g.Reason, g.ReasonSource) + "\n")
 	}
 	if len(done) == 0 {
 		return "Authority: none\n"
@@ -278,10 +278,10 @@ func authorityLines(ans CheckDoc) string {
 // reasonText labels a given reason as operator text with its source. A
 // reason with no text, or a source this build doesn't know, reads as not
 // given, as storedReason reads it.
-func reasonText(g grantDoc) string {
-	if g.Reason != "" && slices.Contains(knownReasonSources, ReasonSource(g.ReasonSource)) {
-		if s := Sanitize(g.Reason); s != `""` {
-			return "reason (operator text, from " + g.ReasonSource + "): " + s
+func reasonText(reason, source string) string {
+	if reason != "" && slices.Contains(knownReasonSources, ReasonSource(source)) {
+		if s := Sanitize(reason); s != `""` {
+			return "reason (operator text, from " + source + "): " + s
 		}
 	}
 	return "reason: not given"

@@ -43,6 +43,11 @@ func checkPlaceholders(s *testState, command string) (string, error) {
 		"{worktree}":       s.lastSessionWorktreePath,
 		"{workspace-root}": s.workspaceRoot,
 	}
+	// {session} is the retask worker's session id, in a scenario that
+	// dispatched one.
+	if s.retask != nil {
+		values["{session}"] = s.retask.sessionID
+	}
 	if strings.Contains(command, "{outside}") {
 		outside := filepath.Join(s.sandbox, "outside-every-workspace")
 		if err := os.MkdirAll(outside, 0o755); err != nil {
@@ -80,9 +85,14 @@ func iRunTheCheck(ctx context.Context, command string) (context.Context, error) 
 // instance directory's base name, which a scenario doesn't know.
 var checkSessionInstance = regexp.MustCompile(`("session": \{\s*"session_id": "[^"]*",\s*"instance": )"[^"]*"`)
 
+// checkSinceTime matches a since-when time (a grant entry's since, the
+// level's level_since), which is the dispatch's own launch time.
+var checkSinceTime = regexp.MustCompile(`("(?:level_)?since": )"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"`)
+
 // theCheckDocumentIs compares the last check's stdout with want, every
-// dispatch id written as <dispatch-id> and the session's instance as
-// <instance>, after checking it exited 0.
+// dispatch id written as <dispatch-id>, the session's instance as
+// <instance> and every since-when time as <time>, after checking it
+// exited 0.
 func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	s := getState(ctx)
 	if s == nil {
@@ -93,6 +103,7 @@ func theCheckDocumentIs(ctx context.Context, want *godog.DocString) error {
 	}
 	got := recordDispatchIDs.ReplaceAllString(s.stdout, `"${1}dispatch_id": "<dispatch-id>"`)
 	got = checkSessionInstance.ReplaceAllString(got, `${1}"<instance>"`)
+	got = checkSinceTime.ReplaceAllString(got, `${1}"<time>"`)
 	if strings.TrimSpace(got) != strings.TrimSpace(want.Content) {
 		return fmt.Errorf("check printed\n%s\nwant\n%s", got, want.Content)
 	}

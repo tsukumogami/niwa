@@ -1,8 +1,6 @@
 package workspace
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -40,45 +38,20 @@ func WriteAuthorityRecord(instancePath string, rec authority.Record) error {
 }
 
 // writeRecordAt writes rec to path, in dir, the way WriteAuthorityRecord
-// describes.
+// describes. It is a launch writer: it goes through the rewrite helper's
+// merge and write (mergeRecordBytes, writeRecordBytes) over an empty object,
+// never over a file already at the path, so a fresh record carries nothing a
+// stale file there held (a change member above all), and its bytes are
+// exactly rec.MarshalJSON() and a newline, as they always were.
 func writeRecordAt(dir, path string, rec authority.Record) error {
 	if rec.NewerVersion != "" {
 		return ErrNewerVersionRecord
 	}
-	data, err := rec.MarshalJSON()
+	data, err := mergeRecordBytes(nil, rec)
 	if err != nil {
 		return fmt.Errorf("encoding the authority record: %w", err)
 	}
-	data = append(data, '\n')
-
-	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return fmt.Errorf("naming the authority record's temporary file: %w", err)
-	}
-	tmpPath := filepath.Join(dir, "."+filepath.Base(path)+"."+hex.EncodeToString(suffix[:]))
-	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return fmt.Errorf("creating the authority record: %w", err)
-	}
-	// Runs on every path; after a successful rename the temp name is gone
-	// and both calls are no-ops.
-	defer func() {
-		f.Close()
-		os.Remove(tmpPath)
-	}()
-	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("writing the authority record: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		return fmt.Errorf("flushing the authority record: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("closing the authority record: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("placing the authority record: %w", err)
-	}
-	return nil
+	return writeRecordBytes(dir, path, data)
 }
 
 // AuthorityRecordError is a record that exists but can't be used. Its message
@@ -126,37 +99,49 @@ func ReadAuthorityRecord(instancePath string) (rec authority.Record, found bool,
 // readRecordAt reads the record at path the way ReadAuthorityRecord
 // describes.
 func readRecordAt(path string) (rec authority.Record, found bool, err error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			return authority.Record{}, false, nil
-		case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EMLINK):
-			// ELOOP on Linux and macOS; FreeBSD reports EMLINK.
-			return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassSymlink, Err: err}
-		}
-		return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassUnreadable, Err: err}
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassUnreadable, Err: err}
-	}
-	if !info.Mode().IsRegular() {
-		return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassNotRegular}
-	}
-	data, err := io.ReadAll(io.LimitReader(f, authority.MaxRecordBytes+1))
-	if err != nil {
-		return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassUnreadable, Err: err}
-	}
-	if len(data) > authority.MaxRecordBytes {
-		return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassTooLarge}
+	data, found, err := readRecordBytes(path)
+	if err != nil || !found {
+		return authority.Record{}, found, err
 	}
 	rec, err = authority.ParseRecord(data)
 	if err != nil {
 		return authority.Record{}, true, &AuthorityRecordError{Class: RecordClassMalformed, Err: err}
 	}
 	return rec, true, nil
+}
+
+// readRecordBytes reads the bytes of the record at path with
+// ReadAuthorityRecord's checks: no symlink followed, no FIFO blocked on, a
+// regular file of at most authority.MaxRecordBytes. found is false, with no
+// error, when there is no file.
+func readRecordBytes(path string) (data []byte, found bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			return nil, false, nil
+		case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EMLINK):
+			// ELOOP on Linux and macOS; FreeBSD reports EMLINK.
+			return nil, true, &AuthorityRecordError{Class: RecordClassSymlink, Err: err}
+		}
+		return nil, true, &AuthorityRecordError{Class: RecordClassUnreadable, Err: err}
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, true, &AuthorityRecordError{Class: RecordClassUnreadable, Err: err}
+	}
+	if !info.Mode().IsRegular() {
+		return nil, true, &AuthorityRecordError{Class: RecordClassNotRegular}
+	}
+	data, err = io.ReadAll(io.LimitReader(f, authority.MaxRecordBytes+1))
+	if err != nil {
+		return nil, true, &AuthorityRecordError{Class: RecordClassUnreadable, Err: err}
+	}
+	if len(data) > authority.MaxRecordBytes {
+		return nil, true, &AuthorityRecordError{Class: RecordClassTooLarge}
+	}
+	return data, true, nil
 }
 
 // AuthorityCopyDirName is the directory under the workspace root that keeps
@@ -174,7 +159,8 @@ func AuthorityCopyPath(root, dispatchID string) string {
 
 // WriteAuthorityCopy writes the copy of rec, a record dispatch has stamped,
 // the way WriteAuthorityRecord writes the record, creating the directory
-// (mode 0700) when it is missing.
+// (mode 0700) when it is missing. Like WriteAuthorityRecord it is a launch
+// writer; every later write goes through RewriteAuthorityRecord.
 func WriteAuthorityCopy(root string, rec authority.Record) error {
 	if !authority.ValidDispatchID(rec.DispatchID) {
 		return fmt.Errorf("copying the authority record: invalid dispatch id")
@@ -195,12 +181,16 @@ func ReadAuthorityCopy(root, dispatchID string) (rec authority.Record, found boo
 	return readRecordAt(AuthorityCopyPath(root, dispatchID))
 }
 
-// RemoveAuthorityCopy removes the copy of dispatchID's record. A copy that
-// is already gone is not an error.
+// RemoveAuthorityCopy removes the copy of dispatchID's record, and the
+// rewrite helper's lock file beside it. A copy that is already gone is not
+// an error. Only dispatch's rollback calls it, before any rewrite of the
+// record can run, so removing the lock file can't split two lock takers onto
+// different inodes.
 func RemoveAuthorityCopy(root, dispatchID string) error {
 	if !authority.ValidDispatchID(dispatchID) {
 		return nil
 	}
+	_ = os.Remove(AuthorityLockPath(root, dispatchID))
 	err := os.Remove(AuthorityCopyPath(root, dispatchID))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

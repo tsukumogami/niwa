@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 const docsTestCommit = "0123456789abcdef0123456789abcdef01234567"
@@ -71,6 +73,30 @@ func TestListDocTrees(t *testing.T) {
 	}
 	if trees["notes/tasks"][0].Name != "TASK-x.md" {
 		t.Errorf("tasks = %+v", trees["notes/tasks"])
+	}
+}
+
+// A layout the workspace config accepts names at most config.MaxDocumentDirs
+// distinct directories, and a pass lists them all in one call, so a call
+// listing that many reaches the forge. If either cap moves without the
+// other, a config that loads could name a directory no pass can list.
+func TestListDocTreesListsEveryDirectoryAConfigAllows(t *testing.T) {
+	dirs := make([]string, config.MaxDocumentDirs)
+	aliases := make([]string, len(dirs))
+	for i := range dirs {
+		dirs[i] = fmt.Sprintf("d/%d", i)
+		aliases[i] = fmt.Sprintf("%q:null", fmt.Sprintf("d%d", i))
+	}
+	calls := 0
+	c := newGraphQLServer(t, func(map[string]any) string {
+		calls++
+		return `{"data":{"repository":{` + strings.Join(aliases, ",") + `}}}`
+	})
+	if _, err := c.ListDocTrees(context.Background(), "acme", "app", docsTestCommit, dirs); err != nil {
+		t.Fatalf("ListDocTrees refused the %d directories the config allows: %v", len(dirs), err)
+	}
+	if calls != 1 {
+		t.Errorf("listing %d directories made %d calls; want 1", len(dirs), calls)
 	}
 }
 

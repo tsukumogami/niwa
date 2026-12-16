@@ -643,11 +643,32 @@ no longer private (a version installed with a group-writable directory, or a
 directory opened up later), the pass refuses and says to run
 `niwa setup-sandbox`, which narrows the profile to the exact path.
 
-When the profile doesn't cover the bwrap niwa resolves (another bwrap earlier
-on `PATH`, or a profile an older niwa wrote for one bubblewrap version), the
-refusal names the profile, the binary it covers and the one niwa resolved.
-Run `niwa setup-sandbox` again to update it. Run on a host whose profile
-already covers the current bwrap, it says so and changes nothing.
+When the profile doesn't cover the bwrap niwa resolves, the pass still
+refuses, and the refusal names the profile, the binary it covers and the one
+niwa resolved. What it tells you to do depends on where that bwrap is.
+
+A newer bubblewrap in the same tsuku tools directory, under a profile an
+older niwa wrote for one exact version, is the same install: run
+`niwa setup-sandbox` again and it widens the profile to cover both.
+
+Anything else is another install: a niwa tsuku installed under a second
+`TSUKU_HOME` (tsuku's wrapper puts that home's bwrap first on `PATH`), or a
+distro bwrap earlier on `PATH`. The profile holds one attachment, so it
+covers only the bwrap it was installed for. Running `niwa setup-sandbox`
+from the other install would move the profile there, and the bwrap it covers
+now would lose the sandbox. The refusal says that and lists your choices:
+
+```
+niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: the OS sandbox cannot create a network namespace on this host (exit status 1): the AppArmor profile /etc/apparmor.d/niwa-bwrap covers only the bwrap it was installed for, /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap, and niwa resolved bwrap to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap, which it doesn't cover; the profile holds one attachment, so 'niwa setup-sandbox' run from here would move the profile to this bwrap and /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap would lose the sandbox; until niwa runs a bwrap the profile covers, it cannot enforce no-egress
+  your choices:
+    - run the niwa installed under /home/u/.tsuku, or any niwa whose PATH finds a bwrap matching /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap first
+    - run 'niwa setup-sandbox' from here to move the profile to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap: a privileged change that trusts that path instead, after which /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap is no longer covered
+    - set watch_sandbox=off (dispatch with no sandbox)
+```
+
+`niwa setup-sandbox`, run from the other install, says the same before it
+asks for root. Run on a host whose profile already covers the current bwrap,
+it says so and changes nothing.
 
 With the sandbox on, a sandboxed review also gets
 `--strict-mcp-config`, so fewer MCP servers load. A network request to any
@@ -783,10 +804,13 @@ starting with a letter or digit, at most 64 characters. Each
 `[[watch.document_kinds]]` entry is one kind of document:
 
 - `prefix` is the start of the file name, letters, digits, `_` and `-`, at
-  most 32 characters, starting with a letter or digit, and no two kinds share
-  one. A document is `<directory>/<prefix><topic>.md`.
+  most 32 characters, starting with a letter or digit. No two kinds share
+  one, and no kind's prefix starts with another's: `PRD-` and `PRD-X-` would
+  both match `PRD-X-alpha.md`, so the config refuses the pair, naming both
+  kinds and both prefixes. A document is `<directory>/<prefix><topic>.md`.
 - `directories` lists one to four directories inside the repository where the
-  kind's documents live, each a relative path of one to eight parts. A part
+  kind's documents live, each a relative path of one to eight parts and at
+  most 255 bytes. A part
   is letters, digits, `_`, `.` and `-`, starting with a letter, digit or `_`,
   so no part is `.` or `..` and no path is absolute, ends in `/` or reaches
   outside the repository. No kind names a directory twice, and the layout
@@ -1267,6 +1291,18 @@ niwa watch: documents: off: [watch] documents = true, but the workspace config h
 The config in [Accepted documents](#accepted-documents-watch-documents)
 keeps the behaviour earlier releases had. A niwa older than these keys warns
 about each one and ignores it, so the layout can go in before the upgrade.
+
+A layout where one kind's prefix starts with another's, such as `PRD-` and
+`PRD-X-`, loaded in earlier releases and now fails to load: a niwa command
+that reads the workspace config stops with an error naming both kinds and
+both prefixes, such as:
+
+```
+[[watch.document_kinds]] entry 2: prefix "PRD-X-" and entry 1's prefix "PRD-": one starts with the other, so a file named with the longer one matches both kinds; give the two kinds prefixes where neither starts the other
+```
+
+Rename one of the two prefixes so neither starts the other (`PRDX-` in
+place of `PRD-X-`, say), and rename that kind's documents to match.
 
 A document session staged before niwa seeded its koto store's `config.toml`
 can't run koto at all: the sandbox mounts an unreadable placeholder at that

@@ -438,7 +438,7 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		if !isAuth {
 			it.sev, it.rule = sevOf(d), rule
 			if it.sev != sevNone {
-				it.why = fixedReason(op.Kind, d)
+				it.why = FixedReason(op.Kind, d)
 			}
 			return it
 		}

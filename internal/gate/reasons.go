@@ -146,7 +146,10 @@ func undispatchedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is " + string(d) + " for a session niwa didn't dispatch"
 }
 
-func fixedReason(k shellops.Kind, d Decision) string {
+// FixedReason is the reason the gate gives for an operation the policy maps
+// to the fixed verdict d. niwa authority check prints it for an operation
+// the [gate] table maps to deny, so the two say it in the same words.
+func FixedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is mapped to " + string(d)
 }
 
