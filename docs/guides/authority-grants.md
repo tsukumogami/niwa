@@ -1932,8 +1932,9 @@ instance other than the agent's own (their `.niwa/` included) and the root's
 `.niwa-lineage-authority/`. So a sandbox set up from that list still lets a
 session rewrite its own record, and with it the grant, level and reasons its
 next block and `check` answer show, as [What the record does and doesn't
-guarantee](#what-the-record-does-and-doesnt-guarantee) already warns. The
-block and the reason fields changed no settings, no hook and no deny list.
+guarantee](#what-the-record-does-and-doesnt-guarantee) already warns.
+Adding the block and the reason fields edited no settings document, no hook
+and no deny list, so the list above is the same one it was before them.
 
 ### Checking re-delivery on a live worker
 
@@ -1941,6 +1942,15 @@ The tests cover the hook with a fake agent. To see it under a real
 background Claude worker, run these steps on a host with the niwa build
 installed, using a throwaway task in no real repo. Record the Claude Code
 version with the result.
+
+Two places show what a step needs. The hook's output is the SessionStart
+hook's additional context in the worker's transcript, the `.jsonl` file for
+its session id under `~/.claude/projects/`. And the worker itself can be asked
+to quote the lines of its context that start with `Authority:` or
+`Permission mode:`, which shows what it actually holds. A step passes when the
+block is there exactly once with the level and authorities `niwa authority
+check` gives the same session; it fails when the block is missing, appears
+twice, or disagrees with `check`.
 
 1. Run `claude --version` and note the version.
 2. Run `niwa dispatch "Reply with the word ready, then wait for further
@@ -1968,14 +1978,18 @@ version with the result.
    the one from step 2, check that the resumed session's first SessionStart
    context holds the block and not the layout alone. The hook ties a new id
    to its dispatch through Claude Code's own resume record, so a hook that
-   runs before that record is written would get no block. Note which
-   happened.
-9. Resume with a narrower mode: stop the worker again, make the current
-   policy's mode stricter than the one it was dispatched with (for example
-   with `niwa config set dispatch-permission-mode <mode>`), and resume it.
-   `niwa resume` launches with the stricter mode and says so, and the
-   resumed session's `Permission mode:` line shows that mode, not the
-   dispatched one. Set the machine's mode back afterwards.
+   runs before that record is written would get no block. The block there
+   passes; the layout alone fails, and means the hook ran before the tie
+   could be read. Record which happened.
+9. Resume with a narrower mode: read the mode the worker was dispatched
+   with from the `permission mode:` line of `niwa authority check`. Stop the
+   worker again, make the current policy's mode stricter than that one (for
+   example with `niwa config set dispatch-permission-mode <mode>`), and
+   resume it. `niwa resume` launches with the stricter mode and says so, and
+   the resumed session's `Permission mode:` line and `check`'s
+   `permission mode:` line both show that mode, not the dispatched one. Put
+   the machine's setting back the way it was afterwards
+   (`niwa config unset dispatch-permission-mode` clears a value you added).
 10. Settings unchanged: `jq '.hooks.SessionStart'
     <instance>/.claude/settings.json` shows the same single
     `niwa instance context` entry it showed before the build was installed.
