@@ -452,8 +452,10 @@ func launchPermission(root, dispatchID string) authority.LaunchPermission {
 
 // checkParent describes the dispatcher seat above a bound session whenever a
 // dispatching session is linked: a dispatched one (a parent dispatch id) or a
-// root one (a parent session id alone). It is nil only when neither id is
-// linked, as for a dispatch run from a plain shell.
+// root one (a parent session id alone). With neither id linked it is nil, as
+// for a dispatch run from a plain shell, except when the lineage entry's
+// parent session link is stripped: it then holds session_source stripped
+// alone, so a reader can tell an unverified dispatching session from none.
 //
 // The ids come with their sources from the bound dispatch's own lineage
 // entry, each id with the source its link recorded, and a link with no id
@@ -469,6 +471,7 @@ func launchPermission(root, dispatchID string) authority.LaunchPermission {
 // would have given, never the lookup.
 func checkParent(root string, rec authority.Record) *authority.CheckParent {
 	parent := &authority.CheckParent{DispatchID: rec.ParentDispatchID, SessionID: rec.ParentSessionID}
+	stripped := false
 	if e, ok := readLineage(root, rec.DispatchID); ok {
 		parent = &authority.CheckParent{}
 		if e.ParentDispatch.ID != "" {
@@ -477,8 +480,15 @@ func checkParent(root string, rec authority.Record) *authority.CheckParent {
 		if e.ParentSession.ID != "" {
 			parent.SessionID, parent.SessionSource = e.ParentSession.ID, e.ParentSession.Source
 		}
+		stripped = e.ParentSession.Source == lineage.SourceStripped
 	}
 	if parent.DispatchID == "" && parent.SessionID == "" {
+		// A stripped link has no id, but it says a session ran the dispatch
+		// and niwa couldn't verify it, which the authority block tells apart
+		// from a plain-shell dispatch. The object then holds the source alone.
+		if stripped {
+			return &authority.CheckParent{SessionSource: lineage.SourceStripped}
+		}
 		return nil
 	}
 	if parent.DispatchID != "" {
