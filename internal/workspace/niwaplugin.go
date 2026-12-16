@@ -51,6 +51,12 @@ func niwaPluginContentRoot(instanceRoot string) string {
 	return filepath.Join(instanceRoot, ".niwa", niwaPluginContentDirName)
 }
 
+// NiwaPluginTreeRoot is where apply extracts niwa's own plugin tree in the
+// instance at instanceRoot, the root its launch plugin list gives it.
+func NiwaPluginTreeRoot(instanceRoot string) string {
+	return filepath.Join(niwaPluginContentRoot(instanceRoot), agentplan.NiwaPluginTreeName)
+}
+
 // claudeNiwaPluginProcedure delivers niwa's own plugin to Claude Code: the
 // embedded tree materialized at the user-level install path, in the format
 // Claude Code's plugin system reads.
@@ -174,7 +180,7 @@ func ensureNiwaPluginTree(instanceRoot string) (string, error) {
 		return "", err
 	}
 
-	dest := filepath.Join(niwaPluginContentRoot(instanceRoot), agentplan.NiwaPluginTreeName)
+	dest := NiwaPluginTreeRoot(instanceRoot)
 	if version, ok := niwaPluginTreeVersion(dest); ok && version == embedded.Version {
 		return dest, nil
 	}

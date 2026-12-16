@@ -31,12 +31,14 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 // documentPluginDir returns the copy of the workflow plugin a staged document
 // session is launched with, as a plugin directory. The copy is the one apply
 // listed for the instance in its launch plugin list (apply writes that list
-// for every instance niwa watch provisions), and it gets the checks dispatch
+// for every instance niwa watch provisions), and it gets the check dispatch
 // gives a declared plugin's copy before it reaches a command line
-// (mergeDeclaredPlugins): a clean absolute path under the instance or the
-// workspace's managed copy of one of the instance's repos, a directory no
-// one else can write, and a manifest naming the plugin. It must also hold the
-// command the prompt runs, as a skill or a command file.
+// (checkLaunchPluginCopy, which mergeDeclaredPlugins runs too), at its
+// strictest, with no real directory in the instance let through: a clean
+// absolute path under the instance or the workspace's managed copy of one of
+// the instance's repos, resolving outside every area the session can write,
+// a directory no one else can write, and a manifest naming the plugin. It
+// must also hold the command the prompt runs, as a skill or a command file.
 //
 // The session reads the copy and must not be able to write it, since it
 // works on an untrusted document and a rewritten skill or hook would run in
@@ -86,42 +88,22 @@ func documentPluginDir(instancePath, storesRoot string) (string, error) {
 		return refuse("the launch plugin list names it more than once")
 	}
 
-	if err := checkEnvironmentEntry("root", root); err != nil {
-		return refuse("its copy: %v", err)
-	}
-	var instanceRepos map[string]bool
-	if state, err := workspace.LoadState(instancePath); err == nil {
-		instanceRepos = make(map[string]bool, len(state.Repos))
-		for repo := range state.Repos {
-			instanceRepos[repo] = true
-		}
-	}
-	if !underInstance(instancePath, root) && !underManagedMarketplace(instancePath, root, instanceRepos) {
-		return refuse("its copy %s is outside the instance and the workspace's managed copies of its repos", quoteEntry(root))
-	}
 	if storesRoot == "" {
 		return refuse("the session's koto stores root is unknown, so its copy %s can't be checked against what the session can write", quoteEntry(root))
 	}
 	// From here on only the resolved path is used: the listed one may run
 	// through a link inside the instance, which the session could replace
 	// after this check with a directory of its own.
-	resolved, err := filepath.EvalSymlinks(root)
+	root, err = checkLaunchPluginCopy(launchPluginCopy{
+		name:          name,
+		root:          root,
+		instancePath:  instancePath,
+		instanceRepos: stateRepos(instancePath),
+		writable:      documentSessionWritableAreas(instancePath, storesRoot),
+		writer:        "the session",
+	})
 	if err != nil {
-		return refuse("its copy %s can't be resolved: %v", quoteEntry(root), err)
-	}
-	if area, ok := sessionWritableArea(instancePath, storesRoot, resolved); ok {
-		return refuse("its copy %s resolves to %s, inside %s, where the session can write it; the copy has to live outside the instance, as a repo: marketplace's copy at the workspace root does in a workspace of several instances", quoteEntry(root), quoteEntry(resolved), area)
-	}
-	root = resolved
-	if err := checkEnvironmentDir(root); err != nil {
-		return refuse("its copy %s %v", quoteEntry(root), err)
-	}
-	manifestName, err := readPluginName(root)
-	if err != nil {
-		return refuse("its copy %s: %v", quoteEntry(root), err)
-	}
-	if manifestName != name {
-		return refuse("the manifest in its copy %s names the plugin %s", quoteEntry(root), quoteEntry(manifestName))
+		return refuse("%v", err)
 	}
 	if !pluginHasCommand(root, watch.DocumentCommand) {
 		return refuse("its copy %s has no %s command", quoteEntry(root), watch.DocumentCommand)
@@ -129,28 +111,27 @@ func documentPluginDir(instancePath, storesRoot string) (string, error) {
 	return root, nil
 }
 
-// sessionWritableArea reports whether resolved, a path with its links
-// resolved, lies in an area a staged document session can write: the
-// instance, or the koto stores root its live directory sits in. Each area is
-// compared as written and with its own links resolved, so a link in the
-// area's path doesn't hide the overlap. It returns the area's description.
-func sessionWritableArea(instancePath, storesRoot, resolved string) (string, bool) {
-	for _, a := range []struct{ desc, dir string }{
+// documentSessionWritableAreas is where a staged document session can write:
+// the instance, and the koto stores root its live directory sits in.
+func documentSessionWritableAreas(instancePath, storesRoot string) []writableArea {
+	return []writableArea{
 		{"the instance", instancePath},
 		{"the koto stores", storesRoot},
-	} {
-		if a.dir == "" {
-			continue
-		}
-		dir := filepath.Clean(a.dir)
-		if withinDir(dir, resolved) {
-			return a.desc, true
-		}
-		if r, err := filepath.EvalSymlinks(dir); err == nil && withinDir(r, resolved) {
-			return a.desc, true
-		}
 	}
-	return "", false
+}
+
+// stateRepos names the repos the instance's state records, or nil when the
+// state can't be read.
+func stateRepos(instancePath string) map[string]bool {
+	state, err := workspace.LoadState(instancePath)
+	if err != nil {
+		return nil
+	}
+	repos := make(map[string]bool, len(state.Repos))
+	for repo := range state.Repos {
+		repos[repo] = true
+	}
+	return repos
 }
 
 // pluginHasCommand reports whether a plugin tree provides command, as a

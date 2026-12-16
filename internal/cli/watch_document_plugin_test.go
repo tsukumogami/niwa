@@ -538,9 +538,9 @@ func TestSessionWritableArea(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := sessionWritableArea(tc.instance, stores, tc.resolved)
+			got, ok := inWritableArea(documentSessionWritableAreas(tc.instance, stores), tc.resolved)
 			if ok != (tc.want != "") || got != tc.want {
-				t.Errorf("sessionWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
+				t.Errorf("inWritableArea(%s) = %q, %v; want %q", tc.resolved, got, ok, tc.want)
 			}
 		})
 	}

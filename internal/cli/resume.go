@@ -370,7 +370,7 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	if err := checkRecordedSessionStateDir(rec); err != nil {
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "session-state directory", err)
 	}
-	if err := checkRecordedEnvironmentDirs(verb, arg, rec); err != nil {
+	if err := checkRecordedEnvironmentDirs(verb, arg, filepath.Join(root, rec.InstanceName), rec); err != nil {
 		return workerTarget{}, err
 	}
 	return workerTarget{
@@ -395,12 +395,20 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 // flag dispatch's text starts with is left out, since nobody passed it here.
 // Its --json document names no recorded value, as the other record checks'
 // documents don't.
-func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) error {
+//
+// A recorded plugin directory under the instance, or under the workspace
+// root's managed copies of marketplaces, is a declared plugin's copy as apply
+// listed it, so it gets dispatch's check on that copy again
+// (checkRecordedDeclaredCopies) and is followed to wherever it resolves now.
+func checkRecordedEnvironmentDirs(verb, arg, instancePath string, rec workspace.LaunchRecord) error {
 	env := rec.Environment
 	if env == nil {
 		return nil
 	}
-	_, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	names, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	if err == nil {
+		err = checkRecordedDeclaredCopies(instancePath, env.PluginDirs, names)
+	}
 	if err == nil {
 		return nil
 	}
@@ -416,6 +424,35 @@ func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) 
 		Detail:    fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
 		DocDetail: fmt.Sprintf("launch record %s: a PATH or plugin directory its launch environment holds fails the checks niwa dispatch makes", rec.DispatchID),
 	}
+}
+
+// checkRecordedDeclaredCopies runs dispatch's check on a declared plugin's
+// copy (declaredCopyCheck) over each recorded plugin directory that is one:
+// a path under the instance, or under the workspace root's managed copies of
+// marketplaces, as written. The record keeps the path apply listed, so the
+// check resolves it as it stands now, the way the launch will. names are the
+// plugin names the directories' manifests give, in the same order. A
+// caller's own plugin directory lies elsewhere and gets only the checks
+// checkEnvironmentDirs made. Every refusal is an *errEnvironmentUnusable
+// naming the plugin.
+func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string) error {
+	managedRoot := workspace.InstanceManagedMarketplacesRoot(filepath.Clean(instancePath))
+	var instanceRepos map[string]bool
+	if state, err := workspace.LoadState(instancePath); err == nil {
+		instanceRepos = make(map[string]bool, len(state.Repos))
+		for repo := range state.Repos {
+			instanceRepos[repo] = true
+		}
+	}
+	for i, dir := range pluginDirs {
+		if !underInstance(instancePath, dir) && (managedRoot == "" || !withinDir(managedRoot, dir)) {
+			continue
+		}
+		if _, err := checkLaunchPluginCopy(declaredCopyCheck(names[i], dir, instancePath, instanceRepos)); err != nil {
+			return declaredPluginsUnusable("plugin %s: %v", quoteEntry(names[i]), err)
+		}
+	}
+	return nil
 }
 
 // checkWorkerInstance is the instance check both verbs make once they hold
