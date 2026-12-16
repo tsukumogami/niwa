@@ -138,6 +138,24 @@ func TestDispatchGrantReasonIsStoredAsDispatch(t *testing.T) {
 	}
 }
 
+// --grant-reason doesn't split on commas the way --grant does: a comma stays
+// in the reason text, and the dispatch stores one reason, not a second
+// malformed entry. The value goes through the flag's own Set, so a change of
+// the flag to a comma-splitting type fails here.
+func TestDispatchGrantReasonKeepsCommas(t *testing.T) {
+	_, f := authorityWorkspace(t, r8aExample, "")
+	dispatchGrants = []string{"close-issue"}
+	setGrantReasons(t, "close-issue=closes the issues, and only those, its pull requests fixed")
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	got := recordReasons(t, f)[authority.CloseIssue]
+	want := authority.GrantReason{Text: "closes the issues, and only those, its pull requests fixed", Source: authority.ReasonDispatch}
+	if got != want {
+		t.Errorf("reason = %+v, want %+v", got, want)
+	}
+}
+
 // A dispatch with no reason anywhere is unchanged: no warning, no refusal,
 // every entry none.
 func TestDispatchWithoutAReasonIsUnchanged(t *testing.T) {

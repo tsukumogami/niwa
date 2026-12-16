@@ -228,7 +228,7 @@ each with `level`, `grant` and `source` (`workspace`, `default` or
 |------|---------|
 | `--level <level>` | narrow the level for this one dispatch |
 | `--grant <authority>` | grant one authority; repeatable |
-| `--grant-reason <authority>=<text>` | the reason for an authority `--grant` names on the same dispatch; optional, once per authority (see [Where a reason is written](#where-a-reason-is-written)) |
+| `--grant-reason <authority>=<text>` | the reason for an authority `--grant` names on the same dispatch; optional, once per authority, and not split on commas, so a comma stays in the text (see [Where a reason is written](#where-a-reason-is-written)) |
 | `--role <name>` | grant every authority the role names; repeatable |
 | `--parent-from <abs dir>` | name the dispatcher's instance when dispatch runs from somewhere else |
 
