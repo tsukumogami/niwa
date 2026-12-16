@@ -256,8 +256,9 @@ worker starts, a moment later, and nothing locks the tree in between, so a
 process that can still write the instance at that point could change it after
 the check passed. Resume launches a worker that isn't running, and retask
 checks again after its stop for that reason; a process the worker left behind
-is the case the check can't rule out. The
-message names what differs, the first three paths and a count of the rest, for
+is the case the check can't rule out.
+
+The message names what differs, the first three paths and a count of the rest, for
 example:
 
 ```text
@@ -350,3 +351,23 @@ So the program that builds the document should name only directories it
 would trust the way it trusts code it runs itself: ones it owns, that nobody
 else can write to, holding what it put there. Don't name a directory that
 another user, a download or a repository checkout can change.
+
+## Upgrade notes
+
+From the release that compares niwa's own plugin with the copy the binary
+carries, upgrading niwa makes every resume and retask refuse in an instance
+that hasn't been applied since the upgrade. The instance's copy of the plugin
+is still the old niwa's, so it differs from what the new binary carries, and
+the launch is refused with `environment-unusable` before any worker starts.
+`niwa resume` and `niwa retask` print a message like this one, naming the
+files that differ:
+
+```text
+plugin "niwa": its copy "/path/to/instance/.niwa/plugin/niwa" differs from niwa's own plugin as this niwa carries it: skills/migrate-config/SKILL.md was changed. Something changed it after apply placed it there, or a different niwa placed it; niwa apply in the instance puts niwa's own copy back
+```
+
+Run `niwa apply` in each instance you resume or retask in. Apply puts the new
+niwa's copy in place, at the same path, and the next resume or retask goes
+ahead. A retask refused this way has already stopped the worker only when the
+message says it was stopped; resume launches nothing. A new dispatch isn't
+affected, since it applies its new instance first.
