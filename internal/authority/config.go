@@ -40,6 +40,13 @@ type Policy struct {
 	OverlayCeiling, MachineCeiling *[]Authority
 	// Roles maps each declared role to its known authorities, in R3 order.
 	Roles map[string][]Authority
+	// RoleReasons maps a role to the reason it gives for each authority it
+	// grants, read live by CurrentGrant so a role's reason reaches every
+	// session dispatched under it the way the role's grant does. Nothing
+	// fills it yet: the role declaration is one of the routes the owner may
+	// pick for where reasons are written, and until then every role gives
+	// none (see ReasonSource).
+	RoleReasons map[string]map[Authority]string
 	// RootDeclared is true when the base config has an [authority.root]
 	// table. RootLevel and RootGrant are its keys, each nil when absent; a
 	// declared grant list is non-nil even when empty.

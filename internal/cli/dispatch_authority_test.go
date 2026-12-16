@@ -747,13 +747,17 @@ func TestDispatchAuthority_WholeRecord(t *testing.T) {
       "authority": "merge-pr",
       "sources": [
         "role:reviewer"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "unknown_grant": [],

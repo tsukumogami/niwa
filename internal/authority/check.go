@@ -314,11 +314,7 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		d.MCPServers = &servers
 	}
 	for _, g := range rec.Grant {
-		doc := grantDoc{Authority: string(g.Authority), Sources: []string{}}
-		for _, s := range g.Sources {
-			doc.Sources = append(doc.Sources, string(s))
-		}
-		d.Grant = append(d.Grant, doc)
+		d.Grant = append(d.Grant, newGrantDoc(g))
 	}
 	held := KnownHeld(rec.Grant)
 	for _, p := range points {
@@ -370,12 +366,15 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 // validated point name, a value that passed ParseRecord or a session name the
 // CLI checked against the dispatched-name pattern, so nothing here can paint
 // the terminal.
+// A bound answer prints one reason line per grant entry after its grant
+// line (ReasonLine), the reason quoted with Go escaping.
 func (d CheckDoc) Text() string {
 	var b strings.Builder
 	switch d.State {
 	case StateBound:
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
+		b.WriteString(reasonLines(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
 		fmt.Fprintf(&b, "dispatch: %s\n", d.dispatchLine)
 		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
