@@ -1179,6 +1179,14 @@ clears it, but no later pass stages that document again unless its BRIEF
 leaves Accepted and is accepted again in a new commit. A review staged before the upgrade needs nothing: its next
 wake rewrites its settings.
 
+A document session staged before niwa seeded its koto store's `config.toml`
+can't run koto at all: the sandbox mounts an unreadable placeholder at that
+path and koto exits at its first call. niwa never seeds such a store after the
+fact, since a late seed would look like one written at staging, and decide
+would refuse the session anyway for the reason above. `niwa watch open
+<handle>` refuses to attach to it, and each pass's kept line for it says the
+same; both name the store and `niwa watch discard --source documents`.
+
 ## Turning reviews off: [watch] reviews
 
 Reviews are on unless the workspace turns them off. A workspace that wants
