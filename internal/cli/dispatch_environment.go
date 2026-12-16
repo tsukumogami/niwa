@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/pluginstore"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -123,24 +124,25 @@ func declaredPluginsUnusable(format string, args ...any) error {
 // itself when the list adds nothing.
 //
 // Each listed copy is checked by checkLaunchPluginCopy, the check a staged
-// document session's copy gets: listed under the instance, or in the
-// workspace root's managed copy of one of the instance's repos, where a
-// repo: marketplace's plugins live (see underManagedMarketplace;
-// instanceRepos is nil when the instance state can't be read, and then no
-// managed copy is accepted), both judged on the clean path as written. Then
-// every link is resolved, a copy that resolves inside the instance, where
-// the worker can write it, is refused (dispatchWorkerWritableAreas), and the
+// document session's copy gets, as declaredCopyCheck sets it up: listed
+// under the instance, or in the workspace root's managed copy of one of the
+// instance's repos, where a repo: marketplace's plugins live (see
+// underManagedMarketplace; instanceRepos is nil when the instance state
+// can't be read, and then no managed copy is accepted), both judged on the
+// clean path as written. Then every link is resolved. A copy under the
+// instance reached through a link must resolve into the host plugin store
+// under ~/.niwa, which is how a shared marketplace appears in an instance,
+// and never into the instance itself, where the worker could write it
+// (dispatchWorkerWritableAreas). A copy named niwa inside the instance must
+// be niwa's own tree where apply extracts it (niwaOwnTreeResolved). The
 // resolved directory must not be writable by everyone and must hold a
-// manifest naming that plugin. A copy reached through an in-instance link
-// into the host plugin store under ~/.niwa, which is how a shared
-// marketplace appears in an instance, is accepted. The one copy inside the
-// instance that is accepted is niwa's own tree where apply extracts it
-// (niwaOwnTreeResolved). The merged list, and so the launch and its record,
-// carries each copy's resolved path, never the listed one, so a link the
-// worker replaces after the check changes nothing. A list that is missing,
-// can't be trusted, or holds an unresolved plugin the caller doesn't supply
-// refuses the launch, naming the plugin where there is one. Every refusal is
-// an *errEnvironmentUnusable.
+// manifest naming that plugin. The merged list, and so the launch and its
+// record, carries each copy's path as listed: resume and retask run the same
+// check on it again, so a copy apply has since replaced is followed and one
+// whose link now leads somewhere the worker can write is refused. A list
+// that is missing, can't be trusted, or holds an unresolved plugin the
+// caller doesn't supply refuses the launch, naming the plugin where there is
+// one. Every refusal is an *errEnvironmentUnusable.
 func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, instanceRepos map[string]bool) (*launchEnvironment, error) {
 	lp, err := workspace.ReadLaunchPlugins(instancePath)
 	if err != nil {
@@ -178,22 +180,10 @@ func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, ins
 		if supplied[p.Name] {
 			continue
 		}
-		c := launchPluginCopy{
-			name:          p.Name,
-			root:          p.Root,
-			instancePath:  instancePath,
-			instanceRepos: instanceRepos,
-			writable:      dispatchWorkerWritableAreas(instancePath),
-			writer:        "the worker",
-		}
-		if p.Name == agentplan.NiwaPluginTreeName && p.Root == workspace.NiwaPluginTreeRoot(instancePath) {
-			c.exempt = niwaOwnTreeResolved(instancePath)
-		}
-		resolved, err := checkLaunchPluginCopy(c)
-		if err != nil {
+		if _, err := checkLaunchPluginCopy(declaredCopyCheck(p.Name, p.Root, instancePath, instanceRepos)); err != nil {
 			return nil, declaredPluginsUnusable("plugin %s: %v", quoteEntry(p.Name), err)
 		}
-		dirs = append(dirs, resolved)
+		dirs = append(dirs, p.Root)
 		names = append(names, p.Name)
 	}
 	if len(dirs) == 0 {
@@ -209,6 +199,44 @@ func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, ins
 	merged.PluginDirs = append(merged.PluginDirs, dirs...)
 	merged.PluginNames = append(merged.PluginNames, names...)
 	return merged, nil
+}
+
+// declaredCopyCheck is the check a declared plugin's copy gets for a
+// dispatched worker, at dispatch and again at every resume and retask: the
+// worker can write its instance, but only a copy reached through a link is
+// judged by that, since a real directory the worker could write was accepted
+// before resolving links was part of the check and still is. A link inside
+// the instance must lead into the workspace's host plugin store, where apply
+// links a shared marketplace. niwa's own name is held to more: a copy named
+// niwa inside the instance passes only as the real directory apply extracts
+// at .niwa/plugin/niwa.
+func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string]bool) launchPluginCopy {
+	c := launchPluginCopy{
+		name:          name,
+		root:          root,
+		instancePath:  instancePath,
+		instanceRepos: instanceRepos,
+		writable:      dispatchWorkerWritableAreas(instancePath),
+		linkedOnly:    name != agentplan.NiwaPluginTreeName,
+		linkTarget:    &writableArea{"the workspace's host plugin store", hostPluginStoreDir(instancePath)},
+		writer:        "the worker",
+	}
+	if name == agentplan.NiwaPluginTreeName && root == workspace.NiwaPluginTreeRoot(instancePath) {
+		c.exempt = niwaOwnTreeResolved(instancePath)
+	}
+	return c
+}
+
+// hostPluginStoreDir is the workspace's host plugin store,
+// ~/.niwa/w-<key>/plugins, where apply holds a shared marketplace's release
+// and links each instance to it. It is empty when the home can't be found,
+// and then no link inside the instance is accepted.
+func hostPluginStoreDir(instancePath string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return pluginstore.Dir(home, filepath.Dir(filepath.Clean(instancePath)))
 }
 
 // dispatchWorkerWritableAreas is where a dispatched worker can write, for the

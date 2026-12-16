@@ -31,9 +31,10 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 // documentPluginDir returns the copy of the workflow plugin a staged document
 // session is launched with, as a plugin directory. The copy is the one apply
 // listed for the instance in its launch plugin list (apply writes that list
-// for every instance niwa watch provisions), and it gets the checks dispatch
+// for every instance niwa watch provisions), and it gets the check dispatch
 // gives a declared plugin's copy before it reaches a command line
-// (checkLaunchPluginCopy, which mergeDeclaredPlugins runs too): a clean
+// (checkLaunchPluginCopy, which mergeDeclaredPlugins runs too), at its
+// strictest, with no real directory in the instance let through: a clean
 // absolute path under the instance or the workspace's managed copy of one of
 // the instance's repos, resolving outside every area the session can write,
 // a directory no one else can write, and a manifest naming the plugin. It
