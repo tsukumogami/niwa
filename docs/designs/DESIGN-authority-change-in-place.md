@@ -10,8 +10,8 @@ problem: |
   busy.
 decision: |
   A new `niwa authority change` command places its caller as `niwa mode
-  set` does, checks every refusal inside the peer dispatch design's
-  `RewriteAuthorityRecord` against the record under its lock, and applies
+  set` does, checks every refusal inside `RewriteAuthorityRecord`, built
+  here as the peer dispatch design specifies it, against the record under its lock, and applies
   the change to one new optional `change` member (roles, withheld
   authorities, the dispatched snapshot, a 32-entry history, a dropped count
   and a notice counter) while re-projecting the v1 top level. It then runs
@@ -78,7 +78,8 @@ That turns into five technical problems:
 
 1. **A writer.** Two copies must change together, under a lock, without
    dropping members other features own. The peer dispatch design
-   (tsukumogami/niwa#1007) specifies that writer:
+   (tsukumogami/niwa#1007) specifies that writer, and this feature builds
+   it:
    `workspace.RewriteAuthorityRecord`, which locks
    `<root>/.niwa-lineage-authority/<dispatch_id>.lock`, reads the root copy as
    a raw JSON object, refuses a later schema version, applies a change to the
@@ -114,9 +115,9 @@ That turns into five technical problems:
   must never read it as malformed (which would also drop what the session
   legitimately holds). This rules out new bare source words and new members
   inside a grant entry.
-- **One writer.** Every post-launch write goes through the rewrite helper of
-  the peer dispatch design, so members owned by other features (the peer
-  relation, tool servers, the root share) survive byte for byte and two
+- **One writer.** Every write goes through the rewrite helper the peer
+  dispatch design specifies, so members owned by other features (tool
+  servers, the root share, and later the peer relation) survive byte for byte and two
   writers serialize on one lock.
 - **Decide before writing.** Every refusal is decided from reads taken before
   the lock's write step; a refusal leaves both copies, the history and the
@@ -147,8 +148,8 @@ entries while the root share still grants them); and every role in `roles`,
 resolved live from the config. The parser ignores unknown top-level members,
 rejects a bare unknown source word (making the whole record malformed), and
 moves an entry whose only source is an unknown `kind:name` into
-`unknown_grant`, held by nobody. Every later write goes through the peer
-dispatch design's `RewriteAuthorityRecord`, which keeps raw any member it has
+`unknown_grant`, held by nobody. Every later write goes through
+`RewriteAuthorityRecord`, as the peer dispatch design specifies it, which keeps raw any member it has
 no typed field for. So the level can only move in place, a removal has to
 narrow what the older `CurrentGrant` reads, and the open choices were how
 additions are encoded, whether roles keep resolving live after a change, and
@@ -162,7 +163,8 @@ Key assumptions:
   requirement makes an addition pending, expiring or role-tied, that addition
   goes in a sub-member of `change`, never into `grant` and never as a new
   source kind.
-- The peer dispatch helper lands as its design says (tsukumogami/niwa#1007).
+- The rewrite helper is built here exactly as the peer dispatch design
+  (tsukumogami/niwa#1007) specifies it, so that build adopts it unchanged.
 - No writer other than dispatch and the change command edits `roles` or
   `grant` after launch.
 
@@ -246,17 +248,17 @@ the time of the change.
 Key assumptions:
 
 - A dispatched caller's launch record names its dispatch id.
-- The peer predicate (`IsPeer`) lands with the peer dispatch design.
+- No session is a peer until the peer dispatch build lands; that build adds
+  the peer check on top of this command.
 
 #### Chosen: mode set's placement, a parent-id match, and every record check inside the rewrite
 
 The command calls the same placement mode set uses, so "person" means one
 thing across niwa. An identified caller is checked in order: its session id
-equals the target's (`self-change`); the target is a peer (`not-dispatcher`);
-the target's `parent_dispatch_id` isn't the caller's dispatch id
+equals the target's (`self-change`); the target's `parent_dispatch_id` isn't the caller's dispatch id
 (`not-dispatcher`). The `parent_dispatch_id` is read from the target's
 launch record under the workspace root, never from the copy inside the
-target's instance, which the target could edit. A person skips all three; an unidentified or undecided
+target's instance, which the target could edit. A person skips both; an unidentified or undecided
 caller is refused `caller-unplaced`.
 
 Bounds read at the time of the change: the ceiling through the same policy
@@ -441,7 +443,7 @@ record.
 
 A new subcommand, `niwa authority change`, decides whether its caller may make
 the requested change, applies it to the target's authority record through the
-peer dispatch design's rewrite helper, and then wakes the session through
+rewrite helper the peer dispatch design specifies, and then wakes the session through
 retask's core with a notice niwa composes from the record. The record keeps
 its v1 schema: its top level always holds a safe projection of the current
 authority, and one new optional member, `change`, holds what the projection
@@ -455,7 +457,7 @@ can't. Resume and reset put the record back from the workspace-root copy.
 | Projection | `internal/authority/change.go` (new) | `Apply(rec, req) (entry, error)` mutates the change state and calls `project`; `Pending(rec)`; `Notice(rec)` composes the notice text |
 | Live grant | `internal/authority/current.go` | `CurrentGrant` gains the `change` branch (`change.roles` live, minus `withheld`) |
 | Recorded held set | `internal/cli/grant_resolve.go` | the fallback that reads a stored grant becomes "stored grant, plus `change.roles`' authorities, minus `withheld`" |
-| Rewrite helper | `internal/workspace` (from the peer dispatch design) | adds a merged-size check that refuses past 65,536 bytes |
+| Rewrite helper | `internal/workspace` (`authority_rewrite.go`, new) | `RewriteAuthorityRecord` as the peer dispatch design specifies it (lock, raw-object merge, root copy then instance copy, each atomic); the launch writers move onto its write path, with a guard test that fails when code writes the record another way; adds a merged-size check that refuses past 65,536 bytes |
 | Change command | `internal/cli/authority_change.go` (new) | flags, placement, bounds, the call to the helper, the retask, output |
 | Retask core | `internal/cli/retask.go` | caller kind `authority-change`; the core itself prepends a pending notice for every caller kind, advancing `noticed` after the caller's `PreDeliver` and rolling it back on a later refusal |
 | Resume and reset | `internal/cli/resume.go`, `internal/cli/reset.go` | the restore step; resume prepends a pending notice to its prompt |
@@ -472,7 +474,8 @@ can't. Resume and reset put the record back from the workspace-root copy.
 - `authority.Pending(rec *Record) int` and `authority.Notice(rec *Record) string`:
   the count of undelivered changes and the notice text for them.
 - `workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, change)`:
-  the peer dispatch design's helper, the only writer; gains a size check.
+  the helper the peer dispatch design specifies, built here, the only
+  writer; gains a size check.
 - `retaskCaller{Kind: "authority-change", Prompt: notice}`: the command's
   call into `retaskCore`; it sets no hook and no ledger actor.
 - `niwa.authority.change/v1`: the `--json` document (Decision 5).
@@ -545,8 +548,8 @@ can dispatch a child with `--grant merge-pr` on its next call. `show` and
 
 ## Implementation Approach
 
-The work waits for the peer dispatch design's rewrite helper to land, and for
-the gate and `niwa authority check` to agree (tsukumogami/niwa#787 and
+The work builds the peer dispatch design's rewrite helper itself (Phase 2),
+and waits for the gate and `niwa authority check` to agree (tsukumogami/niwa#787 and
 tsukumogami/niwa#930), since this feature trusts that they read the same
 record the same way.
 
@@ -568,14 +571,21 @@ Deliverables:
   keeps the state and the history bytes; 32 worst-case entries fit under
   65,536 bytes.
 
-### Phase 2: Size check in the rewrite helper
+### Phase 2: The rewrite helper and its size check
 
-The helper belongs to the peer dispatch design and lands with it; this phase
-adds the size check once it has, as a change of its own rather than a
-change to that design.
+The peer dispatch design specifies the helper; this phase builds it as that
+design says, so the peer dispatch build adopts it unchanged, and adds the
+size check.
 
 Deliverables:
 
+- `workspace.RewriteAuthorityRecord` with its lock, raw-object merge and
+  per-file atomic writes, root copy first; tests that unknown members
+  survive two rewrites byte for byte and that a newer-version record is
+  refused.
+- The launch writers (dispatch's instance record and root copy, and `niwa
+  watch`'s review record) moved onto the helper's write path, and a guard
+  test that fails when any code writes the record another way.
 - the merged-size check and its `target-unusable` refusal, with a test.
 
 ### Phase 3: Readers
@@ -759,3 +769,7 @@ retask's own are involved.
   operator can retask the session to deliver them.
 - The compatibility tests in the first implementation step pin the projection
   against a frozen older reader.
+
+**Open items**
+
+- The peer dispatch build adds, on top of this feature's `RewriteAuthorityRecord`, the rule that a session which launched a peer can't change that peer's authority (`not-dispatcher`); until then no session is a peer.

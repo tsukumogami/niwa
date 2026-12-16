@@ -20,9 +20,10 @@ Active
 A `niwa authority change` command that changes a running session's named
 grants and level in place. The change is recorded with its history in the v1
 authority record, the session is told through retask's core, and resume and
-reset restore the record. The build waits on the peer dispatch design's
-`RewriteAuthorityRecord` and `IsPeer` (tsukumogami/niwa#1007), and on the
-authority check and gate agreement work (tsukumogami/niwa#787, #930).
+reset restore the record. The build adds `RewriteAuthorityRecord` exactly as
+the peer dispatch design (tsukumogami/niwa#1007) specifies it, and builds on
+the authority check and gate agreement work (tsukumogami/niwa#1004). The
+peer rule lands later with the peer dispatch build.
 
 ## Decomposition Strategy
 
@@ -51,13 +52,14 @@ adds.
 - [ ] The record holds one history entry with `by` person, the time, and `added: [close-issue]`, and `niwa authority show --json` prints it.
 - [ ] The notice is delivered once: a following `niwa retask` of the same session with no new change carries no notice, and the record's `change.noticed` equals the history length.
 - [ ] A record nobody changed marshals byte-identical to its existing golden fixture.
+- [ ] `workspace.RewriteAuthorityRecord` is the only writer of an authority record: dispatch's instance record and root copy and `niwa watch`'s review record go through its write path, and a guard test fails when any other code writes the record. A record carrying an unknown top-level member and an unknown member inside `change` keeps both byte for byte across two rewrites, a record of a later schema version is refused with nothing written, and the root copy is written before the instance copy.
 - [ ] Run from inside an agent session with no caller key, the command exits 1 with reason `caller-unplaced`, the record is unchanged and no retask happens.
 
 **Check**: A functional scenario dispatches a stub session with `--grant merge-pr`, runs the change as a person, then runs `niwa authority check --point close-issue`, retasks the stub once more with no change, and reads the stub's received prompt and the session id; the record golden test passes unchanged.
 
 **Dependencies**: None
 
-**Files**: `internal/authority/change.go`, `internal/authority/record.go`, `internal/authority/current.go`, `internal/cli/authority_change.go`, `internal/cli/retask.go`, `internal/clidoc/`, `docs/guides/program-results.md`, `test/functional/features/authority-change.feature`
+**Files**: `internal/workspace/authority_rewrite.go`, `internal/cli/dispatch.go`, `internal/cli/watch_authority.go`, `internal/authority/change.go`, `internal/authority/record.go`, `internal/authority/current.go`, `internal/cli/authority_change.go`, `internal/cli/retask.go`, `internal/clidoc/`, `docs/guides/program-results.md`, `test/functional/features/authority-change.feature`
 
 ### Step 2: Removing an authority and moving the level take effect and are listed
 
@@ -80,7 +82,7 @@ adds.
 
 ### Step 3: A dispatcher changes its own child within what it holds, and every other caller is refused
 
-An identified dispatcher session adds a grant it holds to its direct child; self-change, peer, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added. (PRD criteria R7, R8, R8a, R9, R10, R11, R12, R13.)
+An identified dispatcher session adds a grant it holds to its direct child; self-change, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added. (PRD criteria R7, R8, R9, R10, R11, R12, R13.)
 
 ### Step 4: A busy or held session keeps its notice pending until the next niwa wake
 

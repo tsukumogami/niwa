@@ -196,7 +196,10 @@ usable caller key), or undecided (no terminal and nothing else to go on).
 - **R8a. A peer's launcher has no say.** When the target was dispatched as a
   peer (the relation the peer dispatch design records), the session that
   launched it is not its dispatcher for R7 and is refused with reason
-  `not-dispatcher`. A person may still change a peer.
+  `not-dispatcher`. A person may still change a peer. No session is
+  dispatched as a peer until the peer dispatch build lands, so this rule
+  lands with that build, on top of this feature's rewrite helper; this
+  build adds no peer check.
 
 **Bounds every change stays inside**
 
@@ -258,7 +261,7 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   hold less: an authority added by a change may read as not held there.
 - **R16. Every write keeps what it doesn't own.** Every rewrite of the record
   goes through the authority-record rewrite helper the peer dispatch design
-  specifies, which holds a lock across both copies, refuses a record in a
+  specifies, built in this feature, which holds a lock across both copies, refuses a record in a
   later schema version, and keeps every member it doesn't own byte for byte,
   so no other feature's fields are lost. Two changes to one session at once
   are serialized: the second waits for the first and then applies to the
@@ -468,9 +471,6 @@ Who may change it:
 - [ ] **A dispatcher is refused a session it didn't dispatch (R7).** The same
   dispatcher asks to change a session dispatched from a terminal, and a
   grandchild of its own; both are refused with `not-dispatcher`.
-- [ ] **A peer's launcher is refused (R8a).** A session that launched a peer
-  asks to change the peer and is refused with `not-dispatcher`; the
-  operator's same change goes through.
 - [ ] **A session can't change itself (R8).** Run from inside a session
   against its own id, adding and removing are both refused with
   `self-change`.
@@ -531,8 +531,8 @@ The record:
   is read by the niwa release before this feature: `show --json` exits 0, its
   grant holds no authority the new niwa's doesn't, and its level is the same.
 - [ ] **Other members survive (R16).** A record carrying a member this build
-  doesn't own (the peer relation, or an unknown top-level member written by
-  hand) keeps that member byte for byte after a change.
+  doesn't own (an unknown top-level member written by hand, and a nested
+  unknown member) keeps that member byte for byte after a change.
 - [ ] **Unchanged sessions are unchanged (R30).** The golden record fixtures
   for a dispatch with no change pass unchanged.
 - [ ] **Reason (R19, R19a).** A change with a reason shows it in `show` and in
