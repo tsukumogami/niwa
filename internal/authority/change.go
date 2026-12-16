@@ -371,7 +371,7 @@ func authorityListOrNone(list []Authority) string {
 func snapshotOf(rec Record) *DispatchedSnapshot {
 	grant := make([]GrantEntry, 0, len(rec.Grant))
 	for _, g := range rec.Grant {
-		grant = append(grant, GrantEntry{Authority: g.Authority, Sources: append([]Source{}, g.Sources...)})
+		grant = append(grant, GrantEntry{Authority: g.Authority, Sources: append([]Source{}, g.Sources...), Reason: g.Reason})
 	}
 	return &DispatchedSnapshot{
 		Level:       rec.Level,
@@ -417,7 +417,13 @@ func project(rec *Record) {
 			}
 		}
 		if len(sources) > 0 {
-			grant = append(grant, GrantEntry{Authority: g.Authority, Sources: sources})
+			// The entry keeps its reason unless the reason came from a
+			// role, whose source this projection just removed.
+			reason := g.Reason
+			if reason.Source == ReasonRole {
+				reason = GrantReason{}
+			}
+			grant = append(grant, GrantEntry{Authority: g.Authority, Sources: sources, Reason: reason})
 		}
 	}
 	rec.Grant = grant
@@ -703,11 +709,7 @@ func (d *DispatchedSnapshot) marshal() (json.RawMessage, error) {
 		Grant       []grantDoc `json:"grant"`
 	}{Level: d.Level.String(), LevelSource: string(d.LevelSource), Roles: append([]string{}, d.Roles...), Grant: []grantDoc{}}
 	for _, g := range d.Grant {
-		e := grantDoc{Authority: string(g.Authority), Sources: []string{}}
-		for _, s := range g.Sources {
-			e.Sources = append(e.Sources, string(s))
-		}
-		doc.Grant = append(doc.Grant, e)
+		doc.Grant = append(doc.Grant, newGrantDoc(g))
 	}
 	return marshalNoEscape(doc)
 }
@@ -888,13 +890,13 @@ func parseDispatched(raw json.RawMessage) (*DispatchedSnapshot, error) {
 	if d.Roles, err = asStrings(m["roles"]); err != nil {
 		return nil, err
 	}
-	grant, _, err := grantField(m, "grant")
+	grant, reasons, err := grantField(m, "grant")
 	if err != nil {
 		return nil, err
 	}
-	for _, g := range grant {
+	for i, g := range grant {
 		if a := Authority(g.Authority); a.Known() {
-			d.Grant = append(d.Grant, GrantEntry{Authority: a, Sources: knownSources(g.Sources)})
+			d.Grant = append(d.Grant, GrantEntry{Authority: a, Sources: knownSources(g.Sources), Reason: reasons[i]})
 		}
 	}
 	return d, nil

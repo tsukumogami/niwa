@@ -2,8 +2,10 @@ package authority
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -396,7 +398,7 @@ func TestFrozenReaderWritesAnUnchangedRecordByteForByte(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(ob, b) {
+		if !sameButGrantReasons(t, ob, b) {
 			t.Fatalf("the older build writes an unchanged record differently:\n%s\n---\n%s", ob, b)
 		}
 	}
@@ -404,9 +406,51 @@ func TestFrozenReaderWritesAnUnchangedRecordByteForByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ob, _ := orec.MarshalJSON(); string(ob) != goldenV1 {
+	if ob, _ := orec.MarshalJSON(); !sameButGrantReasons(t, ob, []byte(goldenV1)) {
 		t.Errorf("the older build writes the golden record as\n%s", ob)
 	}
+}
+
+// sameButGrantReasons says older and current are the same record: every
+// member byte for byte except grant, whose entries must match in authority
+// and sources. v0.56.0's grant entries predate grant reasons, so it writes
+// them without reason and reason_source; that is the one difference allowed.
+func sameButGrantReasons(t *testing.T, older, current []byte) bool {
+	t.Helper()
+	om, err := orderedMembers(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm, err := orderedMembers(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(om) != len(cm) {
+		return false
+	}
+	type entry struct {
+		Authority string   `json:"authority"`
+		Sources   []string `json:"sources"`
+	}
+	for i := range om {
+		if om[i].Key != cm[i].Key {
+			return false
+		}
+		if om[i].Key != "grant" {
+			if !bytes.Equal(om[i].Value, cm[i].Value) {
+				return false
+			}
+			continue
+		}
+		var og, cg []entry
+		if json.Unmarshal(om[i].Value, &og) != nil || json.Unmarshal(cm[i].Value, &cg) != nil {
+			return false
+		}
+		if !reflect.DeepEqual(og, cg) {
+			return false
+		}
+	}
+	return true
 }
 
 // widestRecord is a record holding MaxHistory entries, each as wide as an

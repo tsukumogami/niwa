@@ -36,6 +36,42 @@ func heldByTwoRoles() Record {
 
 func heldNames(grant []GrantEntry) []Authority { return HeldAuthorities(grant) }
 
+// A removal keeps the dispatch reason on every other authority, in the
+// grant and in the dispatched snapshot, and both survive a write and a read.
+func TestApply_RemovalKeepsOtherReasons(t *testing.T) {
+	rec := heldByTwoRoles()
+	given := GrantReason{Text: "ships the weekly build", Source: ReasonDispatch}
+	rec.Grant[2].Reason = given
+	if _, err := Apply(&rec, ChangeRequest{Remove: []Authority{MergePR}}, changeAt, personAtTerminal); err != nil {
+		t.Fatal(err)
+	}
+	b, err := rec.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseRecord(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasonOf := func(grant []GrantEntry, a Authority) GrantReason {
+		for _, g := range grant {
+			if g.Authority == a {
+				return g.Reason
+			}
+		}
+		return GrantReason{}
+	}
+	if got := reasonOf(back.Grant, CutRelease); got != given {
+		t.Errorf("grant reason for cut-release = %+v, want %+v", got, given)
+	}
+	if back.Change == nil || back.Change.Dispatched == nil {
+		t.Fatal("no dispatched snapshot after the change")
+	}
+	if got := reasonOf(back.Change.Dispatched.Grant, CutRelease); got != given {
+		t.Errorf("snapshot reason for cut-release = %+v, want %+v", got, given)
+	}
+}
+
 func TestApply_RemovalHoldsAgainstEverySource(t *testing.T) {
 	p := twoRoles()
 	rec := heldByTwoRoles()

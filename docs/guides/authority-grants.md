@@ -1744,11 +1744,15 @@ from one it was dispatched with:
   {
     "authority": "merge-pr",
     "sources": ["dispatch"],
+    "reason": "",
+    "reason_source": "none",
     "since": "2026-12-15T17:00:00Z"
   },
   {
     "authority": "close-issue",
-    "sources": ["change"],
+    "sources": ["dispatch"],
+    "reason": "",
+    "reason_source": "none",
     "since": "2026-12-15T18:00:00Z"
   }
 ],
@@ -1765,7 +1769,9 @@ time of the newest change that moved the level. With no such change, either
 is the dispatch time, the `written_at` of the dispatch's launch record,
 which `niwa resume` keeps when it rewrites the record. So an authority
 removed and added back reads from when it was added back, and one held since
-dispatch reads the dispatch time however many other changes came after.
+dispatch reads the dispatch time however many other changes came after. An
+added authority carries a `dispatch` source, the same as one the session was
+dispatched with, so `since` tells the two apart, not `sources`.
 
 The history keeps the last 32 changes. Once older ones have been dropped, an
 authority or a level no kept change touched may have been given by a dropped
