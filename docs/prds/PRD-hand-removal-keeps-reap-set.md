@@ -16,7 +16,8 @@ goals: |
   the rule's own words, and never remove a directory unread. A refused
   person or coordinator is told what makes the instance safe to remove, and
   an instance that holds nothing goes as it does today.
-upstream: docs/briefs/BRIEF-hand-removal-keeps-reap-set.md
+absorbed:
+  - docs/briefs/BRIEF-hand-removal-keeps-reap-set.md
 ---
 
 # PRD: hand-removal-keeps-reap-set
@@ -24,6 +25,36 @@ upstream: docs/briefs/BRIEF-hand-removal-keeps-reap-set.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-hand-removal-keeps-reap-set](docs/briefs/BRIEF-hand-removal-keeps-reap-set.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+This PRD absorbed the feature's brief, which framed why the work matters
+before any requirement was written.
+
+**The problem.** niwa removes instances along two routes that judge them
+differently. The automatic reap asks the removal rule, which reads every
+ref, files outside any repository, ignored files the workspace marks
+unique and index flags. `niwa cleanup` and `niwa destroy` ask a thinner
+scan, so work reap would keep is deleted by hand without a word, a typed
+name at a terminal goes past what the scan does find, and a directory
+niwa doesn't list goes with a workspace root unread.
+
+**The outcome.** A person who removes an instance by hand gets at least
+the protection the automatic reap gives: every instance reap would keep is
+refused on default flags and each held item is named with reap's reason,
+and an instance holding nothing goes as it does today. A coordinator
+tearing down a finished worker acts on a refusal without a waiver: it
+pushes the work, or releases an item whose content is already on the forge
+(a branch whose pull request was squash-merged, say) with
+`niwa release add`, and retries unforced. A refusal after that is a defect
+to report, not a reason to force.
+
+**The boundary.** Worktree removal, how a release by proof is checked, the
+split between "held" and "couldn't check", how session liveness is read,
+teardown scripts outside niwa and half-deleted directories are other work;
+Out of Scope below lists them.
 
 ## Problem Statement
 
@@ -467,6 +498,6 @@ recorded outside the instance protects the commit and lets an untouched
 review go, and applying it everywhere keeps destroy, cleanup, discard and
 the rule from disagreeing.
 
-**Cleanup removes one session's instance.** The brief's story of
+**Cleanup removes one session's instance.** The absorbed brief's story of
 cleaning up "a whole workspace" doesn't match `niwa cleanup`, which takes
 one session target. The stories here use cleanup as it is.
