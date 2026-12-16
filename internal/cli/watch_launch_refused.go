@@ -29,6 +29,31 @@ type launchRefusedError struct {
 func (e *launchRefusedError) Error() string { return "launching review agent: " + e.err.Error() }
 func (e *launchRefusedError) Unwrap() error { return e.err }
 
+// launchSetupFailedError is a stage whose launch the host's own setup
+// stopped before Claude Code could hand off or refuse a session (see
+// launchSetupError): no claude binary, or a launcher that couldn't start or
+// died before the hand-off. Its rollback is a refused launch's, since no
+// session ran either: the review's pull-request clone is left out of the
+// removal rule and the PR's head stays unrecorded, so the pass after the host
+// is fixed stages it. Unlike a refusal it is never recorded or backed off:
+// the pass fails at once naming the cause.
+type launchSetupFailedError struct {
+	err error
+	// kept is the instance the removal rule kept in the rollback, or empty
+	// when the rollback destroyed it.
+	kept string
+}
+
+func (e *launchSetupFailedError) Error() string {
+	msg := "the host can't launch Claude Code: " + e.err.Error() + "; fix the host's setup, and a later pass stages it again"
+	if e.kept != "" {
+		msg += fmt.Sprintf("; the failed launch's instance %s was kept, run `niwa destroy %s` once you no longer need it",
+			e.kept, filepath.Base(e.kept))
+	}
+	return msg
+}
+func (e *launchSetupFailedError) Unwrap() error { return e.err }
+
 // launchBackoffError is a stage that provisioned nothing because the PR's
 // launch was refused at the same head before and the refusal's backoff
 // hasn't run out.

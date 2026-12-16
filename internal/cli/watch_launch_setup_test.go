@@ -103,6 +103,10 @@ func TestRunWatchOnce_ASetupFailureFailsThePassWithoutBackoff(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.cause) {
 					t.Fatalf("pass %d returned %v; want a failure naming %q\nstderr:\n%s", i, err, tc.cause, stderr)
 				}
+				if msg := err.Error(); !strings.HasPrefix(msg, "niwa watch: staging acme/widget#7: the host can't launch Claude Code: dispatch: ") ||
+					!strings.HasSuffix(msg, "; fix the host's setup, and a later pass stages it again") {
+					t.Errorf("pass %d error %q doesn't say the host can't launch Claude Code and what to do", i, msg)
+				}
 				if strings.Contains(err.Error(), "refused") || strings.Contains(stderr, "refused") || strings.Contains(stdout, "refused") {
 					t.Errorf("pass %d reports a setup failure as a refusal: a launcher that crashes before the session starts is not Claude Code refusing\nerr: %v\nstdout:\n%s\nstderr:\n%s", i, err, stdout, stderr)
 				}
@@ -182,6 +186,13 @@ func TestDocumentStaging_ASetupFailureFailsWithoutBackoff(t *testing.T) {
 				}
 				if !strings.Contains(out, tc.cause) {
 					t.Errorf("pass %d output doesn't name the cause %q:\n%s", i, tc.cause, out)
+				}
+				if !strings.Contains(out, "niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: the host can't launch Claude Code: dispatch: ") ||
+					!strings.Contains(out, "; fix the host's setup, and a later pass stages it again\n") {
+					t.Errorf("pass %d output doesn't say the host can't launch Claude Code and what to do:\n%s", i, out)
+				}
+				if strings.Contains(out, "refused") || strings.Contains(out, "retry is after") {
+					t.Errorf("pass %d reports the setup failure as a refusal:\n%s", i, out)
 				}
 				if docs, err := watch.DocumentLaunchFailures.Load(root); err != nil || len(docs) != 0 {
 					t.Errorf("pass %d recorded the setup failure %+v (err %v): a launcher that crashes before the session starts was recorded as a refusal", i, docs, err)

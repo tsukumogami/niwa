@@ -410,8 +410,11 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		}
 		// The document is pending again and its instance is gone, so a
 		// later pass would provision a new one for the same refusal: record
-		// the failure, so the backoff spaces those passes out.
-		if removed {
+		// the failure, so the backoff spaces those passes out. A launch the
+		// host's setup stopped is not a refusal and is never recorded or
+		// backed off: the pass fails on it at once (runDocumentPlans).
+		var setup *launchSetupError
+		if removed && !errors.As(retErr, &setup) {
 			recordFailedStaging(stderr, s.root, p, retErr)
 		}
 	}()
@@ -490,7 +493,9 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// every pass is retried on the backoff a refused review launch gets
 	// rather than costing a clone each pass. When the removal rule keeps a
 	// document's instance, the entry is left observed and only a new
-	// acceptance stages it again.
+	// acceptance stages it again. A launch the host's setup stopped
+	// (launchSetupError, wrapped here) is rolled back the same way but never
+	// recorded, so nothing backs it off.
 	if err := dispatchLaunch(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
@@ -576,6 +581,9 @@ func docWaitError(waits []docWait) error {
 // reviews left of the budget, adding its stagings to res.
 func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, plans []watch.SourcePlan, st *passStaging, res *watchPassResult) docPassResult {
 	var dr docPassResult
+	// setupFailed is set once a launch the host's setup stopped: every
+	// later document would fail the same way, so none is provisioned.
+	setupFailed := false
 	for _, p := range plans {
 		if p.Kind != watch.Fresh {
 			if err := docs.Commit(ctx, p); err != nil {
@@ -585,6 +593,11 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 			continue
 		}
 		dp := p.Item.(docPlan)
+		// Left uncommitted, so its entry stays pending for a later pass.
+		if setupFailed {
+			fmt.Fprintf(out, "niwa watch: documents: not staging %s:%s this pass: the host can't launch Claude Code; left pending\n", dp.entry.Repo, dp.entry.Path)
+			continue
+		}
 		// Reviews were offered the budget first, so res.staged already
 		// counts them. A document with nothing left is deferred: it isn't
 		// committed, so its entry stays pending with its head, and the next
@@ -622,6 +635,16 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 				fmt.Fprintln(out, docBackoffLine(dp.entry, wait.failure))
 				res.launchRetryWaiting++
 				dr.waits = append(dr.waits, docWait{name: dp.entry.Repo + ":" + dp.entry.Path, failure: wait.failure})
+				continue
+			}
+			// The host's setup stopped the launch: the source fails at once
+			// naming the cause, with nothing recorded and no backoff.
+			var setup *launchSetupError
+			if errors.As(err, &setup) {
+				fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: the host can't launch Claude Code: %s; fix the host's setup, and a later pass stages it again\n",
+					dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(setup.Error()))
+				dr.failed = true
+				setupFailed = true
 				continue
 			}
 			fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: %s\n", dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(err.Error()))

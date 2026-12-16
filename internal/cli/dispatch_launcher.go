@@ -131,7 +131,7 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 
 	bin, err := exec.LookPath(spec.Binary)
 	if err != nil {
-		return fmt.Errorf("dispatch: %s binary not found in PATH", spec.Binary)
+		return &launchSetupError{err: fmt.Errorf("dispatch: %s binary not found in PATH", spec.Binary)}
 	}
 
 	args := buildLaunchArgs(spec, req.Mode, instanceDir, prompt, req.Passthrough)
@@ -167,10 +167,16 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 			if errors.Is(err, exec.ErrWaitDelay) {
 				return nil
 			}
+			var launchErr error
 			if reason := launchFailureReason(errOut.String()); reason != "" {
-				return fmt.Errorf("dispatch: launching %s: %w: %s", spec.Binary, err, reason)
+				launchErr = fmt.Errorf("dispatch: launching %s: %w: %s", spec.Binary, err, reason)
+			} else {
+				launchErr = fmt.Errorf("dispatch: launching %s: %w", spec.Binary, err)
 			}
-			return fmt.Errorf("dispatch: launching %s: %w", spec.Binary, err)
+			if handOffSetupFailure(ctx, err) {
+				return &launchSetupError{err: launchErr}
+			}
+			return launchErr
 		}
 		return nil
 	default:
@@ -181,6 +187,48 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 		// length of the task with nothing on screen.
 		return fmt.Errorf("dispatch: launch mode %d is not a process model this launcher implements", req.Mode)
 	}
+}
+
+// launchSetupError is a launch the host's own setup stopped before the agent
+// could hand off a session or refuse one: the binary isn't on PATH, or the
+// hand-off process couldn't be started, was killed by a signal, or exited
+// with the shell's 126 (found but can't run) or 127 (not found), as a wrapper
+// whose interpreter is missing does. Nothing in it came from the agent, so
+// retrying it on a schedule can't help until the host is fixed. Every other
+// launch error stays plain: a non-zero exit, with or without a reason on
+// stderr, is how Claude Code refuses a launch ("Workspace not trusted"), and
+// an exit that isn't clearly the host's is read as a refusal too.
+//
+// Its text is the wrapped error's, word for word, so a caller that prints
+// the launch error (niwa dispatch does) prints what it always printed.
+type launchSetupError struct {
+	err error
+}
+
+func (e *launchSetupError) Error() string { return e.err.Error() }
+func (e *launchSetupError) Unwrap() error { return e.err }
+
+// handOffSetupFailure reports whether runErr, from running the backgrounded
+// hand-off, is the host's setup rather than the agent's answer. A context
+// that is done explains any error, the kill it sends included, so nothing
+// after a cancel is the host's.
+func handOffSetupFailure(ctx context.Context, runErr error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(runErr, &exitErr) {
+		// The process never started: a binary that can't be executed, a
+		// missing interpreter, a bad format.
+		return true
+	}
+	switch exitErr.ExitCode() {
+	case -1: // killed by a signal
+		return true
+	case 126, 127:
+		return true
+	}
+	return false
 }
 
 // runForegroundWorker runs the worker's whole turn in the caller's terminal and
