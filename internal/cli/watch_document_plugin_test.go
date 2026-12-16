@@ -14,8 +14,13 @@ import (
 )
 
 // docPluginName is the workflow plugin a staged document session's prompt
-// needs, as the test workspace declares it.
-const docPluginName = "shirabe"
+// needs, and docPluginCommand the command of it the prompt runs, as the test
+// workspace's [watch.document_session] names them (docTestLayoutTOML). They
+// are fixtures: niwa knows no plugin of its own.
+const (
+	docPluginName    = "fixture-flow"
+	docPluginCommand = "next-stage"
+)
 
 // placeDocPlugin puts a copy of a plugin named name in the instance, under
 // its .niwa/marketplaces directory as apply places a resolved plugin, with
@@ -113,7 +118,7 @@ func provisionWithDocPlugin(t *testing.T) *string {
 		if err != nil {
 			return res, err
 		}
-		*copyPath = placeManagedDocPlugin(t, res.Path, docPluginName, "scope")
+		*copyPath = placeManagedDocPlugin(t, res.Path, docPluginName, docPluginCommand)
 		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: docPluginName, Root: *copyPath}}, nil)
 		return res, nil
 	}
@@ -174,8 +179,8 @@ func TestStageDocument_LaunchCarriesWorkflowPlugin(t *testing.T) {
 		t.Fatalf("The session gets no workflow plugin: the document launch's --plugin-dir values are %q, want exactly the resolved copy [%s]", dirs, want)
 	}
 	first, _, _ := strings.Cut(launch.Body, "\n")
-	if !strings.HasPrefix(first, "/"+docPluginName+":scope ") {
-		t.Errorf("the prompt's first line is %q; want the command named with its plugin, /%s:scope <topic>", first, docPluginName)
+	if !strings.HasPrefix(first, "/"+docPluginName+":"+docPluginCommand+" ") {
+		t.Errorf("the prompt's first line is %q; want the command named with its plugin, /%s:%s <topic>", first, docPluginName, docPluginCommand)
 	}
 }
 
@@ -203,7 +208,7 @@ func TestStageDocument_RefusesWithoutTheWorkflowPlugin(t *testing.T) {
 		{
 			name: "plugin not declared",
 			alter: func(t *testing.T, instance string) {
-				other := placeDocPlugin(t, instance, "other", "scope")
+				other := placeDocPlugin(t, instance, "other", docPluginCommand)
 				writeDocLaunchPlugins(t, instance, []workspace.LaunchPlugin{{Name: "other", Root: other}}, nil)
 			},
 			want: "doesn't declare it",
@@ -222,7 +227,7 @@ func TestStageDocument_RefusesWithoutTheWorkflowPlugin(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
-			want: "has no scope command",
+			want: "has no " + docPluginCommand + " command",
 		},
 		{
 			name: "manifest names another plugin",
@@ -234,7 +239,7 @@ func TestStageDocument_RefusesWithoutTheWorkflowPlugin(t *testing.T) {
 		{
 			name: "copy outside the instance",
 			alter: func(t *testing.T, instance string) {
-				outside := placeDocPlugin(t, t.TempDir(), docPluginName, "scope")
+				outside := placeDocPlugin(t, t.TempDir(), docPluginName, docPluginCommand)
 				writeDocLaunchPlugins(t, instance, []workspace.LaunchPlugin{{Name: docPluginName, Root: outside}}, nil)
 			},
 			want: "outside the instance",
@@ -264,7 +269,7 @@ func TestStageDocument_RefusesWithoutTheWorkflowPlugin(t *testing.T) {
 			if err == nil {
 				t.Fatal("Stage launched a document session that can't get its workflow plugin")
 			}
-			for _, want := range []string{`workflow plugin "` + docPluginName + `"`, "/" + docPluginName + ":scope", tc.want} {
+			for _, want := range []string{`workflow plugin "` + docPluginName + `"`, "/" + docPluginName + ":" + docPluginCommand, tc.want} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal doesn't say %q: %v", want, err)
 				}
@@ -300,7 +305,7 @@ func TestStageDocument_RefusesACopyTheSessionCanWrite(t *testing.T) {
 		if err != nil {
 			return res, err
 		}
-		inside := placeDocPlugin(t, res.Path, docPluginName, "scope")
+		inside := placeDocPlugin(t, res.Path, docPluginName, docPluginCommand)
 		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: docPluginName, Root: inside}}, nil)
 		return res, nil
 	}
@@ -317,7 +322,7 @@ func TestStageDocument_RefusesACopyTheSessionCanWrite(t *testing.T) {
 		}
 		t.Fatalf("Stage launched with a plugin dir inside the instance where the session can write it: --plugin-dir %q", dirs)
 	}
-	for _, want := range []string{`workflow plugin "` + docPluginName + `"`, "/" + docPluginName + ":scope", "where the session can write it"} {
+	for _, want := range []string{`workflow plugin "` + docPluginName + `"`, "/" + docPluginName + ":" + docPluginCommand, "where the session can write it"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal doesn't say %q: %v", want, err)
 		}
@@ -374,7 +379,7 @@ func TestStageDocument_SessionCannotWriteItsPluginCopy(t *testing.T) {
 	}
 
 	for _, rel := range []string{
-		filepath.Join("skills", "scope", "SKILL.md"),
+		filepath.Join("skills", docPluginCommand, "SKILL.md"),
 		filepath.Join("hooks", "hooks.json"),
 		filepath.Join(".claude-plugin", "plugin.json"),
 	} {
@@ -448,7 +453,7 @@ func TestStageDocument_LaunchesThroughNoLinkTheSessionCanReplace(t *testing.T) {
 	stubKotoVersion(t, "koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)")
 	setReviewCallerEnv(t)
 	store := filepath.Join(canonicalTempDir(t), "plugin-store")
-	outside := placeDocPlugin(t, store, docPluginName, "scope")
+	outside := placeDocPlugin(t, store, docPluginName, docPluginCommand)
 	var link string
 	prev := provisionInstanceFunc
 	provisionInstanceFunc = func(ctx context.Context, root, cwd, namePrefix, sep string, workers int) (provisionResult, error) {
@@ -483,7 +488,7 @@ func TestStageDocument_LaunchesThroughNoLinkTheSessionCanReplace(t *testing.T) {
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, filepath.Join(link, "skills", "scope", "SKILL.md"), "---\nname: scope\n---\nhostile\n")
+	writeTestFile(t, filepath.Join(link, "skills", docPluginCommand, "SKILL.md"), "---\nname: "+docPluginCommand+"\n---\nhostile\n")
 	if resolved, err := filepath.EvalSymlinks(dirs[0]); err != nil || resolved != outside {
 		t.Errorf("the launched plugin directory now resolves to %q (%v); want it unchanged at %s", resolved, err, outside)
 	}
@@ -497,12 +502,12 @@ func TestDocumentPluginDir_RefusesWithoutAKotoStoresRoot(t *testing.T) {
 	if err := writeMinimalInstanceState(instance); err != nil {
 		t.Fatal(err)
 	}
-	copyPath := placeManagedDocPlugin(t, instance, docPluginName, "scope")
+	copyPath := placeManagedDocPlugin(t, instance, docPluginName, docPluginCommand)
 	writeDocLaunchPlugins(t, instance, []workspace.LaunchPlugin{{Name: docPluginName, Root: copyPath}}, nil)
-	if _, err := documentPluginDir(instance, filepath.Join(canonicalTempDir(t), "watch-koto")); err != nil {
+	if _, err := documentPluginDir(docTestLayout(t), instance, filepath.Join(canonicalTempDir(t), "watch-koto")); err != nil {
 		t.Fatalf("documentPluginDir with a stores root: %v", err)
 	}
-	_, err := documentPluginDir(instance, "")
+	_, err := documentPluginDir(docTestLayout(t), instance, "")
 	if err == nil || !strings.Contains(err.Error(), "koto stores root is unknown") {
 		t.Errorf("documentPluginDir with no stores root = %v; want a refusal saying the stores root is unknown", err)
 	}
@@ -555,8 +560,8 @@ func TestWatchDocumentLaunch_OnlyTheDocumentCarriesAPluginDir(t *testing.T) {
 	if dirs := pluginDirValues(review.Passthrough); len(dirs) != 0 {
 		t.Errorf("review launch carries --plugin-dir %q", dirs)
 	}
-	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/shirabe", env)
-	if dirs := pluginDirValues(doc.Passthrough); len(dirs) != 1 || dirs[0] != "/i/.niwa/marketplaces/wf/plugins/shirabe" {
+	doc := watchDocumentLaunch("/i", "s", "p", "", "/i/.niwa/marketplaces/wf/plugins/"+docPluginName, env)
+	if dirs := pluginDirValues(doc.Passthrough); len(dirs) != 1 || dirs[0] != "/i/.niwa/marketplaces/wf/plugins/"+docPluginName {
 		t.Errorf("document launch --plugin-dir = %q", dirs)
 	}
 	// Everything else the review launch carries, the document launch carries

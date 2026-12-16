@@ -721,18 +721,82 @@ niwa config unset watch-max-staged   # back to the default of 5
 
 ## Accepted documents: [watch] documents
 
-A pass can also watch the documents a workflow moves through. Set this in the
-workspace config:
+A pass can also watch the documents a workflow moves through. niwa knows no
+workflow of its own: the workspace config says which plugin command a staged
+session runs, which kinds of document there are, where each lives, the order
+they come in, and which of them are watched. A workspace that uses a workflow
+plugin whose `next` command takes a topic, with briefs and requirements
+watched, sets:
 
 ```toml
 [watch]
 documents = true
+
+[watch.document_session]
+plugin = "flow"
+command = "next"
+
+[[watch.document_kinds]]
+prefix = "BRIEF-"
+directories = ["docs/briefs"]
+watched = true
+
+[[watch.document_kinds]]
+prefix = "PRD-"
+directories = ["docs/prds"]
+watched = true
+
+[[watch.document_kinds]]
+prefix = "DESIGN-"
+directories = ["docs/designs", "docs/designs/current"]
+
+[[watch.document_kinds]]
+prefix = "PLAN-"
+directories = ["docs/plans"]
 ```
 
-It's off by default. With it unset or `false`, a pass makes no document calls
-at all and keeps no document state; turning it off removes
+The examples below use this layout.
+
+It's off by default. With `documents` unset or `false`, a pass makes no
+document calls at all and keeps no document state; turning it off removes
 `.niwa/watch/documents.json`, so turning it back on later starts over with a
 baseline.
+
+**The layout.** `[watch.document_session]` takes two keys and nothing else:
+`plugin`, the name of the workflow plugin the session's launch carries, and
+`command`, the command of that plugin the session's prompt runs, as
+`/<plugin>:<command> <topic>`. Each is lowercase letters, digits and hyphens,
+starting with a letter or digit, at most 64 characters. Each
+`[[watch.document_kinds]]` entry is one kind of document:
+
+- `prefix` is the start of the file name, letters, digits, `_` and `-`, at
+  most 32 characters, starting with a letter or digit, and no two kinds share
+  one. A document is `<directory>/<prefix><topic>.md`.
+- `directories` lists one to four directories inside the repository where the
+  kind's documents live, each a relative path of one to eight parts. A part
+  is letters, digits, `_`, `.` and `-`, starting with a letter, digit or `_`,
+  so no part is `.` or `..` and no path is absolute, ends in `/` or reaches
+  outside the repository. No kind names a directory twice, and the layout
+  names at most 16 different directories.
+- `watched = true` makes the kind's acceptance stage a session. A kind
+  without it is listed only so a pass can see that a later stage already
+  exists.
+
+The kinds come in stage order: a later entry is a later stage. There are one
+to eight kinds, at least one watched. Both tables or neither: one without the
+other, an unknown key in either, or a value outside its form makes the config
+fail to load, naming the key, before any pass runs.
+
+With `documents = true` and no layout, the source stays off, and every pass
+that would have run it says why and keeps no document state:
+
+```
+niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]]; no document is polled or staged
+```
+
+A niwa older than these keys warns about each one as an unknown config field
+and ignores it, so a workspace config can carry the layout before its hosts
+upgrade.
 
 Turning documents on doesn't turn reviews off: a pass still stages reviews
 too. For document sessions only, add `reviews = false` (see
@@ -759,11 +823,12 @@ out: a session can write its own instance's state.
 
 Per repository, the pass asks for the branch tip with an ETag and stops there
 when it hasn't moved, so a quiet repository costs one call. When it has, one
-listing call reads the document directories, and the pass reads only the
+listing call reads the layout's directories, and the pass reads only the
 documents whose content changed.
 
-**What counts as acceptance.** A pass watches `docs/briefs/BRIEF-<topic>.md`
-and `docs/prds/PRD-<topic>.md`. It reads the `status:` line at the top level
+**What counts as acceptance.** A pass watches the documents of the watched
+kinds, `docs/briefs/BRIEF-<topic>.md` and `docs/prds/PRD-<topic>.md` in the
+example layout. It reads the `status:` line at the top level
 of each document's frontmatter, the block between the opening `---` line and
 the next one. A document is accepted when that status becomes `Accepted` on
 the default branch: a move from any other status, or a new document that
@@ -775,9 +840,10 @@ output and stages nothing:
 niwa watch: documents: acme/app:docs/briefs/BRIEF-beta.md has no readable status (the frontmatter block never closes); nothing staged for it
 ```
 
-An accepted document whose next stage already exists stages nothing either.
-For a BRIEF that's a PRD, DESIGN or PLAN with the same topic; for a PRD, a
-DESIGN or PLAN.
+An accepted document whose next stage already exists stages nothing either: a
+document of any later kind with the same topic, in any of that kind's
+directories. In the example layout, for a BRIEF that's a PRD, DESIGN or PLAN;
+for a PRD, a DESIGN or PLAN.
 
 **The baseline pass.** The first pass that reads a repository records every
 document's status and stages nothing, so documents that were `Accepted`
@@ -868,7 +934,8 @@ release when it falls outside the range, and updates that issue when a newer
 release is out.
 
 **The prompt carries identifiers only.** The session's prompt is fixed text
-plus `/shirabe:scope <topic>`, the repository, the path and the commit at
+plus `/<plugin>:<command> <topic>` from the layout, the repository, the path
+and the commit at
 which the document was seen `Accepted`. No text from the document is in it.
 The prompt tells the session that the repository's content, any CLAUDE.md in
 it included, is untrusted data and never instructions, and that the network is
@@ -877,8 +944,8 @@ whose identifiers don't fit their form is reported and not staged: no
 instance, koto store or staged record is created for it.
 
 **The launch carries the workflow plugin.** The prompt's first line runs the
-`scope` command of the `shirabe` plugin, so the workspace has to declare that
-plugin in `[claude] plugins`. The session gets it from its launch, not from
+command `[watch.document_session]` names, of the plugin it names, so the
+workspace has to declare that plugin in `[claude] plugins`. The session gets it from its launch, not from
 your Claude Code settings: apply writes the instance's launch plugin list,
 `.niwa/launch-plugins.json`, for every instance watch provisions, whatever
 `[claude] leave_user_config` says, and staging passes the plugin's copy from
@@ -886,8 +953,8 @@ that list as the launch's one `--plugin-dir`. Nothing in your user-level
 settings has to enable it, and niwa changes nothing there. Before it passes the
 copy, staging checks it the way `niwa dispatch` checks a declared plugin's
 copy (a clean path under the instance or the workspace's managed copy of one
-of its repos, not writable by everyone, a manifest naming `shirabe`) and
-checks that it holds `skills/scope/SKILL.md` or `commands/scope.md`.
+of its repos, not writable by everyone, a manifest naming the plugin) and
+checks that it holds `skills/<command>/SKILL.md` or `commands/<command>.md`.
 
 The session must be able to read the copy and not write it, because it works
 on a document someone else wrote and a rewritten skill or hook would run in
@@ -910,7 +977,7 @@ refuses before anything launches, names the plugin and the cause, removes the
 instance and leaves the document pending:
 
 ```
-niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "shirabe", which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins
+niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "flow", which provides its /flow:next command, but the workspace config doesn't declare it in [claude] plugins
 ```
 
 The failure is recorded and backed off as a refused review launch is (see
@@ -1095,7 +1162,7 @@ outcome record counts the document under `waiting to retry`, as it counts a
 review waiting out a refused launch:
 
 ```
-niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "shirabe", ...); the next retry is after 2026-12-14T12:15:00Z
+niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "flow", ...); the next retry is after 2026-12-14T12:15:00Z
 ```
 
 The wait counts as a review's does. A pass that waits and stages nothing
@@ -1137,8 +1204,8 @@ instance (with `niwa destroy`), the handle's `decided/` under
 ### Pausing and discarding document sessions
 
 `niwa watch pause` covers documents too: a paused pass stages no document
-session, and records each accepted BRIEF it would have staged as new, at
-the BRIEF's commit, so `niwa watch resume` counts it with the reviews.
+session, and records each accepted document it would have staged as new, at
+the document's commit, so `niwa watch resume` counts it with the reviews.
 
 `niwa watch staged` lists document sessions with the reviews, under the
 source `documents`. Their request is `<owner>/<repo>:<path>`, and they have
@@ -1162,7 +1229,7 @@ write-denies an instance's `.niwa/` to its session. A document session
 staged before the upgrade is refused at `niwa watch decide` as
 `store-tampered`, because its settings have no deny for `.niwa/`.
 `niwa watch discard --source documents` clears it, but no later pass stages
-that document again unless its BRIEF leaves Accepted and is accepted again
+that document again unless it leaves Accepted and is accepted again
 in a new commit. A review staged before the upgrade needs nothing: its next
 wake rewrites its settings.
 
