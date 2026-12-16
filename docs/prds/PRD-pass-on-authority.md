@@ -106,11 +106,14 @@ these requirements fix its behaviour.
   for one or more named authorities. The right is never a grant: a session
   with the right for an authority and no grant of it doesn't hold it, and every
   gate, `niwa authority check`, `niwa authority decide`, `niwa list --json` and
-  the agent's authority block answer for that authority exactly as they would
-  for a session without the right.
+  the agent's authority block give that authority the same held answer,
+  decider and verdict as for a session without the right. The only difference
+  any reader shows is the added statement R19 and R20 call for.
 - **R2. Named authorities only.** The right covers named authorities (such as
   `merge-pr`, `close-issue`, `cut-release`), checked as `--grant` checks them.
-  It never covers the level, tool servers or anything else a dispatch caps.
+  It never covers the level, tool servers or anything else a dispatch caps. A
+  request for the right naming something that isn't a named authority is a
+  usage error, exit 2, with nothing written or launched.
 - **R3. Holding and the right together.** A session may hold an authority and
   carry the right for it at once; the right then adds nothing a child can get.
   A person may give both on one dispatch or one change.
@@ -124,9 +127,8 @@ these requirements fix its behaviour.
   right on a running dispatched session when the caller is placed as a person.
   Adding or removing only the right is a valid change on its own.
 - **R6. Only a person gives it.** A request for the right from a caller placed
-  as an identified session is refused, at dispatch and in place, with a new
-  refusal reason (named by the design) that says only a person gives the
-  right. This covers a session asking for a child that may pass an authority
+  as an identified session is refused, at dispatch and in place, with the new
+  refusal reason `person-only`. This covers a session asking for a child that may pass an authority
   on, and a session adding the right to a child it dispatched. A caller placed
   as an unidentified agent or undecided is refused with `caller-unplaced`, as
   for any other change. Nothing is written and no session is launched or
@@ -134,6 +136,13 @@ these requirements fix its behaviour.
 - **R7. No session gives it to itself.** A session naming itself in
   `niwa authority change` to add the right is refused with `self-change`, as for
   any other change.
+- **R7a. Which refusal wins.** When a request fails more than one check, the
+  first in this order is reported: usage, target, caller (`caller-unplaced`,
+  `self-change`, `not-dispatcher`, then `person-only`), ceiling
+  (`past-ceiling`), changer (`past-changer`), the carrier's dispatcher
+  (`past-dispatcher`). This is the order of R12 of the change-in-place PRD with
+  `person-only` added after the other caller checks, so a session adding the
+  right to itself is refused with `self-change`.
 - **R8. Taking it away.** Removing the right is allowed for the same callers who
   may change the session's authority today (a person, or the session's direct
   dispatcher), since a removal narrows. Removing a right the session doesn't
@@ -143,14 +152,17 @@ these requirements fix its behaviour.
 
 - **R9. The ceiling.** The right may be given only for an authority inside the
   effective grant ceiling, resolved as a dispatch resolves it at the time the
-  right is given. A request past it is refused with `past-ceiling` (or, at
-  dispatch, the existing outside-the-ceiling refusal), and the refusal names
-  the ceiling and its source.
+  right is given. In place, a request past it is refused with `past-ceiling`;
+  at dispatch it gets the existing outside-the-grant-ceiling refusal. Both
+  name the ceiling and its source.
 - **R10. The session's own dispatcher.** When the session that would carry the
   right has a dispatcher, the right may be given only for an authority that
   dispatcher holds at the time, as the never-wider check reads it; otherwise
-  it is refused with `past-dispatcher`. A session with no dispatcher is bounded
-  by the ceiling and, where one applies, the root share.
+  it is refused with `past-dispatcher`. A session with no dispatcher (one a
+  person dispatched from a terminal) is bounded by the ceiling and, when the
+  workspace declares a root share (the `[authority.root]` grant that caps
+  sessions with no parent), by that share too: an authority outside it is
+  refused with `past-dispatcher`.
 - **R11. Read live, like a grant.** When the right is read (at a child's
   dispatch and on every read of a child's held set), it is capped again by the
   current ceiling and by what the carrier's own dispatchers hold then, the way
@@ -185,13 +197,18 @@ these requirements fix its behaviour.
   its next read: its gate refuses the guarded action and `niwa authority check
   --point <authority>` reports it not held. A child that holds the authority
   through some other path its dispatcher allows keeps it.
-- **R17. Fail narrow when lineage can't be read.** When a child's dispatchers
-  can't be established and its held set falls back to its own record, an
-  authority it got through a dispatcher's right is not held on that path.
+- **R17. Fail narrow when lineage can't be read.** Whenever a child's held set
+  is computed from its own record without its dispatchers' records (a missing
+  or malformed lineage entry, or a dispatcher record missing or malformed at
+  both copies), an authority it got through a dispatcher's right is not held
+  on that path.
 - **R18. No recall and no notice to children.** Removing the right doesn't
   recall an action a child already queued, as R25 of the change-in-place PRD
   says for removals, and doesn't retask the children it affects. The carrier
   is retasked as for any other change.
+- **R18a. Retiring the carrier.** When the carrier is retired or its records
+  are removed, its children read as R17 says: an authority they got through
+  its right is no longer held.
 
 **Reading it back**
 
@@ -206,8 +223,9 @@ these requirements fix its behaviour.
   The held answer and the gate's verdict are those of a session without the
   right.
 - **R21. Resume notice.** A change that adds or removes the right ends with the
-  retask notice a change already sends, naming what the session may now pass
-  on.
+  retask notice a change already sends. The notice names the full set of
+  authorities the session may pass on after the change, and says so when that
+  set is empty.
 
 **Where the right can come from**
 
@@ -229,10 +247,14 @@ these requirements fix its behaviour.
   nothing, reads it as valid (never malformed), holding no authority, and
   passing nothing on. A child that got an authority through the right reads as
   holding no more on that release than on this one. Rewriting the record with
-  that release keeps the right's data byte for byte.
+  that release keeps the right's data byte for byte. "That release" is the
+  latest niwa release tagged before this feature merges (v0.57.0 when this was
+  written).
 - **R26. No existing reader counts it as held.** The right is carried in a form
   that no reader in this release, other than the code that implements R11 to
-  R17, treats as part of the grant.
+  R17, treats as part of the grant: the gate, `niwa authority check`,
+  `decide`, `show`'s held list, `niwa list --json` and the agent's authority
+  block all leave it out of what is held.
 - **R27. The instance copy can't widen it.** The right is honoured only as the
   copy of the record at the workspace root carries it. A right present in the
   instance copy alone, or wider there than at the root, passes nothing on. The
@@ -271,6 +293,17 @@ Giving the right:
   `niwa authority check --point merge-pr` reports it not held and says it may
   pass `merge-pr` on; and a merge attempted through the coordinator's gate is
   refused.
+- [ ] **Every reader says not held (R1, R26).** For the coordinator, `niwa
+  authority decide merge-pr`, `niwa list --json` and the authority block
+  delivered to its agent report `merge-pr` as they do for a session with no
+  grant and no right.
+- [ ] **Holding and the right together (R3).** A person dispatches a session
+  with `--grant merge-pr` and the right for `merge-pr`; `show` lists
+  `merge-pr` both as held and as an authority it may pass on, and `check
+  --point merge-pr` reports it held.
+- [ ] **Not a named authority (R2).** A request for the right naming
+  `autonomous` or an unknown word is a usage error, exit 2, with nothing
+  launched or changed.
 - [ ] **In place (R5, R19, R20, R21).** A person dispatches a session with no
   grant and no right, then adds the right for `merge-pr` with `niwa authority
   change`. The session is retasked with a notice naming `merge-pr` as an
@@ -282,14 +315,18 @@ Using it:
 - [ ] **The child holds it (R12).** From the coordinator, `niwa dispatch
   --grant merge-pr` is accepted. In the child, `niwa authority check --point
   merge-pr` reports it held and the child's merge of a test pull request goes
-  through its gate.
+  through its gate. The same holds for a child dispatched with `--role` naming
+  a role whose authorities are `merge-pr` only. A child dispatched at `strict`
+  holds `merge-pr`, and its gate routes the merge to a person, as for any
+  `strict` session.
 - [ ] **Adding it to a running child (R13).** The coordinator dispatches a
   child with no grant, then adds `merge-pr` to it with `niwa authority change`.
   The change is accepted and the child's `check --point merge-pr` reports it
-  held.
+  held. Adding `close-issue`, which the coordinator neither holds nor may pass
+  on, is refused with `past-changer`.
 - [ ] **One hop (R6, R14).** The coordinator asks for a child that may itself
-  pass `merge-pr` on without holding it: refused with the person-only reason,
-  and no child is launched.
+  pass `merge-pr` on without holding it: refused with `person-only`, and no
+  child is launched.
 - [ ] **The child's own children (R14).** The child from "The child holds it"
   dispatches a grandchild with `--grant merge-pr`; it is accepted under the
   existing rule because the child holds `merge-pr`. `show` on the child lists
@@ -299,7 +336,7 @@ Refusals:
 
 - [ ] **A session can't give it (R6).** The coordinator dispatches a child with
   no grant, then runs `niwa authority change` adding the right for `merge-pr`
-  to that child: refused with the person-only reason; the child is unchanged.
+  to that child: refused with `person-only`; the child is unchanged.
 - [ ] **A session can't give it to itself (R7).** From inside the coordinator,
   `niwa authority change` naming the coordinator and adding the right for
   `close-issue` is refused with `self-change`; unchanged.
@@ -308,8 +345,16 @@ Refusals:
   as wider than the dispatcher with today's refusal text.
 - [ ] **Outside the ceiling (R9).** In a workspace whose grant ceiling is
   `merge-pr` only, a person asks for the right for `cut-release`, once at
-  dispatch and once in place. Both are refused, the refusal names the ceiling
-  `merge-pr` and its source, and nothing is launched or changed.
+  dispatch and once in place. The dispatch gets the outside-the-grant-ceiling
+  refusal and the change is refused with `past-ceiling`; both name the
+  ceiling `merge-pr` and its source, and nothing is launched or changed.
+- [ ] **Unplaced caller (R6).** From a shell with agent variables set and no
+  caller key, adding the right for `merge-pr` to any session is refused with
+  `caller-unplaced`; unchanged.
+- [ ] **Root share bounds a parentless carrier (R10).** In a workspace whose
+  root share holds `close-issue` only, a person dispatching a session from a
+  terminal with the right for `merge-pr` is refused with `past-dispatcher`,
+  and no session is launched.
 - [ ] **Past the carrier's dispatcher (R10).** A person dispatches session A
   with no grant; A dispatches session B. A person then adds the right for
   `merge-pr` to B: refused with `past-dispatcher`; B unchanged.
@@ -320,14 +365,30 @@ Taking it away:
   holds it" running, a person removes the right for `merge-pr` from the
   coordinator. The child's next `niwa authority check --point merge-pr`
   reports it not held, and its next merge is refused by its gate. The child
-  was not retasked.
-- [ ] **The ceiling takes it away too (R11).** With the same child, the
-  workspace grant ceiling is narrowed to exclude `merge-pr`; the coordinator's
-  `check` no longer says it may pass `merge-pr` on, and the child's `check`
+  was not retasked. The coordinator was retasked with a notice saying it may
+  pass nothing on, and `show` on it lists the removal with `person` as who.
+  Removing the right again changes nothing and retasks nobody.
+- [ ] **The dispatcher removes it (R8).** Session A, dispatched by a person
+  and holding `close-issue`, dispatches B; a person gives B the right for
+  `close-issue`. A then removes the right from B with `niwa authority change`;
+  it is accepted and B's `show` lists no authority it may pass on.
+- [ ] **Another path keeps it (R16).** A person dispatches a coordinator that
+  holds `merge-pr` and carries the right for it; its child holds `merge-pr`.
+  Removing the right leaves the child's `check --point merge-pr` reporting it
+  held.
+- [ ] **The ceiling takes it away too (R11).** With the child from "The child
+  holds it", the workspace grant ceiling is narrowed to exclude `merge-pr`;
+  the coordinator's `check` no longer says it may pass `merge-pr` on, and the
+  child's `check` reports it not held.
+- [ ] **The carrier's dispatcher takes it away (R11).** Session A holds
+  `merge-pr` and dispatches B; a person gives B the right for `merge-pr`; B
+  dispatches C with `--grant merge-pr`. A person removes `merge-pr` from A.
+  B's `check` no longer says it may pass `merge-pr` on, and C's `check`
   reports it not held.
-- [ ] **Fail narrow (R17).** With the coordinator's records made unreadable to
-  the child's lineage walk, the child's `check --point merge-pr` reports it
-  not held.
+- [ ] **Fail narrow (R17, R18a).** With the child from "The child holds it",
+  deleting the coordinator's record at both copies (as retiring it does)
+  makes the child's `check --point merge-pr` report it not held; so does
+  replacing both copies with a malformed document.
 
 Records and readers:
 
@@ -347,9 +408,15 @@ Records and readers:
   no authority it may pass on in `niwa authority show`.
 - [ ] **No role carries it (R22).** A role definition naming the right is
   refused by the config validator, and no `--role` gives a session the right.
+- [ ] **Offline and the guide (R30, R31).** Giving, removing and reading the
+  right succeed with networking disabled; `docs/guides/authority-grants.md`
+  has a section covering who gives the right, its bounds, one hop, removal,
+  how `show` and `check` report it, and the instance-copy and root-copy
+  limits.
 - [ ] **Unchanged sessions (R29).** For a session dispatched with `--grant
-  merge-pr` and never given the right, the record's bytes and every reader's
-  output match what the release before this feature writes and prints.
+  merge-pr` and never given the right, the record's bytes and the output of
+  `show`, `check`, `decide` and `niwa list --json` match what the release
+  named in R25 writes and prints.
 
 ## Out of Scope
 
@@ -366,6 +433,9 @@ Records and readers:
   the design says whether either can later.
 - **Workflow skill changes.** The skills that dispatch workers keep dispatching
   as they do; no shirabe change is part of this work.
+- **Recalling queued actions.** As R18 says, removal stops the next read, not
+  an action already under way; that is the existing removal rule and gets no
+  new test here.
 - **Protecting the root copy of the record.** This feature reads the right from
   the root copy (R27) and doesn't add new protection for that copy.
 
