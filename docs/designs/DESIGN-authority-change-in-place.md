@@ -594,10 +594,25 @@ launchers are refused before any bound is read.
 
 **Retask stays unchecked.** The change command decides its caller before it
 writes; the retask that follows only carries a notice. A session able to
-retask another can wake it but can't change its authority, and the notice
-text is built by niwa from the record, never from caller input, except the
-reason, which is limited to one line of at most 200 characters with no
-control characters and is quoted as data in the notice.
+retask another can wake it but can't change its authority.
+
+**What reaches the session's prompt.** The notice's facts (roles,
+authorities, level, who changed what) are composed by niwa from the record.
+The one piece of caller text is the reason, which a dispatcher session could
+use to put instructions in front of its child. It is limited to one line of
+at most 200 characters with no control characters or line breaks, and the
+notice quotes it as the changer's stated reason. This adds little: the same
+dispatcher already writes the child's brief and can retask it at will. The
+reason is stored in the record and printed by `show`, so the guide says not
+to put secrets in it.
+
+**Resume trusts the root copy.** Before this design a resumed session had no
+record; now resume restores whatever the root copy holds. A session that can
+write the root copy could edit what it gets back, but it could already edit
+its instance copy, the root copy sits in the workspace root directory, which
+the ephemeral-session guide lists among the places to deny agent writes to, and
+every read still caps the restored grant by the live ceiling and the live
+dispatcher.
 
 **Older readers.** The projection guarantees an older niwa on the same host
 holds a subset of what the new niwa holds, at the same level, and never
