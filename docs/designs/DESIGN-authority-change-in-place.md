@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   niwa writes a dispatched session's authority record once, at launch, and
   nothing rewrites it. Changing a running session's named grant or level
@@ -36,7 +36,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
