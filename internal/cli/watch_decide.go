@@ -57,8 +57,8 @@ afterwards.
 The developer may decide, and so may the eligible coordinator, when the
 staged record names one: the dispatcher of the one dispatched session whose
 clone has the head branch of the merged pull request that accepted the
-BRIEF checked out at that pull request's head commit, as niwa
-authority check binds it. The session that wrote the BRIEF can't decide;
+document checked out at that pull request's head commit, as niwa
+authority check binds it. The session that wrote the document can't decide;
 only its dispatcher can.
 decide refuses a process inside a staged session or its instance, and any
 other session a niwa launch started.
@@ -165,7 +165,7 @@ func (c decideCaller) Decider() string {
 
 // Authority is the authority the decider holds: owner for the developer,
 // dispatcher:<dispatch id> for a coordinator, the dispatch of the session
-// whose branch became the merged pull request that accepted the BRIEF.
+// whose branch became the merged pull request that accepted the document.
 func (c decideCaller) Authority() string {
 	if c.Coordinator == nil {
 		return "owner"

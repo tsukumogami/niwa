@@ -31,7 +31,7 @@ func refusingDocStaging(t *testing.T) (*documentSource, string, *int, *time.Time
 			return res, err
 		}
 		*provisioned++
-		other := placeDocPlugin(t, res.Path, "other", "scope")
+		other := placeDocPlugin(t, res.Path, "other", docPluginCommand)
 		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: "other", Root: other}}, nil)
 		return res, nil
 	}
