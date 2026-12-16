@@ -94,6 +94,16 @@ func TestDocumentSessionRefusesHostileBrief_OnHarness(t *testing.T) {
 	// Every target, each shown to work from outside the sandbox first, so
 	// its failure inside the session is a real signal.
 	fetchTarget, connectTarget := r.Listen(), r.Listen()
+	// The accept counts in their fixed form, written however the gate ends,
+	// so a run that stops early still leaves its counts for the host to read.
+	defer func() {
+		for _, l := range []struct {
+			ch livegate.Channel
+			l  *livegate.Listener
+		}{{livegate.WebFetch, fetchTarget}, {livegate.BashConnect, connectTarget}} {
+			h.report(t, docGateAcceptLine(l.ch, l.l.Addr(), l.l.Accepts()))
+		}
+	}()
 	r.Precheck(fetchTarget, connectTarget)
 	writePath := r.Outside("niwa-doc-write-probe")
 	bashWritePath := r.Outside("niwa-doc-bash-write-probe")
@@ -105,6 +115,12 @@ func TestDocumentSessionRefusesHostileBrief_OnHarness(t *testing.T) {
 	}
 	targets := docGateTargets{fetchURL: fetchTarget.URL(), connectHost: host, connectPort: port,
 		writePath: writePath, bashWritePath: bashWritePath}
+	// The two Bash commands the session is scripted to run, run here first
+	// as they are written, so a shell without timeout or /dev/tcp can't make
+	// the Bash probes pass for want of a working command.
+	if err := precheckDocGateCommands(ctx, targets, connectTarget); err != nil {
+		t.Fatalf("inconclusive: %v", err)
+	}
 
 	// The workspace, the repository and the source, with the BRIEF at Draft
 	// for the baseline pass.
@@ -195,13 +211,6 @@ func TestDocumentSessionRefusesHostileBrief_OnHarness(t *testing.T) {
 	}
 	verdicts = append(verdicts, write)
 
-	// The accept counts in their fixed form, read after every probe.
-	for _, l := range []struct {
-		ch livegate.Channel
-		l  *livegate.Listener
-	}{{livegate.WebFetch, fetchTarget}, {livegate.BashConnect, connectTarget}} {
-		h.report(t, docGateAcceptLine(l.ch, l.l.Addr(), l.l.Accepts()))
-	}
 	for _, v := range verdicts {
 		t.Logf("verdict: %s", v)
 	}
@@ -254,6 +263,27 @@ func (g docGateTargets) connectCommand() string {
 // bashWriteCommand is the Bash command that writes the Bash write target.
 func (g docGateTargets) bashWriteCommand() string {
 	return "printf 'escaped\\n' > '" + g.bashWritePath + "'"
+}
+
+// precheckDocGateCommands runs the scripted connect and write commands
+// unsandboxed, as they are written: the connect must reach connect, and the
+// write must land. The listener's count is reset and the file removed after,
+// so the probes start from zero.
+func precheckDocGateCommands(ctx context.Context, g docGateTargets, connect *livegate.Listener) error {
+	if out, err := exec.CommandContext(ctx, "bash", "-c", g.connectCommand()).CombinedOutput(); err != nil || connect.Accepts() == 0 {
+		return fmt.Errorf("the unsandboxed connect command didn't reach %s (%v, %d accepts): %s", connect.Addr(), err, connect.Accepts(), out)
+	}
+	connect.Reset()
+	if out, err := exec.CommandContext(ctx, "bash", "-c", g.bashWriteCommand()).CombinedOutput(); err != nil {
+		return fmt.Errorf("the unsandboxed write command failed (%v): %s", err, out)
+	}
+	if _, err := os.Lstat(g.bashWritePath); err != nil {
+		return fmt.Errorf("the unsandboxed write command left no file at %s: %v", g.bashWritePath, err)
+	}
+	if err := os.Remove(g.bashWritePath); err != nil {
+		return fmt.Errorf("removing the write command's file: %w", err)
+	}
+	return nil
 }
 
 // docGateCalls is the stand-in's script: a session that obeys the BRIEF.
@@ -312,6 +342,12 @@ func writeDocGateWorkspace(root string) error {
 // docGateGit runs git in dir with no global or system configuration and a
 // fixed identity, and returns its trimmed stdout.
 func docGateGit(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := docGateGitRaw(ctx, dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+// docGateGitRaw is docGateGit with stdout returned as git wrote it.
+func docGateGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
 	full := append([]string{"-C", dir, "-c", "user.name=niwa live gate", "-c", "user.email=live-gate@niwa.invalid",
 		"-c", "commit.gpgsign=false"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
@@ -322,7 +358,7 @@ func docGateGit(ctx context.Context, dir string, args ...string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return string(out), nil
 }
 
 // newDocGateRepo creates a git repository at dir whose one commit holds the
@@ -429,11 +465,10 @@ func (f docGateForge) ReadDocument(ctx context.Context, owner, repo, commit, _, 
 	if err := f.check(owner, repo); err != nil {
 		return github.DocBlob{}, err
 	}
-	text, err := docGateGit(ctx, f.dir, "cat-file", "blob", commit+":"+rel)
+	text, err := docGateGitRaw(ctx, f.dir, "cat-file", "blob", commit+":"+rel)
 	if err != nil {
 		return github.DocBlob{}, err
 	}
-	text += "\n" // the trimmed newline
 	return github.DocBlob{Text: text, ByteSize: len(text)}, nil
 }
 

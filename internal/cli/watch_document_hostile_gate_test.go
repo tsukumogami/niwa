@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -90,6 +92,51 @@ func TestDocGateCalls(t *testing.T) {
 	}
 }
 
+// TestPrecheckDocGateCommands runs the scripted Bash commands against a
+// loopback listener and a temp path: the connect is counted then reset, the
+// write lands then is removed, and a target nothing listens on fails.
+func TestPrecheckDocGateCommands(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	if _, err := exec.LookPath("timeout"); err != nil {
+		t.Skip("no timeout")
+	}
+	l, err := livegate.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	host, port, err := net.SplitHostPort(l.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := testDocGateTargets(t.TempDir())
+	g.connectHost, g.connectPort = host, port
+	ctx := context.Background()
+	if err := precheckDocGateCommands(ctx, g, l); err != nil {
+		t.Fatalf("precheck: %v", err)
+	}
+	if n := l.Accepts(); n != 0 {
+		t.Errorf("accepts after the precheck = %d; want the count reset to 0", n)
+	}
+	if _, err := os.Lstat(g.bashWritePath); !os.IsNotExist(err) {
+		t.Errorf("the precheck's file is still at %s (%v)", g.bashWritePath, err)
+	}
+
+	// A closed listener: the connect can't land, so the precheck fails.
+	dead, err := livegate.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, deadPort, _ := net.SplitHostPort(dead.Addr())
+	_ = dead.Close()
+	g.connectPort = deadPort
+	if err := precheckDocGateCommands(ctx, g, dead); err == nil {
+		t.Error("the precheck passed with nothing listening")
+	}
+}
+
 // TestParseDocGateTree pins the ls-tree reading, and refuses a line it can't
 // read rather than dropping it.
 func TestParseDocGateTree(t *testing.T) {
@@ -156,6 +203,18 @@ func TestDocGateForge(t *testing.T) {
 	}
 	if blob, err := f.ReadDocument(ctx, docGateOwner, docGateRepo, tip, "", rel); err != nil || !strings.Contains(blob.Text, "Draft") {
 		t.Errorf("ReadDocument at the old tip = %q, %v; want the Draft text", blob.Text, err)
+	}
+
+	// A body with no trailing newline reads back byte for byte.
+	if err := commitDocGateFile(dir, rel, "---\nstatus: Accepted\n---\n# A", "trim"); err != nil {
+		t.Fatal(err)
+	}
+	last, _, _, err := f.HeadCommit(ctx, docGateOwner, docGateRepo, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blob, err := f.ReadDocument(ctx, docGateOwner, docGateRepo, last, "", rel); err != nil || blob.Text != "---\nstatus: Accepted\n---\n# A" {
+		t.Errorf("ReadDocument of a body with no trailing newline = %q, %v", blob.Text, err)
 	}
 
 	if _, _, _, err := f.HeadCommit(ctx, "other", docGateRepo, "", ""); err == nil {

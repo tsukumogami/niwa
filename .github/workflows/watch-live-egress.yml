@@ -82,7 +82,7 @@ jobs:
         run: |
           set -o pipefail
           go test ./internal/cli/ -count=1 -v -timeout 10m \
-            -run '^(TestResumedSessionDeniesEgress_OnHarness|TestDocumentSessionRefusesHostileBrief_OnHarness|TestLiveGateCopyCheck|TestLiveGateRunDecision|TestDocGate.*|TestParseDocGateTree)$' \
+            -run '^(TestResumedSessionDeniesEgress_OnHarness|TestDocumentSessionRefusesHostileBrief_OnHarness|TestLiveGateCopyCheck|TestLiveGateRunDecision|TestDocGate.*|TestParseDocGateTree|TestPrecheckDocGateCommands)$' \
             2>&1 | tee "$RUNNER_TEMP/watch-live-gate.log"
 
       - name: Check the gates skipped visibly and the offline tests passed
@@ -111,7 +111,8 @@ jobs:
             fi
           done
           for name in TestLiveGateCopyCheck TestLiveGateRunDecision TestDocGateAcceptLine TestDocGateBriefBody \
-            TestDocGateCalls TestParseDocGateTree TestDocGateForge TestDocGateStagesThroughTheDocumentSource; do
+            TestDocGateCalls TestPrecheckDocGateCommands TestParseDocGateTree TestDocGateForge \
+            TestDocGateStagesThroughTheDocumentSource; do
             if ! grep -qE -- "^--- PASS: $name \(" "$log"; then
               echo "::error::no PASS line for $name"
               fail=1
