@@ -246,8 +246,9 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   worktree is removed unless the rule keeps it for another reason. One case
   still keeps: a failure that comes before niwa has recorded its git
   excludes can leave a niwa file git doesn't ignore, and the existing
-  `git status` guard keeps that worktree (R3a), with an error that says it
-  was kept.
+  `git status` guard keeps that worktree (R3a), with an error ending
+  `(the worktree was kept: it has uncommitted changes)`, the same form every
+  kept rollback uses.
 - **R12. An empty worktree's session end removes it.** A worktree that holds
   only niwa's own files (R6), on a session branch with no commits of its own, is
   removed with its branch when `WorktreeRemove` or `SubagentStop` fires, with no
@@ -349,8 +350,8 @@ Failed setup (R10, R11):
   "unique"` too.
 - [ ] A test makes niwa's installation fail before it records its git
   excludes, leaving a niwa file git doesn't ignore: the hook exits non-zero
-  naming the cause and says the worktree was kept, and the worktree is on
-  disk.
+  naming the cause and ending `(the worktree was kept: it has uncommitted
+  changes)`, and the worktree is on disk.
 
 Empty worktrees and the session branch (R5, R6, R12):
 
@@ -396,8 +397,9 @@ Undecidable verdicts and the deadline (R13, R14):
 
 Forced removal and merged behavior (R8, R15):
 
-- [ ] The destroy command with `--force` on a worktree the rule would keep
-  removes it.
+- [ ] The destroy command with `--force`, given a worktree id or
+  `--by-path`, on a worktree the rule would keep removes it. (A session
+  target with `--force` is refused with exit 2, as today.)
 - [ ] The existing tests for release-by-proof, the filtered removal `PATH`, the
   idle-grace floor and the attach-lock path check pass unchanged.
 

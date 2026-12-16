@@ -311,7 +311,7 @@ Key assumptions:
 
 The cli passes `EvaluateWorktree` a `func(rel string) bool` that answers "is
 this niwa's file, unchanged", for a path relative to the worktree. It is
-built by a new `worktree.BaselineMatcher(worktreePath, files map[string]string)`,
+built by a new `worktree.BaselineMatcher(ctx, worktreePath, files map[string]string)`,
 which fingerprints the file at that path now with the same `fingerprintFile`
 code that wrote the record and compares; a path not in the map, or one that
 can't be read, is false. `removal` sees only the function, so its import
@@ -452,7 +452,8 @@ Which failure points remove and which keep, with nothing else in the way:
 | Failure point | Outcome | Why |
 |---|---|---|
 | Steps 1 to 3, niwa's files already covered by the clone's git excludes | removed | the rollback-time baseline covers every file; `git status` is clean |
-| Steps 1 to 4, a niwa file not yet covered by the excludes (step 4 records them) | kept, error says kept | `DestroySession`'s `git status` guard sees an untracked file; the rollback doesn't force past it (R3a) |
+| The workspace configuration can't be loaded (`applyContentToWorktree` fails before step 1) | kept, error names the configuration | the verdict can't read the removal settings, so it fails toward keeping (R13) |
+| Steps 1 to 4, a niwa file not yet covered by the excludes (step 4 records them) | kept, `(the worktree was kept: it has uncommitted changes)` | `DestroySession`'s `git status` guard sees an untracked file; the rollback doesn't force past it (R3a) |
 | The boundary callback (fingerprint failed or timed out) | removed | as for steps 1 to 3; step 4 has run, so `git status` is clean |
 | Step 5, a hook script failed, nothing changed since the boundary | removed | the diff is empty and the verdict, with the boundary baseline, lets it go |
 | Step 5, a hook script failed after changing any file | kept, setup-output line | R10, whatever `ignored_files` says |
@@ -666,9 +667,9 @@ with "git's worktree listing has no entry for this worktree", and a listing
 that can't be read keeps as it does now.
 
 **`internal/worktree/unchanged.go` (changed).**
-- `BaselineMatcher(worktreePath string, files map[string]string) func(rel string) bool`,
+- `BaselineMatcher(ctx context.Context, worktreePath string, files map[string]string) func(rel string) bool`,
   which fingerprints a path with `fingerprintFile` and compares it with
-  `files[rel]`; a missing key or a read error is false.
+  `files[rel]`; a missing key, a read error or an expired `ctx` is false.
 - `RecordIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath, git) error`,
   the body of today's cli `recordIgnoredBaseline`, and
   `RefreshIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath string, written []string, git) error`,
@@ -681,10 +682,18 @@ that can't be read keeps as it does now.
   hashes, to the ignored-file fingerprints, and a `Diff` that returns the
   sorted added, removed and changed paths.
 
-`fingerprintFile` opens files with `O_NOFOLLOW` and `O_NONBLOCK` and reads
-only regular files, so a FIFO or a link swapped in can't hang or redirect
-the read; a link is fingerprinted by its target text. The format stays
-private to this package.
+`fingerprintFile` changes. Today it calls `os.Lstat` and then a plain
+`os.Open`, so a FIFO or a link swapped in between the two is opened and
+followed, and the read takes no context, so the verdict's deadline can't
+stop it. It becomes: `Lstat`; for a link, the target text as now; for a
+regular file, an open with `O_NOFOLLOW` and `O_NONBLOCK`, an `Fstat` of
+the opened descriptor that must still be a regular file with the same
+device and inode the `Lstat` saw (otherwise the fingerprint is an error,
+which reads as changed), and a copy that checks `ctx` between 64 KiB
+chunks. It takes a `ctx`; `FingerprintIgnoredFiles` and
+`WorktreeUnchanged` pass theirs. The fingerprint text for an unchanged
+file is the same as today, so existing records still match. The format
+stays private to this package.
 
 **`internal/cli/worktree_verdict.go` (new).**
 `func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, keptReason string)`.
@@ -694,7 +703,7 @@ line's text after the worktree name, which the rollback puts in its
 It loads the workspace configuration (an unreadable one, or invalid removal
 settings, keeps with that reason), builds `newRemovalEnv` and
 `removalPolicy(cfg, env)` as `keptByRule` does, builds the query with
-`st.EffectiveBranchName()` and `worktree.BaselineMatcher(st.WorktreePath, baseline)`
+`st.EffectiveBranchName()` and `worktree.BaselineMatcher(ctx, st.WorktreePath, baseline)`
 (nil when `baseline` is nil), runs `EvaluateWorktree` under
 `context.WithTimeout(deadline)`, and on a keep prints each line from
 `keptUnitLines(<name>, verdict)` through `reportKeptUnit`, so the name and
@@ -716,7 +725,13 @@ shorten.
 call `worktreeVerdict` per worktree and pass the returned `SweptWorktree` to
 `DestroySession`; a keep leaves that record active, the loop goes on to the
 next worktree, and the command returns an error once all were tried, so it
-exits non-zero if any was kept (R8). With `--force` nothing changes. In the
+exits non-zero if any was kept (R8). `destroySessionWorktrees` has no
+forced branch: a session target with `--force` is refused with exit 2
+before it runs, and it always calls `DestroySession` with `force=false`, so
+it always asks the verdict. `--force` reaches only `destroyOneWorktree`
+(a worktree id or `--by-path`), which keeps today's forced path unchanged:
+the discarding remover, or `GoneWorktreeRemover` when the worktree
+directory is already gone. In the
 same file, `runSessionCreate` calls `worktree.RecordIgnoredBaseline` after a
 successful install, `runSessionApply` calls `RefreshIgnoredBaseline` with
 the paths it wrote, and `applyContentToWorktree` gains a
@@ -745,7 +760,11 @@ or with no boundary, it calls `worktreeVerdict` with a baseline (the
 boundary's files, or the rollback-time fingerprint's when there is no
 boundary) and removes through the swept remover. `DestroySession` runs
 without force, so its `git status` guard still keeps a niwa file git
-doesn't ignore yet, and the error then says the worktree was kept. Tests pin
+doesn't ignore yet. That keep's error changes from today's
+`(worktree retained: it has uncommitted changes)` to
+`(the worktree was kept: it has uncommitted changes)`, so every kept
+rollback ends the same way; the stderr notice that says it is "retaining
+it" stays. Tests pin
 that a failure at the boundary, and one inside niwa's install with every
 file ignored, removes the worktree, so a later niwa write in that window
 would show up as a failing test rather than a silent keep.
