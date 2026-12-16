@@ -91,6 +91,27 @@ func TestDecideStopUnconfirmedSaysWhatTheStopDid(t *testing.T) {
 		f.assertNothingRecorded(t)
 	})
 
+	t.Run("claude stop fails, then the listing fails", func(t *testing.T) {
+		f := setupDecide(t)
+		probeDecideStop(t, f, nil)
+		stopSessionFunc = func(context.Context, string) error { return errors.New("no such session") }
+		decideListProcesses = func(context.Context, string, string) *removal.Listing {
+			return &removal.Listing{Err: errors.New("ps failed")}
+		}
+		_, _, err := runDecide(t, false, decideTestHandle, "accept")
+		if decideWord(err) != decideStopUnconfirmed {
+			t.Fatalf("err = %v, want stop-unconfirmed", err)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "claude stop failed") || !strings.Contains(msg, "killed none of the session's processes") {
+			t.Errorf("the refusal doesn't say claude stop failed and nothing was killed: %v", err)
+		}
+		if strings.Contains(msg, "left as it is") {
+			t.Errorf("the refusal says the session was left as it is after a claude stop that ran: %v", err)
+		}
+		f.assertNothingRecorded(t)
+	})
+
 	t.Run("the listing fails with no claude stop and no kill", func(t *testing.T) {
 		f := setupDecide(t)
 		stopped := false
