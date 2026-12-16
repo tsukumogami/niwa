@@ -58,6 +58,13 @@ type CopyOptions struct {
 	// DeniedNames, when set, refuses an entry whose path relative to the
 	// copied tree it reports. A store copy sets it to IsDeniedStoreName.
 	DeniedNames func(rel string) bool
+	// LeaveOut, when set, is asked before DeniedNames about each entry, with
+	// the directory open as dirfd, the entry's name in it and its path
+	// relative to the copied tree. An entry it reports is neither copied nor
+	// refused. A store copy sets it to IsKotoStoreSeedAt, so the config
+	// niwa seeds stays out of the copy and nothing else under its name gets
+	// past DeniedNames.
+	LeaveOut func(dirfd int, name, rel string) bool
 }
 
 // CopyStats counts what CopyTree did: regular files copied, their bytes, and
@@ -161,6 +168,9 @@ func (c *treeCopy) copyDir(srcfd int, dst, rel string, depth int) error {
 	}
 	for _, name := range names {
 		r := filepath.Join(rel, name)
+		if c.o.LeaveOut != nil && c.o.LeaveOut(srcfd, name, r) {
+			continue
+		}
 		if c.o.DeniedNames != nil && c.o.DeniedNames(r) {
 			return fmt.Errorf("%w: %s is a name the store may not hold", ErrTampered, r)
 		}
@@ -257,8 +267,10 @@ func displayRel(rel string) string {
 }
 
 // CheckStoreTree walks a store directory without following links and reads
-// no file contents. A link, a non-regular file, a file with other hard links
-// or a denied name is ErrTampered, and so is any entry under a session's
+// no file contents but the seeded config's. A link, a non-regular file, a
+// file with other hard links or a denied name is ErrTampered, except for the
+// config Create seeds when it is still exactly that file, and so is any
+// entry under a session's
 // ctx/koto/aimed/ directory: an answer, reversal or settle already aimed at a
 // question. More than CopyMaxFiles entries is ErrCopyLimit.
 func CheckStoreTree(dir string) error {
@@ -278,6 +290,9 @@ func CheckStoreTree(dir string) error {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, path)
+		if rel == KotoStoreSeedName && isKotoStoreSeedFile(path) {
+			return nil
+		}
 		if isDeniedStoreName(rel) {
 			return fmt.Errorf("%w: %s is a name the store may not hold", ErrTampered, rel)
 		}
