@@ -34,6 +34,7 @@ var (
 	dispatchLevel         string
 	dispatchLevelSet      bool
 	dispatchGrants        []string
+	dispatchGrantReasons  []string
 	dispatchRoles         []string
 	dispatchParentFrom    string
 	dispatchParentFromSet bool
@@ -45,6 +46,7 @@ var (
 const (
 	dispatchLevelFlagUsage   = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
 	dispatchGrantFlagUsage   = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
+	dispatchGrantReasonUsage = "give the reason for an authority this dispatch names with --grant, as <authority>=<text>; repeatable, once per authority, and optional. The session sees the text as operator text in its authority block, and show and check print it, so never put a credential in it. A reason grants nothing"
 	dispatchRoleFlagUsage    = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
 	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
 	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
@@ -169,7 +171,7 @@ func checkMachineAuthority(gc *config.GlobalConfig, cfgPath string) error {
 // the usage word under --json. Whether a well-formed name is one the policy
 // knows, or a level within the ceiling, is decided later by authority.Resolve
 // and keeps failed.
-func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (authority.Request, error) {
+func parseDispatchRequest(level string, levelSet bool, grants, roles, reasonValues []string) (authority.Request, error) {
 	var req authority.Request
 	if levelSet && strings.TrimSpace(level) == "" {
 		return req, dispatchUsage(refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", ")))
@@ -195,7 +197,45 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (
 		return req, dispatchUsage(refuse("--role: %v", err))
 	}
 	req.Roles = r
+	reasons, err := parseGrantReasons(reasonValues, req.Grants)
+	if err != nil {
+		return req, dispatchUsage(err)
+	}
+	req.Reasons = reasons
 	return req, nil
+}
+
+// parseGrantReasons reads the --grant-reason values, each <authority>=<text>
+// split at the first '='. A reason pairs with a --grant on the same
+// dispatch: one naming an authority this dispatch doesn't --grant (a role's
+// authority included, since a role gives its own reason) is refused, and so
+// is a second reason for the same authority. The text is kept as typed; it is
+// cleaned where it is stored (authority.WithReasons). An empty text is no
+// reason, so no flag value ever makes a reason required.
+func parseGrantReasons(values []string, grants []authority.Authority) (map[authority.Authority]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	out := make(map[authority.Authority]string, len(values))
+	for _, v := range values {
+		name, text, ok := strings.Cut(v, "=")
+		name = strings.TrimSpace(name)
+		if !ok {
+			return nil, refuse("--grant-reason %q has no '='; write it as <authority>=<text>", authority.CleanText(v))
+		}
+		if !authority.ValidName(name) {
+			return nil, refuse("--grant-reason: %q is not an authority name; write it as <authority>=<text>", authority.CleanText(name))
+		}
+		a := authority.Authority(name)
+		if !slices.Contains(grants, a) {
+			return nil, refuse("--grant-reason %s has no --grant %s on this dispatch to pair with; a reason pairs with a --grant on the same dispatch (a role's authorities take the role's own reason)", name, name)
+		}
+		if _, dup := out[a]; dup {
+			return nil, refuse("--grant-reason %s is given twice; give one reason per authority", name)
+		}
+		out[a] = text
+	}
+	return out, nil
 }
 
 // parseMCPServerFlags reads the --mcp-server values: each a name, or a comma
@@ -254,7 +294,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	if err != nil {
 		return nil, authorityRefusal{err}
 	}
-	req, err := parseDispatchRequest(dispatchLevel, dispatchLevelSet, dispatchGrants, dispatchRoles)
+	req, err := parseDispatchRequest(dispatchLevel, dispatchLevelSet, dispatchGrants, dispatchRoles, dispatchGrantReasons)
 	if err != nil {
 		return nil, err
 	}
@@ -1037,15 +1077,13 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 // route that writes role reasons fills that field (config parsing) and a
 // route that writes dispatch reasons fills ReasonInputs.Dispatch here.
 //
-// Today no route gives a reason, so it returns none (authority.ReasonNone,
-// with an empty reason) for every authority, and every authority is still
-// held: a reason never widens or narrows a grant. A dispatch-flag route
-// would fill ReasonInputs.Dispatch from the request; a role route would fill
-// Policy.RoleReasons, which this already reads and which the check reads
-// live.
+// Two routes give a reason: --grant-reason fills req.Reasons, for an
+// authority --grant names on the same dispatch, and a role's reason key fills
+// Policy.RoleReasons. Both are optional: an authority neither gives a reason
+// for gets none (authority.ReasonNone, with an empty reason), and every
+// authority is still held: a reason never widens or narrows a grant.
 func grantReasons(policy authority.Policy, req authority.Request, grant []authority.GrantEntry) map[authority.Authority]authority.GrantReason {
-	// No dispatch flag carries a reason yet, so req gives no Dispatch reasons.
-	in := authority.ReasonInputs{Roles: policy.RoleReasons}
+	in := authority.ReasonInputs{Dispatch: req.Reasons, Roles: policy.RoleReasons}
 	out := make(map[authority.Authority]authority.GrantReason, len(grant))
 	for _, g := range grant {
 		out[g.Authority] = in.For(g)

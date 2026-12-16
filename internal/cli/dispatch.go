@@ -62,6 +62,7 @@ func init() {
 	// an empty entry, is authority.ParseNameList's alone.
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchLevel, &dispatchLevelSet}, "level", dispatchLevelFlagUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchGrants, "grant", nil, dispatchGrantFlagUsage)
+	dispatchCmd.Flags().StringArrayVar(&dispatchGrantReasons, "grant-reason", nil, dispatchGrantReasonUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)

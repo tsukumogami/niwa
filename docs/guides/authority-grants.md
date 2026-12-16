@@ -19,8 +19,8 @@ worker after a resume, a clear or a compaction: its parent, where a step it
 can't take goes, its level, its permission mode, each authority it holds and
 the rules for using them. Each authority can carry a reason, and
 [Grant reasons](#grant-reasons) covers the keys that hold it, which reason
-wins, who can see one, and where a reason will be written, which is decided
-but not yet built.
+wins, who can see one, and where a reason is written: a role's `reason` key
+or `niwa dispatch --grant-reason`.
 
 None of this needs koto, the workflow engine for coding agents. A host with niwa alone declares, records and reads
 authority, and no part of the record or the lookup reads anything koto
@@ -116,7 +116,9 @@ After that, `niwa dispatch --role coordinator "<task>"` launches a session
 whose record holds all three. A role name matches `^[a-z][a-z0-9-]{0,63}$`.
 A role may name an authority outside the ceiling, since the machine can
 narrow the ceiling further and the check happens when the role is granted. A
-role with an empty `authorities` list is valid and grants nothing.
+role with an empty `authorities` list is valid and grants nothing. A role can also
+carry an optional `reason` key, the reason it gives for each authority it
+grants (see [Where a reason is written](#where-a-reason-is-written)).
 
 ### The overlay
 
@@ -220,12 +222,13 @@ each with `level`, `grant` and `source` (`workspace`, `default` or
 
 ## Dispatching with a level and a grant
 
-`niwa dispatch` takes four authority flags:
+`niwa dispatch` takes five authority flags:
 
 | Flag | Meaning |
 |------|---------|
 | `--level <level>` | narrow the level for this one dispatch |
 | `--grant <authority>` | grant one authority; repeatable |
+| `--grant-reason <authority>=<text>` | the reason for an authority `--grant` names on the same dispatch; optional, once per authority (see [Where a reason is written](#where-a-reason-is-written)) |
 | `--role <name>` | grant every authority the role names; repeatable |
 | `--parent-from <abs dir>` | name the dispatcher's instance when dispatch runs from somewhere else |
 
@@ -1720,10 +1723,11 @@ mode it's actually running with.
 ### What the block says
 
 A bound session's block, from niwa's test fixtures. The fixture gives two of
-its authorities a reason, to show how a given reason renders; no route
-writes one yet (see [Where a reason will be written: decided, not yet
-built](#where-a-reason-will-be-written-decided-not-yet-built)), so on a real
-worker today every `Authority:` line ends in `reason: not given`.
+its authorities a reason, to show how a given reason renders; on a real
+worker an authority gets one only when its role's declaration or the
+dispatch gave one (see [Where a reason is
+written](#where-a-reason-is-written)), and every other `Authority:` line
+ends in `reason: not given`.
 
 ```text
 niwa authority (read again with: niwa authority check)
@@ -1928,11 +1932,17 @@ since that answer then has no recorded mode, the block's line reads
 niwa can't tell what the launch passed.
 
 The block a resume or retask sends in a Codex worker's prompt follows the
-same rule. Its mode comes from the launch record the wake keeps, through the
-same check of the agent's accepted modes that `niwa authority check` applies.
-When there's no launch record, or the stored mode isn't one the agent takes,
-the line reads `Permission mode: unknown from unrecorded`, never `none passed`
-and never the raw stored value.
+same rule, though the two take the mode from different places. A retask
+wakes the worker in the mode it already runs in (it refuses when current
+policy is stricter), so its block's mode comes from the launch record the
+wake keeps, through the same check of the agent's accepted modes that
+`niwa authority check` applies. When there's no launch record, or the stored
+mode isn't one the agent takes, the line reads
+`Permission mode: unknown from unrecorded`, never `none passed` and never
+the raw stored value. A resume relaunches the worker, and when current policy
+gives a stricter mode than the recorded one it relaunches in that stricter
+mode and says so on stderr. Its block names the mode it relaunches with, the
+downgraded one included, not the mode the record held before.
 
 ### The record and the agent write deny list
 
@@ -2037,10 +2047,10 @@ block uses minus the quoting (one line, no control or format characters, at
 most 200 characters), and one that cleans to nothing counts as not given and
 gives way to the next.
 
-A reason is optional everywhere. No route writes one yet, so today every
-entry niwa writes reads `"reason": ""` and `"reason_source": "none"`, and
-every block line reads `reason: not given`. Every authority still reads as
-held.
+A reason is optional everywhere. An entry nothing gave a reason for reads
+`"reason": ""` and `"reason_source": "none"`, and its block line reads
+`reason: not given`, with no warning and no refusal. Every authority still
+reads as held.
 
 The check document's top-level `reason`, which a `record-unusable` or
 `not-dispatched` answer carries (`record-missing`, `no-mapping` and the
@@ -2117,11 +2127,10 @@ The same record's `grant` under `show --json`:
 ```
 
 And a bound `check --json` answer whose dispatch gave `merge-pr` a reason.
-The reason comes from niwa's test fixtures, to show how a given reason
-appears; no route writes one yet (see [Where a reason will be written:
-decided, not yet
-built](#where-a-reason-will-be-written-decided-not-yet-built)), so on a real
-worker today every entry reads `"reason": ""` and `"reason_source": "none"`:
+The reason comes from niwa's test fixtures; on a real worker it's what
+`--grant-reason merge-pr=...` gave at dispatch (see [Where a reason is
+written](#where-a-reason-is-written)), and an entry nothing gave a reason
+for reads `"reason": ""` and `"reason_source": "none"`:
 
 ```json
 "grant": [
@@ -2152,38 +2161,81 @@ live, so they print what the role gives now. Change a role's reason and the
 two differ for every session dispatched before the change. A reason given on
 the dispatch is stored and reads the same in both.
 
-### Where a reason will be written: decided, not yet built
+### Where a reason is written
 
-Where a reason is written, and how it reaches a successor, are decided, but
-niwa doesn't build either yet; the work is tracked in niwa#1028. Storage,
-the block, `show`, `check` and the precedence rule above don't change when
-it lands. The routes plug into the one place a dispatch's authority
-resolution computes each entry's reason, which today returns `none` for
-every authority.
+A reason is written in one of two places, and both are optional.
 
-A reason will be written in one of two places:
+A role's declaration gives a reason for every authority the role grants, in
+a `reason` key beside `authorities`:
 
-- A reason key in a role's declaration, giving the reason for each
-  authority the role grants. Since niwa refuses an unknown key inside
-  `[authority]`, a niwa older than the one that adds the key refuses a
-  workspace config that holds it.
-- A dispatch flag paired with `--grant`, giving a reason for each authority
-  granted on that dispatch.
+```toml
+[authority.roles.coordinator]
+authorities = ["merge-pr", "close-issue", "cut-release"]
+reason = "lands the lane's reviewed work"
+```
 
-The brief isn't a route: a reason written only in a brief's text never
-reaches the record, the block or `check`.
+The key is read from the base workspace config only, like the role itself.
+It must be a string. Any other value is an invalid value naming
+`[authority.roles.<name>] reason`, and dispatch and the authority commands
+refuse it the way they refuse any invalid `[authority]` value. A role with
+no `reason` key, or `reason = ""`, gives none. `check` resolves a role's
+reason live, the way it resolves the role's grant, so a change to the key
+reaches every running session dispatched under the role without a
+re-dispatch. `reason` is accepted only in a role table. Under
+`[authority.root]` or in an overlay's `[authority]` it's still an unknown key,
+with the same message as before. A misspelt key inside a role table is
+refused too, and its message now lists `authorities, reason` as the accepted
+values.
 
-A reason stays optional everywhere. A grant without one gets no warning and
-no refusal; its entry reads `"reason_source": "none"` and its `Authority:`
-line ends in `reason: not given`, and the authority still reads as held.
+A niwa older than the one that added the key refuses a workspace config that
+holds it, with `invalid [authority.roles.<name>] key "reason"; accepted
+values are authorities`. Update niwa on every host that reads the
+workspace config before you add a role reason.
+
+A direct grant takes its reason from the dispatch, through
+`--grant-reason <authority>=<text>`:
+
+```bash
+niwa dispatch --grant close-issue \
+  --grant-reason "close-issue=closes the issues its pull requests fixed" \
+  "the task"
+```
+
+The flag is repeatable, once per authority, and splits at the first `=`.
+It pairs with `--grant` on the same dispatch, and dispatch refuses it, with
+nothing launched, in these cases:
+
+- it names an authority this dispatch doesn't `--grant`, a role's
+  authority included, since a role gives its own reason;
+- it gives the same authority twice;
+- it has no `=`;
+- its authority isn't an authority name.
+
+An empty text after the `=` gives none. The reason is stored in the record
+at dispatch, so `show` and `check` read the same text for it.
+
+When both give one for the same entry, the dispatch's reason wins (see
+[The `reason` and `reason_source` keys](#the-reason-and-reason_source-keys)).
+Either way the reason is cleaned before anything stores or prints it. The
+block puts it in quotes and labels it operator text. It grants nothing:
+text that names another authority, or looks like one of the block's own
+lines, changes no entry.
+
+A reason is never required. A role without the key and a `--grant` without
+`--grant-reason` dispatch, check, resume and hand over exactly as they did
+before reasons existed, with no warning, and their entries read
+`"reason_source": "none"`.
 
 A successor coordinator gets its reasons the same two ways. A role reason
-needs nothing passed on, since `check` resolves it live for every session
-dispatched under the role. A dispatch reason is passed through the dispatch
-flag, the way a coordinating skill that dispatches its successor already
-passes `--grant` from its own check answer.
+needs nothing passed on: the successor is dispatched under the same role,
+and `check` resolves the role's current reason for it. A dispatch reason is
+passed through the flag. The session handing over its seat reads each
+`grant` entry whose `reason_source` is `dispatch` from its own
+`niwa authority check --json`, and passes it as `--grant-reason` beside the
+`--grant` it already passes for that authority.
 
-Until that work lands, every reason reads `not given`.
+The brief isn't a route. A reason written only in a brief's text never
+reaches the record, the block or `check`.
 
 ### Who can see a reason
 
