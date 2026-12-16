@@ -173,8 +173,10 @@ func (r grantResolver) passable(id string, seen map[string]bool) []authority.Aut
 	} else {
 		var cap *authority.DispatcherCap
 		for _, d := range ids {
+			// A dispatcher whose share can't be read (no record, no copy,
+			// no dispatchers of its own) bounds the right to nothing.
 			held, ok := r.held(d, path)
-			if !ok {
+			if !ok || held == nil {
 				return nil
 			}
 			cap = intersectCaps(cap, &authority.DispatcherCap{Held: held.Held})

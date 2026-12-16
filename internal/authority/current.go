@@ -135,9 +135,9 @@ func dispatchReasons(grant []GrantEntry) map[Authority]string {
 // RecordedHeld is what rec's dispatch holds by its record alone, with no cap
 // from its dispatchers: the stored grant's authorities, plus every authority
 // p gives the roles the change member lists, minus what is withheld, in R3
-// order. An entry whose only sources are pass-on sources is never held by the
-// record alone: only a live dispatcher can confirm it. The never-wider check falls back to it when it can't establish a
-// dispatch's dispatchers. A changed record's top level stops listing role
+// order. An entry whose only sources are pass-on sources is never held by
+// the record alone: only a live dispatcher can confirm it. The never-wider
+// check falls back to it when it can't establish a dispatch's dispatchers. A changed record's top level stops listing role
 // sources once anything is withheld, so the stored grant alone would drop
 // what the session holds through its roles; without the change member this is
 // the stored grant's authorities, as it always was.

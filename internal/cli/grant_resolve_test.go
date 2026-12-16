@@ -449,3 +449,29 @@ func TestDispatchRollbackRemovesTheCopy(t *testing.T) {
 		t.Errorf("the rollback left %d copies behind", len(entries))
 	}
 }
+
+func TestPassableIsEmptyWhenTheCarriersDispatcherIsGone(t *testing.T) {
+	// A dispatched B with --pass-on merge-pr; A's instance is gone with no
+	// copy kept and no dispatchers of its own, so nothing bounds B's right:
+	// B passes nothing on, and reading it doesn't fail.
+	w := newShowWorkspace(t, policyBefore)
+	writeEntry(t, w.root, dispatchA, "ws-a", noLink, noLink)
+	writeEntry(t, w.root, dispatchB, "ws-b", noLink, lineage.Link{ID: dispatchA, Source: lineage.SourceHanded})
+	inst := w.instance(t, "ws-b")
+	b := showRecord(dispatchB, authority.Autonomous, authority.LayerWorkspace)
+	b.ParentDispatchID, b.ParentDispatchSource = dispatchA, authority.ParentSourceAnchor
+	b.PassOn = []authority.PassOnEntry{{Authority: authority.MergePR, Since: "2026-12-16T00:00:00Z"}}
+	writeShowRecord(t, inst, b)
+	writeCopy(t, w.root, b)
+	policy, _, err := loadAuthorityPolicy(w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := grantResolver{root: w.root, policy: policy}
+	if _, ok := r.held(dispatchA, map[string]bool{}); !ok {
+		t.Skip("held no longer reads a gone dispatcher as found")
+	}
+	if got := r.passable(dispatchB, map[string]bool{}); len(got) != 0 {
+		t.Errorf("passable = %v, want nothing while the dispatcher's share can't be read", got)
+	}
+}
