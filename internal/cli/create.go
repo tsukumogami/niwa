@@ -127,19 +127,27 @@ const maxInstanceNameClaims = 100
 // computeInstanceName returns it: each caller already decides what an
 // existing directory under that name means.
 //
+// Before it scans, a numbered claim removes the directories killed creates
+// left (reclaimDeadClaims), and the directory it claims gets a marker naming
+// this process (writeClaimMarker); create_claim.go says why removing one is
+// safe only on that marker's proof (issue #1094).
+//
 // claimed reports whether this call created the directory.
 func claimInstanceName(configName, customName, sep, workspaceRoot string) (name string, claimed bool, err error) {
 	if customName != "" {
 		name, err := computeInstanceName(configName, customName, sep, workspaceRoot)
 		return name, false, err
 	}
+	reclaimDeadClaims(configName, workspaceRoot)
 	for i := 0; i < maxInstanceNameClaims; i++ {
 		name, err := computeInstanceName(configName, customName, sep, workspaceRoot)
 		if err != nil {
 			return "", false, err
 		}
-		err = os.Mkdir(filepath.Join(workspaceRoot, name), 0o755)
+		dir := filepath.Join(workspaceRoot, name)
+		err = os.Mkdir(dir, 0o755)
 		if err == nil {
+			writeClaimMarker(dir)
 			return name, true, nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
