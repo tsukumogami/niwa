@@ -228,6 +228,24 @@ func (s KotoStore) seedConfig() error {
 	return nil
 }
 
+// HasSeed reports whether live/ holds the config Create seeds, checked as
+// isKotoStoreSeedFile checks it. It writes nothing. A store without it was
+// staged by a niwa older than the seed, or its config.toml was changed: its
+// session's koto can't read its config, and niwa never seeds an existing
+// store after the fact, since a late seed would look like one written at
+// staging.
+func (s KotoStore) HasSeed() bool {
+	return isKotoStoreSeedFile(filepath.Join(s.Live, KotoStoreSeedName))
+}
+
+// UnseededStoreReason says why a document session whose store fails HasSeed
+// can't go on, and what clears it. Every such store was staged before
+// niwa watch decide's settings check took its current form too, so decide
+// refuses the session as store-tampered whatever its config holds.
+func (s KotoStore) UnseededStoreReason() string {
+	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard --source " + SourceDocuments + " to clear it"
+}
+
 // isKotoStoreSeedFile reports whether path is the config Create seeds: a
 // regular file with no other hard links, holding exactly kotoStoreSeed. The
 // final component is never followed.

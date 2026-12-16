@@ -1360,6 +1360,13 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		return
 	}
 	if stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		// A store staged before the config seed is kept like any live one,
+		// since its session is still listed, but the line says it can't go
+		// on and what clears it.
+		if storeOK && !store.HasSeed() {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, store.UnseededStoreReason())
+			return
+		}
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session is waiting on its acceptance question\n", label, h)
 		return
 	}
