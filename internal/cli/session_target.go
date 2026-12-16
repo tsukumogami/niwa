@@ -95,6 +95,15 @@ type sessionCandidate struct {
 // An empty argument, or one that starts with '-', is a usage error, refused
 // before either store is read. A launch store that fails its checks, or a
 // store that can't be read, refuses with invalid-record.
+//
+// A launch record that fails its file checks (ErrLaunchRecordUnchecked) is
+// listed but never read, so it can't be matched by what it holds. It refuses
+// with invalid-record, naming the record, whenever it may be the target's:
+// when the argument is its dispatch id, when nothing else matches (as resume
+// refuses, uncheckedRecordsRefusal), and when the session matched has a
+// session record but no launch record and the failing record is the one its
+// dispatch id names, or it has no dispatch id to tell. No verb goes on from
+// a session record alone while its launch record is unsafe to read.
 func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	if arg == "" {
 		return sessionCandidate{}, &usageRefusal{err: usageError("niwa: error: %s needs a target", verb)}
@@ -104,6 +113,7 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	}
 
 	var records []workspace.LaunchRecord
+	var unchecked []uncheckedRecord
 	switch err := workspace.CheckLaunchStore(root); {
 	case err == nil:
 		entries, err := workspace.ListLaunchRecords(root)
@@ -115,6 +125,7 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 				records = append(records, e.Record)
 			}
 		}
+		unchecked = uncheckedRecords(entries)
 	case errors.Is(err, fs.ErrNotExist):
 		// No launch store: sessions come from their session records alone.
 	default:
@@ -125,11 +136,22 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 		return sessionCandidate{}, workerRefuse(verb, arg, retaskInvalidRecord, "reading the session store: %v", err)
 	}
 
+	// A record that fails its file checks is never read, so the only thing
+	// known about it is the dispatch id its file is named for.
+	for _, b := range unchecked {
+		if b.id == arg {
+			return sessionCandidate{}, uncheckedRecordRefusal(verb, arg, b)
+		}
+	}
+
 	canonRoot := workspace.CanonicalPath(root)
 	candidates := joinSessionCandidates(canonRoot, mappings, records)
 	matched := matchSessionCandidates(canonRoot, candidates, arg)
 	switch len(matched) {
 	case 0:
+		if err := uncheckedRecordsRefusal(verb, arg, unchecked); err != nil {
+			return sessionCandidate{}, err
+		}
 		return sessionCandidate{}, workerRefuse(verb, arg, retaskUnknownTarget, "no session record or launch record names it")
 	case 1:
 	default:
@@ -142,6 +164,22 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	}
 
 	c := candidates[matched[0]]
+	if c.Launch == nil && len(unchecked) > 0 {
+		// A session record joins its launch record by session id, then by
+		// dispatch id. A record that failed its checks was never read, so
+		// only its file name can be joined: when it is this session's
+		// dispatch id, the session's launch record is that one. A session
+		// record with no dispatch id could join any of them by session id,
+		// so it refuses naming them all.
+		if c.DispatchID == "" {
+			return sessionCandidate{}, uncheckedRecordsRefusal(verb, arg, unchecked)
+		}
+		for _, b := range unchecked {
+			if b.id == c.DispatchID {
+				return sessionCandidate{}, uncheckedRecordRefusal(verb, arg, b)
+			}
+		}
+	}
 	if c.Launch != nil {
 		rec, err := workspace.ReadLaunchRecordChecked(root, c.Launch.DispatchID)
 		if err != nil {
