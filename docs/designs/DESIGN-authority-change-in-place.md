@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa writes a dispatched session's authority record once, at launch, and
   nothing rewrites it. Changing a running session's named grant or level
@@ -8,14 +8,35 @@ problem: |
   older niwa builds read without gaining authority, a restore when an
   instance is rebuilt, and a way to tell the session that survives it being
   busy.
+decision: |
+  A new `niwa authority change` command places its caller as `niwa mode
+  set` does, checks every refusal inside the peer dispatch design's
+  `RewriteAuthorityRecord` against the record under its lock, and applies
+  the change to one new optional `change` member (roles, withheld
+  authorities, the dispatched snapshot, a 32-entry history, a dropped count
+  and a notice counter) while re-projecting the v1 top level. It then runs
+  retask's core with a notice niwa composes from the history; a busy or
+  held session keeps the notice pending in the record until the next niwa
+  wake. Resume and reset restore the record from the root copy with the
+  same helper.
+rationale: |
+  Keeping v1 and projecting the top level so an older niwa reads a changed
+  record as equal or narrower, at the same level, is the only
+  representation that fails narrow on older readers, survives an older
+  build's rewrite and keeps roles resolving live. Doing every check inside
+  the helper's callback removes the check-then-write race. Writing first
+  and notifying through retask's unchanged core keeps retask's own rules,
+  makes a removal independent of the session being idle, and needs no
+  second store, since the notice is derived from the record.
 upstream: docs/prds/PRD-authority-change-in-place.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Changing a running session's authority in place
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -252,7 +273,7 @@ grants are inputs read just before.
 
 ### Decision 3: Telling the session
 
-Resolved inline; re-resolved once after cross-validation against decision 1.
+Resolved inline. Re-resolved once after cross-validation against decision 1.
 
 Retask refuses a busy session and queues nothing; a hold blocks it; nothing
 in niwa keeps a message for a later wake. The session-state ledger records
