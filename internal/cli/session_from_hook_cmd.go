@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -359,6 +362,12 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //     lock can name, and bypassing only this guard is safe. force=true is
 //     NOT passed, since it would also bypass the dirty guard. The reap sweep
 //     acts for no agent and so leaves the lock, and its guard, alone.
+//     The release runs before DestroySession validates the record, so
+//     releaseHookAttachLock checks the recorded worktree path first: it must
+//     be absolute, pass worktree.ValidateRecordFields, and reach the lock
+//     with no symbolic link below the instance root. A record that fails
+//     keeps every lock where it is, with a warning, and DestroySession then
+//     refuses the record or the still-attached worktree.
 //  2. Destroy without force. The dirty guard stays armed, and an unmerged
 //     branch survives (`git branch -d`).
 //  3. A dirty rejection means real uncommitted work: log and retain rather
@@ -368,10 +377,8 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string) {
 	state, readErr := worktree.ReadSessionLifecycleState(
 		filepathJoinSessions(instanceRoot), sessionID)
-	if readErr == nil && state.WorktreePath != "" {
-		if rmErr := worktree.RemoveAttachState(state.WorktreePath); rmErr != nil {
-			fmt.Fprintf(stderr, "niwa: warning: releasing attach lock for session %s: %v\n", sessionID, rmErr)
-		}
+	if readErr == nil {
+		releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
 	}
 
 	_, err := worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
@@ -387,6 +394,70 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		return
 	}
 	fmt.Fprintf(stderr, "niwa: warning: reconciling session %s on %s: %v\n", sessionID, event, err)
+}
+
+// releaseHookAttachLock removes the attach lock of the worktree that the
+// session record (state) names, only once that path is shown to lie inside
+// the instance. The
+// record is a file any process running as the user can write, so its path is
+// untrusted: an empty or relative path is refused, the path must pass
+// worktree.ValidateRecordFields, and the lock's path below the instance root
+// must resolve through removal.ResolveRecorded, which refuses a ".." component
+// and a symbolic link at any component, attach.state included. The instance
+// root is taken as the caller gave it or, when the record spells it with its
+// links resolved, in that resolved form; both name the same directory. Any refusal
+// prints one warning naming the session and deletes nothing. A lock that
+// isn't there is silent. The removal takes the path ResolveRecorded returned,
+// right after the check, to keep the window for a swapped component small.
+func releaseHookAttachLock(stderr io.Writer, instanceRoot, sessionID string, state worktree.SessionLifecycleState) {
+	lock, err := hookAttachLockPath(instanceRoot, state)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		fmt.Fprintf(stderr, "niwa: warning: not releasing attach lock for session %s: %v\n", sessionID, err)
+		return
+	}
+	if err := os.Remove(lock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(stderr, "niwa: warning: releasing attach lock for session %s: %v\n", sessionID, err)
+	}
+}
+
+// hookAttachLockPath returns the on-disk path of the attach lock of the
+// worktree the session record (state) names, checked as releaseHookAttachLock
+// describes. An error wrapping
+// fs.ErrNotExist means the path checks out but the lock, or a directory on the
+// way to it, isn't there.
+func hookAttachLockPath(instanceRoot string, state worktree.SessionLifecycleState) (string, error) {
+	p := state.WorktreePath
+	if p == "" {
+		return "", errors.New("the record's worktree_path is empty")
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("the record's worktree_path %q is not absolute", p)
+	}
+	if err := worktree.ValidateRecordFields(instanceRoot, p, state.BranchName); err != nil {
+		return "", err
+	}
+	// The record may spell the instance root as given or with its links
+	// resolved (a symlinked temp directory or home), so a path that climbs
+	// out of the root as given is measured again against the resolved root.
+	// Any other spelling still leaves a ".." in the relative path, which
+	// ResolveRecorded refuses, so the lock is kept.
+	lock := worktree.AttachStatePath(p)
+	root := instanceRoot
+	rel, err := filepath.Rel(root, lock)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		if resolved, evalErr := filepath.EvalSymlinks(instanceRoot); evalErr == nil {
+			if r, relErr := filepath.Rel(resolved, lock); relErr == nil {
+				root, rel, err = resolved, r, nil
+			}
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("the record's worktree_path %q is not below the instance %s: %v", p, instanceRoot, err)
+	}
+	return removal.ResolveRecorded(removal.Base{Instance: root}, filepath.ToSlash(rel))
 }
 
 // runFromHookSubagentStop removes the worktree an Agent-tool subagent ran in,
