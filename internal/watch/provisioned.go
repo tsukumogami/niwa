@@ -8,14 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // ProvisionedLocalSettingsRel is the Claude Code settings file niwa's plugin
 // pre-warm writes at the root of every instance it provisions with
-// workspace-declared plugins: `claude plugin install --scope local` records
-// the plugins' enablement there. Nothing else in a contained instance writes
-// it before the session starts.
-const ProvisionedLocalSettingsRel = ".claude/settings.local.json"
+// workspace-declared plugins (workspace.ProvisionedLocalSettingsRel). Nothing
+// else in a freshly provisioned instance writes it before a session starts.
+const ProvisionedLocalSettingsRel = workspace.ProvisionedLocalSettingsRel
 
 // maxProvisionedSettingsBytes bounds the read of the pre-warmed settings
 // file. A larger file is not recorded, so the removal rule keeps the
@@ -26,13 +27,16 @@ const maxProvisionedSettingsBytes = 1 << 20
 // .claude/settings.local.json as one of the instance's managed files, with
 // the hash of the bytes it holds now, in the record and hash format
 // recordReviewSettings uses. The removal rule then counts the file as niwa's
-// own for as long as it holds those bytes, so a discarded or rolled-back
-// watch session whose instance holds nothing else is removed. A byte changed
-// after this call (an edit by the session, or by a person) makes the hash
-// differ, and the rule keeps the instance on the file as before.
+// own for as long as it holds those bytes, so a discarded, rolled-back or
+// reaped instance that holds nothing else is removed. A byte changed after
+// this call (an edit by the session, or by a person) makes the hash differ,
+// and the rule keeps the instance on the file as before. A later niwa apply
+// carries the record while the bytes still match and never deletes the file
+// (workspace's carryProvisionedSettings).
 //
-// It is called right after a contained instance is provisioned, before the
-// stage writes anything of its own and before any session starts, when the
+// It is called right after an instance is provisioned (by watch, dispatch
+// and the session-start hook), before the command writes anything of its
+// own there and before any session works in it, when the
 // only writer the file can have had is niwa's provisioning and its plugin
 // pre-warm. That moment is what makes the bytes niwa's, so it must not be
 // called later. The comparison is by content, not by name: a file of this
