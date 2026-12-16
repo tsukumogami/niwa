@@ -833,10 +833,10 @@ func sameSessionMapping(a, b workspace.SessionMapping) bool {
 
 // reapWorkspace selects and reclaims orphaned ephemeral instances under
 // workspaceRoot, returning the count actually destroyed. It is a thin call
-// into runPass, which takes each mapped unit whose session is gone through
-// the removal rule before the workspace's pre-removal command and the
-// destroy, and then settles stored mappings, sweeps launch records and runs
-// the backstop as before.
+// into runPass, which first settles stored mappings on their share of the
+// pass, then takes each mapped unit whose session is gone through the
+// removal rule before the workspace's pre-removal command and the destroy,
+// and then sweeps launch records and runs the backstop as before.
 func reapWorkspace(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	res, err := runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, Now: now})
 	return res.Reaped, err

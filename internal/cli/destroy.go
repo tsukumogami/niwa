@@ -840,7 +840,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	// Whether a kept session's record went with the root is known only now:
 	// a root DestroyWorkspace kept (an instance appeared, the guard refused,
 	// the removal failed) still holds the record, and a later reap runs the
-	// command for it.
+	// command for it. A root that can't be checked is read as kept: the
+	// record may still be there, and a promise of a later reap is the claim
+	// that stays true if it is.
 	rootGone := false
 	if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
 		rootGone = true
