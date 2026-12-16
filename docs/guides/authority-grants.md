@@ -19,8 +19,8 @@ worker after a resume, a clear or a compaction: its parent, where a step it
 can't take goes, its level, its permission mode, each authority it holds and
 the rules for using them. Each authority can carry a reason, and
 [Grant reasons](#grant-reasons) covers the keys that hold it, which reason
-wins, who can see one, and the two open choices about where a reason is
-written.
+wins, who can see one, and where a reason will be written, which is decided
+but not yet built.
 
 None of this needs koto, the workflow engine for coding agents. A host with niwa alone declares, records and reads
 authority, and no part of the record or the lookup reads anything koto
@@ -1721,9 +1721,9 @@ mode it's actually running with.
 
 A bound session's block, from niwa's test fixtures. The fixture gives two of
 its authorities a reason, to show how a given reason renders; no route
-writes one yet (see [Where a reason is written: the open
-choices](#where-a-reason-is-written-the-open-choices)), so on a real worker
-today every `Authority:` line ends in `reason: not given`.
+writes one yet (see [Where a reason will be written: decided, not yet
+built](#where-a-reason-will-be-written-decided-not-yet-built)), so on a real
+worker today every `Authority:` line ends in `reason: not given`.
 
 ```text
 niwa authority (read again with: niwa authority check)
@@ -2110,9 +2110,10 @@ The same record's `grant` under `show --json`:
 
 And a bound `check --json` answer whose dispatch gave `merge-pr` a reason.
 The reason comes from niwa's test fixtures, to show how a given reason
-appears; no route writes one yet (see [Where a reason is written: the open
-choices](#where-a-reason-is-written-the-open-choices)), so on a real worker
-today every entry reads `"reason": ""` and `"reason_source": "none"`:
+appears; no route writes one yet (see [Where a reason will be written:
+decided, not yet
+built](#where-a-reason-will-be-written-decided-not-yet-built)), so on a real
+worker today every entry reads `"reason": ""` and `"reason_source": "none"`:
 
 ```json
 "grant": [
@@ -2143,34 +2144,38 @@ live, so they print what the role gives now. Change a role's reason and the
 two differ for every session dispatched before the change. A reason given on
 the dispatch is stored and reads the same in both.
 
-### Where a reason is written: the open choices
+### Where a reason will be written: decided, not yet built
 
-Two choices about reasons are still open, and niwa ships without either.
-Storage, the block, `show`, `check` and the precedence rule are the same
-whichever is picked.
+Where a reason is written, and how it reaches a successor, are decided, but
+niwa doesn't build either yet; the work is tracked in niwa#1028. Storage,
+the block, `show`, `check` and the precedence rule above don't change when
+it lands. The routes plug into the one place a dispatch's authority
+resolution computes each entry's reason, which today returns `none` for
+every authority.
 
-The first is where a reason is written. It plugs into the one place a
-dispatch's authority resolution computes each entry's reason, which today
-returns `none` for every authority. The routes on the table are:
+A reason will be written in one of two places:
 
-- A reason key in a role's declaration. The config loader would accept it,
-  and since niwa refuses an unknown key inside `[authority]`, an older niwa
-  would refuse a workspace config that holds it.
+- A reason key in a role's declaration, giving the reason for each
+  authority the role grants. Since niwa refuses an unknown key inside
+  `[authority]`, a niwa older than the one that adds the key refuses a
+  workspace config that holds it.
 - A dispatch flag paired with `--grant`, giving a reason for each authority
   granted on that dispatch.
-- The brief. The reason lives in the brief's text, the entries stay at
-  `none`, and no niwa code changes.
 
-The second is how a reason reaches a successor coordinator. A role reason
-needs nothing, since `check` resolves it live for every session dispatched
-under the role. If reasons are given at dispatch, a coordinating skill that
-dispatches its successor, and already passes `--grant` from its own check
-answer, would pass each reason through the dispatch flag too. If reasons
-ride the handoff brief, nothing in niwa changes and the successor's block
-shows `not given` for each authority.
+The brief isn't a route: a reason written only in a brief's text never
+reaches the record, the block or `check`.
 
-Until a route is picked, every reason reads `not given` and every authority
-still reads as held.
+A reason stays optional everywhere. A grant without one gets no warning and
+no refusal; its entry reads `"reason_source": "none"` and its `Authority:`
+line ends in `reason: not given`, and the authority still reads as held.
+
+A successor coordinator gets its reasons the same two ways. A role reason
+needs nothing passed on, since `check` resolves it live for every session
+dispatched under the role. A dispatch reason is passed through the dispatch
+flag, the way a coordinating skill that dispatches its successor already
+passes `--grant` from its own check answer.
+
+Until that work lands, every reason reads `not given`.
 
 ### Who can see a reason
 
