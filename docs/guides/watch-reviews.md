@@ -1155,6 +1155,17 @@ without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
 pass stages it again.
 
+### Upgrade notes
+
+Decide any waiting document sessions before upgrading to the release that
+write-denies an instance's `.niwa/` to its session. A document session
+staged before the upgrade is refused at `niwa watch decide` as
+`store-tampered`, because its settings have no deny for `.niwa/`.
+`niwa watch discard --source documents` clears it, but no later pass stages
+that document again unless its BRIEF leaves Accepted and is accepted again
+in a new commit. A review staged before the upgrade needs nothing: its next
+wake rewrites its settings.
+
 ## Turning reviews off: [watch] reviews
 
 Reviews are on unless the workspace turns them off. A workspace that wants
