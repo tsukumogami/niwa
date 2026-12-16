@@ -801,7 +801,12 @@ shorten.
 `internal/cli/session_lifecycle_cmd.go` (changed).** Without `--force`,
 `destroySessionWorktrees` (in `worktree_destroy_resolve.go`) and
 `destroyOneWorktree` (in `session_lifecycle_cmd.go`, the id and path forms)
-call `worktreeVerdict` per worktree and pass the returned `SweptWorktree` to
+read the record first and call `worktreeVerdict` only for one whose status
+is active. `isWorktreeIDOf` matches ended and abandoned records too, and
+`DestroySession` returns a terminal record unchanged, so destroying an
+already-ended worktree succeeds today; a terminal record goes straight to
+`DestroySession` with no verdict, as now. For an active record they call
+`worktreeVerdict` per worktree and pass the returned `SweptWorktree` to
 `DestroySession`; a keep leaves that record active, the loop goes on to the
 next worktree, and the command returns an error once all were tried, so it
 exits non-zero if any was kept (R8). `destroySessionWorktrees` has no
@@ -1075,9 +1080,18 @@ session is ending when that window opens, so this is accepted.
   rule's git runs with a null global configuration and, when the repository
   names no excludes file, `-c core.excludesFile=` (`internal/removal/git.go`),
   so `readRepo` already reports such a file as untracked and unignored, and
-  the swept invoker's status guard (`--untracked-files=all`) agrees. Moving
-  the guard back to the caller's invoker wouldn't help, since the verdict
-  keeps the file first. This is the instance rule's behavior, which
+  the swept invoker's status guard (`--untracked-files=all`) agrees. For
+  most such names (`.envrc`, `.idea/`) the verdict keeps the file first,
+  with a `repository check` kept line naming it, so moving the guard back to
+  the caller's invoker wouldn't help. Names in the rule's shipped disposable
+  list (`removal.ShippedDisposable`: `.DS_Store`, `*.swp`, `*.swo`, `*~`,
+  `.#*`, `__pycache__/`, `.pytest_cache/`) are let go by `classifyLoose`
+  before anything else, so the verdict passes them; `DestroySession`'s
+  status guard, through the swept invoker, then sees an untracked file and
+  refuses with `ErrWorktreeDirty`. The destroy command prints that as an
+  error naming the worktree, "has uncommitted changes; commit or stash
+  them, or pass --force to destroy and discard them", and the hook
+  teardown prints its "retaining it" notice; no kept line is printed. This is the instance rule's behavior, which
   `niwa reset` already documents; the fix is the same, adding the pattern to
   the repository's `.gitignore` or `.git/info/exclude`. A per-user ignore
   file isn't read because it's outside the workspace's control and would let
