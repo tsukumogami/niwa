@@ -390,17 +390,39 @@ and the CLI create and re-sync paths use it or its refresh:
 - `runSessionApply` (`niwa worktree apply <id>`) and the worktree-scoped
   `niwa apply` (`runApplyWorktreeScope` in `internal/cli/apply.go`), after a
   successful re-sync, call a new `worktree.RefreshIgnoredBaseline` with the
-  paths `ApplyToWorktree` returned as written. It re-fingerprints those
-  paths alone and replaces their entries, creating the record's map if it
+  paths `ApplyToWorktree` returned as written plus the plugin-skill paths it
+  delivered (below). It re-fingerprints those paths alone and replaces their entries, creating the record's map if it
   had none. A path not written in this re-sync keeps its old entry, so an
   agent's edit to a niwa file the re-sync didn't rewrite still reads
   changed, and an agent's own ignored file is never absorbed.
-- The instance-wide `niwa apply` needs nothing new. Its refresh of each
-  live worktree (`internal/workspace/apply.go`) already hashes every path
-  `ApplyToWorktree` wrote into the instance's `managed_files`, and the
-  verdict's `generated` predicate is `managed_files` or the baseline, so a
-  file it rewrote reads as niwa's under `unique` at destroy and at session
-  end without touching the record. That path is left as it is.
+- The instance-wide `niwa apply`'s refresh of each live worktree
+  (`internal/workspace/apply.go`) already hashes every path `ApplyToWorktree`
+  returned as written into the instance's `managed_files`, and the verdict's
+  `generated` predicate is `managed_files` or the baseline, so those files
+  read as niwa's without touching the record. It gains one call: after a
+  successful refresh it passes the delivered skill paths, and only those,
+  to `worktree.RefreshIgnoredBaseline` for that worktree's session (the
+  `workspace` package already imports `worktree`).
+
+**Plugin skills.** `ApplyToWorktree`'s step 1b delivers plugin skills with
+`InstallRepoSkills`, whose `RepoSkillsResult.Delivered` names each
+delivery, a link to the plugin tree or, where links aren't available, a
+copied tree. Today those paths reach neither `written` nor `managed_files`
+(`apply.go` hashes only `written`), so a re-delivery whose link target or
+copied contents moved no longer matches the record and isn't in
+`managed_files`: under `unique` a worktree holding only niwa's files would
+keep at every session end. They are not added to `written`: its consumers
+hash each path as a regular file into `managed_files`, which drives the
+status drift report and the removal of files no longer declared, and a
+link to a directory or a copied tree would fail that hash and change what
+those see. Instead `WorktreeApplyOptions` gains an out-field,
+`DeliveredSkills *[]string`, filled the way `Setup` is, with every
+`Delivered` path from step 1b. `RefreshIgnoredBaseline` takes a delivered
+link as one entry (its fingerprint is the link text, as `git ls-files`
+lists the link itself) and a copied tree as a prefix: it re-fingerprints
+every ignored file under it and drops the record's entries under it that
+are gone. At create, `RecordIgnoredBaseline` already fingerprints the
+delivered skills along with every other ignored file.
 
 A side effect of the two CLI refreshes: `SubagentStop`'s unchanged check
 compares against the same record, so after `niwa worktree apply` or a
@@ -455,7 +477,7 @@ Key assumptions:
 that `ApplyToWorktree` calls after `EnsureRepoExclude` and before
 `runWorktreeHooks`. The `WorktreeCreate` hook passes one that fingerprints
 the worktree: every ignored file (`worktree.FingerprintIgnoredFiles`) plus
-every entry `git status --porcelain --untracked-files=all` reports, with
+every entry `git status --porcelain -z --untracked-files=all` reports, with
 content hashes. On failure, `reconcileFailedHookCreate` fingerprints again
 and compares. Any added, removed or changed path keeps the worktree, prints
 `niwa: kept <worktree>: setup output: <first path>` and returns the original
@@ -718,10 +740,14 @@ that can't be read keeps as it does now.
   `RefreshIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath string, written []string, git) error`,
   which re-fingerprints only the `written` paths that sit inside the
   worktree (given absolute, as `ApplyToWorktree` returns them) and replaces
-  their entries.
+  their entries. Callers pass the delivered skill paths in the same list; a
+  path that is a directory is refreshed as a prefix (every ignored file
+  under it re-fingerprinted, entries under it that are gone dropped).
 - A `WorktreeFingerprint` type (`Files map[string]string`, the same shape as
   `IgnoredFingerprints`), `FingerprintWorktree(ctx, path, git)`, which adds
-  the `git status --porcelain --untracked-files=all` entries, with content
+  the `git status --porcelain -z --untracked-files=all` entries (NUL
+  separated, so a name with a newline or quote is read whole; a rename
+  entry's second path is read too), with content
   hashes, to the ignored-file fingerprints, and a `Diff` that returns the
   sorted added, removed and changed paths. A status entry whose path no
   longer exists (a deleted tracked file, ` D <path>`) is recorded with a
@@ -818,12 +844,19 @@ the discarding remover, or `GoneWorktreeRemover` when the worktree
 directory is already gone. In the
 same file, `runSessionCreate` calls `worktree.RecordIgnoredBaseline` after a
 successful install, `runSessionApply` calls `RefreshIgnoredBaseline` with
-the paths it wrote, and `applyContentToWorktree` gains a
+the paths it wrote and the skill paths it delivered, and `applyContentToWorktree` gains a
 `beforeHooks func() error` parameter it puts on `WorktreeApplyOptions` (nil
 for every caller but the `WorktreeCreate` hook).
 
 **`internal/cli/apply.go` (changed).** `runApplyWorktreeScope` calls
-`RefreshIgnoredBaseline` after a successful re-sync.
+`RefreshIgnoredBaseline` after a successful re-sync, with the written and
+delivered skill paths.
+
+**`internal/workspace/apply.go` (changed).** The live-worktree refresh
+passes `DeliveredSkills` to `ApplyToWorktree` and, after a successful
+refresh, calls `worktree.RefreshIgnoredBaseline` for that worktree's session
+with the delivered paths only. Its `managed_files` hashing of `written` is
+unchanged.
 
 **`internal/cli/session_from_hook_cmd.go` (changed).**
 `teardownHookSession` calls `worktreeVerdict` after `releaseHookAttachLock`
@@ -858,6 +891,9 @@ would show up as a failing test rather than a silent keep.
 4 (`EnsureRepoExclude`) and step 5 (`runWorktreeHooks`); its error fails the
 create there. The boundary fingerprint runs under the 30-second deadline,
 and an expiry fails the create before any hook script runs.
+`WorktreeApplyOptions.DeliveredSkills *[]string`, an out-field filled with
+step 1b's `RepoSkillsResult.Delivered` paths, so re-sync callers can refresh
+the record for them; `written` and so `managed_files` don't change.
 
 ### Key Interfaces
 
@@ -993,7 +1029,10 @@ proof reuses the rule's `selectProofs`, which accepts a remote only when its
 normalized URL equals the clone URL the workspace configuration at the
 workspace root gives the repository (in the multi-instance layout never a
 configuration read from inside the instance; see `worktree_verdict.go`), so an agent that edits the clone's remote URL gets no network
-call to its host: no proof remote is found and the worktree keeps. Every
+call to its host: no proof remote is found and the worktree keeps. A query
+that fails, a credential failure included (no prompt can run, with
+`GIT_TERMINAL_PROMPT=0` and an empty `GIT_ASKPASS`), proves nothing, so
+`EvaluateWorktree` keeps with that evidence, as the instance path does. Every
 git call goes through the removal package's `gitCommand`, whose environment
 sets `GIT_CONFIG_NOSYSTEM`, a null global config, `GIT_TERMINAL_PROMPT=0`, an
 empty `GIT_ASKPASS`, `GIT_ALLOW_PROTOCOL` and its own `GIT_SSH_COMMAND`, and

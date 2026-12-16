@@ -203,7 +203,9 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   when `niwa worktree apply`, or `niwa apply` run inside the worktree,
   re-syncs it. An instance-wide `niwa apply` already records each file it
   rewrites in a worktree, with its hash, among the instance's managed files,
-  which the rule reads as niwa's, so it needs no update of its own. Output a
+  which the rule reads as niwa's; it updates the record only for the plugin
+  skills it re-delivers, which the managed files don't cover. Re-delivered
+  plugin skills count as files niwa rewrote on every re-sync. Output a
   workspace setup script wrote during a successful create is part of that
   record. An update never absorbs a file niwa didn't write in that re-sync,
   so a person's or an agent's ignored file stays theirs. A directory git
