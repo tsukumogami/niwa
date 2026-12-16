@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   `niwa cleanup` and an unforced `niwa destroy` judge an instance with the
   hand-removal scan, which reads less than the removal rule `niwa reap` uses,
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -127,9 +127,3 @@ and the directory is kept with that commit named.
 - Coordinator and seat teardown scripts outside niwa, and how they call
   niwa.
 - Retrying a directory a failed removal left half-deleted.
-
-## Open Questions
-
-- What a person at a terminal may still confirm past, and whether the
-  existing waivers keep waiving everything found, is in scope; the answer
-  is deferred to the PRD, which states the behavior and why.
