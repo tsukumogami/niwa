@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -87,6 +90,80 @@ var worktreeRemover worktree.WorktreeRemover = removal.NoFollowRemover
 // A variable so a test can watch the removals.
 var removeMovedWorktreeFunc = removal.RemoveMovedWorktree
 
+// writeRemovalRecordFunc writes a removal record in niwa's host store and
+// returns its name. A variable so a test can make the write fail.
+var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error) {
+	return release.WriteRemoval(userHomeDir(), root, r)
+}
+
+// removalRecordUnwritten is the word every removal path reports when it
+// kept the instance because the removal record of its released items
+// couldn't be written.
+const removalRecordUnwritten = clidoc.ReasonRemovalRecordUnwritten
+
+// removalRecordStays reports whether a reap that keeps a unit after its
+// worktree walk began must leave its removal record in place: a released
+// detached HEAD lives in its worktree, which the walk may have removed. A
+// released branch lives in the clone, which the walk never touches.
+func removalRecordStays(walked bool, released []release.Release) bool {
+	if !walked {
+		return false
+	}
+	for _, r := range released {
+		if r.Item.Kind == release.KindDetached {
+			return true
+		}
+	}
+	return false
+}
+
+// writeRemovalRecord writes the removal record of r and returns its name,
+// the one write every removal path makes before it removes anything a
+// release let go: cleanup, destroy, the gone-worktree destroy, reap and
+// retire. It then runs the removal-record test hook at path; when the test
+// build forces the write to fail there, the record is taken back and the
+// write reports failure, so no record is left behind. The caller keeps the
+// instance on any error and reports removalRecordUnwritten.
+func writeRemovalRecord(root string, r release.Removal, path string) (string, error) {
+	name, err := writeRemovalRecordFunc(root, r)
+	if err != nil {
+		return "", err
+	}
+	if testhook.RemovalAfterRecord(path) {
+		if derr := release.DropRemoval(userHomeDir(), root, name); derr != nil {
+			return "", fmt.Errorf("the test build forced the write to fail, and the record couldn't be taken back: %v", derr)
+		}
+		return "", errors.New("the test build forced the write to fail")
+	}
+	return name, nil
+}
+
+// writeInstanceRemovalRecord is the record write cleanup and destroy make
+// for the instance at dir before their first removal: the record of
+// released, stamped with the time of the write, through writeRemovalRecord.
+func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release) (string, error) {
+	return writeRemovalRecord(root, release.Removal{
+		Instance:      filepath.Base(dir),
+		Created:       created,
+		WorkspaceRoot: root,
+		RemovedAt:     time.Now(),
+		Released:      released,
+	}, dir)
+}
+
+// takeBackRemovalRecord deletes the removal record named name, for a
+// removal that wrote it and then kept everything, so the log shows no
+// removal that didn't happen. A record it can't delete is named in a
+// warning on w. An empty name takes back nothing.
+func takeBackRemovalRecord(w io.Writer, root, name string) {
+	if name == "" {
+		return
+	}
+	if err := release.DropRemoval(userHomeDir(), root, name); err != nil {
+		fmt.Fprintf(w, "niwa: warning: the removal record %s couldn't be taken back: %s\n", removal.ScrubEvidence(name, 200), removal.ScrubEvidence(err.Error(), 400))
+	}
+}
+
 // removeTombstoneFunc removes a unit's tombstone through the destroy the
 // pass prepared on the instance's own path. A variable so a test can stand
 // in for the removal.
@@ -162,6 +239,14 @@ type passActor struct {
 	// shared by every copy of the actor.
 	claude   *claudeCalls
 	sessions *passSessions
+
+	// trim is the acting pass's trim of kept units' idle build trees
+	// (pass_trim.go); nil when the pass doesn't trim.
+	trim *trimStep
+
+	// vover is the verdict-only mode's over question (verdict_over.go);
+	// nil in an acting pass.
+	vover *verdictOverStep
 }
 
 // passSessions is a pass's one `claude agents --json --all` listing, taken
@@ -188,6 +273,12 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		a.policy.ConfigError = a.cfgErr
 		a.policy.JobsRoot = a.jobsDir
 		a.policy.Now = a.now
+		if a.cfg != nil {
+			// The rule names a kept unit's idle build trees, which the
+			// acting pass trims and the verdict-only mode shows.
+			a.policy.Trim = a.cfg.Session.Removal.TrimEnabled()
+			a.policy.TrimAfter = a.cfg.Session.Removal.TrimAfterDuration()
+		}
 		a.policy.Processes = listProcessesFunc(ctx, a.env)
 		a.claude = passClaudeCalls(a.env, a.jobsDir)
 		a.sessions = &passSessions{}
@@ -219,6 +310,8 @@ type unitTake struct {
 	kept    []keptUnit
 	judged  *unitVerdict
 	outcome unitOutcome
+	// trimmed counts the build trees the trim removed from a unit kept.
+	trimmed int
 }
 
 // takeUnit takes one unit under its instance's lock: it reads liveness
@@ -270,6 +363,14 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		InstancePath: t.InstancePath,
 		JobDir:       jobDirFor(a.jobsDir, t.SessionID),
 	}
+	// The instance's releases, read once under the lock from niwa's host
+	// store and bound to the creation time its state records. One that
+	// can't be read is no release, so the rule keeps what it finds.
+	var created time.Time
+	if c, err := removal.InstanceCreated(t.InstancePath); err == nil {
+		created = c
+		unit.Releases = release.Load(userHomeDir(), a.root, filepath.Base(t.InstancePath), created)
+	}
 	switch {
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never
@@ -289,17 +390,42 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	}
 	unit.Sessions = sessions
 	var rec *workspace.LaunchRecord
+	var over *verdictOver
 	if !t.backstop && t.never == "" {
 		unit.LaunchRecord, rec = unitLaunchRecord(a.root, t.InstancePath)
+		var mark removal.MarkState
 		if unit.Liveness == removal.LivenessLive && observedAgentMapping(t.Agent) {
 			// An act-time re-read under the lock, like the liveness reads
 			// above: it takes the current time, not the pass's clock.
-			if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l == removal.LivenessStopped {
-				if a.readUnitMark(t, sessions).Kind == removal.MarkValid {
+			l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now())
+			switch {
+			case l == removal.LivenessStopped:
+				mark = a.readUnitMark(t, sessions)
+				if mark.Kind == removal.MarkValid {
 					unit.Liveness, unit.LivenessReason, unit.Marked = l, reason, true
+				} else if a.verdictOnly {
+					// The verdict-only mode shows a stopped unit as the
+					// acting pass judges it: kept as stopped and unmarked,
+					// with the build trees its trim would remove.
+					unit.Liveness, unit.LivenessReason = l, reason
 				}
+			case l == removal.LivenessLive && a.vover != nil:
+				over = &verdictOver{State: clidoc.OverStateWorking, Exit: -1}
 			}
 		}
+		if a.verdictOnly && over == nil {
+			// The over question, asked as the acting pass would ask it
+			// and writing nothing; an over answer judges the unit on the
+			// mark it would write.
+			over = a.verdictOverFor(t, &unit, mark)
+		}
+	}
+	if unit.Liveness == removal.LivenessGone || unit.Liveness == removal.LivenessStopped {
+		// The unit's registered helpers: a live process one of them matches
+		// doesn't keep a unit whose session is gone or stopped. A working
+		// session's unit never gets as far as the listing, so none are read
+		// for it.
+		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
 	verdict := removal.Evaluate(a.ctx, unit, a.policy)
 	out.outcome.Checks = verdict.Checks
@@ -313,7 +439,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if a.verdictOnly {
 		// A unit the deadline cut short mid-evaluation has a verdict built
 		// from checks that didn't finish: it counts as not reached.
-		out.judged = &unitVerdict{Name: name, Reached: a.ctx.Err() == nil, Verdict: verdict}
+		out.judged = &unitVerdict{Name: name, Reached: a.ctx.Err() == nil, Verdict: verdict, Over: over}
 		return out
 	}
 	if verdict.Kind != removal.Reap {
@@ -331,9 +457,12 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			return out
 		}
 		out.kept = keptUnitLines(name, verdict)
+		// A unit the rule keeps loses its idle build trees, under the
+		// same lock.
+		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
-	return a.actReap(t, unit, verdict, steps, rec, out)
+	return a.actReap(t, unit, verdict, steps, rec, out, created)
 }
 
 // keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
@@ -357,7 +486,13 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // the gate, the re-read and the session steps (pass_marked.go): a refusal by
 // the gate, the job-directory vet or claude rm is recorded against the mark,
 // and its sessions are removed after its worktrees.
-func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake) unitTake {
+//
+// A verdict that let released items go has its removal record written right
+// after the last check that can keep the unit and before anything is
+// removed; a write that fails keeps the unit. A step after it that keeps the
+// unit with its repositories, and so the released branches, still in place
+// takes the record back, so the log shows no removal that didn't happen.
+func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	keep := func(reason string) unitTake {
 		out.outcome.Kind, out.outcome.Reason = outcomeKept, reason
@@ -386,8 +521,14 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return out
 	}
 
-	// The re-read.
-	reread, diffs := a.reread(t, v, marked)
+	// The re-read. The unit's registered helpers are read again first and
+	// apply to the re-read's fresh process listing and to the tombstone's:
+	// read here, on the instance's own path, since its ledger can't be
+	// matched with the tombstone. A pid record that changes after this read
+	// changes the snapshot of the records under .niwa, which the tombstone
+	// check compares.
+	helpers := a.unitHelpers(t.InstancePath)
+	reread, diffs := a.reread(t, v, marked, helpers)
 	if len(diffs) > 0 {
 		return keep(changedReason(diffs))
 	}
@@ -460,7 +601,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return keep(reason)
 	}
 
-	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees); len(diffs) > 0 {
+	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
 		return renameBack(changedReason(diffs))
 	}
 
@@ -484,13 +625,50 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return renameBack(reason)
 	}
 
+	// The removal record of the released items, written after the last
+	// check and before the worktree walk, so a failed write puts back an
+	// instance with everything in it. From here a step that keeps the unit
+	// with its repositories in place takes the record back, unless the
+	// walk has begun and a released item is a detached HEAD: that HEAD
+	// lives in its worktree, which the walk may already have removed, so
+	// the record of letting it go stays. A released branch lives in the
+	// clone and is never removed by the walk.
+	recordName := ""
+	walked := false
+	if len(v.Released) > 0 {
+		name, err := writeRemovalRecord(a.root, release.Removal{
+			Instance:      filepath.Base(t.InstancePath),
+			Created:       created,
+			WorkspaceRoot: a.root,
+			RemovedAt:     time.Now(),
+			Released:      v.Released,
+		}, tomb)
+		if err != nil {
+			return renameBack(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error())
+		}
+		recordName = name
+	}
+	takeBack := func(reason string) string {
+		if recordName == "" {
+			return reason
+		}
+		if removalRecordStays(walked, v.Released) {
+			return reason + "; its removal record stays, since a released detached HEAD may already be gone with its worktree"
+		}
+		if err := release.DropRemoval(userHomeDir(), a.root, recordName); err != nil {
+			reason += "; its removal record couldn't be taken back: " + err.Error()
+		}
+		return reason
+	}
+
 	// The worktrees, removed inside the tombstone by the no-follow walk
 	// alone. No read that can keep the unit runs from here to the
 	// tombstone's removal; a stop here is the walk's own.
 	for _, w := range worktrees {
 		moved := w.Moved(t.InstancePath, tomb)
+		walked = true
 		if err := removeMovedWorktreeFunc(tomb, forms, moved.WorkTree, moved.AdminDir); err != nil {
-			return renameBack("worktree " + w.Rel + " was not removed: " + err.Error())
+			return renameBack(takeBack("worktree " + w.Rel + " was not removed: " + err.Error()))
 		}
 	}
 
@@ -503,10 +681,11 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// files and its admin directory under the clone's .git/worktrees/, runs
 	// no git and touches no ref, so the branches and their commits stay in
 	// the clones. Only a worktree's own HEAD and per-worktree refs go with
-	// its admin directory.
+	// its admin directory; a released detached HEAD among them keeps its
+	// removal record (see takeBack).
 	if marked {
 		if d := a.removeMarkedSessions(chosen); d != nil {
-			r := renameBack(disagreementReason(*d))
+			r := renameBack(takeBack(disagreementReason(*d)))
 			r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, *d)
 			return r
 		}
@@ -514,6 +693,13 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 
 	if err := removeTombstoneFunc(plan, tomb); err != nil {
 		reason := "removing it failed: " + err.Error()
+		// A removal that began may have taken some of the instance with
+		// it, so its record stays; one refused before it began removed
+		// nothing.
+		var started *workspace.RemovalStartedError
+		if !errors.As(err, &started) {
+			reason = takeBack(reason)
+		}
 		if _, lerr := os.Lstat(tomb); lerr == nil {
 			// Whatever is left goes back under the instance's name, so the
 			// unit is listed and judged again rather than left as a
@@ -532,6 +718,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	_ = removal.NewLedgerStore(userHomeDir(), a.root).Remove(filepath.Base(t.InstancePath))
 
 	out.reaped = true
+	out.outcome.Released = v.Released
 	switch {
 	case marked:
 		out.outcome.Kind = outcomeReapedOnMark
@@ -617,8 +804,10 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // listing, and reads every repository the walk found again, comparing what
 // it reads with what the rule read. It returns the snapshot the tombstone
 // check compares with, and every difference it found. A unit on its mark must
-// still read stopped, and its mark must still be valid.
-func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool) (removal.Snapshot, []string) {
+// still read stopped, and its mark must still be valid. A process in the
+// fresh listing that one of helpers matches by pid and start time is the
+// unit's own helper and isn't a difference.
+func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string) {
 	var diffs []string
 	switch {
 	case t.backstop:
@@ -650,7 +839,7 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool) (removal.
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
 		}
 	}
-	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath)...)
+	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)...)
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
 	return snap, diffs
@@ -753,9 +942,10 @@ func instanceForms(instancePath string) []string {
 // read it before the rename. worktrees are the ones checkWorktrees read on
 // the instance's own path: each is read again at its tombstone paths, and
 // the finding the rename makes in a worktree listing is accepted for them
-// alone.
-func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree) []string {
-	diffs := a.newProcesses(forms, tomb)
+// alone. helpers are the unit's registered helpers as the re-read read
+// them: one still alive in the tombstone isn't a difference.
+func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) []string {
+	diffs := a.newProcesses(forms, tomb, helpers)
 	checked := make([]string, 0, len(worktrees))
 	for _, w := range worktrees {
 		checked = append(checked, w.Rel)
@@ -766,9 +956,10 @@ func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, f
 
 // newProcesses takes a fresh process listing and names every process in at
 // that the pass's first listing didn't find in the instance, in any of
-// instanceForms. A listing that fails is a difference.
-func (a *passActor) newProcesses(instanceForms []string, at string) []string {
-	fresh := listProcessesFunc(a.ctx, a.env)
+// instanceForms, leaving out each one helpers matches by pid and start
+// time. A listing that fails is a difference.
+func (a *passActor) newProcesses(instanceForms []string, at string, helpers []removal.PidRecord) []string {
+	fresh := listProcessesFunc(a.ctx, a.env).WithoutHelpers(helpers)
 	procs, err := removal.NewWithin(a.policy.Processes, instanceForms, fresh, at)
 	if err != nil {
 		return []string{"process listing: " + err.Error()}
@@ -784,14 +975,22 @@ func (a *passActor) newProcesses(instanceForms []string, at string) []string {
 	return out
 }
 
+// unitHelpers reads the registered helpers of the instance at instancePath:
+// the pid records under its .niwa/pids that its ledger vouches for as
+// written by niwa helper. A record that can't be read or matched is absent,
+// so its process keeps the unit.
+func (a *passActor) unitHelpers(instancePath string) []removal.PidRecord {
+	return removal.ReadPidRecords(removal.NewLedgerStore(userHomeDir(), a.root), instancePath)
+}
+
 // guardLiveness is a backstop unit's liveness: gone unless either of the two
 // rooted-worker guards finds a worker in the instance.
 func guardLiveness(jobsDir, instancePath string, now time.Time) (removal.Liveness, string) {
 	if instanceHasLiveJob(jobsDir, instancePath) {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if _, recorded := instanceHasRecordedSession(instancePath, now); recorded {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+	if reason, recorded := instanceHasRecordedSession(instancePath, now); recorded {
+		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessGone, ""
 }

@@ -270,8 +270,8 @@ var unitStoppedStates = map[string]bool{
 }
 
 // passCounts are the counts the dispatch line and reap's count line print.
-// Trimmed and the kept-set's due count belong to later work: the trim and
-// the kept set don't exist yet, so both stay 0 and Trimmed isn't printed.
+// The kept-set's due count belongs to later work: the kept set doesn't exist
+// yet, so it stays 0.
 type passCounts struct {
 	Reaped  int
 	Kept    int
@@ -292,7 +292,7 @@ type passCounts struct {
 // the stopped units from the unit records as the pass left them, the rest
 // from res.
 func countPass(workspaceRoot string, res passResult) passCounts {
-	c := passCounts{Reaped: res.Reaped}
+	c := passCounts{Reaped: res.Reaped, Trimmed: res.Trimmed}
 	kept := map[string]bool{}
 	for _, k := range res.Kept {
 		kept[k.Name] = true
@@ -345,12 +345,13 @@ func (c passCounts) dispatchLine() string {
 	return "niwa: " + c.tail()
 }
 
-// reapLine is the line niwa reap prints: its reaped and kept counts, then
-// the dispatch line's counts. A trimmed count goes beside the first two once
-// the trim exists.
+// reapLine is the line niwa reap prints: its reaped, trimmed and kept
+// counts, then the dispatch line's counts. The trimmed count is the build
+// trees the trim removed from units that stay.
 func (c passCounts) reapLine() string {
-	return fmt.Sprintf("niwa: reaped %d %s, kept %d; %s",
-		c.Reaped, plural(c.Reaped, "unit", "units"), c.Kept, c.tail())
+	return fmt.Sprintf("niwa: reaped %d %s, trimmed %d %s, kept %d; %s",
+		c.Reaped, plural(c.Reaped, "unit", "units"),
+		c.Trimmed, plural(c.Trimmed, "build tree", "build trees"), c.Kept, c.tail())
 }
 
 func plural(n int, one, many string) string {

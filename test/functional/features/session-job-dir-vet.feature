@@ -187,6 +187,19 @@ Feature: niwa vets a session's job directory before every claude rm
     And the outside directory is unchanged
     And no claude call carries an override flag or runs in the workspace
 
+  @critical
+  Scenario: niwa destroy stops on a group-writable job directory and names the fix
+    Given the dispatch session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" has exited
+    And the job directory of session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" is group writable
+    When I destroy the dispatch instance from the workspace root with "--force"
+    Then the exit code is not 0
+    And the error output contains "nothing was destroyed"
+    And the error output contains "is writable by group or others"
+    And the error output contains "chmod go-w "
+    And the error output contains "jobs/f1f1f1f1 (not recursive) and run this again"
+    And the dispatch instance still exists
+    And the fake claude removed no session
+
   Scenario: niwa reap runs no hook the instance's Claude settings declare
     Given the dispatch instance declares a marker hook on every event
     And the session "f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1" is gone but still listed

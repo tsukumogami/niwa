@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
@@ -66,6 +68,16 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		res repoResult
 		ok  bool
 	}
+	// The path a release names each repository the walk found in the
+	// instance by: a clone's own path, and for a linked worktree the path of
+	// the clone whose common directory it shares.
+	inInstance := func(r foundRepo) bool { return r.Base == f.roots[0].given || r.Base == f.roots[0].real }
+	cloneRel := map[string]string{}
+	for _, r := range f.repos {
+		if inInstance(r) && !r.Linked && r.Common != "" {
+			cloneRel[filepath.Clean(r.Common)] = filepath.ToSlash(r.Rel)
+		}
+	}
 	var repos []opened
 	for _, r := range f.repos {
 		if p.ConfigError != nil {
@@ -88,19 +100,26 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			walk:       &f,
 			repo:       r,
 		}
+		if inInstance(r) && u.Releases.Len() > 0 {
+			t.releaseRepo, t.releases = cloneRel[filepath.Clean(r.Common)], u.Releases
+		}
 		rc, res, ok := p.Env.openRepo(ctx, t)
 		repos = append(repos, opened{r: r, t: t, rc: rc, res: res, ok: ok})
 	}
 
 	for _, o := range repos {
 		r, res := o.r, o.res
+		if o.ok && notWork(p.NotWork, r) {
+			continue
+		}
 		if o.ok {
 			res = p.Env.readRepo(ctx, o.t, rp, o.rc)
 		}
 		repoKeeps := res.keeps
+		s.addReleased(res.released)
 		read := RepoRead{
 			Rel: r.Rel, dirs: r.dirs(), base: r.Base,
-			inInstance: r.Base == f.roots[0].given || r.Base == f.roots[0].real,
+			inInstance: inInstance(r),
 			linked:     r.Linked, prunable: r.Prunable,
 			wtInfo: r.wtInfo, gitInfo: r.gitInfo,
 			read:   res.configRead && res.workTreeRead,
@@ -126,6 +145,16 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		s.classes.paths = append(s.classes.paths, res.classes...)
 	}
 	return keeps
+}
+
+// notWork reports whether r is one of the repositories Policy.NotWork names:
+// a plain work tree found in the instance (not a linked or pruned worktree,
+// not one with no work tree) whose label is in names.
+func notWork(names []string, r foundRepo) bool {
+	if r.Linked || r.Prunable || r.WorkTree == "" {
+		return false
+	}
+	return slices.Contains(names, r.Rel)
 }
 
 // checkPrunedIndex reads the index of a worktree whose working tree is gone,
@@ -190,6 +219,26 @@ type repoTarget struct {
 	// found, nil and zero for a repository judged apart from a walk.
 	walk *found
 	repo foundRepo
+	// releaseRepo is the repository's path inside the instance as a
+	// release names it, slash-separated: the clone's path, for a linked
+	// worktree too. It is empty for a repository a release can't name,
+	// which releases nothing. releases are the unit's releases.
+	releaseRepo string
+	releases    release.Set
+}
+
+// releaseWorktree is the name a detached release gives the worktree at p:
+// its path inside the instance, slash-separated. A worktree outside the
+// instance, or a repository judged apart from a walk, has none.
+func (t repoTarget) releaseWorktree(p string) string {
+	if t.walk == nil {
+		return ""
+	}
+	rel, ok := t.walk.instanceRel(p)
+	if !ok {
+		return ""
+	}
+	return rel
 }
 
 // display names a path in evidence: relative to the instance or
@@ -259,6 +308,8 @@ type repoResult struct {
 	status       []statusEntry
 	index        []indexEntry
 	workTreeRead bool
+	// released are the releases that let a ref go no check held.
+	released []release.Release
 }
 
 // stopRepo is a repository's whole result when a check before its reads
@@ -378,7 +429,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 			res.worktrees, res.listed = entries, true
 		}
 		for _, h := range headsOf(entries) {
-			refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h)})
+			refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h), Worktree: t.releaseWorktree(h.Path)})
 		}
 		var judged []ref
 		for _, rf := range refs {
@@ -396,6 +447,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		for _, ev := range held.keeps {
 			keepAt(&refKeeps, ev)
 		}
+		res.released = held.released
 		if len(held.errs) > 0 || len(held.keeps) > 0 {
 			gitDirClass = ClassUnique
 		}
@@ -691,11 +743,12 @@ func sparseFileExists(gitDir string) bool {
 	return err == nil
 }
 
-// listRefs runs for-each-ref with NUL separators. Anything git writes to
+// listRefs runs for-each-ref with NUL separators, each local branch with
+// the upstream its configuration names. Anything git writes to
 // standard error on a zero exit, such as a broken ref or one with an invalid
 // name it skips, comes back as warn, which keeps.
 func listRefs(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]ref, string, error) {
-	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--format=%(objectname)%00%(refname)%00")
+	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--format=%(objectname)%00%(refname)%00%(upstream)%00")
 	if err != nil {
 		return nil, "", err
 	}
@@ -716,7 +769,8 @@ type worktreeHead struct {
 }
 
 // label names a worktree's HEAD in evidence: "HEAD" for the repository's own
-// work tree, "HEAD of worktree <path>" for any other.
+// work tree, "HEAD of worktree <path>" for any other. isHeadLabel (held.go)
+// matches these two forms; a change here changes it too.
 func (h worktreeHead) label(workTree string) string {
 	if h.Main || (workTree != "" && filepath.Clean(h.Path) == filepath.Clean(workTree)) {
 		return "HEAD"
@@ -746,6 +800,7 @@ type worktreeEntry struct {
 	Main     bool
 	Bare     bool
 	Prunable bool
+	Detached bool
 }
 
 // headsOf returns every entry's HEAD that names a commit. A HEAD on an
@@ -818,7 +873,9 @@ func parseWorktreeEntries(out []byte) ([]worktreeEntry, error) {
 				en.Bare = true
 			case "prunable":
 				en.Prunable = true
-			case "branch", "detached", "locked":
+			case "detached":
+				en.Detached = true
+			case "branch", "locked":
 			default:
 				return nil, fmt.Errorf("worktree listing has a field that does not parse: %q", f)
 			}

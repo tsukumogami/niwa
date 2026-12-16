@@ -270,33 +270,29 @@ func assertStatePathRefused(t *testing.T, err error, out, word string) {
 }
 
 // No writer resolves its target through NIWA_RESUMED_FROM or state-path. A
-// mode write from a caller that names another session in the variable, and
-// holds that session's key, writes its own session's file; a retask's ledger
-// entry goes to the session it targets; a caller whose id has no mapping is
+// mode write from a caller whose key is its own session's, with the variable
+// naming another session, writes its own session's file; a retask's ledger
+// entry goes to the session it targets; a caller no key identifies is
 // refused, whatever the variable names, and writes nothing.
 func TestNoWriterFollowsTheResumeVariable(t *testing.T) {
 	t.Run("a mapped caller writes its own file", func(t *testing.T) {
 		f := newStatePathFixture(t, false)
+		placeForReal(t)
 		other := f.writeState(t, modeTestOther)
 		before, _ := os.ReadFile(other)
-		// A person switches the session to interactive from outside, so the
-		// session's own switch to auto below changes something.
-		if out, err := f.set(t, "interactive", "--session", modeTestSession); err != nil {
-			t.Fatalf("mode set from outside: %v (%s)", err, out)
-		}
-		t.Setenv(waitSessionEnv(), modeTestSession)
+		t.Setenv(waitSessionEnv(), modeTestOther)
 		t.Setenv(config.ResumedFromEnv, modeTestOther)
-		t.Setenv(config.CallerKeyEnv, statePathOtherKey)
-		out, err := f.set(t, "auto", "--json")
+		t.Setenv(config.CallerKeyEnv, statePathOwnKey)
+		out, err := f.set(t, "interactive", "--json")
 		if err != nil {
-			t.Fatalf("mode set auto: %v (%s)", err, out)
+			t.Fatalf("mode set interactive: %v (%s)", err, out)
 		}
 		if doc := decodeModeDoc(t, out); !doc.Changed || doc.Session.SessionID != modeTestSession {
 			t.Errorf("document = %+v, want the caller's own session changed", doc)
 		}
 		st, err := workspace.ReadSessionState(f.root, modeTestSession)
-		if err != nil || st.Mode == nil || st.Mode.Value != "auto" {
-			t.Errorf("the caller's own state = %+v, %v; want mode auto", st, err)
+		if err != nil || st.Mode == nil || st.Mode.Value != "interactive" {
+			t.Errorf("the caller's own state = %+v, %v; want mode interactive", st, err)
 		}
 		if after, _ := os.ReadFile(other); !bytes.Equal(before, after) {
 			t.Errorf("the session the variable names was written:\nbefore %s\nafter  %s", before, after)
@@ -337,9 +333,10 @@ func TestNoWriterFollowsTheResumeVariable(t *testing.T) {
 		f := newStatePathFixture(t, false)
 		from := f.writeState(t, modeTestSession)
 		before, _ := os.ReadFile(from)
+		placeForReal(t)
 		t.Setenv(waitSessionEnv(), statePathNewID)
 		t.Setenv(config.ResumedFromEnv, modeTestSession)
-		t.Setenv(config.CallerKeyEnv, statePathOwnKey)
+		t.Setenv(config.CallerKeyEnv, strings.Repeat("3", 64))
 		out, err := f.set(t, "auto", "--json")
 		assertModeRefused(t, err, out, clidoc.ReasonUnboundSession)
 		if after, _ := os.ReadFile(from); !bytes.Equal(before, after) {

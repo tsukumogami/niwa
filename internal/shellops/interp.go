@@ -311,10 +311,12 @@ func (c *classifier) mentions(text string) []Kind {
 		}
 	}
 	// A command the gate's command rules refuse or ask about (a network
-	// tool, niwa reap, a gh auth switch) has no catalog kind; a mention of
-	// one could be anything, so it names the whole catalog.
+	// tool, niwa reap, niwa release add or withdraw, a gh auth switch) has
+	// no catalog kind; a mention of one could be anything, so it names the
+	// whole catalog.
 	if has["curl"] || has["wget"] || has["nc"] || has["ncat"] || has["netcat"] ||
-		has["niwa"] && has["reap"] || has["gh"] && has["auth"] {
+		has["niwa"] && has["reap"] || has["gh"] && has["auth"] ||
+		has["niwa"] && has["release"] && (has["add"] || has["withdraw"]) {
 		for _, k := range Catalog {
 			set[k] = true
 		}

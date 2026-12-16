@@ -197,3 +197,37 @@ func TestLastSegment(t *testing.T) {
 		t.Errorf("LastSegment = %q", u.LastSegment())
 	}
 }
+
+func TestOwnerRepoNamesOnlyGitHubRepositories(t *testing.T) {
+	cases := []struct {
+		raw         string
+		owner, repo string
+		ok          bool
+	}{
+		{"https://github.com/acme/app", "acme", "app", true},
+		{"https://github.com/acme/app.git", "acme", "app", true},
+		{"git@github.com:acme/app.git", "acme", "app", true},
+		{"ssh://git@github.com/acme/app", "acme", "app", true},
+		{"https://GitHub.com/acme/app", "acme", "app", true},
+		{"https://gitlab.com/acme/app", "", "", false},
+		{"https://github.com/acme", "", "", false},
+		{"https://github.com/acme/app/extra", "", "", false},
+	}
+	for _, c := range cases {
+		u, err := Parse(c.raw, false)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", c.raw, err)
+		}
+		owner, repo, ok := u.OwnerRepo()
+		if owner != c.owner || repo != c.repo || ok != c.ok {
+			t.Errorf("OwnerRepo(%q) = %q, %q, %v; want %q, %q, %v", c.raw, owner, repo, ok, c.owner, c.repo, c.ok)
+		}
+	}
+	u, err := Parse("file:///srv/acme/app", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := u.OwnerRepo(); ok {
+		t.Error("a file URL named a GitHub repository")
+	}
+}

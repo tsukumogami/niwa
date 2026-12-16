@@ -43,6 +43,17 @@ func TombstoneLockPath(home, workspaceRoot string) string {
 	return filepath.Join(home, ".niwa", "locks", "t-"+key+".lock")
 }
 
+// ApplyLockPath returns the workspace's apply lock, in niwa's own lock
+// directory under home: ~/.niwa/locks/a-<32 hex>.lock, the hex as in
+// TombstoneLockPath. A root niwa apply holds it exclusively for its run, and
+// the removal pass's trim tries it, shared and without waiting, before it
+// removes any build tree: while an apply holds it the trim removes nothing
+// in the workspace.
+func ApplyLockPath(home, workspaceRoot string) string {
+	key := strings.TrimPrefix(hostdir.WorkspaceKey(workspaceRoot), "w-")
+	return filepath.Join(home, ".niwa", "locks", "a-"+key+".lock")
+}
+
 // InstanceLockPath returns the per-instance lock file for instancePath, in
 // niwa's own lock directory under home (~/.niwa/locks).
 //

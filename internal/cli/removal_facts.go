@@ -60,12 +60,17 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		if c.Mapping == nil || review[c.Mapping.SessionID] || (c.Mapping.Handle != "" && review[c.Mapping.Handle]) {
 			continue
 		}
+		act := sessionActivity(c, now)
 		facts = append(facts, removal.SessionFacts{
-			ID:       c.SessionID,
-			Deleted:  sessionDeleted(jobsDir, c),
-			Mode:     removalMode(sessionModeFact(c.WorkspaceRoot, c)),
-			Wait:     removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
-			Activity: removalActivity(sessionActivity(c, now)),
+			ID:                   c.SessionID,
+			Deleted:              sessionDeleted(jobsDir, c),
+			Mode:                 removalMode(sessionModeFact(c.WorkspaceRoot, c)),
+			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
+			Activity:             removalActivity(act),
+			UnattributedActivity: removalUnattributed(act),
+			// Only an ambiguous claim keeps: the turn it hides read as a
+			// person's, and kept, before resumes were claimed.
+			UnattributedUnreadable: act.UnattributedReason == clidoc.ActivityReasonAmbiguousClaim,
 		})
 	}
 	return facts, true
@@ -106,6 +111,20 @@ func removalActivity(a clidoc.Activity) time.Time {
 	return t
 }
 
+// removalUnattributed is the removal rule's form of a session's last
+// unattributed turn, read like removalActivity: zero when there was none or
+// it isn't known.
+func removalUnattributed(a clidoc.Activity) time.Time {
+	if a.LastUnattributedAt == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, a.LastUnattributedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
 // watchReviewNames is every handle and session id a niwa watch review record
 // under root names, read once. A store that can't be read names nothing, as
 // namesWatchReview reads it.
@@ -131,7 +150,7 @@ func removalMode(f clidoc.ModeFact) removal.SessionMode {
 	if f.Unreadable {
 		return removal.SessionMode{Unreadable: true}
 	}
-	m := removal.SessionMode{Value: f.Value, SetBy: f.SetBy}
+	m := removal.SessionMode{Value: f.Value, SetBy: f.SetBy, Attribution: f.Attribution}
 	if t, err := time.Parse(time.RFC3339, f.SetAt); err == nil {
 		m.SetAt = t
 	}

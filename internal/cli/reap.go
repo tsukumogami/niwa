@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -52,21 +53,54 @@ const defaultReapIdleGrace = 24 * time.Hour
 // and their warning lines. A variable so a test can read them.
 var reapStderr io.Writer = os.Stderr
 
+// reapIdleGraceFloor is the shortest idle grace NIWA_REAP_IDLE_GRACE can set.
+// It is the default itself: the variable can lengthen the window but never
+// shorten it, because the session being judged can set its own environment and
+// a shorter grace would let it hasten another session's removal. Only tests
+// lower it, to watch the rule act without waiting a day.
+var reapIdleGraceFloor = defaultReapIdleGrace
+
+// idleGraceWarnOut is where the below-floor warning goes. A variable so a
+// test can read it.
+var idleGraceWarnOut io.Writer = os.Stderr
+
+// idleGraceFloorWarning prints the below-floor warning once per process, since
+// a reap reads the grace once for each instance it judges. A pointer so a test
+// can replace it with a fresh one; a sync.Once can't be reset.
+var idleGraceFloorWarning = &sync.Once{}
+
+// idleGraceGivenMax caps how much of the given NIWA_REAP_IDLE_GRACE value the
+// below-floor warning prints. A value that parses as a duration is short.
+const idleGraceGivenMax = 64
+
 // reapIdleGrace resolves the grace period, honoring NIWA_REAP_IDLE_GRACE.
 //
 // The override exists because the default is a judgment about how people work
-// rather than a fact about an agent, and because it is the only way to watch
-// the rule act without waiting a day for it. A value that will not parse, or is
-// not positive, is ignored in favor of the default: a typo here would otherwise
+// rather than a fact about an agent. A value that will not parse, or is not
+// positive, is ignored in favor of the default: a typo here would otherwise
 // silently shorten the window before instances are destroyed, which is the one
-// direction a misreading must never go.
+// direction a misreading must never go. For the same reason a positive value
+// below reapIdleGraceFloor is raised to the floor, with one warning line per
+// process so whoever set it sees it wasn't used.
 func reapIdleGrace() time.Duration {
-	if env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE")); env != "" {
-		if d, err := time.ParseDuration(env); err == nil && d > 0 {
-			return d
-		}
+	env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE"))
+	if env == "" {
+		return defaultReapIdleGrace
 	}
-	return defaultReapIdleGrace
+	d, err := time.ParseDuration(env)
+	if err != nil || d <= 0 {
+		return defaultReapIdleGrace
+	}
+	if floor := reapIdleGraceFloor; d < floor {
+		idleGraceFloorWarning.Do(func() {
+			// The given value came from the environment, which the session
+			// being judged can set, so it is scrubbed before it is printed.
+			fmt.Fprintf(idleGraceWarnOut, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n",
+				removal.ScrubEvidence(env, idleGraceGivenMax), floor, floor)
+		})
+		return floor
+	}
+	return d
 }
 
 func init() {
@@ -102,8 +136,9 @@ worked in this session lately, and is anything writing to it right now. A
 session nobody has touched for longer than the idle grace period, with no writer
 holding its lock, is treated as finished with, and the instance is reclaimed.
 This is the one path where an instance goes away without you deleting anything,
-so the grace period is generous -- a day by default, and settable with
-NIWA_REAP_IDLE_GRACE. A session you keep coming back to keeps its instance:
+so the grace period is generous -- a day by default. NIWA_REAP_IDLE_GRACE
+can lengthen it but not shorten it: a value under 24h is raised to 24h, and
+niwa prints one warning line saying so. A session you keep coming back to keeps its instance:
 resuming one moves its record, which starts the clock again.
 
 An agent offering neither signal leaves reap with no evidence, and an instance
@@ -179,6 +214,14 @@ prints one "niwa: kept <instance>: ..." line saying why. The next reap asks
 again. The command's own output is never printed; only its last line is
 quoted, as the reason.
 
+An instance reap keeps whose session is gone or stopped loses its idle build
+trees: git-ignored directories carrying a CACHEDIR.TAG, or ones a repository
+declares in build_trees, with no process in them, no repository inside and
+no write within [session.removal] trim_after (24h by default). Each trim asks
+the pre-removal command with NIWA_REMOVE_STEP=trim, and none runs while a
+root niwa apply holds the workspace's apply lock. trim = false turns it off.
+The count line on stderr says how many trees were trimmed.
+
 reap runs on demand and is also invoked opportunistically at the start of
 niwa create, niwa dispatch, and niwa watch so session fan-out self-bounds.
 
@@ -186,8 +229,14 @@ With --verdict-only, reap removes nothing. It judges every instance of the
 workspace, or only the <instance> named, under the same lock and with the
 same checks a reap would use at that moment, and prints each one's verdict
 (keep or reap), every check that keeps it with the paths and evidence it
-names, and the class of every path. An instance reap would never remove is
-listed too, kept by its liveness. It runs no pre-removal or on-reap command,
+names, the build trees a trim would remove or keep, and the class of every
+path. An instance reap would never remove is listed too, kept by its
+liveness. With [session.over] configured, it asks the over command about each
+stopped unit with no valid mark a reap would ask, and shows the answer and
+the mark an over answer would write; such a unit is judged on that mark, as
+the next reap would judge it. It writes no mark and removes one the command
+writes during the call. A working unit and a marked unit aren't asked. It
+runs no pre-removal or on-reap command,
 settles no session record and sweeps no worktree; one it doesn't reach
 within the 30 seconds is printed as not reached. --json prints the same as a
 niwa.verdicts/v1 document. When the workspace's removal settings are
@@ -593,13 +642,20 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// instance, a session is still working there and it must be spared.
 		//
 		// The record check is the same guard read agent-neutrally, for a worker
-		// whose harness keeps no job state niwa can see. Its reason is dropped
-		// here rather than reported: an instance that reaches this line already
-		// passed the liveness rule above, so anything permanent about it was
-		// reported there, and saying it twice about one instance would train
-		// the developer to skim both.
-		_, recorded := instanceHasRecordedSession(rec.Path, now)
-		if instanceHasLiveJob(jobsDir, rec.Path) || recorded {
+		// whose harness keeps no job state niwa can see. An instance that
+		// reaches this line had its mapped session read as gone above, so
+		// nothing about it has been reported yet. A reason the guard gives --
+		// another agent's store niwa can't find, or one it can't read -- is
+		// reported, since otherwise the instance would be kept on every sweep
+		// with nothing saying why (niwa#983). A plain rooted worker gives no
+		// reason and needs none: the instance goes when the worker does.
+		if instanceHasLiveJob(jobsDir, rec.Path) {
+			continue
+		}
+		if why, recorded := instanceHasRecordedSession(rec.Path, now); recorded {
+			if why != "" {
+				unreadable = append(unreadable, sparedInstance{Name: name, Reason: why})
+			}
 			continue
 		}
 

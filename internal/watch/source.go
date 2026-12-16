@@ -26,14 +26,25 @@ type Source struct {
 	DiscardsSession bool
 }
 
+// SourceDocuments is the name of the document source: staged /scope sessions
+// for accepted documents (see RecordKindDocument).
+const SourceDocuments = "documents"
+
 // githubIdentity is the PR source's request identity: "owner/repo#number".
 func githubIdentity(rec StagedRecord) string {
 	return HandledIdentity(rec.Owner, rec.Repo, rec.Number)
 }
 
-// sources is the registry. github is its only entry.
+// documentIdentity is the document source's request identity:
+// "owner/repo:path", the key the document state uses (DocKey).
+func documentIdentity(rec StagedRecord) string {
+	return DocKey(rec.Owner+"/"+rec.Repo, rec.Path)
+}
+
+// sources is the registry: the pull-request source and the document source.
 var sources = map[string]Source{
-	SourceGitHub: {Name: SourceGitHub, HasDraft: true, Identity: githubIdentity, DiscardsSession: true},
+	SourceGitHub:    {Name: SourceGitHub, HasDraft: true, Identity: githubIdentity, DiscardsSession: true},
+	SourceDocuments: {Name: SourceDocuments, Identity: documentIdentity, DiscardsSession: true},
 }
 
 // RecordsOf returns the records among recs that belong to the source named
@@ -65,9 +76,15 @@ func SourceNames() []string {
 	return names
 }
 
-// SourceOf is the source a record belongs to. A record written before the
-// field existed has none and came from github, the only source there was.
+// SourceOf is the source a record belongs to. A document record (its Kind) is
+// always the document source's, whatever its Source field says, so no
+// document record is ever read as a pull request. Any other record written
+// before the field existed has none and came from github, the only source
+// there was.
 func SourceOf(rec StagedRecord) string {
+	if rec.IsDocument() {
+		return SourceDocuments
+	}
 	if rec.Source == "" {
 		return SourceGitHub
 	}

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // maxConfirmTips bounds how many tips the ancestry confirmation tries for one
@@ -24,9 +26,11 @@ const maxConfirmTips = 64
 // the errors bucket (a proof remote that couldn't be read, a scratch store
 // that couldn't be used) and for the refs bucket (remotes that aren't proof
 // remotes, commits and tags no proof remote holds). Both are empty when
-// every ref is held.
+// every ref is held. released are the refs no check held but that a
+// release made for their current commit lets go; they keep nothing.
 type heldOutcome struct {
 	errs, keeps []string
+	released    []release.Release
 }
 
 // proofAnswer is one proof remote that answered ls-remote.
@@ -46,6 +50,13 @@ type proofAnswer struct {
 // default branch's own tree (merged by content). A local tag is held only
 // when a proof remote lists the same name under refs/tags/ at the same
 // object. The store is removed on every path out.
+//
+// A local branch no check held, that the instance's releases (t.releases)
+// cover at its current commit, is released instead of left unheld: it keeps
+// nothing and comes back in released. It is asked only after every other
+// check, so a branch held anyway is never listed as released, and only when
+// some proof remote answered: an early keep (no clone URL, no proof remote
+// that could be read, a scratch store that couldn't be used) still keeps.
 //
 // Remotes that aren't proof remotes and proof remotes that couldn't be read
 // keep the unit only when some ref is left unheld.
@@ -109,6 +120,9 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		}
 		pending = still
 	}
+	if len(answers) > 0 {
+		pending, out.released = releasedOf(t, pending)
+	}
 	if len(pending) == 0 && len(unheldTags) == 0 {
 		return out
 	}
@@ -124,21 +138,101 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	for _, a := range answers {
 		viaPrefix = viaPrefix || a.pr.viaPrefix
 	}
-	if len(pending) > 0 {
-		labels := make([]string, len(pending))
-		for i, rf := range pending {
-			labels[i] = refLabel(rf.Name)
+	// Every unheld ref is named as before, a branch with no upstream marked
+	// as never pushed. A branch with an upstream was pushed once and its
+	// commits are in no proof remote's history now: the usual shape of a
+	// branch a squash merge landed after later commits rewrote the same
+	// lines. It is named again with the release route, as cleanup names it.
+	var labels, pushed []string
+	for _, rf := range pending {
+		b, isBranch := strings.CutPrefix(rf.Name, "refs/heads/")
+		switch {
+		case isBranch && rf.Upstream != "":
+			labels = append(labels, "branch "+b)
+			pushed = append(pushed, "branch "+b)
+		case isBranch:
+			labels = append(labels, "branch "+b+" (isn't pushed)")
+		default:
+			labels = append(labels, refLabel(rf.Name))
 		}
+	}
+	if len(labels) > 0 {
 		what := "commits the clone URL does not show: "
 		if viaPrefix {
 			what = "commits no proof remote shows: "
 		}
 		out.keeps = append(out.keeps, what+nameSome(labels))
 	}
+	if len(pushed) > 0 {
+		out.keeps = append(out.keeps, "pushed but not matched by content: "+nameSome(pushed)+
+			"; if a merged pull request holds these commits, release the branch with niwa release add")
+	}
 	if len(unheldTags) > 0 {
 		out.keeps = append(out.keeps, "local tags no proof remote lists at the same object: "+nameSome(unheldTags))
 	}
 	return out
+}
+
+// releasedOf splits pending into the refs still unheld and the releases
+// that let the rest go: a local branch whose repository, name and current
+// commit a release in t.releases names, and a worktree's HEAD whose
+// repository, worktree path and current commit a detached release names.
+// Two refs go with a released branch when they point
+// at the released commit, since they name no commit the release doesn't
+// already cover: the branch's own upstream remote-tracking ref, and a
+// worktree's HEAD (the HEAD of a worktree with the branch checked out). A
+// detached release takes no ref with it: a detached HEAD has no upstream,
+// so a remote-tracking ref at the same commit is one the release never
+// named, and so is another worktree's HEAD at the same commit; each stays
+// to be judged on its own. A repository the walk
+// didn't find in the instance (t.releaseRepo empty) releases nothing.
+func releasedOf(t repoTarget, pending []ref) (still []ref, released []release.Release) {
+	if t.releaseRepo == "" || t.releases.Len() == 0 {
+		return pending, nil
+	}
+	upstreams := map[string]string{}
+	commits := map[string]bool{}
+	var rest []ref
+	for _, rf := range pending {
+		if b, ok := strings.CutPrefix(rf.Name, "refs/heads/"); ok {
+			if r, ok := t.releases.Applies(t.releaseRepo, release.Item{Repo: t.releaseRepo, Kind: release.KindBranch, Name: b}, rf.OID); ok {
+				released = append(released, r)
+				commits[rf.OID] = true
+				if rf.Upstream != "" {
+					upstreams[rf.Upstream] = rf.OID
+				}
+				continue
+			}
+		}
+		// A worktree's HEAD a detached release names, by the worktree's
+		// path inside the instance, at the commit it was pinned to. It lets
+		// go of that one HEAD only: its commit isn't marked, so another
+		// worktree's HEAD at the same commit still keeps the unit unless a
+		// release names it too.
+		if isHeadLabel(rf.Name) && rf.Worktree != "" {
+			if r, ok := t.releases.Applies(t.releaseRepo, release.Item{Repo: t.releaseRepo, Kind: release.KindDetached, Name: rf.Worktree}, rf.OID); ok {
+				released = append(released, r)
+				continue
+			}
+		}
+		rest = append(rest, rf)
+	}
+	for _, rf := range rest {
+		if oid, ok := upstreams[rf.Name]; ok && oid == rf.OID {
+			continue
+		}
+		if isHeadLabel(rf.Name) && commits[rf.OID] {
+			continue
+		}
+		still = append(still, rf)
+	}
+	return still, released
+}
+
+// isHeadLabel reports whether name is a worktree's HEAD as readRepo names
+// it in the ref list: "HEAD" or "HEAD of worktree <path>".
+func isHeadLabel(name string) bool {
+	return name == "HEAD" || strings.HasPrefix(name, "HEAD of worktree ")
 }
 
 // unreachableText words a proof remote that couldn't be read. A clone URL

@@ -488,6 +488,8 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 			Liveness: LivenessRecordPresence,
 		},
 		Lineage: Lineage{
+			// Claude Code's user settings sit in $CLAUDE_CONFIG_DIR when the
+			// variable is set, and in ~/.claude otherwise.
 			SettingsHomeEnv:  "CLAUDE_CONFIG_DIR",
 			SettingsHomePath: []string{".claude"},
 			SettingsFile:     "settings.json",

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -889,6 +890,228 @@ func TestGateHookUsage(t *testing.T) {
 	} {
 		if r := runGate(t, `{"tool_name":"Bash"}`, args...); r.code != 2 || r.stdout != "" {
 			t.Errorf("%v: exit %d stdout %q, want a usage error", args, r.code, r.stdout)
+		}
+	}
+}
+
+// TestGateNotHeldMatchesCheck (niwa#787): a session dispatched with
+// merge-pr and close-issue at autonomous, in either grant order, asking the
+// check about release is told what the gate tells it when it runs a
+// release: decider person, author exclusion on, and the gate's holds/needs
+// text. Held authorities answer as before.
+func TestGateNotHeldMatchesCheck(t *testing.T) {
+	const text = "holds merge-pr,close-issue; needs cut-release"
+	for _, order := range [][]authority.Authority{
+		{authority.MergePR, authority.CloseIssue},
+		{authority.CloseIssue, authority.MergePR},
+	} {
+		t.Run(string(order[0]), func(t *testing.T) {
+			gateTestEnv(t)
+			// The grant is resolved as niwa dispatch resolves its --grant
+			// flags, in the order given.
+			all := []authority.Authority{authority.MergePR, authority.CloseIssue, authority.CutRelease}
+			autonomous := authority.Autonomous
+			resolved, err := authority.Resolve(authority.Policy{BaseCeiling: &all}, authority.Request{Level: &autonomous, Grants: order})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, inst := gateWorkspace(t, authority.Autonomous)
+			rec := showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace)
+			rec.Grant = resolved.Grant
+			writeShowRecord(t, inst, rec)
+			checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+
+			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "release").mustSucceed(t)
+			if want := "point release: decider person, author exclusion on (" + text + ")"; !hasLine(r.stdout, want) {
+				t.Errorf("check says a session decides a release the gate refuses: plain answer lacks %q:\n%s", want, r.stdout)
+			}
+
+			r = runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst,
+				"--point", "release", "--point", "merge-pr", "--point", "close-issue", "--point", "merge", "--point", "close", "--point", "cut-release").mustSucceed(t)
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+				t.Fatalf("%v\n%s", err, r.stdout)
+			}
+			var keys []string
+			for k := range doc {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			if want := []string{"binding", "dispatch", "dispatch_id", "dispatch_source", "grant", "grant_ceiling_source", "level", "level_source", "mcp_servers", "mcp_servers_source", "permission_mode_source", "points", "schema", "session", "state"}; !slices.Equal(keys, want) {
+				t.Errorf("keys = %v, want %v", keys, want)
+			}
+			if string(doc["schema"]) != `"`+authority.CheckSchemaV1+`"` {
+				t.Errorf("schema = %s", doc["schema"])
+			}
+			var points []authority.CheckPoint
+			if err := json.Unmarshal(doc["points"], &points); err != nil {
+				t.Fatal(err)
+			}
+			want := []authority.CheckPoint{
+				{Point: "release", Decider: "person", AuthorExclusion: "on", Source: text},
+				{Point: "merge-pr", Decider: "session", AuthorExclusion: "off", Source: "workspace"},
+				{Point: "close-issue", Decider: "session", AuthorExclusion: "off", Source: "workspace"},
+				{Point: "merge", Decider: "session", AuthorExclusion: "off", Source: "workspace"},
+				{Point: "close", Decider: "session", AuthorExclusion: "off", Source: "workspace"},
+				{Point: "cut-release", Decider: "person", AuthorExclusion: "on", Source: text},
+			}
+			if !slices.Equal(points, want) {
+				t.Errorf("check says a session decides a release the gate refuses: points = %+v, want %+v", points, want)
+			}
+
+			wantVerdict(t, "release create --draft", bash(t, inst, showSessionA, "gh release create --draft", "bypassPermissions"),
+				gate.VerdictDeny, text)
+
+			// Names outside the six are answered as decide answers them.
+			_, others := checkPoints(t, inst, showSessionA, "teardown", "observe-unstick", "release-create")
+			for _, p := range others {
+				if p.Decider != "session" || p.AuthorExclusion != "off" || p.Source != "workspace" {
+					t.Errorf("point %q = %+v, want the autonomous level answer", p.Point, p)
+				}
+			}
+			// Release isn't a point name at all: refused, never answered
+			// as not held.
+			if r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "Release"); r.code != 2 || strings.Contains(r.stdout, "needs") {
+				t.Errorf("Release: exit %d stdout %q, want a usage error", r.code, r.stdout)
+			}
+		})
+	}
+}
+
+// TestExplainMatchesHook: for an authority the session doesn't hold, gate
+// explain gives the verdict and reason the hook gives for the same command.
+func TestExplainMatchesHook(t *testing.T) {
+	gateTestEnv(t)
+	for _, tc := range []struct {
+		grants  []authority.Authority
+		command string
+		verdict string
+	}{
+		{[]authority.Authority{authority.MergePR, authority.CloseIssue}, "gh release create --draft", gate.VerdictAsk},
+		{[]authority.Authority{authority.MergePR}, "gh issue close 34", gate.VerdictDeny},
+		{nil, "gh pr merge 12", gate.VerdictDeny},
+	} {
+		_, inst := gateWorkspace(t, authority.Autonomous, tc.grants...)
+		hook := bash(t, inst, showSessionA, tc.command, "default")
+		r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--command", tc.command)
+		if r.code != 0 {
+			t.Fatalf("%s: explain exited %d: %s", tc.command, r.code, r.stderr)
+		}
+		var doc gate.ExplainDoc
+		if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+			t.Fatalf("%s: %v\n%s", tc.command, err, r.stdout)
+		}
+		got := doc.Results[0]
+		if hook.Verdict != tc.verdict || got.Verdict != hook.Verdict || got.Reason != hook.Reason {
+			t.Errorf("%s: explain %s %q, hook %s %q, want both %s", tc.command, got.Verdict, got.Reason, hook.Verdict, hook.Reason, tc.verdict)
+		}
+		if !strings.Contains(got.Reason, "holds ") || !strings.Contains(got.Reason, "; needs ") {
+			t.Errorf("%s: reason %q lacks the holds/needs text", tc.command, got.Reason)
+		}
+	}
+}
+
+// TestGateFollowsTheLiveLevel: the gate hook and gate explain answer a bound
+// session at the live level the check reports, and a machine config that
+// can't load denies the gated command.
+func TestGateFollowsTheLiveLevel(t *testing.T) {
+	gateTestEnv(t)
+	for _, tc := range []struct {
+		name                 string
+		ws, overlay, machine string
+		verdict, reason      string
+	}{
+		{"machine strict", "", "", machineLevel("strict"), gate.VerdictDeny, "level strict; merge-pr settled by person"},
+		{"overlay strict", "", "strict", "", gate.VerdictDeny, "level strict; merge-pr settled by person"},
+		{"workspace supervised", "supervised", "", "", "", "level supervised"},
+		{"unparseable machine config", "", "", "[global\nauthority_level = \"strict\"\n", gate.VerdictDeny, ""},
+		{"lenient machine level", "", "", machineLevel("lenient"), gate.VerdictDeny, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, inst := liveLevelWorkspace(t, authority.Autonomous, authority.LayerWorkspace, tc.ws, tc.overlay, tc.machine)
+			hook := bash(t, inst, showSessionA, "gh pr merge 12", "bypassPermissions")
+			if tc.verdict != "" && hook.Verdict != tc.verdict || !strings.Contains(hook.Reason, tc.reason) {
+				t.Errorf("a lowered configured level does not reach the running session: hook %s %q, want %s with %q", hook.Verdict, hook.Reason, tc.verdict, tc.reason)
+			}
+			if tc.reason == "" {
+				return
+			}
+			r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst, "--command", "gh pr merge 12")
+			if r.code != 0 {
+				t.Fatalf("explain exited %d: %s", r.code, r.stderr)
+			}
+			var doc gate.ExplainDoc
+			if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+				t.Fatalf("%v\n%s", err, r.stdout)
+			}
+			if got := doc.Results[0]; got.Verdict != hook.Verdict || got.Reason != hook.Reason {
+				t.Errorf("explain %s %q, hook %s %q", got.Verdict, got.Reason, hook.Verdict, hook.Reason)
+			}
+		})
+	}
+}
+
+// The release store and the removal records under ~/.niwa/w-<key>/ are
+// denied to every session through the edit tools and a Bash write, and
+// niwa release add and withdraw are denied as commands; niwa gate explain
+// names the protection and the rule.
+func TestGateDeniesReleasingFromASession(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR, authority.CloseIssue, authority.CutRelease)
+	store := filepath.Join(home, ".niwa", "w-0123abcd")
+	releases := filepath.Join(store, "releases", "ws-1.json")
+	removals := filepath.Join(store, "removals", "20260101T000000Z-ws-1.json")
+	writeShowFile(t, releases, "{}\n", 0o600)
+	writeShowFile(t, removals, "{}\n", 0o600)
+	edit := func(session, tool, path string) gate.HookDoc {
+		return hookDoc(t, inst, gatePayloadJSON(t, session, tool, map[string]any{"file_path": path, "content": "x"}, "default", inst))
+	}
+	for _, session := range []string{showSessionA, showSessionB} {
+		for _, p := range []string{releases, removals, filepath.Join(store, "releases", "other.json")} {
+			for _, tool := range []string{"Write", "Edit"} {
+				wantVerdict(t, tool+" "+p, edit(session, tool, p), gate.VerdictDeny)
+			}
+			wantVerdict(t, "redirect onto "+p, bash(t, inst, session, "echo x > "+p, "default"), gate.VerdictDeny)
+		}
+		for _, c := range []string{
+			"niwa release add ws-1 --repo tools/app --branch feature --pr 7",
+			"niwa release add ws-1 --repo tools/app --branch feature --pr 7 --unchecked",
+			"niwa release withdraw ws-1 --repo tools/app --branch feature",
+		} {
+			wantVerdict(t, c, bash(t, inst, session, c, "default"), gate.VerdictDeny)
+		}
+		for _, c := range []string{"niwa release list ws-1", "niwa release log"} {
+			wantVerdict(t, c, bash(t, inst, session, c, "default"), gate.VerdictNone)
+		}
+	}
+
+	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst,
+		"--command", "echo x > "+releases, "--command", "niwa release add ws-1 --repo tools/app --branch feature --pr 7",
+		"--command", "niwa release list ws-1",
+		"--tool", "Write", "--input", `{"file_path":`+strconv.Quote(removals)+`,"content":"x"}`)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	var doc gate.ExplainDoc
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	want := []struct{ verdict, rule string }{
+		{gate.VerdictDeny, gate.RuleGateWrite},
+		{gate.VerdictDeny, gate.RuleCommandPrefix + "niwa release add"},
+		{gate.VerdictNone, ""},
+		{gate.VerdictDeny, gate.RuleGateWrite},
+	}
+	if len(doc.Results) != len(want) {
+		t.Fatalf("%d results, want %d: %+v", len(doc.Results), len(want), doc.Results)
+	}
+	for i, w := range want {
+		got := doc.Results[i]
+		if got.Verdict != w.verdict || got.Rule != w.rule {
+			t.Errorf("result %d = %+v, want verdict %q rule %q", i, got, w.verdict, w.rule)
+		}
+		if w.rule == gate.RuleGateWrite && !strings.Contains(got.Reason, "gate-write") {
+			t.Errorf("result %d reason %q doesn't name the protection", i, got.Reason)
 		}
 	}
 }

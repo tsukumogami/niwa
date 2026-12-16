@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/linksource"
@@ -330,23 +331,26 @@ func TestWaitSet_RefusesUnboundSession(t *testing.T) {
 			}
 		})
 	}
-	t.Run("clear too", func(t *testing.T) {
+	t.Run("clear too, from an agent no caller key identifies", func(t *testing.T) {
 		f := newWaitFixture(t)
-		t.Setenv(waitSessionEnv(), "")
+		placeAs(t, attribution.Attribution{Kind: attribution.Agent, Evidence: "caller key identifies no session"})
 		out, err := f.run(t, "clear", "--json")
 		assertWaitRefused(t, err, out, waitClearCommand, clidoc.ReasonUnboundSession)
 	})
 }
 
-func TestWaitClearSession_RefusesInsideSession(t *testing.T) {
+// An agent naming, with --session, a session outside its dispatch subtree is
+// refused with session-context and leaves that session's hold alone.
+func TestWaitClearSession_OutsideTheSubtreeIsSessionContext(t *testing.T) {
 	f := newWaitFixture(t)
+	placeAgent(t, waitTestSession)
 	if _, err := workspace.WriteHold(f.root, waitTestOtherSess, "someone else's hold"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := f.run(t, "clear", "--session", waitTestOtherSess, "--json")
 	msg := assertWaitRefused(t, err, out, waitClearCommand, clidoc.ReasonSessionContext)
-	if !strings.Contains(msg, "niwa wait clear") {
-		t.Errorf("refusal %q doesn't say how a session lifts its own hold", msg)
+	if !strings.Contains(msg, "ask a person") {
+		t.Errorf("refusal %q doesn't tell the agent to ask a person", msg)
 	}
 	if _, rerr := workspace.ReadHold(f.root, waitTestOtherSess); rerr != nil {
 		t.Errorf("the other session's hold was touched: %v", rerr)
@@ -356,14 +360,16 @@ func TestWaitClearSession_RefusesInsideSession(t *testing.T) {
 func TestWaitClear_RemovesHold(t *testing.T) {
 	t.Run("inside the session", func(t *testing.T) {
 		f := newWaitFixture(t)
-		if _, err := workspace.WriteHold(f.root, waitTestSession, "why"); err != nil {
+		placeAgent(t, waitTestSession)
+		by := attribution.Attribution{Kind: attribution.Agent, Session: waitTestSession, Evidence: "caller key"}
+		if _, err := workspace.WriteHoldInTurn(f.root, waitTestSession, "why", &by, false); err != nil {
 			t.Fatal(err)
 		}
 		out, err := f.run(t, "clear", "--json")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out != `{"schema":"niwa.wait/v1","action":"clear","session_id":"`+waitTestSession+`","cleared":true}`+"\n" {
+		if out != `{"schema":"niwa.wait/v1","action":"clear","session_id":"`+waitTestSession+`","cleared":true,"attribution":{"kind":"agent","session":"`+waitTestSession+`","evidence":"caller key"}}`+"\n" {
 			t.Errorf("document = %q", out)
 		}
 		if _, err := workspace.ReadHold(f.root, waitTestSession); !errors.Is(err, fs.ErrNotExist) {

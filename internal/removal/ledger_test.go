@@ -139,6 +139,39 @@ func TestLedgerRemove(t *testing.T) {
 	}
 }
 
+// Forgetting a record the ledger has no entry for writes nothing: no ledger
+// file appears, and an existing one keeps its other entries unchanged.
+func TestLedgerForgetRecordWithNoEntryWritesNothing(t *testing.T) {
+	f := newMarkFixture(t)
+	if err := f.ledger.ForgetRecord(f.instance, MarkName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(f.ledgerPath()); !os.IsNotExist(err) {
+		t.Fatalf("forgetting a record wrote a ledger: %v", err)
+	}
+
+	if err := f.ledger.WriteRecord(f.instance, "unit.json", []byte("x"), WriterPass, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(f.ledgerPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ledger.ForgetRecord(f.instance, MarkName); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(f.ledgerPath()); err != nil || string(after) != string(before) {
+		t.Fatalf("the ledger changed: %v\n%s\n->\n%s", err, before, after)
+	}
+
+	if err := f.ledger.ForgetRecord(f.instance, "unit.json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ledger.Verify(f.instance, "unit.json", []byte("x")); err == nil {
+		t.Error("a forgotten record still verifies")
+	}
+}
+
 // A ledger whose instance is gone, or whose instance was made again with
 // another creation time, is ignored and removed.
 func TestLedgerStaleInstanceIsIgnoredAndRemoved(t *testing.T) {

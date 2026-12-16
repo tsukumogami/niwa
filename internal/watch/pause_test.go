@@ -138,3 +138,19 @@ func TestCountArrivals(t *testing.T) {
 		t.Fatalf("CountArrivals = %+v", a)
 	}
 }
+
+// A document record carries its head in Commit, so a waiting document staged
+// at the commit the pass saw isn't counted, and one staged at another is an
+// update.
+func TestCountArrivals_Documents(t *testing.T) {
+	same := StagedRecord{Kind: RecordKindDocument, Owner: "a", Repo: "x", Path: "docs/briefs/BRIEF-a.md", Commit: "cur"}
+	moved := StagedRecord{Kind: RecordKindDocument, Owner: "a", Repo: "x", Path: "docs/briefs/BRIEF-b.md", Commit: "old"}
+	p := &Pause{Waiting: map[string]WaitingItem{
+		WaitingKey(SourceDocuments, RequestIdentity(same)):  {Kind: WaitingNew, Head: "cur"},
+		WaitingKey(SourceDocuments, RequestIdentity(moved)): {Kind: WaitingNew, Head: "new"},
+	}}
+	a := CountArrivals(p, []StagedRecord{same, moved})
+	if a.New != 0 || a.Updates != 1 {
+		t.Fatalf("CountArrivals = %+v, want 0 new and 1 update", a)
+	}
+}

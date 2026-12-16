@@ -120,7 +120,16 @@ The last pass line reads like this:
 
 When the daily staging limit held new reviews (see
 [watch-reviews.md](watch-reviews.md#the-daily-staging-limit-watch_daily_stage_limit)),
-the counts end with `, held by limit <n>`. Inside a workspace with no
+the counts end with `, held by limit <n>`. When Claude Code refused a
+review launch, they add `, launch refused <n>` and the pass is `failed`, its
+error naming each refused PR; a PR left alone while an earlier refusal's
+wait runs adds `, waiting to retry <n>`, and a pass that waited and staged
+nothing is `failed` too, its error naming each waiting PR, so a refusal
+that lasts keeps the failure streak growing (see
+[watch-reviews.md](watch-reviews.md#a-refused-launch)). An accepted document
+whose staging keeps failing is counted under `waiting to retry` the same
+way, and a pass that only waits on it is `failed`, naming the document.
+Inside a workspace with no
 schedule installed, status still shows the workspace's last pass, hand-run
 ones included, on a line of its own:
 

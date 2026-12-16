@@ -19,20 +19,21 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
 
-const knownMarketplacesRelPath = ".claude/plugins/known_marketplaces.json"
+// knownMarketplacesRelPath is relative to Claude Code's config directory,
+// as registryRelPath is.
+const knownMarketplacesRelPath = "plugins/known_marketplaces.json"
 
 // marketplaceBackupRetain caps how many timestamped backups of the marketplace
 // registry are kept, matching the installed_plugins backup retention.
 const marketplaceBackupRetain = 5
 
-// LocateMarketplaces resolves the path to known_marketplaces.json from
-// os.UserHomeDir plus the fixed relative path; WithBaseDir substitutes a test
-// directory.
+// LocateMarketplaces resolves the path to known_marketplaces.json in Claude
+// Code's config directory for os.UserHomeDir ($CLAUDE_CONFIG_DIR when it is
+// set to an absolute path); WithBaseDir substitutes a home directory.
 func LocateMarketplaces(opts ...Option) (string, error) {
 	c := &config{}
 	for _, o := range opts {
@@ -46,7 +47,7 @@ func LocateMarketplaces(opts ...Option) (string, error) {
 		}
 		base = home
 	}
-	return filepath.Join(base, knownMarketplacesRelPath), nil
+	return underClaudeDir(base, knownMarketplacesRelPath), nil
 }
 
 // ReconcileReport describes the outcome of a reconcile call.

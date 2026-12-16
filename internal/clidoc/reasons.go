@@ -34,9 +34,16 @@ const (
 // give for a session niwa dispatch didn't start.
 const ReasonNotDispatched = "not-dispatched"
 
-// ReasonPersonTurnRequired is the reason niwa mode set gives inside a session
-// for a switch to interactive in a turn niwa can't tell a person typed.
+// ReasonPersonTurnRequired is the reason niwa mode set gave inside a session
+// for a switch to interactive in a turn niwa couldn't tell a person typed. No
+// command gives it now; it stays in the set so documents an earlier niwa
+// wrote still parse.
 const ReasonPersonTurnRequired = "person-turn-required"
+
+// ReasonPersonSet is the reason niwa mode set and niwa wait clear give an
+// agent that tries to release what a person asked for: an interactive mode or
+// a hold.
+const ReasonPersonSet = "person-set"
 
 // The reasons the host-wide listings and the folder check give. Retask,
 // resume, stop, cleanup and dispatch give ReasonNotInWorkspace too, for the
@@ -77,13 +84,37 @@ const (
 	ReasonRepoPathOccupied     = "repo-path-occupied"
 )
 
+// ReasonCallerUnplaced is the reason a command that places its caller (niwa
+// mode set, niwa wait clear and niwa retire) gives when niwa can't place it:
+// nothing marks it an agent, but an ancestor couldn't be read or it has no
+// controlling terminal.
+const ReasonCallerUnplaced = "caller-unplaced"
+
 // The reasons only niwa retire gives. It gives session-running, concurrency,
-// state-unknown, not-dispatched and instance-gone too.
+// state-unknown, not-dispatched, instance-gone, caller-unplaced,
+// unbound-session and session-context too.
 const (
 	ReasonInsideInstance = "inside-instance"
 	ReasonNotOver        = "not-over"
 	ReasonNoTerminal     = "no-terminal"
 	ReasonNotConfirmed   = "not-confirmed"
+)
+
+// The reasons niwa release add, list, withdraw and log give. The first four
+// are the forge's contradictions of a proof, which internal/release names
+// too.
+const (
+	ReasonReleaseNotMerged       = "release-not-merged"
+	ReasonReleaseCommitNotInPR   = "release-commit-not-in-pr"
+	ReasonReleaseWrongBase       = "release-wrong-base"
+	ReasonReleaseOtherRepository = "release-other-repository"
+	ReasonReleaseProofInvalid    = "release-proof-invalid"
+	ReasonReleaseUnchecked       = "release-unchecked"
+	ReasonReleaseItemUnknown     = "release-item-unknown"
+	ReasonReleaseNotAuthorized   = "release-not-authorized"
+	ReasonReleaseInsideInstance  = "release-inside-instance"
+	ReasonReleaseUnwritten       = "release-unwritten"
+	ReasonRemovalRecordUnwritten = "removal-record-unwritten"
 )
 
 // Reason is one word of the closed reason set and what it means.
@@ -115,7 +146,7 @@ var reasons = []Reason{
 	{"held-for-person", "The session set a hold with niwa wait set, or its hold record can't be read; retask leaves it alone until the hold is lifted."},
 	{"busy", "The worker is in the middle of a turn."},
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
-	{"options-drift", "The options Claude Code saved for the job differ from the launch record, or hold a --model retask can't carry into the wake."},
+	{"options-drift", "The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake."},
 	{"stray-session", "Another session is rooted in the instance."},
 	{"concurrency", "Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
@@ -143,20 +174,37 @@ var reasons = []Reason{
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
-	{ReasonInsideInstance, "niwa retire was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one."},
+	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove."},
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
 	{ReasonNoTerminal, "--override-not-over needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
+
+	// Release.
+	{ReasonReleaseNotMerged, "The pull request the proof names isn't merged; nothing was recorded."},
+	{ReasonReleaseCommitNotInPR, "The item's commit isn't in the history of the pull request's last head, the forge doesn't know it, or it was already in the pull request's base; nothing was recorded."},
+	{ReasonReleaseWrongBase, "The pull request was merged into a branch other than its repository's default branch; nothing was recorded."},
+	{ReasonReleaseOtherRepository, "The pull request was merged into a repository that is neither the one the workspace configuration names for the item nor its fork parent; nothing was recorded."},
+	{ReasonReleaseProofInvalid, "--pr is neither a pull request URL nor a pull request number; nothing was recorded."},
+	{ReasonReleaseUnchecked, "niwa couldn't check the proof (the cause is not-github, access-denied, not-found or forge-error), or the workspace configuration can't be read; nothing was recorded. --unchecked records the release as unchecked for the one item named."},
+	{ReasonReleaseItemUnknown, "The target names no instance, or the instance has no such branch or detached HEAD, holds no release of it to withdraw, or records no creation time, or the item's names aren't ones niwa takes."},
+	{ReasonReleaseNotAuthorized, "The release authorizer refused the caller before the forge was asked; nothing was recorded."},
+	{ReasonReleaseInsideInstance, "release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed."},
+	{ReasonReleaseUnwritten, "The instance's release file couldn't be written; the releases it held before are as they were."},
+
+	// Cleanup and destroy.
+	{ReasonRemovalRecordUnwritten, "The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch."},
 
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// Wait.
-	{ReasonUnboundSession, "CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped."},
+	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa instance state-path, CLAUDE_CODE_SESSION_ID is unset or malformed, so niwa can't tell which session is calling; for niwa wait clear, niwa mode set and niwa retire, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
-	{ReasonSessionContext, "niwa wait clear --session was run inside a session, which only a person outside one may do, or niwa mode set inside a session named another session with --session."},
-	{ReasonPersonTurnRequired, "niwa mode set interactive was run inside a session in a turn niwa can't tell a person typed: the latest prompt is niwa's or an observer's, the dispatch prompt, a self-wake, a task notification or a message from another session, sits in an ambiguous window, or the transcript or the state record can't be read in full."},
+	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused."},
+	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
+	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
 
 	// Dispatch.
 	{ReasonDetachRequired, "--json was given without --detach; dispatch created nothing."},
@@ -200,6 +248,16 @@ var reasons = []Reason{
 	{ReasonRepoUnknown, "The instance's configuration lists no repository of that name."},
 	{ReasonRepoCloned, "The repository is already cloned."},
 	{ReasonRepoPathOccupied, "The repository's directory exists and isn't empty, or it or its group directory is a symlink."},
+
+	// niwa watch decide's words. A watcher pass holding the workspace's
+	// watch lock past the wait is busy.
+	{"not-eligible", "The caller isn't the developer at a terminal: it runs in a staged session or inside a staged instance, in a session a niwa launch started, or niwa can't tell."},
+	{"not-waiting", "The staged session has no open question addressed to it, or koto can't read one."},
+	{"stop-unconfirmed", "niwa can't confirm the staged session stopped: the process listing failed, or a process still uses its instance or koto store."},
+	{"store-tampered", "The staged instance's settings changed, or its koto store holds a link, a hard-linked or non-regular file, a denied name, or a decision or answer niwa didn't record."},
+	{"copy-limit", "The koto store or the exported docs/ tree is over 4096 entries or 64 MiB."},
+	{"koto-failed", "koto is missing or outside the supported versions, or a koto command failed, timed out or printed what niwa can't read."},
+	{"already-decided", "The staged document was decided already; decide finished any step left undone and recorded no new decision."},
 }
 
 // Reasons returns the closed reason set, in the order the reference page

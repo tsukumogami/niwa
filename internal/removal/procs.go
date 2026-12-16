@@ -522,7 +522,6 @@ func readProcOne(dir string, pid int, bootTime time.Time, ticksPerSec int64) (p 
 			files = append(files, target)
 		}
 	}
-	tps := uint64(ticksPerSec)
-	start := bootTime.Add(time.Duration(ticks/tps)*time.Second + time.Duration(ticks%tps)*time.Second/time.Duration(tps))
+	start := startFromTicks(bootTime, ticks, ticksPerSec)
 	return Process{PID: pid, PPID: ppid, Start: start, Cwd: cwd, Files: files}, true, nil
 }

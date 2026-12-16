@@ -132,9 +132,11 @@ func TestDispatchLaunchRecord_SurvivesDestroyAndOnReap(t *testing.T) {
 }
 
 // launchRecordFixture writes a record for a Claude session in a scratch root
-// and returns the root, the fixture home and the record.
+// and returns the root, the fixture home and the record. CLAUDE_CONFIG_DIR is
+// cleared, so transcripts sit under the fixture home's .claude.
 func launchRecordFixture(t *testing.T, writtenAt time.Time) (string, string, workspace.LaunchRecord) {
 	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	root := t.TempDir()
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".claude", "projects"), 0o700); err != nil {
@@ -222,6 +224,43 @@ func TestReapLaunchRecords(t *testing.T) {
 		}
 		if n := sweepLaunchRecords(root, "", &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
 			t.Errorf("removed %d with no home", n)
+		}
+	})
+	t.Run("reads transcripts under CLAUDE_CONFIG_DIR when it is set", func(t *testing.T) {
+		root, home, rec := launchRecordFixture(t, old)
+		config := t.TempDir()
+		t.Setenv("CLAUDE_CONFIG_DIR", config)
+		if err := os.MkdirAll(filepath.Join(config, "projects"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// A transcript under home's .claude is not where Claude Code writes
+		// with the variable set, so it doesn't keep the record.
+		stale := sessionattach.TranscriptPathIn(filepath.Join(home, ".claude"), filepath.Join(root, rec.InstanceName), rec.SessionID)
+		if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stale, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		path := writeTranscript(t, root, home, rec)
+		if !strings.HasPrefix(path, filepath.Join(config, "projects")+string(filepath.Separator)) {
+			t.Fatalf("transcript %s is not under CLAUDE_CONFIG_DIR %s", path, config)
+		}
+		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+			t.Fatalf("removed %d with the transcript under CLAUDE_CONFIG_DIR", n)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 1 || launchRecordKept(t, root, rec) {
+			t.Errorf("removed %d with the transcript gone from CLAUDE_CONFIG_DIR", n)
+		}
+	})
+	t.Run("keeps every record when CLAUDE_CONFIG_DIR isn't absolute", func(t *testing.T) {
+		root, home, rec := launchRecordFixture(t, old)
+		t.Setenv("CLAUDE_CONFIG_DIR", "relative/config")
+		if n := sweepLaunchRecords(root, home, &bytes.Buffer{}, now); n != 0 || !launchRecordKept(t, root, rec) {
+			t.Errorf("removed %d", n)
 		}
 	})
 	t.Run("keeps a record younger than the grace", func(t *testing.T) {

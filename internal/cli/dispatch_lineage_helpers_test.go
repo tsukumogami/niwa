@@ -12,6 +12,10 @@ import (
 // they always compared -- their own contributor's key, and nothing else --
 // while the lineage tests check the key itself. It fails the test when the
 // document isn't JSON.
+//
+// The resumed hook's SessionStart entry goes the same way, and its hooks key
+// with it when nothing else is under it: every Claude dispatch carries that
+// too, and the resumed hook's own tests check it.
 func withoutLineageSettings(t *testing.T, pass []string) []string {
 	t.Helper()
 	out, err := stripLineageSettings(pass)
@@ -44,6 +48,9 @@ func stripLineageSettings(pass []string) ([]string, error) {
 			return nil, err
 		}
 		delete(doc, "env")
+		if err := stripResumedHook(doc); err != nil {
+			return nil, err
+		}
 		i++
 		if len(doc) == 0 {
 			continue
@@ -55,4 +62,42 @@ func stripLineageSettings(pass []string) ([]string, error) {
 		out = append(out, "--settings", string(rendered))
 	}
 	return out, nil
+}
+
+// stripResumedHook takes the resumed hook's SessionStart entry out of doc's
+// hooks key, and the key out of doc when nothing else is left under it.
+func stripResumedHook(doc map[string]json.RawMessage) error {
+	raw, ok := doc[launchHooksKey]
+	if !ok {
+		return nil
+	}
+	var hooks map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &hooks); err != nil {
+		return err
+	}
+	delete(hooks, resumedHookEvent)
+	if len(hooks) == 0 {
+		delete(doc, launchHooksKey)
+		return nil
+	}
+	rendered, err := json.Marshal(hooks)
+	if err != nil {
+		return err
+	}
+	doc[launchHooksKey] = rendered
+	return nil
+}
+
+// settingsHooks is the hooks value of a launch settings document doc, with
+// the resumed hook's entry taken out: nil when nothing else is there.
+func settingsHooks(t *testing.T, doc string) json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(doc), &m); err != nil {
+		t.Fatalf("launch settings document is not JSON: %v", err)
+	}
+	if err := stripResumedHook(m); err != nil {
+		t.Fatalf("launch settings hooks: %v", err)
+	}
+	return m[launchHooksKey]
 }

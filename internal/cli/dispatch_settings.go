@@ -72,12 +72,18 @@ import (
 // maxLaunchMCPServers, so a hand-edited state file can't push a key-like or
 // instruction-like string into the document.
 //
-// The third exception is the first-read guard's hooks key
-// (firstReadGuardHooks), whose one non-constant value is the hook command's
-// fallback path: niwa's own os.Executable(), single-quoted by
-// guardedNiwaHookCommand. The brief's path and line count never enter the
+// The third exception is the hooks key (launchHooks), which two hooks share:
+// the first-read guard's PreToolUse entry (firstReadGuardHooks), on a
+// dispatch with --first-read, and the resumed hook's SessionStart entry with
+// matcher "resume" (resumedHookHooks), on every Claude Code launch. The one
+// non-constant value in each is niwa's own os.Executable() path,
+// single-quoted: the guard's whole command runs that path, and the resumed
+// hook's is the fallback arm of workspace.GuardedNiwaHookCommand, which runs
+// niwa from PATH first. The brief's path and line count never enter the
 // document; the dispatch records them in the instance, where the guard reads
-// them.
+// them. Nothing from the session goes into the resumed hook's command
+// either: it reads the session's id and directory from the hook's own
+// payload when it runs.
 //
 // The fourth is a dispatch profile's permissions key, a profileDenyList that
 // can marshal to nothing but {"deny":[...]}. Its names come from the

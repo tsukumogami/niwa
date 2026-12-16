@@ -109,11 +109,37 @@ const (
 // remote counts as proof that a commit exists elsewhere, beside the clone URL
 // the configuration gives it (for people who push to forks). Empty by
 // default; a prefix that doesn't parse is a configuration error.
+//
+// Trim turns the trim of idle build trees in units that stay on (the default,
+// when it's left out) or off. TrimAfter is how long a build tree must go
+// without a write before the trim may remove it, "24h" when empty; a value
+// that doesn't parse or isn't positive is a configuration error.
 type SessionRemovalConfig struct {
 	IgnoredFiles string              `toml:"ignored_files,omitempty"`
 	JobScratch   string              `toml:"job_scratch,omitempty"`
 	Disposable   []DisposablePattern `toml:"disposable,omitempty"`
 	ProofRemotes []string            `toml:"proof_remotes,omitempty"`
+	Trim         *bool               `toml:"trim,omitempty"`
+	TrimAfter    string              `toml:"trim_after,omitempty"`
+}
+
+// DefaultTrimAfter is how long a build tree must go without a write before
+// the trim may remove it, when [session.removal] sets no trim_after.
+const DefaultTrimAfter = 24 * time.Hour
+
+// TrimEnabled reports whether the trim runs. It does unless trim = false.
+func (s SessionRemovalConfig) TrimEnabled() bool {
+	return s.Trim == nil || *s.Trim
+}
+
+// TrimAfterDuration returns the idle time a build tree needs before the trim
+// may remove it. The load refused a value that doesn't parse or isn't
+// positive, so anything else reads as the default.
+func (s SessionRemovalConfig) TrimAfterDuration() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(s.TrimAfter)); err == nil && d > 0 {
+		return d
+	}
+	return DefaultTrimAfter
 }
 
 // DisposablePattern is one [[session.removal.disposable]] entry: a relative,
@@ -578,6 +604,15 @@ func (a SessionAnswersConfig) Any() bool {
 // provisioned an instance for.
 const ReapKeyEnv = "NIWA_REAP_KEY"
 
+// StagedSessionEnv is the staged-session marker niwa watch sets on a document
+// session it stages: the koto session name the session's workflow addresses
+// its acceptance question to. A process carrying it is a staged session.
+const StagedSessionEnv = "NIWA_STAGED_SESSION"
+
+// KotoHomeEnv is koto's own variable naming its home. niwa watch sets it on a
+// staged document session to the handle's koto store.
+const KotoHomeEnv = "KOTO_HOME"
+
 // DispatchIDEnv and WorkspaceEnv carry a dispatched worker's identity: the
 // dispatch id and the workspace name. Only `niwa dispatch` sets them; every
 // other launch removes an inherited value.
@@ -970,6 +1005,12 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 		if _, err := remoteurl.ParsePrefix(p); err != nil {
 			return fmt.Errorf("session.removal.proof_remotes[%d]: %w", i, err)
 		}
+	}
+	if r.TrimAfter != "" && strings.TrimSpace(r.TrimAfter) == "" {
+		return fmt.Errorf("session.removal.trim_after: %q is not a duration (for example \"24h\")", r.TrimAfter)
+	}
+	if err := checkTimeout("session.removal.trim_after", r.TrimAfter); err != nil {
+		return err
 	}
 	return nil
 }
