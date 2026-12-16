@@ -112,7 +112,8 @@ It passes `--owner-ended` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`;
 - [ ] With it set to `1`, koto is called as `koto session needed --owner-ended "$NIWA_REMOVE_PATH"`.
 - [ ] With it set to `0`, no flag is passed.
 - [ ] With it set to other values (an empty string, `01`, ` 1`, `yes`), no flag is passed.
-- [ ] With the stub exiting 3, the command exits 3; with the stub exiting 1, the command exits 1.
+- [ ] With the stub exiting 0, 1 and 3, the command exits 0, 1 and 3 respectively.
+- [ ] With `NIWA_REMOVE_PATH` containing a space, koto receives the path as one argument.
 
 **Check**: The hook's tests run in dot-niwa's CI. No real session, instance or koto store is touched.
 
@@ -126,13 +127,14 @@ It passes `--owner-ended` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`;
 
 ### Step 4: the milestone's three outcomes hold end to end
 
-**Goal**: The milestone's three outcomes hold end to end, run in a scratch instance under the runner's own instance with niwa's test doubles, a niwa built from main (or a release carrying Step 2), koto 0.52.0 and Step 3's command. It lands in tsukumogami/dot-niwa as a test script and its recorded output.
+**Goal**: The milestone's three outcomes hold end to end, run in a scratch workspace under a temporary directory inside the runner's own instance, with niwa's test doubles, a niwa built from main (or a release carrying Step 2), koto 0.52.0 and Step 3's command. It lands in tsukumogami/dot-niwa as a test script and its recorded output.
 
 **Acceptance Criteria**:
 
 - [ ] Outcome 1: an instance holding a koto run stopped partway, with every mapped session ended and no process left, is removed, and afterwards koto still lists the run and returns its log.
 - [ ] Outcome 2: with a session still running in the instance, the removal is refused naming the session, and the instance is still on disk afterwards.
-- [ ] Outcome 3: with koto unreadable, or slower than the gate's timeout, the instance is kept with the unreadable check as the reason, and is still on disk afterwards.
+- [ ] Outcome 3a: with koto unreadable, the instance is kept with the unreadable check as the reason, and is still on disk afterwards.
+- [ ] Outcome 3b: with koto slower than the gate's timeout, the instance is kept with the gate's timeout as the reason, and is still on disk afterwards.
 - [ ] The script runs niwa and koto with `HOME` and koto's store inside its scratch directory, so nothing outside the scratch instance is read for removal or removed.
 
 **Check**: Run the script once and commit its recorded output beside it. Never run reap, destroy or the remover against anything outside the scratch instance.
