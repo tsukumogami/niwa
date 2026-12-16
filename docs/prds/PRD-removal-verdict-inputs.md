@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   niwa's removal decisions still take three inputs an agent session can set:
   the PATH the workspace's on-reap and pre-removal commands search, the
@@ -22,7 +22,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-removal-verdict-inputs](docs/briefs/BRIEF-removal-verdict-inputs.md); carried in Absorbed Brief.
 
