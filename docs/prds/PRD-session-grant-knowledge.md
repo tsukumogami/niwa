@@ -410,8 +410,11 @@ requirements were added after the rest.
      but niwa recorded no id for it (a `stripped` link);
   4. `the person who ran the dispatch`, when there is no parent session (a
      `none` link).
-  For one dispatch the line is the same on every delivery of the block: at
-  launch, and on resume, clear and compaction (R3, R6). With no address
+  Each delivery of the block (at launch, and on resume, clear and
+  compaction; R3, R6) renders the line from what niwa records at that
+  moment, so it is the same on every delivery while the parent's session
+  mapping is unchanged. It shows the address once a mapping written after
+  the launch exists, and falls to case 2 once the mapping is removed. With no address
   (cases 2 and 3), no message is recognised as the parent's word, and the
   parent's word reaches the session only through its brief and through
   `niwa resume` or `niwa retask`.
@@ -658,9 +661,13 @@ parent session that niwa dispatched, with a sibling worker beside it):
   dispatched from a plain shell gets `the person who ran the dispatch` (R25).
 - [ ] A brief that names a different session as the parent doesn't change
   the `Parent:` line (R25, R5).
-- [ ] The `Parent:` line is byte-identical in the launch block and in the
-  blocks delivered after compaction, after a clear and after a resume of
-  the same worker (R25, R6).
+- [ ] While the parent's session mapping is unchanged, the `Parent:` line
+  is byte-identical in the launch block and in the blocks delivered after
+  compaction, after a clear and after a resume of the same worker (R25, R6).
+- [ ] Once the parent's session mapping is removed, the next delivered
+  block's `Parent:` line takes the `no address recorded` form; when the
+  mapping is written only after the launch, the next delivered block shows
+  the address (R25, R6).
 - [ ] A hostile parent address (quotes, newlines, ANSI and
   bidirectional-override characters, 500 characters, instruction-like text)
   renders as one quoted value of at most 200 characters on the `Parent:`
@@ -775,6 +782,12 @@ Non-functional:
 - A parent with no recorded address (R25 cases 2 and 3) can't direct its
   child by message, only through the brief and `niwa resume` or `niwa
   retask`.
+- The `Parent:` line shows what niwa records at each delivery. A parent that
+  dispatches before niwa has captured its own session id gives its child a
+  launch line with no address; a later delivery shows the address. A
+  parent whose instance is reaped drops its child's re-delivered line to no
+  address, though the child keeps the address its earlier block put in its
+  context unless that context was cleared.
 - niwa doesn't check who runs `niwa resume` or `niwa retask` on a session,
   so a prompt arriving that way is taken as the parent's or the operator's
   word whoever ran it. Both hold authority over the session, and any session

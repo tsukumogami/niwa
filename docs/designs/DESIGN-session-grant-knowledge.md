@@ -268,8 +268,8 @@ run falls back to today's settings reading and says so (R19, R20).
 
 Key assumptions:
 
-- The other unit's session-id fix (tsukumogami/shirabe#2622, #1744) lands
-  first. This change edits the stricter-of rule and the silent-`defaultMode`
+- The other unit's session-id fix (tsukumogami/shirabe#2622, #1744) has
+  landed, in tsukumogami/shirabe#2688. This change edits the stricter-of rule and the silent-`defaultMode`
   rule in `posture-read.sh`, not the session-id lookup that unit owns.
 
 #### Chosen: grant-first posture read, read fresh at each step
@@ -420,8 +420,12 @@ Key assumptions:
   name, the same name niwa writes into the dispatch's session mapping and
   forwards at launch. niwa doesn't sit in that path and can't check the
   label (PRD Known Limitations).
-- The parent link in the lineage entry doesn't change after dispatch, so
-  rendering it live gives the same line on every delivery.
+- The parent link in the lineage entry doesn't change after dispatch, but
+  the parent's session mapping the address comes from can appear after the
+  launch (a parent that dispatches before niwa captures its own session id)
+  or go away (a reaped parent). Rendering it live gives the line niwa can
+  read at each delivery; it is the same on every delivery while that
+  mapping is unchanged.
 
 #### Chosen: render the parent from the check answer's `parent` object
 
@@ -437,12 +441,18 @@ The renderer already takes the check answer; the `Parent:` line reads its
 | no parent session (`none`) | `the person who ran the dispatch` |
 
 The `stripped` case needs the link source with no id, which `checkParent`
-drops today because it keeps a source only beside an id. The renderer's
-caller passes the parent session link's source from the lineage entry
-alongside the check answer, through a small addition to `CheckParent`
-(`session_source` set even when `session_id` is empty, for `stripped` only).
-That is an additive key change in `niwa.authority.check/v1`; a reader that
-ignores it sees today's answer.
+drops today: it keeps a source only beside an id, and it returns no `parent`
+object at all when both the parent dispatch id and the parent session id are
+empty, which is the usual stripped case (a dispatch from an unverified
+session at the workspace root). Two changes in `checkParent` carry it. The
+nil guard lets a `stripped` parent session link through, and the returned
+`parent` then holds only `session_source: stripped`, with no ids. That is a
+new shape for the `parent` object in `niwa.authority.check/v1`: an object
+with a source and no id. It is additive, since every field of `CheckParent`
+is already optional. `dispatcherText` already returns "" for a parent with
+no ids, so the plain answer's dispatcher line is unchanged, and shirabe's
+reader takes `parent.session_name` only, which is absent here, as it is for
+any parent with no address.
 
 `session_name` and `session_id` go through the same sanitiser as every other
 interpolated value. `session_source` is one of the closed `linksource.Known`
@@ -471,15 +481,17 @@ two delivery points of Decision 1:
 
 - **Fresh**: `niwa dispatch` renders it after the record and lineage entry
   are written and puts it in the launch prompt prefix, for Claude and Codex.
-  At that point the parent session mapping the address comes from already
-  exists, because the parent's own dispatch wrote it.
+  The parent session mapping the address comes from is written once niwa
+  captures the parent's own session id, which happens early in the parent's
+  run. A parent that dispatches before that gets a launch line in the
+  `no address recorded` form, and a later delivery shows the address.
 - **Resumed**: a Claude session gets it from `niwa instance context` on the
   `resume` event; a Codex session gets it in the prompt `niwa resume` or
   `niwa retask` sends.
 - **Cleared and compacted**: `niwa instance context` renders it on `clear`
   and `compact` from the current check answer, whose `parent` object is read
   from the same lineage entry and mapping, so the line is byte-identical to
-  the launch block's while the parent's mapping exists.
+  the launch block's while the parent's mapping is unchanged.
 
 If the parent's mapping is gone by then (its instance was reaped), the
 re-delivered line falls to the `no address recorded` form. The block says
@@ -600,9 +612,10 @@ guard.
   Decision 6's four forms, and the nine rule statements verbatim, after
   every interpolated line.
 - **Parent link source for `stripped`** (`internal/authority/check.go`,
-  `internal/cli/authority_check.go` `checkParent`). `session_source` is kept
-  for a `stripped` parent session link that has no id, so the renderer can
-  tell `an unrecorded session` from no parent.
+  `internal/cli/authority_check.go` `checkParent`). The nil guard lets a
+  `stripped` parent session link through, and the `parent` object then holds
+  only `session_source: stripped`, so the renderer can tell
+  `an unrecorded session` from no parent.
 - **Launch delivery** (`internal/cli/dispatch.go`, `dispatch_launcher.go`,
   `agentplan/dispatch.go`). The prompt prefix gains the block, beside the
   keep-alive instruction, for Claude and Codex. At dispatch the renderer
@@ -734,8 +747,9 @@ note.
   hook on startup; the settings entry is unchanged. The hostile-input golden
   case runs through this path too.
 - The `Parent:` line after compact, clear and resume is byte-identical to
-  the launch block's, and falls to `no address recorded` once the parent's
-  mapping is gone.
+  the launch block's while the parent's mapping is unchanged, falls to
+  `no address recorded` once the parent's mapping is gone, and shows the
+  address once a mapping written after the launch exists.
 
 ### Phase 4: Guide (niwa)
 
@@ -820,8 +834,8 @@ start posture no longer pinned by settings silence alone. The order is:
 
 1. Phase 6 (intake) can start at once; it touches only `state-schema.jq` and
    the intake text.
-2. Phase 5 starts after the session-id pull request merges and after Phase
-   6, since it reads narrowing rows. It is the only phase that edits
+2. Phase 5 starts after Phase 6 (the session-id pull request has merged),
+   since it reads narrowing rows. It is the only phase that edits
    `posture-read.sh` or `bl_merge_posture`.
 3. Phase 7 follows Phase 5, because its teardown sealing and routing rely on
    Phase 5's teardown rule.

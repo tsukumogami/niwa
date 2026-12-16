@@ -168,8 +168,6 @@ A `needsDecision` issue waits on an owner decision.
 longest chain is shirabe#2787, #2789, #2790, #2791; the session-id pull request it waited on has merged.
 
 **Start now, in parallel:** niwa#1024, shirabe#2787 and shirabe#2788.
-shirabe#2787 touches neither `posture-read.sh` nor `board-lib.sh`, so it
-can run beside the session-id work.
 
 **After shirabe#2787 (the session-id pull request has merged):** shirabe#2789, then shirabe#2790, then shirabe#2791.
 
