@@ -227,5 +227,5 @@ func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHook
 	if doc.State == authority.StateNotDispatched {
 		return ""
 	}
-	return authority.RenderBlock(doc, doc.PermissionMode)
+	return authority.RenderBlock(doc, authority.AnswerPermissionMode(doc))
 }

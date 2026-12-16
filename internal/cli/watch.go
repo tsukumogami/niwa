@@ -846,8 +846,8 @@ func (st *passStaging) settle(out io.Writer, res *watchPassResult) {
 // For reviews it decides again with the bound set to every polled PR (Decide
 // reads a bound of zero or less as its default of three, so the bound is never
 // below one), and records each Fresh plan as new and each Continue plan as an
-// update. For documents it records each Fresh plan as new, at the BRIEF's
-// commit. An entry its source no longer returns is dropped; a source whose
+// update. For documents it records each Fresh plan as new, at the accepted
+// document's commit. An entry its source no longer returns is dropped; a source whose
 // poll or decision failed this pass (reviewOK or docsOK false) returned
 // nothing to compare against, so its entries are kept as they were. It writes
 // the file back and prints the paused line.

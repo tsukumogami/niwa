@@ -26,8 +26,9 @@ type Source struct {
 	DiscardsSession bool
 }
 
-// SourceDocuments is the name of the document source: staged /scope sessions
-// for accepted documents (see RecordKindDocument).
+// SourceDocuments is the name of the document source: staged sessions, each
+// running the command the workspace's [watch.document_session] names, for
+// accepted documents (see RecordKindDocument).
 const SourceDocuments = "documents"
 
 // githubIdentity is the PR source's request identity: "owner/repo#number".

@@ -56,6 +56,19 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [watch]
       documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -88,9 +101,11 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
   # The scenarios that stage a document run with watch_sandbox = "required"
   # and stand-ins that pass the capability probe: a document session needs
   # the OS sandbox, and the fake claude runs nothing in it. The session's
-  # prompt runs the workflow plugin's scope command, so the workspace declares
-  # that plugin from a local marketplace repo, and the launch carries the copy
-  # apply placed as a plugin directory, with no user-level plugin setting.
+  # prompt runs the command [watch.document_session] names, of the plugin it
+  # names (a fixture here: niwa knows no plugin of its own), so the workspace
+  # declares that plugin from a local marketplace repo, and the launch carries
+  # the copy apply placed as a plugin directory, with no user-level plugin
+  # setting.
   @critical
   Scenario: a review that fills the cap defers an accepted document, and the next pass stages it
     Given stand-ins for the OS sandbox and a koto in the document session range are on PATH
@@ -101,16 +116,16 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       """
     And the repo "acme/mkt" has the file ".claude-plugin/marketplace.json" with:
       """
-      {"name":"wf-market","plugins":[{"name":"shirabe","source":"./plugins/shirabe"}]}
+      {"name":"wf-market","plugins":[{"name":"fixture-flow","source":"./plugins/fixture-flow"}]}
       """
-    And the repo "acme/mkt" has the file "plugins/shirabe/.claude-plugin/plugin.json" with:
+    And the repo "acme/mkt" has the file "plugins/fixture-flow/.claude-plugin/plugin.json" with:
       """
-      {"name":"shirabe","version":"0.1.0"}
+      {"name":"fixture-flow","version":"0.1.0"}
       """
-    And the repo "acme/mkt" has the file "plugins/shirabe/skills/scope/SKILL.md" with:
+    And the repo "acme/mkt" has the file "plugins/fixture-flow/skills/next-stage/SKILL.md" with:
       """
       ---
-      name: scope
+      name: next-stage
       ---
       """
     And a config repo "ws" exists with body:
@@ -121,7 +136,7 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       [groups.tools]
 
       [claude]
-      plugins = ["shirabe@wf-market"]
+      plugins = ["fixture-flow@wf-market"]
 
       [[claude.marketplaces]]
       source = "repo:mkt/.claude-plugin/marketplace.json"
@@ -136,6 +151,19 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [watch]
       documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -161,7 +189,7 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And the output contains "niwa watch: staged document session for acme/app:docs/briefs/BRIEF-alpha.md"
     And 1 document session was staged
     And the document state records "docs/briefs/BRIEF-alpha.md" as "staged"
-    And the fake claude's last launch passed the plugin directories "shirabe"
+    And the fake claude's last launch passed the plugin directories "fixture-flow"
 
   @critical
   Scenario: a workspace that doesn't declare the workflow plugin refuses the stage, naming the plugin
@@ -183,6 +211,19 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [watch]
       documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -198,7 +239,7 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa watch --once" from the workspace root
     Then the exit code is not 0
-    And the output contains "which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins"
+    And the output contains "which provides its /fixture-flow:next-stage command, but the workspace config doesn't declare it in [claude] plugins"
     And 0 document sessions were staged
     And the document state records "docs/briefs/BRIEF-alpha.md" as "pending"
 
@@ -217,6 +258,19 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [watch]
       documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -249,6 +303,19 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [watch]
       documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
       """
     And the repo "acme/app" has the file "docs/briefs/BRIEF-beta.md" with:
       """
@@ -307,6 +374,44 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And the workspace has no document state
     And 0 document sessions were staged
 
+  # niwa holds no document layout of its own. documents = true with no
+  # [watch.document_session] and [[watch.document_kinds]] leaves the source
+  # off, and every pass that would have run it says why.
+  @critical
+  Scenario: documents on with no layout in the config is off, and each pass says why
+    Given a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      documents = true
+      reviews = false
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]]"
+    Given the repo "acme/app" has the file "docs/briefs/BRIEF-alpha.md" with:
+      """
+      ---
+      status: Accepted
+      ---
+      """
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]]"
+    And the fake document forge received no document requests
+    And the workspace has no document state
+    And 0 document sessions were staged
+
   # The planted draft is discarded with niwa watch decide under a stub koto,
   # which seals its live/ store. The next pass removes live/, destroys the
   # instance and deletes the record, and keeps decided/ with the decision.
@@ -325,6 +430,19 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
 
       [watch]
       documents = true
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
+
+      [[watch.document_kinds]]
+      prefix = "PRD-"
+      directories = ["docs/prds"]
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -358,6 +476,15 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       [watch]
       documents = true
       reviews = false
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -400,6 +527,15 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
       [watch]
       documents = true
       <reviews line>
+
+      [watch.document_session]
+      plugin = "fixture-flow"
+      command = "next-stage"
+
+      [[watch.document_kinds]]
+      prefix = "BRIEF-"
+      directories = ["docs/briefs"]
+      watched = true
       """
     When I run niwa init from config repo "ws"
     Then the exit code is 0

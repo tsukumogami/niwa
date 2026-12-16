@@ -347,8 +347,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 // The instance's newest mapping is read only when --parent-from was not
 // given, since the rules don't consult it then. The mapping keyed by the
 // variable's value is read only at the workspace root (the working directory
-// in no instance, no --parent-from) and only when the value is a lowercase
-// UUID, the only key shape the store accepts.
+// in no instance) and only when the value is a lowercase UUID, the only key
+// shape the store accepts. With --parent-from it names no parent; it is read
+// only so an anchor can be compared with a key-bound caller's own dispatch.
 //
 // The parent's lineage entry is read by whichever parent dispatch id
 // resolved: the dispatcher's record or the root mapping. An entry that is
@@ -364,22 +365,26 @@ func gatherLineageInputs(workspaceRoot, sessionVar string, cwdInstance workspace
 		DeclaredPrincipal:  declaredPrincipal,
 	}
 	switch {
-	case dispatchParentFromSet:
 	case cwdInInstance:
-		in.NewestMappedSession = newestMappedSession(workspaceRoot, cwdInstance.Instance)
+		if !dispatchParentFromSet {
+			in.NewestMappedSession = newestMappedSession(workspaceRoot, cwdInstance.Instance)
+		}
 	// workspace.ValidSessionID is the store's lowercase-UUID key shape, not
 	// the looser calling-session shape lineage.Resolve accepts for the link.
+	// With --parent-from the mapping is still read, so lineage.Resolve can
+	// tell an anchor naming a key-bound caller's own dispatch from any other.
 	case workspace.ValidSessionID(sessionVar):
 		if m, err := workspace.ReadSessionMapping(workspaceRoot, sessionVar); err == nil {
 			in.RootMappedDispatch = m.DispatchID
 		}
 	}
-	// A record's parent id is set only for the cwd and --parent-from rows,
-	// and the root mapping is read only when neither applies, so at most one
-	// of the two names the parent dispatch. lineage.Resolve checks the entry
-	// it gets is the parent link's.
+	// A record's parent id is set only for the cwd and --parent-from rows.
+	// The root mapping names the parent dispatch only when neither applies:
+	// with --parent-from the parent is the anchor's, or none when the anchor
+	// has no record. lineage.Resolve checks the entry it gets is the parent
+	// link's.
 	parentDispatch := parentID
-	if parentDispatch == "" {
+	if parentDispatch == "" && !dispatchParentFromSet {
 		parentDispatch = in.RootMappedDispatch
 	}
 	in.ParentEntry = readParentEntry(workspaceRoot, parentDispatch)
