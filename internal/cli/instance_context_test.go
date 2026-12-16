@@ -336,6 +336,140 @@ func TestInstanceContextLookupFails(t *testing.T) {
 	}
 }
 
+// breakLaunchRecord overwrites the launch record of the session the dispatch
+// mapping names with a file that doesn't parse, keeping its mode, and checks
+// the check still answers the session bound.
+func breakLaunchRecord(t *testing.T, root, inst string) {
+	t.Helper()
+	m, err := workspace.ReadSessionMapping(root, dispatchTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := workspace.LaunchRecordPath(root, m.DispatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.ReadLaunchRecordChecked(root, m.DispatchID); err == nil {
+		t.Fatal("the launch record still reads")
+	}
+	if doc, err := checkSession(dispatchTestSessionID, inst, nil); err != nil || doc.State != authority.StateBound {
+		t.Fatalf("check answers %q (%v), want bound", doc.State, err)
+	}
+}
+
+// lockLaunchStore makes the launch store unreadable until the test ends, so
+// listing it fails.
+func lockLaunchStore(t *testing.T, root string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	dir := workspace.LaunchDir(root)
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := workspace.ListLaunchRecords(root); err == nil {
+		t.Fatal("the launch store still lists")
+	}
+}
+
+// TestInstanceContextBrokenLaunchRecord: a dispatched session whose launch
+// record doesn't parse gets the can't-read block on resume, clear and
+// compact, never the layout alone, and a startup still prints the layout
+// alone.
+func TestInstanceContextBrokenLaunchRecord(t *testing.T) {
+	root, inst, _ := hookDispatch(t, r8aExample)
+	before := layoutOnly(t, inst)
+	breakLaunchRecord(t, root, inst)
+	for _, source := range redeliverySources {
+		assertUnreadableBlock(t, source, hookBlock(t, hookContext(t, inst, dispatchTestSessionID, source)))
+	}
+	if got := hookOutput(t, inst, instanceHookPayload{HookEventName: hookEventSessionStart, SessionID: dispatchTestSessionID, Cwd: inst, Source: "startup"}); got != before {
+		t.Errorf("startup output changed:\n%s", got)
+	}
+}
+
+// TestInstanceContextUnreadableLaunchStore: a dispatched session whose
+// launch store can't be read gets the can't-read block on resume, clear and
+// compact.
+func TestInstanceContextUnreadableLaunchStore(t *testing.T) {
+	root, inst, _ := hookDispatch(t, r8aExample)
+	lockLaunchStore(t, root)
+	if doc, err := checkSession(dispatchTestSessionID, inst, nil); err != nil || doc.State != authority.StateBound {
+		t.Fatalf("check answers %q (%v), want bound", doc.State, err)
+	}
+	for _, source := range redeliverySources {
+		assertUnreadableBlock(t, source, hookBlock(t, hookContext(t, inst, dispatchTestSessionID, source)))
+	}
+}
+
+// TestInstanceContextLaunchStorePanics: a panic in the launch-store read
+// once the dispatch mapping has named the session's dispatch gives the
+// can't-read block, and the hook, run as the command, exits 0. For a session
+// with no mapping the same panic gives the layout alone: nothing says that
+// session was dispatched.
+func TestInstanceContextLaunchStorePanics(t *testing.T) {
+	_, inst, _ := hookDispatch(t, r8aExample)
+	before := layoutOnly(t, inst)
+	prev := hookLaunchStore
+	t.Cleanup(func() { hookLaunchStore = prev })
+	hookLaunchStore = func(string, string, string) (bool, bool) { panic("reading the launch store") }
+	for _, source := range redeliverySources {
+		text := runInstanceContextCmd(t, inst, instanceHookPayload{HookEventName: hookEventSessionStart, SessionID: dispatchTestSessionID, Cwd: inst, Source: source})
+		if !strings.HasPrefix(text, "This directory is a niwa instance root.") {
+			t.Errorf("source %q: the layout context is gone:\n%s", source, text)
+		}
+		assertUnreadableBlock(t, source, hookBlock(t, text))
+		got := hookOutput(t, inst, instanceHookPayload{HookEventName: hookEventSessionStart, SessionID: blockChildSession, Cwd: inst, Source: source})
+		if got != before {
+			t.Errorf("source %q: a session with no mapping got more than the layout:\n%s", source, got)
+		}
+	}
+}
+
+// TestInstanceContextStrangerWithBrokenStore: a session with no dispatch
+// mapping and no record in the store gets the layout alone, byte for byte,
+// and never reaches the lookup, even when the store holds a record that
+// doesn't parse or can't be read at all: neither can be the stranger's. A
+// person's chat, whose mapping a hook wrote and which names no dispatch, is
+// one such session.
+func TestInstanceContextStrangerWithBrokenStore(t *testing.T) {
+	const person = "c3d4e5f6-3333-4333-8333-c3d4e5f6a7b8"
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, root, inst string)
+	}{
+		{"intact", func(*testing.T, string, string) {}},
+		{"broken record", breakLaunchRecord},
+		{"unreadable store", func(t *testing.T, root, _ string) { lockLaunchStore(t, root) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, inst, _ := hookDispatch(t, r8aExample)
+			checkMapping(t, root, person, inst, "", "")
+			before := layoutOnly(t, inst)
+			tc.spoil(t, root, inst)
+			prev := resolveHookAuthority
+			t.Cleanup(func() { resolveHookAuthority = prev })
+			resolveHookAuthority = func(string, string) (authority.CheckDoc, error) {
+				t.Error("the lookup ran for a session that isn't a dispatched one")
+				return authority.CheckDoc{}, errors.New("unreachable")
+			}
+			for _, session := range []string{person, blockChildSession} {
+				for _, source := range append([]string{"startup"}, redeliverySources...) {
+					got := hookOutput(t, inst, instanceHookPayload{HookEventName: hookEventSessionStart, SessionID: session, Cwd: inst, Source: source})
+					if got != before {
+						t.Errorf("session %q, source %q: output changed:\n%s\nwant, byte for byte:\n%s", session, source, got, before)
+					}
+				}
+			}
+		})
+	}
+}
+
 // runInstanceContextCmd runs `niwa instance context` with payload on stdin
 // from the instance root, fails the test unless it exits 0, and returns the
 // additionalContext it printed.
