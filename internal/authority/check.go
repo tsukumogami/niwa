@@ -214,6 +214,10 @@ type CheckDoc struct {
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
 	// it; a CheckDoc built any other way prints "grant: none".
 	grant []GrantEntry
+
+	// principal is the bound record's principal, which the authority block
+	// names. It isn't part of the document. Only CheckBound sets it.
+	principal *PrincipalDoc
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
@@ -308,6 +312,7 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		grant:                rec.Grant,
 		mcpText:              MCPServersText(rec),
 		dispatchLine:         rec.DispatchLine(),
+		principal:            rec.Principal,
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)

@@ -80,19 +80,21 @@ var dispatchLaunch = realDispatchLaunch
 // Which of the three models runs is req.Mode, and nothing here re-derives it.
 //
 // The prompt arrives in two pieces. Body is the developer's text and is the
-// only part a spill may move to a file; Prefix is niwa-authored text (today,
-// the keep-alive arming instruction) that always rides the argv element. They
+// only part a spill may move to a file; Prefix is niwa-authored text (the
+// authority block, and the keep-alive arming instruction when armed) that
+// always rides the argv element. They
 // are kept apart all the way down to here because the caller cannot know
 // whether a spill will happen -- that depends on the composed length -- and
 // once concatenated the distinction cannot be recovered without the exec layer
 // knowing about the keep-alive feature.
 //
-// An empty prompt is rejected before any exec. The check binds to Body, NOT to
-// the composed string: Prefix is a long constant whenever keep-alive is armed,
-// so testing the pair would silently stop rejecting an empty task.
+// A launch with nothing to send is rejected before any exec. An empty Body is
+// a dispatch with no prompt text, which dispatch allows: its Prefix carries
+// the authority block, so the worker still gets niwa's own lines. Only a
+// request with neither half is refused.
 func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 	spec, instanceDir, prefix, body := req.Spec, req.InstanceDir, req.Prefix, req.Body
-	if body == "" {
+	if prefix == "" && body == "" {
 		return fmt.Errorf("dispatch: empty prompt")
 	}
 	// The spill runs BEFORE the assertions below, and this order is the whole

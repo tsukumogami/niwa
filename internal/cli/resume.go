@@ -623,6 +623,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 			mode, displayMode(rec.PermissionMode))
 	}
 
+	// An agent with no hook to hand the session its authority block again
+	// gets it ahead of the prompt, rendered for the mode it relaunches with.
+	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
+	if len(sent) > maxArgStringBytes {
+		rollback()
+		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
+	}
+
 	// The command is built before the mapping is written, so a record it
 	// can't carry leaves no mapping behind. It needs the mode, and the mode
 	// needs a restored instance's posture, so it can't come before the
@@ -636,7 +644,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		Model:          rec.Model,
 		Settings:       rec.Settings,
 		PluginDirs:     recordedPluginDirs(rec),
-		Prompt:         prompt,
+		Prompt:         sent,
 	})
 	if argv == nil {
 		rollback()
