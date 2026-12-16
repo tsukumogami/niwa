@@ -96,11 +96,56 @@ scratch workspace once all three are released.
 
 ### Step 3: dot-niwa passes the finding to koto
 
-In tsukumogami/dot-niwa, `[session.before_remove].command` becomes the two-line form in the design's Decision 2 and passes `--owner-ended` to `koto session needed` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`, once niwa and koto releases carry steps 1 and 2 and the workspace's koto pin, which the session-authority change owns, has moved to a koto carrying step 1. `[session.on_reap]` is untouched.
+**Goal**: In tsukumogami/dot-niwa, `[session.before_remove].command` ends in the two-line form of the design's Decision 2:
+
+```sh
+if [ "${NIWA_REMOVE_SESSIONS_ENDED-}" = 1 ]; then set -- --owner-ended; else set --; fi
+exec koto session needed "$@" "$NIWA_REMOVE_PATH"
+```
+
+It passes `--owner-ended` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`; any other value, an empty one or a missing one runs today's command unchanged. It keeps the `exec`, so koto's exit code is still the gate's answer: exit 3 and every other refusal keep the instance. `[session.on_reap]` is untouched. dot-niwa names no koto version: `niwa apply` installs the latest koto release, so the step needs only a koto release carrying Step 1 (0.52.0). It may land before a niwa release carries Step 2: with the variable missing the command behaves as today, so it stays inert until niwa ships Step 2.
+
+**Acceptance Criteria**:
+
+- [ ] The tests read the command from `.niwa/workspace.toml` and run that string with `/bin/sh -c`, against a stub `koto` on `PATH` that records its arguments and exits with a chosen code.
+- [ ] With `NIWA_REMOVE_SESSIONS_ENDED` unset, koto is called as `koto session needed "$NIWA_REMOVE_PATH"`, with no flag.
+- [ ] With it set to `1`, koto is called as `koto session needed --owner-ended "$NIWA_REMOVE_PATH"`.
+- [ ] With it set to `0`, no flag is passed.
+- [ ] With it set to other values (an empty string, `01`, ` 1`, `yes`), no flag is passed.
+- [ ] With the stub exiting 0, 1 and 3, the command exits 0, 1 and 3 respectively.
+- [ ] With `NIWA_REMOVE_PATH` containing a space, koto receives the path as one argument.
+
+**Check**: The hook's tests run in dot-niwa's CI. No real session, instance or koto store is touched.
+
+**Dependencies**: Step 1
+
+**Type**: feature
+
+**Complexity**: standard
+
+**Files**: `.niwa/workspace.toml`, a new hook test under `tests/`
 
 ### Step 4: the milestone's three outcomes hold end to end
 
-With all three released, a scratch workspace under a temporary directory, using niwa's test doubles, shows an ended session's instance holding a run stopped partway removed while koto still lists the run and returns its log, a live session's removal refused naming it, and an unreadable koto, or one slower than the gate's timeout, keeping the instance with that reason. It lands as a test script and its recorded output in tsukumogami/dot-niwa.
+**Goal**: The milestone's three outcomes hold end to end, run in a scratch workspace under a temporary directory inside the runner's own instance, with niwa's test doubles, a niwa built from main (or a release carrying Step 2), koto 0.52.0 and Step 3's command. It lands in tsukumogami/dot-niwa as a test script and its recorded output.
+
+**Acceptance Criteria**:
+
+- [ ] Outcome 1: an instance holding a koto run stopped partway, with every mapped session ended and no process left, is removed, and afterwards koto still lists the run and returns its log.
+- [ ] Outcome 2: with a session still running in the instance, the removal is refused naming the session, and the instance is still on disk afterwards.
+- [ ] Outcome 3a: with koto unreadable, the instance is kept with the unreadable check as the reason, and is still on disk afterwards.
+- [ ] Outcome 3b: with koto slower than the gate's timeout, the instance is kept with the gate's timeout as the reason, and is still on disk afterwards.
+- [ ] The script runs niwa and koto with `HOME` and koto's store inside its scratch directory, so nothing outside the scratch instance is read for removal or removed.
+
+**Check**: Run the script once and commit its recorded output beside it. Never run reap, destroy or the remover against anything outside the scratch instance.
+
+**Dependencies**: Step 1, Step 2, Step 3
+
+**Type**: task
+
+**Complexity**: standard
+
+**Files**: a test script and its recorded output under `tests/` in tsukumogami/dot-niwa
 
 ## Implementation Sequence
 

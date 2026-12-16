@@ -243,7 +243,7 @@ func (s *onReapStep) exec(command string, timeout time.Duration, r removedSessio
 	stderr := &tailBuffer{max: maxOnReapStderrBytes}
 	cmd := exec.CommandContext(ctx, onReapShell, "-c", command)
 	cmd.Dir = s.workspaceRoot
-	cmd.Env = onReapEnv(s.cfg.Env, r)
+	cmd.Env = onReapEnv(s.cfg.Env, r, configuredCommandPATH(s.workspaceRoot))
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -274,11 +274,12 @@ func (s *onReapStep) exec(command string, timeout time.Duration, r removedSessio
 	}
 }
 
-// onReapEnv is the command's whole environment: PATH and HOME from niwa's,
-// the three values that name the removed session, and each name the
-// workspace lists that is set in niwa's environment. Nothing else from niwa's
-// environment reaches it.
-func onReapEnv(declared []string, r removedSession) []string {
+// onReapEnv is the command's whole environment: commandPATH (from
+// configuredCommandPATH) as PATH, HOME from niwa's, the three values that name
+// the removed session, and each name the workspace lists that is set in
+// niwa's environment. Nothing else from niwa's environment reaches it. PATH
+// goes first, so a PATH the workspace lists is dropped as already seen.
+func onReapEnv(declared []string, r removedSession, commandPATH string) []string {
 	var env []string
 	seen := map[string]bool{}
 	add := func(name, value string) {
@@ -288,10 +289,9 @@ func onReapEnv(declared []string, r removedSession) []string {
 		seen[name] = true
 		env = append(env, name+"="+value)
 	}
-	for _, name := range []string{"PATH", "HOME"} {
-		if v, ok := os.LookupEnv(name); ok {
-			add(name, v)
-		}
+	add("PATH", commandPATH)
+	if v, ok := os.LookupEnv("HOME"); ok {
+		add("HOME", v)
 	}
 	add(config.ReapKeyEnv, r.ReapKey)
 	add("NIWA_SESSION_ID", r.SessionID)

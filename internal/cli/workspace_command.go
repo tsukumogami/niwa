@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 // configuredCommand is one run of a command a workspace configuration
@@ -61,6 +65,24 @@ func runConfiguredCommand(c configuredCommand) configuredCommandRun {
 	configuredCommandStarts.Add(1)
 	err := cmd.Run()
 	return configuredCommandRun{Err: err, TimedOut: err != nil && ctx.Err() != nil}
+}
+
+// configuredCommandPATH is the PATH a workspace's [session.on_reap] and
+// [session.before_remove] commands run with: niwa's own PATH through the
+// removal pass's filter for the same workspace root, so a relative entry, an
+// entry that doesn't resolve, or one inside the root (where an agent could
+// plant a program) can't supply the program a command names. When nothing
+// survives the filter, including when niwa's PATH is unset or empty, it is
+// config.DefaultAnswerPath, so the shell never falls back to a search list of
+// its own.
+//
+// Both environment builders add it before any name the workspace lists, so a
+// PATH in a command's env can't put the unfiltered value back.
+func configuredCommandPATH(root string) string {
+	if p := removal.FilteredPATH(os.Getenv("PATH"), root); p != "" {
+		return p
+	}
+	return config.DefaultAnswerPath
 }
 
 // exitedZeroHoldingPipe reports whether a run's error only says the shell

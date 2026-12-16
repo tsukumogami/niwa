@@ -623,6 +623,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 			mode, displayMode(rec.PermissionMode))
 	}
 
+	// An agent with no hook to hand the session its authority block again
+	// gets it ahead of the prompt, rendered for the mode it relaunches with.
+	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
+	if len(sent) > maxArgStringBytes {
+		rollback()
+		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
+	}
+
 	// The command is built before the mapping is written, so a record it
 	// can't carry leaves no mapping behind. It needs the mode, and the mode
 	// needs a restored instance's posture, so it can't come before the
@@ -636,7 +644,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		Model:          rec.Model,
 		Settings:       rec.Settings,
 		PluginDirs:     recordedPluginDirs(rec),
-		Prompt:         prompt,
+		Prompt:         sent,
 	})
 	if argv == nil {
 		rollback()
@@ -715,7 +723,28 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// value, and the record check refuses a record that carries one.
 		env = append(env, config.ResumedFromEnv+"="+rec.SessionID)
 	}
+	// A downgraded mode goes into the launch record before the launch: the
+	// record is what `niwa authority check` and the session-start hook read
+	// the session's permission mode from, and the relaunched worker's own
+	// hooks can run before this process gets back from the launch, so they
+	// must never read the wider mode it no longer has. A launch that fails
+	// puts the recorded mode back, since no worker runs in the narrower one.
+	// A write that fails here is tried again after the launch, as before.
+	recordChanged := false
+	unrecordMode := func() {}
+	if downgraded {
+		narrowed := rec
+		narrowed.PermissionMode = mode
+		if err := writeLaunchRecordFunc(root, narrowed); err != nil {
+			recordChanged = true
+		} else {
+			recorded := rec
+			unrecordMode = func() { _ = writeLaunchRecordFunc(root, recorded) }
+		}
+		rec.PermissionMode = mode
+	}
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
+		unrecordMode()
 		unmap()
 		rollback()
 		// The error carries what the agent printed, which the document
@@ -726,17 +755,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	// The worker now runs in the mode it was launched with, so a downgraded
-	// mode goes into the launch record: the record is what `niwa authority
-	// check` reports the session's permission mode from, and what a later
-	// resume or retask compares against, and neither may read the wider mode
-	// the worker no longer has. The write comes with the capture's below
-	// when the id moves, and on its own otherwise.
-	recordChanged := false
-	if downgraded {
-		rec.PermissionMode = mode
-		recordChanged = true
-	}
+	// The worker now runs in the mode it was launched with. A downgraded mode
+	// whose write before the launch failed is written again here, with the
+	// capture's below when the id moves and on its own otherwise: a later
+	// resume or retask compares against the record too, and neither may read
+	// the wider mode the worker no longer has.
 
 	// Capture the job the way dispatch does. Claude Code may report the
 	// conversation under a new id; the mapping and the launch record follow

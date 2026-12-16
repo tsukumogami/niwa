@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -556,7 +555,7 @@ const postGuardCommand = `grep -qE '"command":.*gh[[:space:]]+([^"'"'"'&;|\\]*[[
 //
 // Right after the write, the file is recorded in the instance's state as a managed
 // file with the hash of the bytes written, when what it merged from was niwa's own
-// (see recordReviewSettings), so the removal rule doesn't keep the instance on a
+// (see workspace.RecordManagedFile), so the removal rule doesn't keep the instance on a
 // file only niwa has written.
 func ApplyReviewSettings(instancePath string, sandbox, ask bool) error {
 	return applyContainedSettings(instancePath, sandbox, ask, nil)
@@ -585,7 +584,7 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 	settings := map[string]any{}
 	// prior is what the file held before this write (priorExists false when
 	// there was none), so the write can be recorded as niwa's own only when
-	// what it merged from was niwa's own too (recordReviewSettings).
+	// what it merged from was niwa's own too (workspace.RecordManagedFile).
 	var prior []byte
 	priorExists := false
 	if data, err := os.ReadFile(settingsPath); err == nil {
@@ -611,9 +610,12 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 	if sandbox {
 		// The sandbox stanza is fully owned -- overwrite it so no pre-existing
 		// sandbox config can relax the no-egress posture.
+		// Its filesystem block denies the instance's .niwa/ to Bash in every
+		// contained session, and a document session's adds its koto store.
 		stanza := noEgressSandboxStanza()
+		stanza["filesystem"] = reviewFilesystemStanza(instancePath)
 		if store != nil {
-			stanza["filesystem"] = store.filesystemStanza()
+			stanza["filesystem"] = store.filesystemStanza(instancePath)
 		}
 		settings["sandbox"] = stanza
 	}
@@ -682,7 +684,7 @@ func applyContainedSettings(instancePath string, sandbox, ask bool, store *KotoS
 	if err := os.WriteFile(settingsPath, out, 0o644); err != nil {
 		return fmt.Errorf("apply review settings: writing settings: %w", err)
 	}
-	if err := recordReviewSettings(instancePath, settingsPath, prior, priorExists, out); err != nil {
+	if err := workspace.RecordManagedFile(instancePath, settingsPath, prior, priorExists, out); err != nil {
 		return fmt.Errorf("apply review settings: recording %s as niwa's own: %w", settingsPath, err)
 	}
 
@@ -781,7 +783,7 @@ func reviewSettingsFiles(instancePath string) ([]string, error) {
 //
 // It runs at stage, before ApplyReviewSettings. A file it rewrites keeps its
 // permissions and, when its bytes were niwa's own, its managed-file record
-// moves to the new hash (recordReviewSettings), so the removal rule doesn't
+// moves to the new hash (workspace.RecordManagedFile), so the removal rule doesn't
 // keep the instance on a file only niwa changed. It returns the removed names,
 // sorted and once each, never a value. A settings file that can't be read or
 // parsed is an error: the stage fails rather than launch a session that
@@ -816,7 +818,7 @@ func WithholdReviewSecrets(instancePath string) ([]string, error) {
 		if err := os.WriteFile(path, out, info.Mode().Perm()); err != nil {
 			return nil, fmt.Errorf("withholding review secrets: writing %s: %w", path, err)
 		}
-		if err := recordReviewSettings(instancePath, path, prior, true, out); err != nil {
+		if err := workspace.RecordManagedFile(instancePath, path, prior, true, out); err != nil {
 			return nil, fmt.Errorf("withholding review secrets: recording %s: %w", path, err)
 		}
 		for _, n := range removed {
@@ -860,69 +862,6 @@ func CheckReviewSecrets(instancePath string) error {
 		return fmt.Errorf("settings env entries off the review allowlist: %s", strings.Join(found, "; "))
 	}
 	return nil
-}
-
-// recordReviewSettings records the review settings file ApplyReviewSettings
-// has just written at settingsPath as one of the instance's managed files,
-// with the hash of written, the exact bytes niwa wrote, in the same record and
-// hash format provisioning uses. The removal rule then counts the file as
-// niwa's own for as long as it holds those bytes; a byte changed after the
-// write makes its hash differ, and the rule keeps the instance on it.
-//
-// It records only when the file held niwa's own bytes before the write: it
-// didn't exist, or every managed entry for this exact path holds the hash of
-// prior. A file something else wrote or changed (no entry, or an entry its
-// bytes don't match) keeps its entries, or its lack of one, as they were, so a
-// re-apply that merges over such a change never makes the file niwa's. An
-// instance with no state records nothing, and a record that already holds
-// the hash is left alone.
-func recordReviewSettings(instancePath, settingsPath string, prior []byte, priorExists bool, written []byte) error {
-	path, err := filepath.Abs(settingsPath)
-	if err != nil {
-		return err
-	}
-	state, err := workspace.LoadState(instancePath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var at []int
-	for i, mf := range state.ManagedFiles {
-		if filepath.Clean(mf.Path) == path {
-			at = append(at, i)
-		}
-	}
-	if priorExists {
-		if len(at) == 0 {
-			return nil
-		}
-		priorHash := workspace.HashBytes(prior)
-		for _, i := range at {
-			if state.ManagedFiles[i].ContentHash != priorHash {
-				return nil
-			}
-		}
-	}
-	hash := workspace.HashBytes(written)
-	now := time.Now()
-	changed := false
-	for _, i := range at {
-		if state.ManagedFiles[i].ContentHash != hash {
-			state.ManagedFiles[i].ContentHash = hash
-			state.ManagedFiles[i].Generated = now
-			changed = true
-		}
-	}
-	if len(at) == 0 {
-		state.ManagedFiles = append(state.ManagedFiles, workspace.ManagedFile{Path: path, ContentHash: hash, Generated: now})
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	return workspace.SaveState(instancePath, state)
 }
 
 // reviewHook is one PreToolUse hook a review session needs: its name (for error
@@ -1110,8 +1049,8 @@ func verifyContainedSettings(merged map[string]any, instancePath string, sandbox
 		}
 		// The filesystem block is the only write path outside the instance a
 		// contained session can hold: none for a review, the one koto store
-		// for a document session.
-		if err := verifyFilesystemStanza(sb["filesystem"], store); err != nil {
+		// for a document session. Both deny the instance's .niwa/ to Bash.
+		if err := verifyFilesystemStanza(sb["filesystem"], instancePath, store); err != nil {
 			return err
 		}
 		perms, ok := merged["permissions"].(map[string]any)

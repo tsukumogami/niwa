@@ -452,7 +452,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 		return res, fmt.Errorf("niwa watch: claude binary not found in PATH; install Claude Code before watching")
 	}
 
-	scope, err := workspaceScope(cwd)
+	scope, watchCfg, err := workspaceScope(cwd)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: reading workspace repos: %w", err)
 	}
@@ -471,8 +471,17 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	client := github.NewAPIClient(token)
 	out := cmd.OutOrStdout()
 	review := &reviewSource{cmd: cmd, root: root, cwd: cwd, token: token, client: client, plan: plan, scope: scope}
+	// The review source runs unless the workspace sets [watch] reviews =
+	// false. With it off the pass makes no review poll and no review
+	// decision, so it stages, continues and records no review, and the rest
+	// of the pass reads it as a source that found nothing. Prune gets no
+	// requested set, as after a failed poll, so a review staged before the
+	// switch is kept while its session lives and discarded once it ends.
+	reviewsOn := watchCfg.ReviewsEnabled()
 	var reviewErr error
-	if err := review.Poll(ctx); err != nil {
+	if !reviewsOn {
+		fmt.Fprintln(out, "niwa watch: reviews: off ([watch] reviews = false); no pull request is polled or staged")
+	} else if err := review.Poll(ctx); err != nil {
 		reviewErr = err
 	}
 	var docFailed bool
@@ -530,7 +539,7 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// source reads the handled set and confirms heads, and the document
 	// source settles any staging an earlier pass cut short.
 	var plans []watch.SourcePlan
-	if reviewErr == nil {
+	if reviewsOn && reviewErr == nil {
 		plans, reviewErr = review.Decide(ctx)
 	}
 	var docPlans []watch.SourcePlan
@@ -676,7 +685,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// passed was destroyed and left the PR unrecorded, so a later
 			// run re-attempts it; one whose instance the rule kept recorded
 			// the PR handled at this head (see stageReview), so a later run
-			// stages it again only once its head moves.
+			// stages it again only once its head moves. A launch the host's
+			// setup stopped (launchSetupFailedError) fails here too, at once
+			// and naming its cause, with no refused-launch record and the
+			// head unrecorded, so the pass after the fix stages it.
 			reviewErr = fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
 			continue
 		}
@@ -1348,6 +1360,13 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		return
 	}
 	if stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		// A store staged before the config seed is kept like any live one,
+		// since its session is still listed, but the line says it can't go
+		// on and what clears it.
+		if storeOK && !store.HasSeed() {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, store.UnseededStoreReason())
+			return
+		}
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session is waiting on its acceptance question\n", label, h)
 		return
 	}
@@ -1658,6 +1677,14 @@ func currentHeads(ctx context.Context, client *github.APIClient, prs []github.PR
 func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.APIClient, pr github.PRRef, plan reviewPlan) (retErr error) {
 	ctx := cmd.Context()
 
+	// A host without claude can't launch the review, so the stage fails as
+	// the launch would, before anything is fetched or provisioned: nothing is
+	// built only to be rolled back, nothing is recorded, and the head stays
+	// unrecorded for the pass after the host is fixed.
+	if err := preflightLaunchBinary(claudeLaunchSpec()); err != nil {
+		return &launchSetupFailedError{err: err}
+	}
+
 	head, err := client.GetPullHead(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		return err
@@ -1731,7 +1758,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// configuration check flags, another repository's work, files outside
 	// every repository. The head stays unrecorded and the caller records the
 	// refusal for a later pass to retry; a kept instance goes back to the
-	// caller on the error so it can be named.
+	// caller on the error so it can be named. A launch the host's setup
+	// stopped never produced a session either, so its rollback is the same,
+	// but nothing is recorded for it and nothing backs it off.
 	success := false
 	defer func() {
 		if success {
@@ -1740,8 +1769,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		stderr := cmd.ErrOrStderr()
 		var refused *launchRefusedError
 		isRefused := errors.As(retErr, &refused)
+		var setup *launchSetupFailedError
+		isSetup := errors.As(retErr, &setup)
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
-		if isRefused {
+		if isRefused || isSetup {
 			u.NotWork = reviewNotWork(instancePath)
 		}
 		if !keptByRule(stderr, root, u) {
@@ -1751,6 +1782,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		withdrawKeptReviewTrust(instancePath)
 		if isRefused {
 			refused.kept = instancePath
+			return
+		}
+		if isSetup {
+			setup.kept = instancePath
 			return
 		}
 		if err := watch.AppendHandled(root, pr.Owner, pr.Repo, pr.Number, head.SHA); err != nil {
@@ -1831,7 +1866,13 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// as a dispatch's is.
 	// A launch error means no session was handed off: the launcher returns
 	// nil once Claude Code backgrounds the worker.
+	// One the host's setup stopped (no claude, a launcher that crashed) is
+	// a setup failure, never a refusal (see launchSetupError).
 	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
+		var setup *launchSetupError
+		if errors.As(err, &setup) {
+			return &launchSetupFailedError{err: err}
+		}
 		return &launchRefusedError{err: err, head: head.SHA}
 	}
 
@@ -1905,6 +1946,13 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	if err != nil {
 		return "", fmt.Errorf("provisioning contained instance: %w", err)
 	}
+	// The plugin pre-warm wrote .claude/settings.local.json at the instance
+	// root, and nothing else has run there yet, so its bytes are niwa's:
+	// recorded with their hash, the removal rule doesn't keep a discarded or
+	// rolled-back session's instance on the file while it still holds them.
+	// A failure only warns: the file stays unrecorded, and the rule keeps the
+	// instance on it, which loses nothing.
+	recordProvisionedSettings(stderr, "watch", provRes.Path)
 	return provRes.Path, nil
 }
 
@@ -2289,15 +2337,16 @@ func checkSandboxCapability(ctx context.Context) error {
 // workspaceScope builds the workspace-membership matcher from the discovered
 // workspace config: sources with an explicit repo list contribute exact
 // owner/repo keys, sources without one contribute their whole org, and per-repo
-// overrides with a URL contribute the parsed owner/repo.
-func workspaceScope(cwd string) (*watch.WorkspaceScope, error) {
+// overrides with a URL contribute the parsed owner/repo. It also returns the
+// config's [watch] table, which says which sources the pass runs.
+func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, error) {
 	configPath, _, err := config.Discover(cwd)
 	if err != nil {
-		return nil, err
+		return nil, config.WatchConfig{}, err
 	}
 	res, err := config.Load(configPath)
 	if err != nil {
-		return nil, err
+		return nil, config.WatchConfig{}, err
 	}
 	cfg := res.Config
 
@@ -2319,7 +2368,7 @@ func workspaceScope(cwd string) (*watch.WorkspaceScope, error) {
 			exact = append(exact, owner+"/"+repo)
 		}
 	}
-	return watch.NewWorkspaceScope(exact, orgs), nil
+	return watch.NewWorkspaceScope(exact, orgs), cfg.Watch, nil
 }
 
 // ownerRepoFromGitURL parses "owner/repo" from a git remote URL of the form

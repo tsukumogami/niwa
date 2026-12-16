@@ -307,6 +307,20 @@ session mapping, and removes a mapped instance only when all three hold:
 - its session is **deleted** by the liveness rule, and
 - the removal rule finds nothing in the unit that exists nowhere else.
 
+Files niwa wrote into the instance don't count as work. That includes the
+`.claude/settings.local.json` the plugin pre-warm writes at the instance
+root while niwa provisions it. Right after `niwa dispatch` or the
+session-start hook provisions an instance, before anything else writes there
+and before a session works in it, niwa records the file in the instance's
+managed files with the hash of its bytes. The rule passes the file only while
+it still holds those bytes, so a copy a session changed, or a link put in its
+place, keeps the instance like any other file the session wrote. The same
+record lets a failed dispatch's rollback remove an instance that holds
+nothing else. A later `niwa apply` in the instance keeps the record while the
+file still holds those bytes and never deletes the file; once the file has
+changed, the record goes and the rule keeps the instance on it. If niwa
+can't record the file, it warns that the rule will keep the instance on it.
+
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the
 same removal rule (see
@@ -850,16 +864,17 @@ Bash gets past it.
   outside the root that the agent can write, such as `~/.local/bin`, a
   native `claude` install or a user-owned Homebrew prefix, lets it replace
   the program that decides what is pushed and which sessions are live.
-- **Every directory on niwa's whole `PATH`, when the workspace sets an
-  on-reap or pre-removal command.** The `[session.on_reap]` and
-  `[session.before_remove]` commands run under `/bin/sh -c` from the
-  workspace root with niwa's own `PATH`, not the filtered one. A relative
-  entry resolves against the workspace root, and an entry inside the root is
-  searched like any other, so either can supply a program a command names.
-  Deny writes to every directory on that `PATH`, or have the commands name
-  each program by absolute path and deny writes to those programs. A
-  replaced pre-removal program can approve a removal the workspace's own
-  check would refuse.
+- **Every directory on the filtered `PATH`, and the fallback directories,
+  when the workspace sets an on-reap or pre-removal command.** The
+  `[session.on_reap]` and `[session.before_remove]` commands run under
+  `/bin/sh -c` from the workspace root with the same filtered `PATH` the
+  removal pass uses, or `/usr/local/bin:/usr/bin:/bin` when nothing survives
+  the filter. A relative entry or one inside the root can't supply a program
+  a command names, but a directory outside the root that the agent can
+  write still can. Deny writes to every directory on that `PATH`, or have the
+  commands name each program by absolute path and deny writes to those
+  programs. A replaced pre-removal program can approve a removal the
+  workspace's own check would refuse.
 - **The program a configured answer command runs, and every file it
   reads.** The `[session.answers]` commands run under `/bin/sh -c` from the
   workspace root, with the table's `path` (or `/usr/local/bin:/usr/bin:/bin`),
@@ -1043,9 +1058,14 @@ scratch directory and the credential-helper read at files it wrote.
 where its reap finds the jobs root, `~/.niwa/`, the credential-helper read,
 the Codex store and the programs it runs, and none of the denies above bind
 that reap. `NIWA_REAP_IDLE_GRACE` sets the idle grace the Codex rule and the
-worktree sweep use, 24 hours by default; niwa accepts any positive duration
-there, so a smaller value shortens the window before a session reads as gone.
-The reap this list protects is one niwa runs with the person's environment,
+worktree sweep use, 24 hours by default. The default is also its floor: a
+positive duration under `24h` is raised to `24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+to stderr once per process, so an agent can't shorten the window before a
+session reads as gone. A value that doesn't parse, or isn't positive, falls
+back to `24h` with no warning. A longer value is used as given, so an agent
+can still lengthen the window and keep its own instance longer; that only
+keeps more, and `niwa destroy` removes it. The reap this list protects is one niwa runs with the person's environment,
 and that environment is outside the agent's reach only while the shell
 startup files and niwa's binary are denied too.
 
@@ -1279,7 +1299,8 @@ niwa runs `command` under `sh -c` from the workspace root (the removed
 instance may already be gone), in its own process group, with stdin at
 `/dev/null` and this environment and nothing else:
 
-- `PATH` and `HOME` from niwa's environment;
+- `PATH`, the command `PATH` described under "The commands' `PATH`" below;
+- `HOME` from niwa's environment;
 - `NIWA_REAP_KEY`, the recomputed key;
 - `NIWA_SESSION_ID`, the removed session's id;
 - `NIWA_INSTANCE_PATH`, the instance the session ran in, by its original
@@ -1384,7 +1405,8 @@ env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
 niwa runs `command` under `sh -c` from the workspace root, in its own process
 group, with stdin at `/dev/null` and this environment and nothing else:
 
-- `PATH` and `HOME` from niwa's environment;
+- `PATH`, the command `PATH` described under "The commands' `PATH`" below;
+- `HOME` from niwa's environment;
 - `NIWA_REMOVE_PATH`, the absolute path about to be removed;
 - `NIWA_REMOVE_STEP`, the step asking: `reap` for the mapped reap,
   `reap-backstop` for the reap's backstop removing an unmapped dispatch
@@ -1397,10 +1419,22 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   it has one; the line then names the worktree directory);
 - `NIWA_SESSION_IDS`, the session ids niwa maps to that instance,
   space-separated, empty when there are none;
+- `NIWA_REMOVE_SESSIONS_ENDED`, `1` when every session mapped to the path has
+  ended, and empty otherwise. Only `reap` and `retire` ever set it, and only
+  from their own liveness read: at least one session is mapped to the path,
+  whatever made the mapping (dispatch or the SessionStart hook), and each one
+  reads gone on all three facts the removal rule reads. A unit `retire` lets go
+  on its mark gets an empty value, since its sessions are stopped rather than
+  gone, and so does every other step. A live session, or one whose state can't
+  be read, keeps the instance before the command runs at all. niwa sets the
+  value before any name from `env`, so the same name in niwa's own environment
+  never reaches the command, and `env` can't list it. A command that reads it
+  should treat anything other than exactly `1` as "not known to have ended";
 - each name in `env` that is set in niwa's environment.
 
-`env` gets the same load-time refusals as the other session lists, and a
-`timeout` that doesn't parse or isn't positive is refused at load.
+`env` gets the same load-time refusals as the other session lists (a name
+starting `NIWA_` among them), and a `timeout` that doesn't parse or isn't
+positive is refused at load.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
@@ -1449,6 +1483,34 @@ after its own checks of the session's state and before the process listing,
 the unpushed-work scan and any removal. A refusal there refuses the cleanup
 with `removal-gate` and the gate's reason, and nothing is removed;
 `--discard-unpushed` doesn't override it.
+
+## The commands' `PATH`
+
+The `[session.on_reap]` and `[session.before_remove]` commands search for
+programs on the same filtered `PATH` the removal pass starts git, ssh,
+`claude`, `gh` and `lsof` from, computed for the same workspace root. niwa takes
+its own `PATH` and drops every empty or relative entry, every entry that
+doesn't resolve, and every entry that resolves, through symbolic links, inside
+the workspace root. The commands run from the workspace root, so a relative
+entry would resolve there, and an agent could plant a program in either place
+named like one a command calls.
+
+When no entry survives, including when niwa runs with `PATH` unset or empty,
+the commands get `PATH=/usr/local/bin:/usr/bin:/bin`, the same fixed list a
+`[session.answers]` command gets without a `path` of its own, rather than an
+empty `PATH` or the shell's built-in search list.
+
+A command's `env` can't change this. A `PATH` listed there is ignored: the
+command's environment holds exactly one `PATH`, the filtered one.
+
+A command whose program was found only through a relative or in-root entry
+stops finding it. A pre-removal command then keeps every path it's asked
+about, and an on-reap command fails and is dropped after ten failed runs. Name
+the program by absolute path in `command` instead, and deny the agent writes
+to it. The filter can't tell a directory outside the root that the agent can
+write, such as `~/.local/bin`, from the person's own, so keep denying agent
+writes to every directory on the filtered `PATH` (see "What to deny the agent
+writes to").
 
 ## The launch store
 

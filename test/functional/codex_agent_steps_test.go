@@ -1700,8 +1700,17 @@ func theDispatchMappingRecordsAgent(ctx context.Context, sessionID, wantAgent st
 	return nil
 }
 
+// codexLaunchOptions is the recorded launch line up to the " -- " that ends
+// the options. The prompt after it carries niwa's authority block, whose
+// read-back line names `niwa authority check --json`, so a step about flags
+// reads the options only.
+func codexLaunchOptions(data []byte) string {
+	opts, _, _ := strings.Cut(string(data), " -- ")
+	return opts
+}
+
 // theCodexLaunchArgvContains asserts the launch niwa issued carried a given
-// fragment. The flags are a contract with the real binary -- one of them is the
+// fragment among its options. The flags are a contract with the real binary -- one of them is the
 // difference between starting at all and refusing, another is what decides
 // whether the worker can write -- so a scenario that only checked the outcome
 // would pass just as well if niwa stopped sending them.
@@ -1714,7 +1723,7 @@ func theCodexLaunchArgvContains(ctx context.Context, fragment string) error {
 	if err != nil {
 		return fmt.Errorf("reading the recorded launch argv: %w", err)
 	}
-	if !strings.Contains(string(data), fragment) {
+	if !strings.Contains(codexLaunchOptions(data), fragment) {
 		return fmt.Errorf("the launch argv does not contain %q:\n%s", fragment, string(data))
 	}
 	return nil
@@ -1731,7 +1740,7 @@ func theCodexLaunchArgvDoesNotContain(ctx context.Context, fragment string) erro
 	if err != nil {
 		return fmt.Errorf("reading the recorded launch argv: %w", err)
 	}
-	if strings.Contains(string(data), fragment) {
+	if strings.Contains(codexLaunchOptions(data), fragment) {
 		return fmt.Errorf("the launch argv contains %q, which it must not:\n%s", fragment, string(data))
 	}
 	return nil

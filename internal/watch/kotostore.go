@@ -1,10 +1,12 @@
 package watch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +18,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/workspace"
+	"golang.org/x/sys/unix"
 )
 
 // KotoStoresDirName is the directory under a workspace's host directory
@@ -29,6 +33,23 @@ const KotoStoresDirName = "watch-koto"
 // ending in "/" is a directory, denied with everything under it; ".host-id.*"
 // is a glob over the files koto writes beside host-id.
 var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "prompt-uses/"}
+
+// KotoStoreSeedName is the one denied name niwa writes itself: koto's user
+// config, which Create seeds in live/ before the session launches. koto
+// 0.49 through 0.51 reads <KOTO_HOME>/config.toml whenever the path exists
+// and exits 1 when it can't be read, and Claude Code's sandbox enforces
+// denyWrite on a path that doesn't exist by mounting an unreadable
+// placeholder there. A seeded file exists, so the sandbox binds it read-only
+// instead and koto reads it. The other denied names need no seed: koto reads
+// trust.toml, host-id, owner/ and prompt-uses/ as absent when they can't be
+// read.
+const KotoStoreSeedName = "config.toml"
+
+// kotoStoreSeed is the seeded config: comments only, so koto reads it as an
+// empty user config and takes its defaults. It holds nothing secret and
+// nothing that names the developer, the host or a remote store.
+var kotoStoreSeed = []byte("# Written by niwa watch before a staged document session launched.\n" +
+	"# koto reads this as an empty user config. The session can't write it.\n")
 
 // The koto versions KotoStoreDeniedNames was written for: from
 // KotoMinVersion up to, and not including, KotoMaxVersion. Staging refuses an
@@ -162,8 +183,9 @@ func (s KotoStore) Decided() string { return filepath.Join(s.Dir(), "decided") }
 // directory, is one of KotoStoreDeniedNames or under one of its directories.
 func IsDeniedStoreName(rel string) bool { return isDeniedStoreName(rel) }
 
-// Create makes the store's directories, each private to the developer. A
-// missing ~/.niwa is created 0700 first; an existing one is left as it is.
+// Create makes the store's directories, each private to the developer, and
+// seeds live/ with koto's user config (KotoStoreSeedName). A missing ~/.niwa
+// is created 0700 first; an existing one is left as it is.
 func (s KotoStore) Create() error {
 	niwaDir := filepath.Dir(filepath.Dir(s.StoresRoot))
 	if err := os.MkdirAll(niwaDir, 0o700); err != nil {
@@ -174,7 +196,96 @@ func (s KotoStore) Create() error {
 			return fmt.Errorf("creating the koto store: %w", err)
 		}
 	}
+	if err := s.seedConfig(); err != nil {
+		return fmt.Errorf("creating the koto store: %w", err)
+	}
 	return nil
+}
+
+// seedConfig writes kotoStoreSeed to live/config.toml, read-only, so the
+// path exists before the sandbox is set up. The file is created, never
+// opened through a link; one already there passes only when it is the seed.
+func (s KotoStore) seedConfig() error {
+	path := filepath.Join(s.Live, KotoStoreSeedName)
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o400)
+	if errors.Is(err, unix.EEXIST) {
+		if !isKotoStoreSeedFile(path) {
+			return fmt.Errorf("%s is already there and isn't the config niwa seeds", path)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seeding %s: %w", path, err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if _, err := f.Write(kotoStoreSeed); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("seeding %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("seeding %s: %w", path, err)
+	}
+	return nil
+}
+
+// HasSeed reports whether live/ holds the config Create seeds, checked as
+// isKotoStoreSeedFile checks it. It writes nothing. A store without it was
+// staged by a niwa older than the seed, or its config.toml was changed: its
+// session's koto can't read its config, and niwa never seeds an existing
+// store after the fact, since a late seed would look like one written at
+// staging.
+func (s KotoStore) HasSeed() bool {
+	return isKotoStoreSeedFile(filepath.Join(s.Live, KotoStoreSeedName))
+}
+
+// UnseededStoreReason says why a document session whose store fails HasSeed
+// can't go on, and what clears it. Every such store was staged before
+// niwa watch decide's settings check took its current form too, so decide
+// refuses the session as store-tampered whatever its config holds.
+func (s KotoStore) UnseededStoreReason() string {
+	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard --source " + SourceDocuments + " to clear it"
+}
+
+// isKotoStoreSeedFile reports whether path is the config Create seeds: a
+// regular file with no other hard links, holding exactly kotoStoreSeed. The
+// final component is never followed.
+func isKotoStoreSeedFile(path string) bool {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	return seedMatches(os.NewFile(uintptr(fd), path))
+}
+
+// IsKotoStoreSeedAt reports whether the entry name in the directory open as
+// dirfd, at rel relative to a store's live/ directory, is the config Create
+// seeds, checked as isKotoStoreSeedFile checks it. A store copy uses it to
+// leave the seed out rather than refuse it as a denied name; anything else
+// under that name is still refused.
+func IsKotoStoreSeedAt(dirfd int, name, rel string) bool {
+	if rel != KotoStoreSeedName {
+		return false
+	}
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	return seedMatches(os.NewFile(uintptr(fd), name))
+}
+
+// seedMatches checks an open file against the seed and closes it.
+func seedMatches(f *os.File) bool {
+	defer f.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return false
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size != int64(len(kotoStoreSeed)) {
+		return false
+	}
+	buf := make([]byte, len(kotoStoreSeed)+1)
+	n, _ := io.ReadFull(f, buf)
+	return n == len(kotoStoreSeed) && bytes.Equal(buf[:n], kotoStoreSeed)
 }
 
 // Remove deletes the handle's store directory, live/ and decided/ with it.
@@ -243,30 +354,52 @@ func (s KotoStore) deniedPaths() []any {
 }
 
 // filesystemStanza is the sandbox's filesystem block for the store: Live is
-// the one added write path, koto's trust and identity files in it are
-// write-denied, and the developer's koto home and every store but Live are
-// read-denied.
-func (s KotoStore) filesystemStanza() map[string]any {
+// the one added write path, koto's trust and identity files in it and the
+// instance's own .niwa/ (instanceStateDenyWrite) are write-denied, and the
+// developer's koto home and every store but Live are read-denied.
+func (s KotoStore) filesystemStanza(instancePath string) map[string]any {
 	return map[string]any{
 		"allowWrite": []any{s.Live},
-		"denyWrite":  s.deniedPaths(),
+		"denyWrite":  append(s.deniedPaths(), instanceStateDenyWrite(instancePath)...),
 		"denyRead":   []any{s.KotoHome, s.StoresRoot},
 		"allowRead":  []any{s.Live},
 	}
 }
 
-// verifyFilesystemStanza checks the sandbox's filesystem block: absent for a
-// review, and exactly the store's for a document session.
-func verifyFilesystemStanza(got any, store *KotoStore) error {
-	if store == nil {
-		if got != nil {
-			return fmt.Errorf("review settings check: sandbox.filesystem is set; a review session holds no write path outside its instance")
-		}
-		return nil
+// instanceStateDenyWrite is the instance's own .niwa directory, the one
+// path inside the instance the sandbox refuses Bash: its instance.json
+// holds the managed-file hashes the removal rule trusts, so a session that
+// wrote it could make its own work pass as niwa's. The sandbox lets Bash
+// write its working directory, the instance, so only a deny carves .niwa
+// out. When the instance path goes through a symlink, the resolved
+// directory is listed too, so the deny holds whichever spelling the sandbox
+// compares. niwa writes .niwa from its own process, outside the sandbox.
+func instanceStateDenyWrite(instancePath string) []any {
+	out := []any{filepath.Join(instancePath, workspace.StateDir)}
+	if real, err := filepath.EvalSymlinks(instancePath); err == nil && real != filepath.Clean(instancePath) {
+		out = append(out, filepath.Join(real, workspace.StateDir))
+	}
+	return out
+}
+
+// reviewFilesystemStanza is a sandboxed review's filesystem block: no added
+// write or read path, only the deny on the instance's .niwa/.
+func reviewFilesystemStanza(instancePath string) map[string]any {
+	return map[string]any{"denyWrite": instanceStateDenyWrite(instancePath)}
+}
+
+// verifyFilesystemStanza checks the sandbox's filesystem block: exactly
+// reviewFilesystemStanza for a review, which holds no write path outside its
+// instance, and exactly the store's for a document session. Both deny the
+// instance's .niwa/ to Bash.
+func verifyFilesystemStanza(got any, instancePath string, store *KotoStore) error {
+	wantStanza, whose := reviewFilesystemStanza(instancePath), "a review's (only the instance's .niwa write-denied)"
+	if store != nil {
+		wantStanza, whose = store.filesystemStanza(instancePath), "the koto store's"
 	}
 	// Compare through JSON, so a document read back from disk and the one
 	// built here agree on their types.
-	want, _ := json.Marshal(store.filesystemStanza())
+	want, _ := json.Marshal(wantStanza)
 	have, err := json.Marshal(got)
 	if err != nil {
 		return fmt.Errorf("review settings check: sandbox.filesystem can't be read: %w", err)
@@ -275,7 +408,7 @@ func verifyFilesystemStanza(got any, store *KotoStore) error {
 	_ = json.Unmarshal(want, &w)
 	_ = json.Unmarshal(have, &h)
 	if !reflect.DeepEqual(w, h) {
-		return fmt.Errorf("review settings check: sandbox.filesystem isn't the koto store's (want %s, got %s)", want, have)
+		return fmt.Errorf("review settings check: sandbox.filesystem isn't %s (want %s, got %s)", whose, want, have)
 	}
 	return nil
 }

@@ -548,8 +548,15 @@ func theLaunchedClaudePromptIs(ctx context.Context, want string) error {
 	if sep+1 != len(elems)-1 {
 		return fmt.Errorf("the prompt separator is followed by %d elements; want exactly 1:\n%q", len(elems)-sep-1, elems)
 	}
-	if got := elems[sep+1]; got != want {
-		return fmt.Errorf("launched prompt = %q; want %q", got, want)
+	// The element starts with niwa's authority block, which ends at its first
+	// blank line; the task text follows it unchanged.
+	got := elems[sep+1]
+	block, task, ok := strings.Cut(got, "\n\n")
+	if !ok || !strings.HasPrefix(block, blockHeader+"\n") {
+		return fmt.Errorf("launched prompt doesn't start with the authority block: %q", got)
+	}
+	if task != want {
+		return fmt.Errorf("launched prompt after the authority block = %q; want %q", task, want)
 	}
 	return nil
 }

@@ -284,7 +284,16 @@ indistinguishable from a typed one, so a multiline paste submits at its first
 line and the rest reaches the shell; pass the prompt as an argument there.
 
 With no prompt AND no terminal -- a script, a hook, a cron job -- dispatch fails
-immediately rather than waiting on input that will never arrive.
+immediately rather than waiting on input that will never arrive. An empty
+argument (niwa dispatch "") is a dispatch with no prompt text: the worker
+starts with niwa's own lines alone. It launches a worker, it isn't refused:
+a script whose task variable is unset or empty launches one with no task, so
+check the variable before calling dispatch.
+
+Every worker's prompt starts with its authority block: its principal, its
+parent, where a step it can't take goes, its level, its permission mode and
+each authority it holds with its reason, then the rules for using them. The
+block is rendered from the record dispatch writes, never from the prompt.
 
 --detach/-d chooses how the worker runs, not only whether a step follows it.
 Without it, an agent whose runner executes the turn in the foreground runs it
@@ -347,18 +356,17 @@ var dispatchInteractive = func() bool { return IsStdinTTY() && IsStderrTTY() }
 // the refusal document for an error it returns.
 func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// Arity selects the path, so no invocation can request both a positional
-	// prompt and a capture. An explicit empty argument stays an error: it is
-	// usually an unset variable in a script, and turning it into a capture
-	// trigger would open an interactive prompt inside a cron job.
+	// prompt and a capture. An explicit empty argument never triggers a
+	// capture, which would open an interactive prompt inside a cron job.
 	var prompt string
 	interactive := len(args) == 0
 	if !interactive {
-		prompt = args[0]
-
-		// (1) Validate the prompt before touching anything. An empty
-		// argument is a wrong command line, so its refusal says usage.
-		if err := validateDispatchPrompt(prompt); err != nil {
-			return dispatchUsage(err)
+		// (1) An empty or blank argument is a dispatch with no prompt text:
+		// the worker gets niwa's own prompt lines alone, the authority block
+		// among them, so a session dispatched with no brief text still learns
+		// its grant.
+		if strings.TrimSpace(args[0]) != "" {
+			prompt = args[0]
 		}
 	}
 	// A --purpose that is neither value is a wrong command line too, refused
@@ -628,6 +636,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			case errors.Is(err, promptcapture.ErrCanceled):
 				return fmt.Errorf("niwa: canceled")
 			case errors.Is(err, promptcapture.ErrEndOfInput):
+				// Only the interactive capture refuses an empty prompt: an
+				// explicit "" argument dispatches with the block alone.
 				return dispatchUsage(fmt.Errorf("niwa: error: dispatch prompt must not be empty"))
 			}
 			return fmt.Errorf("niwa: error: reading prompt: %w", err)
@@ -795,6 +805,13 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return fmt.Errorf("niwa: error: provisioning dispatch instance: %w", err)
 	}
 	instancePath := res.Path
+	// (6a) The plugin pre-warm wrote .claude/settings.local.json at the
+	// instance root, and nothing but provisioning has written there yet, so
+	// its bytes are niwa's: recorded with their hash, the removal rule the
+	// rollback at (7) asks, and a later reap, don't keep the instance on the
+	// file while it still holds them. It comes before anything below writes
+	// into the instance and before the worker launches.
+	recordProvisionedSettings(cmd.ErrOrStderr(), "dispatch", instancePath)
 
 	// (7) Arm the deferred self-rollback IMMEDIATELY after create, before any
 	// other work. ANY early return after create -- and before success is set --
@@ -1363,6 +1380,15 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		promptPrefix = keepAliveArmingInstruction
 		keepAliveArmed = true
 	}
+
+	// (9e) The authority block, ahead of everything else in the prefix. It is
+	// rendered now, after the record and the lineage entry were written at
+	// (8a), from the check answer for this dispatch and the permission mode
+	// (9a-derive) settled, and never from the prompt. It rides the prefix so
+	// the developer's prompt stays byte-identical and a spill never moves it
+	// into the task file. A record that can't be read gives the block that
+	// says so; it never fails the dispatch.
+	promptPrefix = dispatchAuthorityPrompt(spec, renderAuthorityBlock(workspaceRoot, instancePath, dispatchID, permissionMode)) + promptPrefix
 
 	// (9b) The process model, resolved from both of its inputs: what this
 	// agent's runner is, and whether this invocation asked to detach. Reading
@@ -2105,13 +2131,13 @@ func dispatchRetainReason(instancePath string) (string, bool) {
 	return strings.TrimSpace(string(data)), true
 }
 
-// validateDispatchPrompt applies the same rules to a captured prompt as to a
-// positional one, so the two paths cannot drift into quoting different limits
-// or offering different advice.
+// validateDispatchPrompt checks a captured prompt. A positional argument that
+// is empty or blank is a dispatch with no prompt text, but a capture that
+// carries nothing is refused: the person at the terminal meant to type a
+// task, and an empty buffer is more likely a slip than a choice.
 //
 // The whitespace check exists because the capture can produce a buffer that is
-// non-empty but carries nothing: the positional path's own empty check compares
-// against the empty string and would let it through.
+// non-empty but carries nothing.
 func validateDispatchPrompt(prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return fmt.Errorf("niwa: error: dispatch prompt must not be empty")

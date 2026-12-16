@@ -162,7 +162,8 @@ func TestRemovalGate_NothingDeclaredStartsNoProcess(t *testing.T) {
 }
 
 // TestRemovalGate_FixedEnvironment: the command sees exactly PATH, HOME,
-// NIWA_REMOVE_PATH, NIWA_REMOVE_STEP, NIWA_SESSION_IDS and the declared names
+// NIWA_REMOVE_PATH, NIWA_REMOVE_STEP, NIWA_SESSION_IDS,
+// NIWA_REMOVE_SESSIONS_ENDED and the declared names
 // that are set, runs from the workspace root, and reads end of file on stdin.
 func TestRemovalGate_FixedEnvironment(t *testing.T) {
 	root := setupHookWorkspace(t, true)
@@ -205,11 +206,13 @@ env = ["LISTED_MARK", "UNSET_LISTED_MARK"]`, envOut, cwdOut, stdinOut))
 	}
 	delete(got, "NIWA_SESSION_IDS")
 	want := map[string]string{
-		"PATH":             os.Getenv("PATH"),
+		"PATH":             configuredCommandPATH(root),
 		"HOME":             os.Getenv("HOME"),
 		"NIWA_REMOVE_PATH": inst,
 		"NIWA_REMOVE_STEP": "reap",
 		"LISTED_MARK":      "listed-fake",
+		// Both mapped sessions read gone, so the reap says they ended.
+		"NIWA_REMOVE_SESSIONS_ENDED": "1",
 	}
 	for k, v := range want {
 		if got[k] != v {
@@ -406,11 +409,15 @@ func backstopInstance(t *testing.T, root, name string) string {
 }
 
 // gateLogCommand returns a command fragment that appends one line per run --
-// "<NIWA_REMOVE_STEP>|<NIWA_SESSION_IDS>" -- to a log file, and the file.
+// "<NIWA_REMOVE_STEP>|<NIWA_SESSION_IDS>" -- to a log file, and the file. The
+// steps that use it (the backstop, the staged-review discard, the worktree
+// sweep) never tell the gate the sessions ended, so it also forges
+// NIWA_REMOVE_SESSIONS_ENDED=1 in niwa's environment and checks the gate saw
+// it empty (forgeEnded).
 func gateLogCommand(t *testing.T) (command, logPath string) {
 	t.Helper()
 	logPath = filepath.Join(t.TempDir(), "gate.log")
-	return fmt.Sprintf(`printf '%%s|%%s\n' "$NIWA_REMOVE_STEP" "$NIWA_SESSION_IDS" >> '%s'`, logPath), logPath
+	return forgeEnded(t) + fmt.Sprintf(`printf '%%s|%%s\n' "$NIWA_REMOVE_STEP" "$NIWA_SESSION_IDS" >> '%s'`, logPath), logPath
 }
 
 // stubShellLogging points onReapShell at a script that logs each start and

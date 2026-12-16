@@ -214,6 +214,10 @@ type CheckDoc struct {
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
 	// it; a CheckDoc built any other way prints "grant: none".
 	grant []GrantEntry
+
+	// principal is the bound record's principal, which the authority block
+	// names. It isn't part of the document. Only CheckBound sets it.
+	principal *PrincipalDoc
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
@@ -308,17 +312,14 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		grant:                rec.Grant,
 		mcpText:              MCPServersText(rec),
 		dispatchLine:         rec.DispatchLine(),
+		principal:            rec.Principal,
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
 		d.MCPServers = &servers
 	}
 	for _, g := range rec.Grant {
-		doc := grantDoc{Authority: string(g.Authority), Sources: []string{}}
-		for _, s := range g.Sources {
-			doc.Sources = append(doc.Sources, string(s))
-		}
-		d.Grant = append(d.Grant, doc)
+		d.Grant = append(d.Grant, newGrantDoc(g))
 	}
 	held := KnownHeld(rec.Grant)
 	for _, p := range points {
@@ -370,12 +371,15 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 // validated point name, a value that passed ParseRecord or a session name the
 // CLI checked against the dispatched-name pattern, so nothing here can paint
 // the terminal.
+// A bound answer prints one reason line per grant entry after its grant
+// line (ReasonLine), the reason quoted with Go escaping.
 func (d CheckDoc) Text() string {
 	var b strings.Builder
 	switch d.State {
 	case StateBound:
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
+		b.WriteString(reasonLines(d.grant))
 		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
 		fmt.Fprintf(&b, "dispatch: %s\n", d.dispatchLine)
 		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
