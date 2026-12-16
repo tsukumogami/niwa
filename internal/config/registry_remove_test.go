@@ -218,31 +218,55 @@ func TestRemoveRegistryEntryMissingFile(t *testing.T) {
 	}
 }
 
-// An entry written as an inline table can't be cut out line by line. The
-// file is then written from its parsed keys: the other entries and the
-// unknown key survive as data, and the result says the layout was not kept.
-func TestRemoveRegistryEntryInlineFallsBackToRewrite(t *testing.T) {
-	const inline = `[global]
+// An entry niwa can't find as a [registry.<name>] header -- an inline table
+// or dotted keys under [registry] -- can't be cut out line by line. The
+// remover refuses: it changes nothing, rather than writing the person's
+// config again from its parsed keys and losing their comments and layout.
+func TestRemoveRegistryEntryRefusesWhatItCantCut(t *testing.T) {
+	cases := map[string]string{
+		"inline table": `# kept by hand
+[global]
   some_future_key = "keep me"
 
 [registry]
   gone = { source = "/ws/gone/.niwa/workspace.toml", root = "/ws/gone" }
   kept = { source = "/ws/kept/.niwa/workspace.toml", root = "/ws/kept" }
-`
-	path := writeConfig(t, inline)
-	res, err := RemoveRegistryEntriesFrom(path, byName("gone"))
-	if err != nil {
-		t.Fatal(err)
+`,
+		"dotted keys": `# kept by hand
+[global]
+  some_future_key = "keep me"
+
+[registry]
+  gone.source = "/ws/gone/.niwa/workspace.toml"
+  gone.root = "/ws/gone"
+
+[registry.kept]
+  source = "/ws/kept/.niwa/workspace.toml"
+  root = "/ws/kept"
+`,
 	}
-	if !res.Reformatted {
-		t.Error("an inline entry was reported as cut out of the text")
-	}
-	got, _ := os.ReadFile(path)
-	if strings.Contains(string(got), "/ws/gone") {
-		t.Errorf("the entry is still there:\n%s", got)
-	}
-	if !strings.Contains(string(got), "keep me") || !strings.Contains(string(got), "/ws/kept") {
-		t.Errorf("other keys were lost:\n%s", got)
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, content)
+			beforeInfo, _ := os.Stat(path)
+			res, err := RemoveRegistryEntriesFrom(path, byName("gone"))
+			after, _ := os.ReadFile(path)
+			afterInfo, _ := os.Stat(path)
+			if string(after) != content || !os.SameFile(beforeInfo, afterInfo) {
+				t.Errorf("the reformat fallback rewrote the config:\n%s", after)
+			}
+			if err == nil {
+				t.Fatalf("no error; removed %v", res.Removed)
+			}
+			if len(res.Removed) != 0 {
+				t.Errorf("reported %v removed although nothing changed", res.Removed)
+			}
+			for _, want := range []string{"gone", "couldn't be edited safely", "[registry.<name>]"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q doesn't mention %q", err, want)
+				}
+			}
+		})
 	}
 }
 

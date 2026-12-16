@@ -64,6 +64,30 @@ func TestConfigUnsetRegistryRemovesOnlyTheNamedEntry(t *testing.T) {
 	}
 }
 
+// An entry written as an inline table can't be cut out of the text, so the
+// command fails and leaves the file as it was.
+func TestConfigUnsetRegistryRefusesAnInlineEntry(t *testing.T) {
+	path := seedUnsetRegistryConfig(t)
+	content := unsetRegistryHead +
+		"  inline = { source = \"/nowhere/inline/.niwa/workspace.toml\", root = \"/nowhere/inline\" }\n" +
+		unsetRegistryKept
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configUnsetRegistryCmd.SetOut(&bytes.Buffer{})
+	var errOut bytes.Buffer
+	configUnsetRegistryCmd.SetErr(&errOut)
+
+	err := runConfigUnsetRegistry(configUnsetRegistryCmd, []string{"inline"})
+	got, _ := os.ReadFile(path)
+	if string(got) != content {
+		t.Errorf("the reformat fallback rewrote the config:\n%s", got)
+	}
+	if err == nil || !strings.Contains(err.Error(), "couldn't be edited safely") {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+}
+
 func TestConfigUnsetRegistryUnknownNameChangesNothing(t *testing.T) {
 	path := seedUnsetRegistryConfig(t)
 	before, err := os.Stat(path)
