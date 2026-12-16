@@ -32,7 +32,9 @@ A pass runs in this order.
 2. **Poll.** It looks up your GitHub login and searches for open PRs where
    you're a directly requested reviewer. A PR in a repository your workspace
    doesn't list is dropped. A poll that fails stops the pass with an error,
-   so a broken poll never reads as "nothing to review."
+   so a broken poll never reads as "nothing to review." A workspace that
+   sets `[watch] reviews = false` skips this step and the review steps after
+   it (see [Turning reviews off](#turning-reviews-off-watch-reviews)).
 3. **Prune.** It checks every staged review it already has (see
    [Pruning and keeping](#pruning-and-keeping-staged-reviews)).
 4. **Decide.** It sorts the in-scope PRs oldest first and gives each one a
@@ -672,6 +674,10 @@ at all and keeps no document state; turning it off removes
 `.niwa/watch/documents.json`, so turning it back on later starts over with a
 baseline.
 
+Turning documents on doesn't turn reviews off: a pass still stages reviews
+too. For document sessions only, add `reviews = false` (see
+[Turning reviews off](#turning-reviews-off-watch-reviews)).
+
 **Which repositories.** With it on, each pass reads the default branch of
 every repository the workspace lists by name (a `[repos.<name>]` entry with a
 `url`, or a source that lists its `repos`) and of every repository a
@@ -1076,6 +1082,38 @@ can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
 pass stages it again.
+
+## Turning reviews off: [watch] reviews
+
+Reviews are on unless the workspace turns them off. A workspace that wants
+only document sessions sets both keys:
+
+```toml
+[watch]
+documents = true
+reviews = false
+```
+
+With `reviews = false`, a pass looks up no login, searches for no pull
+request and stages, continues or records no review. It says so once:
+
+```
+niwa watch: reviews: off ([watch] reviews = false); no pull request is polled or staged
+```
+
+Unset, or `true`, the review source runs as it always has, so a workspace
+config written before the key existed behaves exactly as it did, including
+one that sets only `documents = true`: that workspace gets reviews and
+documents both.
+
+Turning reviews off doesn't touch the reviews already staged. Each one is
+kept while its session runs and discarded once the session ends, as
+[Pruning and keeping](#pruning-and-keeping-staged-reviews) describes for a
+pass whose poll failed; `niwa watch discard --source github` removes them
+straight away. A paused pass with reviews off records no review as waiting,
+and drops the reviews an earlier paused pass recorded, so `niwa watch resume`
+counts only documents. With both `reviews = false` and documents off, a pass
+watches nothing and prints `niwa watch: nothing to stage`.
 
 ## The daily staging limit: watch_daily_stage_limit
 

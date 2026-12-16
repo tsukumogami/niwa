@@ -83,6 +83,9 @@ func (f *docForgeServer) bareRepo(owner, repo string) string {
 }
 
 func (f *docForgeServer) handle(w http.ResponseWriter, r *http.Request) {
+	if f.serveReview(w, r) {
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/user":
 		_, _ = w.Write([]byte(`{"login":"dev"}`))
