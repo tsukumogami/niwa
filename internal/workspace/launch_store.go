@@ -297,6 +297,7 @@ func ReadLaunchRecordStrict(root, dispatchID string) (LaunchRecord, error) {
 // except a missing file or a missing store, carries
 // ErrLaunchRecordUnchecked.
 func openLaunchRecordChecked(root, dispatchID string) (*os.File, error) {
+	// A malformed id is refused as one before the store is looked at.
 	if _, err := launchRecordPath(root, dispatchID); err != nil {
 		return nil, err
 	}
@@ -406,7 +407,9 @@ type LaunchRecordEntry struct {
 // ListLaunchRecords lists the launch store under root, sorted by file name.
 // A store that doesn't exist lists nothing. A store that fails
 // CheckLaunchStore (a symlink, not a directory, another owner, a mode other
-// than 0700) is an error and nothing in it is read. Each record is read as
+// than 0700) is an error and nothing in it is read; that error is
+// CheckLaunchStore's own and doesn't carry ErrLaunchRecordUnchecked, which
+// marks a file that failed. Each record is read as
 // ReadLaunchRecordChecked reads it. A file that fails those checks (a
 // symlink, not a regular file, another owner, a mode other than 0600, an
 // open refused for any reason but the file's absence), doesn't parse, or
