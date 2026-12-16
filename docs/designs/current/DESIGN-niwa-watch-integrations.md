@@ -551,8 +551,11 @@ decide` command.
   (`store-tampered`, `copy-limit` or `koto-failed`) records no decision,
   removes any partial `decided/` and export, and leaves the record undecided with its
   session ended, so the next pass cleans it up as a draft closed without an
-  answer (R21). `stop-unconfirmed` records nothing and leaves the session
-  as it is; prune treats it by liveness like any other record. The document stays `staged`,
+  answer (R21). `stop-unconfirmed` records nothing and leaves the record
+  as it is, but not always the session: its message says what the stop did
+  before it gave up (claude stop, and how many of the session's processes it
+  killed), so a partial kill round isn't reported as a session left
+  untouched. Prune treats it by liveness like any other record. The document stays `staged`,
   so it isn't staged again; the refusal is printed.
 
   `accept` records outcome `accepted`, and the waiting question gets the

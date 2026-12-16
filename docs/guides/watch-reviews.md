@@ -1116,8 +1116,8 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
 | `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open` |
-| `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded and the session was left as it is | Find and end the process, then run decide again |
-| `store-tampered` | The settings changed, or the store or the export holds something it may not | Don't trust the draft; the record stays undecided |
+| `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after `claude stop` ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
+| `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
@@ -1239,7 +1239,8 @@ then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
-pass stages it again.
+pass stages it again unless the document leaves Accepted and is accepted again
+in a new commit.
 
 ### Upgrade notes
 
@@ -1273,7 +1274,10 @@ path and koto exits at its first call. niwa never seeds such a store after the
 fact, since a late seed would look like one written at staging, and decide
 would refuse the session anyway for the reason above. `niwa watch open
 <handle>` refuses to attach to it, and each pass's kept line for it says the
-same; both name the store and `niwa watch discard --source documents`.
+same; both name the store and `niwa watch discard --source documents`. So does
+decide's `store-tampered` refusal of such a session, after its own detail. Once
+discarded, the document is staged again only if it leaves Accepted and is
+accepted again in a new commit.
 
 ## Turning reviews off: [watch] reviews
 
