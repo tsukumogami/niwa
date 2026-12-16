@@ -124,8 +124,8 @@ Levels are ordered from narrowest to widest: `strict`, `supervised`,
   a change to the workspace or machine config, and a dispatch of a different
   session leave the record as it was, and the record is still removed with
   its instance by rollback, reap, destroy and `niwa reset`. The change command
-  (R1) and the restore of R18 here are the only writers of a record after
-  launch.
+  (R1) and the restore in R18 of this PRD are the only writers of a record
+  after launch.
 - **R3. The target.** The change command acts on one dispatched session,
   selected by its session id the way `niwa mode set --session` selects one. A
   target with no authority record, a record that can't be read or is
@@ -140,8 +140,11 @@ Levels are ordered from narrowest to widest: `strict`, `supervised`,
   already held, every requested removal is already not held, and any
   requested level equals the current one, the command exits 0, says nothing
   changed, writes nothing, records no history entry and doesn't retask the
-  session. When any part would change something, the whole request is
-  applied and recorded as one change, listing only what actually changed.
+  session. Its plain output says `no change`. When any part would change
+  something, the whole request is applied and recorded as one change, listing
+  only what actually changed. The no-op test runs after the target and caller
+  checks (R3, R6 to R8a) and before the bounds: a part that changes nothing
+  is never refused under R9 to R11.
 
 **Who may change it**
 
@@ -191,7 +194,7 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   `past-dispatcher`. A target with no dispatcher is bounded only by R9 and,
   where one applies, the root share, as a parentless dispatch is.
 - **R12. Refusals leave nothing.** A refusal under R3, R7, R8, R8a, R9, R10,
-  R11 or R16, and a usage error under R4 or R19, exits non-zero, writes
+  R11, R16 or R17a, and a usage error under R4 or R19, exits non-zero, writes
   nothing to either copy of the record, adds no history entry and doesn't
   retask the session. All of it is decided before anything is written. With
   `--json` a refusal prints a `niwa.refusal/v1` document whose `reason` is the
@@ -200,7 +203,12 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   `past-dispatcher`, `concurrency`) and whose `detail` names each offending
   authority or the level, and the ceiling's source or the dispatcher's
   session id where one applies. A usage error exits with niwa's usage-error
-  status and prints no refusal document, as other niwa commands do.
+  status and prints no refusal document, as other niwa commands do. When a
+  request fails more than one check, the first in this order is reported:
+  usage (R4, R19), target (R3), caller (R8, R8a, R7), ceiling (R9), changer
+  (R10), target's dispatcher (R11). So a dispatcher changing its own child
+  past what it holds is refused with `past-changer`, never
+  `past-dispatcher`.
 
 **What the change does**
 
@@ -284,12 +292,14 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   made while it stays busy reach it as one notice in the form R20 gives,
   listing each of them in order.
 - **R22. The retask's outcome is reported, not rolled back.** The command
-  exits 0 whenever the change was recorded. Its output says whether the
-  notice was delivered or is pending, and, when pending, the reason retask
-  gave (busy, held for a person, the session has ended, or any other retask
+  exits 0 whenever the change was recorded. Its plain output says `notice
+  delivered` or `notice pending:` followed by the reason retask gave (busy, held for a person, the session has ended, or any other retask
   refusal word). `--json` carries that as a notice state of `delivered` or
   `pending` with the retask's reason word. A pending notice stays pending
-  until a resume delivers it.
+  until a resume delivers it. Which changes are still pending is kept with
+  the record, so it survives destroy and resume like the history (R18) and
+  the resume that restores the record delivers it; a delivered notice is
+  never delivered again.
 - **R23. A model switched since launch doesn't block it.** A session whose
   model was changed after launch is retasked like any other.
 - **R24. Retask keeps no caller check of its own.** The caller check is the
@@ -302,8 +312,9 @@ usable caller key), or undecided (no terminal and nothing else to go on).
 - **R25. Removal doesn't recall a queued action.** Taking an authority away
   stops the session's next guarded call. It doesn't cancel anything the
   session started before the change, such as an auto-merge already enabled or
-  a release workflow already dispatched. The command's output for a change
-  that removes an authority carries one line saying so.
+  a release workflow already dispatched. The command's plain output for a
+  change that removes an authority carries a line containing `doesn't cancel
+  an action the session already started`.
 
 **Documentation**
 
@@ -347,7 +358,7 @@ session whose job listing reports it busy until the test releases it.
 Widening, narrowing and the level:
 
 - [ ] **Widen from a terminal (R1, R6, R13, R20).** A session dispatched with
-  `--grant merge-pr` is refused closing a test issue, naming `close-issue`.
+  `--grant merge-pr --level strict` is refused closing a test issue, naming `close-issue`.
   From a terminal the operator adds `close-issue`. The session is retasked
   with a resume message naming both authorities; `niwa authority check
   --point close-issue` reports it held; the same close goes through; the
@@ -355,12 +366,14 @@ Widening, narrowing and the level:
 - [ ] **Raise and lower the level (R13).** The operator moves that session
   from `strict` to `autonomous`: the resume message names `autonomous`, and
   `check --point merge-pr` names `session` as the decider instead of
-  `person`. Moving it back to `strict` makes the check name `person` again.
+  `person`. Moving it to `supervised` makes the check name `dispatcher`, and
+  moving it back to `strict` makes it name `person` again.
 - [ ] **Remove, and see the history (R14, R17, R19a, R20, R25).** The operator
   removes `merge-pr`. The resume message says the next merge will be refused;
   the command's output carries the line that a queued action isn't recalled;
-  the session's next merge is refused; and `show` lists the three changes
-  oldest first after what dispatch resolved. In `--json` each entry carries
+  the session's next merge is refused; and `show` lists that session's five
+  changes (the widen, three level moves, the removal) oldest first after what
+  dispatch resolved. In `--json` each entry carries
   an RFC 3339 UTC time, `person` as who, the placement's `via`, what was
   added or removed, and the level before and after for the level changes.
 - [ ] **A role-granted authority stays removed (R14).** A session dispatched
@@ -374,6 +387,11 @@ Widening, narrowing and the level:
   entry with all three and one retask. One command that adds `close-issue`
   and an authority past the ceiling is refused with `past-ceiling` and leaves
   the session unchanged.
+- [ ] **Check order (R12).** A dispatcher asks to add `cut-release`, which
+  neither it nor so its child's dispatcher holds, to its child, and is
+  refused with `past-changer`. Adding `merge-pr` to a session that already
+  holds it, in a workspace whose ceiling no longer allows `merge-pr`, exits 0
+  with `no change`.
 - [ ] **A no-op does nothing (R5).** Adding an authority the session already
   holds, removing one it doesn't hold, and setting its current level each
   exit 0, add no history entry, and leave the ledger with no new retask
@@ -475,6 +493,10 @@ Telling the session:
   second change while it stays busy is also `pending`. After the test
   releases the session and resumes it, its resume message lists both changes
   in order and names the authority after the second.
+- [ ] **A pending notice survives destroy (R22, R18).** With a notice
+  pending on a busy session, the operator destroys its instance and resumes
+  it: the resume message names the pending change, and a further retask of
+  the session doesn't repeat it.
 - [ ] **A retask that's refused (R22).** With the session held for a person
   (`niwa wait set`), a change exits 0 and reports the notice `pending` with
   retask's held-for-person reason. After the hold is cleared and the session
@@ -483,8 +505,10 @@ Telling the session:
   session still wakes the target with no caller check, and the target's
   authority record is the same before and after.
 - [ ] **Codex (R29).** A Codex session gets a change and the history, and is
-  restored by destroy and resume, as the Claude Code criteria above check;
-  its notice is `delivered` or, where retask refuses Codex, `pending`.
+  restored by destroy and resume, as the Claude Code criteria above check.
+  For an idle Codex session, the change's notice state matches what a direct
+  `niwa retask` of a twin idle Codex session reports: `delivered` when that
+  retask succeeds, `pending` with the same reason word when it is refused.
 - [ ] **Offline (R28).** The change command run with networking disabled
   (no route to any host) completes and records the change.
 
