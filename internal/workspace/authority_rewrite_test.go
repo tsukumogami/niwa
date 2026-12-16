@@ -5,11 +5,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	// The authority package of niwa v0.56.0, the release before niwa
+	// authority change, copied unchanged (see its frozen.go).
+	old "github.com/tsukumogami/niwa/internal/authority/testdata/v0560"
 )
 
 const rewriteDispatchID = "3c803591-4c01-486f-a927-f96ec399d6a7"
@@ -432,5 +436,160 @@ func TestRewriteAuthorityRecord_RootCopyOnly(t *testing.T) {
 	}
 	if !bytes.HasSuffix([]byte(c), []byte("}\n")) {
 		t.Error("the record doesn't end with a newline")
+	}
+}
+
+// changedThroughTheHelper is the golden launch record after 34 changes made
+// through RewriteAuthorityRecord, alternating a removal of both authorities
+// with their re-addition and a level move, two entries past the history's
+// bound, and with the notice counter advanced to 30: a change member with a
+// trimmed history, a dropped count and a noticed count. It returns the root
+// and the instance.
+func changedThroughTheHelper(t *testing.T) (string, string) {
+	t.Helper()
+	root, inst := rewriteFixture(t, goldenRecordFile)
+	both := []authority.Authority{authority.MergePR, authority.CloseIssue}
+	at := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	person := authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal}
+	for i := 0; i < authority.MaxHistory+2; i++ {
+		err := RewriteAuthorityRecord(root, inst, rewriteDispatchID, func(rec *authority.Record) error {
+			req := authority.ChangeRequest{Remove: both, Reason: "rotation & <review>"}
+			if i%2 == 1 {
+				req = authority.ChangeRequest{Add: both, Level: new(authority.Supervised)}
+			}
+			_, err := authority.Apply(rec, req, at.Add(time.Duration(i)*time.Minute), person)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("change %d: %v", i, err)
+		}
+	}
+	if err := RewriteAuthorityRecord(root, inst, rewriteDispatchID, func(rec *authority.Record) error {
+		rec.Change.Noticed = 30
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := readBoth(t, root, inst)
+	for _, want := range []string{`"dropped": 2`, `"noticed": 30`, `"level_source": "change"`} {
+		if !strings.Contains(c, want) {
+			t.Fatalf("the changed record has no %s:\n%s", want, c)
+		}
+	}
+	return root, inst
+}
+
+func changeMember(t *testing.T, data []byte) []byte {
+	t.Helper()
+	members, err := objectMembers(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		if m.key == "change" {
+			return m.value
+		}
+	}
+	t.Fatalf("no change member in\n%s", data)
+	return nil
+}
+
+// A build that predates the change member and rewrites a changed record
+// reads it with its own parser, marshals what it read, and merges that over
+// the stored bytes, the way RewriteAuthorityRecord does. v0.56.0's marshal
+// has no change member, so the merge keeps the stored one: run twice, the
+// rewrite leaves the change member, its history, dropped and noticed byte
+// for byte, and the rest of the record as well.
+func TestAnOlderBuildsRewriteKeepsTheChange(t *testing.T) {
+	root, inst := changedThroughTheHelper(t)
+	c, _ := readBoth(t, root, inst)
+	stored := []byte(c)
+	data := stored
+	for i := 1; i <= 2; i++ {
+		orec, err := old.ParseRecord(data)
+		if err != nil {
+			t.Fatalf("rewrite %d: the older build reads the record as %v", i, err)
+		}
+		typed, err := orec.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		members, err := objectMembers(typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(members, func(m jsonMember) bool { return m.key == "change" }) {
+			t.Fatal("the older build's marshal writes a change member; the test no longer stands for a build that predates it")
+		}
+		if data, err = mergeMarshaled(data, typed); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(changeMember(t, data), changeMember(t, stored)) {
+			t.Fatalf("rewrite %d changed the change member:\n%s\nwas\n%s", i, changeMember(t, data), changeMember(t, stored))
+		}
+		if !bytes.Equal(data, stored) {
+			t.Fatalf("rewrite %d changed the record:\n%s\nwas\n%s", i, data, stored)
+		}
+	}
+	// The members the older build doesn't own come through unchanged, so
+	// this build reads the same history after it.
+	rec, err := authority.ParseRecord(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Change == nil || len(rec.Change.History) != authority.MaxHistory || rec.Change.Dropped != 2 || rec.Change.Noticed != 30 {
+		t.Errorf("after the older rewrite the change reads %+v", rec.Change)
+	}
+}
+
+// A restored record is the root copy's bytes, so the older build reads it as
+// it reads the root copy: valid, at the same level, and holding nothing this
+// build doesn't.
+func TestAnOlderBuildReadsARestoredRecordAsNoWider(t *testing.T) {
+	root, _ := changedThroughTheHelper(t)
+	// One more removal, so the restored record has something withheld.
+	if err := RewriteAuthorityRecord(root, "", rewriteDispatchID, func(rec *authority.Record) error {
+		_, err := authority.Apply(rec, authority.ChangeRequest{Remove: []authority.Authority{authority.MergePR}}, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC), authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restored := authorityInstance(t)
+	if ok, err := RestoreAuthorityRecord(root, restored, rewriteDispatchID); err != nil || !ok {
+		t.Fatalf("restore = %v, %v", ok, err)
+	}
+	data, err := os.ReadFile(AuthorityRecordPath(restored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := authority.ParseRecord(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orec, err := old.ParseRecord(data)
+	if err != nil {
+		t.Fatalf("the older build reads the restored record as %v", err)
+	}
+	if orec.Level.String() != rec.Level.String() {
+		t.Errorf("the older build reads level %s, this one %s", orec.Level, rec.Level)
+	}
+	// Every role grants everything and the root share grants everything,
+	// the config that would hand the most back to an older reader.
+	all := authority.Authorities()
+	p := authority.Policy{BaseCeiling: &all, RootDeclared: true, RootGrant: &all, Roles: map[string][]authority.Authority{"coordinator": all}}
+	oall := []old.Authority{old.MergePR, old.CloseIssue, old.CutRelease}
+	op := old.Policy{BaseCeiling: &oall, RootDeclared: true, RootGrant: &oall, Roles: map[string][]old.Authority{"coordinator": oall}}
+	newer := authority.HeldAuthorities(authority.CurrentGrant(p, rec, nil))
+	for _, a := range old.HeldAuthorities(old.CurrentGrant(op, orec, nil)) {
+		if a == old.MergePR {
+			t.Error("the older build holds the removed merge-pr")
+		}
+		found := false
+		for _, b := range newer {
+			found = found || string(b) == string(a)
+		}
+		if !found {
+			t.Errorf("the older build holds %s and this one doesn't (this one holds %v)", a, newer)
+		}
 	}
 }

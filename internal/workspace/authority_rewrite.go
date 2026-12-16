@@ -201,6 +201,14 @@ func mergeRecordBytes(raw []byte, rec authority.Record) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return mergeMarshaled(raw, typed)
+}
+
+// mergeMarshaled is mergeRecordBytes over a typed record already marshalled.
+// It takes the bytes rather than the record so the compatibility test can
+// run the merge over what an older build's marshal writes, and show that
+// such a build's rewrite keeps the members it has no typed field for.
+func mergeMarshaled(raw, typed []byte) ([]byte, error) {
 	owned, err := objectMembers(typed)
 	if err != nil {
 		return nil, err

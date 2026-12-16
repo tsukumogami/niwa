@@ -274,3 +274,109 @@ func TestAuthorityChange_UnusableRecord(t *testing.T) {
 		t.Error("an unusable record woke the session")
 	}
 }
+
+// A change that would take the record past the size limit every reader
+// enforces is refused before anything is written. The record carries a
+// member padded by hand to within a few hundred bytes of the limit, which
+// every reader still accepts; the change member the addition would write
+// doesn't fit beside it.
+func TestAuthorityChange_RefusesAChangePastTheSizeLimit(t *testing.T) {
+	f := newChangeFixture(t)
+	cp, _ := f.recordFiles(t)
+	head := strings.TrimSuffix(cp, "}\n")
+	member := ",\n  \"x_padding\": \"\""
+	pad := authority.MaxRecordBytes - len(head) - len(member) - len("\n}\n") - 300
+	padded := head + strings.Replace(member, `""`, `"`+strings.Repeat("p", pad)+`"`, 1) + "\n}\n"
+	if len(padded) > authority.MaxRecordBytes || len(padded) < authority.MaxRecordBytes-400 {
+		t.Fatalf("the padded record is %d bytes", len(padded))
+	}
+	if _, err := authority.ParseRecord([]byte(padded)); err != nil {
+		t.Fatalf("the padded record doesn't read: %v", err)
+	}
+	for _, p := range []string{workspace.AuthorityCopyPath(f.root, modeTestDispatch), workspace.AuthorityRecordPath(f.instance)} {
+		if err := os.WriteFile(p, []byte(padded), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "--reason", "past the limit", "-w", f.root, "--json")
+	var wr *waitRefusal
+	if !errors.As(err, &wr) || wr.word != clidoc.ReasonTargetUnusable {
+		t.Fatalf("err = %v, want target-unusable", err)
+	}
+	if exitCodeOf(err) != 1 {
+		t.Errorf("exit code %d, want 1", exitCodeOf(err))
+	}
+	if !strings.Contains(wr.detail, "larger than the limit") {
+		t.Errorf("detail = %q, want it to name the size limit", wr.detail)
+	}
+	if !strings.Contains(out, `"reason":"target-unusable"`) {
+		t.Errorf("refusal document = %s", out)
+	}
+	if c, inst := f.recordFiles(t); c != padded || inst != padded {
+		t.Error("a change past the size limit wrote the record")
+	}
+	if strings.Contains(padded, `"change"`) {
+		t.Fatal("the padded record already had a change member")
+	}
+	if f.wakes != 0 {
+		t.Error("a change past the size limit woke the session")
+	}
+}
+
+// widestChangedRecord is rec after MaxHistory+8 changes, each as wide as a
+// history entry gets: a dispatcher session with the longest id, every
+// authority added or removed, a level move, and a reason of the most
+// characters, each one that JSON writes as six bytes.
+func widestChangedRecord(t *testing.T, rec authority.Record) authority.Record {
+	t.Helper()
+	reason := strings.Repeat(" ", authority.MaxReasonRunes)
+	by := authority.Actor{Kind: authority.ActorSession, SessionID: strings.Repeat("s", authority.MaxSessionIDLen), DispatchID: showDispatchB, Via: authority.ViaCallerKey}
+	all := authority.Authorities()
+	at := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
+	for i := 0; i < authority.MaxHistory+8; i++ {
+		req := authority.ChangeRequest{Add: all, Level: new(authority.Autonomous), Reason: reason}
+		if i%2 == 1 {
+			req = authority.ChangeRequest{Remove: all, Level: new(authority.Supervised), Reason: reason}
+		}
+		if _, err := authority.Apply(&rec, req, at.Add(time.Duration(i)*time.Minute), by); err != nil {
+			t.Fatalf("change %d: %v", i, err)
+		}
+	}
+	return rec
+}
+
+// A record holding the widest history there is stays under the size limit,
+// and niwa authority show --json and check read it.
+func TestAuthorityChange_TheWidestHistoryIsReadable(t *testing.T) {
+	w := newShowWorkspace(t, checkPolicy)
+	inst := w.instance(t, "ws-1")
+	rec := widestChangedRecord(t, showRecord(showDispatchA, authority.Strict, authority.LayerWorkspace))
+	writeShowRecord(t, inst, rec)
+	data, err := os.ReadFile(workspace.AuthorityRecordPath(inst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > authority.MaxRecordBytes {
+		t.Fatalf("the record is %d bytes, past the limit", len(data))
+	}
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+
+	shown := runAuthorityCmd(t, inst, "show", "--json").mustSucceed(t)
+	var doc struct {
+		Change struct {
+			History []json.RawMessage `json:"history"`
+			Dropped int               `json:"dropped"`
+		} `json:"change"`
+	}
+	if err := json.Unmarshal([]byte(shown.stdout), &doc); err != nil {
+		t.Fatalf("show --json: %v\n%s", err, shown.stdout)
+	}
+	if len(doc.Change.History) != authority.MaxHistory || doc.Change.Dropped != 8 {
+		t.Errorf("show --json lists %d entries, dropped %d", len(doc.Change.History), doc.Change.Dropped)
+	}
+	checked := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
+	if !strings.Contains(checked.stdout, `"point": "merge-pr"`) {
+		t.Errorf("check --json =\n%s", checked.stdout)
+	}
+}

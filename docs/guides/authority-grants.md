@@ -1323,6 +1323,49 @@ oldest first, with when, who and what. The record keeps the last 32 changes
 and counts the ones it dropped. `show --json` carries the same history in the
 record's `change` member.
 
+### The size limit
+
+Every niwa reader refuses an authority record larger than 65,536 bytes, so
+the change command never writes one. The history's bound keeps a record well
+inside the limit: 32 entries of the widest kind, each naming a dispatcher
+session by its longest id, adding or removing every authority, moving the
+level and carrying a 200-character reason, come to about 59,000 bytes. A
+record only gets near the limit when something else has written into it,
+such as a member added by hand. A change whose record would pass the limit
+is refused with `target-unusable`, and the detail says the change would make
+the record larger than the limit. Like every refusal it exits 1, writes
+neither copy, adds no history entry and wakes nothing.
+
+### A host that also runs an older niwa
+
+A niwa from before `niwa authority change` (v0.56.0 and earlier) reads a
+changed record as valid, at the same level, and as holding the same
+authorities or fewer, never more. The record's top level is always written
+in a form that reader understands, and the change itself sits in a
+`change` member it ignores. On a host where both builds run, say a gate
+hook that calls an older binary, what the older one sees is:
+
+- **Additions** as `dispatch` sources, the way `--grant` appears, still
+  capped by the live ceiling and dispatcher.
+- **The level** as stored, with `change` as its source.
+- **After any removal, no role authority.** While a change withholds
+  anything, the top level lists no roles and no role sources, so the older
+  niwa holds only what was granted at dispatch, by the root share or by a
+  change, minus what was removed. The session keeps its role authorities
+  under this niwa; the older one denies them until every niwa on the host is
+  updated. A removed authority stays removed for both, whatever the config
+  says later.
+- **No history.** Its `show` prints the current grant and level but not who
+  changed them or when.
+
+The older niwa never rewrites an existing record: it writes one only when it
+launches a session. Every rewrite this niwa makes keeps the members it has
+no field for as stored, so a later niwa's additions to the record, and this
+niwa's `change` member when a build without it rewrites through the same
+path, come through byte for byte. The compatibility tests in
+`internal/authority` and `internal/workspace` check all of this against a
+copy of v0.56.0's reader.
+
 ## Reading it back
 
 ### `niwa authority show`
