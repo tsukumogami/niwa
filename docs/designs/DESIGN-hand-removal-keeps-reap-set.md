@@ -201,8 +201,15 @@ loads it into a new `Unit.ReviewHeads` field, as it loads `Releases`. In
 the repository check, a commit that a recorded head for that repository
 contains counts as held (the way a proof remote's tip holds it), so the
 pull request's commits never keep and anything beyond them does.
-`reviewNotWork` goes away: destroy, cleanup, discard and the review
-rollbacks all read the clone through the rule.
+The ancestry read doesn't trust the clone: the rule copies the clone's
+commits into its own object store (the store `checkHeld` already uses for
+proof remotes, where every object is hash-verified) and walks from the
+recorded head there, with replace objects off and no graft or shallow
+file of the clone's in effect. A recorded head that isn't a commit in
+that store keeps. The scan keeps skipping the pull-request clone through
+`reviewNotWork`, as it does today, so its forge checks never read the
+pull request's commits as `unlanded`; the rule is the clone's only judge,
+for destroy, cleanup, discard, the review rollbacks and reap alike.
 
 #### Alternatives Considered
 
@@ -213,7 +220,7 @@ saves the new head only after fetching it.
 **A ref inside the clone (`refs/niwa/review-head`).** Rejected: the
 session under review can move it.
 
-**Keep skipping the clone in hand removal.** Rejected: leaves the
+**Keep skipping the clone in hand removal altogether.** Rejected: leaves the
 reviewer's commit unprotected and disagrees with the rule.
 
 **Judge the clone like any repository.** Rejected: every review instance
@@ -309,18 +316,21 @@ The worktree-keep change (niwa#1057) is open and edits
 `internal/removal/repo.go` and `internal/workspace/state.go`. Decision 2
 has to reach `readRepo`, where the per-repository proof set is built.
 
-#### Chosen: build after niwa#1057 merges, touching its functions last
+#### Chosen: build after niwa#1057 merges, review heads first
 
-The build starts from a main that holds niwa#1057. Work that doesn't touch
-its files goes first; the review-head change to `readRepo` and
-`repoPolicy` comes in its own pull request, after the hand entry point,
-so a conflict is confined to one small change.
+The whole build starts from a main that holds niwa#1057, so no phase
+rebases across it. The review heads land first: once the hand entry point
+reads review clones through the rule, an untouched review instance would
+otherwise keep until a waiver, which R16 rules out.
 
 #### Alternatives Considered
 
 **Build in parallel and rebase.** Rejected: both changes edit `readRepo`'s
-ref gathering; rebasing a large change across it risks dropping one
-side's behavior.
+ref gathering and `internal/workspace/state.go`; rebasing across them
+risks dropping one side's behavior.
+
+**Hand entry point first, review heads later.** Rejected: between the two,
+cleanup and destroy would refuse every review instance.
 
 
 ## Decision Outcome
@@ -338,8 +348,8 @@ reviewer's commit keeps, on every route including reap. The workspace-wide
 paths enumerate directories niwa doesn't list and judge each the same
 way before removing the root. One refusal value renders text and JSON for
 both commands, drops the typed-name confirmation for held work, and
-renders the waivers' listing. The build follows niwa#1057 and confines its
-edits to that change's functions to one late pull request.
+renders the waivers' listing. The build starts once niwa#1057 has merged,
+with the review heads first.
 
 ## Solution Architecture
 
@@ -376,7 +386,9 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
 - **`Policy.ProvisionedNames`** (`internal/removal/rule.go`,
   `outside.go`). Top-level names counted as provisioning output when an
   instance has no managed-files record; built by the caller from the
-  configuration.
+  configuration. Only a regular file (or, for a directory provisioning
+  writes, a real directory) with such a name counts; a link or other
+  type with that name is judged like any outside file.
 - **`handRefusal`** (`internal/cli/hand_refusal.go`, new). Built from a
   `workspace.ScanResult` and a `removal.Verdict`; methods `Text(tty bool)`
   and `JSON()`; next-step lines from a table keyed by check name and loss
@@ -386,6 +398,14 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
   (`destroy.go`), `niwa watch discard` (`watch_discard.go`), the review
   rollbacks (`watch.go`), and reap's unit builder (`pass.go`) load
   releases and review heads into the `Unit`.
+
+- **Removal record** (`internal/cli/pass_act.go`,
+  `writeInstanceRemovalRecord`). Gains a `waived` list of
+  `{check, evidence, paths}` entries beside the released items, written
+  before the first deletion as today.
+- **Unlisted-directory unit.** `Name` is the directory's name,
+  `InstancePath` its path; it has no instance record, so no creation time,
+  no releases and no review heads.
 
 ### Key Interfaces
 
@@ -435,8 +455,9 @@ Hand removal of one instance:
    the refusal status and removes nothing. With a waiver: it prints the
    waived lines, writes them into the removal record, then removes.
 
-Whole workspace: enumerate listed instances and `UnlistedDirs`; judge
-each; if any keeps, refuse naming each kept instance or directory and
+Whole workspace: take every listed instance's lock (as `--workspace`
+already does) and hold them until the root is gone; enumerate listed
+instances and `UnlistedDirs`; judge each; if any keeps, refuse naming each kept instance or directory and
 remove nothing; otherwise remove the root as today.
 
 Review stage: write the review-head record, then fetch; on discard or
@@ -444,7 +465,16 @@ rollback, judge through the rule with the record loaded.
 
 ## Implementation Approach
 
-### Phase 1: The hand entry point and the refusal
+### Phase 1: Review heads
+
+`internal/reviewhead`, the watch writer (a failed write stops the fetch
+and the stage), `Unit.ReviewHeads`, the change to `readRepo`, `repoPolicy`
+and `checkHeld` with the ancestry read in the rule's own store, and the
+callers (reap's unit builder, discard, the review rollbacks) loading the
+record. Reap and discard then remove an untouched review instance and
+keep one with a reviewer's commit.
+
+### Phase 2: The hand entry point and the refusal
 
 `removal.EvaluateHand`, `handRefusal`, and cleanup and destroy of one
 instance (named or picked) calling both judges, with `--json` output, the
@@ -453,7 +483,7 @@ entries. Functional scenarios for the four non-review holdings, the scan
 kinds, the waivers and the next-step text. Updates `destroy` and
 `cleanup` help text and `docs/guides/program-results.md`.
 
-### Phase 2: Whole-workspace removal and unlisted directories
+### Phase 3: Whole-workspace removal and unlisted directories
 
 `workspace.UnlistedDirs`, `Policy.ProvisionedNames`, releases read by
 `--workspace`, and both workspace-wide paths judging every listed instance
@@ -462,21 +492,13 @@ and unlisted directory before removal. Updates
 on `--workspace` removing an unmarked directory, and the guides that
 describe the workspace destroy.
 
-### Phase 3: Review heads
-
-`internal/reviewhead`, the watch writer, `Unit.ReviewHeads`, the change to
-`readRepo`, `repoPolicy` and `checkHeld`, and removing `reviewNotWork` so
-discard, the rollbacks, destroy, cleanup and reap all read the clone
-through the rule. Starts after niwa#1057 merges, since `readRepo` and
-`repoPolicy` are among the functions it edits.
-
 ### Functions shared with niwa#1057
 
 The worktree-keep change edits these, and this design touches them:
-`readRepo` and `repoPolicy` in `internal/removal/repo.go` (Phase 3), and
+`readRepo` and `repoPolicy` in `internal/removal/repo.go` (Phase 1), and
 `internal/workspace/state.go`, where it renames `isWorkspaceRoot` to
-`IsWorkspaceRoot` and Phase 2 adds `UnlistedDirs` next to it. It also edits
-`internal/cli/destroy_session_callers_test.go`, which Phase 1's destroy
+`IsWorkspaceRoot` and Phase 3 adds `UnlistedDirs` next to it. It also edits
+`internal/cli/destroy_session_callers_test.go`, which Phase 2's destroy
 changes may need to update. This design doesn't touch `classifyLoose`,
 `listStashes`, `worktreeNarrowing`, `listOwnStashes`, `listsWorktree` or
 `sweep.go`.
@@ -505,6 +527,31 @@ the places to deny agent writes. The record is bound to the instance's
 creation time, so a re-made instance with the same name doesn't inherit
 it. A missing or unreadable record keeps.
 
+**The clone's own git state.** The session under review can write the
+clone: replace refs, a grafts file, the shallow file. Any of these could
+make its commit look like an ancestor of the recorded head if the
+ancestry were read in the clone. The rule doesn't read it there: it copies
+the clone's commits into its own store, verifies each object's hash, and
+walks from the recorded head with replace objects off and none of the
+clone's graft or shallow files in effect. A recorded head that isn't a
+commit there keeps.
+
+**A failed record write.** If watch can't write the review-head record,
+it doesn't fetch, so the clone never holds commits the record doesn't
+cover.
+
+**Provisioning names in an unlisted directory.** Only a regular file or
+real directory with a name provisioning writes counts as its output; a
+link with that name is an outside file and keeps.
+
+**Judge-then-remove.** Hand removal drops the rule's liveness read, so
+nothing in the rule stops a session starting between the judgment and the
+removal. The commands already hold the instance lock across preflight and
+removal; the workspace path already takes every listed instance's lock
+before checking anything and keeps them until the root is removed. An
+unlisted directory has no lock, so it is judged last, after every listed
+instance, immediately before the root goes.
+
 **Permission scope.** No new privilege: the commands read files the user
 owns and write one small JSON file per review instance in a directory
 niwa already writes. No network call is added; the scan's existing forge
@@ -519,6 +566,12 @@ are never printed.
 
 **Residual risk.** A waiver (`--force`, `--discard-unpushed`) still
 deletes held work; it now lists every item first and records it. A
+dispatched session can pass a waiver flag without a terminal, as it can
+today; the gate's command rules are where a workspace denies that. Reap,
+discard and the rollbacks will now remove an untouched review instance
+on their own, a new automated removal whose safety rests on the
+store-based ancestry read above; a reviewer's commit, stash or dirty file
+still keeps. A
 process with write access to `~/.niwa/` can forge a review head or a
 release; that is outside this design and named in the guide.
 
@@ -542,7 +595,7 @@ release; that is outside this design and named in the guide.
   with a flag.
 - A review created before this change keeps until waived.
 - A workspace destroy with any held instance now refuses entirely.
-- Phase 3 can't start until niwa#1057 merges.
+- The build can't start until niwa#1057 merges.
 
 ### Mitigations
 
