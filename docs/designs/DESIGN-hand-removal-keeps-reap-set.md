@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   `niwa cleanup` and an unforced `niwa destroy` decide with
   `workspace.ScanInstance`, which reads less than `removal.Evaluate`, the
@@ -34,7 +34,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
