@@ -93,6 +93,17 @@ type Record struct {
 	// It is advisory, read leniently like the principal: a value this build
 	// can't read is unrecorded (nil), never a malformed record.
 	RootShare *RootShareDoc
+	// Change is the change member: set once niwa authority change has
+	// changed the session, nil for a record nobody changed, which is written
+	// without the member and so stays byte-identical to what dispatch wrote.
+	// The top-level members are always the safe projection Apply writes.
+	Change *Change
+	// ChangeUnreadable is read-side: the record holds a change member this
+	// build can't read. Change is then nil, so the record reads from its top
+	// level, which is never wider than the member; the member is kept as
+	// stored on a rewrite (its key is one the typed record leaves out), and
+	// the change command refuses to change such a record.
+	ChangeUnreadable bool
 	// UnknownGrant is read-side: stored entries this build can't hold, in
 	// authority name order. A record this build writes always has none.
 	UnknownGrant []RawGrantEntry
@@ -143,6 +154,9 @@ type recordDoc struct {
 	MCPServers       *[]string     `json:"mcp_servers,omitempty"`
 	MCPServersSource string        `json:"mcp_servers_source"`
 	RootShare        *RootShareDoc `json:"root_share,omitempty"`
+	// Change is the last member, so a changed record keeps every member an
+	// unchanged one has in the same place.
+	Change *Change `json:"change,omitempty"`
 }
 
 // MarshalJSON writes the one document the record file stores and `niwa
@@ -175,6 +189,7 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		DispatchSource:       string(r.DispatchSource),
 		MCPServersSource:     string(r.MCPServersSource),
 		RootShare:            r.RootShare,
+		Change:               r.Change,
 	}
 	if !r.HoldsAllMCPServers() {
 		servers := append([]string{}, r.MCPServers...)
@@ -194,7 +209,19 @@ func (r Record) MarshalJSON() ([]byte, error) {
 	for _, g := range r.UnknownGrant {
 		doc.UnknownGrant = append(doc.UnknownGrant, grantDoc{Authority: g.Authority, Sources: append([]string{}, g.Sources...)})
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	// The encoder, not json.MarshalIndent, so nothing is HTML-escaped: a
+	// rewrite merges these bytes over the stored ones, and a string escaped
+	// differently on two writes would change bytes nobody changed. No string
+	// a valid record holds today contains <, > or &, so every record written
+	// before this reads back byte-identical.
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // MalformedRecordError is a record that can't be read: niwa fails closed on
@@ -227,6 +254,7 @@ var v1Optional = map[string]string{
 	"parent_session_source": `""`,
 	"principal":             `null`,
 	"root_share":            `null`,
+	"change":                `null`,
 }
 
 // The shapes of the advisory fields, the lineage entry's patterns repeated
@@ -429,6 +457,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	r.ParentSessionSource = lenientNameValue(m["parent_session_source"])
 	r.Principal = lenientPrincipal(m["principal"])
 	r.RootShare = lenientRootShare(m["root_share"])
+	r.Change, r.ChangeUnreadable = parseChange(m["change"])
 
 	if r.Level, err = levelField(m, "level"); err != nil {
 		return Record{}, err

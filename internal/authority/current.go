@@ -18,6 +18,12 @@ package authority
 // Entries are in R3 order with dispatch first and then roles by name, as
 // Resolve writes them. A record in a later schema version holds nothing, and
 // stored entries this build can't hold grant nothing.
+//
+// A record niwa authority change changed (rec.Change set) reads its roles
+// from the change member, which lists every role the session holds even
+// while the top level lists none, and holds nothing it withholds, whatever
+// the source. Without the member the function reads the top level exactly
+// as it always has.
 func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 	out := []GrantEntry{}
 	if rec.NewerVersion != "" {
@@ -59,14 +65,22 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 			}
 		}
 	}
-	for _, role := range dedupSorted(rec.Roles) {
+	roles := rec.Roles
+	withheld := map[Authority]bool{}
+	if rec.Change != nil {
+		roles = rec.Change.Roles
+		for _, a := range rec.Change.Withheld {
+			withheld[a] = true
+		}
+	}
+	for _, role := range dedupSorted(roles) {
 		for _, a := range p.Roles[role] {
 			add(a, RoleSource(role))
 		}
 	}
 
 	for _, a := range knownAuthorities {
-		if len(sources[a]) > 0 && allowed[a] {
+		if len(sources[a]) > 0 && allowed[a] && !withheld[a] {
 			out = append(out, GrantEntry{Authority: a, Sources: sources[a]})
 		}
 	}
