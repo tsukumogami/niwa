@@ -63,6 +63,14 @@ read             = ["get_*", "list_*", "search_*"]
 That's the floor, written out. A workspace that declares the table gets
 these values for every key it leaves out.
 
+Two command rules are built in and apply whatever the table says:
+`niwa release add` and `niwa release withdraw` are denied to every gated
+session, bound or not, matched the way a `[gate.commands] deny` entry is. A
+session must not release its own work past the removal checks or drop a
+release; `niwa release list` and `niwa release log` only read and run. The
+release store and the removal records under `~/.niwa/w-<key>/` are covered by
+the `~/.niwa/` protection below.
+
 | Key | What it holds |
 |---|---|
 | `[gate.operations]` | Each catalog operation mapped to an authority (`merge-pr`, `close-issue`, `cut-release`) or a fixed `deny`, `ask` or `allow` |

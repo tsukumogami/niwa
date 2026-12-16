@@ -116,6 +116,28 @@ func (f *found) rootOf(p string) (string, bool) {
 	return "", false
 }
 
+// instanceRel is p's path relative to the instance, slash-separated, and
+// whether p is inside the instance at all: the job directory and anywhere
+// else give false. It is how a release names a worktree.
+func (f *found) instanceRel(p string) (string, bool) {
+	if f == nil || len(f.roots) == 0 {
+		return "", false
+	}
+	p = filepath.Clean(p)
+	r := f.roots[0]
+	for _, base := range []string{r.given, r.real} {
+		if base == "" || !within(p, base) {
+			continue
+		}
+		rel, err := filepath.Rel(base, p)
+		if err != nil {
+			return "", false
+		}
+		return filepath.ToSlash(rel), true
+	}
+	return "", false
+}
+
 // label names p in evidence: relative to the instance, "job:"-prefixed in
 // the job directory, and as given anywhere else.
 func (f *found) label(p string) string {

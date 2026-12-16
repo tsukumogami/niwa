@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // CheckName names one check of the rule. The constants below are the rule's
@@ -99,6 +101,12 @@ type Verdict struct {
 	// the tombstone read these same repositories and compare, so the unit
 	// is never walked a second time.
 	Repos []RepoRead
+	// Released are the items the repository check let go only because a
+	// release names them at their current commit, each once, in the order
+	// the check met them. A removal that acts on a reaping verdict writes
+	// its removal record from them first. A keeping verdict may list some
+	// too; they kept nothing.
+	Released []release.Release
 	// Trim is every idle build tree the trim would remove from a unit that
 	// stays, relative to the instance and ending in "/", in path order. It
 	// is set only on a KeepAndTrim verdict.
@@ -179,6 +187,12 @@ type Unit struct {
 	// LaunchRecord is what the caller found of the unit's launch record. The
 	// rule reads it only for a marked unit.
 	LaunchRecord LaunchRecordState
+	// Releases are the instance's releases, which the caller loads from
+	// niwa's host store bound to the instance's creation time. The
+	// repository check lets a local branch go that no proof remote holds
+	// when one of them names it at its current commit. The zero set
+	// releases nothing.
+	Releases release.Set
 	// Helpers are the unit's registered helpers, as ReadPidRecords read
 	// them: pid records the ledger vouches for as written by niwa helper.
 	// A live process whose pid and start time match one is the unit's own
@@ -255,11 +269,30 @@ type Policy struct {
 // instance's .niwa held open for every read under it, the managed files read
 // from instance.json once, and the classes every check gives.
 type evalState struct {
-	walk    *found
-	niwa    niwaDir
-	managed *managedRead
-	classes classes
-	reads   []RepoRead
+	walk     *found
+	niwa     niwaDir
+	managed  *managedRead
+	classes  classes
+	reads    []RepoRead
+	released []release.Release
+}
+
+// addReleased adds rs to the evaluation's released items, each item and
+// commit once: a branch is listed by its clone and by each of its linked
+// worktrees.
+func (s *evalState) addReleased(rs []release.Release) {
+	for _, r := range rs {
+		dup := false
+		for _, have := range s.released {
+			if have.Item == r.Item && have.Commit == r.Commit {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			s.released = append(s.released, r)
+		}
+	}
 }
 
 // checkFunc is one check: the keeping results it found, none when it keeps
@@ -300,6 +333,7 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	}
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
+	v.Released = s.released
 	if len(v.Checks) == 0 {
 		v.Kind = Reap
 	}

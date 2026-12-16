@@ -95,6 +95,9 @@ type retireDoc struct {
 	// Attribution is who marked the unit over, from the mark; left out when
 	// the mark records none.
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	// Released is every item a release let go when the instance was
+	// removed; left out when there was none.
+	Released []clidoc.Released `json:"released,omitempty"`
 }
 
 // retireRefusal is a refusal of retire's own, whose line is the whole text a
@@ -392,6 +395,7 @@ func retireKeptReason(o unitOutcome) string {
 func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc {
 	doc := retireDoc{Schema: clidoc.KindRetire, Session: s, Removed: res.Removed, KeptBy: []clidoc.UnitKeep{}, Attribution: res.MarkedBy}
 	if res.Removed {
+		doc.Released = releasedDocs(res.Outcome.Released)
 		return doc
 	}
 	o := res.Outcome
@@ -427,7 +431,14 @@ func retireLines(name string, res retireResult) []string {
 		return []string{fmt.Sprintf("%s; kept by a disagreement: %s refused: %s", retired, g.Step, g.Message)}
 	}
 	if keeps := retireKeeps(o); len(keeps) > 0 {
+		// A keep names its paths, or its evidence when it has none. A
+		// repository check's evidence comes first: it names the branches
+		// and how they stand (not pushed, or pushed but not matched by
+		// content), which its paths alone don't say.
 		detail := func(k removal.UnitKeep) string {
+			if k.Check == removal.CheckRepository && k.Evidence != "" {
+				return k.Evidence
+			}
 			if len(k.Paths) > 0 {
 				return strings.Join(k.Paths, ", ")
 			}

@@ -15,7 +15,8 @@ import (
 // and later niwa discard. Who may remove which instance is the caller
 // placement's job. The guard only keeps the caller from removing the ground
 // it stands on: its own working directory, or the working directory of a
-// process it runs under, inside the instance it removes.
+// process it runs under, inside the instance it removes. niwa release add and
+// withdraw run the wider form, insideInstanceStrict, against every instance.
 
 // The seams the guard reads, so a test can put the command anywhere.
 var (
@@ -72,13 +73,51 @@ func underTarget(ctx context.Context, workspaceRoot, target string) (guardVerdic
 	if _, err := guardInstances(workspaceRoot); err != nil {
 		return guardUnknown, "the workspace's instances can't be enumerated: " + err.Error()
 	}
-	targets := []string{target}
+	return underInstances(ctx, workspaceRoot, []string{target})
+}
+
+// insideInstanceStrict reports whether niwa release add or withdraw runs from
+// inside any instance of the workspace at workspaceRoot, and why when it
+// does. A session must never release, or drop a release of, its own work, so
+// this check fails closed: NIWA_DISPATCH_ID or NIWA_REAP_KEY set to a
+// non-empty value counts as inside, and so does every case underInstances
+// can't decide (instances that can't be enumerated, a working directory or
+// process listing that can't be read, an ancestor it can't account for).
+func insideInstanceStrict(ctx context.Context, workspaceRoot string) (bool, string) {
+	for _, name := range []string{"NIWA_DISPATCH_ID", "NIWA_REAP_KEY"} {
+		if v, ok := guardLookupEnv(name); ok && v != "" {
+			return true, name + " is set, so this runs inside a dispatched session or a reap's command"
+		}
+	}
+	instances, err := guardInstances(workspaceRoot)
+	if err != nil {
+		return true, "the workspace's instances couldn't be listed, so niwa can't tell this runs outside them: " + err.Error()
+	}
+	if len(instances) == 0 {
+		return false, ""
+	}
+	verdict, why := underInstances(ctx, workspaceRoot, instances)
+	switch verdict {
+	case guardClear:
+		return false, ""
+	case guardUnder:
+		return true, why
+	default:
+		return true, "niwa can't tell this runs outside the workspace's instances: " + why
+	}
+}
+
+// underInstances reports whether the working directory, or the working
+// directory of a process the command descends from, is at or below one of
+// targets. Each path is compared as given and with symlinks resolved. It
+// fails closed as underTarget does.
+func underInstances(ctx context.Context, workspaceRoot string, targets []string) (guardVerdict, string) {
 	cwd, err := guardGetwd()
 	if err != nil {
 		return guardUnknown, "the working directory can't be read: " + err.Error()
 	}
-	if _, ok := pathInInstance(cwd, targets); ok {
-		return guardUnder, "the working directory is inside instance " + filepath.Base(target)
+	if inst, ok := pathInInstance(cwd, targets); ok {
+		return guardUnder, "the working directory is inside instance " + filepath.Base(inst)
 	}
 	env := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 	listing := listProcessesFunc(ctx, env)
@@ -105,8 +144,8 @@ func underTarget(ctx context.Context, workspaceRoot, target string) (guardVerdic
 		seen[pid] = true
 		p, ok := byPID[pid]
 		if ok && p.Cwd != "" {
-			if _, ok := pathInInstance(p.Cwd, targets); ok {
-				return guardUnder, "a process this command runs under is inside instance " + filepath.Base(target)
+			if inst, ok := pathInInstance(p.Cwd, targets); ok {
+				return guardUnder, "a process this command runs under is inside instance " + filepath.Base(inst)
 			}
 			pid = p.PPID
 			continue

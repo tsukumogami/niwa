@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -73,6 +74,9 @@ type unitOutcome struct {
 	// lock was held or it was gone, so no unit record is written for it.
 	Reach    reach
 	NoRecord bool
+	// Released is what a release let go when the pass removed the unit;
+	// empty for a unit it kept.
+	Released []release.Release
 }
 
 // notReached reports whether the pass didn't reach the unit, or was cut

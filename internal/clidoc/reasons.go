@@ -100,6 +100,23 @@ const (
 	ReasonNotConfirmed   = "not-confirmed"
 )
 
+// The reasons niwa release add, list, withdraw and log give. The first four
+// are the forge's contradictions of a proof, which internal/release names
+// too.
+const (
+	ReasonReleaseNotMerged       = "release-not-merged"
+	ReasonReleaseCommitNotInPR   = "release-commit-not-in-pr"
+	ReasonReleaseWrongBase       = "release-wrong-base"
+	ReasonReleaseOtherRepository = "release-other-repository"
+	ReasonReleaseProofInvalid    = "release-proof-invalid"
+	ReasonReleaseUnchecked       = "release-unchecked"
+	ReasonReleaseItemUnknown     = "release-item-unknown"
+	ReasonReleaseNotAuthorized   = "release-not-authorized"
+	ReasonReleaseInsideInstance  = "release-inside-instance"
+	ReasonReleaseUnwritten       = "release-unwritten"
+	ReasonRemovalRecordUnwritten = "removal-record-unwritten"
+)
+
 // Reason is one word of the closed reason set and what it means.
 type Reason struct {
 	Word    string
@@ -161,6 +178,21 @@ var reasons = []Reason{
 	{ReasonNotOver, "The over command's last answer for the unit was not over, and --override-not-over wasn't given."},
 	{ReasonNoTerminal, "--override-not-over needs a person to type a confirmation code, and niwa has no controlling terminal to ask on."},
 	{ReasonNotConfirmed, "The code typed at the confirmation prompt didn't match, or nothing was typed."},
+
+	// Release.
+	{ReasonReleaseNotMerged, "The pull request the proof names isn't merged; nothing was recorded."},
+	{ReasonReleaseCommitNotInPR, "The item's commit isn't in the history of the pull request's last head, the forge doesn't know it, or it was already in the pull request's base; nothing was recorded."},
+	{ReasonReleaseWrongBase, "The pull request was merged into a branch other than its repository's default branch; nothing was recorded."},
+	{ReasonReleaseOtherRepository, "The pull request was merged into a repository that is neither the one the workspace configuration names for the item nor its fork parent; nothing was recorded."},
+	{ReasonReleaseProofInvalid, "--pr is neither a pull request URL nor a pull request number; nothing was recorded."},
+	{ReasonReleaseUnchecked, "niwa couldn't check the proof (the cause is not-github, access-denied, not-found or forge-error), or the workspace configuration can't be read; nothing was recorded. --unchecked records the release as unchecked for the one item named."},
+	{ReasonReleaseItemUnknown, "The target names no instance, or the instance has no such branch or detached HEAD, holds no release of it to withdraw, or records no creation time, or the item's names aren't ones niwa takes."},
+	{ReasonReleaseNotAuthorized, "The release authorizer refused the caller before the forge was asked; nothing was recorded."},
+	{ReasonReleaseInsideInstance, "release add or withdraw was run from inside an instance of the workspace, from a dispatched session or a reap's on-reap command, or under a process whose working directory is inside one, or niwa couldn't tell; nothing was changed."},
+	{ReasonReleaseUnwritten, "The instance's release file couldn't be written; the releases it held before are as they were."},
+
+	// Cleanup and destroy.
+	{ReasonRemovalRecordUnwritten, "The removal record of the items a release lets go couldn't be written, so nothing was removed: destroy and cleanup keep the instance, and worktree destroy keeps the branch."},
 
 	// Stop and cleanup with --workspace.
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},

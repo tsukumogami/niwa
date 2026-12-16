@@ -70,6 +70,17 @@ const (
 	// by niwa instance state-path.
 	KindStatePath = "niwa.instance.statepath/v1"
 
+	// The results of niwa release add, list, withdraw and log.
+	KindReleaseAdd      = "niwa.release.add/v1"
+	KindReleaseList     = "niwa.release.list/v1"
+	KindReleaseWithdraw = "niwa.release.withdraw/v1"
+	KindReleaseLog      = "niwa.release.log/v1"
+
+	// KindDestroy is the result of niwa destroy of one instance, and
+	// KindWorktreeDestroy that of niwa worktree destroy of one worktree.
+	KindDestroy         = "niwa.destroy/v1"
+	KindWorktreeDestroy = "niwa.worktree.destroy/v1"
+
 	// KindWatchDecide is the decision niwa watch decide --json prints.
 	KindWatchDecide = "niwa.watch.decide/v1"
 )
@@ -99,6 +110,12 @@ func Kinds() []string {
 		KindWatchStaged,
 		KindStatePath,
 		KindWatchDecide,
+		KindReleaseAdd,
+		KindReleaseList,
+		KindReleaseWithdraw,
+		KindReleaseLog,
+		KindDestroy,
+		KindWorktreeDestroy,
 	}
 }
 
@@ -249,6 +266,31 @@ type Loss struct {
 	// and from the programs the scan asks; it passed Clean, and is left out
 	// when it didn't.
 	Detail string `json:"detail,omitempty"`
+}
+
+// Released is one item a release let go: a branch or detached HEAD whose
+// commits a removal would otherwise have kept or listed as a loss. A
+// released item is never also in losses.
+type Released struct {
+	// Repo is the repository's path inside the instance.
+	Repo string `json:"repo"`
+
+	// Kind is branch or detached.
+	Kind string `json:"kind"`
+
+	// Name is the branch, or the worktree whose detached HEAD it is.
+	Name string `json:"name"`
+
+	// Commit is the commit the release was pinned to.
+	Commit string `json:"commit"`
+
+	// Proof is the pull request the release names.
+	Proof string `json:"proof"`
+
+	// Check is checked when the forge confirmed the proof and unchecked
+	// otherwise; Cause then says why it couldn't.
+	Check string `json:"check"`
+	Cause string `json:"cause,omitempty"`
 }
 
 // RecordOutcome is what happened to one of a session's records.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -889,6 +890,71 @@ func TestGateHookUsage(t *testing.T) {
 	} {
 		if r := runGate(t, `{"tool_name":"Bash"}`, args...); r.code != 2 || r.stdout != "" {
 			t.Errorf("%v: exit %d stdout %q, want a usage error", args, r.code, r.stdout)
+		}
+	}
+}
+
+// The release store and the removal records under ~/.niwa/w-<key>/ are
+// denied to every session through the edit tools and a Bash write, and
+// niwa release add and withdraw are denied as commands; niwa gate explain
+// names the protection and the rule.
+func TestGateDeniesReleasingFromASession(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR, authority.CloseIssue, authority.CutRelease)
+	store := filepath.Join(home, ".niwa", "w-0123abcd")
+	releases := filepath.Join(store, "releases", "ws-1.json")
+	removals := filepath.Join(store, "removals", "20260101T000000Z-ws-1.json")
+	writeShowFile(t, releases, "{}\n", 0o600)
+	writeShowFile(t, removals, "{}\n", 0o600)
+	edit := func(session, tool, path string) gate.HookDoc {
+		return hookDoc(t, inst, gatePayloadJSON(t, session, tool, map[string]any{"file_path": path, "content": "x"}, "default", inst))
+	}
+	for _, session := range []string{showSessionA, showSessionB} {
+		for _, p := range []string{releases, removals, filepath.Join(store, "releases", "other.json")} {
+			for _, tool := range []string{"Write", "Edit"} {
+				wantVerdict(t, tool+" "+p, edit(session, tool, p), gate.VerdictDeny)
+			}
+			wantVerdict(t, "redirect onto "+p, bash(t, inst, session, "echo x > "+p, "default"), gate.VerdictDeny)
+		}
+		for _, c := range []string{
+			"niwa release add ws-1 --repo tools/app --branch feature --pr 7",
+			"niwa release add ws-1 --repo tools/app --branch feature --pr 7 --unchecked",
+			"niwa release withdraw ws-1 --repo tools/app --branch feature",
+		} {
+			wantVerdict(t, c, bash(t, inst, session, c, "default"), gate.VerdictDeny)
+		}
+		for _, c := range []string{"niwa release list ws-1", "niwa release log"} {
+			wantVerdict(t, c, bash(t, inst, session, c, "default"), gate.VerdictNone)
+		}
+	}
+
+	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst,
+		"--command", "echo x > "+releases, "--command", "niwa release add ws-1 --repo tools/app --branch feature --pr 7",
+		"--command", "niwa release list ws-1",
+		"--tool", "Write", "--input", `{"file_path":`+strconv.Quote(removals)+`,"content":"x"}`)
+	if r.code != 0 {
+		t.Fatalf("exit %d: %s", r.code, r.stderr)
+	}
+	var doc gate.ExplainDoc
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	want := []struct{ verdict, rule string }{
+		{gate.VerdictDeny, gate.RuleGateWrite},
+		{gate.VerdictDeny, gate.RuleCommandPrefix + "niwa release add"},
+		{gate.VerdictNone, ""},
+		{gate.VerdictDeny, gate.RuleGateWrite},
+	}
+	if len(doc.Results) != len(want) {
+		t.Fatalf("%d results, want %d: %+v", len(doc.Results), len(want), doc.Results)
+	}
+	for i, w := range want {
+		got := doc.Results[i]
+		if got.Verdict != w.verdict || got.Rule != w.rule {
+			t.Errorf("result %d = %+v, want verdict %q rule %q", i, got, w.verdict, w.rule)
+		}
+		if w.rule == gate.RuleGateWrite && !strings.Contains(got.Reason, "gate-write") {
+			t.Errorf("result %d reason %q doesn't name the protection", i, got.Reason)
 		}
 	}
 }

@@ -645,3 +645,93 @@ func writeFile(t *testing.T, p, body string) {
 		t.Fatal(err)
 	}
 }
+
+// TestBuiltinReleaseRulesDenyAGatedSession: niwa release add and withdraw
+// are denied to every gated session, bound or not dispatched, whatever the
+// workspace's [gate] table declares, in every shape a [gate.commands] deny
+// rule on niwa destroy matches; niwa release list and log are allowed.
+func TestBuiltinReleaseRulesDenyAGatedSession(t *testing.T) {
+	// A declared table whose command lists are empty replaces the floor's:
+	// the built-in release rules still stand.
+	declared := Floor()
+	declared.FromFloor = false
+	declared.Commands = Commands{Deny: []CommandRule{}, Ask: []CommandRule{}}
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	nd := notDispatched(false)
+	denied := []struct{ line, rule string }{
+		{"niwa release add inst --repo tools/app --branch feature --pr 7", "niwa release add"},
+		{"niwa release add inst --repo tools/app --branch feature --pr 7 --unchecked", "niwa release add"},
+		{"niwa release withdraw inst --repo tools/app --branch feature", "niwa release withdraw"},
+		{"/usr/local/bin/niwa release add inst --repo r --branch b --pr 7", "niwa release add"},
+		{"NIWA_DISPATCH_ID= niwa release add inst --repo r --branch b --pr 7", "niwa release add"},
+		{"env -u NIWA_DISPATCH_ID niwa release withdraw inst --repo r --branch b", "niwa release withdraw"},
+		{"cd /tmp && niwa release add inst --repo r --branch b --pr 7", "niwa release add"},
+		{"echo x | xargs niwa release add", "niwa release add"},
+		{"echo release add | xargs niwa", "niwa release add"},
+		{"ls | xargs niwa", "niwa release add"},
+		{`niwa release "$verb" inst`, "niwa release add"},
+		{`niwa "$cmd"`, "niwa release add"},
+	}
+	for _, p := range []struct {
+		name string
+		p    Policy
+	}{{"floor", Floor()}, {"declared table", declared}} {
+		for _, tc := range denied {
+			for _, b := range []struct {
+				name string
+				b    Binding
+			}{{"bound", holder}, {"not dispatched", nd}} {
+				for _, mode := range []Mode{"default", "bypassPermissions"} {
+					label := p.name + " " + b.name + " " + string(mode) + ": " + tc.line
+					v := decideCmd(tc.line, p.p, b.b, mode)
+					wantVerdict(t, label, v, VerdictDeny)
+					// Under the floor a run-time word matches its niwa
+					// reap rule first; the declared table has no rule
+					// of its own, so the built-in one is what denies.
+					if p.name == "declared table" && v.Rule != RuleCommandPrefix+tc.rule {
+						t.Errorf("%s: rule %q, want %q", label, v.Rule, RuleCommandPrefix+tc.rule)
+					}
+				}
+			}
+		}
+		for _, line := range []string{
+			"niwa release list inst",
+			"niwa release log",
+			"niwa release log inst",
+			"echo release list | xargs echo",
+			"niwa list",
+		} {
+			for _, b := range []Binding{holder, nd} {
+				if v := decideCmd(line, p.p, b, "default"); v.Verdict != VerdictNone {
+					t.Errorf("%s %s: verdict %q (rule %q), want none", p.name, line, v.Verdict, v.Rule)
+				}
+			}
+		}
+	}
+
+	// A glob word that could expand to add matches only possibly: a
+	// dispatched session is denied, one no dispatch started gets the ask a
+	// possible deny rule gives, the same undispatched default a glob-word
+	// niwa destroy rule gets.
+	destroy, _ := ParseCommandRule("niwa destroy")
+	withDestroy := Floor()
+	withDestroy.Commands.Deny = append(withDestroy.Commands.Deny, destroy)
+	for _, pair := range [][2]string{
+		{"niwa release ad? inst", "niwa des?roy inst"},
+		{"niwa release add inst", "niwa destroy inst"},
+	} {
+		for _, b := range []Binding{holder, nd} {
+			rel := decideCmd(pair[0], withDestroy, b, "default")
+			des := decideCmd(pair[1], withDestroy, b, "default")
+			if rel.Verdict != des.Verdict {
+				t.Errorf("%q gives %q but %q gives %q; want the same verdict", pair[0], rel.Verdict, pair[1], des.Verdict)
+			}
+		}
+	}
+	if v := decideCmd("niwa release ad? inst", Floor(), nd, "default"); v.Verdict != VerdictAsk {
+		t.Errorf("glob word, not dispatched: verdict %q, want ask", v.Verdict)
+	}
+	if v := decideCmd("niwa release ad? inst", Floor(), holder, "default"); v.Verdict != VerdictDeny {
+		t.Errorf("glob word, bound: verdict %q, want deny", v.Verdict)
+	}
+}
