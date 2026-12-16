@@ -151,7 +151,26 @@ adds.
 
 ### Step 6: An older niwa reads a changed record as no wider, and the record stays within its size limit
 
-A niwa from the release before this feature reads any changed record as holding no more than the new niwa at the same level, survives that release's rewrite unchanged, and a change that would push the record past its size limit is refused, with the guide's mixed-version note. The frozen-reader test removes one authority granted at dispatch and one granted by the root share. (PRD criteria R15, R16, R17a, R30.)
+**Goal**: A niwa from the release before this feature reads any record this niwa changed as valid and as holding no more than the new niwa at the same level, and its rewrite of such a record keeps the change state and history. A change that would take the record past the 65,536-byte limit every reader enforces is refused before anything is written. The guide states how a host running both builds behaves. (PRD criteria R15, R16, R17a, R30.)
+
+**Acceptance Criteria**:
+
+- [ ] A reader frozen at the release before this feature (its `ParseRecord` and `CurrentGrant` copied into a test package, with the commit or tag it was copied from named in a comment) reads records the new `Apply` and projection produce, under random sequences of additions, removals and level moves and under later policies, as valid (never malformed), holding a subset of what the new reader holds, at the same level.
+- [ ] The frozen reader's case set includes removing one authority granted at dispatch (`--grant`) and one granted by the root share; after either removal the older reader holds neither. It also includes an authority removed and then added back, which the older reader holds again only as a `dispatch` source, never wider than the new reader.
+- [ ] An older-build rewrite of a changed record (the frozen code's parse and re-marshal path, run twice) keeps the `change` member, its history, `dropped` and `noticed` byte for byte.
+- [ ] A record holding 32 history entries, each with a 200-character reason and the widest who/what an entry can carry, encodes under `authority.MaxRecordBytes`; `check` and `show --json` read it without error.
+- [ ] A change whose merged record would exceed `authority.MaxRecordBytes` (for example a hand-padded unknown member near the limit) is refused with `target-unusable`, exits 1, writes neither copy, adds no history entry and wakes nothing.
+- [ ] Golden record fixtures for a dispatch nobody changes pass unchanged, and an unchanged session's record carries no `change` member.
+- [ ] Restored records (step 5's `RestoreAuthorityRecord`) are covered by the same frozen-reader check, since the restore copies the root copy's bytes unchanged.
+- [ ] `docs/guides/authority-grants.md` has a mixed-version note: an older niwa on the same host reads a changed session as holding the same or less (after any removal, no role authority until every niwa is updated), sees additions as `dispatch` sources and the level as from `change`, shows no history, and keeps the record intact when it rewrites it; and the size limit and its refusal word.
+
+**Check**: Unit tests in `internal/authority` run the frozen reader against generated change sequences, including the removals and the re-add above, and pass; a size test builds the 32-entry worst case and a padded record and shows the first fits and the change against the second is refused with `target-unusable` and nothing written. The golden fixtures pass unchanged. The guide's mixed-version note is present.
+
+**Dependencies**: Step 5
+
+**Files**: `internal/authority/compat_test.go`, `internal/authority/testdata/` (the frozen reader), `internal/authority/change.go`, `internal/workspace/authority_rewrite.go`, `internal/workspace/authority_rewrite_test.go`, `internal/cli/authority_change.go`, `internal/cli/authority_change_test.go`, `docs/guides/authority-grants.md`
+
+**Notes from step 5**: `workspace.RestoreAuthorityRecord` (in `internal/workspace/authority_rewrite.go`) copies the root copy's bytes unchanged into the instance under the record lock, so any record the frozen reader accepts at the root it also accepts in a restored instance; it is on the writer-guard allow list. `RewriteAuthorityRecord` already refuses a merged record past `authority.MaxRecordBytes`; this step pins that with a test through the change command and the refusal word. The restore re-implements the rewrite's root-copy checks (parse, later-version, dispatch match) inline; a shared validator was suggested as advisory in review and left for a later change.
 
 ### Step 7: `niwa authority check` says since when each authority is held and names the gate table's fixed denies
 
