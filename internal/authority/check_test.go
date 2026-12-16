@@ -300,3 +300,39 @@ func TestCheckBoundPermissionMode(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckBoundNotHeld: a point named after a grant the session lacks, or
+// one of the short names for it, answers person with author exclusion on and
+// the gate's holds/needs text, echoing the point as asked; held authorities
+// and every other name answer from the level as before.
+func TestCheckBoundNotHeld(t *testing.T) {
+	notHeld := "holds merge-pr,close-issue; needs cut-release"
+	for _, level := range []Level{Autonomous, Supervised, Strict} {
+		rec := checkTestRecord()
+		rec.Level = level
+		points := []string{"release", "cut-release", "merge", "merge-pr", "close", "close-issue",
+			"teardown", "observe-unstick", "release-create", "Release"}
+		d := CheckBound(BindingMapping, rec, nil, LaunchPermission{}, points)
+		if len(d.Points) != len(points) {
+			t.Fatalf("%s: %d points for %d asked", level, len(d.Points), len(points))
+		}
+		for i, p := range points {
+			got := d.Points[i]
+			want := PointAnswer(Decide(p, level, rec.LevelSource, false, NoDeclarations))
+			if p == "release" || p == "cut-release" {
+				want = CheckPoint{Point: p, Decider: "person", AuthorExclusion: "on", Source: notHeld}
+			}
+			if got != want {
+				t.Errorf("%s: point %q = %+v, want %+v", level, p, got, want)
+			}
+		}
+	}
+
+	// No grant at all: every grant point is not held, and says so.
+	rec := checkTestRecord()
+	rec.Grant = nil
+	d := CheckBound(BindingMapping, rec, nil, LaunchPermission{}, []string{"merge"})
+	if want := (CheckPoint{Point: "merge", Decider: "person", AuthorExclusion: "on", Source: "holds none; needs merge-pr"}); d.Points[0] != want {
+		t.Errorf("no grant: merge = %+v, want %+v", d.Points[0], want)
+	}
+}

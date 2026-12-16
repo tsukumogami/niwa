@@ -69,13 +69,28 @@ declares for it now, each --grant authority stays, and all of them are kept
 only inside the current grant ceiling and what the session's dispatcher holds
 now, resolved the same way up the lineage.
 
+A bound session's level is the stricter of its record's level and the
+current effective level ceiling (the machine's, the overlay's and the
+workspace's level, machine then overlay winning a tie), read again on every
+call, so lowering the configured level reaches a running session and raising
+it changes nothing. When the ceiling narrows the record, the narrowing layer
+(machine, overlay or workspace) is the source of the level and of every
+point the level answers.
+
 --point is answered in every state, never wider than the state allows: a
-bound session's points come from its record's level; a not-dispatched
-session's from the level "niwa authority decide" uses with no record,
-narrowed by the instance's own record (strict when it can't be read), with
-dispatcher read as person; a record-unusable session's are person with
-author exclusion on. Each point says its source. Points outside bound are
+bound session's points come from that level; a not-dispatched session's
+from the level "niwa authority decide" uses with no record, narrowed by the
+instance's own record (strict when it can't be read), with dispatcher read
+as person; a record-unusable session's are person with author exclusion on.
+Each point says its source. Points outside bound are
 routing facts: they grant nothing.
+
+One bound point doesn't come from the level: a point named after a grant
+(merge-pr, close-issue, cut-release, or the short names merge, close and
+release) whose authority the session's grant, resolved now, lacks. It
+answers decider person, author exclusion on, with source "holds <held>;
+needs <authority>", the words the gate refuses that command with, and keeps
+that source when the level is narrowed too.
 
 A bound answer's parent describes the dispatcher seat above the session as
 the session's lineage entry links the original occupant: its dispatch id
@@ -161,7 +176,7 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
-	return bindFound(sessionID, found, points, cliBindReader{})
+	return bindFound(sessionID, found, points, newCLIBindReader())
 }
 
 // bindFound runs authority.Bind for sessionID in the instance found with the
@@ -180,9 +195,18 @@ func bindFound(sessionID string, found workspace.FoundInstance, points []string,
 // mappings, the authority record, the capture-pending file, the lineage
 // store, the agent's session records and launch records, and the authority
 // policy. A gate that has loaded the policy already passes it in policy, so
-// the config is read once; otherwise each read that needs it loads it.
+// the config is read once. Otherwise the first load from each directory is
+// kept in loads for the reader's life, so the grant and the live level of
+// one lookup come from one load and fail with one error.
 type cliBindReader struct {
 	policy *loadedAuthorityPolicy
+	loads  map[string]*loadedAuthorityPolicy
+}
+
+// newCLIBindReader is a reader that loads the policy itself, once per
+// directory.
+func newCLIBindReader() cliBindReader {
+	return cliBindReader{loads: map[string]*loadedAuthorityPolicy{}}
 }
 
 // loadedAuthorityPolicy is an authority policy load's outcome.
@@ -196,7 +220,16 @@ func (r cliBindReader) loadPolicy(dir string) (authority.Policy, []string, error
 	if r.policy != nil {
 		return r.policy.policy, r.policy.warnings, r.policy.err
 	}
-	return loadAuthorityPolicy(dir)
+	if r.loads == nil {
+		return loadAuthorityPolicy(dir)
+	}
+	l, ok := r.loads[dir]
+	if !ok {
+		p, warnings, err := loadAuthorityPolicy(dir)
+		l = &loadedAuthorityPolicy{policy: p, warnings: warnings, err: err}
+		r.loads[dir] = l
+	}
+	return l.policy, l.warnings, l.err
 }
 
 // unwrapExit drops the exit code from a loader's error, keeping its text.

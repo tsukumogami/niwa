@@ -1,0 +1,34 @@
+name: CI downloads
+
+# Keeps every tool download in CI on the retrying install path: the static
+# check refuses a setup-tsuku use outside .github/actions/ci-download and a
+# `tsuku install` that skips retry-download.sh or the workflow's token. The
+# helper's own test and the check's test run here too. It reads files only
+# and downloads nothing; the runner image's jq and yq v4 are what it uses,
+# and the check fails, never passes, when yq isn't v4.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check CI downloads
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Test the retry helper
+        run: scripts/ci/retry-download_test.sh
+
+      - name: Test the static check
+        run: scripts/ci/check-ci-downloads_test.sh
+
+      - name: Check every workflow and action
+        run: scripts/ci/check-ci-downloads.sh

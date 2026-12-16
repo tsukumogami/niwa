@@ -337,3 +337,111 @@ Feature: niwa watch stages a session for a newly accepted BRIEF
     And the output contains "niwa watch: removed the live koto store of staged document session for acme/app:docs/briefs/BRIEF-alpha.md (handle doc_briefs_alpha-0a1b2c3d)"
     And the output contains "niwa watch: discarding staged document session for acme/app:docs/briefs/BRIEF-alpha.md (handle doc_briefs_alpha-0a1b2c3d): its draft was discarded"
     And the discarded draft "doc_briefs_alpha-0a1b2c3d" in the workspace has no record, instance or live store, and its decided store remains
+
+  # [watch] reviews turns the review source off the way documents turns the
+  # document source on. Unset, it is on, as it always was, so a workspace
+  # that sets only documents = true still gets reviews and documents both.
+  # The forge serves the PRs below as requesting the developer's review.
+  @critical @watch-reviews-switch
+  Scenario: a documents-only workspace stages no review across passes with PRs requesting review
+    Given a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      documents = true
+      reviews = false
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the fake document forge also requests my review on "acme/app" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | false |
+      | 2      | 2026-12-02T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And 0 review sessions were staged
+    And the output does not contain "staged review for"
+    And the output contains "recorded the baseline for acme/app"
+    Given the repo "acme/app" has the file "docs/briefs/BRIEF-alpha.md" with:
+      """
+      ---
+      status: Accepted
+      ---
+      # Alpha
+      """
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And 0 review sessions were staged
+    And the output does not contain "staged review for"
+    And the output contains "acme/app:docs/briefs/BRIEF-alpha.md is Accepted; not staged: a document session needs the OS sandbox"
+    And the fake document forge received no review search
+
+  @critical @watch-reviews-switch
+  Scenario Outline: a workspace with documents on and reviews <reviews key> stages its reviews as before
+    Given a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      documents = true
+      <reviews line>
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the fake document forge also requests my review on "acme/app" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | false |
+      | 2      | 2026-12-02T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "recorded the baseline for acme/app"
+    And the output contains "staged review for acme/app#1"
+    And the output contains "staged review for acme/app#2"
+    And 2 review sessions were staged
+
+    Examples:
+      | reviews key | reviews line   |
+      | unset       |                |
+      | true        | reviews = true |
+
+  @critical @watch-reviews-switch
+  Scenario: a workspace with reviews = true and documents off stages reviews and reads no document
+    Given a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [groups.tools]
+
+      [repos.app]
+      url = "{repo:acme/app}"
+      group = "tools"
+
+      [watch]
+      reviews = true
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the fake document forge also requests my review on "acme/app" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/app#1"
+    And 1 review session was staged
+    And the fake document forge received no document requests

@@ -917,8 +917,14 @@ func TestDecideStoreTampered(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"koto config.toml in live": func(t *testing.T, f *watchDecideFixture) {
-			writeDecideFile(t, filepath.Join(f.store.Live, "config.toml"), "x")
+		"koto config.toml in live changed from niwa's seed": func(t *testing.T, f *watchDecideFixture) {
+			// Create seeds config.toml read-only; a session that got it
+			// writable and changed it is tampering.
+			p := filepath.Join(f.store.Live, "config.toml")
+			if err := os.Chmod(p, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			writeDecideFile(t, p, "x")
 		},
 		"owner directory in live": func(t *testing.T, f *watchDecideFixture) {
 			writeDecideFile(t, filepath.Join(f.store.Live, "owner", "id"), "x")

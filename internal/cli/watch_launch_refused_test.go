@@ -99,9 +99,9 @@ func TestRunWatchOnce_ARefusedLaunchIsRetriedOnTheNextPass(t *testing.T) {
 
 // TestRunWatchOnce_ARefusedLaunchIsReportedAndLeavesTheHeadUnrecorded pins
 // what a refused launch leaves behind: no handled entry and no staged
-// record; a refused-launch record at the head with the refusal and the
-// instance the removal rule kept; the kept instance's trust withdrawn as the
-// failed stage's rollback always does; a pass that fails naming the PR; and a
+// record; a refused-launch record at the head with the refusal; no instance,
+// since the rollback leaves the pull-request clone out and nothing else in
+// the instance is work (issue 980); a pass that fails naming the PR; and a
 // pass outcome record counting the refusal, which `niwa watch schedule
 // status` reads.
 func TestRunWatchOnce_ARefusedLaunchIsReportedAndLeavesTheHeadUnrecorded(t *testing.T) {
@@ -118,14 +118,14 @@ func TestRunWatchOnce_ARefusedLaunchIsReportedAndLeavesTheHeadUnrecorded(t *test
 	if err == nil || err.Error() != want {
 		t.Fatalf("pass returned %v; want %q\nstdout:\n%s\nstderr:\n%s", err, want, stdout, stderr)
 	}
-	for _, line := range []string{
-		"niwa: kept " + filepath.Base(inst) + ": repository check: pr-clone: ",
-		"niwa watch: Claude Code refused the review launch for acme/widget#7 at head " + watchCharHeadSHA +
-			": dispatch: launching claude: exit status 1: Workspace not trusted; the head stays unrecorded and the next pass retries it\n",
-		"niwa watch: the refused launch's instance " + inst + " was kept; run `niwa destroy " + filepath.Base(inst) + "` once you no longer need it\n",
-	} {
-		if !strings.Contains(stderr, line) {
-			t.Errorf("stderr does not carry %q:\n%s", line, stderr)
+	line := "niwa watch: Claude Code refused the review launch for acme/widget#7 at head " + watchCharHeadSHA +
+		": dispatch: launching claude: exit status 1: Workspace not trusted; the head stays unrecorded and the next pass retries it\n"
+	if !strings.Contains(stderr, line) {
+		t.Errorf("stderr does not carry %q:\n%s", line, stderr)
+	}
+	for _, kept := range []string{"niwa: kept " + filepath.Base(inst), "was kept; run `niwa destroy"} {
+		if strings.Contains(stderr, kept) {
+			t.Errorf("stderr names a kept instance (%q):\n%s", kept, stderr)
 		}
 	}
 	if strings.Contains(stderr, "won't be staged again") {
@@ -134,7 +134,7 @@ func TestRunWatchOnce_ARefusedLaunchIsReportedAndLeavesTheHeadUnrecorded(t *test
 	if strings.Contains(stdout, "nothing to stage") {
 		t.Errorf("stdout claims nothing to stage after a refused launch:\n%s", stdout)
 	}
-	assertInstanceListed(t, root, inst)
+	assertInstanceGone(t, inst)
 	assertHandledHead(t, root, "")
 	if _, err := watch.LoadStagedRecord(root, "watch_acme_widget_7"); err == nil {
 		t.Error("a refused launch left a staged record")
@@ -147,8 +147,8 @@ func TestRunWatchOnce_ARefusedLaunchIsReportedAndLeavesTheHeadUnrecorded(t *test
 	f, ok := fails["acme/widget#7"]
 	if !ok || f.Head != watchCharHeadSHA || f.Attempts != 1 ||
 		f.Error != "dispatch: launching claude: exit status 1: Workspace not trusted" ||
-		len(f.KeptInstances) != 1 || f.KeptInstances[0] != inst {
-		t.Errorf("refused-launch record %+v (present %v); want one attempt at %s keeping %s", f, ok, watchCharHeadSHA, inst)
+		len(f.KeptInstances) != 0 {
+		t.Errorf("refused-launch record %+v (present %v); want one attempt at %s keeping no instance", f, ok, watchCharHeadSHA)
 	}
 
 	st, err := watch.LoadPassStatus(home, root)
@@ -192,10 +192,11 @@ func TestRunWatchOnce_ARefusedLaunchBacksOffAtTheSameHead(t *testing.T) {
 	}
 	retryAt := now.Add(-time.Minute).Add(watch.LaunchRetryBase)
 
-	// Pass 3, inside the wait: nothing launched, the pass is ok and says why.
+	// Pass 3, inside the wait: nothing launched, and the pass says why. It
+	// staged nothing else, so it fails while the refusal lasts (issue 980).
 	stdout, stderr, err := runRefusedLaunchPass(t)
-	if err != nil {
-		t.Fatalf("pass 3 during the backoff: %v\nstderr:\n%s", err, stderr)
+	if err == nil {
+		t.Fatalf("pass 3 during the backoff returned no error\nstderr:\n%s", stderr)
 	}
 	if launches != 2 {
 		t.Fatalf("pass 3 launched during the backoff: %d launch(es), want 2", launches)
@@ -203,8 +204,8 @@ func TestRunWatchOnce_ARefusedLaunchBacksOffAtTheSameHead(t *testing.T) {
 	assertStdoutLine(t, stdout, "niwa watch: acme/widget#7: Claude Code refused its launch 2 time(s) at head "+watchCharHeadSHA+
 		" (last: dispatch: launching claude: exit status 1: Workspace not trusted); the next retry is after "+retryAt.Format(time.RFC3339))
 	st, err := watch.LoadPassStatus(os.Getenv("HOME"), root)
-	if err != nil || st == nil || st.Outcome != watch.OutcomeOK || st.LaunchRetryWaiting != 1 || st.LaunchRefused != 0 {
-		t.Errorf("pass 3 outcome record %+v (err %v); want ok with one PR waiting to retry", st, err)
+	if err != nil || st == nil || st.Outcome != watch.OutcomeFailed || st.LaunchRetryWaiting != 1 || st.LaunchRefused != 0 {
+		t.Errorf("pass 3 outcome record %+v (err %v); want failed with one PR waiting to retry", st, err)
 	}
 
 	// Pass 4, once the wait ran out: launched again.

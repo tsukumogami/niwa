@@ -32,7 +32,9 @@ A pass runs in this order.
 2. **Poll.** It looks up your GitHub login and searches for open PRs where
    you're a directly requested reviewer. A PR in a repository your workspace
    doesn't list is dropped. A poll that fails stops the pass with an error,
-   so a broken poll never reads as "nothing to review."
+   so a broken poll never reads as "nothing to review." A workspace that
+   sets `[watch] reviews = false` skips this step and the review steps after
+   it (see [Turning reviews off](#turning-reviews-off-watch-reviews)).
 3. **Prune.** It checks every staged review it already has (see
    [Pruning and keeping](#pruning-and-keeping-staged-reviews)).
 4. **Decide.** It sorts the in-scope PRs oldest first and gives each one a
@@ -120,32 +122,53 @@ stays unrecorded, and the pass carries on. See
 
 Claude Code can refuse to start the review session, for example with
 `Workspace not trusted`. No session exists then, so the PR's head isn't
-recorded in `.niwa/watch-handled` and a later pass stages it again. The
-instance goes through the same removal rule as any failed stage. A review
-instance's `pr-clone` holds the PR's commit and has no remote to check it
-against, so the rule usually keeps it; its Claude trust is withdrawn and
-the pass names it with the command that removes it:
+recorded in `.niwa/watch-handled` and a later pass stages it again.
+
+The instance goes through the same removal rule as any failed stage, with
+one difference: since no session ever ran in it, the rule leaves out the
+review's `pr-clone`, as `niwa destroy` does. That clone holds only the PR's
+commit, which the PR itself still has, so an instance holding nothing else
+is removed. The rule still checks the clone's git configuration, and every
+other repository and file in the instance as usual: when one of those keeps
+the instance, its Claude trust is withdrawn and the pass names it with the
+command that removes it:
 
 ```
 niwa watch: Claude Code refused the review launch for acme/widgets#42 at head 4e2c6ba...: dispatch: launching claude: exit status 1: Workspace not trusted; the head stays unrecorded and the next pass retries it
 niwa watch: the refused launch's instance /home/me/ws/ws+watch_acme_widgets_42-5ef21fd9 was kept; run `niwa destroy ws+watch_acme_widgets_42-5ef21fd9` once you no longer need it
 ```
 
+A stage that fails after its session started is different: the session may
+have written to the clone, so the rule keeps judging `pr-clone` there.
+
 The pass carries on to the other PRs and fails once it has tried them all,
 naming each refused PR, so `niwa watch schedule status` shows the pass as
 failed with a `launch refused <n>` count.
 
 The refusal is recorded in `.niwa/watch-launch-failures.json`: the head,
-how many launches were refused at it, the last refusal's first line and the
-instances kept. The next pass retries the first refusal. Each retry that is
-refused again leaves another kept instance, so from the second refusal at
-the same head a pass waits before trying again: 15 minutes after the last
-attempt, doubling with each further refusal, up to 6 hours. A pass inside
-the wait provisions nothing and says when the retry is due:
+how many launches were refused at it, the last refusal's first line and any
+instances kept. The next pass retries the first refusal. A retry provisions
+a new instance each time, so from the second refusal at the same head a pass
+waits before trying again: 15 minutes after the last attempt, doubling with
+each further refusal, up to 6 hours. A pass inside the wait provisions
+nothing and says when the retry is due:
 
 ```
 niwa watch: acme/widgets#42: Claude Code refused its launch 2 time(s) at head 4e2c6ba... (last: dispatch: launching claude: exit status 1: Workspace not trusted); the next retry is after 2026-12-14T12:15:00Z
 ```
+
+A pass that only waits out such a refusal, and stages nothing else (no
+other review and no document session), fails too, naming each waiting PR
+with its refusal count and when the retry is due:
+
+```
+niwa watch: Claude Code still refuses the review launch for 1 PR(s) at the same head: acme/widgets#42 (refused 2 time(s), next retry after 2026-12-14T12:15:00Z)
+```
+
+So a launch that stays refused keeps the failure streak growing, and the
+three-failures notice fires, rather than the waiting passes resetting it.
+A pass that stages another PR's review or a document session while one
+waits ends ok, the wait still counted.
 
 A new head on the PR starts over, a successful stage clears the record, and
 a PR that's no longer requested from you drops out of it. Once you've fixed
@@ -651,6 +674,10 @@ at all and keeps no document state; turning it off removes
 `.niwa/watch/documents.json`, so turning it back on later starts over with a
 baseline.
 
+Turning documents on doesn't turn reviews off: a pass still stages reviews
+too. For document sessions only, add `reviews = false` (see
+[Turning reviews off](#turning-reviews-off-watch-reviews)).
+
 **Which repositories.** With it on, each pass reads the default branch of
 every repository the workspace lists by name (a `[repos.<name>]` entry with a
 `url`, or a source that lists its `repos`) and of every repository a
@@ -745,7 +772,12 @@ session name its workflow addresses the acceptance question to. That `live/`
 directory is the only place it can write outside its instance. koto's trust and
 identity files there (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 `.host-id.*` and `prompt-uses/`) are denied to its Bash by the sandbox and to
-its Write and Edit tools by the filesystem guard. The guard also refuses a
+its Write and Edit tools by the filesystem guard. Before the launch, niwa
+writes `config.toml` there itself, read-only and holding only comments, so
+koto reads an empty config and takes its defaults: the sandbox can then bind
+the file read-only instead of putting an unreadable placeholder at a missing
+path, which koto would fail on. `niwa watch decide` accepts that file only
+while it's exactly what niwa wrote, and leaves it out of `decided/`. The guard also refuses a
 Write or Edit anywhere else under `watch-koto/`, this handle's `decided/` and
 other handles' stores included, in both postures, so it never becomes an
 approval prompt. It can't read your own koto
@@ -998,13 +1030,25 @@ The next pass retries the first failure, printing a `staging ... failed`
 line and failing as before. From the second failure at the same commit, a
 pass waits before provisioning again: 15 minutes after the last attempt,
 doubling with each further failure, up to 6 hours. A pass inside the wait
-provisions nothing, doesn't fail, and says when the retry is due; its
+provisions nothing for the document and says when the retry is due; its
 outcome record counts the document under `waiting to retry`, as it counts a
 review waiting out a refused launch:
 
 ```
 niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "shirabe", ...); the next retry is after 2026-12-14T12:15:00Z
 ```
+
+The wait counts as a review's does. A pass that waits and stages nothing
+else (no review and no other document session) fails, naming each document
+whose staging still fails at its accepted commit, so a document that never
+stages keeps the failure streak growing and the failure notice fires:
+
+```
+niwa watch: documents: staging still fails for 1 document(s) at the same accepted commit: acme/app:docs/briefs/BRIEF-alpha.md (failed 2 time(s), next retry after 2026-12-14T12:15:00Z)
+```
+
+A pass that stages a review or another document while one waits ends ok,
+the wait still counted.
 
 A new acceptance of the document starts over, a successful stage clears the
 record, and a document that's no longer pending drops out of it. Once
@@ -1038,6 +1082,38 @@ can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
 pass stages it again.
+
+## Turning reviews off: [watch] reviews
+
+Reviews are on unless the workspace turns them off. A workspace that wants
+only document sessions sets both keys:
+
+```toml
+[watch]
+documents = true
+reviews = false
+```
+
+With `reviews = false`, a pass looks up no login, searches for no pull
+request and stages, continues or records no review. It says so once:
+
+```
+niwa watch: reviews: off ([watch] reviews = false); no pull request is polled or staged
+```
+
+Unset, or `true`, the review source runs as it always has, so a workspace
+config written before the key existed behaves exactly as it did, including
+one that sets only `documents = true`: that workspace gets reviews and
+documents both.
+
+Turning reviews off doesn't touch the reviews already staged. Each one is
+kept while its session runs and discarded once the session ends, as
+[Pruning and keeping](#pruning-and-keeping-staged-reviews) describes for a
+pass whose poll failed; `niwa watch discard --source github` removes them
+straight away. A paused pass with reviews off records no review as waiting,
+and drops the reviews an earlier paused pass recorded, so `niwa watch resume`
+counts only documents. With both `reviews = false` and documents off, a pass
+watches nothing and prints `niwa watch: nothing to stage`.
 
 ## The daily staging limit: watch_daily_stage_limit
 

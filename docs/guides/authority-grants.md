@@ -1167,17 +1167,31 @@ holding nothing. Nothing needs running after a config change: no refresh and
 no `niwa apply` for the change to take effect, beyond whatever brings the new
 config onto the machine.
 
-The level isn't re-resolved; it stays as recorded. `niwa authority show`,
-`decide` and `niwa list --json` print the record as stored, so the
-by-instance reference checks below don't follow a role change: a gate that
-should follow one reads `check`.
+The level follows a lowered configuration too. `check`, the gate hook and
+`niwa gate explain` answer a bound session at the stricter of its record's
+level and the current effective level ceiling: the machine's `[global]
+authority_level`, the overlay's `[authority]` level and the workspace's
+level, with the machine winning a tie and then the overlay. It's read again
+on every call, from the same policy load as the grant. Lower the level in
+any of those layers and every live session below it is answered at the new
+level on its next `check`, with the narrowing layer as the source of the
+level and of every point the level answers. Raising the level changes
+nothing for a running session: its record still caps it. A config that can't
+be read fails `check` with exit 1, as a policy that can't be loaded does.
+
+`niwa authority show`, `decide` and `niwa list --json` print the record as
+stored, its level included, so the by-instance reference checks below
+follow neither a role change nor a lowered level: a gate that should follow
+one reads `check`.
 
 ## Reading it back
 
 ### `niwa authority show`
 
-`niwa authority show` prints a dispatch's record. It selects the dispatch in
-this order:
+`niwa authority show` prints a dispatch's record as stored: its level is the
+level dispatch recorded, never narrowed by a config change made since. Read
+the live level from [`niwa authority check`](#niwa-authority-check). It
+selects the dispatch in this order:
 
 1. `--session <id>`: the session that id names.
 2. `--instance <name>`: the instance of that name.
@@ -1229,6 +1243,9 @@ source=workspace
 record=present
 ```
 
+`decide` reads the record: `level=` is the level as recorded, never
+narrowed by a config change made since the dispatch, and it never reads the
+grant. [`niwa authority check`](#niwa-authority-check) gives the live answer.
 `source=` is the level's source, or `declaration` when the point's own
 declaration decides the answer and the level didn't narrow it. A declaration
 the level overrides (a `strict` level over a point declared `session`, say)
@@ -1254,7 +1271,10 @@ niwa authority check --json --session <session id> -C <absolute dir> --point mer
 `-C` is a directory in the instance: its root, a repo inside it, or a niwa
 worktree of it. Each `--point` asks who settles that decision point, in every
 state (see [Points outside `bound`](#points-outside-bound)). For a bound
-session it's decided as `decide` decides it. The answer is one
+session it's decided as `decide` decides it, from the live level (see
+[The live level](#the-live-level)), except a point named after a grant the
+session doesn't hold (see [A point the grant doesn't
+cover](#a-point-the-grant-doesnt-cover)). The answer is one
 `niwa.authority.check/v1` document:
 
 ```json
@@ -1407,6 +1427,47 @@ session asked a `--point` it loads it to resolve the points. Either way, a
 policy that can't be loaded exits 1 with nothing on stdout too, as `decide`
 does. It writes nothing.
 
+#### The live level
+
+A bound answer's `level` is the stricter of the record's level and the
+current effective level ceiling (see [When a role or the ceiling
+changes](#when-a-role-or-the-ceiling-changes)), read on every call. When the
+ceiling narrows the record, `level_source` names the narrowing layer,
+`machine`, `overlay` or `workspace`, and so does every point the level
+answers. A session dispatched `autonomous` from the workspace, after
+`niwa config set authority-level strict` on the machine, reads:
+
+```text
+level: strict from machine
+point merge-pr: decider person, author exclusion on (machine)
+```
+
+A ceiling no stricter than the record changes nothing: the level and its
+source stay as recorded. `show` and `decide` keep printing the record's own
+level.
+
+#### A point the grant doesn't cover
+
+Six point names are named after a grant: `merge-pr`, `close-issue` and
+`cut-release`, and the short names `merge`, `close` and `release` for the
+same three authorities. When the session's grant, resolved as `check`
+resolves it now, lacks the point's authority, the point doesn't answer from
+the level. It answers `decider: person`, `author_exclusion: on`, with the
+source `holds <held>; needs <authority>`, the same words the gate hook and
+`niwa gate explain` give when they refuse that command. A session dispatched
+with `--grant merge-pr --grant close-issue` asking about `release` reads:
+
+```text
+point release: decider person, author exclusion on (holds merge-pr,close-issue; needs cut-release)
+```
+
+`<held>` lists the known authorities the session's grant holds, separated by
+commas, or `none`.
+The point is echoed as asked. The source stays when the level is narrowed
+too, since the missing grant is the stricter reason. A point whose authority
+the session holds answers from the level as usual, and every other point
+name answers from the level whatever the grant holds.
+
 #### Points outside `bound`
 
 A root coordinator, a person's own session and a session whose record is
@@ -1415,7 +1476,7 @@ wider than its state allows:
 
 | State | Each point resolves from | `dispatcher` reads as |
 |-------|--------------------------|-----------------------|
-| `bound` | the record's level, as `decide` with the record | `dispatcher` |
+| `bound` | the live level, the record's narrowed by the current ceiling (see [The live level](#the-live-level)); a grant point the session doesn't hold is `person` | `dispatcher` |
 | `not-dispatched` | the level a dispatch with no authority flags would get in this instance (what `decide -C <instance>` uses with no record), narrowed to the instance's own record when it has one; `strict` when that record exists but can't be read | `person` |
 | `record-unusable` | nothing: every point is `decider: person`, `author_exclusion: on`, read from no policy, since the lost record could have held any level | (never `dispatcher`) |
 
@@ -1440,7 +1501,8 @@ from:
 
 | `source` | When |
 |----------|------|
-| `<layer>` | a bound point: the record's `level_source`, as `decide` prints it with a record |
+| `<layer>` | a bound point: the level's source, the record's `level_source` or, when the live level narrowed it, `machine`, `overlay` or `workspace` |
+| `holds <held>; needs <authority>` | a bound point named after a grant the session doesn't hold (see [A point the grant doesn't cover](#a-point-the-grant-doesnt-cover)) |
 | `declaration` | the point's own declaration decided it and the level didn't narrow it |
 | `<layer> (no dispatch record)` | a not-dispatched point from the no-flag level, `decide`'s own string with no record |
 | `<layer> (instance record)` | a not-dispatched point the instance's own record narrowed; `<layer>` is that record's `level_source` |

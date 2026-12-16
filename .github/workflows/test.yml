@@ -10,6 +10,7 @@ on:
       - 'Makefile'
       - 'test/functional/**'
       - '.github/workflows/test.yml'
+      - '.github/actions/ci-download/**'
       - '.tsuku-recipes/**'
   pull_request:
     branches: [main]
@@ -23,11 +24,25 @@ on:
       - 'Makefile'
       - 'test/functional/**'
       - '.github/workflows/test.yml'
+      - '.github/actions/ci-download/**'
       - '.tsuku-recipes/**'
   # The release dispatches this workflow on the release commit when a
   # required Test check is missing there (a push that changed no path above
   # ran nothing), so every job below runs on a dispatch, macOS included.
   workflow_dispatch:
+    inputs:
+      # A run by hand with this on makes the first attempt of every covered
+      # tool download fail on purpose, to show the retry working. The
+      # release's dispatch passes no inputs, so it runs with this off.
+      inject-download-failure:
+        description: Fail the first attempt of each tool download on purpose
+        type: boolean
+        default: false
+
+# Only a workflow_dispatch that asks for it turns injection on; a pull request
+# or a push can't. See .github/actions/ci-download/retry-download.sh.
+env:
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 # Nothing in this workflow writes to the repository, so it gets no token that
 # could. The functional suite drives real git against its own sandboxes, and a
@@ -241,18 +256,23 @@ jobs:
       # PATH, so what executes here is decided by committed content rather
       # than by an install script fetched at run time. A mismatch fails the
       # step. The recipe-install check below relies on that install location.
+      # The ci-download action wraps it in a second attempt, so a release
+      # download that fails once doesn't fail the job.
       - name: Install tsuku
         if: matrix.os == 'ubuntu-latest'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@2e84519be265180b1fb32493e31915cdfcae73fc  # installs tsuku 0.15.6
+        uses: ./.github/actions/ci-download
+        with:
+          setup-tsuku: 'true'
 
       # The Infisical CLI comes through tsuku, pinned. tsuku checks the
       # download against the checksums.txt Infisical publishes with the
       # release; the step fails if the installed CLI isn't the pinned version.
+      # The install is retried (retry-download.sh); the version check isn't.
       - name: Install Infisical CLI
         if: matrix.os == 'ubuntu-latest' && env.INFISICAL_CLIENT_ID != ''
         run: |
           set -euo pipefail
-          tsuku install "infisical@${INFISICAL_CLI_VERSION}"
+          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool infisical --version "$INFISICAL_CLI_VERSION" -- tsuku install "infisical@${INFISICAL_CLI_VERSION}"
           version_line=$(infisical --version)
           echo "$version_line"
           if [ "$version_line" != "infisical version ${INFISICAL_CLI_VERSION}" ]; then
@@ -317,12 +337,16 @@ jobs:
           done
           rm niwa-test
 
+      # The install lists niwa's releases through the GitHub API, so it
+      # carries the workflow's token, and it's retried (retry-download.sh).
       - name: Verify recipe installs via tsuku
         if: matrix.os == 'ubuntu-latest'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           export PATH="$HOME/.tsuku/bin:$PATH"
           eval "$(tsuku shellenv)"
-          tsuku install tsukumogami/niwa:niwa --force
+          "$GITHUB_WORKSPACE/.github/actions/ci-download/retry-download.sh" --tool tsukumogami/niwa:niwa --version latest -- tsuku install tsukumogami/niwa:niwa --force
 
           # Verify shell.d init files if install_shell_init ran.
           # The distributed source fetches the recipe from main. Once the

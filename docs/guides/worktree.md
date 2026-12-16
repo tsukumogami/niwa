@@ -284,6 +284,15 @@ When an agent finishes and its worktree teardown fires:
   `niwa worktree list` — it's a surfaced orphan you can act on, never a silent
   delete.
 
+Before either, the teardown releases the leaving agent's attach lock, but only
+when the session record's worktree path is absolute, lies under the instance's
+`.niwa/worktrees/`, and reaches `.niwa/attach.state` with no symbolic link
+below the instance root. A record that fails keeps every lock in place and
+prints `niwa: warning: not releasing attach lock for session <id>: <reason>`.
+The teardown's usual checks still run after it: a record outside the instance
+is refused, and a worktree whose lock is still held is kept. Check what the
+record names, then clean up with `niwa worktree destroy <id>`.
+
 ### Agent-tool subagents
 
 Claude Code doesn't send `WorktreeRemove` for an Agent-tool subagent's worktree

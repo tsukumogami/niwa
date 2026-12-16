@@ -73,6 +73,49 @@ func TestRecordPausedPass_RecordsDocuments(t *testing.T) {
 	}
 }
 
+// A paused pass in a workspace with [watch] reviews = false reads the review
+// source as one that answered with nothing, since the pass never polls it:
+// a review an earlier paused pass recorded as waiting is dropped, so resume
+// doesn't count a review no pass will stage, and the documents are recorded
+// as before.
+func TestRecordPausedPass_ReviewsOffDropsWaitingReviews(t *testing.T) {
+	root, home := setupWatchCharEnv(t)
+	s, key := newTestDocumentSource(t, root, true)
+	plans, err := s.Decide(context.Background())
+	if err != nil || len(plans) != 1 || plans[0].Kind != watch.Fresh {
+		t.Fatalf("plans = %+v, %v; want one fresh document", plans, err)
+	}
+	docKey := watch.WaitingKey(watch.SourceDocuments, key)
+	review := watch.WaitingKey(watch.SourceGitHub, "acme/api#1")
+	at := "2026-12-14T08:00:00Z"
+	if err := watch.SavePause(home, root, watch.Pause{Since: at, Waiting: map[string]watch.WaitingItem{
+		review: {Kind: watch.WaitingNew, Head: "r1", LastSeen: at},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The pass with reviews off: no poll, no error, so the review source is
+	// passed as answered with no pull requests.
+	var out bytes.Buffer
+	paused, err := recordPausedPass(&out, root, &reviewSource{}, true, plans, true)
+	if err != nil || !paused {
+		t.Fatalf("paused = %v, %v", paused, err)
+	}
+	p, err := watch.LoadPause(home, root)
+	if err != nil || p == nil {
+		t.Fatalf("pause = %+v, %v", p, err)
+	}
+	if got, ok := p.Waiting[review]; ok {
+		t.Errorf("a review is still waiting with reviews off: %+v", got)
+	}
+	if got := p.Waiting[docKey]; got.Kind != watch.WaitingNew || got.Head != docTestCommit {
+		t.Errorf("document entry = %+v; want new at %s", got, docTestCommit)
+	}
+	if !strings.Contains(out.String(), "staging paused since "+at+": 1 waiting") {
+		t.Errorf("paused line missing:\n%s", out.String())
+	}
+}
+
 // ledgerEntries reads the host's staging ledger.
 func ledgerEntries(t *testing.T, home string) []watch.LedgerEntry {
 	t.Helper()

@@ -116,21 +116,11 @@ func kindName(k shellops.Kind) string {
 	return "unknown"
 }
 
-// authorityList joins known authority names with commas and no space, or
-// gives "none".
-func authorityList(as []authority.Authority) string {
-	var names []string
-	for _, a := range as {
-		names = append(names, vocab(string(a), a.Known()))
-	}
-	if len(names) == 0 {
-		return "none"
-	}
-	return strings.Join(names, ",")
-}
-
+// notHeldReason is the check's not-held answer (authority.NotHeldText)
+// followed by the operation kind, so the check and the gate say it in the
+// same words.
 func notHeldReason(held []authority.Authority, a authority.Authority, k shellops.Kind) string {
-	return "holds " + authorityList(held) + "; needs " + vocab(string(a), a.Known()) + " (" + kindName(k) + ")"
+	return authority.NotHeldText(held, a) + " (" + kindName(k) + ")"
 }
 
 func settledReason(level string, a authority.Authority, decider string) string {

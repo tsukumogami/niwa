@@ -1,10 +1,12 @@
 package watch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"golang.org/x/sys/unix"
 )
 
 // KotoStoresDirName is the directory under a workspace's host directory
@@ -29,6 +32,23 @@ const KotoStoresDirName = "watch-koto"
 // ending in "/" is a directory, denied with everything under it; ".host-id.*"
 // is a glob over the files koto writes beside host-id.
 var KotoStoreDeniedNames = []string{"config.toml", "trust.toml", "owner/", "host-id", ".host-id.*", "prompt-uses/"}
+
+// KotoStoreSeedName is the one denied name niwa writes itself: koto's user
+// config, which Create seeds in live/ before the session launches. koto
+// 0.49 through 0.51 reads <KOTO_HOME>/config.toml whenever the path exists
+// and exits 1 when it can't be read, and Claude Code's sandbox enforces
+// denyWrite on a path that doesn't exist by mounting an unreadable
+// placeholder there. A seeded file exists, so the sandbox binds it read-only
+// instead and koto reads it. The other denied names need no seed: koto reads
+// trust.toml, host-id, owner/ and prompt-uses/ as absent when they can't be
+// read.
+const KotoStoreSeedName = "config.toml"
+
+// kotoStoreSeed is the seeded config: comments only, so koto reads it as an
+// empty user config and takes its defaults. It holds nothing secret and
+// nothing that names the developer, the host or a remote store.
+var kotoStoreSeed = []byte("# Written by niwa watch before a staged document session launched.\n" +
+	"# koto reads this as an empty user config. The session can't write it.\n")
 
 // The koto versions KotoStoreDeniedNames was written for: from
 // KotoMinVersion up to, and not including, KotoMaxVersion. Staging refuses an
@@ -162,8 +182,9 @@ func (s KotoStore) Decided() string { return filepath.Join(s.Dir(), "decided") }
 // directory, is one of KotoStoreDeniedNames or under one of its directories.
 func IsDeniedStoreName(rel string) bool { return isDeniedStoreName(rel) }
 
-// Create makes the store's directories, each private to the developer. A
-// missing ~/.niwa is created 0700 first; an existing one is left as it is.
+// Create makes the store's directories, each private to the developer, and
+// seeds live/ with koto's user config (KotoStoreSeedName). A missing ~/.niwa
+// is created 0700 first; an existing one is left as it is.
 func (s KotoStore) Create() error {
 	niwaDir := filepath.Dir(filepath.Dir(s.StoresRoot))
 	if err := os.MkdirAll(niwaDir, 0o700); err != nil {
@@ -174,7 +195,78 @@ func (s KotoStore) Create() error {
 			return fmt.Errorf("creating the koto store: %w", err)
 		}
 	}
+	if err := s.seedConfig(); err != nil {
+		return fmt.Errorf("creating the koto store: %w", err)
+	}
 	return nil
+}
+
+// seedConfig writes kotoStoreSeed to live/config.toml, read-only, so the
+// path exists before the sandbox is set up. The file is created, never
+// opened through a link; one already there passes only when it is the seed.
+func (s KotoStore) seedConfig() error {
+	path := filepath.Join(s.Live, KotoStoreSeedName)
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o400)
+	if errors.Is(err, unix.EEXIST) {
+		if !isKotoStoreSeedFile(path) {
+			return fmt.Errorf("%s is already there and isn't the config niwa seeds", path)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seeding %s: %w", path, err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if _, err := f.Write(kotoStoreSeed); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("seeding %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("seeding %s: %w", path, err)
+	}
+	return nil
+}
+
+// isKotoStoreSeedFile reports whether path is the config Create seeds: a
+// regular file with no other hard links, holding exactly kotoStoreSeed. The
+// final component is never followed.
+func isKotoStoreSeedFile(path string) bool {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	return seedMatches(os.NewFile(uintptr(fd), path))
+}
+
+// IsKotoStoreSeedAt reports whether the entry name in the directory open as
+// dirfd, at rel relative to a store's live/ directory, is the config Create
+// seeds, checked as isKotoStoreSeedFile checks it. A store copy uses it to
+// leave the seed out rather than refuse it as a denied name; anything else
+// under that name is still refused.
+func IsKotoStoreSeedAt(dirfd int, name, rel string) bool {
+	if rel != KotoStoreSeedName {
+		return false
+	}
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	return seedMatches(os.NewFile(uintptr(fd), name))
+}
+
+// seedMatches checks an open file against the seed and closes it.
+func seedMatches(f *os.File) bool {
+	defer f.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return false
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Size != int64(len(kotoStoreSeed)) {
+		return false
+	}
+	buf := make([]byte, len(kotoStoreSeed)+1)
+	n, _ := io.ReadFull(f, buf)
+	return n == len(kotoStoreSeed) && bytes.Equal(buf[:n], kotoStoreSeed)
 }
 
 // Remove deletes the handle's store directory, live/ and decided/ with it.

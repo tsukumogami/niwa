@@ -121,7 +121,9 @@ func assertHandledHead(t *testing.T, root, want string) {
 // FetchPRHead leaves (shallow at the PR's head, HEAD detached there, no ref
 // and no remote) and that the rule keeps it on the repository check: the clone
 // has no clone URL to prove its commit against, so the check keeps before it
-// reads any object, and the shallow history never matters.
+// reads any object, and the shallow history never matters. The stage fails
+// after its session launched, the rollback that still judges the clone; a
+// refused launch leaves the clone out (issue 980).
 func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
 	root, fakes := installCloneRuleFakes(t)
 	src, tip := cloneRuleSource(t)
@@ -130,14 +132,17 @@ func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
 	dispatchLaunch = func(_ context.Context, req launchRequest) error { // installWatchCharFakes restores the original
 		launches++
 		before = readCloneGitFacts(t, filepath.Join(req.InstanceDir, watch.DefaultCloneRelDir))
-		return errors.New("launch boom")
+		return nil
 	}
+	prevSave := saveStagedRecordFunc
+	saveStagedRecordFunc = func(string, watch.StagedRecord) error { return errors.New("disk full") }
+	t.Cleanup(func() { saveStagedRecordFunc = prevSave })
 	client := newCloneRulePullServer(t, tip, "file://"+src)
 	cmd, stdout, stderr := newWatchCharCmd()
 
 	err := stageReview(cmd, root, root, "", client, watchCharPR, reviewPlan{})
-	if err == nil || err.Error() != "launching review agent: launch boom" {
-		t.Fatalf("stageReview returned %v; want the launch error\nstderr:\n%s", err, stderr.String())
+	if err == nil || err.Error() != "disk full" {
+		t.Fatalf("stageReview returned %v; want the save error\nstderr:\n%s", err, stderr.String())
 	}
 	if launches != 1 {
 		t.Fatalf("launches %d, want 1", launches)
@@ -168,14 +173,13 @@ func TestWatchCloneRule_ARealShallowCloneKeepsTheFailedStage(t *testing.T) {
 	if after := readCloneGitFacts(t, clone); after != want {
 		t.Errorf("the kept clone after the rule: %+v\nwant: %+v", after, want)
 	}
-	assertRefusedLaunchKept(t, err, tip, inst)
-	assertHandledHead(t, root, "")
+	assertHandledHead(t, root, tip)
 }
 
 // assertRefusedLaunchKept requires err to be the refused launch at head whose
-// rollback kept inst. A failed launch produced no session, so the stage
-// leaves the head unrecorded whether or not the rule keeps the instance
-// (issue 927).
+// rollback kept inst, or removed the instance when inst is empty. A failed
+// launch produced no session, so the stage leaves the head unrecorded whether
+// or not the rule keeps the instance (issue 927).
 func assertRefusedLaunchKept(t *testing.T, err error, head, inst string) {
 	t.Helper()
 	var refused *launchRefusedError
