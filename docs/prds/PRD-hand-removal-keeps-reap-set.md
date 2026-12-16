@@ -76,7 +76,8 @@ work.
   the pick at a root, the empty root and the whole workspace) refuses
   every instance holding something the removal rule keeps, and names each
   held item with the check and evidence reap would print for it.
-- Nothing hand removal refuses today stops being refused.
+- Nothing hand removal refuses today stops being refused, except an item
+  the person released by proof, which every route now honors.
 - A directory under a workspace root that niwa doesn't list is read before
   any removal that would take it, and kept with its held work named.
 - A reviewer's own commit in a review's pull-request clone is held work for
@@ -130,14 +131,18 @@ repository check (every ref, worktree HEAD, stash, status including
 ignored files the workspace marks unique, index flags), the outside check
 (files outside every repository that aren't provisioning output), the
 records check's reading of the instance's own `.niwa` state, and the hold
-marker (`.niwa/dispatch-retain`). An instance any of these keeps is
-refused.
+marker (`.niwa/dispatch-retain`). The records check keeps an instance
+whose `.niwa` directory or `.niwa/pids` can't be read; a missing launch
+record doesn't keep a hand removal, since the person names the instance.
+An instance any of these keeps is refused.
 
 **R2. Nothing the scan finds loosens.** Every loss kind the hand-removal
 scan reports today still refuses on default flags: `dirty`, `untracked`,
 `unpushed`, `local-only`, `unlanded`, `unverified`, `stash`, `detached`,
-`external-wt` and `scan-error`. An instance is refused when the scan or
-the rule keeps it.
+`external-wt` and `scan-error` (a branch whose pull request merged or
+closed without its commits, a branch the forge couldn't be asked about, a
+linked worktree outside the instance, and a repository the scan couldn't
+read). An instance is refused when the scan or the rule keeps it.
 
 **R3. The five holdings.** On default flags, cleanup and destroy refuse,
 and name, each of: a local tag on a commit no branch or remote holds; an
@@ -149,7 +154,8 @@ instance's pull-request clone that the pull request's recorded head
 (R6) doesn't hold.
 
 **R4. Named with reap's words.** For each check of the rule that keeps
-the instance, the refusal prints one line holding the check's name and
+the instance, the refusal prints one line holding the check's name (the
+rule's own names: `repository`, `outside`, `records`, `hold`) and
 the exact evidence text the rule produced, the same text the rule's kept
 line in `niwa reap` carries for that instance. Every keeping check gets a
 line, not only the first. Items only the hand-removal scan finds keep the
@@ -158,8 +164,9 @@ scan's current wording.
 **R5. Machine-readable refusal.** Under `--json`, a destroy refusal for
 held items uses the reason word `unpushed-work` and the `losses` array
 that cleanup's refusal uses today. Each rule keep is one entry of kind
-`held`, carrying the check name, the evidence text and the paths the
-check named. Cleanup's refusal gains the same `held` entries. The program
+`held`, with the fields `check` (the check's name), `evidence` (the
+evidence text) and `paths` (the paths the check named, relative to the
+instance). Cleanup's refusal gains the same `held` entries. The program
 results guide documents the kind and its fields.
 
 **R6. Review pull-request clones.** A review instance's pull-request
@@ -168,8 +175,10 @@ discard`, and the rollback niwa runs when Claude Code refuses to launch a
 review session: a commit that the pull request's recorded head holds is
 not the person's work; anything else in the clone (a commit beyond that
 head, a stash, a dirty, untracked or index-hidden file) is judged as in
-any repository. The recorded head is one niwa wrote outside the instance,
-so the session under review can't change it. When no recorded head can be
+any repository. The recorded head is a record niwa writes outside the
+instance for this purpose, keyed by the instance (the design names it), so
+the session under review can't change it. A review instance created before
+this change has no such record. When no recorded head can be
 read, the whole clone is judged as in any repository, which keeps. The
 rollback niwa runs when a review stage fails for any other reason keeps
 the instance for inspection, as it does today.
@@ -204,14 +213,21 @@ waived, one line each, worded as the refusal would have worded it, and
 the removal record lists them. Neither waives: the instance lock another
 niwa command holds; the job-directory check (every session's Claude Code
 job directory must resolve under the jobs root and contain no link, pipe
-or socket); or, for cleanup, a running session. `--workspace` takes no
+or socket). What each waives about a running session stays as today:
+cleanup's waiver doesn't waive it, and destroy's `--force` does, as it
+does today. `--workspace` takes no
 waiver, as today.
 
 **R11. The refusal names the next step.** A refusal for held items ends
 with what makes the instance safe to remove, per kind of item present:
 push the branch or tag; release a branch or detached HEAD whose content
 is already on the forge with `niwa release add`; copy an outside, ignored
-or index-hidden file somewhere durable and delete it from the instance.
+or index-hidden file somewhere durable and delete it from the instance;
+commit or copy out a dirty or untracked file or a stash; remove
+`.niwa/dispatch-retain` once whatever placed it is done; push a review
+clone's commit to the pull request's branch or copy it out; for an
+unlisted directory, the same steps inside it, or remove it by hand once
+read; for unreadable settings or state, fix what the refusal names.
 When stdin is not a terminal, the refusal doesn't mention `--force` or
 `--discard-unpushed`. When it is, one last line names the waiver as the
 person's own decision.
@@ -241,12 +257,12 @@ prompt for a named instance.
 ### Non-functional
 
 **R16. Stricter only.** No instance or directory that a hand-removal
-route keeps today is removed by that route after this change, with three
+route keeps today is removed by that route after this change, with two
 named exceptions: a branch or detached HEAD the person released by proof,
 which `--workspace` now honors as the other routes already do (R12); a
 review instance holding only its pull request's fetched commits, which
-the rule stops keeping (cleanup, destroy and discard already remove it);
-and nothing else.
+the rule stops keeping (cleanup, destroy and discard already remove it).
+Nothing else.
 
 **R17. Fail toward keeping.** When the rule can't read something it needs
 (a repository, the workspace's removal settings, the recorded head, an
@@ -364,13 +380,20 @@ Releases, sessions and the rest:
   running: destroy refuses and names the session.
 - [ ] An instance holding `.niwa/dispatch-retain`: cleanup and destroy
   refuse and name the hold.
+- [ ] An instance whose `.niwa/pids` is a file it can't read: cleanup and
+  destroy refuse and name the records check. An instance with no launch
+  record and nothing held: both remove it.
+- [ ] `niwa destroy --force <instance>` on an instance whose session job
+  directory holds a symbolic link refuses, as today.
 - [ ] Each loss kind the scan reports today (`dirty`, `untracked`,
   `unpushed`, `local-only`, `unlanded`, `unverified`, `stash`,
   `detached`, `external-wt`, `scan-error`), set up one per instance,
   still refuses destroy on default flags and cleanup.
-- [ ] `niwa destroy --json <instance>` refusing a local-only tag prints a
-  refusal document with reason `unpushed-work` and a `losses` entry of
-  kind `held` whose check name and evidence equal the rule's.
+- [ ] `niwa destroy --json <instance>` and `niwa cleanup --json` refusing
+  a local-only tag each print a refusal document with reason
+  `unpushed-work` and a `losses` entry of kind `held` whose `check` is
+  `repository` and whose `evidence` equals the rule's; the program results
+  guide lists the `held` kind and its fields.
 - [ ] A workspace whose `[session.removal]` settings are invalid: cleanup
   and destroy on default flags refuse and name the invalid settings. A
   repository whose `.git` can't be read: they refuse and name the
