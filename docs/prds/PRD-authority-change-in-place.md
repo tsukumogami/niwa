@@ -17,7 +17,8 @@ goals: |
   change is recorded with who made it and when, readable later and kept
   across instance destruction and resume. No change goes past the workspace
   ceiling or the changer's own authority, and no session changes its own.
-upstream: docs/briefs/BRIEF-authority-change-in-place.md
+absorbed:
+  - docs/briefs/BRIEF-authority-change-in-place.md
 ---
 
 # PRD: Changing a running session's authority in place
@@ -25,6 +26,31 @@ upstream: docs/briefs/BRIEF-authority-change-in-place.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-authority-change-in-place](docs/briefs/BRIEF-authority-change-in-place.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+A dispatched session keeps the named authorities and level it launched with
+until it ends. When it turns out mid-run to need one more authority, one
+fewer, or a different level, the only fix today is to retire it and dispatch
+a replacement that starts over without its context or its session id.
+
+The outcome wanted: a person, or the worker's dispatcher, changes a running
+worker's grants or level, and the worker carries on as the same session,
+told on resume what it now holds. Each change is attributed and readable
+later, none passes the workspace ceiling or the changer's own authority, and
+no session changes its own.
+
+Five journeys frame it: the operator widening a worker from a terminal; a
+coordinator adjusting a child it dispatched; the operator narrowing a worker
+or moving its level, knowing an action already queued isn't recalled; a
+reviewer tracing how a session came to hold what it holds; and someone
+refused a change that isn't theirs to make, leaving the session untouched.
+The boundary holds out passing on an authority the changer doesn't hold,
+keying a running session, a coordinator re-reading its authority mid-step,
+a peer's launcher, stronger enforcement, and the permission mode, which
+already has its own after-launch change.
 
 ## Problem Statement
 
