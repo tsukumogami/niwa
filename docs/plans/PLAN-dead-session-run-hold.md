@@ -6,8 +6,9 @@ split_mode_source: intent
 split_rationale: |
   Hard Constraint. The work lands in three repositories (tsukumogami/koto,
   tsukumogami/niwa, tsukumogami/dot-niwa), and dot-niwa may pass the new
-  flag only after a koto release carries it and the workspace's koto pin
-  moves to that release, so the units can't share one pull request.
+  flag usefully only once a koto release carries it, and the end-to-end
+  check needs released koto and niwa, so the units can't share one pull
+  request.
 tracking_level: none
 upstream: docs/designs/DESIGN-dead-session-run-hold.md
 milestone: "An ended session's unfinished run stops keeping its instance"
@@ -156,9 +157,12 @@ step 4's pull request adds the end-to-end check, not a behavior change.
 |------|------------|------------|
 | 1 | tsukumogami/koto | none |
 | 2 | tsukumogami/niwa | none |
-| 3 | tsukumogami/dot-niwa | Steps 1 and 2, released, and the koto pin moved by the session-authority change |
-| 4 | tsukumogami/dot-niwa | Step 3 |
+| 3 | tsukumogami/dot-niwa | Step 1, released (koto 0.52.0) |
+| 4 | tsukumogami/dot-niwa | Steps 1, 2 and 3, with Steps 1 and 2 released (koto 0.52.0, niwa 0.57.0) |
 
-Steps 1 and 2 can run beside each other. Step 3 must not land before the
-pinned koto carries the flag: an older koto refuses an unknown flag, which
-would keep every path, safe but noisy.
+Steps 1 and 2 can run beside each other. Step 3 waits for the koto
+release that carries the flag, not for niwa's: without the variable it
+asks koto as before. It is safe on a host whose koto is older, since that
+koto refuses the unknown flag and the path is kept, but the hold is
+released only where koto has the flag and niwa sets the variable. Step 4
+runs against both releases.
