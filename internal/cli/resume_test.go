@@ -428,6 +428,61 @@ func TestResumePermissionModeIsTheStricter(t *testing.T) {
 	}
 }
 
+// TestResumeRecordsDowngradedModeBeforeLaunch: a downgraded mode is in the
+// launch record before the worker starts, so a session-start hook the
+// relaunch runs never reads the wider recorded mode; a launch that fails
+// puts the recorded mode back, since no worker runs in the narrower one.
+func TestResumeRecordsDowngradedModeBeforeLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		launchErr error
+		wantAfter string
+	}{
+		{"launched", nil, "default"},
+		{"launch fails", errors.New("the launcher exited 1"), "bypassPermissions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newResumeFixture(t, "")
+			rec := f.record()
+			rec.PermissionMode = "bypassPermissions"
+			f.writeRecord(t, rec)
+			f.writeTranscript(t, resumeTestSessionID)
+			f.presentInstance(t)
+			f.setHostMode(t, "default")
+
+			atLaunch := ""
+			prevLaunch := resumeLaunchFunc
+			resumeLaunchFunc = func(ctx context.Context, bin string, args []string, dir string, env []string) error {
+				got, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID)
+				if err != nil {
+					t.Errorf("reading the launch record at launch: %v", err)
+				}
+				atLaunch = got.PermissionMode
+				if tc.launchErr != nil {
+					return tc.launchErr
+				}
+				return prevLaunch(ctx, bin, args, dir, env)
+			}
+			t.Cleanup(func() { resumeLaunchFunc = prevLaunch })
+
+			_, stderr, err := runResumeCmd(t, resumeTestInstance)
+			if (err != nil) != (tc.launchErr != nil) {
+				t.Fatalf("resume error %v, want an error %v\nstderr:\n%s", err, tc.launchErr != nil, stderr)
+			}
+			if atLaunch != "default" {
+				t.Errorf("launch record permission_mode = %q when the worker launched, want the downgraded default", atLaunch)
+			}
+			after, err := workspace.ReadLaunchRecord(f.root, rec.DispatchID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.PermissionMode != tc.wantAfter {
+				t.Errorf("launch record permission_mode = %q after the resume, want %q", after.PermissionMode, tc.wantAfter)
+			}
+		})
+	}
+}
+
 // A launch record whose settings carry disabledMcpjsonServers, the servers a
 // dispatch's share left out, resumes, and the list is checked like the
 // approval list.

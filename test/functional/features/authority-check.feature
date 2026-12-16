@@ -42,6 +42,8 @@ Feature: niwa authority check tells a dispatched session from any other session 
             "sources": [
               "dispatch"
             ],
+            "reason": "",
+            "reason_source": "none",
             "since": "<time>"
           }
         ],

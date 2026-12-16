@@ -13,6 +13,8 @@ level ceiling: supervised from workspace
 grant ceiling: merge-pr, close-issue from machine
 roles: coordinator
 grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)
+reason merge-pr: not given (none)
+reason close-issue: not given (none)
 dispatch: allowed from dispatcher
 tool servers: github from dispatcher
 parent session id: session_abc-123

@@ -224,6 +224,8 @@ func (d CheckDoc) Operations(i int) ([]CheckOperation, bool) {
 type checkGrantDoc struct {
 	Authority       string   `json:"authority"`
 	Sources         []string `json:"sources"`
+	Reason          string   `json:"reason"`
+	ReasonSource    string   `json:"reason_source"`
 	Since           string   `json:"since,omitempty"`
 	SinceAtOrBefore bool     `json:"since_at_or_before,omitempty"`
 }
@@ -303,6 +305,10 @@ type CheckDoc struct {
 	// GrantListText so the plain line reads like show's. Only CheckBound sets
 	// it; a CheckDoc built any other way prints "grant: none".
 	grant []GrantEntry
+
+	// principal is the bound record's principal, which the authority block
+	// names. It isn't part of the document. Only CheckBound sets it.
+	principal *PrincipalDoc
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
@@ -365,13 +371,33 @@ func (p LaunchPermission) fields() (mode, source string) {
 	return p.Mode, PermissionSourceLaunchRecord
 }
 
+// PermissionModeIsUnknown says whether check calls a permission mode unknown:
+// no launch record was read, or the answer carries no mode. Check's line, the
+// block rendered from a check answer and the block a wake sends all decide
+// "unknown" through it, so they can't disagree.
+func PermissionModeIsUnknown(mode, source string) bool {
+	return source == PermissionSourceUnrecorded || mode == ""
+}
+
 // PermissionModeLine is the plain line check and show print for a bound
 // session's permission mode.
 func PermissionModeLine(mode, source string) string {
-	if source == PermissionSourceUnrecorded || mode == "" {
-		return "permission mode: unknown from " + PermissionSourceUnrecorded
+	if PermissionModeIsUnknown(mode, source) {
+		return "permission mode: " + PermissionModeUnknown
 	}
 	return "permission mode: " + mode + " from " + source
+}
+
+// LaunchPermissionMode is the mode to render a block with for p: check's own
+// mode for it ("none" when the launch passed none), or PermissionModeUnknown
+// wherever check says the mode is unknown. A wake, which renders from the
+// launch it keeps rather than from a check answer, passes this.
+func LaunchPermissionMode(p LaunchPermission) string {
+	mode, source := p.fields()
+	if PermissionModeIsUnknown(mode, source) {
+		return PermissionModeUnknown
+	}
+	return mode
 }
 
 // PermissionModeText is PermissionModeLine for a LaunchPermission.
@@ -403,6 +429,7 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		grant:                rec.Grant,
 		mcpText:              MCPServersText(rec),
 		dispatchLine:         rec.DispatchLine(),
+		principal:            rec.Principal,
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
@@ -411,10 +438,8 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 	d.changed = rec.Change != nil
 	d.LevelSince, d.LevelSinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return e.Level != nil })
 	for _, g := range rec.Grant {
-		doc := checkGrantDoc{Authority: string(g.Authority), Sources: []string{}}
-		for _, s := range g.Sources {
-			doc.Sources = append(doc.Sources, string(s))
-		}
+		gd := newGrantDoc(g)
+		doc := checkGrantDoc{Authority: gd.Authority, Sources: gd.Sources, Reason: gd.Reason, ReasonSource: gd.ReasonSource}
 		a := g.Authority
 		doc.Since, doc.SinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return slices.Contains(e.Added, a) })
 		d.Grant = append(d.Grant, doc)
@@ -528,12 +553,15 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 // validated point name, a value that passed ParseRecord or a session name the
 // CLI checked against the dispatched-name pattern, so nothing here can paint
 // the terminal.
+// A bound answer prints one reason line per grant entry after its grant
+// line (ReasonLine), the reason quoted with Go escaping.
 func (d CheckDoc) Text() string {
 	var b strings.Builder
 	switch d.State {
 	case StateBound:
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
+		b.WriteString(reasonLines(d.grant))
 		if d.changed && d.LevelSince != "" {
 			fmt.Fprintf(&b, "level: %s from %s, %s\n", d.Level, d.LevelSource, sinceLineText(d.LevelSince, d.LevelSinceAtOrBefore))
 		} else {

@@ -37,12 +37,15 @@ func documentLiveKey(handle string) string { return "document:" + handle }
 // tests. Production uses the pass's API client.
 var documentForge = func(c *github.APIClient) watch.DocForge { return c }
 
-// documentSource stages a contained session for a BRIEF or PRD merged as
-// Accepted on the default branch of a repository the workspace lists. It is
-// off unless the workspace config sets [watch] documents = true.
+// documentSource stages a contained session for a watched document merged
+// as Accepted on the default branch of a repository the workspace lists. It
+// is off unless the workspace config sets [watch] documents = true and gives
+// the layout ([watch.document_session] and [[watch.document_kinds]]) that
+// says which documents are watched and what a staged session runs.
 type documentSource struct {
 	cmd    *cobra.Command
 	out    io.Writer
+	layout *watch.DocumentLayout
 	root   string
 	cwd    string
 	client *github.APIClient
@@ -78,12 +81,26 @@ func newDocumentSource(cmd *cobra.Command, root, cwd string, client *github.APIC
 		}
 		return nil, nil
 	}
+	out := cmd.OutOrStdout()
+	// niwa has no layout of its own: with documents on and none in the
+	// config, the source stays off, says why on every pass, and keeps no
+	// state, as it does when switched off.
+	layout, err := watch.NewDocumentLayout(res.Config.Watch)
+	if errors.Is(err, watch.ErrNoDocumentLayout) {
+		fmt.Fprintf(out, "niwa watch: documents: off: [watch] documents = true, but %s; no document is polled or staged\n", err)
+		if err := watch.RemoveDocState(root); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	// The workspace's exact repositories are watched, and so are the
 	// repositories a whole-org source brought in, read from what the
 	// instances were applied with rather than from an org-wide listing,
 	// which would cost a call on every pass. An instance whose state can't
 	// be read is skipped and said; it fails nothing.
-	out := cmd.OutOrStdout()
 	applied, skipped := watch.AppliedRepos(root, ownerRepoFromGitURL)
 	for _, why := range skipped {
 		fmt.Fprintf(out, "niwa watch: documents: skipped an instance's repositories: %s\n", watch.SanitizeErrorLine(why))
@@ -92,6 +109,7 @@ func newDocumentSource(cmd *cobra.Command, root, cwd string, client *github.APIC
 	return &documentSource{
 		cmd:     cmd,
 		out:     out,
+		layout:  layout,
 		root:    root,
 		cwd:     cwd,
 		client:  client,
@@ -120,7 +138,7 @@ func (s *documentSource) Poll(ctx context.Context) error {
 	var failed []string
 	for _, key := range s.repos {
 		owner, repo, _ := strings.Cut(key, "/")
-		rep, err := watch.PollDocRepo(ctx, s.forge, st, owner, repo)
+		rep, err := s.layout.PollDocRepo(ctx, s.forge, st, owner, repo)
 		if err != nil {
 			fmt.Fprintf(s.out, "niwa watch: documents: couldn't poll %s: %s\n", key, watch.SanitizeErrorLine(err.Error()))
 			failed = append(failed, key)
@@ -188,7 +206,7 @@ func (s *documentSource) Decide(_ context.Context) ([]watch.SourcePlan, error) {
 		e := *s.state.Documents[key]
 		p := docPlan{key: key, entry: e}
 		kind := watch.Fresh
-		topic, problem := watch.ValidDocumentIdentifiers(e.Repo, e.Path, e.Commit)
+		topic, problem := s.layout.ValidDocumentIdentifiers(e.Repo, e.Path, e.Commit)
 		p.topic = topic
 		switch {
 		case problem != "":
@@ -307,6 +325,13 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if !s.plan.sandbox {
 		return errors.New(documentNeedsSandbox)
 	}
+	// A host without claude can't launch the session, so the stage fails
+	// with the launch's setup error before the entry is marked or anything
+	// is provisioned: the entry stays pending, nothing is recorded, and the
+	// pass fails naming the cause (runDocumentPlans).
+	if err := preflightLaunchBinary(claudeLaunchSpec()); err != nil {
+		return err
+	}
 	// A document whose staging failed at this accepted commit before waits
 	// out the failure's backoff before anything is provisioned again.
 	failures, err := watch.DocumentLaunchFailures.Load(s.root)
@@ -410,8 +435,11 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 		}
 		// The document is pending again and its instance is gone, so a
 		// later pass would provision a new one for the same refusal: record
-		// the failure, so the backoff spaces those passes out.
-		if removed {
+		// the failure, so the backoff spaces those passes out. A launch the
+		// host's setup stopped is not a refusal and is never recorded or
+		// backed off: the pass fails on it at once (runDocumentPlans).
+		var setup *launchSetupError
+		if removed && !errors.As(retErr, &setup) {
 			recordFailedStaging(stderr, s.root, p, retErr)
 		}
 	}()
@@ -430,7 +458,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// that plugin, from the copy apply placed for this instance. Without one
 	// the session couldn't run its prompt, so the stage is refused here,
 	// naming the plugin, and the rollback removes the instance.
-	pluginDir, err := documentPluginDir(instancePath, store.StoresRoot)
+	pluginDir, err := documentPluginDir(s.layout, instancePath, store.StoresRoot)
 	if err != nil {
 		return err
 	}
@@ -452,7 +480,7 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if err != nil {
 		return fmt.Errorf("recording the document instance's settings digest: %w", err)
 	}
-	prompt := watch.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit)
+	prompt := s.layout.BuildDocumentPrompt(p.topic, p.entry.Repo, p.entry.Path, p.entry.Commit)
 	reapKey, err := newDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the document session's reap key: %w", err)
@@ -490,7 +518,9 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	// every pass is retried on the backoff a refused review launch gets
 	// rather than costing a clone each pass. When the removal rule keeps a
 	// document's instance, the entry is left observed and only a new
-	// acceptance stages it again.
+	// acceptance stages it again. A launch the host's setup stopped
+	// (launchSetupError, wrapped here) is rolled back the same way but never
+	// recorded, so nothing backs it off.
 	if err := dispatchLaunch(ctx, watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir, env)); err != nil {
 		return fmt.Errorf("launching document session: %w", err)
 	}
@@ -576,6 +606,9 @@ func docWaitError(waits []docWait) error {
 // reviews left of the budget, adding its stagings to res.
 func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, plans []watch.SourcePlan, st *passStaging, res *watchPassResult) docPassResult {
 	var dr docPassResult
+	// setupFailed is set once a launch the host's setup stopped: every
+	// later document would fail the same way, so none is provisioned.
+	setupFailed := false
 	for _, p := range plans {
 		if p.Kind != watch.Fresh {
 			if err := docs.Commit(ctx, p); err != nil {
@@ -585,6 +618,11 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 			continue
 		}
 		dp := p.Item.(docPlan)
+		// Left uncommitted, so its entry stays pending for a later pass.
+		if setupFailed {
+			fmt.Fprintf(out, "niwa watch: documents: not staging %s:%s this pass: the host can't launch Claude Code; left pending\n", dp.entry.Repo, dp.entry.Path)
+			continue
+		}
 		// Reviews were offered the budget first, so res.staged already
 		// counts them. A document with nothing left is deferred: it isn't
 		// committed, so its entry stays pending with its head, and the next
@@ -622,6 +660,16 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 				fmt.Fprintln(out, docBackoffLine(dp.entry, wait.failure))
 				res.launchRetryWaiting++
 				dr.waits = append(dr.waits, docWait{name: dp.entry.Repo + ":" + dp.entry.Path, failure: wait.failure})
+				continue
+			}
+			// The host's setup stopped the launch: the source fails at once
+			// naming the cause, with nothing recorded and no backoff.
+			var setup *launchSetupError
+			if errors.As(err, &setup) {
+				fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: the host can't launch Claude Code: %s; fix the host's setup, and a later pass stages it again\n",
+					dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(setup.Error()))
+				dr.failed = true
+				setupFailed = true
 				continue
 			}
 			fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: %s\n", dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(err.Error()))

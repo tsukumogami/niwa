@@ -888,7 +888,7 @@ func parseDispatched(raw json.RawMessage) (*DispatchedSnapshot, error) {
 	if d.Roles, err = asStrings(m["roles"]); err != nil {
 		return nil, err
 	}
-	grant, err := grantField(m, "grant")
+	grant, _, err := grantField(m, "grant")
 	if err != nil {
 		return nil, err
 	}

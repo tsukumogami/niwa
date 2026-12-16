@@ -22,7 +22,8 @@ import (
 type AuthorityConfig struct {
 	Level   any `toml:"level"`
 	Ceiling any `toml:"ceiling"`
-	// Roles is [authority.roles]: each role a table with an authorities list.
+	// Roles is [authority.roles]: each role a table with an authorities list
+	// and an optional reason.
 	Roles any `toml:"roles"`
 	// Root is [authority.root]: the root share a session with no parent
 	// session starts with, an optional level and grant list.

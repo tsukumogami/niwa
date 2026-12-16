@@ -434,7 +434,7 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 	defer a.close()
 	a.setup(ctx, []string{instancePath})
 	gate := newRemovalGate(workspaceRoot, step, reapStderr)
-	steps := unitSteps{gate: gate, onReap: newOnReapStep(workspaceRoot, reapStderr)}
+	steps := unitSteps{gate: gate, onReap: newOnReapStep(workspaceRoot, reapStderr), tellsEnded: true}
 	if gate.active() {
 		steps.sessionIDs = sessionIDsByInstance(workspaceRoot)
 	}

@@ -21,7 +21,9 @@
       "authority": "merge-pr",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "unknown_grant": [],

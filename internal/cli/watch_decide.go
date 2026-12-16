@@ -46,8 +46,9 @@ var watchDecideCmd = &cobra.Command{
 session.
 
 The handle is the one niwa watch printed when it staged the document.
-decide stops the session, checks its koto store and its instance, copies
-the store into a decided/ directory beside it, and records the decision
+decide checks the session's koto store and its instance, stops the
+session, checks them again, copies the store into a decided/ directory
+beside it, and records the decision
 and the answer to the session's acceptance question there with koto. For
 accept, the instance clone's docs/ tree is exported to
 ~/.niwa/w-<key>/watch-drafts/<handle>/ first. live/ is sealed read-only
@@ -56,8 +57,8 @@ afterwards.
 The developer may decide, and so may the eligible coordinator, when the
 staged record names one: the dispatcher of the one dispatched session whose
 clone has the head branch of the merged pull request that accepted the
-BRIEF checked out at that pull request's head commit, as niwa
-authority check binds it. The session that wrote the BRIEF can't decide;
+document checked out at that pull request's head commit, as niwa
+authority check binds it. The session that wrote the document can't decide;
 only its dispatcher can.
 decide refuses a process inside a staged session or its instance, and any
 other session a niwa launch started.
@@ -164,7 +165,7 @@ func (c decideCaller) Decider() string {
 
 // Authority is the authority the decider holds: owner for the developer,
 // dispatcher:<dispatch id> for a coordinator, the dispatch of the session
-// whose branch became the merged pull request that accepted the BRIEF.
+// whose branch became the merged pull request that accepted the document.
 func (c decideCaller) Authority() string {
 	if c.Coordinator == nil {
 		return "owner"
@@ -259,7 +260,7 @@ func runWatchDecide(cmd *cobra.Command, args []string) error {
 	}
 	dec, err := d.run()
 	if err != nil {
-		return refuse(err)
+		return refuse(d.withSeedCause(err))
 	}
 	if jsonOut {
 		return clidoc.Encode(out, newWatchDecideDoc(dec))
@@ -360,13 +361,80 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 		return nil, err
 	}
 
-	// Step 4: stop the session and confirm nothing of it is left.
+	// Step 4: the tamper check, before anything changes the session. While
+	// the session runs, a pass here proves nothing about the copy taken
+	// later, but tampering it finds is tampering: the decide is refused with
+	// the session still running.
+	if err := d.tamperCheck(); err != nil {
+		return nil, withSessionNote(err, decideNoteLeftRunning)
+	}
+
+	// Step 5: stop the session and confirm nothing of it is left.
 	if err := d.stop(); err != nil {
 		return nil, err
 	}
 
-	// From here a refusal removes what this run made, and the record stays
-	// undecided.
+	// Steps 6 to 9 run on the stopped session. A refusal there removes what
+	// this run made, leaves the record as it was, and says the session was
+	// stopped.
+	dec, err := d.decideStopped(q, decided)
+	if err != nil {
+		return nil, withSessionNote(err, decideNoteStopped)
+	}
+
+	// Step 10: the mark, then the pins and the seal.
+	d.rec.Decided = dec
+	if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
+		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
+	}
+	d.pinAndSeal(dec.Raiser)
+	d.report(dec)
+	return dec, nil
+}
+
+// The notes a refusal carries about the session it leaves behind.
+const (
+	decideNoteLeftRunning = "the session was left running and nothing was recorded"
+	decideNoteStopped     = "the session was stopped before this refusal, and its record is unchanged"
+)
+
+// withSessionNote adds note to err: a refusal keeps its word, with the note
+// at the end of its detail.
+func withSessionNote(err error, note string) error {
+	var r *decideRefusal
+	if errors.As(err, &r) {
+		return &decideRefusal{Word: r.Word, Detail: r.Detail + "; " + note}
+	}
+	return fmt.Errorf("%w; %s", err, note)
+}
+
+// withSeedCause adds the cause to a store-tampered refusal of a session whose
+// koto store has no config seed: such a store was staged by a niwa older than
+// the seed, and discarding it is the one thing that helps, as watch open and
+// the pass say. The refusal keeps its word and its detail; any other error,
+// and a refusal of a seeded store, is returned as it is.
+//
+// It wraps the whole of run, so it tags both tamper checks: the one before
+// the stop and the one decideStopped makes after it. The cause is still true
+// after the stop. HasSeed reads only whether live/ holds the seed, the stop
+// writes nothing to the store, and niwa never seeds an existing store, so a
+// store with no seed before the stop has none after it, and discarding it is
+// still what clears it. The session note decideStopped adds comes first in
+// the detail, so the refusal still says the session was stopped.
+func (d *decideRun) withSeedCause(err error) error {
+	var r *decideRefusal
+	if !errors.As(err, &r) || r.Word != decideStoreTampered || d.store.Live == "" || d.store.HasSeed() {
+		return err
+	}
+	return &decideRefusal{Word: r.Word, Detail: r.Detail + "; " + d.store.UnseededStoreReason()}
+}
+
+// decideStopped is the part of a decide that runs once the session is
+// stopped: the tamper check again, now on a store and an instance nothing
+// can write, then the copy, the export for accept, and the decision and the
+// answer in decided/. Until the decision is recorded, any error removes
+// decided/ and the export, and the staged record is never written here.
+func (d *decideRun) decideStopped(q openQuestion, decided string) (*watch.DocumentDecision, error) {
 	recorded := false
 	defer func() {
 		if !recorded {
@@ -375,11 +443,11 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 		}
 	}()
 
-	// Step 5: the tamper check on live/.
+	// Step 6: the tamper check, on the stopped session.
 	if err := d.tamperCheck(); err != nil {
 		return nil, err
 	}
-	// Step 6: the copy, and the export for accept.
+	// Step 7: the copy, and the export for accept.
 	if err := d.copyDecided(q); err != nil {
 		return nil, err
 	}
@@ -388,20 +456,12 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 			return nil, err
 		}
 	}
-	// Steps 7 and 8: the decision and the answer, in decided/.
+	// Steps 8 and 9: the decision and the answer, in decided/.
 	dec, err := d.record(q)
 	if err != nil {
 		return nil, err
 	}
 	recorded = true
-
-	// Step 9: the mark, then the pins and the seal.
-	d.rec.Decided = dec
-	if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
-		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
-	}
-	d.pinAndSeal(dec.Raiser)
-	d.report(dec)
 	return dec, nil
 }
 
@@ -776,9 +836,16 @@ func kotoOutcome(code int, err error) string {
 // down; otherwise each process is killed alone. A process of another user
 // can't be listed, and can't write the developer's private store either.
 func (d *decideRun) stop() error {
+	// What the stop did, for a refusal to say: how claude stop went, and
+	// every process a kill was sent to.
+	claudeStop := claudeStopNotRun
+	signalled := map[int]bool{}
 	if safeShortID(d.rec.ShortID) {
 		if err := stopSessionFunc(d.ctx, d.rec.ShortID); err != nil {
+			claudeStop = claudeStopFailed
 			fmt.Fprintf(d.errOut, "niwa watch decide: claude stop %s: %v; checking the processes instead\n", d.rec.ShortID, err)
+		} else {
+			claudeStop = claudeStopRan
 		}
 	}
 	self, _ := decideGetpgid(os.Getpid())
@@ -790,7 +857,7 @@ func (d *decideRun) stop() error {
 			if l != nil {
 				why = l.Err.Error()
 			}
-			return refuseDecide(decideStopUnconfirmed, "the process listing failed (%s), so niwa can't confirm the session stopped; nothing was recorded", why)
+			return refuseDecide(decideStopUnconfirmed, "the process listing failed (%s), so niwa can't confirm the session stopped; %s", why, stopUnconfirmedNote(claudeStop, len(signalled)))
 		}
 		inside := map[int]bool{}
 		for _, dir := range dirs {
@@ -802,7 +869,7 @@ func (d *decideRun) stop() error {
 			return nil
 		}
 		if round >= decideStopRounds {
-			return refuseDecide(decideStopUnconfirmed, "%d process(es) still use %s or its koto store after %d attempts to stop them; nothing was recorded", len(inside), d.rec.InstancePath, decideStopRounds)
+			return refuseDecide(decideStopUnconfirmed, "%d process(es) still use %s or its koto store after %d attempts to stop them; %s", len(inside), d.rec.InstancePath, decideStopRounds, stopUnconfirmedNote(claudeStop, len(signalled)))
 		}
 		groups := map[int]bool{}
 		for pid := range inside {
@@ -819,18 +886,46 @@ func (d *decideRun) stop() error {
 				for _, p := range l.Procs {
 					if g, err := decideGetpgid(p.PID); err == nil && g == pg {
 						killed[p.PID] = true
+						signalled[p.PID] = true
 					}
 				}
 			}
 		}
 		for pid := range inside {
 			if !killed[pid] {
-				_ = decideKillPID(pid)
+				if decideKillPID(pid) == nil {
+					signalled[pid] = true
+				}
 			}
 		}
 		time.Sleep(decideStopSettle)
 	}
 }
+
+// stopUnconfirmedNote says what a stop that couldn't be confirmed did to the
+// session before it gave up: a kill already sent means some of its processes
+// can be gone, so the session is never said to be left as it is then.
+func stopUnconfirmedNote(claudeStop claudeStopOutcome, signalled int) string {
+	switch {
+	case signalled > 0:
+		return fmt.Sprintf("niwa sent SIGKILL to %d of the session's processes before giving up, so some of them can already be gone and the session may be partly stopped; nothing was recorded", signalled)
+	case claudeStop == claudeStopRan:
+		return "claude stop ran, but niwa killed none of the session's processes, so the session may have stopped or may still be running; nothing was recorded"
+	case claudeStop == claudeStopFailed:
+		return "claude stop failed and niwa killed none of the session's processes, so the session may still be running; nothing was recorded"
+	default:
+		return "niwa neither ran claude stop nor killed any of the session's processes, so the session was left as it is; nothing was recorded"
+	}
+}
+
+// claudeStopOutcome is what decide's claude stop call did.
+type claudeStopOutcome int
+
+const (
+	claudeStopNotRun claudeStopOutcome = iota
+	claudeStopRan
+	claudeStopFailed
+)
 
 // groupContained reports whether every listed process in group pg is one
 // of the processes inside.
@@ -843,8 +938,11 @@ func groupContained(l *removal.Listing, pg int, inside map[int]bool) bool {
 	return true
 }
 
-// tamperCheck checks, with the session stopped, that its launch settings
-// are still the ones niwa wrote and its store holds nothing it may not.
+// tamperCheck checks that the session's launch settings are still the ones
+// niwa wrote and its store holds nothing it may not. decide runs it twice:
+// before the stop, so tampering already there refuses with the session
+// untouched, and after it, where a pass holds because nothing can write the
+// instance or live/ any more.
 func (d *decideRun) tamperCheck() error {
 	inst := d.rec.InstancePath
 	merged, err := readReviewSettings(inst)

@@ -44,14 +44,18 @@ const goldenRecordFile = `{
       "authority": "merge-pr",
       "sources": [
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch",
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "unknown_grant": [],
@@ -198,13 +202,17 @@ const futureRecordFile = `{
       "authority": "merge-pr",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "unknown_grant": [],
@@ -527,8 +535,25 @@ func TestAnOlderBuildsRewriteKeepsTheChange(t *testing.T) {
 		if !bytes.Equal(changeMember(t, data), changeMember(t, stored)) {
 			t.Fatalf("rewrite %d changed the change member:\n%s\nwas\n%s", i, changeMember(t, data), changeMember(t, stored))
 		}
-		if !bytes.Equal(data, stored) {
-			t.Fatalf("rewrite %d changed the record:\n%s\nwas\n%s", i, data, stored)
+		// v0.56.0's grant entries predate grant reasons, so its marshal
+		// writes each entry without reason and reason_source and the merge
+		// takes that: the grant member is the one it changes. Every other
+		// member stays byte for byte.
+		got, err := objectMembers(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := objectMembers(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notGrant := func(ms []jsonMember) []jsonMember {
+			return slices.DeleteFunc(slices.Clone(ms), func(m jsonMember) bool { return m.key == "grant" })
+		}
+		if !slices.EqualFunc(notGrant(got), notGrant(want), func(a, b jsonMember) bool {
+			return a.key == b.key && bytes.Equal(a.value, b.value)
+		}) {
+			t.Fatalf("rewrite %d changed the record beyond its grant entries:\n%s\nwas\n%s", i, data, stored)
 		}
 	}
 	// The members the older build doesn't own come through unchanged, so

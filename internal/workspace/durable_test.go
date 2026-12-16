@@ -433,7 +433,7 @@ func TestDurable_StashReportedOnce(t *testing.T) {
 	for _, l := range allLosses(f.scan()) {
 		if l.Kind == LossStash {
 			n++
-			if l.Detail != "1 stash entries" {
+			if l.Detail != "1 stash entry" {
 				t.Errorf("stash detail %q", l.Detail)
 			}
 		}

@@ -87,11 +87,11 @@ var printScrubAllow = []printAllow{
 		why:  "a count niwa computed",
 	},
 	{
-		file: "removal_gate.go", fn: "removalGate.ask", what: "the spare line's reason",
+		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
-		why: "check builds every reason from niwa's own words, and each part that comes from the command " +
+		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
-			"passes scrubGateText where check builds it; scrubbing the whole reason again would reach into the quoted line",
+			"passes scrubGateText where checkEnded builds it; scrubbing the whole reason again would reach into the quoted line",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",
@@ -138,6 +138,11 @@ var printScrubAllow = []printAllow{
 		file: "instance_from_hook.go", fn: "writeReapKeyEnvFile", what: "the env file's export line",
 		args: []string{"config.ReapKeyEnv", "key"},
 		why:  "a constant name, and a key validReapKey checked holds only letters, digits, '_' and '-'",
+	},
+	{
+		file: "reap.go", fn: "reapIdleGrace", what: "the below-floor warning's floor",
+		args: []string{"floor"},
+		why:  "a time.Duration niwa sets, reapIdleGraceFloor; the given value is passed through removal.ScrubEvidence",
 	},
 }
 

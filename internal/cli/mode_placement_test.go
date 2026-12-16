@@ -59,12 +59,40 @@ func placeForReal(t *testing.T) {
 	t.Cleanup(func() { sessionCallerPlace = prev })
 }
 
+// placeForRealRecording is placeForReal that also keeps each attribution
+// Place returns, so a test can check what placed the caller when the command's
+// own output doesn't say.
+func placeForRealRecording(t *testing.T) *[]attribution.Attribution {
+	t.Helper()
+	var placed []attribution.Attribution
+	prev := sessionCallerPlace
+	sessionCallerPlace = func(root string) attribution.Attribution {
+		a := callerplace.Place(root)
+		placed = append(placed, a)
+		return a
+	}
+	t.Cleanup(func() { sessionCallerPlace = prev })
+	return &placed
+}
+
+// agentAncestorDetail is the evidence the faked ancestor walk gives.
+const agentAncestorDetail = "ancestor 4211 is claude"
+
 // agentAncestor makes the ancestor walk find an agent above the caller.
 func agentAncestor(t *testing.T) {
 	t.Helper()
 	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
-		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "ancestor 4211 is claude"}
+		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: agentAncestorDetail}
 	}))
+}
+
+// attachTerminal gives the command a terminal a person could type in, for
+// the rest of the test.
+func attachTerminal(t *testing.T) {
+	t.Helper()
+	prev := openTerminalFunc
+	t.Cleanup(func() { openTerminalFunc = prev })
+	withTerminal("")
 }
 
 // withCoordinator adds modeTestOther as the session that dispatched the
@@ -138,34 +166,50 @@ func (f *modeFixture) noStateFile(t *testing.T) {
 }
 
 // With the session variables removed, from an agent's process tree, mode set
-// is never recorded as a person's: with no caller key it is refused, and with
-// the key the session carries it is recorded as the agent.
+// is never recorded as a person's: with no caller key the ancestor walk
+// places it as an agent and it is refused, and with the key the session
+// carries it is recorded as the agent. withoutAgentVariables unsets each
+// variable rather than blanking it, since Place counts a blank variable as
+// set and would place the caller before it walks.
 func TestModeSetFromAnAgentsTreeWithVariablesRemoved(t *testing.T) {
 	t.Run("no caller key: refused", func(t *testing.T) {
 		f := newModeFixture(t, "auto")
-		placeForReal(t)
+		placed := placeForRealRecording(t)
+		withoutAgentVariables(t)
 		agentAncestor(t)
-		t.Setenv(waitSessionEnv(), "")
+		// A terminal doesn't make it a person: only the ancestry marks the
+		// caller as an agent.
+		attachTerminal(t)
 		for _, value := range []string{"interactive", "auto"} {
 			out, err := f.set(t, value, "--session", modeTestSession, "--json")
 			assertModeRefused(t, err, out, clidoc.ReasonUnboundSession)
 		}
 		f.noStateFile(t)
+		if len(*placed) == 0 {
+			t.Fatal("mode set never placed its caller")
+		}
+		for _, a := range *placed {
+			if a.Kind != attribution.Agent || a.Session != "" || a.Evidence != agentAncestorDetail {
+				t.Errorf("placed as %+v; want an unidentified agent found by the ancestor walk (%q)", a, agentAncestorDetail)
+			}
+		}
 	})
 	t.Run("the session's caller key: recorded as the agent", func(t *testing.T) {
 		f := newModeFixture(t, "auto")
 		f.withCoordinator(t)
 		placeForReal(t)
+		withoutAgentVariables(t)
 		agentAncestor(t)
-		t.Setenv(waitSessionEnv(), "")
+		attachTerminal(t)
 		t.Setenv(config.CallerKeyEnv, modeTestWorkerKey)
 		out, err := f.set(t, "interactive", "--json")
 		if err != nil {
 			t.Fatalf("mode set: %v (%s)", err, out)
 		}
 		doc := decodeModeDoc(t, out)
-		if doc.SetBy != clidoc.ModeSetByAgent || doc.Attribution == nil || doc.Attribution.Kind != attribution.Agent || doc.Attribution.Session != modeTestSession {
-			t.Errorf("document = %+v, want the agent's change", doc)
+		if doc.SetBy != clidoc.ModeSetByAgent || doc.Attribution == nil || doc.Attribution.Kind != attribution.Agent ||
+			doc.Attribution.Session != modeTestSession || doc.Attribution.Evidence != callerplace.EvidenceCallerKey {
+			t.Errorf("document = %+v, want the agent's change, identified by its caller key", doc)
 		}
 	})
 }

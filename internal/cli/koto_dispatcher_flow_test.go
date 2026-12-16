@@ -139,6 +139,9 @@ func TestRetaskWakeKeepsRecordedKotoDispatcher(t *testing.T) {
 // SessionStart hook writes koto's correction for a session with a launch
 // record, and still prints its context when koto can't be reached.
 func TestInstanceContextHookCorrectsKotoDispatcher(t *testing.T) {
+	// A resume runs the authority lookup too, which can read the agent's
+	// session records; keep those under a home of the test's own.
+	testCallerRecordsRoot(t)
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, workspace.StateDir), 0o755); err != nil {
 		t.Fatal(err)

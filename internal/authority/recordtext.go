@@ -78,6 +78,8 @@ func GrantListText(grant []GrantEntry) string {
 // Text is what plain `niwa authority show` prints for a record that exists.
 // Every value in it came through ParseRecord, which refuses control characters
 // and names outside their patterns, so nothing here can paint the terminal.
+// Each grant entry's reason is on its own line after the grant line
+// (ReasonLine), quoted with Go escaping.
 //
 // A grant entry this build can't hold is never printed on the grant line: it
 // goes on its own "not recognised by this niwa" line, so a reader can't
@@ -109,6 +111,7 @@ func (r Record) Text(held string) string {
 	}
 	fmt.Fprintf(&b, "roles: %s\n", roles)
 	fmt.Fprintf(&b, "grant: %s\n", GrantListText(r.Grant))
+	b.WriteString(reasonLines(r.Grant))
 	fmt.Fprintf(&b, "dispatch: %s\n", r.DispatchLine())
 	fmt.Fprintf(&b, "tool servers: %s from %s\n", MCPServersText(r), r.MCPServersSource)
 	if len(r.UnknownGrant) > 0 {

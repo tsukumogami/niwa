@@ -80,19 +80,21 @@ var dispatchLaunch = realDispatchLaunch
 // Which of the three models runs is req.Mode, and nothing here re-derives it.
 //
 // The prompt arrives in two pieces. Body is the developer's text and is the
-// only part a spill may move to a file; Prefix is niwa-authored text (today,
-// the keep-alive arming instruction) that always rides the argv element. They
+// only part a spill may move to a file; Prefix is niwa-authored text (the
+// authority block, and the keep-alive arming instruction when armed) that
+// always rides the argv element. They
 // are kept apart all the way down to here because the caller cannot know
 // whether a spill will happen -- that depends on the composed length -- and
 // once concatenated the distinction cannot be recovered without the exec layer
 // knowing about the keep-alive feature.
 //
-// An empty prompt is rejected before any exec. The check binds to Body, NOT to
-// the composed string: Prefix is a long constant whenever keep-alive is armed,
-// so testing the pair would silently stop rejecting an empty task.
+// A launch with nothing to send is rejected before any exec. An empty Body is
+// a dispatch with no prompt text, which dispatch allows: its Prefix carries
+// the authority block, so the worker still gets niwa's own lines. Only a
+// request with neither half is refused.
 func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 	spec, instanceDir, prefix, body := req.Spec, req.InstanceDir, req.Prefix, req.Body
-	if body == "" {
+	if prefix == "" && body == "" {
 		return fmt.Errorf("dispatch: empty prompt")
 	}
 	// The spill runs BEFORE the assertions below, and this order is the whole
@@ -131,7 +133,7 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 
 	bin, err := exec.LookPath(spec.Binary)
 	if err != nil {
-		return fmt.Errorf("dispatch: %s binary not found in PATH", spec.Binary)
+		return launchBinaryNotFound(spec.Binary)
 	}
 
 	args := buildLaunchArgs(spec, req.Mode, instanceDir, prompt, req.Passthrough)
@@ -167,10 +169,16 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 			if errors.Is(err, exec.ErrWaitDelay) {
 				return nil
 			}
+			var launchErr error
 			if reason := launchFailureReason(errOut.String()); reason != "" {
-				return fmt.Errorf("dispatch: launching %s: %w: %s", spec.Binary, err, reason)
+				launchErr = fmt.Errorf("dispatch: launching %s: %w: %s", spec.Binary, err, reason)
+			} else {
+				launchErr = fmt.Errorf("dispatch: launching %s: %w", spec.Binary, err)
 			}
-			return fmt.Errorf("dispatch: launching %s: %w", spec.Binary, err)
+			if handOffSetupFailure(ctx, err) {
+				return &launchSetupError{err: launchErr}
+			}
+			return launchErr
 		}
 		return nil
 	default:
@@ -181,6 +189,73 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 		// length of the task with nothing on screen.
 		return fmt.Errorf("dispatch: launch mode %d is not a process model this launcher implements", req.Mode)
 	}
+}
+
+// launchSetupError is a launch the host's own setup stopped before the agent
+// could hand off a session or refuse one: the binary isn't on PATH, or the
+// hand-off process couldn't be started, was killed by a signal, or exited
+// with the shell's 126 (found but can't run) or 127 (not found), as a wrapper
+// whose interpreter is missing does. Nothing in it came from the agent, so
+// retrying it on a schedule can't help until the host is fixed. Every other
+// launch error stays plain: a non-zero exit, with or without a reason on
+// stderr, is how Claude Code refuses a launch ("Workspace not trusted"), and
+// an exit that isn't clearly the host's is read as a refusal too.
+//
+// Its text is the wrapped error's, word for word, so a caller that prints
+// the launch error (niwa dispatch does) prints what it always printed.
+type launchSetupError struct {
+	err error
+}
+
+func (e *launchSetupError) Error() string { return e.err.Error() }
+func (e *launchSetupError) Unwrap() error { return e.err }
+
+// launchBinaryNotFound is the setup error for a launch binary that isn't on
+// PATH. The launcher and the watch stages' preflight both return it, so a
+// missing binary reads the same whichever of them finds it.
+func launchBinaryNotFound(binary string) *launchSetupError {
+	return &launchSetupError{err: fmt.Errorf("dispatch: %s binary not found in PATH", binary)}
+}
+
+// lookLaunchBinary is the seam the watch stages' preflight finds the launch
+// binary through. Production wires it to exec.LookPath; a test that stands in
+// for the launcher stands in for this lookup too, since a test host need not
+// have claude on PATH.
+var lookLaunchBinary = exec.LookPath
+
+// preflightLaunchBinary is the check a watch stage makes before it
+// provisions anything: the launch binary has to be on PATH, or the stage
+// fails with the setup error the launch itself would return, with nothing on
+// disk to roll back. The launcher keeps its own check, since PATH can change
+// between the two.
+func preflightLaunchBinary(spec agentplan.LaunchSpec) error {
+	if _, err := lookLaunchBinary(spec.Binary); err != nil {
+		return launchBinaryNotFound(spec.Binary)
+	}
+	return nil
+}
+
+// handOffSetupFailure reports whether runErr, from running the backgrounded
+// hand-off, is the host's setup rather than the agent's answer. A context
+// that is done explains any error, the kill it sends included, so nothing
+// after a cancel is the host's.
+func handOffSetupFailure(ctx context.Context, runErr error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(runErr, &exitErr) {
+		// The process never started: a binary that can't be executed, a
+		// missing interpreter, a bad format.
+		return true
+	}
+	switch exitErr.ExitCode() {
+	case -1: // killed by a signal
+		return true
+	case 126, 127:
+		return true
+	}
+	return false
 }
 
 // runForegroundWorker runs the worker's whole turn in the caller's terminal and

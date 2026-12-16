@@ -676,6 +676,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerAuthorityGateSteps(ctx)
 	registerAuthorityCheckSteps(ctx)
 	registerAuthorityCaptureSteps(ctx)
+	registerAuthorityBlockSteps(ctx)
 	registerAuthorityNeverWiderSteps(ctx)
 	registerAuthorityChangeSteps(ctx)
 	registerAuthorityChangeDispatcherSteps(ctx)
@@ -760,4 +761,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 
 	// --- the over command's contract, answered by stub commands ---
 	registerOverCommandSteps(ctx)
+
+	// --- registry entries a destroy or config unset registry leaves ---
+	registerDestroyRegistrySteps(ctx)
 }

@@ -327,9 +327,11 @@ is attached is what reap checks last.
 
 When reap does reclaim an instance this way it says so on stderr, naming the
 instance and how long its session sat — that line is your notice, and there
-isn't a warning beforehand. Set `NIWA_REAP_IDLE_GRACE` to change the window; it
-takes a duration like `72h`. `niwa destroy <instance>` still works if you'd
-rather not wait.
+isn't a warning beforehand. Set `NIWA_REAP_IDLE_GRACE` to lengthen the window;
+it takes a duration like `72h`. It can't go below the 24-hour default: a
+shorter value is raised to `24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+once on stderr. `niwa destroy <instance>` still works if you'd rather not wait.
 
 One platform caveat. The lock check needs `flock`, which niwa has on Linux and
 macOS and not on Windows. Without it niwa can't tell a finished session from a

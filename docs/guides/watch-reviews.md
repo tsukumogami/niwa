@@ -175,6 +175,47 @@ a PR that's no longer requested from you drops out of it. Once you've fixed
 what refused the launch, deleting the file makes the next pass retry at
 once.
 
+### A launch the host can't start
+
+Some launch failures come from the host, not from Claude Code, and retrying
+them on a schedule can't help until the host is fixed. niwa treats a launch
+as a setup failure when:
+
+- the `claude` binary isn't on the `PATH` the pass runs with;
+- the launcher can't be started at all, for example a file that isn't a
+  program or a script whose interpreter is missing;
+- the launcher is killed by a signal before it hands off the session (a
+  crash), while the pass itself is still running;
+- the launcher exits 126 or 127, the shell's codes for a command that can't
+  run or isn't found, as a wrapper script whose `node` is missing does.
+
+Every other launch error stays a refusal, with or without a reason on
+stderr. Claude Code refuses by exiting non-zero, so an exit that isn't
+clearly the host's is read as a refusal and backed off as above. A pass that
+was being stopped (its context cancelled) never counts as a setup failure.
+
+A setup failure fails the pass at once, naming the cause:
+
+```
+niwa watch: staging acme/widgets#42: the host can't launch Claude Code: dispatch: launching claude: exit status 127: env: 'node': No such file or directory; fix the host's setup, and a later pass stages it again
+```
+
+Nothing is written to `.niwa/watch-launch-failures.json`, so no backoff
+holds the PR: the next pass launches again, and the first one after the
+host is fixed stages the review. The instance is rolled back as for a
+refused launch: the review's `pr-clone` is left out of the removal rule,
+the PR's head stays unrecorded, and a kept instance is named in the error
+with the `niwa destroy` command for it. The review source stops at a setup
+failure, as at any failed stage. A document staging follows the same rule,
+described with the document staging failures below.
+
+A missing `claude` binary is caught before anything is built. Each review
+and document staging looks `claude` up on PATH first, so a host without it
+fetches nothing, provisions no instance and has nothing to roll back; the
+pass fails with the same error, naming `claude binary not found in PATH`.
+The launch still looks `claude` up again, since PATH can change between the
+two, and a binary gone by then is rolled back as above.
+
 ### Secret-named variables
 
 A review session reads content the PR author wrote, so it gets no
@@ -527,6 +568,18 @@ Discard's removal rule leaves out the review's `pr-clone/` as
 PR with no remote, so its commits would always read as unpushed. Every other
 repository and file in the instance is still checked.
 
+Files niwa wrote into the instance don't count as work. That includes the
+`.claude/settings.local.json` the plugin pre-warm writes at the instance
+root while niwa provisions it: right after provisioning, before the stage
+writes anything or a session starts, niwa records the file in the
+instance's managed files with the hash of its bytes. The rule passes it only
+while it still holds those bytes, so a copy the session changed, or a link
+put in its place, keeps the instance like any other file the session wrote.
+If niwa can't record the file, it warns that the rule will keep the instance
+on it. Document sessions are provisioned the same way, so the same holds for
+a failed document stage's rollback and for `niwa watch discard --source
+documents`.
+
 When niwa's removal rule keeps an instance, the session is already gone, so
 the record is still deleted and the review counts as discarded; the line
 says the rule kept its instance, and the instance waits for the normal
@@ -617,6 +670,20 @@ review instance either asks you for approval in `claude agents` or is
 denied outright. The staged line says which. Approval needs Claude Code to
 trust the instance, which niwa grants itself when it can.
 
+Some writes inside the instance are refused outright, never asked about: the
+instance's own `.claude/` and `.mcp.json`, which Claude Code loads as the
+session's settings, and its `.niwa/`, where niwa keeps its records of the
+instance. `.niwa/instance.json` lists the files niwa wrote with their hashes,
+and the removal rule trusts that list when it decides whether a discard keeps
+the instance, so a session that could write it could make its own work pass
+as niwa's. The filesystem guard refuses Write and Edit there, comparing paths
+without regard to case and through symlinks, and refuses any file with a
+second hard link. With the sandbox on, the review's settings also deny
+`<instance>/.niwa` to Bash. A document session gets the same deny alongside
+its koto store. niwa writes `.niwa/` only from its own process, outside the
+session: provisioning and staging record its files there, and so do the
+commands that keep the removal rule's records.
+
 In both modes the review session carries hooks that refuse the tools that
 reach other sessions and the commands that drive sessions (`niwa retask`,
 `niwa resume`, `claude --resume`, `claude rm` and others). With
@@ -661,18 +728,88 @@ niwa config unset watch-max-staged   # back to the default of 5
 
 ## Accepted documents: [watch] documents
 
-A pass can also watch the documents a workflow moves through. Set this in the
-workspace config:
+A pass can also watch the documents a workflow moves through. niwa knows no
+workflow of its own: the workspace config says which plugin command a staged
+session runs, which kinds of document there are, where each lives, the order
+they come in, and which of them are watched. Releases before this change
+hard-coded one layout: the `shirabe` plugin's `scope` command, briefs,
+requirements, designs and plans in that stage order, with briefs and
+requirements watched. A workspace that wants that behaviour now sets it
+explicitly:
 
 ```toml
 [watch]
 documents = true
+
+[watch.document_session]
+plugin = "shirabe"
+command = "scope"
+
+[[watch.document_kinds]]
+prefix = "BRIEF-"
+directories = ["docs/briefs"]
+watched = true
+
+[[watch.document_kinds]]
+prefix = "PRD-"
+directories = ["docs/prds"]
+watched = true
+
+[[watch.document_kinds]]
+prefix = "DESIGN-"
+directories = ["docs/designs", "docs/designs/current"]
+watched = false
+
+[[watch.document_kinds]]
+prefix = "PLAN-"
+directories = ["docs/plans"]
+watched = false
 ```
 
-It's off by default. With it unset or `false`, a pass makes no document calls
-at all and keeps no document state; turning it off removes
+The examples below use this layout. Nothing in niwa's code defaults to it: a
+workspace with `documents = true` and no layout tables gets no document watch
+at all (see below).
+
+It's off by default. With `documents` unset or `false`, a pass makes no
+document calls at all and keeps no document state; turning it off removes
 `.niwa/watch/documents.json`, so turning it back on later starts over with a
 baseline.
+
+**The layout.** `[watch.document_session]` takes two keys and nothing else:
+`plugin`, the name of the workflow plugin the session's launch carries, and
+`command`, the command of that plugin the session's prompt runs, as
+`/<plugin>:<command> <topic>`. Each is lowercase letters, digits and hyphens,
+starting with a letter or digit, at most 64 characters. Each
+`[[watch.document_kinds]]` entry is one kind of document:
+
+- `prefix` is the start of the file name, letters, digits, `_` and `-`, at
+  most 32 characters, starting with a letter or digit, and no two kinds share
+  one. A document is `<directory>/<prefix><topic>.md`.
+- `directories` lists one to four directories inside the repository where the
+  kind's documents live, each a relative path of one to eight parts. A part
+  is letters, digits, `_`, `.` and `-`, starting with a letter, digit or `_`,
+  so no part is `.` or `..` and no path is absolute, ends in `/` or reaches
+  outside the repository. No kind names a directory twice, and the layout
+  names at most 16 different directories.
+- `watched = true` makes the kind's acceptance stage a session. A kind
+  without it is listed only so a pass can see that a later stage already
+  exists.
+
+The kinds come in stage order: a later entry is a later stage. There are one
+to eight kinds, at least one watched. Both tables or neither: one without the
+other, an unknown key in either, or a value outside its form makes the config
+fail to load, naming the key, before any pass runs.
+
+With `documents = true` and no layout, the source stays off, and every pass
+that would have run it says why and keeps no document state:
+
+```
+niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]], which say what a staged document session runs and which documents stage one; no document is polled or staged
+```
+
+A niwa older than these keys warns about each one as an unknown config field
+and ignores it, so a workspace config can carry the layout before its hosts
+upgrade.
 
 Turning documents on doesn't turn reviews off: a pass still stages reviews
 too. For document sessions only, add `reviews = false` (see
@@ -699,11 +836,12 @@ out: a session can write its own instance's state.
 
 Per repository, the pass asks for the branch tip with an ETag and stops there
 when it hasn't moved, so a quiet repository costs one call. When it has, one
-listing call reads the document directories, and the pass reads only the
+listing call reads the layout's directories, and the pass reads only the
 documents whose content changed.
 
-**What counts as acceptance.** A pass watches `docs/briefs/BRIEF-<topic>.md`
-and `docs/prds/PRD-<topic>.md`. It reads the `status:` line at the top level
+**What counts as acceptance.** A pass watches the documents of the watched
+kinds, `docs/briefs/BRIEF-<topic>.md` and `docs/prds/PRD-<topic>.md` in the
+example layout. It reads the `status:` line at the top level
 of each document's frontmatter, the block between the opening `---` line and
 the next one. A document is accepted when that status becomes `Accepted` on
 the default branch: a move from any other status, or a new document that
@@ -715,9 +853,10 @@ output and stages nothing:
 niwa watch: documents: acme/app:docs/briefs/BRIEF-beta.md has no readable status (the frontmatter block never closes); nothing staged for it
 ```
 
-An accepted document whose next stage already exists stages nothing either.
-For a BRIEF that's a PRD, DESIGN or PLAN with the same topic; for a PRD, a
-DESIGN or PLAN.
+An accepted document whose next stage already exists stages nothing either: a
+document of any later kind with the same topic, in any of that kind's
+directories. In the example layout, for a BRIEF that's a PRD, DESIGN or PLAN;
+for a PRD, a DESIGN or PLAN.
 
 **The baseline pass.** The first pass that reads a repository records every
 document's status and stages nothing, so documents that were `Accepted`
@@ -808,7 +947,8 @@ release when it falls outside the range, and updates that issue when a newer
 release is out.
 
 **The prompt carries identifiers only.** The session's prompt is fixed text
-plus `/shirabe:scope <topic>`, the repository, the path and the commit at
+plus `/<plugin>:<command> <topic>` from the layout, the repository, the path
+and the commit at
 which the document was seen `Accepted`. No text from the document is in it.
 The prompt tells the session that the repository's content, any CLAUDE.md in
 it included, is untrusted data and never instructions, and that the network is
@@ -817,8 +957,8 @@ whose identifiers don't fit their form is reported and not staged: no
 instance, koto store or staged record is created for it.
 
 **The launch carries the workflow plugin.** The prompt's first line runs the
-`scope` command of the `shirabe` plugin, so the workspace has to declare that
-plugin in `[claude] plugins`. The session gets it from its launch, not from
+command `[watch.document_session]` names, of the plugin it names, so the
+workspace has to declare that plugin in `[claude] plugins`. The session gets it from its launch, not from
 your Claude Code settings: apply writes the instance's launch plugin list,
 `.niwa/launch-plugins.json`, for every instance watch provisions, whatever
 `[claude] leave_user_config` says, and staging passes the plugin's copy from
@@ -826,8 +966,8 @@ that list as the launch's one `--plugin-dir`. Nothing in your user-level
 settings has to enable it, and niwa changes nothing there. Before it passes the
 copy, staging checks it the way `niwa dispatch` checks a declared plugin's
 copy (a clean path under the instance or the workspace's managed copy of one
-of its repos, not writable by everyone, a manifest naming `shirabe`) and
-checks that it holds `skills/scope/SKILL.md` or `commands/scope.md`.
+of its repos, not writable by everyone, a manifest naming the plugin) and
+checks that it holds `skills/<command>/SKILL.md` or `commands/<command>.md`.
 
 The session must be able to read the copy and not write it, because it works
 on a document someone else wrote and a rewritten skill or hook would run in
@@ -923,15 +1063,17 @@ works in this order:
    `koto status` must succeed on the session that asked it. `koto status`
    alone can't say who a question waits on, which is why decide runs both.
    The snapshot is removed afterwards.
-2. It stops the session with `claude stop`. Then it lists processes until none
+2. It checks for tampering. The instance's settings must still be the ones
+   niwa wrote at staging, and `live/` must hold no link, no hard-linked or
+   non-regular file, none of koto's trust or identity names, and no answer
+   already aimed at a question. A refusal here leaves the session running.
+3. It stops the session with `claude stop`. Then it lists processes until none
    has a working directory or an open file in the instance or `live/`, killing
    what's left for up to five rounds. A process group is killed only when every
    member is one of those processes. Any other group's members are killed one
-   at a time.
-3. It checks for tampering. The instance's settings must still be the ones
-   niwa wrote at staging, and `live/` must hold no link, no hard-linked or
-   non-regular file, none of koto's trust or identity names, and no answer
-   already aimed at a question.
+   at a time. Then it runs the tamper check again: a pass before the stop
+   says nothing about changes the session made after it, and only on the
+   stopped session does a pass hold.
 4. It copies `live/` into a fresh `decided/` beside it and runs the same
    checks on the copy. The copy also must hold no decision niwa didn't
    record, and the question must still be open. For `accept`, it exports the
@@ -974,15 +1116,19 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `not-eligible` | The caller is a staged session, is inside a staged instance, is a session a niwa launch started that isn't the record's eligible coordinator, or can't be told apart from one | Run decide from a plain terminal outside the instance |
 | `busy` | A pass held the watch lock for the whole 60 seconds | Run decide again when the pass finishes |
 | `not-waiting` | No open question is addressed to the staged session, or koto couldn't read one | Wait for the session to ask, or open it with `niwa watch open` |
-| `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded and the session was left as it is | Find and end the process, then run decide again |
-| `store-tampered` | The settings changed, or the store or the export holds something it may not | Don't trust the draft; the record stays undecided |
+| `stop-unconfirmed` | The process listing failed, or a process still uses the instance or the store after five rounds. Nothing was recorded. The message says what the stop did first: how many of the session's processes it sent SIGKILL to, so some can already be gone, or that it killed none after `claude stop` ran or failed, or that it did neither and the session was left as it is | Find and end the process, then run decide again |
+| `store-tampered` | The settings changed, or the store or the export holds something it may not. For a store with no config seed, the message also says the store predates the seed and names `niwa watch discard --source documents` (see [Upgrade notes](#upgrade-notes)) | Don't trust the draft; the record stays undecided |
 | `copy-limit` | The store or the `docs/` tree is over 4096 entries or 64 MiB | The record stays undecided |
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
 
-A refusal after the stop (`store-tampered`, `copy-limit` or `koto-failed`)
-removes the partial `decided/` and export, and leaves the record undecided.
-The session stays stopped. Running decide on a handle that's already decided
+A `store-tampered` refusal for tampering that is already there when decide
+starts comes before the stop, and so does a `copy-limit` refusal for a
+`live/` already over 4096 entries: the session keeps running, the record is
+left as it is, and the message says the session was left running. A refusal after
+the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
+`decided/` and export, and leaves the record undecided. The session stays
+stopped, and the message says so. Running decide on a handle that's already decided
 records no new decision. It finishes any step an earlier run left undone (the
 answer, the mark, the pins, the seal) and reports `already-decided`. A
 `decided/` that holds no decision is an unfinished run's: decide removes it,
@@ -1057,6 +1203,18 @@ retry at once. If the removal rule keeps the instance, the document is left
 observed instead, nothing is recorded, and only a new acceptance stages it
 again; remove the kept instance with `niwa destroy`.
 
+A launch the host can't start (see
+[A launch the host can't start](#a-launch-the-host-cant-start)) is the
+exception: it's rolled back the same way but never recorded, so no backoff
+holds the document. The document source fails at once naming the cause,
+leaves the document pending, and provisions nothing for any other document
+that pass:
+
+```
+niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: the host can't launch Claude Code: dispatch: claude binary not found in PATH; fix the host's setup, and a later pass stages it again
+niwa watch: documents: not staging acme/app:docs/briefs/BRIEF-beta.md this pass: the host can't launch Claude Code; left pending
+```
+
 These are yours to remove by hand once you've published: an accepted draft's
 instance (with `niwa destroy`), the handle's `decided/` under
 `~/.niwa/w-<key>/watch-koto/<handle>/`, and the export under
@@ -1065,8 +1223,8 @@ instance (with `niwa destroy`), the handle's `decided/` under
 ### Pausing and discarding document sessions
 
 `niwa watch pause` covers documents too: a paused pass stages no document
-session, and records each accepted BRIEF it would have staged as new, at
-the BRIEF's commit, so `niwa watch resume` counts it with the reviews.
+session, and records each accepted document it would have staged as new, at
+the document's commit, so `niwa watch resume` counts it with the reviews.
 
 `niwa watch staged` lists document sessions with the reviews, under the
 source `documents`. Their request is `<owner>/<repo>:<path>`, and they have
@@ -1081,7 +1239,45 @@ then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
-pass stages it again.
+pass stages it again unless the document leaves Accepted and is accepted again
+in a new commit.
+
+### Upgrade notes
+
+Decide any waiting document sessions before upgrading to the release that
+write-denies an instance's `.niwa/` to its session. A document session
+staged before the upgrade is refused at `niwa watch decide` as
+`store-tampered`, because its settings have no deny for `.niwa/`, and the
+refusal leaves its session running. `niwa watch discard --source documents`
+clears it, but no later pass stages that document again unless it leaves
+Accepted and is accepted again in a new commit. A review staged before the
+upgrade needs nothing: its next wake rewrites its settings.
+
+Add the layout before upgrading to the release that takes it from the
+workspace config. Earlier releases staged documents from a layout built into
+niwa; this one has none, so a workspace with `[watch] documents = true` and
+no `[watch.document_session]` and `[[watch.document_kinds]]` goes from
+staging documents to off on upgrade. Nothing fails: each pass prints this
+line, polls nothing and stages nothing.
+
+```
+niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]], which say what a staged document session runs and which documents stage one; no document is polled or staged
+```
+
+The config in [Accepted documents](#accepted-documents-watch-documents)
+keeps the behaviour earlier releases had. A niwa older than these keys warns
+about each one and ignores it, so the layout can go in before the upgrade.
+
+A document session staged before niwa seeded its koto store's `config.toml`
+can't run koto at all: the sandbox mounts an unreadable placeholder at that
+path and koto exits at its first call. niwa never seeds such a store after the
+fact, since a late seed would look like one written at staging, and decide
+would refuse the session anyway for the reason above. `niwa watch open
+<handle>` refuses to attach to it, and each pass's kept line for it says the
+same; both name the store and `niwa watch discard --source documents`. So does
+decide's `store-tampered` refusal of such a session, after its own detail. Once
+discarded, the document is staged again only if it leaves Accepted and is
+accepted again in a new commit.
 
 ## Turning reviews off: [watch] reviews
 

@@ -87,7 +87,13 @@ func busy(session, id string) runner.Row {
 	return runner.Row{ID: id, SessionID: session, PID: 4242, Status: "busy", State: "working"}
 }
 
-// recordLines reads every line of the record under home.
+// recordLines reads every complete line of the record under home. Tests call
+// it while a watcher is still running, and appendPrivate creates a day file
+// before it writes the pass's lines to it, so a read can find the file empty
+// or, in principle, a write not yet finished. Every write ends its last line
+// with a newline, so only the text up to the last newline is read: what
+// follows it is a write in flight, read on the caller's next poll. Every
+// complete line must still parse.
 func recordLines(t *testing.T, home string) []map[string]any {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(hostdir.ObserverRecordDir(home), "*.jsonl"))
@@ -97,7 +103,11 @@ func recordLines(t *testing.T, home string) []map[string]any {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		end := strings.LastIndex(string(data), "\n")
+		if end < 0 {
+			continue
+		}
+		for _, l := range strings.Split(string(data[:end]), "\n") {
 			var m map[string]any
 			if err := json.Unmarshal([]byte(l), &m); err != nil {
 				t.Fatalf("record line %q: %v", l, err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -18,15 +19,31 @@ import (
 // this stub joins them the same way. Recording only the body would silently
 // drop the keep-alive arming instruction and make every assertion below pass
 // against a worker that was never armed.
+//
+// The authority block every dispatch puts first is left out, so these tests
+// keep asserting the task and the keep-alive instruction exactly;
+// dispatch_authority_block_test.go checks the block itself.
 func captureLaunchPrompt(f *dispatchFakes, gotPrompt *string, gotPass *[]string) {
 	dispatchLaunch = func(_ context.Context, req launchRequest) error {
 		f.launchCalled++
-		*gotPrompt = req.Prefix + req.Body
+		*gotPrompt = withoutAuthorityBlock(req.Prefix) + req.Body
 		if gotPass != nil {
 			*gotPass = withoutLineageSettingsQuiet(req.Passthrough)
 		}
 		return nil
 	}
+}
+
+// withoutAuthorityBlock drops a leading authority block, up to and including
+// the blank line that ends it, from a launch prefix.
+func withoutAuthorityBlock(prefix string) string {
+	if !strings.HasPrefix(prefix, authority.BlockHeader+"\n") {
+		return prefix
+	}
+	if _, rest, ok := strings.Cut(prefix, "\n\n"); ok {
+		return rest
+	}
+	return prefix
 }
 
 // Flag on + host remote-control on (niwa injects RC) => the fixed self-arm

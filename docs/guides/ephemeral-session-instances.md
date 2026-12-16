@@ -307,6 +307,20 @@ session mapping, and removes a mapped instance only when all three hold:
 - its session is **deleted** by the liveness rule, and
 - the removal rule finds nothing in the unit that exists nowhere else.
 
+Files niwa wrote into the instance don't count as work. That includes the
+`.claude/settings.local.json` the plugin pre-warm writes at the instance
+root while niwa provisions it. Right after `niwa dispatch` or the
+session-start hook provisions an instance, before anything else writes there
+and before a session works in it, niwa records the file in the instance's
+managed files with the hash of its bytes. The rule passes the file only while
+it still holds those bytes, so a copy a session changed, or a link put in its
+place, keeps the instance like any other file the session wrote. The same
+record lets a failed dispatch's rollback remove an instance that holds
+nothing else. A later `niwa apply` in the instance keeps the record while the
+file still holds those bytes and never deletes the file; once the file has
+changed, the record goes and the rule keeps the instance on it. If niwa
+can't record the file, it warns that the rule will keep the instance on it.
+
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the
 same removal rule (see
@@ -1044,9 +1058,14 @@ scratch directory and the credential-helper read at files it wrote.
 where its reap finds the jobs root, `~/.niwa/`, the credential-helper read,
 the Codex store and the programs it runs, and none of the denies above bind
 that reap. `NIWA_REAP_IDLE_GRACE` sets the idle grace the Codex rule and the
-worktree sweep use, 24 hours by default; niwa accepts any positive duration
-there, so a smaller value shortens the window before a session reads as gone.
-The reap this list protects is one niwa runs with the person's environment,
+worktree sweep use, 24 hours by default. The default is also its floor: a
+positive duration under `24h` is raised to `24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+to stderr once per process, so an agent can't shorten the window before a
+session reads as gone. A value that doesn't parse, or isn't positive, falls
+back to `24h` with no warning. A longer value is used as given, so an agent
+can still lengthen the window and keep its own instance longer; that only
+keeps more, and `niwa destroy` removes it. The reap this list protects is one niwa runs with the person's environment,
 and that environment is outside the agent's reach only while the shell
 startup files and niwa's binary are denied too.
 
@@ -1400,10 +1419,22 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   it has one; the line then names the worktree directory);
 - `NIWA_SESSION_IDS`, the session ids niwa maps to that instance,
   space-separated, empty when there are none;
+- `NIWA_REMOVE_SESSIONS_ENDED`, `1` when every session mapped to the path has
+  ended, and empty otherwise. Only `reap` and `retire` ever set it, and only
+  from their own liveness read: at least one session is mapped to the path,
+  whatever made the mapping (dispatch or the SessionStart hook), and each one
+  reads gone on all three facts the removal rule reads. A unit `retire` lets go
+  on its mark gets an empty value, since its sessions are stopped rather than
+  gone, and so does every other step. A live session, or one whose state can't
+  be read, keeps the instance before the command runs at all. niwa sets the
+  value before any name from `env`, so the same name in niwa's own environment
+  never reaches the command, and `env` can't list it. A command that reads it
+  should treat anything other than exactly `1` as "not known to have ended";
 - each name in `env` that is set in niwa's environment.
 
-`env` gets the same load-time refusals as the other session lists, and a
-`timeout` that doesn't parse or isn't positive is refused at load.
+`env` gets the same load-time refusals as the other session lists (a name
+starting `NIWA_` among them), and a `timeout` that doesn't parse or isn't
+positive is refused at load.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read

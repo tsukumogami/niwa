@@ -165,10 +165,14 @@ func openStagedReview(ctx context.Context, out io.Writer, root, handle string, c
 	}
 
 	// A document session has no pull request whose freshness could retire
-	// it: a live one is opened as it is.
+	// it: a live one is opened as it is, unless its koto store was staged
+	// before the config seed, which no attach can make work.
 	if rec.IsDocument() {
-		release()
 		label := rec.Owner + "/" + rec.Repo + ":" + rec.Path
+		if _, store, ok := documentStoreFor(root, handle, rec); ok && !store.HasSeed() {
+			return fmt.Errorf("watch open: not opening the document session for %s (handle %s): %s", label, handle, store.UnseededStoreReason())
+		}
+		release()
 		if !safeShortID(rec.ShortID) {
 			fmt.Fprintf(out, "niwa watch: the document session for %s is live; its session id wasn't captured, so open it from claude agents\n", label)
 			return nil
