@@ -1,0 +1,92 @@
+---
+schema: plan/v2
+status: Active
+execution_mode: single-pr
+split_mode_source: none
+tracking_level: none
+upstream: docs/designs/DESIGN-pass-on-authority.md
+milestone: "Passing on an authority without holding it"
+step_count: 7
+---
+
+# PLAN: Pass-on authority
+
+## Status
+
+Active
+
+## Scope Summary
+
+The design adds a pass-on right that a person gives a session: the session may grant a named authority, such as `merge-pr`, to the work it dispatches, without holding that authority itself. The right lives in a new `pass_on` member of the authority record, is read only from the workspace-root copy, is counted by the dispatcher walk when it caps a child's grant (never as held), and marks the passed entries with the `pass-on:dispatcher` and `pass-on:lineage` sources.
+
+This plan covers the whole design in one pull request: giving the right at dispatch and in place, taking it away, the refusals that keep it person-only and one hop, the read-back in `show` and `check`, the lineage and mixed-dispatcher cases, compatibility with the v0.57.0 reader, and the guide.
+
+## Decomposition Strategy
+
+Walking skeleton. Step 1 runs one real case end to end: a person dispatches a coordinator with `--pass-on merge-pr`, the coordinator dispatches a worker with `--grant merge-pr`, and `niwa authority check` shows the worker holding `merge-pr` while the coordinator doesn't. That one run crosses the dispatch flag, the record writer, the resolver's passable set and child share, the never-wider cap, `CurrentGrant`'s live walk and the check read-back. Each later step adds one behaviour a person can see on top of it: removal, refusals, read-back, deeper lineage, older-reader safety and the guide.
+
+## Steps
+
+### Step 1: a worker dispatched by a pass-on coordinator holds merge-pr while the coordinator doesn't
+
+**Goal**: A person who runs `niwa dispatch --pass-on merge-pr` gets a coordinator that holds nothing but can dispatch a worker with `--grant merge-pr`, and that worker holds `merge-pr` while the coordinator still doesn't. This is the walking skeleton: it crosses the dispatch flag, the authority record writer, the grant resolver's passable set and child share, the dispatch-time never-wider cap, the live dispatcher walk in `CurrentGrant`, and `niwa authority check`'s read-back, all on one real run in a workspace whose ceiling allows `merge-pr` at level `autonomous`. Removing the right, giving it in place, the `person-only` and other refusals, `show` output, grandchildren and older-release compatibility are left out or hard-coded.
+
+**Acceptance Criteria**:
+
+- [ ] From the workspace root, as a person, `niwa dispatch <task> --detach --pass-on merge-pr` with no `--grant` exits 0 and launches the coordinator.
+- [ ] After that dispatch, the coordinator's authority record at the workspace root (under `.niwa-lineage-authority/`) has a `pass_on` member naming `merge-pr` and an empty `grant`.
+- [ ] From inside the coordinator's instance, `niwa dispatch <task> --detach --grant merge-pr` exits 0 and launches a worker, where the same dispatch from a coordinator dispatched with no `--pass-on` is still refused at authority resolution with "authority merge-pr (requested by --grant) is wider than the dispatcher's grant".
+- [ ] `niwa authority check --json --session <worker session> -C <worker instance> --point merge-pr` exits 0 with `"state": "bound"`, a `grant` entry for `merge-pr` whose `sources` is exactly `["pass-on:dispatcher"]`, and the `merge-pr` point answering decider `session`.
+- [ ] `niwa authority check --json --session <coordinator session> -C <coordinator instance> --point merge-pr` exits 0 with `"state": "bound"`, an empty `grant`, and the `merge-pr` point answering decider `person`, author exclusion `on`, with a source ending in `needs merge-pr`; the coordinator's check never reports `merge-pr` held at any point in the run.
+- [ ] A session dispatched by a person with plain `--grant merge-pr` and no `--pass-on` still checks with a `merge-pr` entry sourced `dispatch` and decider `session`, exactly as before this step.
+
+**Check**: Add a functional scenario (for example in `test/functional/features/authority-pass-on.feature`, using the `coordinator-lands` authority fixture and fake claude sessions as `authority-never-wider.feature` does) that runs `niwa dispatch hello-task --detach --pass-on merge-pr` from the workspace root, then `--grant merge-pr` from inside the dispatch instance, then `niwa authority check --json --session <id> -C {instance} --point merge-pr` for each of the two sessions. Run it with `make build-test && NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_PATHS=features/authority-pass-on.feature go test -v -count=1 -run TestFeatures ./test/functional/...` and see the scenario pass, with the worker's document showing the `pass-on:dispatcher` entry with decider `session`, and the coordinator's showing an empty grant with decider `person` and `needs merge-pr`.
+
+**Dependencies**: None
+
+**Files**: `internal/authority/record.go`, `internal/authority/check.go`, `internal/authority/current.go`, `internal/cli/grant_resolve.go`, `internal/cli/dispatch.go`, `internal/cli/dispatch_authority.go`, `test/functional/features/authority-pass-on.feature`
+
+### Step 2: taking the right away makes the worker read merge-pr as not held
+
+**Goal**: A person can give a running coordinator the right to pass `merge-pr` on with `niwa authority change --session <id> --add-pass-on merge-pr`, and take it away with `--remove-pass-on merge-pr`. Removal reaches the worker it dispatched on the worker's next read, with nothing written to the worker; the right counts only when the coordinator's workspace-root copy carries it, and a worker whose dispatchers can't be walked never holds a passed authority.
+
+**Acceptance Criteria**:
+
+- [ ] A person runs `niwa authority change --session <coordinator> --add-pass-on merge-pr` on a running coordinator dispatched with no grant and no right; it exits 0, and the coordinator's own `niwa authority check --point merge-pr` still reports merge-pr not held.
+- [ ] After that in-place change, the coordinator's `niwa dispatch --grant merge-pr` is accepted, and the worker's `niwa authority check --point merge-pr` reports merge-pr held.
+- [ ] A change carrying only `--add-pass-on` or only `--remove-pass-on`, with no `--add`, `--remove` or `--level`, is accepted as a change on its own rather than refused as an empty request.
+- [ ] A person then runs `niwa authority change --session <coordinator> --remove-pass-on merge-pr`; it exits 0, and the worker's next `niwa authority check --point merge-pr` reports merge-pr not held, though nobody touched the worker and its record file is byte-identical to what it was before the removal.
+- [ ] Running the same `--remove-pass-on merge-pr` again reports no change, and the worker still reads merge-pr as not held.
+- [ ] `niwa authority show` on the coordinator lists one history entry for the in-place give and one for the removal, each naming the right's authority, `person` as who, and when; the no-change repeat adds no entry.
+- [ ] With the right written into the coordinator's instance copy of its record only (its workspace-root copy carries none), the coordinator's `niwa dispatch --grant merge-pr` is refused as wider than the dispatcher and nothing is launched; and a worker already holding merge-pr through a right that only the instance copy still carries reads merge-pr as not held.
+- [ ] While the coordinator still carries the right, a worker holding merge-pr through it reads merge-pr as not held when its dispatchers can't be established (its lineage entry unreadable), so the record-alone answer never holds a passed authority.
+
+**Check**: A functional scenario in `test/functional/features/authority-pass-on.feature`, tagged `@pass-on` and run with `make build-test` then `NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@pass-on go test -v -count=1 -run TestFeatures ./test/functional/...`: a person dispatches a coordinator with no grant, runs `niwa authority change --session <coordinator> --add-pass-on merge-pr`, has the coordinator run `niwa dispatch --grant merge-pr`, and sees the worker's `niwa authority check --point merge-pr` report held; the scenario records the worker's record file bytes, runs `niwa authority change --session <coordinator> --remove-pass-on merge-pr`, then sees the worker's `niwa authority check --point merge-pr` report not held and the worker's record file byte-identical to the recorded bytes.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/cli/authority_change.go`, `internal/authority/change.go`, `internal/cli/grant_resolve.go`, `internal/authority/current.go`, `test/functional/features/authority-pass-on.feature`, `test/functional/authority_pass_on_steps_test.go`
+
+### Step 3: a session asking for the right, or past its bounds, is refused with the right word
+
+person-only, caller-unplaced, self-change, past-ceiling, past-dispatcher and the outside-the-grant-ceiling refusal fire in the documented order, at dispatch and in place, with nothing written.
+
+### Step 4: show and check say what a session may pass on
+
+check --json carries pass_on and may_pass_on, show prints a May pass on line and a live held-now line for passed entries, and the change notice names the passable set.
+
+### Step 5: passed authorities behave right one level further down and across two dispatchers
+
+a grandchild given merge-pr onward holds it as pass-on:lineage and loses it when the right goes, a dispatcher that holds plus one that passes together allow it, and the carrier may add merge-pr to a running child.
+
+### Step 6: v0.57.0 reads the carrier and its workers as holding nothing more
+
+frozen v0.57.0 reader tests show the carrier valid and holding nothing, passed entries never held, the member kept on rewrite, and a review niwa watch stages carrying no right.
+
+### Step 7: the authority guide explains the pass-on right
+
+docs/guides/authority-grants.md covers who gives the right, its bounds, one hop, removal, show and check output, the level a coordinator needs, mixed-version hosts and the root-copy exposure.
+
+## Implementation Sequence
+
+The steps run in order. After step 2, steps 3, 4 and 5 don't depend on each other and can be taken in any order; step 6 follows step 5 and step 7 comes last. The plan's owner details step 3 after step 2's work reaches its terminal, and each later step the same way, in a commit that touches only this plan.
