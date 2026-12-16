@@ -376,9 +376,9 @@ type LaunchRecordEntry struct {
 // symlink, not a regular file, another owner, a mode other than 0600, an
 // open refused for any reason but the file's absence), doesn't parse, or
 // whose name isn't a dispatch id, is listed with its error and no record
-// rather than left out, so a caller can say which file it skipped. A file that fails the file checks carries
-// ErrLaunchRecordUnchecked. Temporary files from an interrupted write are
-// ignored.
+// rather than left out, so a caller can say which file it skipped. A file
+// that fails the file checks carries ErrLaunchRecordUnchecked. Temporary
+// files from an interrupted write are ignored.
 func ListLaunchRecords(root string) ([]LaunchRecordEntry, error) {
 	entries, err := os.ReadDir(LaunchDir(root))
 	if errors.Is(err, fs.ErrNotExist) {
