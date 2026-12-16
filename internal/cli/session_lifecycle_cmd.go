@@ -329,7 +329,7 @@ func runSessionApply(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("niwa: error: re-syncing content into worktree %s: %w", sessionID, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), state.WorktreePath, &setup)
-	refreshIgnoredBaseline(cmd.ErrOrStderr(), instanceRoot, sessionID, state.WorktreePath, append(written, delivered...))
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), instanceRoot, sessionID, state.WorktreePath, slices.Concat(written, delivered))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "session: applied %s at %s\n", sessionID, state.WorktreePath)
 	printWorktreeContentFiles(cmd, written)

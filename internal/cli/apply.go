@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -376,7 +377,7 @@ func runApplyWorktreeScope(cmd *cobra.Command, scope *workspace.ApplyScope) erro
 		return fmt.Errorf("re-syncing content into worktree %s: %w", target.WorktreePath, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), target.WorktreePath, &setup)
-	refreshIgnoredBaseline(cmd.ErrOrStderr(), target.InstanceRoot, state.SessionID, state.WorktreePath, append(written, delivered...))
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), target.InstanceRoot, state.SessionID, state.WorktreePath, slices.Concat(written, delivered))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "apply: converged worktree at %s\n", target.WorktreePath)
 	printWorktreeContentFiles(cmd, written)
