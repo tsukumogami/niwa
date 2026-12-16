@@ -76,7 +76,7 @@ func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err erro
 		if policy, _, perr := loadAuthorityPolicy(r.v.Root); perr == nil {
 			now = authority.HeldAuthorities(grantResolver{root: r.v.Root, policy: policy}.grant(*rec))
 		}
-		text := authority.NoticeHolding(*rec, now)
+		text := authority.Notice(*rec, now)
 		if len(text) > maxLen {
 			return errNothingPending
 		}

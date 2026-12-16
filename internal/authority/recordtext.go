@@ -83,13 +83,13 @@ func GrantListText(grant []GrantEntry) string {
 // goes on its own "not recognised by this niwa" line, so a reader can't
 // mistake it for something held. A record stored in a later schema version
 // holds nothing, and says so on its first line.
-func (r Record) Text() string { return r.TextHolding("") }
-
-// TextHolding is Text with, for a changed record, a "held now" line before
-// the history giving what the session holds under the policy as it stands
-// (CurrentGrant's answer, rendered by the caller). An empty held leaves the
-// line out.
-func (r Record) TextHolding(held string) string {
+//
+// For a changed record, held is a "held now" line printed before the
+// history, giving what the session holds under the policy as it stands
+// (CurrentGrant's answer, rendered by the caller): the record alone can't
+// say, since a removal scrubs role sources from its grant. An empty held
+// leaves the line out.
+func (r Record) Text(held string) string {
 	var b strings.Builder
 	if r.NewerVersion != "" {
 		fmt.Fprintf(&b, "dispatch record: newer version %s; grant none\n", r.NewerVersion)

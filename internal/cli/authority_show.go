@@ -367,7 +367,7 @@ watchdog, 2 usage.`,
 func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	if !jsonOut {
 		if ans.Found {
-			fmt.Fprint(w, ans.Record.TextHolding(showHeldNow(ans)))
+			fmt.Fprint(w, ans.Record.Text(showHeldNow(ans)))
 			if ans.Record.NewerVersion == "" {
 				fmt.Fprintln(w, authority.PermissionModeText(showLaunchPermission(ans)))
 			}

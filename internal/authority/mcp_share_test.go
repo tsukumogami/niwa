@@ -80,8 +80,8 @@ func TestParseRecord_PreServerRecordReadsUnrecorded(t *testing.T) {
 	if !r.HoldsAllMCPServers() || r.MCPServers != nil {
 		t.Fatalf("servers = %v from %q, want every declared one from unrecorded", r.MCPServers, r.MCPServersSource)
 	}
-	if !strings.Contains(r.Text(), "tool servers: every declared server from unrecorded\n") {
-		t.Errorf("text does not read the default back:\n%s", r.Text())
+	if !strings.Contains(r.Text(""), "tool servers: every declared server from unrecorded\n") {
+		t.Errorf("text does not read the default back:\n%s", r.Text(""))
 	}
 	b, err := r.MarshalJSON()
 	if err != nil {

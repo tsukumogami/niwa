@@ -224,7 +224,7 @@ func TestRecordedHeld(t *testing.T) {
 
 func TestChangeText(t *testing.T) {
 	rec := heldByTwoRoles()
-	if strings.Contains(rec.Text(), "changes, oldest first") {
+	if strings.Contains(rec.Text(""), "changes, oldest first") {
 		t.Error("an unchanged record prints a history")
 	}
 	auto := Autonomous
@@ -236,7 +236,7 @@ func TestChangeText(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.Change.Dropped = 3
-	text := rec.TextHolding("close-issue (role closer)")
+	text := rec.Text("close-issue (role closer)")
 	for _, want := range []string{
 		"held now: close-issue (role closer)\n",
 		"roles held: closer, reviewer\n",
@@ -256,18 +256,15 @@ func TestChangeText(t *testing.T) {
 	}
 }
 
-func TestNoticeHolding_NamesWhatARoleGrants(t *testing.T) {
+func TestNotice_NamesWhatARoleGrants(t *testing.T) {
 	p := twoRoles()
 	rec := heldByTwoRoles()
 	if _, err := Apply(&rec, ChangeRequest{Remove: []Authority{MergePR}}, changeAt, personAtTerminal); err != nil {
 		t.Fatal(err)
 	}
-	// The record alone lost close-issue's role source; the live answer
-	// still holds it.
-	if text := Notice(rec); !strings.Contains(text, "Authorities held now: cut-release\n") {
-		t.Errorf("record-only notice:\n%s", text)
-	}
-	text := NoticeHolding(rec, HeldAuthorities(CurrentGrant(p, rec, nil)))
+	// The record alone lost close-issue's role source; the live answer,
+	// which the caller passes, still holds it.
+	text := Notice(rec, HeldAuthorities(CurrentGrant(p, rec, nil)))
 	for _, want := range []string{
 		"Roles: closer, reviewer\n",
 		"Authorities held now: close-issue, cut-release\n",

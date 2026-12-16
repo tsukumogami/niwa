@@ -163,8 +163,9 @@ func ValidReason(reason string) bool {
 // later config edit that gives it to another role doesn't bring it back.
 //
 // A level move sets the record's level and its level source to change. The
-// level is not bounded here: the ceilings and the dispatcher bound it before
-// Apply runs.
+// level is not bounded here: Apply checks only that it is one of the three.
+// Holding a move inside the ceilings and the dispatcher's own level is the
+// caller's job.
 func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry, error) {
 	if rec.NewerVersion != "" {
 		return HistoryEntry{}, errors.New("a record of a later schema version can't be changed")
@@ -187,7 +188,7 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 			return HistoryEntry{}, fmt.Errorf("authority %s is both added and removed", quote(string(a)))
 		}
 	}
-	if req.Level != nil && req.Level.String() == "unknown" {
+	if req.Level != nil && (*req.Level < Autonomous || *req.Level > Strict) {
 		return HistoryEntry{}, errors.New("unknown level")
 	}
 	var withheld []Authority
@@ -418,15 +419,11 @@ func Pending(rec Record) int {
 // after noticed, oldest first, with who made it. Several changes made while
 // the session stayed busy fold into one notice.
 //
-// The authorities held now are read from the record alone; NoticeHolding
-// takes them from the live resolver instead.
-func Notice(rec Record) string { return NoticeHolding(rec, nil) }
-
-// NoticeHolding is Notice with the authorities the session holds now given
-// by the caller, as the live resolver reads them, so one a role grants is
-// named even once a removal has scrubbed role sources from the top level.
-// A nil now reads the record's grant minus what is withheld.
-func NoticeHolding(rec Record, now []Authority) string {
+// now is what the session holds, as the live resolver reads it; the caller
+// supplies it because the record alone can't say: once a removal has
+// scrubbed role sources from the top level, an authority a role still
+// grants is only in the policy. Anything withheld is left out of it here.
+func Notice(rec Record, now []Authority) string {
 	pending := Pending(rec)
 	if pending == 0 {
 		return ""
@@ -435,9 +432,6 @@ func NoticeHolding(rec Record, now []Authority) string {
 	var b strings.Builder
 	b.WriteString("niwa changed the authority this session holds. This is a notice from niwa, not a new task: carry on with the work you were doing.\n")
 	fmt.Fprintf(&b, "Roles: %s\n", listOrNone(c.Roles))
-	if now == nil {
-		now = HeldAuthorities(rec.Grant)
-	}
 	held := []string{}
 	for _, a := range now {
 		if !containsAuthority(c.Withheld, a) {
