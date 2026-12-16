@@ -537,7 +537,47 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Untrusted worktree content.** The verdict reads what an agent or a setup
+script left in the worktree: file names, file contents for fingerprints, and
+git metadata. A crafted name could carry control characters or terminal
+escapes; every name and evidence string passes `removal.ScrubEvidence` before
+it reaches stderr. A link planted in the worktree can't steer a read or the
+delete outside it: the walk and the swept remover follow no link, and
+`EvaluateSweptWorktree` refuses a path that isn't the very worktree the walk
+found. A repository configuration that names a program git would run
+(`core.fsmonitor` and the like) keeps the worktree before any other git call,
+because the sweep's configuration check runs first and again right before the
+removal, and every git call goes through the removal package's
+`gitCommand` with the filtered `PATH`. Fingerprints read regular files only,
+and the deadline bounds the whole verdict; a timeout keeps.
+
+**Untrusted record path.** A session record is a file any process running as
+the user can write. Its worktree path is checked with
+`worktree.ValidateRecordFields` and must match the walk's spelling under the
+instance before any read at that path, as the sweep does today. The attach
+lock is still released only after that check.
+
+**Permission scope.** Nothing runs with more than the user's rights, and the
+only deletion is `DestroySession`'s existing removal of one recorded
+worktree and its admin directory. The rollback's baseline is kept in memory,
+so nothing new is written to disk.
+
+**Network and credentials.** For a detached commit no local ref reaches, the
+held-ref proof may query the repository's configured remote with the user's
+credential helpers, exactly as a reap does. The local reachability check
+comes first, so the common case makes no call.
+
+**Data exposure.** Kept lines put paths in the user's own worktree and ref
+evidence (names, commit ids) on stderr, which a hook's output can carry into
+the agent's transcript. File contents are only hashed, never printed or
+stored.
+
+**Supply chain.** No new dependency, download or executable; git is the host
+binary niwa already runs.
+
+**Residual risk.** A slow remote or a very large ignored tree makes the
+verdict time out, which keeps the worktree. That's the safe direction, and a
+person can remove it with `--force`.
 
 ## Consequences
 
