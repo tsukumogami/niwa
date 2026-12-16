@@ -528,6 +528,9 @@ the wrong shape for a team's rule about who decides.
   removed with it (rollback, reap, destroy); `niwa reset` of a dispatched
   instance removes it too, after which the instance reports no record
   (R23).
+  Amended by `docs/prds/PRD-authority-change-in-place.md`: a person, or
+  the session that dispatched it, may change a running session's grants
+  and level in place, and resume and reset restore the record.
 - **R19. Dispatch says what it resolved.** Every dispatch that launches a
   worker prints exactly one stderr line of the form
   `niwa dispatch: authority level <level> from <source>; grant <list>`,
@@ -1161,7 +1164,8 @@ Unchanged behaviour
   Workspaces bundle authorities into roles but can't invent new ones
   (R3). Teardown of an instance is the likeliest next authority and is
   left to the work that gates it.
-- **Changing a grant while its session runs** (R18).
+- **Changing a grant while its session runs** (R18). Since taken up by
+  `docs/prds/PRD-authority-change-in-place.md`.
 - **Declaring a ceiling in this project's own workspace config.** Because
   an absent ceiling grants nothing, no workspace can grant merge, close or
   release until its config says so. Adding R8a's `[authority]` table to
