@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A dispatched session's named authorities and level are resolved once, at
   launch, and the authority-grants requirements hold that record fixed for
@@ -25,7 +25,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-authority-change-in-place](docs/briefs/BRIEF-authority-change-in-place.md); carried in Absorbed Brief.
 
