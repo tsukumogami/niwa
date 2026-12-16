@@ -1044,9 +1044,14 @@ scratch directory and the credential-helper read at files it wrote.
 where its reap finds the jobs root, `~/.niwa/`, the credential-helper read,
 the Codex store and the programs it runs, and none of the denies above bind
 that reap. `NIWA_REAP_IDLE_GRACE` sets the idle grace the Codex rule and the
-worktree sweep use, 24 hours by default; niwa accepts any positive duration
-there, so a smaller value shortens the window before a session reads as gone.
-The reap this list protects is one niwa runs with the person's environment,
+worktree sweep use, 24 hours by default. The default is also its floor: a
+positive duration under `24h` is raised to `24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+to stderr once per process, so an agent can't shorten the window before a
+session reads as gone. A value that doesn't parse, or isn't positive, falls
+back to `24h` with no warning. A longer value is used as given, so an agent
+can still lengthen the window and keep its own instance longer; that only
+keeps more, and `niwa destroy` removes it. The reap this list protects is one niwa runs with the person's environment,
 and that environment is outside the agent's reach only while the shell
 startup files and niwa's binary are denied too.
 

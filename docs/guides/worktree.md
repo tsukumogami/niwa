@@ -331,7 +331,10 @@ dispatch` and `niwa watch`, is the backstop for a subagent that ended without a
 entered a hook-made worktree and never left. It removes an unchanged hook-made
 worktree once the Claude Code session that asked for it has ended, and never
 while the worktree is younger than the reap idle grace (`NIWA_REAP_IDLE_GRACE`,
-a day by default).
+a day by default). A day is also the floor: a shorter value is raised to
+`24h`, and niwa prints
+`niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`
+once on stderr.
 
 How it tells the session has ended depends on what the hook saw. When the
 session had a Claude Code job entry (a background worker, listed in the Agent

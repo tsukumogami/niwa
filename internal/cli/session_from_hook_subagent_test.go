@@ -233,6 +233,7 @@ func TestAutomaticTeardown_RequiresFingerprints(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 
 	st := createAgentWorktree(t, f, testAgentID, filepath.Join(t.TempDir(), "gone.jsonl"))
@@ -387,6 +388,7 @@ func TestSweepHookWorktrees(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 	dir := t.TempDir()
 
@@ -435,6 +437,7 @@ func TestSweepHookWorktrees_OptedOutInstance(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
 	defer resetSessionCreateFlags(t)
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "1h")
 
 	st := createAgentWorktree(t, f, testAgentID, filepath.Join(t.TempDir(), "gone.jsonl"))
