@@ -1804,6 +1804,13 @@ them. In the block's order, they say:
    gates still decide each guarded step; a gate refusal goes back to the
    parent as a report, not as a refusal of the parent.
 
+Put plainly, the immediate parent's word is full authority for the session.
+Two parties can override it. The parent's own parent does so by directing
+the parent, so a grandparent's word reaches the worker through its parent,
+never around it. The person running the sessions can override it directly.
+That authority stays bounded the same way: it reaches no further than the
+parent's own grant, and the gates still decide every guarded step.
+
 ### The `Parent:` line
 
 The line is read from the check answer's `parent` object (see [The
@@ -1925,9 +1932,10 @@ The block, `show` and `check` all read the instance's authority record,
 `.niwa/authority.json`, and the grant resolver reads the copy dispatch keeps
 at the workspace root under `.niwa-lineage-authority/`. As
 [What to deny the agent writes to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)
-stands today, its list names `~/.niwa/`, the workspace root's `.niwa/`, every
-instance other than the agent's own (their `.niwa/` included) and the root's
-`.niwa-launch/session-state/`. It doesn't name the agent's own instance's
+stands today, its list names, among other places, `~/.niwa/`, the workspace
+root's `.niwa/`, every instance other than the agent's own (their `.niwa/`
+included) and the root's `.niwa-launch/session-state/`; those are a sample,
+and that section has the full list. It doesn't name the agent's own instance's
 `.niwa/authority.json`, and it doesn't name the root copies under
 `.niwa-lineage-authority/`. So a sandbox set up from that list still lets a
 session rewrite its own record, and with it the grant, level and reasons its
@@ -2100,7 +2108,11 @@ The same record's `grant` under `show --json`:
 ]
 ```
 
-And a bound `check --json` answer whose dispatch gave `merge-pr` a reason:
+And a bound `check --json` answer whose dispatch gave `merge-pr` a reason.
+The reason comes from niwa's test fixtures, to show how a given reason
+appears; no route writes one yet (see [Where a reason is written: the open
+choices](#where-a-reason-is-written-the-open-choices)), so on a real worker
+today every entry reads `"reason": ""` and `"reason_source": "none"`:
 
 ```json
 "grant": [
