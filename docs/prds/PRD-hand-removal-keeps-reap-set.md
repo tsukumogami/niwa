@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   `niwa cleanup` and an unforced `niwa destroy` judge an instance with the
   hand-removal scan, which reads less than the removal rule reap uses. A
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-hand-removal-keeps-reap-set.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -190,7 +190,7 @@ before it fetches a new head into the clone, so a commit niwa fetched is
 never read as the reviewer's.
 
 **R8. Unlisted directories.** Destroying a workspace, and destroying an
-empty workspace root, read every directory directly under the root that
+empty workspace root (one niwa lists no instance under), read every directory directly under the root that
 niwa doesn't list as an instance before removing the root. A directory
 holding a held item, or a file that isn't provisioning output, keeps the
 root: the command refuses, names each such directory and its held items,
@@ -200,7 +200,8 @@ output goes with the root, as today.
 
 **R9. Terminal confirmation.** Typing the instance name at a terminal no
 longer confirms past a held item: on default flags, destroy refuses held
-items at a terminal exactly as it does without one, and prints no
+items at a terminal as it does without one (apart from R11's last line),
+and prints no
 instance-name prompt. Two confirmations stay as they are: choosing an
 instance from the pick at a root, and the workspace name `--workspace`
 asks for (typed, or given with `--confirm`). They confirm the target, and
