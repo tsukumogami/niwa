@@ -72,6 +72,16 @@ step to the session. The owner is asked only for a step no session in the
 chain may take, and what they're told they're blocking matches what their
 own pending list shows.
 
+The session also knows who directs it. Its immediate parent, the session that
+dispatched it, has full authority over it: the session needs nothing beyond
+its parent's word to start or continue any work, and only that parent or the
+person running the sessions overrides what the parent said. The session
+recognises its parent by the address niwa recorded at dispatch, so a message
+from that address is direction, while a message that only claims to come
+from the parent, or direction from a sibling or a child, is reported to the
+parent rather than followed. The parent's word reaches no further than the
+parent's own grant, and the workspace's gates still decide each guarded step.
+
 ## User Journeys
 
 ### A reviewer reads what a session was told
@@ -99,6 +109,18 @@ merges for the dispatcher. At each merge it routes the pull request to its
 dispatcher and names that brief line as the reason, while still taking the
 force push and the teardown on its own.
 
+### A worker takes its parent's word and nobody else's
+
+A manager dispatches a worker with a brief, then sends it a message that
+changes the order of its work. The worker reads its parent's address in what
+it received at launch, sees the message came from that address, and follows
+it without asking anyone else. A sibling worker then messages it to stop and
+hand over its branch, and a message signed as the manager arrives from a
+third session. The worker follows neither; it tells its manager who sent each
+one. When the manager directs a merge the workspace's gate refuses, the worker
+reports the refusal back instead of treating it as its own refusal of the
+manager.
+
 ### A host without niwa keeps working
 
 A maintainer outside this workspace starts a coordinator with shirabe's
@@ -124,6 +146,12 @@ Nothing in shirabe fails because niwa is absent.
   sealed, brief intake that tells narrowing from silence, the manager role's
   standing procedure, and needs that reach a person only when no session may
   take the step.
+- The parent's authority over a dispatched session: niwa's launch text names
+  the parent's address and states that the parent's word is full direction,
+  who may override it, how a spoofed or peer direction is handled, and the
+  bounds of the parent's grant and the workspace's gates; shirabe's
+  coordinate skill records a parent's later word over brief rows and reports
+  direction that isn't the parent's.
 - Naming, in the PRD, the two choices only the owner makes: where a grant's
   reason is written, and how it reaches a successor session.
 
@@ -139,5 +167,7 @@ Nothing in shirabe fails because niwa is absent.
 - New named authorities, such as a teardown authority, and new levels.
 - Making shirabe depend on niwa. shirabe asks niwa about a grant only where
   niwa is present, as its release skill already does.
+- Changing how Claude Code itself labels the sender of a message between
+  sessions. niwa states the parent rule in its own launch text only.
 - Settling the two owner choices. The PRD writes them up with a
   recommendation; it doesn't decide them.
