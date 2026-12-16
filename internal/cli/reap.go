@@ -69,6 +69,10 @@ var idleGraceWarnOut io.Writer = os.Stderr
 // can replace it with a fresh one; a sync.Once can't be reset.
 var idleGraceFloorWarning = &sync.Once{}
 
+// idleGraceGivenMax caps how much of the given NIWA_REAP_IDLE_GRACE value the
+// below-floor warning prints. A value that parses as a duration is short.
+const idleGraceGivenMax = 64
+
 // reapIdleGrace resolves the grace period, honoring NIWA_REAP_IDLE_GRACE.
 //
 // The override exists because the default is a judgment about how people work
@@ -89,7 +93,10 @@ func reapIdleGrace() time.Duration {
 	}
 	if floor := reapIdleGraceFloor; d < floor {
 		idleGraceFloorWarning.Do(func() {
-			fmt.Fprintf(idleGraceWarnOut, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n", env, floor, floor)
+			// The given value came from the environment, which the session
+			// being judged can set, so it is scrubbed before it is printed.
+			fmt.Fprintf(idleGraceWarnOut, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n",
+				removal.ScrubEvidence(env, idleGraceGivenMax), floor, floor)
 		})
 		return floor
 	}

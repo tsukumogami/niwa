@@ -139,6 +139,11 @@ var printScrubAllow = []printAllow{
 		args: []string{"config.ReapKeyEnv", "key"},
 		why:  "a constant name, and a key validReapKey checked holds only letters, digits, '_' and '-'",
 	},
+	{
+		file: "reap.go", fn: "reapIdleGrace", what: "the below-floor warning's floor",
+		args: []string{"floor"},
+		why:  "a time.Duration niwa sets, reapIdleGraceFloor; the given value is passed through removal.ScrubEvidence",
+	},
 }
 
 // printViolation is one print site that hands on an argument the check
