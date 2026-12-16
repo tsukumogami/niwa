@@ -46,7 +46,7 @@ var (
 const (
 	dispatchLevelFlagUsage   = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
 	dispatchGrantFlagUsage   = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
-	dispatchGrantReasonUsage = "give the reason for an authority this dispatch names with --grant, as <authority>=<text>; repeatable, once per authority, and optional. The session sees the text as operator text in its authority block, and show and check print it, so never put a credential in it. A reason grants nothing"
+	dispatchGrantReasonUsage = "give the reason for an authority this dispatch names with --grant, as <authority>=<text>; repeatable, once per authority, and optional. Unlike --grant it doesn't split on commas: a comma stays in the text. The session sees the text as operator text in its authority block, and show and check print it, so never put a credential in it. A reason grants nothing"
 	dispatchRoleFlagUsage    = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
 	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
 	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
