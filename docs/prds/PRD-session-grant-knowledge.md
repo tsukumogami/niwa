@@ -319,9 +319,11 @@ applies only where niwa is present and answers; R19 covers the rest.
   tsukumogami/shirabe#2138's and #2273's effect on grant use.)
 - **R12. Brief intake keeps rules whole.** A trailing source citation in
   parentheses stays attached to the sentence before it, as that row's
-  source, rather than becoming its own row. The fixture brief in the
-  acceptance criteria passes intake and the handover check with no row ended
-  by hand (a person or agent closing a row outside the intake step).
+  source, rather than becoming its own row, and the row caps count rows after
+  that merge. A brief over the cap only because its citations were counted
+  as rows passes intake and the handover check with no row ended by hand (a
+  person or agent closing a row outside the intake step); a brief still over
+  the cap after the merge stops at the cap, as it does today.
   (Resolves tsukumogami/shirabe#2273 and #2138.)
 - **R13. Inferred rules are labelled and reviewable.** Every inferred row
   carries its kind: standing rule, one-time step, or state snapshot. The
@@ -591,9 +593,13 @@ criterion says otherwise):
   rule row saying merges need a person holds no merge (R11).
 - [ ] Brief intake of a line ending in `(source, date)` writes one row whose
   source is that citation (R12).
-- [ ] A fixture brief of exactly 200 rule sentences, 160 of them ending in a
-  citation naming two rule files, passes intake and the handover check with
-  no row ended by hand (R12).
+- [ ] A fixture brief that is over the 60-row inferred cap only when its
+  trailing citations count as rows of their own passes intake and the
+  handover check with no row ended by hand. A fixture brief of exactly 200
+  rule sentences, 160 of them ending in a citation naming two rule files,
+  reads as 200 rows rather than 360; its first intake on an empty record
+  writes 60 rows and stops at the cap, naming the other 140, as intake does
+  for any brief over the cap (R12).
 - [ ] Every inferred row in a record carries one of the three kinds, the
   start report lists the unconfirmed ones, and a row confirmed after one
   start isn't listed at the next; the same holds for a retired row, and a
