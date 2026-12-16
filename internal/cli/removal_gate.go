@@ -129,6 +129,14 @@ func (g *removalGate) active() bool {
 // way (destroy lists every reason an instance is kept before it refuses). With
 // no command declared it allows without starting anything.
 func (g *removalGate) check(path string, sessionIDs []string) (allowed bool, reason string) {
+	return g.checkEnded(path, sessionIDs, false)
+}
+
+// checkEnded is check with the sessions-ended bit the command is told as
+// NIWA_REMOVE_SESSIONS_ENDED. Only reap and retire pass true, and only from
+// their own liveness read (sessionsEnded); every other step goes through
+// check, which passes false.
+func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (allowed bool, reason string) {
 	if !g.active() {
 		return true, ""
 	}
@@ -157,7 +165,7 @@ func (g *removalGate) check(path string, sessionIDs []string) (allowed bool, rea
 	if timeout > remaining {
 		timeout = remaining
 	}
-	return g.exec(strings.TrimSpace(g.cfg.Command), timeout, path, sessionIDs)
+	return g.exec(strings.TrimSpace(g.cfg.Command), timeout, path, sessionIDs, ended)
 }
 
 // ask is check for a caller that only needs the answer: when the path is
@@ -167,7 +175,12 @@ func (g *removalGate) check(path string, sessionIDs []string) (allowed bool, rea
 // it, since scrubbing the whole reason again would reach into the quoted
 // line.
 func (g *removalGate) ask(path string, sessionIDs []string) bool {
-	allowed, reason := g.check(path, sessionIDs)
+	return g.askEnded(path, sessionIDs, false)
+}
+
+// askEnded is ask with the sessions-ended bit, as checkEnded.
+func (g *removalGate) askEnded(path string, sessionIDs []string, ended bool) bool {
+	allowed, reason := g.checkEnded(path, sessionIDs, ended)
 	if !allowed {
 		fmt.Fprintf(g.out, "niwa: kept %s: %s\n", scrubGateText(filepath.Base(path), 80), reason)
 	}
@@ -177,12 +190,12 @@ func (g *removalGate) ask(path string, sessionIDs []string) bool {
 // exec runs command once through runConfiguredCommand. It returns true when
 // the command exited 0, and otherwise false with the reason the spare line
 // prints. Stdin is /dev/null, and stdout and stderr share one bounded tail.
-func (g *removalGate) exec(command string, timeout time.Duration, path string, sessionIDs []string) (bool, string) {
+func (g *removalGate) exec(command string, timeout time.Duration, path string, sessionIDs []string, ended bool) (bool, string) {
 	output := &tailBuffer{max: maxRemovalGateOutputBytes}
 	run := runConfiguredCommand(configuredCommand{
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, configuredCommandPATH(g.workspaceRoot)),
+		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, configuredCommandPATH(g.workspaceRoot)),
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,
@@ -218,8 +231,10 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 // environment reaches it. PATH goes first, so a PATH the workspace lists is
 // dropped as already seen. NIWA_SESSION_IDS carries only ids that are
 // well-formed session ids, space-separated, and is empty when niwa maps no
-// session to the path.
-func removalGateEnv(declared []string, path, step string, sessionIDs []string, commandPATH string) []string {
+// session to the path. NIWA_REMOVE_SESSIONS_ENDED is "1" when ended
+// and empty otherwise; it is added before the declared names, so a value of
+// the same name in niwa's own environment never reaches the command.
+func removalGateEnv(declared []string, path, step string, sessionIDs []string, ended bool, commandPATH string) []string {
 	var env []string
 	seen := map[string]bool{}
 	add := func(name, value string) {
@@ -242,6 +257,11 @@ func removalGateEnv(declared []string, path, step string, sessionIDs []string, c
 	add("NIWA_REMOVE_PATH", path)
 	add("NIWA_REMOVE_STEP", step)
 	add("NIWA_SESSION_IDS", strings.Join(ids, " "))
+	endedValue := ""
+	if ended {
+		endedValue = "1"
+	}
+	add(config.BeforeRemoveSessionsEndedEnv, endedValue)
 	for _, name := range declared {
 		if v, ok := os.LookupEnv(name); ok {
 			add(name, v)

@@ -474,14 +474,21 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 //
 // Command runs under sh -c from the workspace root with stdin empty and a
 // fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP,
-// NIWA_SESSION_IDS, and each name in Env that is set in niwa's environment.
-// Timeout bounds one run, "10s" when empty. The command has the trust level of
-// a hook the workspace configuration installs.
+// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, and each name in Env that is
+// set in niwa's environment. NIWA_REMOVE_SESSIONS_ENDED is "1" only when a
+// reap or retire found every session mapped to the path gone, and empty
+// otherwise; Env can't list it. Timeout bounds one run, "10s" when empty. The
+// command has the trust level of a hook the workspace configuration installs.
 type SessionBeforeRemoveConfig struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
 }
+
+// BeforeRemoveSessionsEndedEnv is the variable niwa's removal rule sets for
+// the before_remove command. Only niwa sets it; [session.before_remove].env
+// can't list it, as it can't list any name starting NIWA_.
+const BeforeRemoveSessionsEndedEnv = "NIWA_REMOVE_SESSIONS_ENDED"
 
 // TimeoutDuration returns the per-run timeout. The load refused a value that
 // doesn't parse or isn't positive, so anything else reads as the default.
