@@ -94,8 +94,9 @@ The session is then told: niwa stops it if it is idle or waiting on a person,
 and wakes it with a notice of the change, as niwa retask would, in the same
 session. "notice delivered" means it was told. "notice pending: <word>" means
 it couldn't be told now (busy, held for a person, or a retask state word);
-the change stands, and the next niwa retask carries the notice ahead of its
-prompt. Each change is told once.
+the change stands, and the session's next niwa wake (niwa retask, a niwa
+watch or observer wake, or niwa resume) carries one notice of every pending
+change, in order, ahead of its prompt. Each change is told once.
 
 --json prints one niwa.authority.change/v1 document, or a niwa.refusal/v1
 document on a refusal.

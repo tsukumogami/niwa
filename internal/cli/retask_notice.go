@@ -40,25 +40,43 @@ func (r *retaskRun) noticePending() bool {
 	if id == "" {
 		return false
 	}
-	rec, found, err := workspace.ReadAuthorityCopy(r.v.Root, id)
+	return authorityNoticePending(r.v.Root, id)
+}
+
+// authorityNoticePending reports whether the dispatch's record, read from
+// the workspace root's copy without the record's lock, holds a change its
+// session hasn't been told of. A record that is missing or can't be read
+// holds none.
+func authorityNoticePending(root, dispatchID string) bool {
+	rec, found, err := workspace.ReadAuthorityCopy(root, dispatchID)
 	return err == nil && found && authority.Pending(rec) > 0
 }
 
-// takeNotice is the core's notice step: under the record's lock (taken
-// inside the instance lock the core holds, the one lock order every writer
-// uses), it composes the notice of every change the worker hasn't been told
-// of and advances change.noticed past them in both copies of the record. The
-// notice is "" when nothing is pending, when the record can't be read or
-// rewritten (err says why; the notice then stays pending for a later wake),
-// or when the notice and the caller's prompt together wouldn't fit one
-// argument (maxLen), which leaves it pending too.
+// takeNotice is the core's notice step: takeAuthorityNotice for the
+// worker's launch record, under the instance lock the core holds.
+func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err error) {
+	return takeAuthorityNotice(r.v.Root, r.v.InstancePath, r.noticeDispatchID(), maxLen)
+}
+
+// takeAuthorityNotice takes the notice of every change a dispatch's session
+// hasn't been told of. The caller holds the instance lock: the record's lock
+// is taken inside it, the one lock order every writer uses. Under it, the
+// notice is composed and change.noticed advances past those changes in both
+// copies of the record. The retask core (retask, watch, the observer and
+// authority change's own wake) and niwa resume are the wakes that call it.
+// The notice is "" when dispatchID is empty, when nothing is pending, when
+// the record can't be read or rewritten (err says why; the notice then
+// stays pending for a later wake), or when the notice and the caller's
+// prompt together wouldn't fit one argument (maxLen), which leaves it
+// pending too.
 //
 // undo puts noticed back where it was, and is nil when nothing was taken. It
 // only moves noticed back if no other writer moved it since, so a rollback
-// never hides a change made after the advance.
-func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err error) {
-	id := r.noticeDispatchID()
-	if id == "" {
+// never hides a change made after the advance. A wake calls it when its
+// launch doesn't happen or can't be confirmed: telling a session twice is
+// safer than losing a change.
+func takeAuthorityNotice(root, instancePath, dispatchID string, maxLen int) (notice string, undo func(), err error) {
+	if dispatchID == "" {
 		return "", nil, nil
 	}
 	prev, advanced := 0, 0
@@ -66,15 +84,15 @@ func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err erro
 	// reads it, so an authority a role grants is named after a removal has
 	// taken role sources off the record's top level. A policy that can't be
 	// read leaves the notice to the record's own grant. It is loaded only
-	// once a notice is known to be pending, so a plain retask reads no
-	// config.
-	err = rewriteAuthorityRecordFunc(r.v.Root, r.v.InstancePath, id, func(rec *authority.Record) error {
+	// once a notice is known to be pending, so a wake with nothing pending
+	// reads no config.
+	err = rewriteAuthorityRecordFunc(root, instancePath, dispatchID, func(rec *authority.Record) error {
 		if authority.Pending(*rec) == 0 {
 			return errNothingPending
 		}
 		now := authority.HeldAuthorities(rec.Grant)
-		if policy, _, perr := loadAuthorityPolicy(r.v.Root); perr == nil {
-			now = authority.HeldAuthorities(grantResolver{root: r.v.Root, policy: policy}.grant(*rec))
+		if policy, _, perr := loadAuthorityPolicy(root); perr == nil {
+			now = authority.HeldAuthorities(grantResolver{root: root, policy: policy}.grant(*rec))
 		}
 		text := authority.Notice(*rec, now)
 		if len(text) > maxLen {
@@ -93,7 +111,7 @@ func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err erro
 		return "", nil, err
 	}
 	undo = func() {
-		_ = rewriteAuthorityRecordFunc(r.v.Root, r.v.InstancePath, id, func(rec *authority.Record) error {
+		_ = rewriteAuthorityRecordFunc(root, instancePath, dispatchID, func(rec *authority.Record) error {
 			if rec.Change == nil || rec.Change.Noticed != advanced {
 				return errNothingPending
 			}

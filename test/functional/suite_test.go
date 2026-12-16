@@ -679,6 +679,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerAuthorityNeverWiderSteps(ctx)
 	registerAuthorityChangeSteps(ctx)
 	registerAuthorityChangeDispatcherSteps(ctx)
+	registerAuthorityChangeNoticeSteps(ctx)
 	registerKeepAliveSteps(ctx)
 
 	// --- vault failure handling: seeding and counting the shared infisical

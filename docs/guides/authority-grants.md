@@ -1281,7 +1281,23 @@ changed. Then the session is told: niwa stops it if it's idle and wakes it
 in the same session, through the same steps as `niwa retask`, with a notice
 naming its roles, the authorities it holds now, its level and each change.
 `notice delivered` means it was told; `notice pending: <word>` means it
-couldn't be told now, and the change stands all the same.
+couldn't be told now, and the change stands all the same. The word is the
+retask state word that kept it from being told: `busy` for a worker in the
+middle of a turn, `held-for-person` for one holding for a person, or any
+other word `niwa retask` refuses with. Nothing is stopped that a retask
+wouldn't stop, and `niwa authority check` answers from the new authority at
+once. Under `--json` the document's `notice` carries `state` `pending` and the
+word as `reason`.
+
+A pending notice waits for the session's next niwa wake: `niwa retask`, a
+`niwa watch` continuation, the observer's wake, `niwa resume`, or another
+`niwa authority change`. That wake carries one notice of every change the
+session hasn't been told of, oldest first, naming what it holds after the
+last of them, ahead of its own prompt; a resume with no prompt sends the
+notice alone. A wake that doesn't deliver (a launch that fails, a wake
+retask can't confirm) leaves the notice pending, and a delivered notice is
+never sent again. A worker whose model was switched after launch is told
+like any other: its saved `--model` isn't compared with the launch record.
 
 `niwa authority show` lists what a changed session holds now, the roles it
 holds, what a change withheld, what dispatch resolved, and every change,

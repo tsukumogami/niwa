@@ -616,6 +616,39 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// A change to the session's authority it hasn't been told of goes ahead
+	// of the prompt, or is the prompt when none was given, taken the way the
+	// retask core takes it: under the record's lock, inside the instance lock
+	// held above, advancing change.noticed in both copies. untell puts
+	// noticed back on every path that ends without a launched worker, so the
+	// notice stays pending for the next wake. A record that can't be read or
+	// rewritten costs the notice, not the resume. The root copy is read
+	// first, without the record's lock, so a record with nothing pending, or
+	// a dispatch that never wrote one, takes no lock and warns of nothing.
+	untell := func() {}
+	if authority.ValidDispatchID(rec.DispatchID) && authorityNoticePending(root, rec.DispatchID) {
+		room := maxArgStringBytes
+		if prompt != "" {
+			room -= len(prompt) + len("\n\n")
+		}
+		notice, undo, err := takeAuthorityNotice(root, instancePath, rec.DispatchID, room)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "niwa: warning: the authority change notice for session %s wasn't taken (%v), so it stays pending for the next wake\n", rec.SessionID, err)
+		case undo != nil:
+			untell = undo
+			if prompt == "" {
+				prompt = notice
+			} else {
+				prompt = notice + "\n\n" + prompt
+			}
+		}
+	}
+	undoLaunch := func() {
+		untell()
+		rollback()
+	}
+
 	current, _ := derivePermissionMode("", hostMode, posture, spec.Flags)
 	mode, downgraded := stricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
 	if downgraded {
@@ -639,7 +672,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		Prompt:         prompt,
 	})
 	if argv == nil {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "niwa can't build a resume command for a %s worker with this record", ag))
 	}
 
@@ -682,7 +715,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		_ = workspace.DeleteSessionMapping(root, rec.SessionID)
 	}
 	if err := workspace.WriteSessionMapping(root, mapping); err != nil {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
 
@@ -697,7 +730,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		if err := workspace.AppendSessionLedger(ctx, root, rec.SessionID, "niwa resume", workspace.LedgerKindResume, time.Now()); err != nil {
 			unmap()
-			rollback()
+			undoLaunch()
 			if errors.Is(err, workspace.ErrSessionStateBusy) {
 				return refuse(workerRefuse(verbResume, arg, retaskConcurrency, "another niwa command held session %s's state lock, so the prompt couldn't be recorded and nothing was launched", rec.SessionID))
 			}
@@ -717,7 +750,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 	}
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
 		unmap()
-		rollback()
+		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
 		return refuse(&documentedError{
@@ -784,6 +817,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 				// stays, under the recorded id, so the instance is still
 				// mapped and the next resume finds it.
 				left := withdrawResumedJob(ctx, root, id, handle)
+				untell()
 				if prevErr == nil {
 					unmap()
 				}
@@ -810,6 +844,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 					ctx = context.Background()
 				}
 				left := withdrawResumedJob(ctx, root, id, handle)
+				untell()
 				after := fmt.Sprintf("Its state was moved back to %s, and the session stays resumable under it", rec.SessionID)
 				if backErr := workspace.MoveSessionState(ctx, root, id, rec.SessionID, "niwa resume"); backErr != nil {
 					after = fmt.Sprintf("Its state couldn't be moved back to %s (%v), so it is still under %s", rec.SessionID, backErr, id)
