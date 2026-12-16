@@ -30,7 +30,7 @@ type MachineLayer struct {
 // The keys each part of a [gate] table accepts.
 var (
 	gateKeys     = []string{"operations", "commands", "scripts", "release", "branches", "tools"}
-	commandKeys  = []string{"deny", "ask"}
+	commandKeys  = []string{"deny", "ask", "authority"}
 	releaseKeys  = []string{"workflows"}
 	branchKeys   = []string{"protected"}
 	toolMetaKeys = []string{"forge_servers", "read"}
@@ -113,6 +113,7 @@ type layerDecl struct {
 	ops       map[shellops.Kind]Decision
 	deny      *[]CommandRule
 	ask       *[]CommandRule
+	grants    *[]AuthorityRule
 	scripts   map[authority.Authority][]string
 	workflows *[]string
 	protected *[]string
@@ -172,6 +173,9 @@ func (v *validator) layer(raw any, prefix string, narrowing bool) *layerDecl {
 		if m := v.table(raw, prefix+".commands]", commandKeys); m != nil {
 			d.deny = v.rules(m, "deny", prefix+".commands] deny")
 			d.ask = v.rules(m, "ask", prefix+".commands] ask")
+			if raw, ok := m["authority"]; ok {
+				d.grants = v.authorityRules(raw, prefix+".commands.authority]")
+			}
 		}
 	}
 	if raw, ok := t["scripts"]; ok {
@@ -288,6 +292,40 @@ func (v *validator) rules(m map[string]any, name, key string) *[]CommandRule {
 		// ParseCommandRule rejects, so its ok is always true here.
 		r, _ := ParseCommandRule(s)
 		out = appendRule(out, r)
+	}
+	return &out
+}
+
+// authorityRules reads [gate.commands.authority]: each key a command rule,
+// each value the authority that decides a command matching it.
+func (v *validator) authorityRules(raw any, key string) *[]AuthorityRule {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		v.invalid(key, render(raw), "a table")
+		return nil
+	}
+	out := []AuthorityRule{}
+	for _, name := range sortedKeys(m) {
+		r, ok := ParseCommandRule(name)
+		if !ok {
+			v.invalid(key+" key", name, "a non-empty command rule")
+			continue
+		}
+		s, ok := m[name].(string)
+		a := authority.Authority(s)
+		if !ok || !a.Known() {
+			v.invalid(key+" "+r.Text, render(m[name]), strings.Join(authority.AuthorityNames(), ", "))
+			continue
+		}
+		dup := false
+		for _, e := range out {
+			if e.Rule.Text == r.Text {
+				dup = true
+			}
+		}
+		if !dup {
+			out = append(out, AuthorityRule{Rule: r, Authority: a})
+		}
 	}
 	return &out
 }
@@ -413,6 +451,9 @@ func (d *layerDecl) applyBase(p *Policy) {
 	if d.ask != nil {
 		p.Commands.Ask = *d.ask
 	}
+	if d.grants != nil {
+		p.Commands.Authority = *d.grants
+	}
 	for a, l := range d.scripts {
 		p.Scripts[a] = l
 	}
@@ -468,6 +509,25 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	}
 	if d.ask != nil {
 		p.Commands.Ask = appendRules(p.Commands.Ask, *d.ask)
+	}
+	// An authority rule takes a command out of the ask rules and lets a
+	// grant decide it, which widens for a dispatched session, so every
+	// overlay entry the lower layer doesn't already map the same way is
+	// dropped.
+	if d.grants != nil {
+		for _, g := range *d.grants {
+			same := false
+			for _, e := range p.Commands.Authority {
+				if e.Rule.Text == g.Rule.Text && e.Authority == g.Authority {
+					same = true
+				}
+			}
+			if !same {
+				v.warnings = append(v.warnings, fmt.Sprintf(
+					"%s.commands.authority] %q = %q would widen (a grant would decide a command an ask rule holds) and is dropped; the overlay can only narrow",
+					d.prefix, g.Rule.Text, g.Authority))
+			}
+		}
 	}
 	// A listed script is a script operation needing its key's authority,
 	// and the classifier stops there: listing "gh" would make

@@ -12,6 +12,8 @@ on:
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
       - '.tsuku-recipes/**'
+      - 'docs/guides/**'
+      - 'docs/designs/DESIGN-session-watcher.md'
   pull_request:
     branches: [main]
     # ready_for_review starts the macOS jobs below when a draft is marked
@@ -26,6 +28,8 @@ on:
       - '.github/workflows/test.yml'
       - '.github/actions/ci-download/**'
       - '.tsuku-recipes/**'
+      - 'docs/guides/**'
+      - 'docs/designs/DESIGN-session-watcher.md'
   # The release dispatches this workflow on the release commit when a
   # required Test check is missing there (a push that changed no path above
   # ran nothing), so every job below runs on a dispatch, macOS included.

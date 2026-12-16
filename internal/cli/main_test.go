@@ -190,6 +190,15 @@ func runWithAgentStubs(m *testing.M) int {
 			return 1
 		}
 	}
+	// Destroy reads the person's git configuration the way their own git
+	// would, and git takes these two over HOME. Leave neither pointing at
+	// the developer's real files; a test that wants one sets it itself.
+	for _, k := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} {
+		if err := os.Unsetenv(k); err != nil {
+			fmt.Fprintf(os.Stderr, "unsetting %s: %v\n", k, err)
+			return 1
+		}
+	}
 
 	// The launch floor reads the free disk space under the workspace root. Give
 	// every test a large reading so none depends on the host's free space; a

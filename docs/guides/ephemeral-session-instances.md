@@ -307,6 +307,20 @@ session mapping, and removes a mapped instance only when all three hold:
 - its session is **deleted** by the liveness rule, and
 - the removal rule finds nothing in the unit that exists nowhere else.
 
+Files niwa wrote into the instance don't count as work. That includes the
+`.claude/settings.local.json` the plugin pre-warm writes at the instance
+root while niwa provisions it. Right after `niwa dispatch` or the
+session-start hook provisions an instance, before anything else writes there
+and before a session works in it, niwa records the file in the instance's
+managed files with the hash of its bytes. The rule passes the file only while
+it still holds those bytes, so a copy a session changed, or a link put in its
+place, keeps the instance like any other file the session wrote. The same
+record lets a failed dispatch's rollback remove an instance that holds
+nothing else. A later `niwa apply` in the instance keeps the record while the
+file still holds those bytes and never deletes the file; once the file has
+changed, the record goes and the rule keeps the instance on it. If niwa
+can't record the file, it warns that the rule will keep the instance on it.
+
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the
 same removal rule (see
@@ -1554,6 +1568,26 @@ is cloned at its current remote state: resume prints the commit each one came
 back at, and work that was never pushed from the destroyed instance isn't
 restored. An instance that is still there is used as it is.
 
+The session's authority record went with the destroyed instance, but the
+copy dispatch keeps at the workspace root didn't. Resume writes the record
+back from that copy, byte for byte, right after the instance is restored and
+before the notice step below: the authorities it holds, every `niwa
+authority change` and its history, and a notice still pending all come back.
+`niwa reset` does the same for the instance it recreates. A dispatch with no
+root copy gets no record and no warning; a copy that can't be used restores
+nothing, prints one warning naming the dispatch, and the session runs
+without a record (see [The record](authority-grants.md#the-record)).
+
+When the session's authority record holds a change it hasn't been told of
+(see [Changing a running session's
+authority](authority-grants.md#changing-a-running-sessions-authority)),
+resume puts one notice of every pending change ahead of the prompt, or sends
+the notice as the prompt when none was given, and marks the changes told in both copies of the record. A launch
+that doesn't happen, or a re-key that makes resume remove the job it just
+launched, marks them untold again, so the next wake carries the notice. A
+record that can't be read or written costs the notice, not the resume: it
+warns, and the notice stays pending.
+
 It writes the session mapping, with the original dispatch id, before it
 launches anything, then runs `claude --bg --resume <session id>` from the
 instance with the recorded `--permission-mode`, `--name=`, `--model=` and
@@ -2059,9 +2093,9 @@ so a script can act on them.
 
 | State | Meaning | Next step |
 |-------|---------|-----------|
-| `unknown-target` | No launch record matches the target exactly. | Check the target against `niwa list`. |
+| `unknown-target` | No launch record matches the target exactly, and every record in the store passed its file checks. | Check the target against `niwa list`. |
 | `ambiguous-target` | More than one record matches; the error lists their dispatch ids. | Use the dispatch id or the instance name. |
-| `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. | Inspect the record under `.niwa-launch/`. |
+| `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. It's also the answer when no record that passes its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) matches and the store holds records that fail them: niwa reads none of those, so it can't tell whether one is the target, and names them. | Inspect the record under `.niwa-launch/`. |
 | `instance-gone` | The instance directory is gone. Retask never restores one. | `niwa resume <target> <prompt>`. |
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |

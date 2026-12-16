@@ -184,6 +184,7 @@ var (
 	fClaude     = foldKey(".claude")
 	fNiwa       = foldKey(".niwa")
 	fWorktrees  = foldKey("worktrees")
+	fBriefs     = foldKey("dispatch-briefs")
 	fNiwaLaunch = foldKey(".niwa-launch")
 	fMCP        = foldKey(".mcp.json")
 	fGit        = foldKey(".git")
@@ -210,7 +211,7 @@ func isSettings(c string) bool {
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
-// .niwa/worktrees/; every .niwa-launch directory; every .mcp.json; and a
+// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -222,8 +223,10 @@ func patternProtected(cs []string) bool {
 			}
 		case fNiwa:
 			// .niwa/worktrees/<checkout>/... is a repo checkout like any
-			// other; the directories above it are niwa's.
-			if i == last || cs[i+1] != fWorktrees || i+1 == last {
+			// other, and .niwa/dispatch-briefs/... holds task briefs, which
+			// nothing the gate trusts reads; the directories themselves
+			// and the rest of .niwa are niwa's.
+			if i == last || !openNiwaDir(cs[i+1]) || i+1 == last {
 				return true
 			}
 		case fNiwaLaunch:
@@ -241,6 +244,14 @@ func patternProtected(cs []string) bool {
 	return false
 }
 
+// openNiwaDir reports whether c, a folded component directly under a .niwa
+// directory, names one whose contents aren't the gate's: worktrees/ (repo
+// checkouts) and dispatch-briefs/ (the briefs /dispatch writes and standing
+// sessions keep current).
+func openNiwaDir(c string) bool {
+	return c == fWorktrees || c == fBriefs
+}
+
 // anchors are the concrete protected paths for one host.
 type anchors struct {
 	env PathEnv
@@ -248,7 +259,8 @@ type anchors struct {
 	trees []string
 	// niwaDirs are the workspace root's and the instance's .niwa
 	// directories: protected like trees, except the checkouts under their
-	// worktrees/ directory, whose contents are repo files.
+	// worktrees/ directory, whose contents are repo files, and the briefs
+	// under their dispatch-briefs/ directory.
 	niwaDirs []string
 	// files are single protected files.
 	files []string
@@ -357,9 +369,10 @@ func (a *anchors) covers(q string) bool {
 		if within(at, t) {
 			return true
 		}
-		// .niwa/worktrees/<checkout>/... is a repo checkout; the patterns
-		// still match its own .claude and .git files.
-		if within(t, at) && !(len(t) > len(at)+1 && t[len(at)] == fWorktrees) {
+		// .niwa/worktrees/<checkout>/... is a repo checkout and
+		// .niwa/dispatch-briefs/... holds briefs; the patterns still match
+		// a .claude or .git under either.
+		if within(t, at) && !(len(t) > len(at)+1 && openNiwaDir(t[len(at)])) {
 			return true
 		}
 	}

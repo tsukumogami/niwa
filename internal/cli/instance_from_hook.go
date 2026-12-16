@@ -338,6 +338,12 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		renderNotices(cmd.ErrOrStderr(), res.Notices)
 		return fmt.Errorf("niwa: error: provisioning instance for session %s: %w", payload.SessionID, err)
 	}
+	// The plugin pre-warm wrote .claude/settings.local.json at the instance
+	// root, and the session hasn't been handed the instance yet, so its bytes
+	// are niwa's: recorded with their hash, the reap that later judges this
+	// instance doesn't keep it on the file while it still holds them. The
+	// warning goes to stderr; stdout stays the one JSON document.
+	recordProvisionedSettings(cmd.ErrOrStderr(), "instance from-hook", res.Path)
 
 	mapping := workspace.SessionMapping{
 		SessionID:      payload.SessionID,
@@ -675,7 +681,11 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
 	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, func(configName string) (string, error) {
-		return computeInstanceName(configName, namePrefix, sep, workspaceRoot)
+		// An empty prefix gets a numbered name, claimed so two overlapping
+		// provisions can't both take it (issue #1030); Create populates the
+		// claimed directory, and removes it if it fails.
+		name, _, err := claimInstanceName(configName, namePrefix, sep, workspaceRoot)
+		return name, err
 	})
 }
 

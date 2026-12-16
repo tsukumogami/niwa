@@ -223,8 +223,19 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 		return reviewPlan{sandbox: false}, nil
 	}
 	if err := sandboxCapabilityCheck(ctx); err != nil {
+		// A bwrap from another install than the profile's (a second tsuku
+		// home, say) isn't fixed by running setup-sandbox once: that would
+		// move the one-attachment profile off the bwrap it covers now. Give
+		// the real choices instead of the one-time-setup hint. Either way,
+		// turning the sandbox off comes after the choices, as OffNote, not
+		// as one of them.
+		var uncovered sandboxbin.Uncovered
+		if errors.As(err, &uncovered) && !uncovered.SameInstall() {
+			return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
+				"  your choices:\n    - %s\n%s", err, strings.Join(uncovered.Choices(), "\n    - "), sandboxbin.OffNote)
+		}
 		return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
-			"  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)", err)
+			"  run `niwa setup-sandbox` once to enable it\n%s", err, sandboxbin.OffNote)
 	}
 	return reviewPlan{sandbox: true}, nil
 }
@@ -846,8 +857,8 @@ func (st *passStaging) settle(out io.Writer, res *watchPassResult) {
 // For reviews it decides again with the bound set to every polled PR (Decide
 // reads a bound of zero or less as its default of three, so the bound is never
 // below one), and records each Fresh plan as new and each Continue plan as an
-// update. For documents it records each Fresh plan as new, at the BRIEF's
-// commit. An entry its source no longer returns is dropped; a source whose
+// update. For documents it records each Fresh plan as new, at the accepted
+// document's commit. An entry its source no longer returns is dropped; a source whose
 // poll or decision failed this pass (reviewOK or docsOK false) returned
 // nothing to compare against, so its entries are kept as they were. It writes
 // the file back and prints the paused line.
@@ -1360,6 +1371,13 @@ func pruneStagedDocument(ctx context.Context, out io.Writer, root, h string, rec
 		return
 	}
 	if stagedInstanceLiveFunc(jobsDir, rec.InstancePath) {
+		// A store staged before the config seed is kept like any live one,
+		// since its session is still listed, but the line says it can't go
+		// on and what clears it.
+		if storeOK && !store.HasSeed() {
+			fmt.Fprintf(out, "niwa watch: kept %s (handle %s): %s\n", label, h, store.UnseededStoreReason())
+			return
+		}
 		fmt.Fprintf(out, "niwa watch: kept %s (handle %s): its session is waiting on its acceptance question\n", label, h)
 		return
 	}
@@ -1670,6 +1688,14 @@ func currentHeads(ctx context.Context, client *github.APIClient, prs []github.PR
 func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.APIClient, pr github.PRRef, plan reviewPlan) (retErr error) {
 	ctx := cmd.Context()
 
+	// A host without claude can't launch the review, so the stage fails as
+	// the launch would, before anything is fetched or provisioned: nothing is
+	// built only to be rolled back, nothing is recorded, and the head stays
+	// unrecorded for the pass after the host is fixed.
+	if err := preflightLaunchBinary(claudeLaunchSpec()); err != nil {
+		return &launchSetupFailedError{err: err}
+	}
+
 	head, err := client.GetPullHead(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		return err
@@ -1937,9 +1963,7 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	// rolled-back session's instance on the file while it still holds them.
 	// A failure only warns: the file stays unrecorded, and the rule keeps the
 	// instance on it, which loses nothing.
-	if err := watch.RecordProvisionedSettings(provRes.Path); err != nil {
-		fmt.Fprintf(stderr, "niwa watch: warning: %s; the removal rule will keep this instance on that file\n", watch.SanitizeErrorLine(err.Error()))
-	}
+	recordProvisionedSettings(stderr, "watch", provRes.Path)
 	return provRes.Path, nil
 }
 
@@ -2306,7 +2330,7 @@ func checkSandboxCapability(ctx context.Context) error {
 			// on PATH) is the common cause on a hardened host: say exactly
 			// that rather than the generic refusal.
 			if uncovered := sandboxbin.CheckCovered(apparmorProfilePath, bwrap); uncovered != nil {
-				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until then it cannot enforce no-egress", err, uncovered)
+				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until niwa runs a bwrap the profile covers, it cannot enforce no-egress", err, uncovered)
 			}
 			return fmt.Errorf("the OS sandbox cannot create a network namespace on this host with %s (%v); it cannot enforce no-egress", bwrap, err)
 		}

@@ -13,8 +13,8 @@ func TestParseRecord_PreDispatchRecordReadsAllowedUnrecorded(t *testing.T) {
 	if !r.MayDispatch || r.DispatchSource != LayerUnrecorded {
 		t.Fatalf("dispatch = %v from %q, want allowed from unrecorded", r.MayDispatch, r.DispatchSource)
 	}
-	if !strings.Contains(r.Text(), "dispatch: allowed from unrecorded\n") {
-		t.Errorf("text does not read the default back:\n%s", r.Text())
+	if !strings.Contains(r.Text(""), "dispatch: allowed from unrecorded\n") {
+		t.Errorf("text does not read the default back:\n%s", r.Text(""))
 	}
 	b, err := r.MarshalJSON()
 	if err != nil {

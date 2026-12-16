@@ -138,10 +138,6 @@ func registerInGlobalRegistry(workspaceRoot, configPath, registryName, source st
 	if err != nil {
 		return fmt.Errorf("resolving config path: %w", err)
 	}
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("loading global config: %w", err)
-	}
 	entry := config.RegistryEntry{
 		Root:   absRoot,
 		Source: absConfigPath,
@@ -149,8 +145,10 @@ func registerInGlobalRegistry(workspaceRoot, configPath, registryName, source st
 	if source != "" {
 		entry.SourceURL = source
 	}
-	globalCfg.SetRegistryEntry(registryName, entry)
-	return config.SaveGlobalConfig(globalCfg)
+	return config.UpdateGlobalConfig(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.SetRegistryEntry(registryName, entry)
+		return nil
+	})
 }
 
 func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot, workspaceName string, src sourcepkg.Source, source string, disarm func()) error {
@@ -783,8 +781,10 @@ func runInit(cmd *cobra.Command, args []string) error {
 			entry.SourceURL = source
 		}
 
-		globalCfg.SetRegistryEntry(registryName, entry)
-		if err := config.SaveGlobalConfig(globalCfg); err != nil {
+		if err := config.UpdateGlobalConfig(func(c *config.GlobalConfig) error {
+			c.SetRegistryEntry(registryName, entry)
+			return nil
+		}); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not update registry: %v\n", err)
 		}
 	}
@@ -966,7 +966,7 @@ func registryCollisionSuggestion(name string) string {
 	if err != nil || cfgPath == "" {
 		cfgPath = "~/.config/niwa/config.toml"
 	}
-	return fmt.Sprintf("Pass --rebind to retarget the entry to this directory, or remove the [registry.%s] section from %s and retry.", name, cfgPath)
+	return fmt.Sprintf("Pass --rebind to retarget the entry to this directory, or run niwa config unset registry %s to remove it from %s and retry.", name, cfgPath)
 }
 
 // emitVaultBootstrapPointer writes a stderr note when the parsed

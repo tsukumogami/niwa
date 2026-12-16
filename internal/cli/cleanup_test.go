@@ -1109,7 +1109,7 @@ func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
 func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Losses: []workspace.Loss{
 		{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt"},
-		{Kind: workspace.LossStash, Detail: "1 stash entries"},
+		{Kind: workspace.LossStash, Detail: "1 stash entry"},
 		{Kind: workspace.LossExternalWorktree, Detail: "linked worktree outside instance", Path: "/elsewhere/wt"},
 		// A worktree path that can't be printed leaves repo out; it isn't
 		// filled with the repository's name, whose own tree may be clean.
@@ -1125,7 +1125,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	}}}}
 	want := []clidoc.Loss{
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
-		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entries"},
+		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entry"},
 		{Repo: "app", Kind: string(workspace.LossExternalWorktree), Detail: "linked worktree outside instance: /elsewhere/wt"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},

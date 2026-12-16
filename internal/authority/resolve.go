@@ -121,6 +121,10 @@ type Request struct {
 	// (--mcp-server) when MCPServersSet; each must be declared.
 	MCPServers    []string
 	MCPServersSet bool
+	// Reasons maps an authority Grants names to the reason given for it on
+	// the dispatch (--grant-reason). It is optional and advisory: it decides
+	// nothing Resolve returns, and only the reason seam reads it.
+	Reasons map[Authority]string
 }
 
 // Source is where a granted authority came from: "dispatch" for --grant,

@@ -2,7 +2,6 @@ package gate
 
 import (
 	"github.com/tsukumogami/niwa/internal/authority"
-	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
 // column is one of the verdict table's three columns. An operation's column
@@ -40,14 +39,16 @@ var (
 // authorityCell decides an operation mapped to authority a for a session
 // that is bound or record-unusable (s is never sessNotDispatched here). For
 // a bound session the checks run in the table's order: not held, decider
-// dispatcher, decider person, author exclusion on, then allow.
-func authorityCell(a authority.Authority, k shellops.Kind, b Binding, s session, fromMarker bool) (severity, string) {
+// dispatcher, decider person, author exclusion on, then allow. what names
+// the thing decided (an operation kind, or "command <rule>") in the
+// not-held reason.
+func authorityCell(a authority.Authority, b Binding, s session, fromMarker bool, what string) (severity, string) {
 	col := columnFor(a)
 	if s != sessBound {
 		return cellUnusable[col], unusableReason(b.Reason, fromMarker)
 	}
 	if !holds(b.Held, a) {
-		return cellNotHeld[col], notHeldReason(b.Held, a, k)
+		return cellNotHeld[col], notHeldReason(b.Held, a, what)
 	}
 	pt, ok := b.Points[a]
 	if !ok {

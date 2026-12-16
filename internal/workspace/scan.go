@@ -84,6 +84,20 @@ type Loss struct {
 	Branch string // branch name; "" for stash/dirty/untracked
 	Detail string // human summary: "3 modified", "2 commits", "1 stash"
 	Path   string // worktree path if not the primary working tree
+
+	// Files are the paths a dirty or untracked finding counted, relative to
+	// its working tree's root; empty for every other kind.
+	Files []string
+	// Hidden are the Files the person's own `git status` doesn't show,
+	// because only their per-user ignore file ignores them: the scan reads
+	// status without that file, so such a file still counts. The scan never
+	// sets it; a caller that asked git with the person's ignore file does
+	// (MarkHidden).
+	Hidden []string
+	// HiddenUnchecked is why asking which Files the person's own ignore
+	// file hides couldn't be done, one line; empty when it was asked, or
+	// never asked. Set only by MarkHidden.
+	HiddenUnchecked string
 }
 
 // RepoScan groups Losses for one repo (a primary working tree plus any
@@ -364,7 +378,7 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 	} else if n > 0 {
 		scan.Losses = append(scan.Losses, Loss{
 			Kind:   LossStash,
-			Detail: fmt.Sprintf("%d stash entries", n),
+			Detail: stashEntries(n),
 		})
 	}
 	return scan
@@ -391,18 +405,20 @@ func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo
 			Path:   treePath,
 		})
 	}
-	if dirty > 0 {
+	if len(dirty) > 0 {
 		losses = append(losses, Loss{
 			Kind:   LossWorkingTreeDirty,
-			Detail: fmt.Sprintf("%d modified or staged", dirty),
+			Detail: fmt.Sprintf("%d modified or staged", len(dirty)),
 			Path:   treePath,
+			Files:  dirty,
 		})
 	}
-	if untracked > 0 {
+	if len(untracked) > 0 {
 		losses = append(losses, Loss{
 			Kind:   LossUntracked,
-			Detail: fmt.Sprintf("%d untracked", untracked),
+			Detail: fmt.Sprintf("%d untracked", len(untracked)),
 			Path:   treePath,
+			Files:  untracked,
 		})
 	}
 
@@ -423,26 +439,44 @@ func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo
 	return losses, released
 }
 
-// scanStatus parses `git status --porcelain=v1` output, counting modified/
-// staged lines and untracked lines separately. The builder adds the rest of
-// the status's flags: a builder from WithGitCommand adds
-// --ignore-submodules=all and --untracked-files=all, so git never starts a
-// status of its own inside a submodule and every untracked file is listed,
-// and the plain builder asks for untracked files explicitly, so a repo's
-// status.showUntrackedFiles=no can't hide them.
-func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked int, err error) {
-	out, err := gitOutput(cfg, treeDir, "status", "--porcelain=v1")
+// scanStatus parses `git status --porcelain=v1 -z` output into the paths of
+// modified or staged entries and of untracked files, each relative to the
+// working tree's root, as git wrote them. A rename or copy entry is one
+// entry, under its new path. The builder adds the rest of the status's flags:
+// a builder from WithGitCommand adds --ignore-submodules=all and
+// --untracked-files=all, so git never starts a status of its own inside a
+// submodule and every untracked file is listed, and the plain builder asks
+// for untracked files explicitly, so a repo's status.showUntrackedFiles=no
+// can't hide them.
+func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked []string, err error) {
+	out, err := gitOutput(cfg, treeDir, "status", "--porcelain=v1", "-z")
 	if err != nil {
-		return 0, 0, err
+		return nil, nil, err
 	}
-	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if line == "" {
+	return parsePorcelainV1Z(out)
+}
+
+// parsePorcelainV1Z splits `git status --porcelain=v1 -z` output: each entry
+// is "XY <path>" ended by NUL, and a rename or copy (X or Y of R or C) is
+// followed by one more NUL-ended field, the original path, which is skipped.
+func parsePorcelainV1Z(out string) (dirty, untracked []string, err error) {
+	fields := strings.Split(out, "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "??") {
-			untracked++
-		} else {
-			dirty++
+		if len(f) < 4 || f[2] != ' ' {
+			return nil, nil, fmt.Errorf("git status wrote an entry that does not parse: %q", f)
+		}
+		xy, path := f[:2], f[3:]
+		if xy == "??" {
+			untracked = append(untracked, path)
+			continue
+		}
+		dirty = append(dirty, path)
+		if strings.ContainsAny(xy, "RC") {
+			i++
 		}
 	}
 	return dirty, untracked, nil

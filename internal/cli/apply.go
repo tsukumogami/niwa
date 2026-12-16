@@ -488,11 +488,6 @@ func resolveRegistryScope(name string) (*workspace.ApplyScope, error) {
 // updateRegistry updates the global registry with the workspace config path,
 // preserving any existing SourceURL from a prior init --from registration.
 func updateRegistry(configPath, configDir, workspaceName string) error {
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("could not load global config for registry update: %w", err)
-	}
-
 	absConfigPath, err := filepath.Abs(configPath)
 	if err != nil {
 		return fmt.Errorf("could not resolve config path: %w", err)
@@ -506,18 +501,19 @@ func updateRegistry(configPath, configDir, workspaceName string) error {
 
 	// Preserve SourceURL from any existing registry entry so that convention
 	// overlay discovery (which needs the original GitHub URL) keeps working
-	// across multiple apply invocations.
-	entry := config.RegistryEntry{
-		Source: absConfigPath,
-		Root:   absRoot,
-	}
-	if existing := globalCfg.LookupWorkspace(workspaceName); existing != nil {
-		entry.SourceURL = existing.SourceURL
-	}
-
-	globalCfg.SetRegistryEntry(workspaceName, entry)
-
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
+	// across multiple apply invocations. The entry is read under the lock, so
+	// a SourceURL another command wrote meanwhile is the one kept.
+	if err := config.UpdateGlobalConfig(func(globalCfg *config.GlobalConfig) error {
+		entry := config.RegistryEntry{
+			Source: absConfigPath,
+			Root:   absRoot,
+		}
+		if existing := globalCfg.LookupWorkspace(workspaceName); existing != nil {
+			entry.SourceURL = existing.SourceURL
+		}
+		globalCfg.SetRegistryEntry(workspaceName, entry)
+		return nil
+	}); err != nil {
 		return fmt.Errorf("could not update registry: %w", err)
 	}
 

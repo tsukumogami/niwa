@@ -331,6 +331,12 @@ show reads the record: it prints the level as recorded, never narrowed by a
 config change made since the dispatch. "niwa authority check" gives the live
 answer a gate acts on.
 
+For a record "niwa authority change" changed, show also prints what the
+session holds now (held now, read as check reads it), the roles it holds,
+what a change withheld, what dispatch resolved, and every change, oldest
+first, with when, who and what, and how many older changes were dropped.
+--json carries the same in the record's change member.
+
 ` + selectorHelp + `
 
 With no record, the plain output starts with "dispatch record: none" and shows
@@ -361,7 +367,7 @@ watchdog, 2 usage.`,
 func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	if !jsonOut {
 		if ans.Found {
-			fmt.Fprint(w, ans.Record.Text())
+			fmt.Fprint(w, ans.Record.Text(showHeldNow(ans)))
 			if ans.Record.NewerVersion == "" {
 				fmt.Fprintln(w, authority.PermissionModeText(showLaunchPermission(ans)))
 			}
@@ -382,6 +388,26 @@ func printShow(w io.Writer, ans dispatchAnswer, jsonOut bool) error {
 	}
 	fmt.Fprintf(w, "%s\n", b)
 	return nil
+}
+
+// showHeldNow is the "held now" line show prints for a changed record: what
+// the dispatch holds under the policy as it stands and its dispatchers' caps,
+// as niwa authority check reads it. A record nobody changed gets no line, so
+// its output is as it always was; a workspace whose config can't be read
+// says so rather than failing show, which answers from the record.
+func showHeldNow(ans dispatchAnswer) string {
+	if ans.Record.Change == nil || ans.Record.NewerVersion != "" {
+		return ""
+	}
+	found, ok, err := workspace.FindInstance(ans.Instance)
+	if err != nil || !ok {
+		return "unknown (the instance's workspace can't be found)"
+	}
+	p, _, err := loadAuthorityPolicy(ans.Instance)
+	if err != nil {
+		return "unknown (the workspace config can't be read)"
+	}
+	return authority.GrantListText(grantResolver{root: found.WorkspaceRoot, policy: p}.grant(ans.Record))
 }
 
 // showLaunchPermission reads the permission mode the shown dispatch's worker

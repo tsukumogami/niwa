@@ -82,7 +82,13 @@ const goldenCheckBound = `{
       "point": "merge-pr",
       "decider": "session",
       "author_exclusion": "off",
-      "source": "workspace"
+      "source": "workspace",
+      "operations": [
+        {
+          "operation": "pr-merge",
+          "decider": "session"
+        }
+      ]
     }
   ]
 }
@@ -841,8 +847,10 @@ func TestCheckParentCarriesTheLinkSources(t *testing.T) {
 		{"a stripped session adds nothing beside its dispatch", showDispatchB, "",
 			lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
 			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed"}`},
-		{"a stripped session and no dispatch is no parent", "", "",
-			lineage.Link{Source: lineage.SourceStripped}, none, ``},
+		{"a stripped session and no dispatch keeps the source alone", "", "",
+			lineage.Link{Source: lineage.SourceStripped}, none, `{"session_source":"stripped"}`},
+		{"a stripped session never takes the record's ids", showDispatchB, parentSession,
+			lineage.Link{Source: lineage.SourceStripped}, none, `{"session_source":"stripped"}`},
 		{"none links are no parent", "", "", none, none, ``},
 		{"none links never take the record's ids", showDispatchB, parentSession, none, none, ``},
 	} {

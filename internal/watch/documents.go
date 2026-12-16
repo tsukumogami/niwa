@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -115,11 +117,58 @@ type docKind struct {
 	watched bool
 }
 
-var docKinds = []docKind{
-	{prefix: "BRIEF-", dirs: []string{"docs/briefs"}, watched: true},
-	{prefix: "PRD-", dirs: []string{"docs/prds"}, watched: true},
-	{prefix: "DESIGN-", dirs: []string{"docs/designs", "docs/designs/current"}},
-	{prefix: "PLAN-", dirs: []string{"docs/plans"}},
+// DocumentLayout is what the workspace config says the document source
+// watches and what a staged session runs: the plugin and its command, and
+// the document kinds in stage order. niwa has none of its own; a pass with
+// no layout in the config runs no document source. Build one with
+// NewDocumentLayout, which checks every value again.
+type DocumentLayout struct {
+	plugin  string
+	command string
+	kinds   []docKind
+}
+
+// ErrNoDocumentLayout is NewDocumentLayout's error for a config that names
+// no layout.
+var ErrNoDocumentLayout = errors.New("the workspace config has no [watch.document_session] and [[watch.document_kinds]], which say what a staged document session runs and which documents stage one")
+
+// NewDocumentLayout builds the layout the config's [watch] table gives,
+// checking every value against its fixed form (config.ValidateDocumentWatch)
+// once more, so nothing reaches a prompt, a forge query or a launch
+// unchecked whatever built the table. A table with no layout is
+// ErrNoDocumentLayout.
+func NewDocumentLayout(w config.WatchConfig) (*DocumentLayout, error) {
+	if !w.HasDocumentLayout() {
+		return nil, ErrNoDocumentLayout
+	}
+	if err := config.ValidateDocumentWatch(w); err != nil {
+		return nil, err
+	}
+	l := &DocumentLayout{plugin: w.DocumentSession.Plugin, command: w.DocumentSession.Command}
+	for _, k := range w.DocumentKinds {
+		l.kinds = append(l.kinds, docKind{prefix: k.Prefix, dirs: slices.Clone(k.Directories), watched: k.Watched})
+	}
+	return l, nil
+}
+
+// Plugin is the plugin a staged document session is launched with.
+func (l *DocumentLayout) Plugin() string { return l.plugin }
+
+// Command is the plugin's command the session's prompt opens with.
+func (l *DocumentLayout) Command() string { return l.command }
+
+// Dirs is every directory a kind names, each once, in the order the kinds
+// and their directories are listed: the directories a poll lists.
+func (l *DocumentLayout) Dirs() []string {
+	var dirs []string
+	for _, k := range l.kinds {
+		for _, d := range k.dirs {
+			if !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	return dirs
 }
 
 // TopicPattern is the form a document's topic must have to be staged. The
@@ -133,13 +182,13 @@ var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var repoPartPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 
 // DocumentTopic returns the topic of a watched document's path and whether
-// the path is a watched document at all: docs/briefs/BRIEF-<topic>.md or
-// docs/prds/PRD-<topic>.md. The topic is returned as the file name gives it;
-// ValidDocumentIdentifiers checks its form.
-func DocumentTopic(path string) (string, bool) {
+// the path is a watched document at all: <directory>/<prefix><topic>.md for
+// a watched kind's prefix and one of its directories. The topic is returned
+// as the file name gives it; ValidDocumentIdentifiers checks its form.
+func (l *DocumentLayout) DocumentTopic(path string) (string, bool) {
 	dir, name := filepath.Split(path)
 	dir = strings.TrimSuffix(dir, "/")
-	for _, k := range docKinds {
+	for _, k := range l.kinds {
 		if !k.watched || !contains(k.dirs, dir) {
 			continue
 		}
@@ -153,12 +202,12 @@ func DocumentTopic(path string) (string, bool) {
 // ValidDocumentIdentifiers checks every identifier a staged document's
 // prompt carries against its fixed form, and returns a message naming the
 // first one that fails. A document that fails is reported and never staged.
-func ValidDocumentIdentifiers(repoKey, path, commit string) (topic string, problem string) {
+func (l *DocumentLayout) ValidDocumentIdentifiers(repoKey, path, commit string) (topic string, problem string) {
 	owner, repo, ok := strings.Cut(repoKey, "/")
 	if !ok || !repoPartPattern.MatchString(owner) || !repoPartPattern.MatchString(repo) {
 		return "", "the repository isn't in owner/name form"
 	}
-	topic, ok = DocumentTopic(path)
+	topic, ok = l.DocumentTopic(path)
 	if !ok {
 		return "", "the path isn't a watched document"
 	}
@@ -284,10 +333,11 @@ func RemoveDocState(workspaceRoot string) error {
 }
 
 // DocForge is the forge reads the document poll makes: the tip check, the
-// directory listing and one document read.
+// directory listing and one document read. ListDocTrees lists the
+// directories it is given, the layout's, in one call.
 type DocForge interface {
 	HeadCommit(ctx context.Context, owner, repo, ref, etag string) (oid, newETag string, statusCode int, err error)
-	ListDocTrees(ctx context.Context, owner, repo, commit string) (map[string][]github.TreeEntry, error)
+	ListDocTrees(ctx context.Context, owner, repo, commit string, dirs []string) (map[string][]github.TreeEntry, error)
 	ReadDocument(ctx context.Context, owner, repo, commit, prev, path string) (github.DocBlob, error)
 }
 
@@ -314,12 +364,13 @@ type DocProblem struct {
 	Reason string
 }
 
-// PollDocRepo polls one repository and folds what it read into st. It makes
-// one forge call when the default branch's tip hasn't moved since the last
-// successful poll, and when it has, one listing plus one read per watched
-// document whose content changed. A failed call returns an error and leaves
-// st as it was, so the repository's next poll starts from the same state.
-func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo string) (DocPollReport, error) {
+// PollDocRepo polls one repository for the layout's documents and folds
+// what it read into st. It makes one forge call when the default branch's
+// tip hasn't moved since the last successful poll, and when it has, one
+// listing plus one read per watched document whose content changed. A
+// failed call returns an error and leaves st as it was, so the repository's
+// next poll starts from the same state.
+func (l *DocumentLayout) PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo string) (DocPollReport, error) {
 	var rep DocPollReport
 	st.ensure()
 	repoKey := RepoKey(owner, repo)
@@ -347,7 +398,7 @@ func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo 
 	if !commitPattern.MatchString(tip) {
 		return rep, fmt.Errorf("the forge returned a default branch tip that isn't a commit id")
 	}
-	trees, err := forge.ListDocTrees(ctx, owner, repo, tip)
+	trees, err := forge.ListDocTrees(ctx, owner, repo, tip, l.Dirs())
 	if err != nil {
 		return rep, fmt.Errorf("listing the document directories: %w", err)
 	}
@@ -357,13 +408,13 @@ func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo 
 	rep.Tip = tip
 
 	// Topics with a document at each stage, for the next-stage check.
-	stageTopics := make([]map[string]bool, len(docKinds))
+	stageTopics := make([]map[string]bool, len(l.kinds))
 	type watchedDoc struct {
 		path, oid string
 		kind      int
 	}
 	var watched []watchedDoc
-	for i, k := range docKinds {
+	for i, k := range l.kinds {
 		stageTopics[i] = map[string]bool{}
 		for _, dir := range k.dirs {
 			for _, e := range trees[dir] {
@@ -383,8 +434,8 @@ func PollDocRepo(ctx context.Context, forge DocForge, st *DocState, owner, repo 
 	}
 	sort.Slice(watched, func(a, b int) bool { return watched[a].path < watched[b].path })
 	nextStage := func(kind int, path string) bool {
-		topic, _ := topicOf(filepath.Base(path), docKinds[kind].prefix)
-		for j := kind + 1; j < len(docKinds); j++ {
+		topic, _ := topicOf(filepath.Base(path), l.kinds[kind].prefix)
+		for j := kind + 1; j < len(l.kinds); j++ {
 			if stageTopics[j][topic] {
 				return true
 			}

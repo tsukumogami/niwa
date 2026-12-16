@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 const docsTestCommit = "0123456789abcdef0123456789abcdef01234567"
@@ -37,30 +39,87 @@ func newGraphQLServer(t *testing.T, handle func(vars map[string]any) string) *AP
 	return &APIClient{HTTPClient: srv.Client(), BaseURL: srv.URL, Token: "tok"}
 }
 
+// The directories listed are the caller's, sent as variables; the query
+// text holds only their indexes.
 func TestListDocTrees(t *testing.T) {
+	dirs := []string{"notes/ideas", "notes/specs", "notes/specs/current", "notes/tasks"}
 	var gotVars map[string]any
-	c := newGraphQLServer(t, func(vars map[string]any) string {
+	var gotQuery string
+	srvClient := newGraphQLServer(t, func(vars map[string]any) string {
 		gotVars = vars
 		return `{"data":{"repository":{
-			"briefs":{"entries":[{"name":"BRIEF-x.md","type":"blob","oid":"b1"}]},
-			"prds":null,"designs":{"entries":[]},"designsCurrent":null,
-			"plans":{"entries":[{"name":"PLAN-x.md","type":"blob","oid":"p1"}]}}}}`
+			"d0":{"entries":[{"name":"IDEA-x.md","type":"blob","oid":"b1"}]},
+			"d1":null,"d2":{"entries":[]},
+			"d3":{"entries":[{"name":"TASK-x.md","type":"blob","oid":"p1"}]}}}}`
 	})
-	trees, err := c.ListDocTrees(context.Background(), "acme", "app", docsTestCommit)
+	gotQuery = listDocTreesQuery(len(dirs))
+	trees, err := srvClient.ListDocTrees(context.Background(), "acme", "app", docsTestCommit, dirs)
 	if err != nil {
 		t.Fatalf("ListDocTrees: %v", err)
 	}
-	if gotVars["briefs"] != docsTestCommit+":docs/briefs" || gotVars["designsCurrent"] != docsTestCommit+":docs/designs/current" {
-		t.Errorf("variables = %v", gotVars)
+	for i, d := range dirs {
+		if gotVars[fmt.Sprintf("d%d", i)] != docsTestCommit+":"+d {
+			t.Errorf("variable d%d = %v, want %s", i, gotVars[fmt.Sprintf("d%d", i)], docsTestCommit+":"+d)
+		}
+		if strings.Contains(gotQuery, d) {
+			t.Errorf("the query text holds the directory %q; only variables may", d)
+		}
 	}
-	if len(trees["docs/briefs"]) != 1 || trees["docs/briefs"][0].OID != "b1" {
-		t.Errorf("briefs = %+v", trees["docs/briefs"])
+	if len(trees["notes/ideas"]) != 1 || trees["notes/ideas"][0].OID != "b1" {
+		t.Errorf("ideas = %+v", trees["notes/ideas"])
 	}
-	if len(trees["docs/prds"]) != 0 {
-		t.Errorf("missing prds dir listed %+v", trees["docs/prds"])
+	if len(trees["notes/specs"]) != 0 {
+		t.Errorf("missing specs dir listed %+v", trees["notes/specs"])
 	}
-	if trees["docs/plans"][0].Name != "PLAN-x.md" {
-		t.Errorf("plans = %+v", trees["docs/plans"])
+	if trees["notes/tasks"][0].Name != "TASK-x.md" {
+		t.Errorf("tasks = %+v", trees["notes/tasks"])
+	}
+}
+
+// A layout the workspace config accepts names at most config.MaxDocumentDirs
+// distinct directories, and a pass lists them all in one call, so a call
+// listing that many reaches the forge. If either cap moves without the
+// other, a config that loads could name a directory no pass can list.
+func TestListDocTreesListsEveryDirectoryAConfigAllows(t *testing.T) {
+	dirs := make([]string, config.MaxDocumentDirs)
+	aliases := make([]string, len(dirs))
+	for i := range dirs {
+		dirs[i] = fmt.Sprintf("d/%d", i)
+		aliases[i] = fmt.Sprintf("%q:null", fmt.Sprintf("d%d", i))
+	}
+	calls := 0
+	c := newGraphQLServer(t, func(map[string]any) string {
+		calls++
+		return `{"data":{"repository":{` + strings.Join(aliases, ",") + `}}}`
+	})
+	if _, err := c.ListDocTrees(context.Background(), "acme", "app", docsTestCommit, dirs); err != nil {
+		t.Fatalf("ListDocTrees refused the %d directories the config allows: %v", len(dirs), err)
+	}
+	if calls != 1 {
+		t.Errorf("listing %d directories made %d calls; want 1", len(dirs), calls)
+	}
+}
+
+// A listing of no directory, too many, or one given twice is refused
+// before any call.
+func TestListDocTreesRefusesBadDirectoryLists(t *testing.T) {
+	c := newGraphQLServer(t, func(map[string]any) string {
+		t.Error("a refused listing reached the forge")
+		return `{"data":{"repository":{}}}`
+	})
+	many := make([]string, MaxDocTreeDirs+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("d/%d", i)
+	}
+	for name, dirs := range map[string][]string{
+		"none":     nil,
+		"too many": many,
+		"repeated": {"notes/a", "notes/a"},
+		"empty":    {""},
+	} {
+		if _, err := c.ListDocTrees(context.Background(), "acme", "app", docsTestCommit, dirs); err == nil {
+			t.Errorf("%s: ListDocTrees accepted %v", name, dirs)
+		}
 	}
 }
 
@@ -154,7 +213,7 @@ func TestGraphQLErrorsAreErrors(t *testing.T) {
 	if _, err := c.ReadDocument(context.Background(), "acme", "app", docsTestCommit, "", "docs/prds/PRD-x.md"); err == nil || !strings.Contains(err.Error(), "Could not resolve") {
 		t.Errorf("err = %v, want the GraphQL error", err)
 	}
-	if _, err := c.ListDocTrees(context.Background(), "acme", "app", docsTestCommit); err == nil {
+	if _, err := c.ListDocTrees(context.Background(), "acme", "app", docsTestCommit, []string{"notes/specs"}); err == nil {
 		t.Error("ListDocTrees succeeded on a GraphQL error")
 	}
 }

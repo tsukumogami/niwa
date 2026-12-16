@@ -825,6 +825,69 @@ func contentHash(sum []byte) string {
 	return "sha256:" + hex.EncodeToString(sum)
 }
 
+// RecordManagedFile records the file at filePath as one of the instance's
+// managed files, with the hash of written, the exact bytes niwa wrote or
+// read there. The removal rule then counts the file as niwa's own for as
+// long as it holds those bytes; a byte changed afterwards makes its hash
+// differ, and the rule keeps the instance on it.
+//
+// With priorExists it records only when the file held niwa's own bytes
+// before the write: every managed entry for this exact path holds the hash
+// of prior. A file something else wrote or changed (no entry, or an entry
+// its bytes don't match) keeps its entries, or its lack of one, as they
+// were, so a re-apply that merges over such a change never makes the file
+// niwa's. Without priorExists every entry for the path is moved to the new
+// hash, or one is added. An instance with no state records nothing, and a
+// record that already holds the hash is left alone.
+func RecordManagedFile(instancePath, filePath string, prior []byte, priorExists bool, written []byte) error {
+	path, err := filepath.Abs(filePath)
+	if err != nil {
+		return err
+	}
+	state, err := LoadState(instancePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var at []int
+	for i, mf := range state.ManagedFiles {
+		if filepath.Clean(mf.Path) == path {
+			at = append(at, i)
+		}
+	}
+	if priorExists {
+		if len(at) == 0 {
+			return nil
+		}
+		priorHash := HashBytes(prior)
+		for _, i := range at {
+			if state.ManagedFiles[i].ContentHash != priorHash {
+				return nil
+			}
+		}
+	}
+	hash := HashBytes(written)
+	now := time.Now()
+	changed := false
+	for _, i := range at {
+		if state.ManagedFiles[i].ContentHash != hash {
+			state.ManagedFiles[i].ContentHash = hash
+			state.ManagedFiles[i].Generated = now
+			changed = true
+		}
+	}
+	if len(at) == 0 {
+		state.ManagedFiles = append(state.ManagedFiles, ManagedFile{Path: path, ContentHash: hash, Generated: now})
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return SaveState(instancePath, state)
+}
+
 // CheckDrift compares the current hash of a managed file against its recorded
 // hash in the state. Returns a DriftResult indicating whether the file has changed.
 func CheckDrift(mf ManagedFile) (DriftResult, error) {

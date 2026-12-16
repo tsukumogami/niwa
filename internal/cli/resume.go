@@ -600,6 +600,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 			fmt.Fprintf(restoreOut, "  %s\n", line)
 		}
 		fmt.Fprintln(restoreOut, "  unpushed work from the destroyed instance isn't restored: each repository is cloned at its current remote state")
+		// The instance's authority record went with it; the root copy
+		// still holds it, every change and its history included. It goes
+		// back before the notice step below, which then advances noticed
+		// in both copies, and before anything can roll the restore back.
+		restoreAuthorityRecord(stderr, root, instancePath, rec.DispatchID)
 	}
 	// rollback destroys the instance without asking the removal rule, unlike
 	// dispatch's rollback and watch's. That is safe because it only ever
@@ -616,11 +621,52 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// A change to the session's authority it hasn't been told of goes ahead
+	// of the prompt, or is the prompt when none was given, taken the way the
+	// retask core takes it: under the record's lock, inside the instance lock
+	// held above, advancing change.noticed in both copies. untell puts
+	// noticed back on every path that ends without a launched worker, so the
+	// notice stays pending for the next wake. A record that can't be read or
+	// rewritten costs the notice, not the resume. The root copy is read
+	// first, without the record's lock, so a record with nothing pending, or
+	// a dispatch that never wrote one, takes no lock and warns of nothing.
+	untell := func() {}
+	if authority.ValidDispatchID(rec.DispatchID) && authorityNoticePending(root, rec.DispatchID) {
+		room := maxArgStringBytes
+		if prompt != "" {
+			room -= len(prompt) + len("\n\n")
+		}
+		notice, undo, err := takeAuthorityNotice(root, instancePath, rec.DispatchID, room)
+		switch {
+		case err != nil:
+			fmt.Fprintf(stderr, "niwa: warning: the authority change notice for session %s wasn't taken (%v), so it stays pending for the next wake\n", rec.SessionID, err)
+		case undo != nil:
+			untell = undo
+			if prompt == "" {
+				prompt = notice
+			} else {
+				prompt = notice + "\n\n" + prompt
+			}
+		}
+	}
+	undoLaunch := func() {
+		untell()
+		rollback()
+	}
+
 	current, _ := derivePermissionMode("", hostMode, posture, spec.Flags)
 	mode, downgraded := stricterPermissionMode(spec.PermissionModes, rec.PermissionMode, current)
 	if downgraded {
 		fmt.Fprintf(stderr, "niwa resume: launching with --permission-mode %s, the mode current policy gives, instead of the recorded %s, which is more permissive\n",
 			mode, displayMode(rec.PermissionMode))
+	}
+
+	// An agent with no hook to hand the session its authority block again
+	// gets it ahead of the prompt, rendered for the mode it relaunches with.
+	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
+	if len(sent) > maxArgStringBytes {
+		rollback()
+		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
 	}
 
 	// The command is built before the mapping is written, so a record it
@@ -636,10 +682,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 		Model:          rec.Model,
 		Settings:       rec.Settings,
 		PluginDirs:     recordedPluginDirs(rec),
-		Prompt:         prompt,
+		Prompt:         sent,
 	})
 	if argv == nil {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "niwa can't build a resume command for a %s worker with this record", ag))
 	}
 
@@ -682,7 +728,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		_ = workspace.DeleteSessionMapping(root, rec.SessionID)
 	}
 	if err := workspace.WriteSessionMapping(root, mapping); err != nil {
-		rollback()
+		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
 
@@ -697,7 +743,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 		}
 		if err := workspace.AppendSessionLedger(ctx, root, rec.SessionID, "niwa resume", workspace.LedgerKindResume, time.Now()); err != nil {
 			unmap()
-			rollback()
+			undoLaunch()
 			if errors.Is(err, workspace.ErrSessionStateBusy) {
 				return refuse(workerRefuse(verbResume, arg, retaskConcurrency, "another niwa command held session %s's state lock, so the prompt couldn't be recorded and nothing was launched", rec.SessionID))
 			}
@@ -715,9 +761,30 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// value, and the record check refuses a record that carries one.
 		env = append(env, config.ResumedFromEnv+"="+rec.SessionID)
 	}
+	// A downgraded mode goes into the launch record before the launch: the
+	// record is what `niwa authority check` and the session-start hook read
+	// the session's permission mode from, and the relaunched worker's own
+	// hooks can run before this process gets back from the launch, so they
+	// must never read the wider mode it no longer has. A launch that fails
+	// puts the recorded mode back, since no worker runs in the narrower one.
+	// A write that fails here is tried again after the launch, as before.
+	recordChanged := false
+	unrecordMode := func() {}
+	if downgraded {
+		narrowed := rec
+		narrowed.PermissionMode = mode
+		if err := writeLaunchRecordFunc(root, narrowed); err != nil {
+			recordChanged = true
+		} else {
+			recorded := rec
+			unrecordMode = func() { _ = writeLaunchRecordFunc(root, recorded) }
+		}
+		rec.PermissionMode = mode
+	}
 	if err := resumeLaunchFunc(cmd.Context(), bin, argv, instancePath, env); err != nil {
+		unrecordMode()
 		unmap()
-		rollback()
+		undoLaunch()
 		// The error carries what the agent printed, which the document
 		// leaves to standard error.
 		return refuse(&documentedError{
@@ -726,17 +793,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 		})
 	}
 
-	// The worker now runs in the mode it was launched with, so a downgraded
-	// mode goes into the launch record: the record is what `niwa authority
-	// check` reports the session's permission mode from, and what a later
-	// resume or retask compares against, and neither may read the wider mode
-	// the worker no longer has. The write comes with the capture's below
-	// when the id moves, and on its own otherwise.
-	recordChanged := false
-	if downgraded {
-		rec.PermissionMode = mode
-		recordChanged = true
-	}
+	// The worker now runs in the mode it was launched with. A downgraded mode
+	// whose write before the launch failed is written again here, with the
+	// capture's below when the id moves and on its own otherwise: a later
+	// resume or retask compares against the record too, and neither may read
+	// the wider mode the worker no longer has.
 
 	// Capture the job the way dispatch does. Claude Code may report the
 	// conversation under a new id; the mapping and the launch record follow
@@ -784,6 +845,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 				// stays, under the recorded id, so the instance is still
 				// mapped and the next resume finds it.
 				left := withdrawResumedJob(ctx, root, id, handle)
+				untell()
 				if prevErr == nil {
 					unmap()
 				}
@@ -810,6 +872,7 @@ func runResume(cmd *cobra.Command, args []string) error {
 					ctx = context.Background()
 				}
 				left := withdrawResumedJob(ctx, root, id, handle)
+				untell()
 				after := fmt.Sprintf("Its state was moved back to %s, and the session stays resumable under it", rec.SessionID)
 				if backErr := workspace.MoveSessionState(ctx, root, id, rec.SessionID, "niwa resume"); backErr != nil {
 					after = fmt.Sprintf("Its state couldn't be moved back to %s (%v), so it is still under %s", rec.SessionID, backErr, id)
@@ -908,9 +971,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 // records for the record's session) and the dispatch id. When none matches,
 // a session id the dispatched session runs under after its agent resumed it
 // under a new id names that session's record (resumedLaunchRecord). No match
-// refuses naming the argument; more than one refuses listing them. The record it
-// returns has been read a second time, strictly (ReadLaunchRecordChecked),
-// from a store that passed CheckLaunchStore.
+// refuses naming the argument, as unknown-target, or as invalid-record when
+// the store holds records that fail their file checks
+// (uncheckedRecordsRefusal); more than one refuses listing them. The record
+// it returns has been read again just before it is acted on
+// (ReadLaunchRecordChecked), from a store that passed CheckLaunchStore.
 func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error) {
 	if err := workspace.CheckLaunchStore(root); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -970,6 +1035,9 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 	}
 	switch len(matches) {
 	case 0:
+		if err := uncheckedRecordsRefusal(verb, arg, uncheckedRecords(entries)); err != nil {
+			return workspace.LaunchRecord{}, err
+		}
 		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskUnknownTarget, "no launch record names it")
 	case 1:
 	default:
@@ -1007,7 +1075,7 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 }
 
 // strictReadRefusal is the invalid-record refusal by verb naming arg when the
-// strict second read (ReadLaunchRecordChecked) of the launch record
+// second read (ReadLaunchRecordChecked) of the launch record
 // dispatchID fails with err. Its text is err's, as it always has been, and
 // may quote the record's schema or dispatch id; the detail its --json
 // document carries quotes neither. dispatchID is the store's file name, which
@@ -1019,6 +1087,72 @@ func strictReadRefusal(verb, arg, dispatchID string, err error) error {
 		State:     retaskInvalidRecord,
 		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
 		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes when it reads the record again before acting on it", dispatchID, verb),
+	}
+}
+
+// uncheckedRecord is a launch store file the listing refused before reading
+// it (ErrLaunchRecordUnchecked): id is its file name without ".json", err
+// the check it failed.
+type uncheckedRecord struct {
+	id  string
+	err error
+}
+
+// uncheckedRecords is every entry the listing refused before reading it, in
+// listing order.
+func uncheckedRecords(entries []workspace.LaunchRecordEntry) []uncheckedRecord {
+	var bad []uncheckedRecord
+	for _, e := range entries {
+		if errors.Is(e.Err, workspace.ErrLaunchRecordUnchecked) {
+			bad = append(bad, uncheckedRecord{strings.TrimSuffix(e.Name, ".json"), e.Err})
+		}
+	}
+	return bad
+}
+
+// uncheckedRecordRefusal is the invalid-record refusal by verb naming arg for
+// the one launch record bad, which the listing refused before reading it. Its
+// text is the failed check's, which quotes nothing from inside the record;
+// the detail its --json document carries says the record fails the checks
+// made before any read.
+func uncheckedRecordRefusal(verb, arg string, bad uncheckedRecord) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", bad.id, bad.err),
+		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes before reading a record", bad.id, verb),
+	}
+}
+
+// uncheckedRecordsRefusal is the invalid-record refusal for an argument no
+// checked launch record names while the store holds the records bad, which
+// failed the file checks (uncheckedRecords). The listing never reads such a
+// record's contents, so the caller can't tell whether it is the one arg
+// names; it refuses naming them rather than saying no record names arg,
+// which would hide a record left unsafe to read. One such record gives
+// uncheckedRecordRefusal; several are listed by dispatch id. It returns nil
+// when bad is empty.
+func uncheckedRecordsRefusal(verb, arg string, bad []uncheckedRecord) error {
+	switch len(bad) {
+	case 0:
+		return nil
+	case 1:
+		return uncheckedRecordRefusal(verb, arg, bad[0])
+	}
+	var detail, doc strings.Builder
+	fmt.Fprintf(&detail, "no launch record that passes its checks names it, and %d launch records fail them:", len(bad))
+	fmt.Fprintf(&doc, "no launch record that passes its checks names it, and %d launch records fail the checks niwa %s makes before reading a record:", len(bad), verb)
+	for _, b := range bad {
+		fmt.Fprintf(&detail, "\n  launch record %s: %v", b.id, b.err)
+		fmt.Fprintf(&doc, " %s", b.id)
+	}
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    detail.String(),
+		DocDetail: doc.String(),
 	}
 }
 

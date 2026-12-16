@@ -80,7 +80,7 @@ func TestCheckDocKeys(t *testing.T) {
 
 func TestCheckBoundGrantAndText(t *testing.T) {
 	d := CheckBound(BindingMapping, checkTestRecord(), nil, LaunchPermission{}, []string{"merge-pr"})
-	want := []grantDoc{
+	want := []checkGrantDoc{
 		{Authority: "merge-pr", Sources: []string{"role:coordinator"}, ReasonSource: "none"},
 		{Authority: "close-issue", Sources: []string{"dispatch", "role:coordinator"}, ReasonSource: "none"},
 	}
@@ -170,6 +170,8 @@ func TestCheckParentKeys(t *testing.T) {
 		{"dispatched, named, accepting", CheckParent{DispatchID: "9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b",
 			SessionID: "e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40", SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &yes},
 			`{"dispatch_id":"9f0c2a11-77b2-4d0e-8a51-0c1d2e3f4a5b","session_id":"e0a4d8b2-61c3-4f0e-b7a9-3d2c1f5e8a40","session_name":"plugin_coordinator-1a2b3c4d","accepts_session_messages":true}`},
+		{"stripped session link, no ids", CheckParent{SessionSource: "stripped"},
+			`{"session_source":"stripped"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, err := json.Marshal(tc.parent)
@@ -223,6 +225,7 @@ func TestCheckTextDispatcherLine(t *testing.T) {
 			SessionSource: "observed", SessionName: "plugin_coordinator-1a2b3c4d", AcceptsSessionMessages: &yes},
 			"dispatcher: session plugin_coordinator-1a2b3c4d (observed)\n"},
 		{"an empty parent prints nothing", &CheckParent{}, ""},
+		{"a stripped link alone prints nothing", &CheckParent{SessionSource: "stripped"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := CheckBound(BindingMapping, checkTestRecord(), tc.parent, LaunchPermission{}, []string{"merge-pr"})

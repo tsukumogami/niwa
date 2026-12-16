@@ -179,6 +179,14 @@ type testState struct {
 	// retask_steps_test.go.
 	retask *retaskScenario
 
+	// authorityChangeNoted holds the worker's two authority record copies
+	// as a niwa authority change scenario noted them; see
+	// authority_change_steps_test.go.
+	authorityChangeNoted map[string][]byte
+	// authorityChangeKeys are the caller keys a scenario bound to kept
+	// dispatches' sessions, by kept name.
+	authorityChangeKeys map[string]string
+
 	// authority is what the dispatch-authority scenarios remember between
 	// steps; see dispatch_authority_steps_test.go.
 	authority authorityScenario
@@ -668,7 +676,12 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerAuthorityGateSteps(ctx)
 	registerAuthorityCheckSteps(ctx)
 	registerAuthorityCaptureSteps(ctx)
+	registerAuthorityBlockSteps(ctx)
 	registerAuthorityNeverWiderSteps(ctx)
+	registerAuthorityChangeSteps(ctx)
+	registerAuthorityChangeDispatcherSteps(ctx)
+	registerAuthorityChangeNoticeSteps(ctx)
+	registerAuthorityChangeRestoreSteps(ctx)
 	registerKeepAliveSteps(ctx)
 
 	// --- vault failure handling: seeding and counting the shared infisical
@@ -748,4 +761,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 
 	// --- the over command's contract, answered by stub commands ---
 	registerOverCommandSteps(ctx)
+
+	// --- registry entries a destroy or config unset registry leaves ---
+	registerDestroyRegistrySteps(ctx)
 }

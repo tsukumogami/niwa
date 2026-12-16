@@ -36,9 +36,10 @@ func TestKindConstants(t *testing.T) {
 		KindReleaseLog:          "niwa.release.log/v1",
 		KindDestroy:             "niwa.destroy/v1",
 		KindWorktreeDestroy:     "niwa.worktree.destroy/v1",
+		KindAuthorityChange:     "niwa.authority.change/v1",
 	}
-	if len(cases) != 27 {
-		t.Fatalf("want 27 distinct kinds, got %d", len(cases))
+	if len(cases) != 28 {
+		t.Fatalf("want 28 distinct kinds, got %d", len(cases))
 	}
 	for got, want := range cases {
 		if got != want {

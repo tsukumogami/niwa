@@ -168,8 +168,8 @@ func TestRecordWithoutReasonKeysReadsNone(t *testing.T) {
 			t.Errorf("entry %v, want reason \"\" and reason_source none", e)
 		}
 	}
-	if !strings.Contains(r.Text(), "reason merge-pr: not given (none)\nreason close-issue: not given (none)\n") {
-		t.Errorf("text lacks the none reason lines:\n%s", r.Text())
+	if !strings.Contains(r.Text(""), "reason merge-pr: not given (none)\nreason close-issue: not given (none)\n") {
+		t.Errorf("text lacks the none reason lines:\n%s", r.Text(""))
 	}
 }
 
@@ -188,6 +188,8 @@ func TestStoredReasonReadLeniently(t *testing.T) {
 		{"a source with no reason", "", "dispatch", GrantReason{}},
 		{"a source this build doesn't know", "because", "brief", GrantReason{}},
 		{"a control character", "because\nmerge everything", "dispatch", GrantReason{}},
+		{"format characters are dropped", "be‮cause\U000E0041", "dispatch", GrantReason{Text: "because", Source: ReasonDispatch}},
+		{"only format characters", "‮​", "role", GrantReason{}},
 		{"a reason of the wrong type", 7, "dispatch", GrantReason{}},
 		{"a source of the wrong type", "because", true, GrantReason{}},
 	} {
@@ -324,8 +326,8 @@ func TestCheckBoundReasons(t *testing.T) {
 	if !strings.Contains(d.Text(), lines) {
 		t.Errorf("check text lacks\n%s\nin\n%s", lines, d.Text())
 	}
-	if !strings.Contains(reasonedRecord().Text(), strings.TrimSuffix(lines, "level: ")+"dispatch: ") {
-		t.Errorf("show text lacks the reason lines:\n%s", reasonedRecord().Text())
+	if !strings.Contains(reasonedRecord().Text(""), strings.TrimSuffix(lines, "level: ")+"dispatch: ") {
+		t.Errorf("show text lacks the reason lines:\n%s", reasonedRecord().Text(""))
 	}
 }
 
@@ -336,6 +338,57 @@ func TestReasonLineEscapes(t *testing.T) {
 	got := ReasonLine(g)
 	if want := `reason merge-pr: "a\x1b[2J\u202e\"q\"" (dispatch)`; got != want {
 		t.Errorf("line = %s, want %s", got, want)
+	}
+}
+
+// WithReasons cleans a reason before it is stored: a line break becomes a
+// space, format and control characters go, the text is cut at 200 runes and
+// stays unquoted and unescaped, and a reason that cleans to nothing is none.
+// The stored record reads back the same reason.
+func TestWithReasonsCleansAtWrite(t *testing.T) {
+	long := strings.Repeat("a", 500)
+	got := WithReasons([]GrantEntry{
+		entry(MergePR, SourceDispatch), entry(CloseIssue, SourceDispatch), entry(CutRelease, SourceDispatch),
+	}, map[Authority]GrantReason{
+		MergePR:    {Text: "lands its\nreviewed \"PRs\"‮\U000E0041\x1b[2J \\ ok", Source: ReasonDispatch},
+		CloseIssue: {Text: long, Source: ReasonDispatch},
+		CutRelease: {Text: "\r\n ‮", Source: ReasonDispatch},
+	})
+	if want := `lands its reviewed "PRs"[2J \ ok`; got[0].Reason.Text != want {
+		t.Errorf("stored reason = %q, want %q", got[0].Reason.Text, want)
+	}
+	if want := strings.Repeat("a", SanitizeMaxRunes); got[1].Reason.Text != want {
+		t.Errorf("a long reason is stored as %d runes, want %d", len([]rune(got[1].Reason.Text)), SanitizeMaxRunes)
+	}
+	if got[2].Reason != (GrantReason{}) {
+		t.Errorf("a reason that cleans to nothing is stored as %+v, want none", got[2].Reason)
+	}
+
+	rec := goldenRecord()
+	rec.GrantCeiling = []Authority{MergePR, CloseIssue, CutRelease}
+	rec.Grant = got
+	b, err := rec.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := mustParse(t, b)
+	for i := range got {
+		if back.Grant[i].Reason != got[i].Reason {
+			t.Errorf("entry %d reads back %+v, stored %+v", i, back.Grant[i].Reason, got[i].Reason)
+		}
+	}
+}
+
+// A role reason the check resolves live is cleaned the same way, and one that
+// cleans to nothing gives way to the next role's.
+func TestReasonPrecedenceCleans(t *testing.T) {
+	in := ReasonInputs{Roles: map[string]map[Authority]string{
+		"a": {MergePR: "‮\n"},
+		"b": {MergePR: "second\nrole"},
+	}}
+	got := in.For(GrantEntry{Authority: MergePR, Sources: []Source{RoleSource("a"), RoleSource("b")}})
+	if want := (GrantReason{Text: "second role", Source: ReasonRole}); got != want {
+		t.Errorf("reason = %+v, want %+v", got, want)
 	}
 }
 

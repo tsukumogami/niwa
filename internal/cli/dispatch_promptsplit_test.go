@@ -6,27 +6,30 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authority"
 )
 
-// TestEmptyPromptGuardBindsToBodyNotTheComposedString is the regression this
-// split could silently introduce.
-//
-// The launcher's emptiness check used to run against the whole prompt. After
-// the split the obvious port is `prefix+body == ""`, which never fires when
-// keep-alive is armed, because the prefix is a long constant. An empty task
-// would then launch a worker whose entire instruction is "arm your keep-alive"
-// -- a dispatch that does nothing, reported as a success.
-func TestEmptyPromptGuardBindsToBodyNotTheComposedString(t *testing.T) {
+// TestEmptyPromptGuard: the launcher refuses a request with nothing to send,
+// and lets through an empty body behind a prefix. Dispatch always puts the
+// authority block in the prefix, so a dispatch with no task text still tells
+// the worker its grant; that is the launch an empty prompt argument asks for.
+func TestEmptyPromptGuard(t *testing.T) {
 	err := realDispatchLaunch(context.Background(), launchRequest{
 		Spec: claudeLaunchSpec(), Mode: agentplan.LaunchBackgrounded,
-		InstanceDir: t.TempDir(), Prefix: keepAliveArmingInstruction,
+		InstanceDir: t.TempDir(),
 	})
-	if err == nil {
-		t.Fatal("an empty task with keep-alive armed was accepted; " +
-			"the emptiness check is testing the composed string, not the body")
+	if err == nil || !strings.Contains(err.Error(), "empty prompt") {
+		t.Fatalf("a request with no prefix and no body: %v, want the empty prompt refusal", err)
 	}
-	if !strings.Contains(err.Error(), "empty prompt") {
-		t.Fatalf("error should name the empty prompt, got: %v", err)
+	// As below, an emptied PATH makes the binary lookup, the step after the
+	// guard, fail for certain.
+	t.Setenv("PATH", "")
+	err = realDispatchLaunch(context.Background(), launchRequest{
+		Spec: claudeLaunchSpec(), Mode: agentplan.LaunchBackgrounded,
+		InstanceDir: t.TempDir(), Prefix: authority.BlockHeader + "\nAuthority: none\n\n",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not found in PATH") {
+		t.Fatalf("an empty body behind a prefix: %v, want it past the guard", err)
 	}
 }
 
