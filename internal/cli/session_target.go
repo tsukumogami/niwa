@@ -101,9 +101,10 @@ type sessionCandidate struct {
 // with invalid-record, naming the record, whenever it may be the target's:
 // when the argument is its dispatch id, when nothing else matches (as resume
 // refuses, uncheckedRecordsRefusal), and when the session matched has a
-// session record but no launch record and the failing record is the one its
-// dispatch id names, or it has no dispatch id to tell. No verb goes on from
-// a session record alone while its launch record is unsafe to read.
+// session record but no launch record that passes its checks, since the
+// failing record may be the one that session record would join. No verb
+// goes on from a session record alone while a launch record it may join is
+// unsafe to read.
 func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	if arg == "" {
 		return sessionCandidate{}, &usageRefusal{err: usageError("niwa: error: %s needs a target", verb)}
@@ -137,7 +138,12 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	}
 
 	// A record that fails its file checks is never read, so the only thing
-	// known about it is the dispatch id its file is named for.
+	// known about it is the dispatch id its file is named for. An argument
+	// that is that id names the record, whatever else it matches. When the
+	// listing read every record, the same word naming two sessions refused
+	// as ambiguous; an unread record can't be listed among the matches, and
+	// resolving to the other session would act on a target the caller may
+	// not have meant.
 	for _, b := range unchecked {
 		if b.id == arg {
 			return sessionCandidate{}, uncheckedRecordRefusal(verb, arg, b)
@@ -167,18 +173,16 @@ func resolveSessionTarget(root, verb, arg string) (sessionCandidate, error) {
 	if c.Launch == nil && len(unchecked) > 0 {
 		// A session record joins its launch record by session id, then by
 		// dispatch id. A record that failed its checks was never read, so
-		// only its file name can be joined: when it is this session's
-		// dispatch id, the session's launch record is that one. A session
-		// record with no dispatch id could join any of them by session id,
-		// so it refuses naming them all.
-		if c.DispatchID == "" {
-			return sessionCandidate{}, uncheckedRecordsRefusal(verb, arg, unchecked)
-		}
+		// only its file name is known. When that is this session's dispatch
+		// id, the session's launch record is that one, and the refusal names
+		// it. Otherwise any of them may hold this session's id, so the
+		// refusal names them all.
 		for _, b := range unchecked {
 			if b.id == c.DispatchID {
 				return sessionCandidate{}, uncheckedRecordRefusal(verb, arg, b)
 			}
 		}
+		return sessionCandidate{}, uncheckedRecordsRefusal(verb, arg, unchecked)
 	}
 	if c.Launch != nil {
 		rec, err := workspace.ReadLaunchRecordChecked(root, c.Launch.DispatchID)
