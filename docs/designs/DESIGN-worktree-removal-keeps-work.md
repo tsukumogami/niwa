@@ -489,7 +489,8 @@ Which failure points remove and which keep, with nothing else in the way:
 | The boundary callback (fingerprint failed or timed out) | removed | as for steps 1 to 3; step 4 has run, so `git status` is clean |
 | Step 5, a hook script failed, nothing changed since the boundary | removed | the diff is empty and the verdict, with the boundary baseline, lets it go |
 | Step 5, a hook script failed after changing any file | kept, setup-output line | R10, whatever `ignored_files` says |
-| Step 5, a hook script deleted a tracked file or an ignored file niwa installed | kept, setup-output line naming the path | the boundary fingerprint holds the path and the rollback's does not, so the diff shows it removed (R10) |
+| Step 5, a hook script deleted a tracked file | kept, setup-output line naming the path | a clean tree has no status entry for the file at the boundary; after the deletion `git status` lists ` D <path>` and `FingerprintWorktree` records it as `deleted`, so the diff shows it added (R10) |
+| Step 5, a hook script deleted an ignored file niwa installed | kept, setup-output line naming the path | the boundary fingerprint holds the path and the rollback's does not, so the diff shows it removed (R10) |
 | The rollback's own fingerprint (the step 5 re-fingerprint, or the rollback-time baseline before the boundary) fails or outlives the deadline | kept, `(the worktree was kept: <reason>)` naming the fingerprint failure | without it nothing shows the worktree holds only niwa's files, so it fails toward keeping (R13); nothing is removed |
 
 Step 6 (the repository's own setup scripts) reports failures as data and
@@ -722,7 +723,10 @@ that can't be read keeps as it does now.
   `IgnoredFingerprints`), `FingerprintWorktree(ctx, path, git)`, which adds
   the `git status --porcelain --untracked-files=all` entries, with content
   hashes, to the ignored-file fingerprints, and a `Diff` that returns the
-  sorted added, removed and changed paths.
+  sorted added, removed and changed paths. A status entry whose path no
+  longer exists (a deleted tracked file, ` D <path>`) is recorded with a
+  `deleted` marker instead of failing the fingerprint, so a deletion is a
+  difference, not an error; any other read failure still fails it.
 
 `fingerprintFile` changes. Today it calls `os.Lstat` and then a plain
 `os.Open`, so a FIFO or a link swapped in between the two is opened and
@@ -745,21 +749,33 @@ line's text after the worktree name, which the rollback puts in its
 It first finds the workspace root, since none of the four callers holds
 one: `teardownHookSession` and `reconcileFailedHookCreate` get only the
 instance `ResolveHookInstance` returned, and `destroyOneWorktree` only the
-instance `resolveInstanceRoot` found. The root is the instance's parent,
-`filepath.Dir(instanceRoot)`, the derivation `checkWorktreeMirror`,
-`workspace/status.go` and `workspace/apply.go` already use, and it is
-accepted only when it holds `.niwa/workspace.toml` and the instance itself
-doesn't (a new exported `workspace.IsWorkspaceRoot`, today's unexported
-`isWorkspaceRoot`). That parent is also the hook anchor when an ephemeral
-session was launched at the workspace root. Anything else keeps with "the
-instance's workspace root can't be found". The configuration is then read
+instance `resolveInstanceRoot` found. It derives the root the way the reap
+sweep (`reap_worktrees.go`), `discoverInstanceRoot` (`session.go`),
+`resolveDestroyScope` and `DiscoverHookInstance` already tell the two
+layouts apart. When `workspace.IsSingleInstanceLayout(instanceRoot)` holds,
+the instance is the workspace root (a named `instance.json` in its own
+`.niwa/` and no child instances), and the root is `instanceRoot` itself. Otherwise the root is
+the parent, `filepath.Dir(instanceRoot)`, the derivation
+`checkWorktreeMirror`, `workspace/status.go` and `workspace/apply.go`
+already use, accepted only when the parent holds `.niwa/workspace.toml`
+(a new exported `workspace.IsWorkspaceRoot`, today's unexported
+`isWorkspaceRoot`). In that layout a `.niwa/workspace.toml` inside the
+instance is never read: an instance that isn't single-instance and has one
+is refused, as `DiscoverHookInstance` refuses it. The parent is also the
+hook anchor when an ephemeral session was launched at the workspace root.
+Anything else keeps with "the instance's workspace root can't be found".
+The configuration is then read
 with `loadWorkspaceConfig(root)`, the fixed path under the root that
 `keptByRule`'s callers use, never with `config.Discover` from the instance,
 which `applyContentToWorktree` uses and which would take a
 `.niwa/workspace.toml` an agent planted inside the instance. `newRemovalEnv`
 gets the same root, so its `PATH` filter drops every entry under the root,
-the instance included. Neither the configuration nor the filter's root is
-ever read from inside the instance. It loads the workspace configuration (an
+the instance included. In the multi-instance layout neither the
+configuration nor the filter's root is ever read from inside the instance.
+In the single-instance layout the configuration is the instance's own, as
+it is for every other niwa command there (apply, the reap sweep, worktree
+create), so a session there that can write it can steer the verdict; that
+layout has no root outside the instance to read instead. It loads the workspace configuration (an
 unreadable one, or invalid removal settings, keeps with that reason), builds
 `newRemovalEnv` and
 `removalPolicy(cfg, env)` as `keptByRule` does, builds the query with
@@ -967,8 +983,8 @@ re-sync rewrites only the entries for files it wrote itself.
 held-ref proof may query a remote with the user's credential helpers. The
 proof reuses the rule's `selectProofs`, which accepts a remote only when its
 normalized URL equals the clone URL the workspace configuration at the
-workspace root gives the repository (never a configuration read from inside
-the instance; see `worktree_verdict.go`), so an agent that edits the clone's remote URL gets no network
+workspace root gives the repository (in the multi-instance layout never a
+configuration read from inside the instance; see `worktree_verdict.go`), so an agent that edits the clone's remote URL gets no network
 call to its host: no proof remote is found and the worktree keeps. Every
 git call goes through the removal package's `gitCommand`, whose environment
 sets `GIT_CONFIG_NOSYSTEM`, a null global config, `GIT_TERMINAL_PROMPT=0`, an
