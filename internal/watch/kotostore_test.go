@@ -113,7 +113,8 @@ func TestKotoStore_RemoveLive(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(target, "keep"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Remove(s.Live); err != nil {
+		// live/ holds the seeded config, so it goes with its contents.
+		if err := os.RemoveAll(s.Live); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(target, s.Live); err != nil {
