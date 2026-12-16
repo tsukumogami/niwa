@@ -55,13 +55,12 @@ func runConfigSetWatchSandbox(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.WatchSandbox = mode
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	globalCfg.Global.WatchSandbox = mode
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "watch_sandbox set to %s in %s\n", mode, cfgPath)
 	return nil
@@ -98,13 +97,12 @@ func runConfigSetWatchMaxStaged(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.WatchMaxStaged = n
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	globalCfg.Global.WatchMaxStaged = n
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 	if n == 0 {
 		// 0 means the default at the use site, so say which number that is.
@@ -147,13 +145,12 @@ func runConfigSetWatchDailyStageLimit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.WatchDailyStageLimit = &n
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	globalCfg.Global.WatchDailyStageLimit = &n
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "watch_daily_stage_limit set to %d in %s\n", n, cfgPath)
 	return nil
@@ -206,17 +203,20 @@ var configUnsetWatchMaxStagedCmd = &cobra.Command{
 // unsetGlobalWatchKey removes one [global] watch key, saying so when it was
 // not set and leaving the file alone then.
 func unsetGlobalWatchKey(cmd *cobra.Command, key, fallback string, isSet func(*config.GlobalSettings) bool, clear func(*config.GlobalSettings)) error {
-	globalCfg, cfgPath, err := loadGlobalConfigForWrite()
-	if err != nil {
+	wasSet := false
+	if _, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		if !isSet(&globalCfg.Global) {
+			return config.ErrSkipGlobalConfigWrite
+		}
+		wasSet = true
+		clear(&globalCfg.Global)
+		return nil
+	}); err != nil {
 		return err
 	}
-	if !isSet(&globalCfg.Global) {
+	if !wasSet {
 		fmt.Fprintf(cmd.OutOrStdout(), "No %s set; niwa watch uses %s.\n", key, fallback)
 		return nil
-	}
-	clear(&globalCfg.Global)
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s removed; niwa watch uses %s.\n", key, fallback)
 	return nil

@@ -72,18 +72,12 @@ func runConfigSetPermissionMode(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	globalCfg, err := config.LoadGlobalConfig()
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.DispatchPermissionMode = mode
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("loading global config: %w", err)
-	}
-	globalCfg.Global.DispatchPermissionMode = mode
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		return fmt.Errorf("determining global config path: %w", err)
-	}
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
+		return err
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Dispatch permission mode set to %s in %s\n", mode, cfgPath)
@@ -104,26 +98,22 @@ forwards no permission mode at all.`,
 }
 
 func runConfigUnsetPermissionMode(cmd *cobra.Command, args []string) error {
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("loading global config: %w", err)
+	wasSet := false
+	if _, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		// Checked raw rather than through the accessor: unset is the way out
+		// of an invalid value, so it must not refuse one.
+		if strings.TrimSpace(globalCfg.Global.DispatchPermissionMode) == "" {
+			return config.ErrSkipGlobalConfigWrite
+		}
+		wasSet = true
+		globalCfg.Global.DispatchPermissionMode = ""
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	// Checked raw rather than through the accessor: unset is the way out of an
-	// invalid value, so it must not refuse one.
-	if strings.TrimSpace(globalCfg.Global.DispatchPermissionMode) == "" {
+	if !wasSet {
 		fmt.Fprintln(cmd.OutOrStdout(), "No dispatch permission mode set.")
 		return nil
-	}
-
-	globalCfg.Global.DispatchPermissionMode = ""
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		return fmt.Errorf("determining global config path: %w", err)
-	}
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 
 	fmt.Fprintln(cmd.OutOrStdout(), "Dispatch permission mode removed.")

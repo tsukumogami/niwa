@@ -494,7 +494,8 @@ func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 	return &cfg, nil
 }
 
-// SaveGlobalConfig writes the global config to its default path.
+// SaveGlobalConfig writes the global config to its default path. It takes no
+// lock: a caller that changes a config it read should use UpdateGlobalConfig.
 func SaveGlobalConfig(cfg *GlobalConfig) error {
 	path, err := GlobalConfigPath()
 	if err != nil {
@@ -506,6 +507,11 @@ func SaveGlobalConfig(cfg *GlobalConfig) error {
 // SaveGlobalConfigTo writes the global config to the given path, creating
 // parent directories as needed. The file is created with 0o600 permissions
 // because config.toml may contain sensitive values like repo URLs.
+//
+// It takes no lock. A caller that read the config, changed it and saves it
+// here can lose a change another niwa command wrote in between; such a caller
+// goes through UpdateGlobalConfigAt, which holds the user config lock from
+// the read to the write and calls this under it (globalconfiglock.go).
 //
 // KNOWN LOSS, deliberately not fixed here: this re-encodes the parsed struct,
 // and toml.Unmarshal keeps only the keys the struct declares. So every write
@@ -546,8 +552,8 @@ func SaveGlobalConfigTo(path string, cfg *GlobalConfig) error {
 // This is deliberately not a lock. Atomic replacement fixes torn writes and
 // torn reads; it does not fix a lost update, where two processes each load the
 // config, change different parts, and the second save overwrites the first.
-// Fixing that means holding a lock across load-mutate-save at every call site,
-// which is a different change to a different set of functions.
+// That needs a lock held across load-change-save, which the callers take:
+// see LockGlobalConfig and UpdateGlobalConfigAt.
 //
 // encode is a parameter so a test can fail the encode partway and assert what
 // the target path holds afterwards, which is the case this exists for.

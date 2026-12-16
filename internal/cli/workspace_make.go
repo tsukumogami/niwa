@@ -354,21 +354,35 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 }
 
 // registerMadeWorkspace writes the registry entry and records in rb what the
-// registry file held before and after, so a rollback can put it back.
+// registry file held before and after, so a rollback can put it back. It
+// holds the user config lock from the read to the read-back, and writes the
+// entry into the file as it is under the lock, not into globalCfg's earlier
+// copy, so a change another niwa command wrote meanwhile is kept. globalCfg
+// gets the entry too, for the caller's later reads.
 func registerMadeWorkspace(rb *makeRollback, globalCfg *config.GlobalConfig, name string, entry config.RegistryEntry) error {
 	path, err := config.GlobalConfigPath()
 	if err != nil {
 		return fmt.Errorf("finding the registry: %w", err)
 	}
+	release, err := config.LockGlobalConfig(path)
+	if err != nil {
+		return fmt.Errorf("writing the registry entry: %w", err)
+	}
+	defer release()
 	before, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("reading the registry: %w", err)
 	}
+	current, err := config.LoadGlobalConfigFrom(path)
+	if err != nil {
+		return fmt.Errorf("reading the registry: %w", err)
+	}
+	current.SetRegistryEntry(name, entry)
 	globalCfg.SetRegistryEntry(name, entry)
 	// The write is atomic: when it fails the file still holds what it held,
 	// so there is nothing to record.
-	if err := config.SaveGlobalConfigTo(path, globalCfg); err != nil {
+	if err := config.SaveGlobalConfigTo(path, current); err != nil {
 		return fmt.Errorf("writing the registry entry: %w", err)
 	}
 	// A read-back that fails leaves written nil, and the rollback then takes
