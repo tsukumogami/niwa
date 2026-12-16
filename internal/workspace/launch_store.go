@@ -204,12 +204,11 @@ func WriteLaunchRecord(root string, rec LaunchRecord) error {
 	return nil
 }
 
-// ReadLaunchRecord reads the record for dispatchID. It opens the file the way
-// ReadLaunchRecordChecked does (no symlink followed, a regular file owned by
-// the current user with mode 0600), so a record check would refuse never
-// reads as valid here, and checks the schema and that the record names the
-// dispatch id its file is named for. The store directory check a resume makes
-// before acting on a record (CheckLaunchStore) is the resume's own.
+// ReadLaunchRecord is ReadLaunchRecordChecked under its older name: the two
+// are the same read. It once opened the file without the file checks, so a
+// record a check would refuse read as valid here; every read of a record now
+// makes them. The store directory check a resume makes before acting on a
+// record (CheckLaunchStore) is the resume's own.
 func ReadLaunchRecord(root, dispatchID string) (LaunchRecord, error) {
 	return ReadLaunchRecordChecked(root, dispatchID)
 }
@@ -236,7 +235,8 @@ func CheckLaunchStore(root string) error {
 // ReadLaunchRecordChecked reads the record for dispatchID the way a reader
 // about to act on it must: the file is opened without following a symlink,
 // and the open descriptor must be a regular file owned by the current user
-// with mode 0600. It makes ReadLaunchRecord's checks too.
+// with mode 0600. Then it checks the schema and that the record names the
+// dispatch id its file is named for.
 func ReadLaunchRecordChecked(root, dispatchID string) (LaunchRecord, error) {
 	f, err := openLaunchRecordChecked(root, dispatchID)
 	if err != nil {
@@ -368,8 +368,9 @@ type LaunchRecordEntry struct {
 // symlink, not a regular file, another owner, a mode other than 0600),
 // doesn't parse, or whose name isn't a dispatch id, is listed with its error
 // and no record rather than left out, so a caller can say which file it
-// skipped. Temporary files from an
-// interrupted write are ignored.
+// skipped. A file that fails the file checks carries
+// ErrLaunchRecordUnchecked. Temporary files from an interrupted write are
+// ignored.
 func ListLaunchRecords(root string) ([]LaunchRecordEntry, error) {
 	entries, err := os.ReadDir(LaunchDir(root))
 	if errors.Is(err, fs.ErrNotExist) {

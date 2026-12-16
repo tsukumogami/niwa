@@ -931,9 +931,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 // records for the record's session) and the dispatch id. When none matches,
 // a session id the dispatched session runs under after its agent resumed it
 // under a new id names that session's record (resumedLaunchRecord). No match
-// refuses naming the argument; more than one refuses listing them. The record it
-// returns has been read a second time, strictly (ReadLaunchRecordChecked),
-// from a store that passed CheckLaunchStore.
+// refuses naming the argument, as unknown-target, or as invalid-record when
+// the store holds records that fail their file checks
+// (uncheckedRecordsRefusal); more than one refuses listing them. The record
+// it returns has been read again just before it is acted on
+// (ReadLaunchRecordChecked), from a store that passed CheckLaunchStore.
 func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error) {
 	if err := workspace.CheckLaunchStore(root); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1033,7 +1035,7 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 }
 
 // strictReadRefusal is the invalid-record refusal by verb naming arg when the
-// strict second read (ReadLaunchRecordChecked) of the launch record
+// second read (ReadLaunchRecordChecked) of the launch record
 // dispatchID fails with err. Its text is err's, as it always has been, and
 // may quote the record's schema or dispatch id; the detail its --json
 // document carries quotes neither. dispatchID is the store's file name, which
