@@ -227,9 +227,11 @@ Key assumptions:
 
 - The session record holds `worktree_path` spelled under the same instance
   root the hook resolves, so a valid record's lock path is lexically below
-  the instance root. A record spelled through another form of the root gets
-  its lock kept, and `DestroySession`'s attach guard then keeps the worktree,
-  which is the stricter result.
+  the instance root. The check also tries the symlink-resolved form of the
+  root, so a record spelled through it is still released. A record spelled
+  through any other form of the root gets its lock kept, and
+  `DestroySession`'s attach guard then keeps the worktree, which is the
+  stricter result.
 
 #### Chosen: Refuse a relative path, apply `ValidateRecordFields`, then resolve the lock path with `ResolveRecorded`
 
@@ -238,7 +240,8 @@ id and the record. It refuses a path that isn't absolute, runs
 `worktree.ValidateRecordFields` on the path and the record's branch, computes
 the lock's path relative to the instance root with `filepath.Rel`, and
 resolves it with `removal.ResolveRecorded(removal.Base{Instance: root}, rel)`.
-Only a nil error leads to `worktree.RemoveAttachState`. An error wrapping
+Only a nil error leads to removing the lock, and the removal deletes the
+path `ResolveRecorded` returned. An error wrapping
 `fs.ErrNotExist` means there's no lock to release and is silent. Any other
 error prints the warning and skips the release.
 
@@ -316,7 +319,8 @@ func releaseHookAttachLock(stderr io.Writer, instanceRoot, sessionID string,
 
 The warning text is fixed:
 `niwa: warning: NIWA_REAP_IDLE_GRACE=<given> is below the 24h0m0s floor; using 24h0m0s`,
-where `<given>` is the trimmed value and `24h0m0s` is the floor formatted with
+where `<given>` is the trimmed value passed through `removal.ScrubEvidence`
+(cut to 64 characters), and `24h0m0s` is the floor formatted with
 `time.Duration.String`. The refused-release warning follows the teardown's
 existing form:
 `niwa: warning: not releasing attach lock for session <id>: <reason>`.
