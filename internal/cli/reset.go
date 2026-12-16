@@ -123,6 +123,11 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	cfg := result.Config
 
+	// The authority record goes with the instance; which dispatch it
+	// belongs to is read now, so the record can come back from the root's
+	// copy once the instance is recreated.
+	authorityDispatchID := instanceDispatchID(workspaceRoot, instanceDir)
+
 	// Destroy the instance.
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
 		workspace.WithDestroyReporter(workspace.NewReporter(cmd.ErrOrStderr()))); err != nil {
@@ -156,6 +161,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("recreating instance: %w", err)
 	}
+
+	restoreAuthorityRecord(cmd.ErrOrStderr(), workspaceRoot, instancePath, authorityDispatchID)
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Reset instance: %s\n", instancePath)
 	return nil

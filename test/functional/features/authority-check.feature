@@ -43,11 +43,13 @@ Feature: niwa authority check tells a dispatched session from any other session 
               "dispatch"
             ],
             "reason": "",
-            "reason_source": "none"
+            "reason_source": "none",
+            "since": "<time>"
           }
         ],
         "level": "autonomous",
         "level_source": "workspace",
+        "level_since": "<time>",
         "grant_ceiling_source": "workspace",
         "dispatch": "allowed",
         "dispatch_source": "root-share",
@@ -60,7 +62,13 @@ Feature: niwa authority check tells a dispatched session from any other session 
             "point": "merge-pr",
             "decider": "session",
             "author_exclusion": "off",
-            "source": "workspace"
+            "source": "workspace",
+            "operations": [
+              {
+                "operation": "pr-merge",
+                "decider": "session"
+              }
+            ]
           }
         ]
       }

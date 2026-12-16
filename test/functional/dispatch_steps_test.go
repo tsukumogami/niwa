@@ -244,7 +244,15 @@ func installDispatchFakeClaude(s *testState, behaviour string) error {
 		return fmt.Errorf("mkdir fake-claude-bin: %w", err)
 	}
 	scriptPath := filepath.Join(binDir, "claude")
-	if err := os.WriteFile(scriptPath, []byte(dispatchFakeClaudeScript(behaviour)), 0o755); err != nil {
+	// A detached launch from an earlier dispatch may still be exec'ing the
+	// old script, and writing a file the kernel is exec'ing fails with
+	// "text file busy". Renaming a new file over it never touches the one in
+	// use.
+	tmp := scriptPath + ".new"
+	if err := os.WriteFile(tmp, []byte(dispatchFakeClaudeScript(behaviour)), 0o755); err != nil {
+		return fmt.Errorf("writing fake claude script: %w", err)
+	}
+	if err := os.Rename(tmp, scriptPath); err != nil {
 		return fmt.Errorf("writing fake claude script: %w", err)
 	}
 	s.pathPrefix = binDir

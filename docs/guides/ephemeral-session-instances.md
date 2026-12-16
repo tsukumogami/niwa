@@ -1568,6 +1568,26 @@ is cloned at its current remote state: resume prints the commit each one came
 back at, and work that was never pushed from the destroyed instance isn't
 restored. An instance that is still there is used as it is.
 
+The session's authority record went with the destroyed instance, but the
+copy dispatch keeps at the workspace root didn't. Resume writes the record
+back from that copy, byte for byte, right after the instance is restored and
+before the notice step below: the authorities it holds, every `niwa
+authority change` and its history, and a notice still pending all come back.
+`niwa reset` does the same for the instance it recreates. A dispatch with no
+root copy gets no record and no warning; a copy that can't be used restores
+nothing, prints one warning naming the dispatch, and the session runs
+without a record (see [The record](authority-grants.md#the-record)).
+
+When the session's authority record holds a change it hasn't been told of
+(see [Changing a running session's
+authority](authority-grants.md#changing-a-running-sessions-authority)),
+resume puts one notice of every pending change ahead of the prompt, or sends
+the notice as the prompt when none was given, and marks the changes told in both copies of the record. A launch
+that doesn't happen, or a re-key that makes resume remove the job it just
+launched, marks them untold again, so the next wake carries the notice. A
+record that can't be read or written costs the notice, not the resume: it
+warns, and the notice stays pending.
+
 It writes the session mapping, with the original dispatch id, before it
 launches anything, then runs `claude --bg --resume <session id>` from the
 instance with the recorded `--permission-mode`, `--name=`, `--model=` and
