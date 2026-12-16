@@ -356,7 +356,10 @@ first workspace hook script, so any setup output keeps the worktree whatever
 
 The verdict sits in one cli helper the four callers share, ahead of
 `DestroySession`, and the `SweptWorktree` it returns becomes `DestroySession`'s
-remover, so the refs it judged are read again right before the delete.
+remover, so the refs and configuration it judged are read again right before
+the delete, and `DestroySession`'s status guard sees any unignored file
+written since. An ignored file written in that window isn't re-read; the
+Security Considerations name that as accepted residual risk.
 `DestroySession`'s own guards stay as the inner layer. The design touches no
 function the sessions-ended change edits: no removal gate call, no session
 facts, no change to `Evaluate`, `Unit`, `ReadLiveness` or
@@ -390,7 +393,11 @@ failed-create rollback ─┘        │                 └─ readRepo(worktre
 **`internal/removal/worktree_verdict.go` (new).**
 `func (e *Env) EvaluateWorktree(ctx context.Context, instance, workTree string, p Policy, baseline map[string]string) (*SweptWorktree, Verdict)`,
 where `baseline` maps a path relative to the worktree to its recorded
-fingerprint.
+fingerprint. `EvaluateWorktree` translates each key to the instance-relative
+form `readRepo`'s `generated` predicate is called with, by prefixing the
+worktree's label from the walk (the same `wtRel` `EvaluateSweptWorktree`
+already computes), so a baseline entry `.local.env` matches the predicate's
+`.niwa/worktrees/<id>/.local.env`.
 It calls `EvaluateSweptWorktree`; a non-empty keep becomes a `Verdict` with
 one `Check{Name: CheckRepository, Evidence: keep}`. Otherwise it builds the
 worktree's `repoTarget` from the sweep's result and calls `readRepo` with a
@@ -406,7 +413,21 @@ per-worktree refs. A detached HEAD is first tested with
 the same fail-toward-keeping substitution `Evaluate` makes applies.
 
 The baseline is a plain map so `removal` gains no dependency on the
-`worktree` package; the cli helper converts the record's fingerprints.
+`worktree` package; the cli helper passes the record's
+`IgnoredFingerprints.Files`, or the rollback's boundary fingerprint, which
+has the same path-to-fingerprint shape with untracked entries added.
+
+`EvaluateSweptWorktree` returns the walk's own keeps that name no path (an
+unreadable instance directory, a failed walk) as keeps for every worktree.
+That is deliberate: they are failures to read, and failing toward keeping
+means a worktree can't be judged when its instance can't be walked.
+
+`readRepo` runs on every member repository `EvaluateSweptWorktree` found
+under the worktree (its own, then each submodule, gitlink and nested
+repository), so a submodule's unique files and unheld commits keep the
+worktree too; only the worktree's own read gets the narrowed refs, while a
+nested repository's refs are judged in full, since its git directory goes
+with the worktree.
 
 **`internal/removal/repo.go` (changed).** `repoPolicy` gains
 `judgeRefs func(ref) bool`; nil judges every ref, as now. The ref loop in
@@ -414,15 +435,16 @@ The baseline is a plain map so `removal` gains no dependency on the
 `Policy` field and no check order changes.
 
 **`internal/cli/worktree_verdict.go` (new).**
-`func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline *worktree.IgnoredFingerprints, deadline time.Duration) (swept *removal.SweptWorktree, kept bool)`.
+`func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, kept bool)`.
 It loads the workspace configuration (an unreadable one, or invalid removal
 settings, keeps with that reason), builds `newRemovalEnv` and
 `removalPolicy(cfg, env)` as `keptByRule` does, runs `EvaluateWorktree`
 under `context.WithTimeout(deadline)`, and on a keep prints each line from
 `keptUnitLines(<worktree path>, verdict)` through `reportKeptUnit`, so the
 name and evidence pass `removal.ScrubEvidence`. A context that expired keeps
-with "the worktree's verdict timed out after 30s". `baseline` defaults to
-`st.IgnoredFingerprints`. `worktreeVerdictDeadline = 30 * time.Second`.
+with "the worktree's verdict timed out after 30s". Teardown and destroy pass
+`st.IgnoredFingerprints.Files` (nil when the record has none).
+`worktreeVerdictDeadline = 30 * time.Second`.
 
 **`internal/cli/worktree_destroy_resolve.go` (changed).** Without `--force`,
 `destroySessionWorktrees` and `destroyOneWorktree` call `worktreeVerdict`
@@ -434,19 +456,35 @@ non-zero if any was kept (R8). With `--force` nothing changes.
 `teardownHookSession` calls `worktreeVerdict` after `releaseHookAttachLock`
 and before `DestroySession`; a keep returns with the record active and exit
 0 (R9). `runFromHookSubagentStop` keeps `WorktreeUnchanged` in front, then
-reaches the same teardown. `reconcileFailedHookCreate` takes the boundary
-baseline: a difference keeps with the setup-output line; otherwise it calls
-`worktreeVerdict` with the baseline and removes through the swept remover.
+reaches the same teardown. The `WorktreeCreate` handler holds the boundary fingerprint
+in a local variable its `BeforeWorktreeHooks` closure fills, and passes it to
+`reconcileFailedHookCreate` as a new `boundary *worktree.WorktreeFingerprint`
+argument (nil when the closure never ran). The rollback fingerprints again
+as its first act after `ApplyToWorktree` returns; niwa writes nothing into
+the worktree between a failing hook script and that read, because
+`ApplyToWorktree` returns on the script's error before its step 6 and the
+handler's own records live under the instance's `.niwa/sessions/`, outside
+the worktree. A difference keeps with the setup-output line; otherwise it
+calls `worktreeVerdict` with `boundary.Files` and removes through the swept
+remover. A test pins that a failure with no script output removes the
+worktree, so a later niwa write in that window would show up as a failing
+test rather than a silent keep.
 
 **`internal/workspace/worktree_content.go` (changed).**
 `WorktreeApplyOptions.BeforeWorktreeHooks func() error`, called between step
 4 (`EnsureRepoExclude`) and step 5 (`runWorktreeHooks`); its error fails the
 create there.
 
-**`internal/worktree/unchanged.go` (changed).** A `FingerprintWorktree`
-helper that adds `git status --porcelain --untracked-files=all` entries, with
-content hashes, to the ignored-file fingerprints, and a `Diff` that returns
-the sorted added, removed and changed paths.
+**`internal/worktree/unchanged.go` (changed).** A `WorktreeFingerprint`
+type (`Files map[string]string`, the same shape as `IgnoredFingerprints`) and
+a `FingerprintWorktree(ctx, path, git)` that adds the
+`git status --porcelain --untracked-files=all` entries, with content hashes,
+to the ignored-file fingerprints, plus a `Diff` that returns the sorted
+added, removed and changed paths. Files are opened with `O_NOFOLLOW` and
+`O_NONBLOCK`, and only regular files are read, so a FIFO or a link swapped in
+can't hang or redirect the read; a link is fingerprinted by its target text.
+The boundary fingerprint runs under the same 30-second deadline, and an
+expiry fails the create before any hook script runs.
 
 ### Key Interfaces
 
@@ -563,21 +601,56 @@ worktree and its admin directory. The rollback's baseline is kept in memory,
 so nothing new is written to disk.
 
 **Network and credentials.** For a detached commit no local ref reaches, the
-held-ref proof may query the repository's configured remote with the user's
-credential helpers, exactly as a reap does. The local reachability check
-comes first, so the common case makes no call.
+held-ref proof may query a remote with the user's credential helpers. The
+proof reuses the rule's `selectProofs`, which accepts a remote only when its
+normalized URL equals the clone URL the workspace configuration gives the
+repository, so an agent that edits the clone's remote URL gets no network
+call to its host: no proof remote is found and the worktree keeps. Every
+git call goes through the removal package's `gitCommand`, whose environment
+sets `GIT_CONFIG_NOSYSTEM`, a null global config, `GIT_TERMINAL_PROMPT=0`, an
+empty `GIT_ASKPASS`, `GIT_ALLOW_PROTOCOL` and its own `GIT_SSH_COMMAND`, and
+drops the caller's `GIT_*` variables; the program-naming configuration check
+covers per-worktree configuration and `include` chains it reads, and filter
+drivers can't run because no command the verdict issues checks files out.
+The local reachability check comes first, so the common case makes no call.
+A test pins that an edited remote URL makes no network call and keeps.
 
-**Data exposure.** Kept lines put paths in the user's own worktree and ref
-evidence (names, commit ids) on stderr, which a hook's output can carry into
-the agent's transcript. File contents are only hashed, never printed or
-stored.
+**Data exposure and transcript injection.** Kept lines put paths in the
+user's own worktree and ref evidence (names, commit ids) on stderr, which a
+hook's output can carry into the agent's transcript. An agent-chosen file or
+branch name is printable text after the scrub and could read as an
+instruction to the next agent that sees it; the scrub caps it at 400
+characters and the line's fixed `niwa: kept <path>: <check> check:` prefix
+marks it as data, the same exposure a reap's kept line has today. Remote URLs
+never appear in this design's evidence; where the rule's evidence names one,
+its user-info part is stripped before printing. File contents are only
+hashed, never printed or stored.
 
 **Supply chain.** No new dependency, download or executable; git is the host
 binary niwa already runs.
 
+**The recorded baseline is trusted as the record is.** A process that can
+write the session record can forge `IgnoredFingerprints` so a valuable file
+reads as generated. Such a process can already delete the file itself, so
+the record is inside the same trust boundary as the worktree; the design
+accepts this rather than signing the record.
+
+**What goes with the admin directory.** The worktree's HEAD reflog and its
+per-worktree refs are deleted with its admin directory, as today. The
+verdict judges those refs before the delete, so a commit only they reach
+keeps the worktree.
+
+**Hook timeout.** Claude Code kills a hook that outlives its timeout (60
+seconds unless the installed hook sets another). The verdict's 30-second
+deadline leaves the rest for the walk and the delete. A hook killed during
+the delete leaves the no-follow walk's partial removal and an active
+record, which the reap sweep already treats as a worktree to try again.
+
 **Residual risk.** A slow remote or a very large ignored tree makes the
-verdict time out, which keeps the worktree. That's the safe direction, and a
-person can remove it with `--force`.
+verdict time out, which keeps the worktree, the safe direction; a person can
+remove it with `--force`. An ignored file an agent writes in the moments
+between the verdict and the delete is removed with the worktree; the
+session is ending when that window opens, so this is accepted.
 
 ## Consequences
 
@@ -586,7 +659,9 @@ person can remove it with `--force`.
 - A reap, a session's end and a person's destroy now agree on what counts as
   work in a worktree, using the same evidence words.
 - niwa#285's case is fixed whatever the workspace's `ignored_files` says.
-- The verdict-to-delete race is closed the way the sweep closes it.
+- The verdict-to-delete window is narrowed the way the sweep narrows it:
+  refs and configuration are read again, and `DestroySession`'s status
+  guard sees any new unignored file, right before the delete.
 - No code the concurrent sessions-ended change edits is touched.
 
 ### Negative
