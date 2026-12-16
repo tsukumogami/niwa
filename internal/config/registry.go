@@ -494,16 +494,6 @@ func decodeGlobalConfig(data []byte) (*GlobalConfig, error) {
 	return &cfg, nil
 }
 
-// SaveGlobalConfig writes the global config to its default path. It takes no
-// lock: a caller that changes a config it read should use UpdateGlobalConfig.
-func SaveGlobalConfig(cfg *GlobalConfig) error {
-	path, err := GlobalConfigPath()
-	if err != nil {
-		return err
-	}
-	return SaveGlobalConfigTo(path, cfg)
-}
-
 // SaveGlobalConfigTo writes the global config to the given path, creating
 // parent directories as needed. The file is created with 0o600 permissions
 // because config.toml may contain sensitive values like repo URLs.

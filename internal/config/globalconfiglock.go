@@ -32,8 +32,8 @@ import (
 // Leaf rule: while a process holds the user config lock it takes no other
 // lock, and it holds it only across one read, change and rename. The change a
 // caller passes in edits the parsed config and does nothing else: no network,
-// no clone, no other file. A process may hold a snapshot or instance lock
-// while it takes this one; never the reverse.
+// no clone, no other file. The snapshot lock's own leaf rule means this lock
+// is never taken while a snapshot lock is held (snapshotlock.go).
 
 // globalConfigLockTimeout bounds one acquisition. A writer that runs out of
 // time fails with an error saying the config was not changed; it never writes
@@ -41,14 +41,10 @@ import (
 // variable so a test can shorten it.
 var globalConfigLockTimeout = 10 * time.Second
 
-// Test seams, called with the config's path. globalConfigLockWaitHook runs
-// each time an acquisition finds the lock held. globalConfigLockedHook runs
-// once the lock is held, before the config is read. Both do nothing in
-// production.
-var (
-	globalConfigLockWaitHook = func(string) {}
-	globalConfigLockedHook   = func(string) {}
-)
+// globalConfigLockWaitHook is a test seam, called with the config's path each
+// time an acquisition finds the lock held, so a test can tell a second writer
+// is waiting. It does nothing in production.
+var globalConfigLockWaitHook = func(string) {}
 
 // ErrSkipGlobalConfigWrite, returned by the change UpdateGlobalConfigAt
 // applies, leaves the config as it is: nothing is written, and
@@ -69,12 +65,7 @@ func LockGlobalConfig(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("creating config directory: %w", err)
 	}
-	release, err := acquireGlobalConfigLock(path)
-	if err != nil {
-		return nil, err
-	}
-	globalConfigLockedHook(path)
-	return release, nil
+	return acquireGlobalConfigLock(path)
 }
 
 // globalConfigLockTimeoutError is the error a writer gets when the bound runs

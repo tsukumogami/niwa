@@ -148,6 +148,9 @@ func updateGlobalConfigFile(change func(*config.GlobalConfig) error) (string, er
 	if err != nil {
 		return "", fmt.Errorf("determining global config path: %w", err)
 	}
+	// changeErr tells change's own error, which goes back as it is so its
+	// message reads as the command's, from a lock, read or write failure,
+	// which gets the "updating global config" prefix.
 	var changeErr error
 	err = config.UpdateGlobalConfigAt(cfgPath, func(c *config.GlobalConfig) error {
 		changeErr = change(c)

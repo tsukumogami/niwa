@@ -29,7 +29,9 @@ import (
 // Leaf rule: while a process holds a snapshot lock it takes no other lock. Not
 // a second snapshot lock, not even the same file through a new open (flock
 // contends per open file description, so a process that locks the same file
-// twice waits on itself), not an instance lock and not a marketplace lock. The
+// twice waits on itself), not an instance lock, not a marketplace lock and not
+// the user config lock (globalconfiglock.go, which shares this lock's flock
+// poller, acquireFileLock). The
 // snapshot entry points lock once and call internals that never call Discover,
 // Load or the session mapping writers. A process may hold an instance lock
 // while it takes a snapshot lock; never the reverse.
