@@ -356,7 +356,7 @@ func (d *discarder) discard(row discardRow) string {
 	}
 	// A person asked for this removal, so a review instance's pull-request
 	// clone is left out of the rule as niwa destroy leaves it out.
-	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard", reviewNotWork(rec.InstancePath)) {
+	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard") {
 		reapDiscardedReview(d.onReap, d.root, rec)
 	}
 	if handles, err := watch.ListStagedHandles(d.root); err != nil || slices.Contains(handles, row.handle) {

@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
 )
 
 // ResolveInstanceTarget determines the absolute path of the target instance
@@ -247,6 +248,9 @@ func removeInstanceReleases(root, dir string, r *Reporter) {
 	}
 	if err := release.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
 		r.Warn("could not remove the releases of %s: %v", filepath.Base(dir), err)
+	}
+	if err := reviewhead.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
+		r.Warn("could not remove the review-head record of %s: %v", filepath.Base(dir), err)
 	}
 }
 

@@ -193,6 +193,17 @@ type Unit struct {
 	// when one of them names it at its current commit. The zero set
 	// releases nothing.
 	Releases release.Set
+	// ReviewHeads are the pull-request heads niwa watch recorded for a review
+	// instance's clones, which the caller loads from niwa's host store bound
+	// to the instance's creation time. In a repository a head names, a
+	// commit the head contains is the pull request's and holds; a commit
+	// beyond it, a reviewer's own, keeps. The ancestry is read in the rule's
+	// own object store, never in the clone. None changes nothing.
+	ReviewHeads []ReviewHead
+	// ReviewHeadsErr is why the caller couldn't read the instance's
+	// review-head record, which keeps the unit; empty when it read one or
+	// found none.
+	ReviewHeadsErr string
 	// Helpers are the unit's registered helpers, as ReadPidRecords read
 	// them: pid records the ledger vouches for as written by niwa helper.
 	// A live process whose pid and start time match one is the unit's own
@@ -398,4 +409,14 @@ func relOrSelf(base, p string) string {
 		}
 	}
 	return p
+}
+
+// ReviewHead is one pull-request head niwa watch fetched into a review
+// instance's clone.
+type ReviewHead struct {
+	// Repo is the repository's path relative to the instance,
+	// slash-separated.
+	Repo string
+	// Commit is the pull-request head commit niwa recorded.
+	Commit string
 }

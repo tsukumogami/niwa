@@ -78,6 +78,9 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 			cloneRel[filepath.Clean(r.Common)] = filepath.ToSlash(r.Rel)
 		}
 	}
+	if u.ReviewHeadsErr != "" {
+		keeps = append(keeps, Check{Evidence: "the review-head record can't be read: " + u.ReviewHeadsErr})
+	}
 	var repos []opened
 	for _, r := range f.repos {
 		if p.ConfigError != nil {
@@ -102,6 +105,9 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		}
 		if inInstance(r) && u.Releases.Len() > 0 {
 			t.releaseRepo, t.releases = cloneRel[filepath.Clean(r.Common)], u.Releases
+		}
+		if inInstance(r) && !r.Linked {
+			t.reviewHeads = reviewHeadsFor(u.ReviewHeads, r.Rel)
 		}
 		rc, res, ok := p.Env.openRepo(ctx, t)
 		repos = append(repos, opened{r: r, t: t, rc: rc, res: res, ok: ok})
@@ -225,6 +231,23 @@ type repoTarget struct {
 	// which releases nothing. releases are the unit's releases.
 	releaseRepo string
 	releases    release.Set
+	// reviewHeads are the pull-request heads recorded for this repository,
+	// a review instance's clone: a commit one of them contains holds. Empty
+	// for every other repository.
+	reviewHeads []string
+}
+
+// reviewHeadsFor is the recorded heads whose repository is rel, the
+// repository's path inside the instance.
+func reviewHeadsFor(heads []ReviewHead, rel string) []string {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	var out []string
+	for _, h := range heads {
+		if h.Repo == rel && !slices.Contains(out, h.Commit) {
+			out = append(out, h.Commit)
+		}
+	}
+	return out
 }
 
 // releaseWorktree is the name a detached release gives the worktree at p:
