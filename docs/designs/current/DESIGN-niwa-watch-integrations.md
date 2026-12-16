@@ -598,8 +598,9 @@ decide` command.
   session's sandbox can't write `decided/`, the staged record or the watch
   state, so a decide it starts fails on its first write.
 - **Config (internal/config).** `[watch] documents = true` in the workspace
-  config. It holds no other key, and nothing in it names a document type or
-  a stage.
+  config. Its one other key is `reviews`, which defaults to on; a
+  documents-only workspace sets `reviews = false` so the pass stages no
+  review sessions. Nothing in the table names a document type or a stage.
 
 ### Key Interfaces
 
