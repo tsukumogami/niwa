@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   Four removals of one session worktree (destroy, the WorktreeRemove and
   SubagentStop teardowns, and the failed-WorktreeCreate rollback) guard the
@@ -8,14 +8,37 @@ problem: |
   Neither sees ignored files or a commit on a detached HEAD. The removal rule
   that sees both, removal.Evaluate, judges whole instances and can't be
   pointed at one linked worktree as it stands.
+decision: |
+  A new removal.Env.EvaluateWorktree runs the sweep's single-worktree
+  evaluation (walk, configuration check, ref record) and then the repository
+  check's own read of that worktree, with its ref judgment narrowed to the
+  worktree's detached HEAD and per-worktree refs, a detached commit any local
+  ref reaches let go, and niwa's recorded ignored-file fingerprints counting
+  as generated files. One cli helper calls it before DestroySession in the
+  destroy command, both hook teardowns and the failed-create rollback, prints
+  keeps in the rule's kept-line form, and hands DestroySession the swept
+  remover. The rollback also keeps on any change against an in-memory
+  fingerprint taken between niwa's install and the first workspace hook
+  script, and removes an untouched failed worktree.
+rationale: |
+  Reusing the sweep's evaluation and the repository check's read keeps the
+  rule's evidence and its hardening (no-follow walk, configuration check,
+  filtered git environment, ref re-read before delete) without judging
+  siblings, the shared branches or the instance's files. Evaluating the
+  instance and filtering, or making the worktree its own unit, would either
+  leak those in or change the rule's inputs. The design touches no removal
+  gate, session facts or Evaluate input, so it stays clear of the concurrent
+  sessions-ended change; the remaining overlap is a possible merge conflict
+  in repo.go.
 upstream: docs/prds/PRD-worktree-removal-keeps-work.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: worktree removal keeps work
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
