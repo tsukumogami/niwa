@@ -442,7 +442,10 @@ niwa authority change    │                │      held: unchanged path
   ceiling); `RecordedHeld` drops every `SourcePassOn`. An entry left with no
   kept source is not held.
 - **`internal/cli/grant_resolve.go`**: new `passable(id, seen)` and
-  `childShare(id, seen)`; `dispatchersCap` calls `childShare` instead of
+  `childShare(id, seen)`. `passable` reads the root copy only, returns
+  nothing once `id`'s instance is gone (a retired carrier), and is used for a
+  child's `pass-on:` source only when the child's root-copy parent link and
+  its lineage entry both name `id`; `dispatchersCap` calls `childShare` instead of
   `held`; `intersectCaps` intersects `PassOn` as it does `Held`;
   `changerShare` and `dispatcherShare` build their bound from `childShare`.
   `levelOf` and the bound on giving the right read `held` only.
@@ -599,7 +602,45 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This feature changes who may perform guarded actions, so its security surface
+is permission scope. It downloads and runs nothing, adds no dependency, sends
+nothing over a network and reads no secret; the record gains authority names
+and timestamps, stored and printed where the record already is.
+
+**What a session could try, and what stops it.**
+
+- *Writing the right into its own instance copy.* `passable` reads the
+  workspace-root copy only. A right present in the instance copy alone, or
+  wider there, passes nothing on, and `show` and `check` report the root
+  copy's answer.
+- *Forging a passed entry in a child's record.* A `pass-on:dispatcher` source
+  holds only while a live dispatcher of the child has the authority in its
+  passable set. With no dispatcher, on the record-alone fallback and on any
+  older release, it holds nothing.
+- *Giving the right, or laundering it through a child.* Every request for the
+  right is placed through `callerplace.Place`; an identified session is
+  refused with `person-only`, an unplaced caller with `caller-unplaced`. A
+  child's record never inherits `pass_on`, so the right reaches one hop.
+- *Keeping children armed after the carrier is gone.* `passable` returns
+  nothing once the carrier's instance is gone, even if its root copy remains,
+  so its children read as not holding a passed authority.
+- *Claiming a carrier as parent.* When deciding a `pass-on:` source, the
+  resolver reads the child's parent link from the child's root copy and
+  requires the lineage entry to agree, as the walk already cross-checks them.
+- *Spoofing a person.* Placement is the same check `niwa mode set` and
+  `niwa authority change` rely on; this feature adds no new way past it.
+
+**Residual risk.** A session runs as the operator, and neither the root copies
+under `.niwa-lineage-authority/` nor the lineage store is on the documented
+agent write deny list. A session that edits the carrier's root copy, or edits
+lineage and root-copy parent links together, can still widen children. That is
+the same exposure the record already has for grants, and the record stays
+advisory; the guide states it in the section on what the record does and
+doesn't guarantee, and this feature claims nothing stronger. Removing the
+right doesn't recall an action a child already queued or a check it already
+passed. Adding the root-copy directory and the lineage store to the agent
+write deny list would close the first gap and is left to separate work,
+because it changes sandbox configuration outside this feature.
 
 ## Consequences
 
