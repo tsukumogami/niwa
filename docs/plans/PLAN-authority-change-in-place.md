@@ -129,7 +129,25 @@ adds.
 
 ### Step 5: Destroy and resume keep the authority and its history
 
-Resume and reset restore the record from the root copy, pending notice included, a malformed root copy restores nothing with a warning, and the guide's never-rewritten statements name the exception, with a `@critical` scenario for widen, destroy and resume. (PRD criteria R18, R22, R26.)
+**Goal**: An instance's authority record survives destroy, resume and reset. When `niwa resume` restores a destroyed instance, or `niwa reset` recreates one, the instance's record is written back from the root copy under `.niwa` with every change and its history kept, a pending notice included. A malformed root copy restores nothing and prints a warning, and the session runs without a record rather than with a guessed one. The guide's statements that a record is never rewritten name this restore and the change as the only exceptions.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa resume` of a destroyed instance writes the instance's authority record from the root copy before the launch. The restored record carries the widened authority, every `change` entry in order and the same `change.noticed`. `niwa authority check` inside the restored instance answers from the changed authority.
+- [ ] The restore runs before resume's notice step (added in step 4, `takeAuthorityNotice` in `internal/cli/retask_notice.go`), so a notice pending at destroy goes ahead of the resume prompt once, and `change.noticed` advances in both copies. The rollback of a failed launch leaves the notice pending in the root copy.
+- [ ] The restored instance copy is byte-identical to the root copy, including a top-level member and a member inside `change` that this niwa doesn't know.
+- [ ] `niwa reset` of an instance with an authority record writes the record back from the root copy after the recreate, with the same history.
+- [ ] A malformed or unreadable root copy restores nothing: resume and reset print one warning naming the dispatch, write no instance record and don't refuse. A dispatch with no root copy (dispatched before records existed) gets no record and no warning.
+- [ ] The restore writes through the record lock (`workspace.RewriteAuthorityRecord` or a write under `AuthorityLockPath`). It never refuses a record of a later schema version silently: that case warns like a malformed copy.
+- [ ] `docs/guides/authority-grants.md` and `docs/guides/ephemeral-session-instances.md`: every statement that the record is never rewritten names `niwa authority change` and the restore as the exceptions, and the resume and reset sections say the record and its history come back from the root copy.
+
+**Check**: A `@critical` functional scenario dispatches a worker, widens its authority with `niwa authority change` while it is busy (so the notice is pending), destroys the instance and resumes it with a prompt. It finds the restored record holding the change and its history, `niwa authority check` answering from the widened authority, and the resume prompt carrying one notice ahead of the prompt, with nothing owed after. A second scenario resets an instance after a change and finds the history kept. A third corrupts the root copy, resumes, and sees the warning and no instance record. Unit tests cover the restore order relative to the notice step and the malformed-copy warning.
+
+**Dependencies**: Step 4
+
+**Files**: `internal/cli/resume.go`, `internal/cli/reset.go`, `internal/workspace/authority_record.go`, `internal/workspace/authority_rewrite.go`, `docs/guides/authority-grants.md`, `docs/guides/ephemeral-session-instances.md`, `test/functional/features/authority-change-restore.feature`
+
+**Notes from step 4**: Resume now takes a pending notice right after its `rollback` closure (the restore block calls `provisionInstanceNamedFunc` just before it), gated on `authorityNoticePending`, a lock-free read of the root copy, so a dispatch with no record warns nothing. Every later failure calls `undoLaunch`, which puts `noticed` back before `rollback` destroys a restored instance. Neither resume nor reset writes the instance record from the root copy today, so the restore has to be placed between provisioning and that notice step. `RewriteAuthorityRecord` reads only the root copy and writes the instance copy when an instance path is given, so it can serve as the restore write. The functional steps in `test/functional/authority_change_notice_steps_test.go` already make a worker busy, release it, and resume it by instance name with a prompt; a destroy step has to be added.
 
 ### Step 6: An older niwa reads a changed record as no wider, and the record stays within its size limit
 
