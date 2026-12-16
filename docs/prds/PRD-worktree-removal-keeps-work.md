@@ -196,7 +196,10 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   the worktree's ignored files and their contents when setup succeeds on
   every create path (the `WorktreeCreate` hook, `niwa worktree create` and
   `niwa session create`), and updates the entries for the files it rewrites
-  when `niwa apply` or `niwa worktree apply` re-syncs the worktree. Output a
+  when `niwa worktree apply`, or `niwa apply` run inside the worktree,
+  re-syncs it. An instance-wide `niwa apply` already records each file it
+  rewrites in a worktree, with its hash, among the instance's managed files,
+  which the rule reads as niwa's, so it needs no update of its own. Output a
   workspace setup script wrote during a successful create is part of that
   record. An update never absorbs a file niwa didn't write in that re-sync,
   so a person's or an agent's ignored file stays theirs. A directory git
@@ -207,7 +210,10 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   instance: `niwa: kept <worktree>: <check> check: <evidence>`, where `<check>`
   is one of the rule's check names (`liveness`, `hold`, `records`,
   `repository`, `outside`, `named files`). A keep the rule couldn't reach
-  (R13) prints `niwa: kept <worktree>: <reason>`. The worktree name and the
+  (R13) prints `niwa: kept <worktree>: <reason>`. `<worktree>` is the
+  worktree's path relative to its instance (such as
+  `.niwa/worktrees/niwa-1a2b3c4d`), short enough that the scrub's length cap
+  never cuts the part that tells two worktrees apart. The worktree name and the
   evidence or reason pass niwa's existing evidence scrub (control characters
   removed, length capped) before printing. `SubagentStop`'s existing notice for
   a keep by its unchanged check stays as it is.

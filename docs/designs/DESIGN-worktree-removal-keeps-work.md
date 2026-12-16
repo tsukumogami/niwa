@@ -235,7 +235,10 @@ changes nothing:
 - Refs: the ref judgment covers only this worktree's HEAD when it is
   detached, and the worktree's per-worktree refs (`refs/worktree/`,
   `refs/bisect/`, `refs/rewritten/`). The shared branches, tags, `refs/stash`
-  as a ref and other worktrees' HEADs aren't judged.
+  as a ref and other worktrees' HEADs aren't judged. This worktree's HEAD is
+  taken from the sweep's own `rev-parse` in its admin directory, not picked
+  out of `git worktree list` by path, since git's recorded path and the
+  walk's spelling can differ (Components, `repo.go`).
 - Stashes: `refs/stash` lives in the shared common directory, so unnarrowed
   a stash made in any sibling worktree or the main clone would keep every
   worktree. The narrowed read lists entries with their messages
@@ -346,7 +349,7 @@ expansion runs under the verdict's deadline.
 records `IgnoredFingerprints` (`recordIgnoredBaseline`,
 `internal/cli/session_from_hook_cmd.go`). Its body moves to
 `worktree.RecordIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath, git)`,
-and three more paths use it:
+and the CLI create and re-sync paths use it or its refresh:
 
 - `runSessionCreate` (`niwa worktree create`, `niwa session create`) records
   it after a successful content install, as the hook does. An install that
@@ -360,16 +363,19 @@ and three more paths use it:
   had none. A path not written in this re-sync keeps its old entry, so an
   agent's edit to a niwa file the re-sync didn't rewrite still reads
   changed, and an agent's own ignored file is never absorbed.
-- The instance-wide `niwa apply` refresh of each live worktree
-  (`internal/workspace/apply.go`, the loop that calls `ApplyToWorktree` and
-  hashes `written` into `managed_files`) calls the same refresh. Those files
-  already reach the rule through `managed_files`; the refresh keeps the
-  session record, which the unchanged check also reads, in step with them.
+- The instance-wide `niwa apply` needs nothing new. Its refresh of each
+  live worktree (`internal/workspace/apply.go`) already hashes every path
+  `ApplyToWorktree` wrote into the instance's `managed_files`, and the
+  verdict's `generated` predicate is `managed_files` or the baseline, so a
+  file it rewrote reads as niwa's under `unique` at destroy and at session
+  end without touching the record. That path is left as it is.
 
-A side effect: `SubagentStop`'s unchanged check compares against the same
-record, so after a re-sync it no longer reads niwa's own rewrite as a
+A side effect of the two CLI refreshes: `SubagentStop`'s unchanged check
+compares against the same record, so after `niwa worktree apply` or a
+worktree-scoped `niwa apply` it no longer reads niwa's own rewrite as a
 change. That is the record meaning what it says, and nothing a person or
-agent wrote moves into it.
+agent wrote moves into it. After an instance-wide apply the unchanged check
+behaves as it does today.
 
 #### Alternatives Considered
 
@@ -629,8 +635,10 @@ the worktree.
 
 **`internal/removal/repo.go` (changed).** `repoPolicy` gains
 `worktree *worktreeNarrowing`; nil means every existing call's behavior.
-`worktreeNarrowing` holds `judgeRefs func(ref) bool` (only the detached HEAD
-of this worktree and its per-worktree refs pass), `stashBranch string` and
+`worktreeNarrowing` holds `judgeRefs func(ref) bool` (only this worktree's
+per-worktree refs pass; every HEAD from `git worktree list` is dropped),
+`head *ref` (this worktree's HEAD, added to the judged refs when detached),
+`stashBranch string` and
 `detached bool` (which stash messages keep), and
 `generatedDir func(rel string) bool` (the directory expansion). `readRepo`
 skips a ref `judgeRefs` rejects, reads stash entries with their messages
@@ -638,6 +646,24 @@ and keeps only the attributed ones when the narrowing is set, and
 `classifyLoose` asks `generatedDir` about a directory entry after the
 build-tree and disposable tests and before the `ignored_files` judgment. No
 exported type, no `Unit` or `Policy` field and no check order changes.
+
+How this worktree's HEAD is found matters, because getting it wrong fails
+open. `readRepo` labels listing entries with `headLabel`, which compares
+git's recorded path with the target's work tree as text; git records the
+resolved path, while the walk spells the worktree under the instance as
+given, and the two differ under a linked temporary directory or a linked
+home (which is why `instanceSpelling` exists in `sweep.go`). Picking the
+entry by that label could treat this worktree's HEAD as a sibling's, drop
+it, and delete an unreached commit. So the narrowed read doesn't pick from
+the listing. `EvaluateWorktree` takes HEAD from `sweepWorktree`'s own reads
+in the worktree's admin directory (the `SweptWorktree`'s `HEAD` and
+`HEAD (its name)` entries, from `rev-parse --verify HEAD` and
+`rev-parse --symbolic-full-name HEAD`): a symbolic name of `HEAD` means
+detached, and the recorded OID becomes `head`, labelled `HEAD`. It also
+checks the listing for an entry naming this worktree, matched with
+`sameDir` (text or resolved links); when none matches, the worktree keeps
+with "git's worktree listing has no entry for this worktree", and a listing
+that can't be read keeps as it does now.
 
 **`internal/worktree/unchanged.go` (changed).**
 - `BaselineMatcher(worktreePath string, files map[string]string) func(rel string) bool`,
@@ -661,16 +687,24 @@ the read; a link is fingerprinted by its target text. The format stays
 private to this package.
 
 **`internal/cli/worktree_verdict.go` (new).**
-`func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, kept bool)`.
+`func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, keptReason string)`.
+A nil `swept` always comes with a non-empty `keptReason`: the first kept
+line's text after the worktree name, which the rollback puts in its
+`(the worktree was kept: <reason>)` error.
 It loads the workspace configuration (an unreadable one, or invalid removal
 settings, keeps with that reason), builds `newRemovalEnv` and
 `removalPolicy(cfg, env)` as `keptByRule` does, builds the query with
 `st.EffectiveBranchName()` and `worktree.BaselineMatcher(st.WorktreePath, baseline)`
 (nil when `baseline` is nil), runs `EvaluateWorktree` under
 `context.WithTimeout(deadline)`, and on a keep prints each line from
-`keptUnitLines(<worktree path>, verdict)` through `reportKeptUnit`, so the
-name and evidence pass `removal.ScrubEvidence`. A context that expired keeps
-with "the worktree's verdict timed out after 30s". Teardown and destroy pass
+`keptUnitLines(<name>, verdict)` through `reportKeptUnit`, so the name and
+evidence pass `removal.ScrubEvidence`. The name is the worktree's path
+relative to its instance (`.niwa/worktrees/<dir>`), not the absolute path:
+`reportKeptUnit` cuts a name at 80 characters, and a real or `t.TempDir()`
+absolute path often runs past that, cutting off the part that tells two
+worktrees apart. A context that expired keeps with "the worktree's verdict
+timed out after <d>", where `<d>` is the deadline actually used, so a test
+that shortens it sees its own value. Teardown and destroy pass
 `st.IgnoredFingerprints.Files` (nil when the record has none).
 `worktreeVerdictDeadline = 30 * time.Second`, a package variable tests can
 shorten.
@@ -691,11 +725,6 @@ for every caller but the `WorktreeCreate` hook).
 
 **`internal/cli/apply.go` (changed).** `runApplyWorktreeScope` calls
 `RefreshIgnoredBaseline` after a successful re-sync.
-
-**`internal/workspace/apply.go` (changed).** The instance-wide refresh of
-each live worktree calls `RefreshIgnoredBaseline` after a successful
-`ApplyToWorktree`; a failure to refresh is a deferred warning, like a
-failure to hash a written file is now.
 
 **`internal/cli/session_from_hook_cmd.go` (changed).**
 `teardownHookSession` calls `worktreeVerdict` after `releaseHookAttachLock`
@@ -733,10 +762,11 @@ and an expiry fails the create before any hook script runs.
   worktree always comes with a keeping verdict.
 - `WorktreeQuery.Baseline` is the only way the removal package learns what
   niwa installed; it never reads a fingerprint itself.
-- Kept lines: `niwa: kept <worktree path>: repository check: <evidence>` for a
-  rule keep; `niwa: kept <worktree path>: <reason>` when no verdict was
+- Kept lines name the worktree by its path relative to the instance:
+  `niwa: kept <worktree>: repository check: <evidence>` for a
+  rule keep; `niwa: kept <worktree>: <reason>` when no verdict was
   reached (config unreadable, timeout, walk or ref read failure);
-  `niwa: kept <worktree path>: setup output: <path>` for a failed setup's
+  `niwa: kept <worktree>: setup output: <path>` for a failed setup's
   output. All pass `ScrubEvidence` (name capped at 80, evidence at 400).
 - Failed-create error text: the existing
   `niwa: error: installing content into worktree <id>: <cause>` followed by
@@ -787,13 +817,12 @@ Deliverables:
 ### Phase 2: Baselines on every create path and after re-sync
 
 `RecordIgnoredBaseline` and `RefreshIgnoredBaseline`, called from
-`runSessionCreate`, the hook, `runSessionApply`, `runApplyWorktreeScope` and
-the instance-wide apply.
+`runSessionCreate`, the hook, `runSessionApply` and `runApplyWorktreeScope`.
 
 Deliverables:
 - `internal/worktree/unchanged.go`, `internal/cli/session_lifecycle_cmd.go`,
-  `internal/cli/session_from_hook_cmd.go`, `internal/cli/apply.go`,
-  `internal/workspace/apply.go` and their tests
+  `internal/cli/session_from_hook_cmd.go`, `internal/cli/apply.go` and their
+  tests
 
 ### Phase 3: The session-end hooks
 
@@ -929,8 +958,9 @@ session is ending when that window opens, so this is accepted.
   destroys them with `--force` or re-syncs them with `niwa worktree apply`.
 - A setup script whose re-run on a re-sync writes new files leaves output the
   record doesn't cover, which keeps under `unique`.
-- After a re-sync, `SubagentStop`'s unchanged check no longer counts niwa's
-  own rewrite as a change, since it reads the same record.
+- After `niwa worktree apply` or a worktree-scoped `niwa apply`,
+  `SubagentStop`'s unchanged check no longer counts niwa's own rewrite as a
+  change, since it reads the same record.
 - Hook teardowns now pay a walk of the instance and, for a detached HEAD, a
   possible network call, inside the hook's time.
 - `repo.go` gains a narrowing field; a reader of `readRepo` and
