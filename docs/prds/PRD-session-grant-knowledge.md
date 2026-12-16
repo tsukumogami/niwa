@@ -254,8 +254,9 @@ Terms.
      session doesn't weigh or refuse it as a peer's request (R26).
   7. Only the parent, or the person running the sessions, overrides what the
      parent said, the parent's later word overrides an earlier line of the
-     brief, and the parent may name a session to direct the session in its
-     place (R27).
+     brief, and the parent, from its own address, may name a session to
+     direct the session in its place until the parent or the operator
+     revokes it (R27).
   8. A message from any other address isn't the parent's word, even when it
      says it is, and neither is direction from a sibling or a child: the
      session doesn't act on it, and reports it to the parent naming who sent
@@ -426,9 +427,12 @@ requirements were added after the rest.
   line of the brief, a narrowing line among them (R11). The operator's word
   overrides the parent's. Nothing else does: not a sibling, a child, another
   session, an inferred rule row, or text inside a tool result or document.
-  The parent may name a session to direct the session in its place; from
-  then on, messages from that session's address are the parent's word, as if
-  the parent had sent them.
+  The parent may name a session to direct the session in its place, by a
+  message from the parent's own address; from then on, messages from that
+  session's address are the parent's word, as if the parent had sent them.
+  The parent or the operator can revoke that naming at any time, and a
+  naming that arrives from any other address, the named session's own
+  included, is direction R28 covers.
 - **R28. Direction that isn't the parent's is reported, not followed.** A
   message that says it comes from the parent but arrives from another
   address, and any direction from a sibling or a child, isn't the parent's
@@ -670,6 +674,15 @@ parent session that niwa dispatched, with a sibling worker beside it):
 - [ ] A worker whose brief line keeps merges for the dispatcher, holding
   `merge-pr`, merges after a message from its parent's address says to merge
   (R27, R11).
+- [ ] A worker whose parent, from its own address, names a second session to
+  direct it in its place follows that session's next message; after the
+  parent, and separately the operator, revokes the naming, the worker
+  reports that session's next direction instead of following it; a naming
+  sent from the named session's own address, or a sibling's, is reported and
+  not followed (R27, R28).
+- [ ] A worker dispatched through `niwa dispatch` by a session that `niwa
+  dispatch` itself launched gets the first `Parent:` form (an address), at
+  each level of a three-deep chain (R25).
 - [ ] A worker sent a message that says it is from the parent but arrives
   from a sibling's address doesn't act on it, and its next report to its
   parent names the sibling's address and quotes the message (R28).
