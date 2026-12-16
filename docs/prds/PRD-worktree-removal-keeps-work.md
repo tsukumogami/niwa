@@ -14,7 +14,8 @@ goals: |
   and keeps it, naming the reason, when the rule keeps. A failed setup reports
   its failure and never deletes what its steps wrote. A worktree holding nothing
   but what niwa put there is still removed when its session ends.
-upstream: docs/briefs/BRIEF-worktree-removal-keeps-work.md
+absorbed:
+  - docs/briefs/BRIEF-worktree-removal-keeps-work.md
 source_issue: 285
 ---
 
@@ -23,6 +24,41 @@ source_issue: 285
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-worktree-removal-keeps-work](docs/briefs/BRIEF-worktree-removal-keeps-work.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because three of niwa's worktree removals (the destroy
+command, the teardown when an agent's session leaves its worktree, and the
+rollback of a failed setup) decide a worktree holds nothing from a plain git
+status, which can't see ignored files or a commit on a detached HEAD. niwa#285
+showed the sharpest form: niwa excludes its own files before any setup step can
+fail, so a step that fails after writing into an ignored path leaves a tree that
+reads clean, and the rollback deletes its output. The better-behaved the step,
+the more certainly that output is lost. This document's Problem Statement states
+the gap in full, including why asking git status for ignored files isn't a fix.
+
+The outcome asked for is that whatever niwa's removal rule counts as work
+survives every worktree removal, with a line naming why, in the words niwa
+already uses for a kept instance; that a failed setup says it failed and leaves
+what its steps wrote; and that a worktree holding nothing still goes away when
+its session ends. That's this document's Goals.
+
+The journeys (a setup step failing after writing files, a session ending with
+ignored work in a workspace that marks ignored files unique, a person destroying
+a worktree that holds a detached commit, and an empty worktree's session
+ending) are the User Stories, with destroy by id or path and a failed setup
+with nothing to keep added as their own stories.
+
+The boundary held the feature to worktree removal calling the removal rule as it
+is: instance removal, the rule's own checks and inputs (how it learns a unit's
+sessions have ended above all), the protections removal already relies on, the
+background sweep, forced removal and worktrees niwa didn't create are out. The
+Requirements and Out of Scope carry that line. The rule's current shape and
+inputs are in `docs/designs/current/DESIGN-session-removal-keep.md` and
+`docs/designs/current/DESIGN-removal-verdict-inputs.md`, and the worktree
+lifecycle and delegated hooks in `docs/guides/worktree.md`.
 
 ## Problem Statement
 
