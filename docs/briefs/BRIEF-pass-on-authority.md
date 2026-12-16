@@ -127,11 +127,13 @@ A review session staged by `niwa watch` carries no such right.
 
 **Out of scope:**
 
-- Peer dispatch. A peer's launcher cap is its own feature, and this right doesn't
-  change how a peer is capped.
-- Giving a running session a caller key. A session dispatched before the binding
-  existed still can't dispatch from the workspace root with authority; this
-  right doesn't fix that.
+- Peer dispatch, where a session starts work for its person rather than for
+  itself. How a peer's authority is capped belongs to that feature, and this
+  right doesn't change it.
+- Giving a running session a caller key, the credential niwa uses to identify a
+  session that dispatches from the workspace root. A session started without
+  one still can't dispatch with authority from there; this right doesn't fix
+  that.
 - A session giving the right to another session. Only a person gives it; letting
   a coordinator delegate the right would make it more than one hop.
 - Passing on the level. The right covers named authorities; how a child's level
