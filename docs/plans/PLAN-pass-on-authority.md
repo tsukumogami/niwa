@@ -69,7 +69,25 @@ Walking skeleton. Step 1 runs one real case end to end: a person dispatches a co
 
 ### Step 3: a session asking for the right, or past its bounds, is refused with the right word
 
-person-only, caller-unplaced, self-change, past-ceiling, past-dispatcher and the outside-the-grant-ceiling refusal fire in the documented order, at dispatch and in place, with nothing written.
+**Goal**: Every request for the pass-on right, at dispatch (`niwa dispatch --pass-on`) and in place (`niwa authority change --add-pass-on`), is placed with `callerplace.Place` and checked against its bounds before anything is written. A session asking is refused with the new reason `person-only`; an unplaced caller with `caller-unplaced`; a right outside the workspace's grant ceiling with the outside-the-grant-ceiling refusal at dispatch and `past-ceiling` in place; a right the dispatcher (or, for a parentless session, the root share) doesn't hold with `past-dispatcher`. The checks run in the documented order: usage, target, then `caller-unplaced`, `self-change`, `not-dispatcher`, `person-only`, then `past-ceiling`, `past-changer`, `past-dispatcher`. Removing the right (`--remove-pass-on`) keeps the grant-removal rule: a person or the target's direct dispatcher.
+
+**Acceptance Criteria**:
+
+- [ ] `internal/clidoc/reasons.go` defines `ReasonPersonOnly = "person-only"` with its documented meaning ("a session asked to give the pass-on right, which only a person at a terminal gives; nothing was written or launched"), and it appears in the reasons table the docs check reads.
+- [ ] A dispatched session running `niwa dispatch --pass-on merge-pr` is refused with `person-only`; no instance, record file or lineage entry is created and no worker launches.
+- [ ] A dispatched session running `niwa authority change --session <its child> --add-pass-on merge-pr` is refused with `person-only` (after `not-dispatcher` and `self-change`, which still win for a non-dispatcher or its own session); both record copies of the target are byte-identical afterwards and no history entry is added.
+- [ ] A caller niwa can't place asking for the right, at dispatch or in place, is refused with `caller-unplaced`, nothing written.
+- [ ] A person asking for a right outside the workspace's grant ceiling is refused at dispatch with the existing outside-the-grant-ceiling refusal and in place with `past-ceiling`, the detail naming the authority and the ceiling's source; nothing written or launched.
+- [ ] A person asking for a right the target's dispatcher doesn't hold (or, for a session no other session dispatched, outside the root share) is refused with `past-dispatcher`, the detail naming the dispatcher's session; nothing written or launched. `ChangeBounds` gains `RightDispatcher`, and `CheckBounds` checks a right addition against the ceiling and `RightDispatcher`.
+- [ ] When a request is wrong in more than one way, the refusal named is the first in the documented order; a combined `--add merge-pr --add-pass-on close-issue` (or `--grant` with `--pass-on`) checks the grant by the never-wider rule and the right by its own bounds, and the refusal names the one that failed.
+- [ ] The right stays one hop: a person running `niwa authority change --session <worker> --add-pass-on merge-pr` on a worker whose dispatcher carries the right to pass merge-pr on but doesn't hold it is refused with `past-dispatcher`, because `RightDispatcher` reads the dispatcher's `held`, never what it passes on; nothing is written.
+- [ ] A dispatched session that is the target's direct dispatcher may still run `--remove-pass-on`; a non-dispatcher session is refused with `not-dispatcher`; removal by a person still works as in step 2.
+
+**Check**: Functional scenarios in `test/functional/features/authority-pass-on.feature`, tagged `@pass-on`, run with `make build-test` then `NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@pass-on go test -v -count=1 -run TestFeatures ./test/functional/...`: a coordinator session runs `niwa dispatch --pass-on merge-pr` and `niwa authority change --session <child> --add-pass-on merge-pr` and both exit with `person-only` and nothing written (record bytes compared); a person asks for a right outside the ceiling and one outside the dispatcher and sees the matching refusals with nothing written. Unit tests in `internal/authority` pin `CheckBounds` with `RightDispatcher` and the refusal order, and `go test ./internal/cli/ ./internal/authority/ ./internal/clidoc/` passes.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/clidoc/reasons.go`, `internal/cli/authority_change.go`, `internal/authority/change.go`, `internal/cli/dispatch_authority.go`, `internal/cli/dispatch.go`, `internal/cli/grant_resolve.go`, `internal/cli/authority_change_pass_on_test.go`, `internal/authority/pass_on_change_test.go`, `test/functional/features/authority-pass-on.feature`, `test/functional/authority_pass_on_steps_test.go`
 
 ### Step 4: show and check say what a session may pass on
 
