@@ -311,11 +311,13 @@ that programs outside niwa read. The file is
 `<workspace root>/.niwa-launch/session-state/<session id>.json`; a session
 `niwa dispatch` launched or `niwa resume` relaunched finds it as
 `$NIWA_SESSION_STATE_DIR/<its session id>.json`. Its schema is
-`niwa.session-state/v1`, and its `ledger` member holds up to 32 `{"at",
-"kind"}` entries, oldest first, whose `kind` is `retask`, `watch-continue`,
-`resume` or `observe`. An `observe` entry niwa's observer writes also has a
-`by` member naming who acted: `watcher` (the watcher's process id, host and
-start), `armed_by_user` and, when one was configured, `armed_by_principal`.
+`niwa.session-state/v1` or `niwa.session-state/v2`, and its `ledger` member
+holds `{"at", "kind"}` entries, oldest first: up to 32 of niwa's own, whose
+`kind` is `retask`, `watch-continue`, `resume` or `observe`, and, in a v2
+file, `outside-resume` entries from the resumed-turn hook. An `observe`
+entry niwa's observer writes also has a `by` member naming who acted:
+`watcher` (the watcher's process id, host and start), `armed_by_user` and,
+when one was configured, `armed_by_principal`.
 
 The file is created the first time something is written to it, not at
 dispatch. A missing file reads as the mode the session was dispatched with
@@ -343,6 +345,22 @@ never claimed: it counts as activity as it stands. A watcher that answers
 prompts in a way Claude Code records with a `user_` source would read as a
 person. The full contract, writing included, is in
 `docs/guides/program-results.md` under "The session-state file".
+
+A resume starts a human-labelled turn too. Every Claude Code session
+`niwa dispatch` launches carries a SessionStart hook that records each
+resume of it, niwa's own and anyone else's, as an `outside-resume` entry, so
+the turn a resume carried reads as unattributed: niwa can't tell it from a
+person's, and never counts it as one. When the hook fires for niwa's own
+relaunch (a retask, the observer's wake, a resume),
+its entry pairs with niwa's and that relaunch's turn reads as unattributed
+too, so one relaunch still claims one turn. The session-facts document
+`niwa sessions` prints carries the latest such turn as `last_unattributed_at`, or `unattributed_reason`
+when niwa can't tell. [The resumed-turn
+hook](program-results.md#the-resumed-turn-hook) has how it records and
+prunes its entries, and [What placement leaves
+open](authority-grants.md#what-placement-leaves-open) lists what it doesn't
+cover. The watcher leaves a session alone after an unattributed turn as it
+does after a person's: see `unattributed-active` below.
 
 ## The classes
 
@@ -592,10 +610,13 @@ The table is checked in order and the first row that applies decides. Its
 first two rows are read before any fact: whether a PermissionRequest hook
 among the session's plugin directories owns the dialog. The facts it reads come from the session-facts document `niwa sessions` prints,
 read as of the pass's time: the session's mode, whether it holds a wait
-record, and when a person was last active in it. An unreadable fact names
-the first one that couldn't be read, in the order mode, wait record,
-attempt count, person activity, dialog age. The rows after the table's last
-one, `nobody-there`, are written outside it, by the acting path; a
+record, when a person was last active in it, and when its last unattributed
+turn was. An unreadable fact names the first one that couldn't be read, in
+the order mode, wait record, attempt count, person activity, unattributed
+turn, dialog age. The unattributed turn reads as unreadable when the
+document carries `unattributed_reason`, or a `last_unattributed_at` that
+doesn't parse; a document carrying neither has no unattributed turn. The
+rows after the table's last one, `nobody-there`, are written outside it, by the acting path; a
 `cant-tell` line after an act that didn't deliver its wake carries retask's
 own state word instead of a word listed here.
 
@@ -608,6 +629,7 @@ own state word instead of a word listed here.
 | `hold-unreadable` | `cant-tell` | whether the session holds a wait record couldn't be read |
 | `attempts-unreadable` | `cant-tell` | the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is |
 | `activity-unreadable` | `cant-tell` | when a person was last active in the session couldn't be read |
+| `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
 | `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode |
 | `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls |
@@ -615,6 +637,7 @@ own state word instead of a word listed here.
 | `daily-limit` | `leave` | the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one, whatever its attempt count reset to |
 | `host-limit` | `leave` | the host began 12 acts in the last hour, across every session |
 | `person-active` | `leave` | a person was active in the session within the last 30 minutes |
+| `unattributed-active` | `leave` | the session had an unattributed turn within the last 30 minutes: a human-labelled turn a resume started, which niwa can't tell from a person's, so it is left alone as a person's would be |
 | `too-soon` | `leave` | the dialog has stood less than 10 minutes since the pass that first saw it |
 | `nobody-there` | `would-act` | nothing above applies: `act` where acting is on, `would-act` where it's off |
 | `outcome-lost` | `cant-tell` | the observer restarted during an act and found the session running again, so the act's outcome is lost; no attempt is counted |
@@ -705,8 +728,13 @@ disarm` removes the marker, and succeeds on a host that isn't armed. Unlike
 `arm`, it's open to every caller, an agent session included, since turning
 acting off only leaves sessions where they are.
 
-A marker written before `armed_by` existed reads as unarmed: run `niwa
-observe arm` again to act on that host.
+A marker written before `armed_by` existed, or by a niwa older than 0.55.0,
+which recorded no `attribution` in it, reads as unarmed. So a host armed
+before the upgrade to 0.55.0 or later stops acting until a person runs `niwa
+observe arm` again; the pass says so once in the observer's log, and until
+then every decision that would act reads `would-act`. Nothing is carried
+over from the old marker: the new `arm` checks the record and asks for the
+code as any arm does.
 
 **The guard flag isn't checked.** `--guard-reads-wake-record` is your
 statement that shirabe's question guard on this host reads niwa's wake
@@ -760,9 +788,11 @@ refused `held-for-person`, which the decision line records as `leave` with
 
 Just before the stop and again just before the wake, the act reads the
 session's facts once more and refuses with the table's own word when one no
-longer allows it: an unreadable mode, wait record or person activity, a
-session no longer in auto mode, a held session on a question dialog, or a
-person active within the last 30 minutes. The decision line records the
+longer allows it: an unreadable mode, wait record or person activity, an
+unreadable time for the last unattributed turn (`unattributed-unreadable`),
+a session no longer in auto mode, a held session on a question dialog, a
+person active within the last 30 minutes, or an unattributed turn within
+the last 30 minutes (`unattributed-active`). The decision line records the
 refusal with that word. The act also checks that acting is still on: when
 the host was disarmed after the act was queued, by the observer or by
 `niwa observe disarm`, the act is refused `disarmed` before it starts,
@@ -833,7 +863,10 @@ recording it on a dialog. A pass that records it as working right after a
 wake changes nothing, so a worker that comes back to the same prompt after
 every wake still reaches 3 attempts and is left alone. Only the count goes
 back: the delivered wakes and the host's acts stay, so the daily and host
-limits hold whatever the count is.
+limits hold whatever the count is. An unattributed turn never sends the
+count back: it leaves the session alone for 30 minutes as a person's turn
+does, but a resume the observer itself made reads as unattributed too, and
+a reset would only let the observer act more.
 
 **A state that can't be read when the outcome comes.** The outcome waits:
 no decision line is written, the session keeps its act's place, and the

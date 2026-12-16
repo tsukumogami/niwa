@@ -51,6 +51,9 @@ const (
 	// removeStepRetire is a person's retire of one unit, through
 	// reapOneUnit.
 	removeStepRetire = "retire"
+	// removeStepTrim is the pass's trim of one idle build tree in a unit
+	// it keeps; the path is the build tree's.
+	removeStepTrim = "trim"
 )
 
 const (

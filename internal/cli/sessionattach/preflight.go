@@ -9,67 +9,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
-
-// EncodeProjectDir applies Claude Code's project-dir encoding rule: every
-// character that is not [A-Za-z0-9] is replaced with '-'. The leading '/'
-// of an absolute CWD becomes a leading '-' under this rule. Empirically
-// verified against claude v2.1.138.
-func EncodeProjectDir(cwd string) string {
-	var b strings.Builder
-	b.Grow(len(cwd))
-	for _, r := range cwd {
-		switch {
-		case r >= 'A' && r <= 'Z',
-			r >= 'a' && r <= 'z',
-			r >= '0' && r <= '9':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
-}
-
-// ConfigDirEnv is the variable Claude Code reads its config directory from.
-// When it is set, Claude Code keeps everything it would otherwise keep under
-// ~/.claude there instead: transcripts, jobs and session records alike.
-const ConfigDirEnv = "CLAUDE_CONFIG_DIR"
-
-// ClaudeDir returns the directory Claude Code keeps a person's sessions in:
-// the value of CLAUDE_CONFIG_DIR, read through getenv, when it is set and not
-// blank, and <homeDir>/.claude otherwise. It is "" when the variable is unset
-// and homeDir is empty, since then there is no directory to name.
-//
-// The variable is read from niwa's own environment, the same rule niwa reads
-// a worker's job entry under (removal.RecordStoreRoot, the jobs root): a
-// dispatched worker inherits the dispatcher's CLAUDE_CONFIG_DIR unchanged,
-// because [session.dispatch_env] can't unset a CLAUDE_ name, and resume,
-// retask and attach start the session again from the calling shell, so the
-// transcript sits under the same directory as the job entry niwa finds it by.
-// A niwa run with a different value can't see that job entry either.
-func ClaudeDir(homeDir string, getenv func(string) string) string {
-	if getenv != nil {
-		if v := strings.TrimSpace(getenv(ConfigDirEnv)); v != "" {
-			return filepath.Clean(v)
-		}
-	}
-	if homeDir == "" {
-		return ""
-	}
-	return filepath.Join(homeDir, ".claude")
-}
 
 // TranscriptPath returns the deterministic path Claude Code writes a
 // session's transcript to:
 // <claude dir>/projects/<encoded(workerCWD)>/<convID>.jsonl, where the claude
-// dir is ClaudeDir(homeDir) under this process's environment:
-// $CLAUDE_CONFIG_DIR when it is set, <homeDir>/.claude otherwise.
+// dir is claudeconfig.Dir(homeDir) under this process's environment:
+// $CLAUDE_CONFIG_DIR when it is an absolute path, <homeDir>/.claude
+// otherwise.
 func TranscriptPath(homeDir, workerCWD, convID string) string {
-	return TranscriptPathIn(ClaudeDir(homeDir, os.Getenv), workerCWD, convID)
+	return TranscriptPathIn(claudeconfig.Dir(homeDir, os.Getenv), workerCWD, convID)
 }
 
 // TranscriptPathIn is TranscriptPath under a given Claude Code directory,
@@ -78,11 +30,7 @@ func TranscriptPathIn(claudeDir, workerCWD, convID string) string {
 	if claudeDir == "" {
 		return ""
 	}
-	return filepath.Join(
-		claudeDir, "projects",
-		EncodeProjectDir(workerCWD),
-		convID+".jsonl",
-	)
+	return filepath.Join(claudeconfig.ProjectDir(claudeDir, workerCWD), convID+".jsonl")
 }
 
 // PreflightCase identifies which of the three failure modes Preflight

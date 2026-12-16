@@ -183,6 +183,21 @@ func (u URL) LastSegment() string {
 	return p[strings.LastIndex(p, "/")+1:]
 }
 
+// OwnerRepo returns the owner and repository a github.com URL names, with a
+// trailing ".git" dropped. ok is false for any other host, a file URL, or a
+// path that isn't exactly /<owner>/<repo>. Both https and ssh URLs count,
+// since a clone URL in either form names the same repository on the forge.
+func (u URL) OwnerRepo() (owner, repo string, ok bool) {
+	if u.Host != "github.com" || (u.Scheme != "https" && u.Scheme != "ssh") {
+		return "", "", false
+	}
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSuffix(u.Path, ".git"), "/"), "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
+
 // checkChars refuses the characters a URL the rule compares must not hold.
 func checkChars(raw string) error {
 	for i := 0; i < len(raw); i++ {

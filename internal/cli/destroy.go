@@ -2,14 +2,19 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/tui"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -24,6 +29,8 @@ func init() {
 		"with --workspace, the workspace name, given up front instead of typed at the prompt (for non-interactive use)")
 	destroyCmd.Flags().BoolVar(&destroyKeepSession, "keep-session", false,
 		"keep the Claude Code background session that owns the instance instead of removing it")
+	destroyCmd.Flags().BoolVar(&destroyJSON, "json", false,
+		"when destroying one instance, print a niwa.destroy/v1 document, or a niwa.refusal/v1 document on a refusal")
 	destroyCmd.ValidArgsFunction = completeInstanceNames
 }
 
@@ -32,7 +39,17 @@ var (
 	destroyWorkspace   bool
 	destroyConfirm     string
 	destroyKeepSession bool
+	destroyJSON        bool
 )
+
+// destroyDoc is the niwa.destroy/v1 document: the instance destroyed and
+// every item a release let go with it.
+type destroyDoc struct {
+	Schema       string            `json:"schema"`
+	InstanceName string            `json:"instance_name,omitempty"`
+	InstancePath string            `json:"instance_path,omitempty"`
+	Released     []clidoc.Released `json:"released,omitempty"`
+}
 
 var destroyCmd = &cobra.Command{
 	Use:   "destroy [instance]",
@@ -121,12 +138,30 @@ run no command.
 
 Non-TTY behavior: the picker and typed-confirmation prompt require a
 terminal on stdin. In CI or scripted environments, pass an explicit
-instance name, or --workspace --confirm <workspace-name>.`,
+instance name, or --workspace --confirm <workspace-name>.
+
+--json, when destroying one instance, prints a niwa.destroy/v1 document in
+place of the "Destroyed instance" line, listing every item a release let go,
+or a niwa.refusal/v1 document when destroy refuses. It isn't taken with
+--workspace, or at the root of a workspace with no instance.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runDestroy,
 }
 
 func runDestroy(cmd *cobra.Command, args []string) error {
+	request := map[string]string{}
+	if len(args) > 0 {
+		request["instance"] = args[0]
+	}
+	if destroyForce {
+		request["force"] = "true"
+	}
+	return emitRefusalIfJSON(destroyJSON, cmd.OutOrStdout(), "destroy", request, destroyCommand(cmd, args))
+}
+
+// destroyCommand is niwa destroy's body; runDestroy prints the refusal
+// document for the error it returns under --json.
+func destroyCommand(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("getting working directory: %w", err)
@@ -160,6 +195,9 @@ func runDestroy(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("--confirm only applies to --workspace")
 	}
 	if destroyWorkspace {
+		if destroyJSON {
+			return &usageRefusal{err: usageError("--json applies to destroying one instance, not to --workspace")}
+		}
 		if class.Class != workspace.CwdAtWorkspaceRoot {
 			return fmt.Errorf("--workspace is only valid at the workspace root")
 		}
@@ -213,12 +251,12 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// the session, say) can act on the instance between the running-session
 	// check below and the `claude rm` and removal that follow it. --force
 	// overrides what the checks find, never another command's hold.
-	release, err := takeInstanceLock(instanceDir, "destroy")
+	unlock, err := takeInstanceLock(instanceDir, "destroy")
 	if err != nil {
 		return fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
 			filepath.Base(instanceDir), instanceLockReason(err))
 	}
-	defer release()
+	defer unlock()
 
 	// Every claude call destroy makes runs from an empty directory under
 	// ~/.niwa/w-<key>/scratch/, and every claude rm waits on the vet of the
@@ -244,6 +282,14 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, force)
 	defer worktrees.close()
 
+	// What the instance's releases let go, for the removal record written
+	// right before the directory is removed. A forced destroy reads
+	// nothing, so it lets go of nothing by a release either.
+	var (
+		created      time.Time
+		released     []clidoc.Released
+		releasedRels []release.Release
+	)
 	if !force {
 		// The scan starts git only through the removal pass's command
 		// builder, from its own removal environment: the filtered PATH, the
@@ -260,9 +306,22 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		// repository is read with its own status.
 		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 		defer scanEnv.Close()
+		// The instance's releases, read once under the lock and bound to
+		// the creation time its state records. One that can't be read is
+		// no release, so the scan lists what it finds.
+		var releases release.Set
+		if c, err := removal.InstanceCreated(instanceDir); err == nil {
+			created = c
+			releases = release.Load(userHomeDir(), workspaceRoot, filepath.Base(instanceDir), created)
+		}
 		scan, err := workspace.ScanInstance(instanceDir,
+			workspace.WithReleases(releases),
 			workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
-			workspace.WithRepositoryWalk(destroyScanWalk(scanEnv)),
+			// Each linked worktree is read once, through its repository's
+			// worktree list, as cleanup reads it: read again as a repository
+			// of its own, a detached HEAD a release lets go would still be
+			// listed as unpushed work under the worktree's own name.
+			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(scanEnv), worktrees.found)),
 			workspace.WithGitCommand(scanEnv.ScanCommand),
 			workspace.WithRemoteFetch(scanEnv.ScanFetch))
 		if err != nil {
@@ -273,6 +332,10 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			return err
 		}
 		scan.Repos = append(scan.Repos, findings...)
+		released, releasedRels = cleanupReleased(scan)
+		for _, r := range released {
+			fmt.Fprintln(cmd.ErrOrStderr(), cleanupReleasedLine("lets go", r))
+		}
 		if scan.HasLoss() {
 			workspace.FormatScans([]workspace.InstanceScan{scan}, cmd.ErrOrStderr(), scan.InstanceName)
 
@@ -304,7 +367,31 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// and a fresh status are read again before the first removal, then each
 	// goes through the no-follow walk with no git call in between. A worktree
 	// the walk won't remove goes with the instance directory.
-	if err := worktrees.remove(ctx, cmd.ErrOrStderr()); err != nil {
+	if err := worktrees.recheck(ctx); err != nil {
+		return err
+	}
+
+	// The removal record of the released items is written after the last
+	// read and before the first removal, so no released work goes
+	// unrecorded; a write that fails keeps the instance, its worktrees and
+	// its sessions. The record is taken back only when nothing was removed
+	// after all: no worktree was due to go and the directory's removal
+	// failed before it began. Otherwise it stays, since released work may
+	// already be gone.
+	var record string
+	if len(releasedRels) > 0 {
+		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels)
+		if err != nil {
+			return &releaseRefusal{
+				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
+				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
+			}
+		}
+		record = name
+	}
+	worktreesDue := len(worktrees.toRemove()) > 0
+
+	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 
@@ -313,12 +400,26 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		removeOwningSessionsListed(ctx, reporter, workspaceRoot, []string{instanceDir}, listSessions, false)
 	}
 
-	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
-		workspace.WithDestroyReporter(reporter)); err != nil {
+	if err := workspace.DestroyInstance(workspaceRoot, instanceDir, workspace.WithDestroyReporter(reporter)); err != nil {
+		var started *workspace.RemovalStartedError
+		if !worktreesDue && !errors.As(err, &started) {
+			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
+		}
 		return err
 	}
 
-	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
+	if destroyJSON {
+		if err := clidoc.Encode(cmd.OutOrStdout(), destroyDoc{
+			Schema:       clidoc.KindDestroy,
+			InstanceName: cleanOrEmpty(filepath.Base(instanceDir)),
+			InstancePath: cleanOrEmpty(instanceDir),
+			Released:     released,
+		}); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Destroyed instance: %s\n", instanceDir)
+	}
 
 	if landingPath != "" {
 		if err := writeLandingPath(landingPath); err != nil {
@@ -366,7 +467,11 @@ func runDestroyAtRoot(cmd *cobra.Command, workspaceRoot, nameArg string, force b
 	switch len(instances) {
 	case 0:
 		// Empty workspace: delete the whole thing without --force, lands
-		// at the workspace parent.
+		// at the workspace parent. --json describes one instance, so it
+		// isn't taken here.
+		if destroyJSON {
+			return &usageRefusal{err: usageError("--json applies to destroying one instance, and the workspace has none")}
+		}
 		return runDestroyEmptyWorkspace(cmd, workspaceRoot)
 	case 1:
 		// Single-instance shortcut: skip the picker.

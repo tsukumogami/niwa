@@ -49,6 +49,29 @@ func LedgerPath(home, workspaceRoot, instance string) string {
 	return filepath.Join(LedgerDir(home, workspaceRoot), instance+".json")
 }
 
+// ReleasesDirName is the directory under a workspace key directory that holds
+// one release file per instance: the items a person released on a merged
+// pull request, which the removal engines then let go. It sits in the host
+// store, never inside the instance, so the instance's own agent can't write
+// a release by writing a file.
+const ReleasesDirName = "releases"
+
+// RemovalsDirName is the directory under a workspace key directory that holds
+// one record per removal that let a released item go. Each record outlives
+// the instance it names.
+const RemovalsDirName = "removals"
+
+// ReleasesDir is the workspace's release directory, ~/.niwa/w-<key>/releases.
+func ReleasesDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReleasesDirName)
+}
+
+// RemovalsDir is the workspace's removal record directory,
+// ~/.niwa/w-<key>/removals.
+func RemovalsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), RemovalsDirName)
+}
+
 // RemoveLedger removes one instance's ledger file. A missing file is no
 // error.
 func RemoveLedger(home, workspaceRoot, instance string) error {

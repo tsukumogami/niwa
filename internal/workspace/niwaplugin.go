@@ -92,7 +92,7 @@ func (claudeNiwaPluginProcedure) Deliver(in procedureInput) (procedureResult, er
 	if in.LeaveUserConfig {
 		return procedureResult{Recorded: in.Recorded}, nil
 	}
-	action, err := plugin.Install(in.DeveloperHome, plugin.InstallOpts{SkipInstall: in.SkipPluginInstall})
+	action, err := plugin.Install(in.DeveloperHome, plugin.InstallOpts{SkipInstall: in.SkipPluginInstall, Getenv: os.Getenv})
 	if err != nil {
 		return procedureResult{
 			Recorded: in.Recorded,

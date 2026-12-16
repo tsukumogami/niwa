@@ -85,7 +85,7 @@ func TestPersonTyped(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := PersonTyped(tc.res, now, tc.ledger...); got != tc.want {
+			if got := PersonTyped(tc.res, now, ProgramEntries(tc.ledger...)...); got != tc.want {
 				t.Errorf("PersonTyped = %v, want %v", got, tc.want)
 			}
 		})

@@ -18,7 +18,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -72,12 +71,14 @@ a copy Claude Code might start takes its model from; a session saved with no
 stopped earlier that reads busy with no process is woken like a stopped one.
 It then checks from Claude Code's listing that the same session is running,
 removes a copy the wake started instead, checks the options Claude Code saved
-for the woken session against the launch record again (the model included),
-and writes nothing: the session mapping, the launch record and the short id
-stay as they were. A wake whose saved options differ afterwards is stopped
-and refused. A launch record with no model is checked against the model the
-transcript shows the session first ran on: the saved --model must be that id
-or its alias (opus for claude-opus-...).
+for the woken session against the launch record again, and writes nothing:
+the session mapping, the launch record and the short id stay as they were. A
+wake whose saved options differ afterwards is stopped and refused. The check,
+before the stop and after the wake, compares the permission mode, the
+settings document and the plugin directories, and refuses a flag niwa never
+launches a worker with. It doesn't compare --model or --name: a session
+whose model was switched or which was renamed after launch is woken on its
+current model and under its current name.
 
 A worker waiting on a person isn't refused. One blocked on a permission
 prompt, with an AskUserQuestion or ExitPlanMode call still open, or whose job
@@ -1135,15 +1136,10 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	// The job entries are where the agent declares its session records.
 	r.jobsDir = recordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if r.jobsDir == "" {
-		return r.refuse(retaskStateUnknown, "the home directory can't be resolved, so Claude Code's job state can't be read")
+		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(v.Spec.Records, home, os.Getenv))
 	}
 	r.transcript = sessionattach.TranscriptPath(home, v.InstancePath, v.running())
 	return r.res, nil
-}
-
-// firstModel reads the model the worker's transcript shows it first ran on.
-func (r *retaskRun) firstModel() (string, error) {
-	return sources.ReadFirstModel(r.transcript)
 }
 
 // checkBuild is step 2.
@@ -1328,7 +1324,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	if err != nil {
 		return r.refuse(retaskOptionsDrift, "the options Claude Code saved for session %s can't be checked against its launch record (%v)", v.SessionID, err)
 	}
-	if flag, why := savedOptionsDriftWith(opts, *v.Record, r.firstModel); flag != "" {
+	if flag, why := savedOptionsDrift(opts, *v.Record); flag != "" {
 		return r.refuse(retaskOptionsDrift, "the options Claude Code saved for session %s differ from its launch record at %s (%s), and a wake re-applies the saved options",
 			v.SessionID, flag, why)
 	}
@@ -1440,13 +1436,12 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 }
 
 // checkAfterWake reads the options Claude Code saved for the woken session
-// and compares them with the launch record, as step 4 does before the stop.
-// A wake that continues the session in place is meant to re-apply the saved
-// options, but Claude Code writes the model a session resolves at startup
-// into those options, so a session can come back on a model it wasn't
-// launched with. A mismatch stops the woken session, so it isn't left running
-// on options niwa didn't launch, and refuses naming the flag, never its
-// value. Watch callers, which check no launch record, are not checked here.
+// and compares them with the launch record, as step 4 does before the stop,
+// so the model and the name aren't compared here either. A mismatch stops
+// the woken session, so it isn't left running on a permission mode, settings
+// or plugin directories niwa didn't launch, and refuses naming the flag,
+// never its value. Watch callers, which check no launch record, are not
+// checked here.
 func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	v := r.v
 	if !runsOptionChecks(r.c.Kind) || v.Record == nil {
@@ -1457,7 +1452,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	if err != nil {
 		flag, why = "its saved options", fmt.Sprintf("they can't be read after the wake (%v)", err)
 	} else {
-		flag, why = savedOptionsDriftWith(opts, *v.Record, r.firstModel)
+		flag, why = savedOptionsDrift(opts, *v.Record)
 	}
 	if flag == "" {
 		return r.res, nil
@@ -1807,8 +1802,13 @@ func versionBefore(a, b [3]int) bool {
 
 // The saved options a wake re-applies.
 //
-// retaskCheckedOptions are compared with the launch record: each must be
-// present exactly when the record has a value, and equal to it.
+// retaskCheckedOptions are the value-taking flags a launch saves, each at
+// most once. Two of them, --permission-mode and --settings, are compared
+// with the launch record: each must be present exactly when the record has a
+// value, and equal to it. --model and --name aren't compared. A person can switch a
+// session's model or rename it after launch, and a wake honours the
+// session's current setup: it re-applies the saved name and carries the
+// saved model (see checkSavedModel), whatever the record says.
 //
 // retaskAllowedSavedOptions are the other flags a dispatch, or a resume of
 // one, can leave in a worker's saved options, with whether each takes a
@@ -1839,23 +1839,11 @@ var retaskOptionNameRe = regexp.MustCompile(`^--[a-z0-9-]+$`)
 // savedOptionsDrift compares the saved options with the launch record and
 // returns the flag where they differ and why, or "" when they agree. Both
 // "--flag value" and "--flag=value" are read. It never returns a value, since
-// the settings document carries environment values. A saved --model the
-// record has none for is drift: savedOptionsDriftWith is the check retask
-// makes, which can read the model the session first ran on.
+// the settings document carries environment values. A saved --model or
+// --name is read for its shape but never compared: a value that differs from
+// the record, or one the record has none for, is the session's current
+// setup, not drift.
 func savedOptionsDrift(opts []string, rec workspace.LaunchRecord) (string, string) {
-	return savedOptionsDriftWith(opts, rec, nil)
-}
-
-// savedOptionsDriftWith is savedOptionsDrift with the transcript's first
-// model. Claude Code saves the model a session resolves at launch as --model
-// even when it was launched with none (measured on Claude Code 2.1.335), so a
-// launch record that names no model always meets a saved --model. That saved
-// value passes when it names the model the transcript shows the session
-// first ran on: the same value, or an alias niwa knows whose family the full
-// model id carries. A model that differs, or a first model firstModel can't
-// read, is drift. A nil firstModel keeps the strict rule. A record that
-// names a model is compared exactly, as before.
-func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel func() (string, error)) (string, string) {
 	saved := map[string]string{}
 	var pluginDirs []string
 	for i := 0; i < len(opts); i++ {
@@ -1901,20 +1889,10 @@ func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel
 	}
 	for _, f := range []struct{ name, recorded string }{
 		{"--permission-mode", rec.PermissionMode},
-		{"--name", rec.SessionName},
-		{"--model", rec.Model},
 		{"--settings", rec.Settings},
 	} {
 		value, ok := saved[f.name]
 		switch {
-		case ok && f.recorded == "" && f.name == "--model" && firstModel != nil:
-			m, err := firstModel()
-			if err != nil {
-				return f.name, "saved, but the record has none and the model the session first ran on can't be read from its transcript"
-			}
-			if !sameModel(rec.Agent, value, m) {
-				return f.name, "saved, but the record has none and the saved model isn't the one the session first ran on"
-			}
 		case ok && f.recorded == "":
 			return f.name, "saved, but the record has none"
 		case !ok && f.recorded != "":
@@ -1939,29 +1917,6 @@ func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel
 		return retaskPluginDirOption, "the saved directories aren't the recorded ones, in the recorded order"
 	}
 	return "", ""
-}
-
-// sameModel reports whether a saved --model value names the model a
-// transcript shows: the same string, or a versionless alias the record's
-// agent declares (opus, sonnet...) whose family the full model id carries
-// (claude-opus-5-5 for opus). An agent niwa doesn't know matches only the
-// same string.
-func sameModel(recordAgent, saved, transcript string) bool {
-	if saved == "" || transcript == "" {
-		return false
-	}
-	if saved == transcript {
-		return true
-	}
-	ag, err := agent.ParseAgent(recordAgent)
-	if err != nil {
-		return false
-	}
-	spec, ok := dispatchLaunchSpec(ag)
-	if !ok || !slices.Contains(spec.KnownModels, saved) {
-		return false
-	}
-	return strings.HasPrefix(transcript, "claude-"+saved+"-")
 }
 
 // sameJSONDocument reports whether two settings documents hold the same

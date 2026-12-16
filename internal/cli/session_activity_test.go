@@ -80,7 +80,7 @@ func TestSessionFactsActivityNoTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc, _ := f.facts(t, modeTestSession)
-	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript}) {
+	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonNoTranscript, UnattributedReason: clidoc.ActivityReasonNoTranscript}) {
 		t.Errorf("activity = %+v", doc.Activity)
 	}
 }
@@ -100,7 +100,7 @@ func TestSessionFactsActivityCodex(t *testing.T) {
 		DispatchMode: "auto",
 	})
 	doc, _ := f.facts(t, codexSession)
-	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported}) {
+	if doc.Activity != (clidoc.Activity{State: clidoc.ActivityUnknown, Reason: clidoc.ActivityReasonAgentUnsupported, UnattributedReason: clidoc.ActivityReasonAgentUnsupported}) {
 		t.Errorf("activity = %+v", doc.Activity)
 	}
 }

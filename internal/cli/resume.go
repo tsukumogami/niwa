@@ -725,6 +725,18 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// so the resume fails closed instead: the job it just started is
 			// stopped and removed, the mapping and the launch record keep the
 			// recorded id, and the session can be resumed again.
+			//
+			// The resumed hook (instance_resumed_hook.go) can fire while this
+			// runs. Before the move its entry lands under the recorded id and
+			// moves with the file; once the mapping below names the new id it
+			// lands there. Between the move and that write it follows the
+			// resume tie to the recorded id and makes a new state file there
+			// holding only its entry. Nothing reads that file: the old
+			// mapping goes and the launch record moves to the new id. The
+			// resumed turn then reads as niwa's, claimed by this resume's own
+			// entry, never as a person's. And if the mapping write then
+			// fails, the move back below finds that file in the way, refuses,
+			// and the state stays under the new id, which the refusal says.
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
@@ -1234,8 +1246,10 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // checkResumeSettings refuses a settings document holding anything dispatch
 // doesn't emit: the remote-control key (true), the cross-session acceptance
 // key ("accept"), the MCP approval list (names matching
-// authority.MCPServerNamePattern) and the env object (checked like the record's own
-// environment). Any other key, a hook or a permission rule, refuses it.
+// authority.MCPServerNamePattern), the env object (checked like the record's own
+// environment) and the hooks key holding only the resumed hook
+// (checkResumeHooks). Any other key, another hook or a permission rule,
+// refuses it.
 //
 // A dispatch profile's keys are admitted only as profile resolves now, and
 // every one of them must be there: the permissions key as a lone deny list of
@@ -1294,6 +1308,10 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			}
 		case profilePermissionsKey:
 			if err := checkResumeDenyList(raw, profile); err != nil {
+				return err
+			}
+		case launchHooksKey:
+			if err := checkResumeHooks(raw); err != nil {
 				return err
 			}
 		default:

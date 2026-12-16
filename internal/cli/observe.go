@@ -437,7 +437,8 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
 // Transcript names a session's transcript the way attach names it; JobsDir
-// and DaemonLog are the runner's files under the home directory. Unstick is
+// and DaemonLog are the runner's files in Claude Code's config directory,
+// under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
@@ -455,7 +456,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
-		DaemonLog:   runner.DaemonLog(home),
+		DaemonLog:   runner.DaemonLog(home, os.Getenv),
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
 		// Whether a PermissionRequest hook among the session's recorded
@@ -565,7 +566,8 @@ const verbObserve = "observe"
 // mode (set_by not-recorded) reads interactive, and an unreadable mode reads
 // unreadable. A wait of null is no hold, an object a hold, and an unreadable
 // one unreadable. Activity at a time gives that time, none gives the zero
-// time, and unknown, for any reason, reads unreadable.
+// time, and unknown, for any reason, reads unreadable. The last unattributed
+// turn reads the same way (unattributedFact).
 func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
 	var f observe.SessionFacts
 	if !d.Mode.Unreadable && d.Mode.Value != "" {
@@ -585,7 +587,26 @@ func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
 			f.LastPersonActivity = observe.Fact[time.Time]{Value: at, OK: true}
 		}
 	}
+	f.LastUnattributedActivity = unattributedFact(d.Activity)
 	return f
+}
+
+// unattributedFact is the observer's form of a session's last unattributed
+// turn. A reason means niwa couldn't tell, and a time that doesn't parse
+// can't be trusted: both read unreadable, which gives cant-tell. Neither
+// field means the read found no unattributed turn.
+func unattributedFact(a clidoc.Activity) observe.Fact[time.Time] {
+	switch {
+	case a.UnattributedReason != "":
+		return observe.Fact[time.Time]{}
+	case a.LastUnattributedAt == "":
+		return observe.Fact[time.Time]{OK: true}
+	}
+	at, err := time.Parse(time.RFC3339, a.LastUnattributedAt)
+	if err != nil {
+		return observe.Fact[time.Time]{}
+	}
+	return observe.Fact[time.Time]{Value: at, OK: true}
 }
 
 // fillInDispatchID is the dispatch id a filled-in marker carries when no

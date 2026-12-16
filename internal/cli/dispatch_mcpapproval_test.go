@@ -149,7 +149,7 @@ func TestDispatch_MCPApproval_SendsRecordedList(t *testing.T) {
 // with nothing else contributing no document at all.
 func TestDispatch_MCPApproval_NoServers(t *testing.T) {
 	pass, stderr := dispatchDeclared(t, "", "", nil)
-	if slices.Contains(pass, "--settings") {
+	if slices.Contains(withoutLineageSettings(t, pass), "--settings") {
 		t.Fatalf("no contributor added a key, yet the launch carries a settings document: %v", pass)
 	}
 	for _, el := range pass {

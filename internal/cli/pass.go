@@ -83,6 +83,8 @@ type keptUnit struct {
 type passResult struct {
 	// Reaped counts the instances removed.
 	Reaped int
+	// Trimmed counts the build trees the trim removed from units it kept.
+	Trimmed int
 	// Kept lists the units the rule kept for something other than their
 	// liveness, in the order the pass reached them.
 	Kept []keptUnit
@@ -220,8 +222,10 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// mark, at every pass, before the units are judged; it removes nothing.
 	// Then every stopped unit whose mark counts is a reap candidate, judged
 	// with the units whose sessions are gone.
+	var stopped []stoppedUnit
 	if !verdictOnly {
-		stopped, err := selectStoppedUnits(workspaceRoot, jobsDir)
+		var err error
+		stopped, err = selectStoppedUnits(workspaceRoot, jobsDir)
 		if err != nil {
 			return res, err
 		}
@@ -259,6 +263,17 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		orderByReached(ledger, targets, func(t passUnit) string { return t.InstancePath })
 	} else {
 		rand.Shuffle(len(targets), func(i, j int) { targets[i], targets[j] = targets[j], targets[i] })
+		// The verdict-only mode asks the over question of the stopped units
+		// an acting pass would ask, writing nothing (verdict_over.go). A
+		// store that can't be read asks none of them.
+		if len(targets) > 0 {
+			stopped, err := selectStoppedUnits(workspaceRoot, jobsDir)
+			if err != nil {
+				stopped = nil
+			}
+			deadline, _ := ctx.Deadline()
+			a.vover = a.newVerdictOverStep(stopped, deadline)
+		}
 	}
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
@@ -279,6 +294,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		if gate.active() {
 			steps.sessionIDs = sessionIDsByInstance(workspaceRoot)
 		}
+		a.trim = a.newTrimStep(deadline)
 	}
 	for i, t := range targets {
 		if ctx.Err() != nil {
@@ -318,6 +334,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// and evaluation, records the verdict, and stops there.
 		take := a.takeUnit(t, steps)
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
+		res.Trimmed += take.trimmed
 		res.Outcomes = append(res.Outcomes, take.outcome)
 		switch {
 		case judged != nil && verdictOnly:
@@ -341,6 +358,15 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			res.Kept = append(res.Kept, k)
 			reportKeptUnit(reapStderr, k)
 		}
+	}
+	if !verdictOnly {
+		// The stopped units no target covered stay on their liveness:
+		// each loses its idle build trees, after every target had its turn.
+		taken := make(map[string]bool, len(targets))
+		for _, t := range targets {
+			taken[filepath.Clean(t.InstancePath)] = true
+		}
+		res.Trimmed += a.trimStoppedUnits(stopped, taken)
 	}
 	res.Outcomes = mergeOver(res.Outcomes, res.Over)
 	if verdictOnly {

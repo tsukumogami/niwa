@@ -45,3 +45,19 @@ func RemovalAtTombstoneLock(instancePath string) {
 	cmd.Env = append(os.Environ(), "NIWA_PLANT_INSTANCE_PATH="+instancePath)
 	_ = cmd.Run()
 }
+
+// RemovalAfterRecord runs the plant command when NIWA_TEST_REMOVAL_PLANT_AT
+// names StageRemovalRecord: only in the test build. Every removal path calls
+// it right after it wrote a removal record and before it removes anything,
+// so a scenario can make a later step keep the unit. A command that exits
+// non-zero forces the record write to fail: it returns true, and the caller
+// takes the record back and keeps the instance as for a write that failed.
+func RemovalAfterRecord(path string) (failed bool) {
+	cmdText := os.Getenv(removalPlantCmdEnv)
+	if cmdText == "" || os.Getenv(removalPlantAtEnv) != StageRemovalRecord {
+		return false
+	}
+	cmd := exec.Command("/bin/sh", "-c", cmdText)
+	cmd.Env = append(os.Environ(), "NIWA_PLANT_INSTANCE_PATH="+path)
+	return cmd.Run() != nil
+}

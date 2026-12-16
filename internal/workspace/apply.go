@@ -2680,8 +2680,10 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 	// person's Claude Code configuration, so the declared plugins and niwa's
 	// own reach a dispatched worker as plugin directories instead. The list
 	// of their copies is written here for dispatch to read; with the setting
-	// off, a list an earlier apply left is removed.
-	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, pluginInputs.Plugins, pluginTrees, &allWarnings); listErr != nil && procErr == nil {
+	// off, a list an earlier apply left is removed. A review instance gets the
+	// list either way: a document session niwa watch stages there takes its
+	// workflow plugin from it.
+	if listErr := a.syncLaunchPlugins(instanceRoot, effectiveCfg, opts.reviewEnv, pluginInputs.Plugins, pluginTrees, &allWarnings); listErr != nil && procErr == nil {
 		procErr = listErr
 	}
 

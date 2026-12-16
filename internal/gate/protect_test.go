@@ -200,3 +200,53 @@ func TestProtectedWriteHardLinkAndPath(t *testing.T) {
 		t.Error("another program on PATH is protected")
 	}
 }
+
+// TestReleaseStoresAreProtected: the release store and the removal records
+// live under ~/.niwa/w-<key>/, which the ~/.niwa anchor covers. A write
+// there, by an edit tool's path or a shell write, is gate-write, denied to
+// a bound session and to one no dispatch started alike.
+func TestReleaseStoresAreProtected(t *testing.T) {
+	env, inst := protectFixture(t)
+	store := filepath.Join(env.Home, ".niwa", "w-0123abcd")
+	writeFile(t, filepath.Join(store, "releases", "inst.json"), "{}\n")
+	writeFile(t, filepath.Join(store, "removals", "20260101T000000Z-inst.json"), "{}\n")
+	for _, p := range []string{
+		filepath.Join(store, "releases", "inst.json"),
+		filepath.Join(store, "releases", "new.json"),
+		filepath.Join(store, "releases"),
+		filepath.Join(store, "removals", "20260101T000000Z-inst.json"),
+		filepath.Join(store, "removals", "new.json"),
+		filepath.Join(store, "removals"),
+		filepath.Join(inst, "repo", "..", "..", "..", "home", ".niwa", "w-0123abcd", "releases", "inst.json"),
+	} {
+		if !ProtectedWrite(p, env) {
+			t.Errorf("ProtectedWrite(%s) = false, want true", p)
+		}
+	}
+	if err := os.Symlink(filepath.Join(store, "releases"), filepath.Join(inst, "repo", "rel")); err != nil {
+		t.Fatal(err)
+	}
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, cmd := range []string{
+		"echo '{}' > " + filepath.Join(store, "releases", "inst.json"),
+		"cp forged.json " + filepath.Join(store, "releases", "inst.json"),
+		"tee " + filepath.Join(store, "removals", "x.json") + " < forged.json",
+		"rm " + filepath.Join(store, "removals", "20260101T000000Z-inst.json"),
+		"rm -rf " + filepath.Join(store, "releases"),
+		"mv " + filepath.Join(store, "releases", "inst.json") + " /tmp/x",
+		"cp forged.json rel/inst.json",
+	} {
+		ops := gateWrites(cmd, filepath.Join(inst, "repo"), env)
+		if len(ops) == 0 {
+			t.Errorf("%s: no gate-write", cmd)
+			continue
+		}
+		for _, b := range []Binding{holder, notDispatched(false)} {
+			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
+			wantVerdict(t, cmd, v, VerdictDeny)
+			if v.Rule != RuleGateWrite {
+				t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
+			}
+		}
+	}
+}

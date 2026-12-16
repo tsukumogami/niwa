@@ -42,14 +42,18 @@ func TestEmbedded_DescribesTheEmbeddedManifest(t *testing.T) {
 // path relative to nothing.
 func TestInstallPath_EmptyHomeIsAnError(t *testing.T) {
 	for _, home := range []string{"", "   "} {
-		if _, err := InstallPath(home); err == nil {
+		if _, err := InstallPath(home, nil); err == nil {
 			t.Errorf("InstallPath(%q) returned nil error", home)
+		}
+		// A CLAUDE_CONFIG_DIR doesn't make an unwired home acceptable.
+		if _, err := InstallPath(home, configDirEnv("/srv/claude")); err == nil {
+			t.Errorf("InstallPath(%q) with CLAUDE_CONFIG_DIR set returned nil error", home)
 		}
 	}
 }
 
 func TestInstallPath_LandsUnderTheGivenHome(t *testing.T) {
-	got, err := InstallPath("/home/somebody")
+	got, err := InstallPath("/home/somebody", nil)
 	if err != nil {
 		t.Fatalf("InstallPath: %v", err)
 	}

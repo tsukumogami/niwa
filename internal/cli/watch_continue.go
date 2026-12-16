@@ -703,7 +703,9 @@ func digestPathList(changed []string) string {
 	return list
 }
 
-// readReviewSettings reads the instance's .claude/settings.json.
+// readReviewSettings reads the instance's .claude/settings.json: the
+// instance's project settings, not Claude Code's config directory, so
+// CLAUDE_CONFIG_DIR doesn't apply.
 func readReviewSettings(inst string) (map[string]any, error) {
 	data, err := os.ReadFile(filepath.Join(inst, ".claude", "settings.json"))
 	if err != nil {

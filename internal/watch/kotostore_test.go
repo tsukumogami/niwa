@@ -324,7 +324,10 @@ func TestCheckKotoVersion(t *testing.T) {
 		"koto 0.49.0 (b37fa68 2026-12-13T19:20:57Z)": true,
 		"koto 0.49.7":    true,
 		"koto 0.48.9":    false,
-		"koto 0.50.0":    false,
+		"koto 0.50.0":    true,
+		"koto 0.51.0":    true,
+		"koto 0.51.1":    false,
+		"koto 0.52.0":    false,
 		"koto 1.0.0":     false,
 		"not koto":       false,
 		"koto 0.49":      false,
@@ -342,8 +345,8 @@ func TestCheckKotoVersion(t *testing.T) {
 			}
 		}
 	}
-	KotoVersionFunc = func(context.Context) (string, error) { return "koto 0.51.2", nil }
-	if err := CheckKotoVersion(context.Background()); err == nil || !strings.Contains(err.Error(), "0.51.2") {
+	KotoVersionFunc = func(context.Context) (string, error) { return "koto 0.52.3", nil }
+	if err := CheckKotoVersion(context.Background()); err == nil || !strings.Contains(err.Error(), "0.52.3") {
 		t.Errorf("the refusal doesn't name the installed version: %v", err)
 	}
 	KotoVersionFunc = func(context.Context) (string, error) { return "", errors.New("not found") }

@@ -171,6 +171,97 @@ func TestSessionActivityWindow(t *testing.T) {
 	}
 }
 
+// An unattributed turn keeps for 72 hours after it, as a person's does, with
+// its own line: a minute inside the window keeps, dated at its end and not
+// due; a minute outside it is the baseline.
+func TestSessionUnattributedWindow(t *testing.T) {
+	inside := keepNow.Add(-ActivityWindow + time.Minute)
+	v := judge(t, keepNow, SessionFacts{ID: "s", UnattributedActivity: inside})
+	if v.Kind != Keep || len(v.Checks) != 1 {
+		t.Fatalf("a minute inside: verdict %s %+v; want kept", v.Kind, v.Checks)
+	}
+	first, _ := v.First()
+	want := "held by session s: an unattributed turn at " + inside.UTC().Format(time.RFC3339) +
+		"; look again " + inside.Add(ActivityWindow).UTC().Format(time.RFC3339)
+	if first.Evidence != want {
+		t.Errorf("evidence %q; want %q", first.Evidence, want)
+	}
+	if strings.Contains(first.Evidence, "a person") {
+		t.Errorf("evidence %q names a person for an unattributed turn", first.Evidence)
+	}
+	if !first.Review.Equal(inside.Add(ActivityWindow)) || first.Due {
+		t.Errorf("review %v due %v; want %v, not due", first.Review, first.Due, inside.Add(ActivityWindow))
+	}
+	outside := keepNow.Add(-ActivityWindow - time.Minute)
+	if got, want := judge(t, keepNow, SessionFacts{ID: "s", UnattributedActivity: outside}).Kind, baseline(t, keepNow); got != want {
+		t.Errorf("a minute outside: verdict %s; want the baseline %s", got, want)
+	}
+	// A deleted session's unattributed turn keeps nothing, as its other
+	// facts don't.
+	if got, want := judge(t, keepNow, SessionFacts{ID: "s", Deleted: true, UnattributedActivity: inside}).Kind, baseline(t, keepNow); got != want {
+		t.Errorf("deleted: verdict %s; want the baseline %s", got, want)
+	}
+}
+
+// A person's turn and an unattributed turn each keep with their own line,
+// the person's first; a future-dated unattributed turn keeps, due at once,
+// as a future-dated person's turn does.
+func TestSessionUnattributedBesideAPersonsTurn(t *testing.T) {
+	person := keepNow.Add(-2 * time.Hour)
+	unattributed := keepNow.Add(-time.Hour)
+	keeps := SessionKeeps([]SessionFacts{{ID: "s", Activity: person, UnattributedActivity: unattributed}}, keepNow)
+	if len(keeps) != 2 ||
+		!strings.Contains(keeps[0].Evidence, "a person was active at "+person.UTC().Format(time.RFC3339)) ||
+		!strings.Contains(keeps[1].Evidence, "an unattributed turn at "+unattributed.UTC().Format(time.RFC3339)) {
+		t.Fatalf("keeps %+v; want the person's line, then the unattributed one", keeps)
+	}
+	future := keepNow.Add(time.Hour)
+	keeps = SessionKeeps([]SessionFacts{{ID: "s", UnattributedActivity: future}}, keepNow)
+	if len(keeps) != 1 || !keeps[0].Due || !keeps[0].Review.IsZero() {
+		t.Fatalf("keeps %+v; want one undated keep, due", keeps)
+	}
+}
+
+// An unattributed turn that can't be read keeps with an undated line, due at
+// once, after the dated unattributed line; a deleted session's keeps nothing.
+func TestSessionUnattributedUnreadableKeeps(t *testing.T) {
+	v := judge(t, keepNow, SessionFacts{ID: "s", UnattributedUnreadable: true})
+	if v.Kind != Keep || len(v.Checks) != 1 {
+		t.Fatalf("verdict %s %+v; want kept", v.Kind, v.Checks)
+	}
+	first, _ := v.First()
+	if want := "held by session s: its unattributed turn can't be read; no date to look again, due"; first.Evidence != want || !first.Due || !first.Review.IsZero() {
+		t.Errorf("keep %+v; want %q, undated and due", first, want)
+	}
+	at := keepNow.Add(-time.Hour)
+	keeps := SessionKeeps([]SessionFacts{{ID: "s", UnattributedActivity: at, UnattributedUnreadable: true}}, keepNow)
+	if len(keeps) != 2 || !strings.Contains(keeps[0].Evidence, "an unattributed turn at") || !strings.Contains(keeps[1].Evidence, "can't be read") {
+		t.Errorf("keeps %+v; want the dated line, then the unreadable one", keeps)
+	}
+	if got, want := judge(t, keepNow, SessionFacts{ID: "s", Deleted: true, UnattributedUnreadable: true}).Kind, baseline(t, keepNow); got != want {
+		t.Errorf("deleted: verdict %s; want the baseline %s", got, want)
+	}
+}
+
+// LatestActivity is the later of the two facts, so either voids a mark.
+func TestSessionLatestActivity(t *testing.T) {
+	early, late := keepNow.Add(-2*time.Hour), keepNow.Add(-time.Hour)
+	for name, c := range map[string]struct {
+		s    SessionFacts
+		want time.Time
+	}{
+		"neither":               {SessionFacts{}, time.Time{}},
+		"person only":           {SessionFacts{Activity: early}, early},
+		"unattributed only":     {SessionFacts{UnattributedActivity: early}, early},
+		"unattributed is later": {SessionFacts{Activity: early, UnattributedActivity: late}, late},
+		"person is later":       {SessionFacts{Activity: late, UnattributedActivity: early}, late},
+	} {
+		if got := c.s.LatestActivity(); !got.Equal(c.want) {
+			t.Errorf("%s: %v; want %v", name, got, c.want)
+		}
+	}
+}
+
 // Facts that never keep leave the baseline verdict: activity that is none or
 // unknown (zero), an interactive mode nobody recorded, and every fact of a
 // deleted session.

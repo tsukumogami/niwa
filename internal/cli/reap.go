@@ -179,6 +179,14 @@ prints one "niwa: kept <instance>: ..." line saying why. The next reap asks
 again. The command's own output is never printed; only its last line is
 quoted, as the reason.
 
+An instance reap keeps whose session is gone or stopped loses its idle build
+trees: git-ignored directories carrying a CACHEDIR.TAG, or ones a repository
+declares in build_trees, with no process in them, no repository inside and
+no write within [session.removal] trim_after (24h by default). Each trim asks
+the pre-removal command with NIWA_REMOVE_STEP=trim, and none runs while a
+root niwa apply holds the workspace's apply lock. trim = false turns it off.
+The count line on stderr says how many trees were trimmed.
+
 reap runs on demand and is also invoked opportunistically at the start of
 niwa create, niwa dispatch, and niwa watch so session fan-out self-bounds.
 
@@ -186,8 +194,14 @@ With --verdict-only, reap removes nothing. It judges every instance of the
 workspace, or only the <instance> named, under the same lock and with the
 same checks a reap would use at that moment, and prints each one's verdict
 (keep or reap), every check that keeps it with the paths and evidence it
-names, and the class of every path. An instance reap would never remove is
-listed too, kept by its liveness. It runs no pre-removal or on-reap command,
+names, the build trees a trim would remove or keep, and the class of every
+path. An instance reap would never remove is listed too, kept by its
+liveness. With [session.over] configured, it asks the over command about each
+stopped unit with no valid mark a reap would ask, and shows the answer and
+the mark an over answer would write; such a unit is judged on that mark, as
+the next reap would judge it. It writes no mark and removes one the command
+writes during the call. A working unit and a marked unit aren't asked. It
+runs no pre-removal or on-reap command,
 settles no session record and sweeps no worktree; one it doesn't reach
 within the 30 seconds is printed as not reached. --json prints the same as a
 niwa.verdicts/v1 document. When the workspace's removal settings are
@@ -593,13 +607,20 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// instance, a session is still working there and it must be spared.
 		//
 		// The record check is the same guard read agent-neutrally, for a worker
-		// whose harness keeps no job state niwa can see. Its reason is dropped
-		// here rather than reported: an instance that reaches this line already
-		// passed the liveness rule above, so anything permanent about it was
-		// reported there, and saying it twice about one instance would train
-		// the developer to skim both.
-		_, recorded := instanceHasRecordedSession(rec.Path, now)
-		if instanceHasLiveJob(jobsDir, rec.Path) || recorded {
+		// whose harness keeps no job state niwa can see. An instance that
+		// reaches this line had its mapped session read as gone above, so
+		// nothing about it has been reported yet. A reason the guard gives --
+		// another agent's store niwa can't find, or one it can't read -- is
+		// reported, since otherwise the instance would be kept on every sweep
+		// with nothing saying why (niwa#983). A plain rooted worker gives no
+		// reason and needs none: the instance goes when the worker does.
+		if instanceHasLiveJob(jobsDir, rec.Path) {
+			continue
+		}
+		if why, recorded := instanceHasRecordedSession(rec.Path, now); recorded {
+			if why != "" {
+				unreadable = append(unreadable, sparedInstance{Name: name, Reason: why})
+			}
 			continue
 		}
 

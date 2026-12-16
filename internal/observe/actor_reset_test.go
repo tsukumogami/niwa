@@ -166,6 +166,28 @@ func TestTheAttemptCountResets(t *testing.T) {
 			t.Fatalf("no attempt-count reset after person activity: act attempt counts = %v, want the last 1", got)
 		}
 	})
+	// An unattributed turn holds the session, but it never resets the count:
+	// a reset would only let the observer act more.
+	t.Run("not an unattributed turn", func(t *testing.T) {
+		h := newResetHarness(t)
+		h.w.cfg.Facts = func(_ Marker, now time.Time) SessionFacts {
+			f := readFacts()
+			if at := armAt.Add(27 * time.Minute); !now.Before(at) {
+				f.LastUnattributedActivity.Value = at
+			}
+			return f
+		}
+		h.twoAttempts(t)
+		h.dialog()
+		h.passAt(t, 26*time.Minute)
+		h.passAt(t, 60*time.Minute)
+		h.waitAct(t)
+		h.working()
+		h.passAt(t, 61*time.Minute)
+		if got := actCounts(t, h.home); got[len(got)-1] != 3 {
+			t.Fatalf("an unattributed turn reset the attempt count: act attempt counts = %v, want the last 3", got)
+		}
+	})
 	t.Run("30 minutes with no dialog", func(t *testing.T) {
 		h := newResetHarness(t)
 		h.twoAttempts(t)

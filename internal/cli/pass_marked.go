@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/jobstate"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -73,6 +74,9 @@ type unitOutcome struct {
 	// lock was held or it was gone, so no unit record is written for it.
 	Reach    reach
 	NoRecord bool
+	// Released is what a release let go when the pass removed the unit;
+	// empty for a unit it kept.
+	Released []release.Release
 }
 
 // notReached reports whether the pass didn't reach the unit, or was cut
@@ -157,21 +161,22 @@ func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time
 		return rereadLiveness(workspaceRoot, t, jobsDir, at)
 	}
 	if removal.InstanceHasJobBesides(jobsDir, t.InstancePath, stopped) {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+		return removal.LivenessLive, removal.RootedReason("")
 	}
-	if _, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(), t.InstancePath, at, stopped); recorded {
-		return removal.LivenessLive, "a worker is still rooted in the instance"
+	if reason, recorded := removal.InstanceHasRecordedSessionBesides(userHomeDir(), os.Getenv, reapIdleGrace(), t.InstancePath, at, stopped); recorded {
+		return removal.LivenessLive, removal.RootedReason(reason)
 	}
 	return removal.LivenessStopped, "its session is stopped"
 }
 
 // lastActivity is the latest of since and every session's activity time in
-// sessions: the time a mark is voided after.
+// sessions, a person's or an unattributed turn's: the time a mark is voided
+// after.
 func lastActivity(sessions []removal.SessionFacts, since time.Time) time.Time {
 	latest := since
 	for _, s := range sessions {
-		if s.Activity.After(latest) {
-			latest = s.Activity
+		if a := s.LatestActivity(); a.After(latest) {
+			latest = a
 		}
 	}
 	return latest

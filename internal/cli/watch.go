@@ -1662,7 +1662,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	if err != nil {
 		return err
 	}
-	if f, ok := failures[id]; ok && f.Head == head.SHA && timeNow().Before(f.NextRetry()) {
+	if f, ok := failures[id]; ok && f.Waiting(head.SHA, timeNow()) {
 		return &launchBackoffError{failure: f}
 	}
 	cloneURL := head.CloneURL
@@ -1943,6 +1943,19 @@ func watchReviewLaunch(instancePath, slug, prompt, model string, sandbox bool, e
 		passthrough = append(passthrough, "--strict-mcp-config")
 	}
 	return watchLaunchRequest(instancePath, prompt, passthrough, sandbox, env)
+}
+
+// watchDocumentLaunch builds the launch request for a staged document
+// session: the sandboxed review launch (watchReviewLaunch) plus the one
+// plugin directory its prompt's command comes from (documentPluginDir). Only
+// a document launch carries a plugin directory. A review is woken later with
+// the options this launch saved, and its saved-options check refuses a
+// plugin directory, while a document session is never continued.
+func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, env launchEnvShape) launchRequest {
+	spec := claudeLaunchSpec()
+	passthrough := buildDispatchPassthrough(spec.Flags, slug, model, "")
+	passthrough = append(passthrough, "--strict-mcp-config", spec.Flags.PluginDir, pluginDir)
+	return watchLaunchRequest(instancePath, prompt, passthrough, true, env)
 }
 
 // watchLaunchEnv is the environment shaping a review launch gets: the

@@ -143,7 +143,7 @@ func TestRetaskObserveChecksOptionsThenPreStop(t *testing.T) {
 	t.Run("options drift refuses before PreStop", func(t *testing.T) {
 		rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
 			s.Session.Respawn = recordRespawn(s.Record)
-			s.Session.Respawn[5] = "haiku"
+			s.Session.Respawn[1] = "plan"
 		})
 		ran := false
 		c := observeCaller()
@@ -195,7 +195,7 @@ func TestRetaskObserveChecksOptionsThenPreStop(t *testing.T) {
 	t.Run("watch still runs PreStop alone", func(t *testing.T) {
 		rf := newRetaskFixture(t, func(_ *retaskFixture, s *retaskSetup) {
 			s.Session.Respawn = recordRespawn(s.Record)
-			s.Session.Respawn[5] = "haiku"
+			s.Session.Respawn[1] = "plan"
 		})
 		ran := false
 		_, err := retaskCore(context.Background(), ledgerWatchView(rf), retaskCaller{

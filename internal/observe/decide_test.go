@@ -13,13 +13,14 @@ import (
 	"time"
 )
 
-// readFacts are the facts of an auto session with no hold and no person
-// activity.
+// readFacts are the facts of an auto session with no hold, no person
+// activity and no unattributed turn.
 func readFacts() SessionFacts {
 	return SessionFacts{
-		Mode:               Fact[string]{Value: ModeAuto, OK: true},
-		Wait:               Fact[bool]{OK: true},
-		LastPersonActivity: Fact[time.Time]{OK: true},
+		Mode:                     Fact[string]{Value: ModeAuto, OK: true},
+		Wait:                     Fact[bool]{OK: true},
+		LastPersonActivity:       Fact[time.Time]{OK: true},
+		LastUnattributedActivity: Fact[time.Time]{OK: true},
 	}
 }
 
@@ -64,6 +65,15 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.Facts.LastPersonActivity.OK = false
 		}, DecisionCantTell, WhyAttemptsUnreadable},
 		{"activity unreadable", func(in *DecideInput) { in.Facts.LastPersonActivity.OK = false }, DecisionCantTell, WhyActivityUnreadable},
+		{"activity and unattributed unreadable gives activity-unreadable", func(in *DecideInput) {
+			in.Facts.LastPersonActivity.OK = false
+			in.Facts.LastUnattributedActivity.OK = false
+		}, DecisionCantTell, WhyActivityUnreadable},
+		{"unattributed unreadable", func(in *DecideInput) { in.Facts.LastUnattributedActivity.OK = false }, DecisionCantTell, WhyUnattributedUnreadable},
+		{"unattributed unreadable on a host that can act", func(in *DecideInput) {
+			in.Facts.LastUnattributedActivity.OK = false
+			in.CanAct = true
+		}, DecisionCantTell, WhyUnattributedUnreadable},
 		{"no first-seen time", func(in *DecideInput) { in.FirstSeen = time.Time{} }, DecisionCantTell, WhyAgeUnknown},
 		{"interactive", func(in *DecideInput) { in.Facts.Mode.Value = ModeInteractive }, DecisionLeave, WhyInteractive},
 		{"held question dialog", func(in *DecideInput) {
@@ -124,6 +134,32 @@ func TestDecideTakesTheFirstRowThatApplies(t *testing.T) {
 			in.Facts.LastPersonActivity.Value = now.Add(-time.Minute)
 			in.FirstSeen = now
 		}, DecisionLeave, WhyPersonActive},
+		{"person and unattributed active gives person-active", func(in *DecideInput) {
+			in.Facts.LastPersonActivity.Value = now.Add(-time.Minute)
+			in.Facts.LastUnattributedActivity.Value = now.Add(-time.Minute)
+		}, DecisionLeave, WhyPersonActive},
+		{"host limit and unattributed active gives host-limit", func(in *DecideInput) {
+			in.HostActs = times(now, HostActs, time.Minute)
+			in.Facts.LastUnattributedActivity.Value = now.Add(-time.Minute)
+		}, DecisionLeave, WhyHostLimit},
+		{"unattributed turn 29 minutes ago", func(in *DecideInput) {
+			in.Facts.LastUnattributedActivity.Value = now.Add(-29 * time.Minute)
+		}, DecisionLeave, WhyUnattributedActive},
+		{"unattributed turn on a host that can act", func(in *DecideInput) {
+			in.Facts.LastUnattributedActivity.Value = now.Add(-time.Minute)
+			in.CanAct = true
+		}, DecisionLeave, WhyUnattributedActive},
+		{"unattributed turn with an old person turn", func(in *DecideInput) {
+			in.Facts.LastPersonActivity.Value = now.Add(-2 * time.Hour)
+			in.Facts.LastUnattributedActivity.Value = now.Add(-time.Minute)
+		}, DecisionLeave, WhyUnattributedActive},
+		{"unattributed turn 30 minutes ago", func(in *DecideInput) {
+			in.Facts.LastUnattributedActivity.Value = now.Add(-PersonWindow)
+		}, DecisionWouldAct, WhyNobodyThere},
+		{"unattributed active and too soon gives unattributed-active", func(in *DecideInput) {
+			in.Facts.LastUnattributedActivity.Value = now.Add(-time.Minute)
+			in.FirstSeen = now
+		}, DecisionLeave, WhyUnattributedActive},
 		{"first pass on the dialog", func(in *DecideInput) { in.FirstSeen = now }, DecisionLeave, WhyTooSoon},
 		{"nine minutes", func(in *DecideInput) { in.FirstSeen = now.Add(-9 * time.Minute) }, DecisionLeave, WhyTooSoon},
 		{"ten minutes", func(*DecideInput) {}, DecisionWouldAct, WhyNobodyThere},

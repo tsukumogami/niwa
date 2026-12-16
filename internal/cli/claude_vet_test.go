@@ -233,7 +233,9 @@ func TestRealRemoveClaudeSessionReportsClaudesMessage(t *testing.T) {
 func TestRealRemoveClaudeSessionRefusesAnInvalidConfigDirectory(t *testing.T) {
 	vetHome(t, "abcdef12")
 	log := loggingClaude(t, "", 0)
-	for _, v := range []string{"relative/cfg", "/tmp/../cfg", "/tmp/cfg/", "~/cfg"} {
+	// A trailing separator isn't here: it names the same directory and is
+	// accepted (niwa#983). A repeated one inside the path still isn't.
+	for _, v := range []string{"relative/cfg", "/tmp/../cfg", "/tmp//cfg", "~/cfg"} {
 		t.Setenv("CLAUDE_CONFIG_DIR", v)
 		cc := newClaudeCalls(canonicalTempDir(t))
 		_, err := realRemoveClaudeSession(withClaudeCalls(context.Background(), cc), "abcdef12")

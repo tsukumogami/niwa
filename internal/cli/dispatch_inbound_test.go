@@ -49,6 +49,14 @@ func launchSettingsDocs(t *testing.T, passthrough []string) []map[string]any {
 		if err := json.Unmarshal([]byte(passthrough[i+1]), &doc); err != nil {
 			t.Fatalf("settings document %q is not JSON: %v", passthrough[i+1], err)
 		}
+		// Every Claude dispatch carries the resumed hook; its own tests
+		// check it, so the documents read here hold the other contributors.
+		if hooks, ok := doc[launchHooksKey].(map[string]any); ok {
+			delete(hooks, resumedHookEvent)
+			if len(hooks) == 0 {
+				delete(doc, launchHooksKey)
+			}
+		}
 		docs = append(docs, doc)
 	}
 	return docs
