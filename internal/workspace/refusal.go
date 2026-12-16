@@ -63,19 +63,6 @@ func uncheckedReason(err error) string {
 	return strings.Join(f, " ")
 }
 
-// HasHiddenUnchecked reports whether any finding of s is one whose files
-// couldn't be checked against the person's own ignore file.
-func (s InstanceScan) HasHiddenUnchecked() bool {
-	for _, r := range s.Repos {
-		for _, l := range r.Losses {
-			if l.HiddenUnchecked != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // HiddenUncheckedLines names, one line per working tree, where the check of
 // which counted files the person's own ignore file hides couldn't run, and
 // why.
@@ -99,19 +86,6 @@ func lossWhere(repo string, l Loss) string {
 		return l.Path
 	}
 	return repo
-}
-
-// HasHidden reports whether any finding of s names a file the person's own
-// status doesn't show.
-func (s InstanceScan) HasHidden() bool {
-	for _, r := range s.Repos {
-		for _, l := range r.Losses {
-			if len(l.Hidden) > 0 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // HiddenLines names, one line per working tree, the counted files the
