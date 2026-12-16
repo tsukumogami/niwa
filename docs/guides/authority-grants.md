@@ -1931,6 +1931,13 @@ since that answer then has no recorded mode, the block's line reads
 `niwa authority check` prints. It never reads `none passed` there, since
 niwa can't tell what the launch passed.
 
+The block a resume or retask sends in a Codex worker's prompt follows the
+same rule. Its mode comes from the launch record the wake keeps, through the
+same check of the agent's accepted modes that `niwa authority check` applies.
+When there's no launch record, or the stored mode isn't one the agent takes,
+the line reads `Permission mode: unknown from unrecorded`, never `none passed`
+and never the raw stored value.
+
 ### The record and the agent write deny list
 
 The block, `show` and `check` all read the instance's authority record,

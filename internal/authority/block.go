@@ -133,7 +133,7 @@ const PermissionModeUnknown = "unknown from " + PermissionSourceUnrecorded
 // rather than from a launch it is making, passes this so the block and check
 // agree.
 func AnswerPermissionMode(ans CheckDoc) string {
-	if ans.PermissionModeSource == PermissionSourceUnrecorded || ans.PermissionMode == "" {
+	if PermissionModeIsUnknown(ans.PermissionMode, ans.PermissionModeSource) {
 		return PermissionModeUnknown
 	}
 	return ans.PermissionMode
