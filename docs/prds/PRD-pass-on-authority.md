@@ -15,7 +15,8 @@ goals: |
   gives the right, it reaches one hop, it stays inside the ceiling, taking it
   away takes the authority from the children that got it through the right, and
   no older niwa or existing reader counts it as held.
-upstream: docs/briefs/BRIEF-pass-on-authority.md
+absorbed:
+  - docs/briefs/BRIEF-pass-on-authority.md
 ---
 
 # PRD: Passing on an authority without holding it
@@ -23,6 +24,31 @@ upstream: docs/briefs/BRIEF-pass-on-authority.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-pass-on-authority](docs/briefs/BRIEF-pass-on-authority.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+A dispatch never gives a child more than its dispatcher holds, so a
+coordinator that only starts and watches work has to hold `merge-pr` before
+its workers can be given it, and can then merge too. The operator has no way
+to say "this session may hand merging down but may not merge".
+
+The outcome wanted: a person gives a coordinator the right to pass a named
+authority on to the work it starts, at dispatch or in place, without the
+coordinator holding it. Its workers merge; it can't. Only a person gives the
+right, it reaches one hop, it stays inside the ceiling, taking it away takes
+the authority from the workers that got it through the right, and nothing that
+reads a record today, an older niwa included, counts it as held.
+
+Five journeys frame it: the operator dispatching a coordinator that can hand
+merging down; the operator giving the right to a coordinator already running;
+the operator taking it away and seeing the workers lose it; a session trying
+to widen the right, by passing it further or giving it to a child, and being
+refused; and a reviewer or an older niwa reading the record and seeing nothing
+held. The boundary holds out peer dispatch, giving a running session a caller
+key, a session giving the right, passing on the level, roles and the root
+share carrying the right, and changes to the workflow skills.
 
 ## Problem Statement
 
