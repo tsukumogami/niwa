@@ -164,7 +164,7 @@ func (c decideCaller) Decider() string {
 
 // Authority is the authority the decider holds: owner for the developer,
 // dispatcher:<dispatch id> for a coordinator, the dispatch of the session
-// whose branch became the merged pull request that accepted the BRIEF.
+// whose branch became the merged pull request that accepted the document.
 func (c decideCaller) Authority() string {
 	if c.Coordinator == nil {
 		return "owner"

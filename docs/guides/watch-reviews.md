@@ -724,17 +724,19 @@ niwa config unset watch-max-staged   # back to the default of 5
 A pass can also watch the documents a workflow moves through. niwa knows no
 workflow of its own: the workspace config says which plugin command a staged
 session runs, which kinds of document there are, where each lives, the order
-they come in, and which of them are watched. A workspace that uses a workflow
-plugin whose `next` command takes a topic, with briefs and requirements
-watched, sets:
+they come in, and which of them are watched. Releases before this change
+hard-coded one layout: the `shirabe` plugin's `scope` command, briefs,
+requirements, designs and plans in that stage order, with briefs and
+requirements watched. A workspace that wants that behaviour now sets it
+explicitly:
 
 ```toml
 [watch]
 documents = true
 
 [watch.document_session]
-plugin = "flow"
-command = "next"
+plugin = "shirabe"
+command = "scope"
 
 [[watch.document_kinds]]
 prefix = "BRIEF-"
@@ -749,13 +751,17 @@ watched = true
 [[watch.document_kinds]]
 prefix = "DESIGN-"
 directories = ["docs/designs", "docs/designs/current"]
+watched = false
 
 [[watch.document_kinds]]
 prefix = "PLAN-"
 directories = ["docs/plans"]
+watched = false
 ```
 
-The examples below use this layout.
+The examples below use this layout. Nothing in niwa's code defaults to it: a
+workspace with `documents = true` and no layout tables gets no document watch
+at all (see below).
 
 It's off by default. With `documents` unset or `false`, a pass makes no
 document calls at all and keeps no document state; turning it off removes
@@ -977,7 +983,7 @@ refuses before anything launches, names the plugin and the cause, removes the
 instance and leaves the document pending:
 
 ```
-niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "flow", which provides its /flow:next command, but the workspace config doesn't declare it in [claude] plugins
+niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "shirabe", which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins
 ```
 
 The failure is recorded and backed off as a refused review launch is (see
@@ -1162,7 +1168,7 @@ outcome record counts the document under `waiting to retry`, as it counts a
 review waiting out a refused launch:
 
 ```
-niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "flow", ...); the next retry is after 2026-12-14T12:15:00Z
+niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "shirabe", ...); the next retry is after 2026-12-14T12:15:00Z
 ```
 
 The wait counts as a review's does. A pass that waits and stages nothing
