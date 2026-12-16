@@ -643,11 +643,32 @@ no longer private (a version installed with a group-writable directory, or a
 directory opened up later), the pass refuses and says to run
 `niwa setup-sandbox`, which narrows the profile to the exact path.
 
-When the profile doesn't cover the bwrap niwa resolves (another bwrap earlier
-on `PATH`, or a profile an older niwa wrote for one bubblewrap version), the
-refusal names the profile, the binary it covers and the one niwa resolved.
-Run `niwa setup-sandbox` again to update it. Run on a host whose profile
-already covers the current bwrap, it says so and changes nothing.
+When the profile doesn't cover the bwrap niwa resolves, the pass still
+refuses, and the refusal names the profile, the binary it covers and the one
+niwa resolved. What it tells you to do depends on where that bwrap is.
+
+A newer bubblewrap in the same tsuku tools directory, under a profile an
+older niwa wrote for one exact version, is the same install: run
+`niwa setup-sandbox` again and it widens the profile to cover both.
+
+Anything else is another install: a niwa tsuku installed under a second
+`TSUKU_HOME` (tsuku's wrapper puts that home's bwrap first on `PATH`), or a
+distro bwrap earlier on `PATH`. The profile holds one attachment, so it
+covers only the bwrap it was installed for. Running `niwa setup-sandbox`
+from the other install would move the profile there, and the bwrap it covers
+now would lose the sandbox. The refusal says that and lists your choices:
+
+```
+niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: the OS sandbox cannot create a network namespace on this host (exit status 1): the AppArmor profile /etc/apparmor.d/niwa-bwrap covers only the bwrap it was installed for, /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap, and niwa resolved bwrap to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap, which it doesn't cover; the profile holds one attachment, so 'niwa setup-sandbox' run from here would move the profile to this bwrap and /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap would lose the sandbox; until niwa runs a bwrap the profile covers, it cannot enforce no-egress
+  your choices:
+    - run the niwa installed under /home/u/.tsuku, or any niwa whose PATH finds a bwrap matching /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap first
+    - run 'niwa setup-sandbox' from here to move the profile to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap: a privileged change that trusts that path instead, after which /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap is no longer covered
+    - set watch_sandbox=off (dispatch with no sandbox)
+```
+
+`niwa setup-sandbox`, run from the other install, says the same before it
+asks for root. Run on a host whose profile already covers the current bwrap,
+it says so and changes nothing.
 
 With the sandbox on, a sandboxed review also gets
 `--strict-mcp-config`, so fewer MCP servers load. A network request to any

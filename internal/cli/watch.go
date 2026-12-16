@@ -223,6 +223,15 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 		return reviewPlan{sandbox: false}, nil
 	}
 	if err := sandboxCapabilityCheck(ctx); err != nil {
+		// A bwrap from another install than the profile's (a second tsuku
+		// home, say) isn't fixed by running setup-sandbox once: that would
+		// move the one-attachment profile off the bwrap it covers now. Give
+		// the real choices instead of the one-time-setup hint.
+		var uncovered sandboxbin.Uncovered
+		if errors.As(err, &uncovered) && !uncovered.SameInstall() {
+			return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
+				"  your choices:\n    - %s", err, strings.Join(uncovered.Choices(), "\n    - "))
+		}
 		return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
 			"  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)", err)
 	}
@@ -2319,7 +2328,7 @@ func checkSandboxCapability(ctx context.Context) error {
 			// on PATH) is the common cause on a hardened host: say exactly
 			// that rather than the generic refusal.
 			if uncovered := sandboxbin.CheckCovered(apparmorProfilePath, bwrap); uncovered != nil {
-				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until then it cannot enforce no-egress", err, uncovered)
+				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until niwa runs a bwrap the profile covers, it cannot enforce no-egress", err, uncovered)
 			}
 			return fmt.Errorf("the OS sandbox cannot create a network namespace on this host with %s (%v); it cannot enforce no-egress", bwrap, err)
 		}
