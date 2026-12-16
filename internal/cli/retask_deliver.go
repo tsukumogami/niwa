@@ -77,6 +77,12 @@ func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool 
 // last turns ran in a niwa worktree. The wake is the only command it runs:
 // nothing approves, denies or answers a call the session left open.
 func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prompt string, stderr io.Writer) error {
+	// An agent with no hook to hand the session its authority block again
+	// gets it ahead of the task; for any other agent the prompt is unchanged.
+	prompt = authorityWakePrompt(d.spec, s.View.Root, s.View.InstancePath, wakeDispatchID(s.View), wakePermissionMode(s.View), prompt)
+	if len(prompt) > maxArgStringBytes {
+		return fmt.Errorf("the task with the authority block ahead of it is %d bytes, over the %d one argument carries", len(prompt), maxArgStringBytes)
+	}
 	// A session its agent resumed under a new id is continued under that id:
 	// its transcript is there, and its first id's is the conversation as it
 	// stood before that resume.

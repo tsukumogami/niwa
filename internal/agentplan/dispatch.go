@@ -420,6 +420,15 @@ type LaunchSpec struct {
 	// against an agent that never declared one refuses before it stops
 	// anything.
 	RetaskDelivery RetaskDelivery
+
+	// AuthorityInPrompt says the agent has no session-start hook to hand a
+	// dispatched session its authority block again, so the prompt carries it
+	// every time niwa sends one: the launch block also names the read-back
+	// command (authority.CodexReadBackLine), and a resume or retask that sends
+	// a prompt puts the block ahead of it. An agent with the hook (Claude Code's
+	// instance-root SessionStart hook) gets the block at launch and is left to
+	// that hook after it, so the block never arrives twice.
+	AuthorityInPrompt bool
 }
 
 // RetaskDelivery is how an agent's worker is handed its next task in place.
@@ -616,6 +625,9 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// race, and it clears when the turn ends.
 		ResumeDuringTurn: false,
 		HintVerbs:        []string{"resume"},
+		// Codex has no hook that runs on resume or compaction, so the block
+		// rides every prompt niwa sends it.
+		AuthorityInPrompt: true,
 	},
 }
 
