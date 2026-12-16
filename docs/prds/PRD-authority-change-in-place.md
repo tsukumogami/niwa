@@ -582,7 +582,10 @@ Documentation:
   started before the change runs to completion (R25).
 - An authority added by a change may read as not held on a niwa that predates
   this feature, so a mixed-version host can give a changed session less than
-  the change granted until every niwa on it is updated (R15).
+  the change granted until every niwa on it is updated (R15). After any
+  removal, such a niwa may also read the session as holding none of its
+  roles' authorities, keeping only those named at dispatch or added by a
+  change.
 - A coordinator whose seat passed to a successor can't change its
   predecessor's children, since the successor isn't the session the
   children's records name.
