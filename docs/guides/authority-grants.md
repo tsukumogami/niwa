@@ -1932,11 +1932,17 @@ since that answer then has no recorded mode, the block's line reads
 niwa can't tell what the launch passed.
 
 The block a resume or retask sends in a Codex worker's prompt follows the
-same rule. Its mode comes from the launch record the wake keeps, through the
-same check of the agent's accepted modes that `niwa authority check` applies.
-When there's no launch record, or the stored mode isn't one the agent takes,
-the line reads `Permission mode: unknown from unrecorded`, never `none passed`
-and never the raw stored value.
+same rule, though the two take the mode from different places. A retask
+wakes the worker in the mode it already runs in (it refuses when current
+policy is stricter), so its block's mode comes from the launch record the
+wake keeps, through the same check of the agent's accepted modes that
+`niwa authority check` applies. When there's no launch record, or the stored
+mode isn't one the agent takes, the line reads
+`Permission mode: unknown from unrecorded`, never `none passed` and never
+the raw stored value. A resume relaunches the worker, and when current policy
+gives a stricter mode than the recorded one it relaunches in that stricter
+mode and says so on stderr. Its block names the mode it relaunches with, the
+downgraded one included, not the mode the record held before.
 
 ### The record and the agent write deny list
 
