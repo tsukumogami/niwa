@@ -26,9 +26,17 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     Then the exit code is 0
     Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     And the dispatching session is "caller-session"
+    # Neither the role nor the direct grant gives a reason. A reason is
+    # optional: the dispatch resolves, prints and records the same grant it
+    # would with no reason support at all, warns about nothing, and each
+    # entry reads reason_source none.
     When I run "niwa dispatch hello-task --detach --grant close-issue --role reviewer" from the workspace root
     Then the exit code is 0
     And the error output contains "niwa dispatch: authority level supervised from workspace; grant merge-pr (role reviewer), close-issue (dispatch)"
+    And the error output does not contain the text:
+      """
+      reason
+      """
     And the dispatch instance's authority record is private to its owner
     And the dispatch instance's authority record is:
       """
