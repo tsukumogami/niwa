@@ -1937,9 +1937,7 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	// rolled-back session's instance on the file while it still holds them.
 	// A failure only warns: the file stays unrecorded, and the rule keeps the
 	// instance on it, which loses nothing.
-	if err := watch.RecordProvisionedSettings(provRes.Path); err != nil {
-		fmt.Fprintf(stderr, "niwa watch: warning: %s; the removal rule will keep this instance on that file\n", watch.SanitizeErrorLine(err.Error()))
-	}
+	recordProvisionedSettings(stderr, "watch", provRes.Path)
 	return provRes.Path, nil
 }
 
