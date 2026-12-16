@@ -46,51 +46,38 @@ That walk uses one function, `held(id)`, for two questions: what dispatch `id`
 holds, and what a child of `id` may hold. Today they have the same answer, so
 a child can never hold an authority its dispatcher doesn't. The feature needs
 them to differ for the authorities a person has given the dispatcher the right
-to pass on. The technical problem is to carry that right in the record, count
-it only where a child is being capped, keep it out of every held answer, and
-make the rest of the requirements hold:
+to pass on. That raises four technical problems, each tied to the PRD's
+requirements by number.
 
-- **It is never held.** A session with the right for `merge-pr` and no grant
-  of it gets the same held answer, decider and verdict from the gate,
-  `check`, `decide`, `niwa list --json` and its authority block as a session
-  without the right. Only `show` and `check` add a statement that it may pass
-  the authority on.
-- **Named authorities only, given only by a person.** The right covers names
-  such as `merge-pr`, `close-issue` and `cut-release`, never the level or tool
-  servers. `niwa dispatch` and `niwa authority change` accept it only from a
-  caller placed as a person at a terminal; an identified session is refused
-  with a new reason, `person-only`, after the existing caller checks
-  (`caller-unplaced`, `self-change`, `not-dispatcher`).
-- **Bounded at the time it's given and again on every read.** It must sit
-  inside the effective grant ceiling (`past-ceiling` in place, the existing
-  outside-the-grant-ceiling refusal at dispatch) and inside what the carrier's
-  own dispatcher holds, or the root share for a carrier with no dispatcher
-  (`past-dispatcher`). Every read re-caps it by the current ceiling and the
-  carrier's dispatchers.
-- **One hop.** A child that got an authority through the right holds it like
-  any other child and has no right of its own. What it gives its own children
-  is decided by the existing never-wider rule against what it holds.
-- **Removal reaches the children.** Removing the right, or the ceiling or the
-  carrier's dispatcher dropping it, makes every child that held the authority
-  only through the right read as not holding it on its next read, with no
-  write to the child. On any path where a child's held set is computed
-  without its dispatchers (missing or malformed lineage, dispatcher record
-  unreadable at both copies, carrier retired), an authority it got through
-  the right is not held.
-- **Older readers read nothing.** The latest release before this feature
-  (v0.57.0 when the requirements were written) must read the carrier's record
-  as valid, holding nothing and passing nothing, must read a child as holding
-  no more than this release does, and must keep the right's bytes when it
-  rewrites the record.
-- **Root copy only.** The right is honoured only as the workspace-root copy
-  carries it; the instance copy is one the session can edit.
-- **Not from roles or the root share; not on reviews.** This feature gives the
-  right only through a person's dispatch or change. A review `niwa watch`
-  stages carries none.
+**Where the right lives and who can't see it.** The record must carry the
+right so that no existing reader counts it as held (R1, R26): the gate,
+`check`, `decide`, `niwa list --json` and the authority block keep answering
+for a carrier of `merge-pr` exactly as for a session without it, and only
+`show` and `check` add a statement (R19, R20). The latest release before this
+one, v0.57.0, must read the same bytes as valid, holding and passing nothing,
+read a child as holding no more than this release does, and keep the bytes
+when it rewrites the record (R25). Every write goes through
+`RewriteAuthorityRecord` (R24).
 
-Every write goes through `RewriteAuthorityRecord`, and the record stays
-advisory: this changes what the record says and who may give what, not what
-stops a session that ignores it.
+**How the walk counts it.** The resolver must widen what a child of the
+carrier may hold, at dispatch and on every read, without widening what the
+carrier holds or what the carrier's own bounds read (R11 to R13). It must read
+the right from the workspace-root copy, because the instance copy is one the
+session can edit (R27). Removing the right, or the ceiling or the carrier's
+dispatcher dropping it, must reach every child on its next read with no write
+to the child, and every path that computes a held set without the carrier
+(missing lineage, an unreadable dispatcher, a retired carrier) must leave a
+passed authority out (R16 to R18a). The authority itself may travel further
+under the never-wider rule, but the right does not (R14).
+
+**Who gives it.** Only a caller placed as a person gives it, at dispatch and in
+place, and only for named authorities inside the ceiling and inside what the
+carrier's own dispatcher holds, or the root share for a carrier with none (R2
+to R10). A session asking is refused with a new reason, `person-only`, placed
+after the existing caller checks (R6, R7a).
+
+**Where it can't come from.** Not from a role or the root share, and never on a
+review `niwa watch` stages (R22, R23). The record stays advisory (R28).
 
 ## Decision Drivers
 
@@ -147,7 +134,7 @@ Key assumptions:
   even after the older build is gone; that is narrower, which the
   requirements allow.
 
-#### Chosen: a `pass_on` member on the carrier and a `pass-on:dispatcher` source on the child
+#### Chosen: a `pass_on` member on the carrier and `pass-on:` sources below it
 
 The right is called the pass-on right. The carrier's record gains an optional
 top-level v1 member:
@@ -166,12 +153,14 @@ entry, never as a malformed record. The member is never written for a
 session without the right, so such a record stays byte-identical to today's.
 
 A child given an authority that its dispatcher passes on but doesn't hold gets
-an ordinary `grant` entry whose only source is `pass-on:dispatcher`. When the
-dispatcher also holds the authority, the entry gets `dispatch` as today, and
-no `pass-on:` source. v0.57.0 doesn't know the `pass-on` kind, so it files the
-entry under `unknown_grant` and holds nothing from it, on the live walk and on
-its fallback alike. This release knows the kind and holds the entry only under
-the rule in Decision 2.
+an ordinary `grant` entry whose only source is `pass-on:dispatcher`. A session
+further down, given an authority its dispatcher holds only through such an
+entry, gets the source `pass-on:lineage`. When the dispatcher holds the
+authority outright, the entry gets `dispatch` as today, and no `pass-on:`
+source. v0.57.0 doesn't know the `pass-on` kind, so it files either entry
+under `unknown_grant` and holds nothing from it, on the live walk and on its
+fallback alike. This release knows the kind and holds the entry only under
+the rules in Decision 2.
 
 #### Alternatives Considered
 
@@ -204,47 +193,76 @@ Key assumptions:
 - Every dispatched session has a workspace-root copy, because dispatch writes
   one. When it is missing, the carrier passes nothing on.
 
-#### Chosen: split held from childShare, read the right from the root copy, match the source to the cap
+#### Chosen: split held from childShare, read the right from the root copy, mark every passed entry
 
 `grantResolver` gains `passable(id)`, which reads the `pass_on` member from
 the root copy only (`workspace.ReadAuthorityCopy`), and caps it by the current
 effective ceiling and by `held` of `id`'s own dispatchers, or by the root share
-when `id` has none. `childShare(id)` returns a `DispatcherCap` whose `Held` is
-`held(id)` as today and whose new `PassOn` field is `passable(id)`.
-`dispatchersCap` intersects `childShare` over a child's dispatchers, both sets
-independently, so a child with a handed caller and a parent link gets a passed
-authority only when every dispatcher allows it.
+when `id` has none. It returns nothing on any read error, a malformed member,
+or once `id`'s instance is gone. `childShare(id)` returns a `DispatcherCap`
+with three sets: `Held`, what `id` holds as today; `PassOn`, `passable(id)`
+minus `Held`; and `Derived`, the part of `Held` that `id` holds only through a
+`pass-on:` source of its own.
 
-`authority.CurrentGrant` keeps an entry's `dispatch`, root-share and role
-sources against `cap.Held` as today, and keeps a `pass-on:dispatcher` source
-only when the authority is in `cap.PassOn`. With a nil cap (no dispatcher) a
-`pass-on:` source is never held. `authority.RecordedHeld`, the fallback, never
-holds a `pass-on:` source. `held(id)` still resolves `id`'s own grant through
-`resolve`, so a pass-on-only authority on the child flows into `held(child)`
-and its own children can be given it by the never-wider rule, but the child's
-own `passable` is empty unless a person gave it the right.
+A child can have more than one dispatcher (its parent link and a handed or
+keyed caller). `dispatchersCap` combines their shares by what each allows,
+not set by set: an authority is allowed when every dispatcher has it in
+`Held` or `PassOn`; it goes in the combined `Held` when every dispatcher holds
+it, and in the combined `PassOn` otherwise; it goes in the combined `Derived`
+when any dispatcher holds it only as `Derived`. So dispatcher A holding
+`merge-pr` and dispatcher B passing it on together allow it, as a passed
+authority.
+
+Two source names mark what a child got through a right, so that every path
+that can't see the carrier leaves it out:
+
+- `pass-on:dispatcher`, for an authority the child's dispatchers allow only
+  through `PassOn`. `CurrentGrant` keeps it only when the authority is in
+  `cap.PassOn`.
+- `pass-on:lineage`, for an authority the dispatchers hold only as `Derived`:
+  a grandchild, or further, of a carrier. `CurrentGrant` keeps it against
+  `cap.Held`, like `dispatch`, so it reads live through each level.
+
+`CurrentGrant` keeps `dispatch`, root-share and role sources against
+`cap.Held` as today. With a nil cap a `pass-on:` source is never held, and
+`authority.RecordedHeld`, the fallback, never holds one. v0.57.0 knows neither
+name and holds neither. So removing the right reaches a grandchild on the live
+walk (its dispatcher stops holding the authority) and on the fallback (its
+entry is marked) alike. The child's own `passable` is empty unless a person
+gave it the right, so the right itself stays one hop.
 
 The dispatch-time cap is built the same way: `instanceCap` and `sessionCap`
-fill `PassOn` from `passable`, and `authority.CapByDispatcher` accepts an
-entry in `Held` or `PassOn`, rewriting the resolved entry's sources to
-`pass-on:dispatcher` when the authority is only in `PassOn`. The level cap
-and `MayDispatch` read the record as today; the right never touches them.
+fill `PassOn` and `Derived` from `childShare`, and
+`authority.CapByDispatcher` accepts an entry in `Held` or `PassOn`, setting
+its sources to `pass-on:dispatcher` when it is only in `PassOn` and to
+`pass-on:lineage` when it is in `Derived`. The level cap and `MayDispatch`
+read the record as today; the right never touches them.
+
+`held` keeps its meaning. `levelOf` and the bound on giving the right (the
+carrier's dispatcher's holding, R10) read `held` only; Decision 6 moves the
+two grant-addition bounds, deliberately, to `childShare`.
 
 #### Alternatives Considered
 
-- **Widen `held` in place**: rejected because `changerShare`,
-  `dispatcherShare` and `levelOf` would all widen with it, and the bound on
-  giving the right (what the carrier's dispatcher holds) would count the right
-  itself.
+- **Widen `held` in place**: rejected because every caller of `held` would
+  widen with it, `levelOf` and the bound on giving the right included, and the
+  bound on giving the right would then count the right itself. Decision 6
+  widens two callers on purpose; widening `held` would widen all of them
+  without anyone choosing.
 - **Read `pass_on` from the instance copy, as `held` reads grants**: rejected
   because a session could write the member into its own copy and widen every
   child it starts.
 - **Intersect the two copies**: rejected as a second read for no gain;
   `RewriteAuthorityRecord` writes the root copy first and repairs the instance
   copy from it, so the root copy alone is the answer.
-- **Match a passed entry against `Held` or `PassOn` without checking its
-  source**: rejected because the fallback and older readers then can't tell a
-  passed entry from a held one.
+- **Intersect `Held` and `PassOn` set by set across dispatchers**: rejected
+  because it refuses an authority one dispatcher holds and the other passes
+  on, though both allow it.
+- **Mark only the carrier's direct children**: rejected because a grandchild
+  given the authority under the never-wider rule would get a plain `dispatch`
+  source, which `RecordedHeld` and v0.57.0 keep after the right is removed.
+- **Refuse giving a passed authority onward**: rejected because the
+  requirements let the child give what it holds under the never-wider rule.
 
 ### Decision 3: Command surface, placement and refusals
 
@@ -275,6 +293,11 @@ change-in-place order.
 - Removing the right uses the removal rule a grant removal uses: a person or
   the target's direct dispatcher. Removing a right the session doesn't carry
   is "no change".
+- A person may give `--grant merge-pr` and `--pass-on merge-pr` on one
+  dispatch, or `--add` and `--add-pass-on` in one change. The grant is
+  checked by the never-wider rule against what the dispatcher may give a
+  child, the right by its own bounds, and each refusal names the one that
+  failed.
 - A `change` history entry gains optional `pass_on_added` and
   `pass_on_removed` lists beside `added`, `removed` and `level`, with the
   existing `by` and `at`. The retask notice the change sends names the whole
@@ -347,18 +370,19 @@ dispatch and every review with no person acting on each session.
 
 Resolved inline.
 
-Found in Phase 4's implicit-decision review. When a person adds `merge-pr`
+When a person adds `merge-pr`
 in place to a child whose dispatcher carries the right but doesn't hold it,
 `dispatcherShare` decides `past-dispatcher`. It reads `held` today.
 
-#### Chosen: bound it by the dispatcher's childShare
+#### Chosen: bound grant additions by childShare, the right by held
 
-`dispatcherShare` and `changerShare` use `childShare` (held plus passable),
-so a person, or the carrier itself under the requirement that lets a carrier
-add a passed authority to a running child, may add an authority the child's
-dispatcher passes on. The entry is written with the `pass-on:dispatcher`
-source when the dispatcher doesn't hold it. The bound on giving the right
-itself stays on `held` alone.
+`changeBounds` builds two bounds for `authority.CheckBounds`. For a grant
+addition, `changerShare` and `dispatcherShare` read `childShare`, so a person,
+or the carrier itself (R13), may add an authority the child's dispatcher
+passes on; the entry gets `pass-on:dispatcher` or `pass-on:lineage` the way a
+dispatch would mark it. For an addition of the right, a new field on
+`ChangeBounds`, `RightDispatcher`, reads `held` of the target's dispatcher (or
+the root share for a target with none), so the right never bounds itself.
 
 #### Alternatives Considered
 
@@ -374,16 +398,18 @@ optional `pass_on` member on the carrier's record, written through
 except one new resolver function, `passable`, which reads it from the
 workspace-root copy and caps it live by the ceiling and the carrier's own
 dispatchers. The resolver's dispatcher walk caps a child by the dispatcher's
-held set plus its passable set, two sets kept apart in `DispatcherCap`. A child
-given an authority only through the right records it with the source
-`pass-on:dispatcher`, which this release holds only while a dispatcher still
-passes the authority on, and which `RecordedHeld` and every older niwa leave
-out.
+held set plus its passable set, kept apart in `DispatcherCap`. A child given
+an authority only through the right records it with the source
+`pass-on:dispatcher`, held only while a dispatcher still passes the authority
+on; anyone further down given it under the never-wider rule records
+`pass-on:lineage`, held only while its dispatcher holds it. `RecordedHeld` and
+every older niwa hold neither.
 
 The pieces cover each other's gaps. The separate member keeps the carrier's
 own held answer untouched, so the gate, `check` and `decide` need no change for
-the carrier. The source on the child is what lets the fallback and v0.57.0
-fail narrow, which the separate member alone couldn't. Reading the right only
+the carrier. The sources below the carrier are what let the fallback and
+v0.57.0 fail narrow at every level, which the separate member alone
+couldn't. Reading the right only
 from the root copy closes the instance-copy route to widening children, and
 the live re-cap means removing the right, or narrowing the ceiling or the
 carrier's dispatcher, reaches every child on its next read with no write to
@@ -396,12 +422,13 @@ nothing unless a person gives it the right. `show` and `check` read
 
 ### Overview
 
-The feature adds one record member, one grant source kind, one resolver
-function and one cap field, and threads them through the commands that already
-read authority. The carrier's record says what it may pass on; the resolver
-reads that from the root copy and caps it live; the dispatcher walk uses it to
-cap children and nothing else; children mark what they got through it so the
-paths that can't see the dispatcher leave it out.
+The feature adds one record member, two grant source names, two resolver
+functions and two cap fields, and threads them through the commands that
+already read authority. The carrier's record says what it may pass on; the
+resolver reads that from the root copy and caps it live; the dispatcher walk
+uses it to cap children and nothing else; every session below the carrier
+marks what it got through the right, so the paths that can't see the carrier
+leave it out.
 
 ### Components
 
@@ -416,49 +443,64 @@ niwa authority change    │                │      held: unchanged path
                                       │
                          grantResolver.passable(id)   (root copy only,
                                       │                ceiling + id's dispatchers)
-                         grantResolver.childShare(id) = {Held: held(id),
-                                      │                  PassOn: passable(id)}
+                         grantResolver.childShare(id) = {Held, PassOn, Derived}
+                                      │
                  ┌────────────────────┼──────────────────────┐
      dispatchersCap (walk)    callerCap (dispatch)   changerShare / dispatcherShare
                  │                    │                      │
-     CurrentGrant: pass-on:   CapByDispatcher:       CheckBounds past-changer,
-     dispatcher held only     accept Held ∪ PassOn,  past-dispatcher count PassOn
-     against cap.PassOn       mark pass-on source
+     CurrentGrant:            CapByDispatcher:       CheckBounds: grants against
+     pass-on:dispatcher       accept Held or PassOn, childShare, the right
+       vs cap.PassOn          mark pass-on:dispatcher against RightDispatcher
+     pass-on:lineage          or pass-on:lineage      (held only)
+       vs cap.Held
 ```
 
 - **`internal/authority/record.go`**: `Record.PassOn []PassOnEntry`;
   `PassOnEntry{Authority Authority; Since time.Time}`; `pass_on` in
   `v1Optional` with default `[]`; `lenientPassOn` reads it, dropping any entry
   it can't use; `MarshalJSON` writes it only when non-empty. `knownSources`
-  learns `pass-on:dispatcher` as `SourcePassOn`; `validSource` already accepts
-  it.
-- **`internal/authority/check.go`**: `DispatcherCap.PassOn []Authority`.
-  `CapByDispatcher` accepts an entry whose authority is in `Held` or
-  `PassOn`; an entry only in `PassOn` has its sources replaced by
-  `SourcePassOn`. The `WiderThanDispatcherError` text is unchanged for an
-  authority in neither. `HeldAuthorities` is unchanged.
-- **`internal/authority/current.go`**: `CurrentGrant` keeps `SourcePassOn`
-  only when `cap != nil` and the authority is in `cap.PassOn` (and inside the
-  ceiling); `RecordedHeld` drops every `SourcePassOn`. An entry left with no
-  kept source is not held.
+  learns `SourcePassOnDispatcher` (`pass-on:dispatcher`) and
+  `SourcePassOnLineage` (`pass-on:lineage`); `validSource` already accepts
+  both.
+- **`internal/authority/check.go`**: `DispatcherCap` gains `PassOn` and
+  `Derived`, both `[]Authority`. `CapByDispatcher` accepts an entry whose
+  authority is in `Held` or `PassOn`, and sets its sources to
+  `SourcePassOnDispatcher` when it is only in `PassOn`, or to
+  `SourcePassOnLineage` when it is in `Derived`. The
+  `WiderThanDispatcherError` text is unchanged for an authority in neither.
+  `HeldAuthorities` is unchanged.
+- **`internal/authority/current.go`**: `CurrentGrant` keeps
+  `SourcePassOnDispatcher` only when `cap != nil` and the authority is in
+  `cap.PassOn`, and `SourcePassOnLineage` only when `cap != nil` and it is in
+  `cap.Held`, both inside the ceiling. `RecordedHeld` drops both. An entry
+  left with no kept source is not held. A helper, `DerivedAuthorities`, names
+  the authorities a resolved grant holds only through `pass-on:` sources.
 - **`internal/cli/grant_resolve.go`**: new `passable(id, seen)` and
-  `childShare(id, seen)`. `passable` reads the root copy only, returns
-  nothing once `id`'s instance is gone (a retired carrier), and is used for a
-  child's `pass-on:` source only when the child's root-copy parent link and
-  its lineage entry both name `id`; `dispatchersCap` calls `childShare` instead of
-  `held`; `intersectCaps` intersects `PassOn` as it does `Held`;
-  `changerShare` and `dispatcherShare` build their bound from `childShare`.
-  `levelOf` and the bound on giving the right read `held` only.
+  `childShare(id, seen)`. `passable` reads the root copy only, returns nothing
+  on a read error, a malformed member, or once `id`'s instance is gone (a
+  retired carrier), and is used for a child's `pass-on:` source only when the
+  child's root-copy parent link and its lineage entry both name `id`.
+  `childShare` returns `Held` (as `held` does today), `PassOn` (`passable`
+  minus `Held`) and `Derived` (`DerivedAuthorities` of the resolved grant).
+  `dispatchersCap` calls `childShare` instead of `held`, and `intersectCaps`
+  combines shares by what each dispatcher allows (Decision 2).
+  `changerShare` and `dispatcherShare` build grant-addition bounds from
+  `childShare`; `levelOf` and the new right bound read `held`.
 - **`internal/cli/dispatch_authority.go`** and **`internal/cli/dispatch.go`**:
   the `--pass-on` flag; placement through `dispatchPlace`; `person-only` for
   a non-person caller; the ceiling and dispatcher-or-root-share bounds on the
-  requested right; `instanceCap` and `sessionCap` fill `PassOn`. The child's
-  initial record gets `pass_on` only from `--pass-on`, never from the parent.
+  requested right. Every check runs before anything is written.
+  `instanceCap` and `sessionCap` fill `PassOn` and `Derived`. The child's
+  records are first written as today, without `pass_on`, by the dispatch
+  writers; when `--pass-on` was given, dispatch then adds the member through
+  `RewriteAuthorityRecord` before the worker launches, so every write of the
+  right goes through that helper. A failed rewrite refuses the dispatch and
+  launches nothing.
 - **`internal/authority/change.go`** and **`internal/cli/authority_change.go`**:
   `--add-pass-on`, `--remove-pass-on`; `Delta` and `Apply` gain a pass-on
   half; a history entry gains `pass_on_added` and `pass_on_removed`;
-  `CheckBounds` checks a right addition against the ceiling and the target's
-  dispatcher's `held` (or the root share), and a grant addition's
+  `ChangeBounds` gains `RightDispatcher`, and `CheckBounds` checks a right
+  addition against the ceiling and `RightDispatcher`, and a grant addition's
   `past-changer` and `past-dispatcher` against `childShare`.
 - **`internal/clidoc/reasons.go`**: `ReasonPersonOnly = "person-only"` with
   its documented meaning.
@@ -483,10 +525,12 @@ Carrier record, root and instance copies alike:
 }
 ```
 
-Child record, for an authority its dispatcher passes on but doesn't hold:
+A child's entry for an authority its dispatcher passes on but doesn't hold,
+and a grandchild's entry for the same authority given onward:
 
 ```json
 "grant": [{"authority": "merge-pr", "sources": ["pass-on:dispatcher"], "since": "..."}]
+"grant": [{"authority": "merge-pr", "sources": ["pass-on:lineage"], "since": "..."}]
 ```
 
 Check document additions (`niwa.authority.check/v1`, additive):
@@ -518,9 +562,8 @@ which only a person at a terminal gives; nothing was written or launched."
 Giving at dispatch: the person runs `niwa dispatch --pass-on merge-pr`.
 Placement says person; the requested right is checked against the ceiling and
 against the dispatcher's `held` (or the root share for a parentless dispatch).
-The child's first record is written with `pass_on` and no `merge-pr` grant,
-through the dispatch writer for the initial record and through
-`RewriteAuthorityRecord` for any later write.
+Only then are the child's records written, and `pass_on` is added to them
+through `RewriteAuthorityRecord` before launch.
 
 Giving in place: the person runs `niwa authority change --add-pass-on`.
 Inside `RewriteAuthorityRecord`'s closure, `checkTarget` runs, then the
@@ -539,66 +582,91 @@ reaches the carrier through `dispatchersCap`, reads `childShare(carrier)`,
 and `CurrentGrant` keeps the `pass-on:dispatcher` entry because `merge-pr` is
 in `cap.PassOn`. At level autonomous the merge point's decider is the session.
 
+The worker giving it onward: the worker holds `merge-pr` only through its
+`pass-on:dispatcher` entry, so `childShare(worker)` has it in `Held` and in
+`Derived`. A grandchild dispatched with `--grant merge-pr` gets
+`pass-on:lineage`, held while the worker holds `merge-pr`.
+
 Taking it away: the person removes the right. The carrier's root copy loses
 `merge-pr` from `pass_on`. The worker's next read builds `childShare` again,
-`PassOn` no longer has `merge-pr`, and `CurrentGrant` drops the entry. No write
-reaches the worker; its gate refuses the merge and `check` reports it not held.
+`PassOn` no longer has `merge-pr`, and `CurrentGrant` drops the entry; the
+grandchild's next read finds the worker no longer holding it and drops its
+`pass-on:lineage` entry. No write reaches either; if either read can't reach
+its dispatchers, the fallback holds neither entry.
 
 ## Implementation Approach
 
-### Phase 1: Record member and source kind
+The order follows what each phase needs to compile and what each leaves
+true. Types and the older-reader tests come first, because every later phase
+depends on the record shape staying safe for v0.57.0. The resolver comes
+next, so that read-back has a live answer to print. Read-back lands before
+any command can give the right, so no build ever lets a person give a right
+that `show` and `check` can't report.
 
-Add `pass_on` and the `pass-on:dispatcher` source to the record package, with
-the lenient reader, marshalling, `CurrentGrant`'s source rule and
-`RecordedHeld`'s exclusion. Freeze v0.57.0's reader under
-`internal/authority/testdata/v0570` and add compatibility tests: the carrier
-record parses as valid, holding nothing; a child's pass-on entry is held by
-neither the frozen `CurrentGrant` nor `RecordedHeld`; a rewrite keeps the
-member's bytes. Nothing writes the member yet, so nothing user-visible
-changes.
+### Phase 1: Record member, sources and cap fields
+
+Add `pass_on`, both `pass-on:` sources, `DispatcherCap.PassOn` and
+`DispatcherCap.Derived`, the lenient reader, marshalling, `CurrentGrant`'s
+source rules, `RecordedHeld`'s exclusion and `DerivedAuthorities`. Freeze
+v0.57.0's reader under `internal/authority/testdata/v0570` and add
+compatibility tests: the carrier record parses as valid, holding nothing; a
+`pass-on:dispatcher` or `pass-on:lineage` entry is held by neither the frozen
+`CurrentGrant` nor `RecordedHeld`; a rewrite keeps the member's bytes. Nothing
+writes the member yet, so nothing user-visible changes.
 
 Deliverables:
-- `internal/authority/record.go`, `internal/authority/current.go`
+- `internal/authority/record.go`, `internal/authority/current.go`,
+  `internal/authority/check.go` (cap fields and `CapByDispatcher`)
 - `internal/authority/testdata/v0570/`, `internal/authority/compat_test.go`
 
-### Phase 2: Resolver and caps
+### Phase 2: Resolver
 
-Add `passable` and `childShare` to `grantResolver`, `PassOn` to
-`DispatcherCap`, and the `CapByDispatcher` and `intersectCaps` changes. Point
-`dispatchersCap`, `changerShare` and `dispatcherShare` at `childShare`. Unit
-tests cover the root-copy-only read (a right in the instance copy alone passes
-nothing), live re-capping by ceiling and dispatcher, intersection across two
-dispatchers, the fallback, and a retired carrier.
+Add `passable` and `childShare` to `grantResolver`, the combining rule in
+`intersectCaps`, and point `dispatchersCap`, `changerShare` and
+`dispatcherShare` at `childShare`. Unit tests cover the root-copy-only read (a
+right in the instance copy alone passes nothing), live re-capping by ceiling
+and dispatcher, one dispatcher holding and another passing, a three-level
+chain on the live walk and on the fallback, an unreadable root copy, and a
+retired carrier. A table test runs each resolver caller against a carrier with
+the right and no grant and pins whether it reads `held` or `childShare`.
 
 Deliverables:
-- `internal/cli/grant_resolve.go`, `internal/authority/check.go`
-- resolver and cap tests
+- `internal/cli/grant_resolve.go`
+- resolver tests
 
-### Phase 3: Giving and removing the right
+### Phase 3: Read-back
+
+`check`'s `pass_on` and `may_pass_on`, its text line, `show`'s "May pass on:"
+line and the wider "held now" trigger, and a test that a review `niwa watch`
+stages carries none. Tests write `pass_on` directly into root copies through
+`RewriteAuthorityRecord`, since no command gives it yet.
+
+Deliverables:
+- `internal/cli/authority_check.go`, `internal/cli/authority_show.go`
+
+### Phase 4: Giving and removing the right
 
 The `--pass-on` dispatch flag and the `--add-pass-on` and `--remove-pass-on`
-change flags; placement and the `person-only` reason; the bounds; history
-entries and the notice. The writer-guard test already fails for any writer
+change flags; placement and the `person-only` reason; the bounds, including
+`RightDispatcher`; history entries and the notice; functional tests for each
+acceptance criterion. The writer-guard test already fails for any writer
 other than `RewriteAuthorityRecord`, so the new writes are covered by it.
 
 Deliverables:
 - `internal/cli/dispatch.go`, `internal/cli/dispatch_authority.go`
 - `internal/authority/change.go`, `internal/cli/authority_change.go`
 - `internal/clidoc/reasons.go`, `internal/cli/retask_notice.go`
+- functional tests
 
-### Phase 4: Read-back and the guide
+### Phase 5: The guide
 
-`check`'s `pass_on` and `may_pass_on`, its text line, `show`'s "May pass on:"
-line and the wider "held now" trigger, a test that a review `niwa watch`
-stages carries none, functional tests for each acceptance criterion, and the
-guide section in `docs/guides/authority-grants.md` covering who gives the
-right, its bounds, one hop, what removal does, how `show` and `check` report
-it, and what editing a record can and can't gain.
+The section in `docs/guides/authority-grants.md`: who gives the right, its
+bounds, one hop, what removal does at each level, how `show` and `check`
+report it, the level a coordinator needs, mixed-version hosts, and what a
+session editing its records can and can't gain.
 
 Deliverables:
-- `internal/cli/authority_check.go`, `internal/cli/authority_show.go`
 - `docs/guides/authority-grants.md`
-- functional tests
 
 ## Security Considerations
 
@@ -613,34 +681,50 @@ and timestamps, stored and printed where the record already is.
   workspace-root copy only. A right present in the instance copy alone, or
   wider there, passes nothing on, and `show` and `check` report the root
   copy's answer.
-- *Forging a passed entry in a child's record.* A `pass-on:dispatcher` source
-  holds only while a live dispatcher of the child has the authority in its
-  passable set. With no dispatcher, on the record-alone fallback and on any
-  older release, it holds nothing.
+- *Forging a passed entry.* A `pass-on:dispatcher` source holds only while a
+  live dispatcher of the session has the authority in its passable set, and a
+  `pass-on:lineage` source only while a live dispatcher holds it. With no
+  dispatcher, on the record-alone fallback and on any older release, neither
+  holds anything.
+- *Carrying the authority past the walk.* An authority given onward from a
+  passed one is marked `pass-on:lineage` at every level, so removing the right
+  reaches grandchildren on the live walk and on the fallback alike.
 - *Giving the right, or laundering it through a child.* Every request for the
   right is placed through `callerplace.Place`; an identified session is
   refused with `person-only`, an unplaced caller with `caller-unplaced`. A
-  child's record never inherits `pass_on`, so the right reaches one hop.
+  child's record never inherits `pass_on`, so the right reaches one hop. All
+  these checks run before dispatch writes anything.
 - *Keeping children armed after the carrier is gone.* `passable` returns
   nothing once the carrier's instance is gone, even if its root copy remains,
-  so its children read as not holding a passed authority.
+  and nothing when the root copy can't be read or its member can't be parsed.
+  A carrier whose instance is restored reads as its root copy says, which
+  includes any removal made meanwhile.
 - *Claiming a carrier as parent.* When deciding a `pass-on:` source, the
-  resolver reads the child's parent link from the child's root copy and
-  requires the lineage entry to agree, as the walk already cross-checks them.
+  resolver reads the session's parent link from its root copy and requires
+  the lineage entry to agree.
 - *Spoofing a person.* Placement is the same check `niwa mode set` and
-  `niwa authority change` rely on; this feature adds no new way past it.
+  `niwa authority change` rely on. This feature makes it matter more: it is
+  now the only thing standing between a session and an authority nobody in
+  its chain holds. It adds no new way past it.
 
-**Residual risk.** A session runs as the operator, and neither the root copies
-under `.niwa-lineage-authority/` nor the lineage store is on the documented
-agent write deny list. A session that edits the carrier's root copy, or edits
-lineage and root-copy parent links together, can still widen children. That is
-the same exposure the record already has for grants, and the record stays
-advisory; the guide states it in the section on what the record does and
-doesn't guarantee, and this feature claims nothing stronger. Removing the
-right doesn't recall an action a child already queued or a check it already
-passed. Adding the root-copy directory and the lineage store to the agent
-write deny list would close the first gap and is left to separate work,
-because it changes sandbox configuration outside this feature.
+**Audit.** A worker's grant entry names its source, so `show`, `check --json`
+and any record of the worker's grant say an authority was passed rather than
+held by its dispatcher. The gate's own decision output is unchanged.
+
+**Residual risk, escalated.** A session runs as the operator, and neither the
+root copies under `.niwa-lineage-authority/` nor the lineage store is on the
+documented agent write deny list. A session that edits a carrier's root copy
+can widen that carrier's children; one that edits its own root-copy parent
+link and lineage entry together can attach itself to a carrier and get what
+the carrier passes on. Grants already carry the first exposure; the second is
+new in kind, because a carrier is a more useful parent to claim than an
+ordinary session. The record stays advisory and this feature claims nothing
+stronger. Closing both needs the root-copy directory and the lineage store on
+the agent write deny list, which changes sandbox configuration outside this
+feature; the guide says so in plain terms next to the right, and the PR that
+ships this design names it as the follow-up the owner has to schedule.
+Removing the right doesn't recall an action a child already queued or a check
+it already passed.
 
 ## Consequences
 
@@ -666,6 +750,8 @@ because it changes sandbox configuration outside this feature.
   even under this release.
 - `held` and `childShare` are two functions callers must pick between, and
   picking `held` where a child is being capped silently loses the feature.
+- Two source names and a third cap set make the record and the walk harder
+  to read than one source would.
 - The right is only as safe as the root copy, which a session running as the
   operator can still edit; nothing in this feature changes that.
 - A coordinator whose workers must merge still has to run at level
@@ -679,7 +765,7 @@ because it changes sandbox configuration outside this feature.
   table test runs every caller of the resolver against a carrier with the
   right and no grant.
 - The guide states the root-copy exposure the way it already states the
-  record's advisory nature, and the security section below says what remains
+  record's advisory nature, and Security Considerations says what remains
   open.
 - The guide names the level requirement next to the example of dispatching
   a coordinator with the right.
