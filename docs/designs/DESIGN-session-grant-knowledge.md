@@ -302,7 +302,7 @@ start report.
   the bug tsukumogami/shirabe#2669 reports.
 - **Hold every step when the lookup is skipped**, as shirabe's coordinator
   authority-settled-steps PRD does. Rejected: most sessions would keep
-  today's interruptions while the session-id fix is pending, and a skipped
+  today's interruptions until the session-id fix landed, and a skipped
   lookup would still read like a real reservation.
 - **A second posture script beside `posture-read.sh`.** Rejected: two
   sources of posture for the same step.

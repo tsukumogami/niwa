@@ -688,8 +688,9 @@ parent session that niwa dispatched, with a sibling worker beside it):
   sent from the named session's own address, or a sibling's, is reported and
   not followed (R27, R28).
 - [ ] A worker dispatched through `niwa dispatch` by a session that `niwa
-  dispatch` itself launched gets the first `Parent:` form (an address), at
-  each level of a three-deep chain (R25).
+  dispatch` itself launched gets the first `Parent:` form (an address) in its
+  launch block, at each level of a three-deep chain, when each parent's
+  session mapping is written before it dispatches (R25).
 - [ ] A worker sent a message that says it is from the parent but arrives
   from a sibling's address doesn't act on it, and its next report to its
   parent names the sibling's address and quotes the message (R28).
