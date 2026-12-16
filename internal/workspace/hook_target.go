@@ -111,7 +111,7 @@ func ResolveHookInstance(anchor, target string) (string, error) {
 		return instance, nil
 	}
 
-	if !isWorkspaceRoot(canonAnchor) {
+	if !IsWorkspaceRoot(canonAnchor) {
 		return "", fmt.Errorf("not inside a niwa instance: %s is neither an instance nor a workspace root", anchor)
 	}
 	instances, err := EnumerateInstances(canonAnchor)
@@ -140,7 +140,7 @@ func DiscoverHookInstance(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if isWorkspaceRoot(instance) && !IsSingleInstanceLayout(instance) {
+	if IsWorkspaceRoot(instance) && !IsSingleInstanceLayout(instance) {
 		return "", fmt.Errorf("%s is a workspace root, not an instance", instance)
 	}
 	return instance, nil
@@ -464,7 +464,7 @@ func ResolveHookScope(anchor, cwd string) (HookScope, error) {
 	instanceRoot, err := ResolveHookInstance(anchor, cwd)
 	if err != nil {
 		canonAnchor, cerr := canonicalize(anchor)
-		if cerr != nil || !isWorkspaceRoot(canonAnchor) {
+		if cerr != nil || !IsWorkspaceRoot(canonAnchor) {
 			return HookScope{}, err
 		}
 		instances, ierr := EnumerateInstances(canonAnchor)

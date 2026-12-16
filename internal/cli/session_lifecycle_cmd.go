@@ -689,7 +689,7 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 				filepath.Clean(target.mapping.InstancePath), target.mapping.SessionID)
 			return nil
 		}
-		return destroySessionWorktrees(cmd, instanceDir, *target.mapping, worktree.StdGitInvoker{})
+		return destroySessionWorktrees(cmd, instanceDir, *target.mapping)
 	}
 
 	return destroyOneWorktree(cmd, scope.instanceDir, target.worktreeID)
@@ -700,8 +700,13 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 // session-resolved teardown prints the enriched one, because only there does
 // a caller need to know which worktrees of which instance were removed.
 //
-// It passes the discarding remover, as before, except on a forced destroy of
-// an Active session whose worktree directory is already gone. There
+// Without --force, an Active session's worktree is first judged by the
+// removal rule (worktreeVerdict): a kept worktree prints its kept line and
+// stays, its record Active, and the command exits 1; otherwise DestroySession
+// runs with the SweptWorktree the rule returned as git invoker and remover.
+//
+// The forced path passes the discarding remover, as before, except on a
+// forced destroy of an Active session whose worktree directory is already gone. There
 // judgeGoneWorktree first judges the session branch against the proof
 // remotes and keeps it, with the record Active, unless it is fully held,
 // git positively answers that it doesn't exist, or the session's repository
@@ -715,12 +720,36 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		return err
 	}
 	gone := judged.gone
-	var remover worktree.WorktreeRemover = worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}}
-	if gone {
-		remover = worktree.GoneWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{},
-			BranchAbsent: judged.branchAbsent, RepoAbsent: judged.repoAbsent}
+	var state worktree.SessionLifecycleState
+	// Without --force an active worktree is judged by the removal rule
+	// first and removed through what the rule judged; a kept one stays with
+	// its record active. A terminal record (or one that can't be read) goes
+	// on to DestroySession below, which returns it unchanged (or the read
+	// error) with no git call, as before.
+	var active *worktree.SessionLifecycleState
+	if !sessionDestroyForce {
+		if st, readErr := worktree.ReadSessionLifecycleState(filepath.Join(instanceRoot, ".niwa", "sessions"), sessionID); readErr == nil && st.Status == worktree.SessionStatusActive {
+			active = &st
+		}
 	}
-	state, err := worktree.DestroySession(context.Background(), instanceRoot, sessionID, sessionDestroyForce, worktree.StdGitInvoker{}, remover)
+	if active != nil {
+		if verr := worktree.ValidateRecordFields(instanceRoot, active.WorktreePath, active.EffectiveBranchName()); verr != nil {
+			return fmt.Errorf("niwa: error: destroying session %s: %w", sessionID, verr)
+		}
+		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceRoot, *active, recordedFingerprints(*active), worktreeVerdictDeadline)
+		if swept == nil {
+			return &sessionattach.ExitCodeError{Code: 1}
+		}
+		state, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false, swept, swept)
+		done()
+	} else {
+		var remover worktree.WorktreeRemover = worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}}
+		if gone {
+			remover = worktree.GoneWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{},
+				BranchAbsent: judged.branchAbsent, RepoAbsent: judged.repoAbsent}
+		}
+		state, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, sessionDestroyForce, worktree.StdGitInvoker{}, remover)
+	}
 	if err != nil || (gone && state.BranchDeleteError != "") {
 		// Nothing a release let go was deleted, so its record goes too.
 		takeBackGoneRecord(cmd.ErrOrStderr(), judged)

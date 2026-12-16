@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // WorktreeUnchanged reports whether a session's worktree holds nothing beyond
@@ -154,7 +155,7 @@ func FingerprintIgnoredFiles(ctx context.Context, worktreePath string, gitInvoke
 	}
 	files := make(map[string]string, len(paths))
 	for _, p := range paths {
-		fp, err := fingerprintFile(filepath.Join(worktreePath, p))
+		fp, err := fingerprintFile(ctx, filepath.Join(worktreePath, p))
 		if err != nil {
 			return IgnoredFingerprints{}, err
 		}
@@ -163,21 +164,60 @@ func FingerprintIgnoredFiles(ctx context.Context, worktreePath string, gitInvoke
 	return IgnoredFingerprints{Files: files}, nil
 }
 
-func fingerprintFile(path string) (string, error) {
+// fingerprintAfterLstat, when set, runs between fingerprintFile's Lstat and
+// its open of a regular file. A test seam: it lets a test swap the file for
+// something else in that window.
+var fingerprintAfterLstat func(path string)
+
+// fingerprintChunk is how much of a file fingerprintFile hashes between two
+// checks of its context.
+const fingerprintChunk = 64 << 10
+
+// fingerprintFile fingerprints the file at path without following a link at
+// it. A link is fingerprinted by its target text. A regular file is opened
+// with O_NOFOLLOW and O_NONBLOCK, and the opened descriptor must still be a
+// regular file with the device and inode the Lstat saw: a FIFO or a link
+// swapped in between the two is never read or followed, and the fingerprint
+// is an error, which every caller reads as changed. The read checks ctx
+// between chunks, so a deadline stops it. An unchanged file's fingerprint
+// text is the same as it has always been, so recorded fingerprints still
+// match.
+func fingerprintFile(ctx context.Context, path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", fmt.Errorf("fingerprinting %s: %w", path, err)
 	}
 	switch {
 	case info.Mode().IsRegular():
-		f, err := os.Open(path)
+		if fingerprintAfterLstat != nil {
+			fingerprintAfterLstat(path)
+		}
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return "", fmt.Errorf("fingerprinting %s: %w", path, err)
 		}
 		defer f.Close()
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
+		opened, err := f.Stat()
+		if err != nil {
 			return "", fmt.Errorf("fingerprinting %s: %w", path, err)
+		}
+		if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+			return "", fmt.Errorf("fingerprinting %s: it changed between its lstat and its open", path)
+		}
+		h := sha256.New()
+		buf := make([]byte, fingerprintChunk)
+		for {
+			if err := ctx.Err(); err != nil {
+				return "", fmt.Errorf("fingerprinting %s: %w", path, err)
+			}
+			n, err := f.Read(buf)
+			h.Write(buf[:n])
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return "", fmt.Errorf("fingerprinting %s: %w", path, err)
+			}
 		}
 		// The permission bits are part of the fingerprint, so a chmod
 		// counts as a change too.
@@ -191,6 +231,60 @@ func fingerprintFile(path string) (string, error) {
 		return "symlink:" + hex.EncodeToString(sum[:]), nil
 	default:
 		return "mode:" + info.Mode().String(), nil
+	}
+}
+
+// Runtime files niwa writes into a worktree's .niwa/ after setup, which no
+// baseline can hold. `niwa session attach` creates attach.lock and nothing
+// deletes it; attach.state is the attach sentinel, staged as
+// attach.state.tmp. BaselineMatcher counts them as niwa's without
+// fingerprinting them. A new runtime file is added here.
+var (
+	runtimeLockFiles  = []string{".niwa/attach.lock"}
+	runtimeStateFiles = []string{".niwa/attach.state", ".niwa/attach.state.tmp"}
+)
+
+// BaselineMatcher returns a predicate that answers whether the file at rel,
+// relative to the worktree at worktreePath, is one niwa recorded in files
+// (the session record's IgnoredFingerprints) and still holds what it
+// recorded: it fingerprints the file now, as the record was written, and
+// compares. A path not in files, one that can't be read and an expired ctx
+// are false. niwa's runtime files are true whatever files holds:
+// .niwa/attach.lock when it is a regular file, and .niwa/attach.state and
+// its .tmp copy when they are regular files and no live process holds the
+// attach. The predicate never removes anything, a stale attach state
+// included.
+func BaselineMatcher(ctx context.Context, worktreePath string, files map[string]string) func(rel string) bool {
+	return func(rel string) bool {
+		rel = filepath.ToSlash(filepath.Clean(filepath.FromSlash(rel)))
+		if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+			return false
+		}
+		abs := filepath.Join(worktreePath, filepath.FromSlash(rel))
+		regular := func() bool {
+			info, err := os.Lstat(abs)
+			return err == nil && info.Mode().IsRegular()
+		}
+		for _, p := range runtimeLockFiles {
+			if rel == p {
+				return regular()
+			}
+		}
+		for _, p := range runtimeStateFiles {
+			if rel == p {
+				if !regular() {
+					return false
+				}
+				_, avail, _ := ReadAttachState(worktreePath, false)
+				return avail != AttachAttached
+			}
+		}
+		want, ok := files[rel]
+		if !ok || ctx.Err() != nil {
+			return false
+		}
+		got, err := fingerprintFile(ctx, abs)
+		return err == nil && got == want
 	}
 }
 
