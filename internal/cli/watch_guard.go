@@ -18,6 +18,10 @@ var guardFsRoot string
 // "allow". The review-session hook bakes it in via --ask-outside.
 var guardFsAskOutside bool
 
+// guardFsStore is the koto store live/ directory a staged document session may
+// write besides its instance, or "" for a review.
+var guardFsStore string
+
 // guardFsCmd is the PreToolUse filesystem guard for contained review sessions.
 // It is not a user-facing verb: the review-session settings wire it as the
 // Write/Edit/MultiEdit/NotebookEdit PreToolUse hook (`niwa watch guard-fs --root
@@ -34,16 +38,55 @@ var guardFsCmd = &cobra.Command{
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	Run: func(_ *cobra.Command, _ []string) {
-		os.Exit(watch.GuardFSDecision(os.Stdin, os.Stdout, os.Stderr, guardFsRoot, guardFsAskOutside))
+		os.Exit(watch.GuardFSDecisionStore(os.Stdin, os.Stdout, os.Stderr, guardFsRoot, guardFsStore, guardFsAskOutside))
 	},
 }
 
 func init() {
 	guardFsCmd.Flags().StringVar(&guardFsRoot, "root", "",
 		"instance root the write must stay within (baked in by the review-session hook)")
+	guardFsCmd.Flags().StringVar(&guardFsStore, "store", "",
+		"a document session's koto store live/ directory, the one path outside the instance it may write (baked in by the document-session hook)")
 	guardFsCmd.Flags().BoolVar(&guardFsAskOutside, "ask-outside", false,
 		"surface an out-of-instance write as an operator approval (ask) instead of a hard deny")
 	watchCmd.AddCommand(guardFsCmd)
+}
+
+// The read guard's paths, baked in by the document-session hook: the
+// session's own koto store live/ directory, the stores root every handle's
+// store sits under, and the developer's koto home.
+var (
+	guardReadStore      string
+	guardReadStoresRoot string
+	guardReadKotoHome   string
+)
+
+// guardReadCmd is the PreToolUse read guard for staged document sessions. It
+// is not a user-facing verb: the document-session settings wire it as the
+// Read/Glob/Grep PreToolUse hook. It reads the hook payload from stdin and
+// exits 2 for a read that reaches the developer's koto home, another
+// handle's koto store or this handle's decided/, and 0 otherwise. It is
+// hidden from help.
+var guardReadCmd = &cobra.Command{
+	Use:           "guard-read",
+	Short:         "internal: PreToolUse read guard for staged document sessions",
+	Hidden:        true,
+	Args:          cobra.NoArgs,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	Run: func(_ *cobra.Command, _ []string) {
+		os.Exit(watch.GuardReadDecision(os.Stdin, os.Stderr, guardReadStore, guardReadStoresRoot, guardReadKotoHome))
+	},
+}
+
+func init() {
+	guardReadCmd.Flags().StringVar(&guardReadStore, "store", "",
+		"the session's koto store live/ directory, the one store it may read")
+	guardReadCmd.Flags().StringVar(&guardReadStoresRoot, "stores-root", "",
+		"the directory every handle's koto store sits under")
+	guardReadCmd.Flags().StringVar(&guardReadKotoHome, "koto-home", "",
+		"the developer's own koto home")
+	watchCmd.AddCommand(guardReadCmd)
 }
 
 // guardBashCmd is the session-command deny for contained review sessions. It is not

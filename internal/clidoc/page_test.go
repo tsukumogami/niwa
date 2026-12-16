@@ -3,10 +3,13 @@ package clidoc
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // pagePath is the reference page the package must agree with.
@@ -22,6 +25,7 @@ const (
 	outcomeSection     = "## Outcomes"
 	cloneReasonSection = "## Clone reasons"
 	unitStateSection   = "## Unit states"
+	overStateSection   = "## Over states"
 	exitCodeSection    = "## Exit codes"
 )
 
@@ -123,6 +127,25 @@ func setDifferences(what string, pkg, page []string) []string {
 	return msgs
 }
 
+// The Attribution section's table lists the object's JSON fields, and the
+// section names each kind it can carry.
+func TestPageDescribesTheAttributionObject(t *testing.T) {
+	lines := pageSection(t, readPage(t), "## Attribution")
+	var fields []string
+	typ := reflect.TypeOf(attribution.Attribution{})
+	for i := 0; i < typ.NumField(); i++ {
+		name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		fields = append(fields, name)
+	}
+	compareSets(t, "attribution field", fields, tableWords(lines))
+	section := strings.Join(lines, "\n")
+	for _, k := range []attribution.Kind{attribution.Person, attribution.Agent, attribution.Unknown} {
+		if !strings.Contains(section, "`"+string(k)+"`") {
+			t.Errorf("the Attribution section doesn't name the kind %q", k)
+		}
+	}
+}
+
 func TestPageNamesEveryKind(t *testing.T) {
 	page := readPage(t)
 	compareSets(t, "kind", Kinds(), pageKindPattern.FindAllString(page, -1))
@@ -222,6 +245,45 @@ func TestPageListsEveryCloneReason(t *testing.T) {
 
 func TestPageListsEveryUnitState(t *testing.T) {
 	compareSets(t, "unit state", UnitStates(), tableWords(pageSection(t, readPage(t), unitStateSection)))
+}
+
+func TestPageListsEveryOverState(t *testing.T) {
+	compareSets(t, "over state", OverStates(), tableWords(pageSection(t, readPage(t), overStateSection)))
+}
+
+// The "Each over object:" table on the page lists the over object's JSON
+// fields, no more and no fewer.
+func TestPageListsEveryOverField(t *testing.T) {
+	page := readPage(t)
+	i := strings.Index(page, "\nEach over object:\n")
+	if i < 0 {
+		t.Fatal("the reference page has no \"Each over object:\" table")
+	}
+	var onPage []string
+	for _, l := range strings.Split(page[i:], "\n")[2:] {
+		if !strings.HasPrefix(l, "|") {
+			if len(onPage) > 0 {
+				break
+			}
+			continue
+		}
+		if m := regexp.MustCompile("^\\| `([a-z_]+)` \\|").FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+		}
+	}
+	compareSets(t, "over field", jsonFields(reflect.TypeOf(VerdictOver{})), onPage)
+}
+
+// jsonFields is the JSON name of every field of the struct type t.
+func jsonFields(t reflect.Type) []string {
+	var out []string
+	for i := 0; i < t.NumField(); i++ {
+		name := strings.Split(t.Field(i).Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func TestPageListsEveryExitStatus(t *testing.T) {

@@ -125,7 +125,7 @@ Feature: staging controls for niwa watch
     And the output contains "staged review for acme/widget#2"
     When I run "niwa watch discard --source gitlab --yes" from the workspace root
     Then the exit code is not 0
-    And the error output contains "the registered sources are github"
+    And the error output contains "the registered sources are documents, github"
     When I run "niwa watch discard --source github" from the workspace root
     Then the exit code is not 0
     And the error output contains "--yes"
@@ -133,6 +133,8 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     And the output lists "discarding staged review for acme/widget#2" before "discarding staged review for acme/widget#1"
     And the output contains "discarded 2 of 2 staged reviews from github"
+    And the output does not contain "the removal rule kept its instance"
+    And the output does not contain "pr-clone"
     When I run "niwa watch staged" from the workspace root
     Then the exit code is 0
     And the output contains "nothing staged"
@@ -178,7 +180,48 @@ Feature: staging controls for niwa watch
     Then the exit code is 0
     And the output contains "staged review for acme/widget#1"
     And the output does not contain "staged review for acme/widget#2"
-    And the output contains "staging limit: held 1 new review(s) (limit 1, 1 staged in the last 24 hours); next place frees at "
+    And the output contains "staging limit: held 1 new request(s) (limit 1, 1 staged in the last 24 hours); next place frees at "
     When I run "niwa watch schedule status --json" from the workspace root
     Then the exit code is 0
     And the schedule status JSON shows the last pass held 1 by the limit
+
+  @critical
+  Scenario: a refused review launch leaves its PR for the next pass and the pass stages the others
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude that refuses launches in directories containing "watch_acme_widget_1-"
+    And the scheduler host on PATH has no schedules
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft |
+      | 1      | 2026-12-01T09:00:00Z | false |
+      | 2      | 2026-12-02T09:00:00Z | false |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is not 0
+    And the output contains "staged review for acme/widget#2"
+    And the output does not contain "staged review for acme/widget#1"
+    And the error output contains "Claude Code refused the review launch for acme/widget#1 at head "
+    And the error output contains "Workspace not trusted; the head stays unrecorded and the next pass retries it"
+    And the error output contains "Claude Code refused 1 review launch(es): acme/widget#1"
+    And the error output does not contain "won't be staged again"
+    When I run "niwa watch schedule status --json" from the workspace root
+    Then the exit code is 0
+    And the schedule status JSON shows the last pass failed with 1 refused launch and 1 staged, naming "acme/widget#1"
+    Given a fake claude for dispatch that mints a new session per launch
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#1"

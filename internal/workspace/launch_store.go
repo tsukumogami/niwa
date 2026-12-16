@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 )
@@ -74,7 +75,12 @@ type LaunchRecord struct {
 	// omitempty keeps records written without
 	// one, and before the field existed, byte-identical.
 	Environment *LaunchEnvironment `json:"environment,omitempty"`
-	WrittenAt   time.Time          `json:"written_at"`
+	// Attribution is who ran the dispatch, as niwa placed its caller, so
+	// the dispatch mode has a setter the way a later change does. It is nil
+	// on a record written before niwa placed callers, and omitempty keeps
+	// such a record byte-identical.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	WrittenAt   time.Time                `json:"written_at"`
 }
 
 // LaunchEnvironment is the PATH and plugin directories niwa dispatch launched
@@ -129,6 +135,11 @@ func WriteLaunchRecord(root string, rec LaunchRecord) error {
 	target, err := launchRecordPath(root, rec.DispatchID)
 	if err != nil {
 		return err
+	}
+	if a := rec.Attribution; a != nil {
+		if err := a.Check(ValidSessionID); err != nil {
+			return fmt.Errorf("launch record: %w", err)
+		}
 	}
 	rec.Schema = LaunchRecordSchema
 	if rec.WrittenAt.IsZero() {
@@ -322,6 +333,11 @@ func decodeLaunchRecord(f io.Reader, dispatchID string) (LaunchRecord, error) {
 	}
 	if rec.DispatchID != dispatchID {
 		return LaunchRecord{}, fmt.Errorf("launch record names dispatch %q in a file for %q", rec.DispatchID, dispatchID)
+	}
+	if a := rec.Attribution; a != nil {
+		if err := a.Check(ValidSessionID); err != nil {
+			return LaunchRecord{}, fmt.Errorf("launch record: %w", err)
+		}
 	}
 	return rec, nil
 }

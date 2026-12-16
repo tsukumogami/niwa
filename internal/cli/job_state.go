@@ -29,6 +29,8 @@ import (
 //   - the worktree hooks and sweep: the WorktreeCreate hook records whether
 //     the session that asked for a worktree had a job entry, and the reap's
 //     worktree sweep keeps that worktree while the entry is listed.
+//   - niwa sessions' current_name, the name the entry records now
+//     (jobEntryName), read from the entry its exists is read from.
 //
 // The dispatch capture path no longer reads this file. Correlating a launched
 // worker to its instance is one behavior for whichever agent was launched, so
@@ -81,11 +83,6 @@ func statusRecordsDirFor(home string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(root), "sessions")
-}
-
-// jobsDirUnder is the Claude Code jobs directory under home.
-func jobsDirUnder(home string) string {
-	return filepath.Join(home, ".claude", "jobs")
 }
 
 // observedAgent is the agent the session watcher reads liveness for. Dispatch
@@ -300,6 +297,39 @@ func readSavedOptions(jobsDir, sessionID string) ([]string, error) {
 		opts = append(opts, s)
 	}
 	return opts, nil
+}
+
+// jobEntryName returns the name a Claude Code session's job entry records now,
+// for niwa sessions' current_name: state.json's name member, which Claude
+// Code sets from the launch's --name and updates when a person renames the
+// session with /rename. The entry is read through readJobStateFileChecked,
+// since its content is data the session could have shaped. Who set the name
+// (the entry's nameSource) isn't read: the word a rename leaves there hasn't
+// been observed.
+//
+// It is "" for a session of any other agent (a Codex session keeps no such
+// name) or of an agent niwa doesn't know, when jobsDir is "", when the entry is
+// gone or fails the checked read, and when name is missing, not a string or
+// empty. The caller cleans what it returns.
+func jobEntryName(agentName, jobsDir, sessionID string) string {
+	if a, err := agent.ParseAgent(agentName); err != nil || a != agent.AgentClaude || jobsDir == "" {
+		return ""
+	}
+	_, data, err := readJobStateFileChecked(jobsDir, sessionID)
+	if err != nil {
+		return ""
+	}
+	var doc struct {
+		Name json.RawMessage `json:"name"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return ""
+	}
+	var name string
+	if err := json.Unmarshal(doc.Name, &name); err != nil {
+		return ""
+	}
+	return name
 }
 
 // sessionDeleted reports whether c is a Claude Code session whose job entry

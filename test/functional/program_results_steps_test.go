@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -49,6 +50,17 @@ func iRunOnTheWorker(ctx context.Context, command string) (context.Context, erro
 		return ctx, err
 	}
 	return ctx, runNiwa(s, s.workspaceRoot, fillWorkerPlaceholders(rs, command))
+}
+
+// iRunOnTheWorkerUnderAPTY is iRunOnTheWorker under a pseudo-terminal, for a
+// command such as niwa retire that only a person at a terminal may run. The
+// pty's single surface carries stdout and stderr together.
+func iRunOnTheWorkerUnderAPTY(ctx context.Context, command string) (context.Context, error) {
+	_, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return iRunUnderPTYWithInput(ctx, fillWorkerPlaceholders(rs, command), "")
 }
 
 // iRunOnTheWorkspaceRoot runs command from the workspace root with {root}
@@ -102,6 +114,15 @@ func lastDocument(ctx context.Context) (*testState, map[string]any, error) {
 func field(doc map[string]any, path string) (any, bool) {
 	var cur any = doc
 	for _, part := range strings.Split(path, ".") {
+		// A numeric part indexes an array.
+		if arr, ok := cur.([]any); ok {
+			i, err := strconv.Atoi(part)
+			if err != nil || i < 0 || i >= len(arr) {
+				return nil, false
+			}
+			cur = arr[i]
+			continue
+		}
 		obj, ok := cur.(map[string]any)
 		if !ok {
 			return nil, false
@@ -519,6 +540,7 @@ func theRunMatchesTheGoldenFile(ctx context.Context, name string) error {
 // initializeScenario.
 func registerProgramResultsSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run "([^"]*)" on the worker$`, iRunOnTheWorker)
+	ctx.Step(`^I run "([^"]*)" on the worker under a pty$`, iRunOnTheWorkerUnderAPTY)
 	ctx.Step(`^I run "([^"]*)" on the workspace root$`, iRunOnTheWorkspaceRoot)
 	ctx.Step(`^the output is one JSON document of kind "([^"]*)"$`, theOutputIsOneJSONDocumentOfKind)
 	ctx.Step(`^the JSON field "([^"]*)" is "([^"]*)"$`, theJSONFieldIs)

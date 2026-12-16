@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // BranchHeld judges one session branch of a workspace clone against the
@@ -31,33 +33,39 @@ import (
 // that it doesn't exist (see branchAbsent): then absent is true, with keep
 // empty, and there is no branch to delete. Any other answer keeps, since a
 // ref git can't read is left out of the listing without a word.
-func (e *Env) BranchHeld(ctx context.Context, instance, repoDir, branch, workTree string, p Policy) (absent bool, keep string) {
+//
+// rs are the instance's releases. A ref no proof remote holds that a release
+// names at its current commit (the branch, or the gone worktree's HEAD under
+// a detached release) is let go as the removal pass lets it go, and comes
+// back in released, for the removal record the caller writes before it
+// deletes anything.
+func (e *Env) BranchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy) (absent bool, released []release.Release, keep string) {
 	switch {
 	case e == nil:
-		return false, "git can't be run for this pass"
+		return false, nil, "git can't be run for this pass"
 	case e.credErr != nil:
-		return false, "the credential-helper read failed: " + e.credErr.Error()
+		return false, nil, "the credential-helper read failed: " + e.credErr.Error()
 	case e.Scratch == nil:
 		why := "no scratch directory"
 		if e.ScratchErr != nil {
 			why = e.ScratchErr.Error()
 		}
-		return false, "scratch store unusable: " + why
+		return false, nil, "scratch store unusable: " + why
 	case p.ConfigError != nil:
-		return false, "configuration unreadable: " + p.ConfigError.Error()
+		return false, nil, "configuration unreadable: " + p.ConfigError.Error()
 	case branch == "":
-		return false, "the session record names no branch"
+		return false, nil, "the session record names no branch"
 	}
-	keep = e.branchHeld(ctx, instance, repoDir, branch, workTree, p, &absent)
+	released, keep = e.branchHeld(ctx, instance, repoDir, branch, workTree, rs, p, &absent)
 	if keep != "" {
-		return false, keep
+		return false, nil, keep
 	}
-	return absent, ""
+	return absent, released, ""
 }
 
 // branchHeld is BranchHeld's walk, reads and judgement. It sets *absent only
 // on git's positive answer that the branch doesn't exist.
-func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTree string, p Policy, absent *bool) (keep string) {
+func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTree string, rs release.Set, p Policy, absent *bool) (released []release.Release, keep string) {
 
 	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{CloneURL: p.CloneURL})
 	var own *foundRepo
@@ -69,7 +77,7 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		}
 	}
 	if own == nil {
-		return "the walk found no repository at " + repoDir + " inside the instance"
+		return nil, "the walk found no repository at " + repoDir + " inside the instance"
 	}
 	var keeps []string
 	for _, c := range append(append([]Check(nil), f.errs...), f.keeps...) {
@@ -84,10 +92,13 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		}
 	}
 	if len(keeps) > 0 {
-		return strings.Join(keeps, "; ")
+		return nil, strings.Join(keeps, "; ")
 	}
 
 	t := repoTarget{Rel: own.Rel, Base: own.Base, Dirs: own.dirs(), URL: own.URL, wtInfo: own.wtInfo, gitInfo: own.gitInfo, walk: &f, repo: *own}
+	if rel, ok := f.instanceRel(own.WorkTree); ok && rs.Len() > 0 {
+		t.releaseRepo, t.releases = rel, rs
+	}
 	rc, res, ok := e.openRepo(ctx, t)
 	if !ok {
 		var why []string
@@ -97,21 +108,21 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 		if len(why) == 0 {
 			why = append(why, own.Rel+": the configuration check kept it")
 		}
-		return strings.Join(why, "; ")
+		return nil, strings.Join(why, "; ")
 	}
 	// As readRepo does: the identity check again, and on a git older than
 	// 2.45 the configuration refusal too, before any call that reads an
 	// object.
 	if err := t.checkIdentity(); err != nil {
-		return own.Rel + ": changed since the walk: " + err.Error()
+		return nil, own.Rel + ": changed since the walk: " + err.Error()
 	}
 	if !e.gitVersion.atLeast(lazyFetchOffVersion.major, lazyFetchOffVersion.minor) {
 		again, err := e.readConfig(ctx, t.Dirs)
 		if err != nil {
-			return own.Rel + ": " + err.Error()
+			return nil, own.Rel + ": " + err.Error()
 		}
 		if _, why := e.refusal(again); why != "" {
-			return own.Rel + ": " + why
+			return nil, own.Rel + ": " + why
 		}
 	}
 
@@ -119,9 +130,9 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 	all, warn, err := listRefs(ctx, e, t.Dirs, opts)
 	switch {
 	case err != nil:
-		return own.Rel + ": " + err.Error()
+		return nil, own.Rel + ": " + err.Error()
 	case warn != "":
-		return own.Rel + ": the ref listing reported a problem: " + warn
+		return nil, own.Rel + ": the ref listing reported a problem: " + warn
 	}
 	var refs []ref
 	for _, rf := range all {
@@ -131,17 +142,18 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 	}
 	if len(refs) == 0 {
 		if why := e.branchAbsent(ctx, t.Dirs, opts, branch); why != "" {
-			return own.Rel + ": " + why
+			return nil, own.Rel + ": " + why
 		}
 		*absent = true
 	}
 	entries, err := listWorktrees(ctx, e, t.Dirs, opts)
 	if err != nil {
-		return own.Rel + ": " + err.Error()
+		return nil, own.Rel + ": " + err.Error()
 	}
 	for _, h := range headsOf(entries) {
 		if !h.Main && goneSamePath(h.Path, workTree) {
-			refs = append(refs, ref{OID: h.OID, Name: "HEAD of worktree " + f.label(workTree)})
+			wt, _ := f.instanceRel(workTree)
+			refs = append(refs, ref{OID: h.OID, Name: "HEAD of worktree " + f.label(workTree), Worktree: wt})
 		}
 	}
 
@@ -150,9 +162,9 @@ func (e *Env) branchHeld(ctx context.Context, instance, repoDir, branch, workTre
 	held := e.checkHeld(ctx, t, opts, refs, ps)
 	why := append(append([]string(nil), held.errs...), held.keeps...)
 	if len(why) > 0 {
-		return own.Rel + ": " + strings.Join(why, "; ")
+		return nil, own.Rel + ": " + strings.Join(why, "; ")
 	}
-	return ""
+	return held.released, ""
 }
 
 // showRefExistsVersion is the first git version with show-ref --exists, the

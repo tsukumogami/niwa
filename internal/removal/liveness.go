@@ -111,8 +111,10 @@ func ReadLiveness(_ context.Context, env LivenessEnv, u LivenessUnit, procs *Lis
 	switch verdict {
 	case SessionGone:
 		r.Liveness = LivenessGone
-		if _, recorded := InstanceHasRecordedSession(env.Home, env.LookupEnv, env.IdleGrace, u.InstancePath, env.Now); recorded || InstanceHasLiveJob(env.JobsDir, u.InstancePath) {
-			r.Liveness, r.Reason = LivenessLive, "a worker is still rooted in the instance"
+		if InstanceHasLiveJob(env.JobsDir, u.InstancePath) {
+			r.Liveness, r.Reason = LivenessLive, RootedReason("")
+		} else if why, recorded := InstanceHasRecordedSession(env.Home, env.LookupEnv, env.IdleGrace, u.InstancePath, env.Now); recorded {
+			r.Liveness, r.Reason = LivenessLive, RootedReason(why)
 		}
 	case SessionLive:
 		r.Liveness = LivenessLive
@@ -123,6 +125,18 @@ func ReadLiveness(_ context.Context, env LivenessEnv, u LivenessUnit, procs *Lis
 		r.Tree, r.TreeEvidence = readTree(procs, u.InstancePath)
 	}
 	return r
+}
+
+// RootedReason is the reason a unit is kept live because a worker may be
+// rooted in its instance: the records guard's own reason when it gave one --
+// an agent's store niwa can't find, or an agent whose records can't say a
+// session is over -- and the plain rooted worker otherwise. Without it, a
+// unit kept on a store niwa can't read would claim a worker it never saw.
+func RootedReason(guardReason string) string {
+	if guardReason != "" {
+		return guardReason
+	}
+	return "a worker is still rooted in the instance"
 }
 
 // readTree reads an instance's tree from one listing. The removal rule's

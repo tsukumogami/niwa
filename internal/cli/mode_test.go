@@ -225,7 +225,7 @@ func TestModeSetTextOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "already interactive") || !strings.Contains(out, "set by person (outside)") {
+	if !strings.Contains(out, "already interactive") || !strings.Contains(out, "set by person (outside) at") {
 		t.Errorf("text = %q", out)
 	}
 }
@@ -296,7 +296,7 @@ func TestModeSetRefusesAWatchReviewSession(t *testing.T) {
 func TestModeSetInsideASessionNamingAnotherIsSessionContext(t *testing.T) {
 	f := newModeFixture(t, "auto")
 	f.addOtherDispatched(t)
-	t.Setenv(waitSessionEnv(), modeTestSession)
+	placeAgent(t, modeTestSession)
 	for _, value := range []string{"interactive", "auto"} {
 		for _, target := range []string{modeTestOther, "inst-other"} {
 			out, err := f.set(t, value, "--session", target, "--json")

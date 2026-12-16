@@ -195,6 +195,13 @@ type MCPCollisionSpec struct {
 
 	// ConfigDir is that directory relative to the developer's home, used when
 	// the override is unset.
+	//
+	// The override stands for ConfigDir's first element, the agent's own
+	// directory under home, and any later elements stay below it. That is the
+	// meaning SessionRecords.HomePath gives its relocation variable, and the
+	// MCP-name read resolves both through the same AgentDir rule. With the
+	// single-element ConfigDir every spec declares today, the override
+	// replaces the whole of it.
 	ConfigDir []string
 
 	// ConfigFile is the configuration file inside that directory.

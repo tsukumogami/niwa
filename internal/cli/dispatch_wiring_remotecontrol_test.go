@@ -65,6 +65,7 @@ func captureLaunchPassthrough(f *dispatchFakes, got *[]string) {
 const hostRConDispatch = "[global]\nremote_control_on_dispatch = true\n"
 
 func hasRemoteControlSettings(passthrough []string) bool {
+	passthrough = withoutLineageSettingsQuiet(passthrough)
 	for i := 0; i+1 < len(passthrough); i++ {
 		if passthrough[i] == "--settings" && passthrough[i+1] == remoteControlSettingsJSON {
 			return true
@@ -123,7 +124,9 @@ func TestDispatch_RemoteControl_HostUnset_NoChange(t *testing.T) {
 	}
 	// AC4: with the preference unset, the passthrough must be byte-for-byte the
 	// baseline buildDispatchPassthrough produces -- not merely "--settings absent".
-	// dispatchName is "" here, so the baseline carries no flags at all.
+	// dispatchName is "" here, so the baseline carries no flags at all. The
+	// resumed hook every dispatch carries is taken out first.
+	pass = withoutLineageSettingsQuiet(pass)
 	if want := buildDispatchPassthrough(claudeLaunchSpec().Flags, "", "", ""); !slices.Equal(pass, want) {
 		t.Fatalf("preference unset must not alter argv; got %v, want %v", pass, want)
 	}

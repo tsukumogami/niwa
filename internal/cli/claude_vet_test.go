@@ -233,7 +233,9 @@ func TestRealRemoveClaudeSessionReportsClaudesMessage(t *testing.T) {
 func TestRealRemoveClaudeSessionRefusesAnInvalidConfigDirectory(t *testing.T) {
 	vetHome(t, "abcdef12")
 	log := loggingClaude(t, "", 0)
-	for _, v := range []string{"relative/cfg", "/tmp/../cfg", "/tmp/cfg/", "~/cfg"} {
+	// A trailing separator isn't here: it names the same directory and is
+	// accepted (niwa#983). A repeated one inside the path still isn't.
+	for _, v := range []string{"relative/cfg", "/tmp/../cfg", "/tmp//cfg", "~/cfg"} {
 		t.Setenv("CLAUDE_CONFIG_DIR", v)
 		cc := newClaudeCalls(canonicalTempDir(t))
 		_, err := realRemoveClaudeSession(withClaudeCalls(context.Background(), cc), "abcdef12")
@@ -626,6 +628,31 @@ func TestDestroyVet_AFailingJobDirectoryStopsDestroyEvenUnderForce(t *testing.T)
 	if !mappingExists(t, root, ownerSID) {
 		t.Fatal("the session's mapping is gone")
 	}
+}
+
+// TestDestroyVet_AGroupWritableJobDirectoryNamesTheFix: a job directory a
+// Claude daemon under umask 0002 made (mode 775) stops destroy, and the
+// refusal names the fix, the one directory's group and other write, not
+// recursive. destroy changes no mode itself.
+func TestDestroyVet_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
+	root, jobDir, fake := destroyVetSetup(t, false, false, "")
+	if err := os.Chmod(jobDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	err := runDestroy(destroyCmd, []string{"alpha"})
+	if err == nil || !strings.Contains(err.Error(), "writable by group or others (mode 775)") {
+		t.Fatalf("err = %v; want destroy stopped on the job directory's mode", err)
+	}
+	if want := "chmod go-w " + jobDir + " (not recursive) and run this again"; !strings.Contains(err.Error(), want) {
+		t.Errorf("refusal doesn't name the fix %q:\n%v", want, err)
+	}
+	if len(fake.removed) != 0 {
+		t.Fatalf("claude rm ran: %q", fake.removed)
+	}
+	if info, serr := os.Lstat(jobDir); serr != nil || info.Mode().Perm() != 0o775 {
+		t.Errorf("destroy changed the job directory's mode: %v (%v)", info.Mode().Perm(), serr)
+	}
+	assertInstancesExist(t, root, "alpha", "beta")
 }
 
 func TestDestroyVet_AnInnerLinkStopsTheWholeWorkspace(t *testing.T) {

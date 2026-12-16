@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/jobstate"
 )
 
 // The retire mark: <instance>/.niwa/retired.json, saying the unit's work is
@@ -67,6 +70,10 @@ type Mark struct {
 	MarkedAt time.Time `json:"marked_at"`
 	MarkedBy MarkedBy  `json:"marked_by"`
 	Basis    MarkBasis `json:"basis"`
+	// Attribution is who marked the unit over, as niwa placed the caller of
+	// the retire that wrote it. It is nil on a mark the over command wrote,
+	// and on one written before niwa placed callers, which reads as it did.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
 }
 
 // MarkKind is what reading a unit's mark found.
@@ -113,8 +120,9 @@ func (s MarkState) Disagreement() *Disagreement {
 	return s.Entry.Disagreement
 }
 
-// VoidInput is what voids a mark: the latest session activity in the unit,
-// and the branches as they are now. Branches is called only when the mark
+// VoidInput is what voids a mark: the latest session activity in the unit
+// (a person's or an unattributed turn's, SessionFacts.LatestActivity), and
+// the branches as they are now. Branches is called only when the mark
 // is otherwise valid and its basis names a branch.
 type VoidInput struct {
 	LastActivity time.Time
@@ -144,9 +152,15 @@ func NewMark(instancePath string, writer LedgerWriter, version string, sessions 
 }
 
 // WriteMark writes m to the instance's .niwa/retired.json through the
-// ledger, so its entry is saved before the mark is in place. The caller
-// holds the instance's lock.
+// ledger, so its entry is saved before the mark is in place. An attribution
+// that can't stand in a record is refused before anything is written. The
+// caller holds the instance's lock.
 func WriteMark(ledger LedgerStore, instancePath string, m Mark) error {
+	if a := m.Attribution; a != nil {
+		if err := a.Check(jobstate.ValidSessionID); err != nil {
+			return fmt.Errorf("the mark: %w", err)
+		}
+	}
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
@@ -191,6 +205,11 @@ func ReadMark(ledger LedgerStore, instancePath string, now time.Time, void *Void
 	var m Mark
 	if err := decodeRecord(b, MarkSchema, &m); err != nil {
 		return MarkState{Reason: "mark does not count: " + err.Error()}
+	}
+	if a := m.Attribution; a != nil {
+		if err := a.Check(jobstate.ValidSessionID); err != nil {
+			return MarkState{Reason: "mark does not count: " + err.Error()}
+		}
 	}
 	st := MarkState{Mark: &m}
 	if m.InstanceName != filepath.Base(instancePath) {
@@ -365,6 +384,72 @@ func (e *Env) ReadBranches(ctx context.Context, instance string) ([]BasisBranch,
 		}
 	}
 	sortBranches(out)
+	return out, nil
+}
+
+// WorktreeHead is one worktree's HEAD, in the repository at Repo: Path is
+// the worktree's path inside the instance, slash-separated, as a detached
+// release names it, and Detached says HEAD is on no branch.
+type WorktreeHead struct {
+	Repo     string
+	Path     string
+	Head     string
+	Detached bool
+}
+
+// ReadWorktreeHeads lists every worktree inside the instance that each
+// repository the walk finds there lists, with its HEAD, for a detached
+// release: release add pins one to its HEAD and release list asks whether
+// one still applies. It reads the way ReadBranches does, each repository
+// through the configuration check before its worktree listing, and a
+// linked worktree's repository is listed once, through its clone. A
+// worktree outside the instance, or on an unborn branch, isn't listed. A
+// path the walk couldn't read, or a repository whose check or listing
+// fails, is an error.
+func (e *Env) ReadWorktreeHeads(ctx context.Context, instance string) ([]WorktreeHead, error) {
+	if e == nil {
+		return nil, errors.New("git can't be run for this pass")
+	}
+	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{})
+	if len(f.errs) > 0 {
+		return nil, errors.New(f.errs[0].Evidence)
+	}
+	var out []WorktreeHead
+	for _, r := range f.repos {
+		if r.Linked || r.Prunable {
+			continue
+		}
+		t := repoTarget{Rel: r.Rel, Base: r.Base, Dirs: r.dirs(), wtInfo: r.wtInfo, gitInfo: r.gitInfo, walk: &f, repo: r}
+		rc, res, ok := e.openRepo(ctx, t)
+		if !ok {
+			why := r.Rel + ": the configuration check kept it"
+			if len(res.keeps) > 0 {
+				why = res.keeps[0].Evidence
+			}
+			return nil, errors.New(why)
+		}
+		entries, err := listWorktrees(ctx, e, r.dirs(), callOpts{excludesUnset: rc.excludesUnset})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %v", r.Rel, err)
+		}
+		repo := filepath.ToSlash(r.Rel)
+		for _, en := range entries {
+			if en.Bare || en.OID == "" || strings.Trim(en.OID, "0") == "" {
+				continue
+			}
+			p, ok := f.instanceRel(en.Path)
+			if !ok {
+				continue
+			}
+			out = append(out, WorktreeHead{Repo: repo, Path: p, Head: en.OID, Detached: en.Detached})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Repo != out[j].Repo {
+			return out[i].Repo < out[j].Repo
+		}
+		return out[i].Path < out[j].Path
+	})
 	return out, nil
 }
 

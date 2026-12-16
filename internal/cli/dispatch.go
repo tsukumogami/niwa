@@ -549,6 +549,21 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if _, err := lookAgentBinary(spec.Binary); err != nil {
 		return fmt.Errorf("niwa: error: %s binary not found in PATH; install it before dispatching", spec.Binary)
 	}
+	// (3') A launch that isn't foreground finds its worker's session by
+	// reading the agent's record store, and destroys the instance when it
+	// can't. A store niwa can't find -- the agent's home variable set to a
+	// path that isn't absolute, or no home directory -- would make that
+	// capture fail every time, leaving a worker nobody can stop beside an
+	// instance rolled back from under it. So it refuses here, before anything
+	// is created or launched.
+	if spec.Runner.ModeFor(dispatchDetach) != agentplan.LaunchForeground {
+		if why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv); why != "" {
+			if removal.HomeOverrideRefused(spec.Records, os.Getenv) {
+				why += fmt.Sprintf("; set %s to an absolute path or unset it", spec.Records.HomeEnv)
+			}
+			return fmt.Errorf("niwa: error: can't dispatch a %s worker: %s", dispatchedAgent, why)
+		}
+	}
 	// (3a) koto, when it is installed, has to be one that keeps the worker's
 	// dispatcher. Checked with the binary, before anything is created, so a
 	// refusal leaves no instance, launch record or worker behind.
@@ -1236,15 +1251,22 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
 		}
 	}
-	// The first-read guard is the fifth contributor. resolveFirstRead already
-	// refused a --first-read this agent can't carry, so the settings flag is
-	// there whenever firstRead is set.
-	if firstRead != nil && spec.Flags.Settings != "" {
+	// The hooks key is the fifth contributor, shared by two hooks. The
+	// first-read guard: resolveFirstRead already refused a --first-read this
+	// agent can't carry, so the settings flag is there whenever firstRead is
+	// set. And the resumed hook, on every launch that carries a settings
+	// document, which records each resume of the session in its state ledger
+	// so the resumed turn reads unattributed (instance_resumed_hook.go). The
+	// settings document is what a resume re-applies the hook from, so a
+	// launch without one has nowhere to hold it.
+	withFirstRead := firstRead != nil && spec.Flags.Settings != ""
+	withResumed := spec.Flags.Settings != ""
+	if withFirstRead || withResumed {
 		niwaPath, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("niwa: error: locating niwa for the first-read guard: %w", err)
 		}
-		launchSettings[launchHooksKey] = firstReadGuardHooks(niwaPath)
+		launchSettings[launchHooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
 	}
 	// A dispatch profile's settings keys are the sixth contributor, and its
 	// deny list the fourth non-constant value (see renderLaunchSettings). The
@@ -1554,6 +1576,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Env:             launchEnvValues(baseEnv, envShape),
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
+		Attribution:     launchRecordAttribution(workspaceRoot),
 	}
 	// The record keeps each directory as the caller wrote it, and the PATH
 	// the worker would have had without them, so a resume can rebuild and

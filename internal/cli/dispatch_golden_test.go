@@ -250,6 +250,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "interactive mark", wording: "niwa: error: %w", why: "quotes resolveDispatchMode's refusal of --interactive for an agent whose launch takes no settings document; TestDispatchInteractive_RefusedWithoutSettingsEnv pins its text and that nothing is provisioned"},
 	{where: "authority", wording: "niwa: error: <each authority refusal line>", golden: "authority_refused"},
 	{where: "agent binary", wording: "niwa: error: %s binary not found in PATH; install it before dispatching", golden: "binary_missing"},
+	{where: "record store", wording: "niwa: error: can't dispatch a %s worker: %s", why: "quotes removal.StoreRootUnresolved's reason, which names the agent's home variable as the dispatcher's environment set it; TestDispatch_UnresolvedRecordStore_RefusesBeforeLaunch pins the text and that nothing is provisioned or launched"},
 	{where: "prompt capture", wording: "niwa: error: no prompt given and this is not an interactive terminal; pass the prompt as an argument: niwa dispatch \"<task>\"", golden: "no_prompt_no_terminal"},
 	{where: "prompt capture", wording: "niwa: canceled", golden: "capture_canceled"},
 	{where: "prompt capture", wording: "niwa: error: dispatch prompt must not be empty", golden: "capture_end_of_input"},

@@ -90,7 +90,7 @@ func TestAnswers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := Resolve(res, readNow, tc.ledger...)
+			got := Resolve(res, readNow, ProgramEntries(tc.ledger...)...)
 			if got.State != tc.want.State || !got.At.Equal(tc.want.At) || got.Reason != tc.want.Reason {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
@@ -121,7 +121,7 @@ func TestAnswerIsNotATypedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if PersonTyped(res, readNow, typed.Add(-3*time.Second)) {
+	if PersonTyped(res, readNow, ProgramEntries(typed.Add(-3*time.Second))...) {
 		t.Error("a claimed typed turn followed by an approval read as a person's turn")
 	}
 	if !PersonTyped(res, readNow) {

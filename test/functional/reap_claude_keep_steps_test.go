@@ -11,7 +11,6 @@ import (
 
 	"github.com/cucumber/godog"
 
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -68,7 +67,7 @@ func sessionHasAPersonsTurn(ctx context.Context, sessionID, ago string) (context
 	turn := time.Now().Add(-d).UTC().Truncate(time.Second)
 	body := claudeTranscriptTurn(turn.Add(-10*time.Minute), "human", "do the task") +
 		claudeTranscriptTurn(turn, "human", "carry on")
-	path := sessionattach.TranscriptPath(s.homeDir, inst, sessionID)
+	path := s.transcriptPath(inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return ctx, err
 	}
@@ -117,7 +116,12 @@ func factKeep(ctx context.Context, s *testState, sessionID, fact string, due boo
 			return "", "", fmt.Errorf("session %s's recorded mode is %+v, want interactive set by a person", sessionID, st.Mode)
 		}
 		review = st.Mode.SetAt.Add(removal.KeepReview).UTC().Format(time.RFC3339)
-		evidence = held + "mode interactive, set by person; look again " + review
+		setter := "set by person"
+		if st.Mode.Unverified() {
+			// A person's mode recorded with no attribution reads as unverified.
+			setter += ", unverified"
+		}
+		evidence = held + "mode interactive, " + setter + "; look again " + review
 	case "wait record":
 		w, ok := ctx.Value(waitRecordKey{sessionID}).(waitRecord)
 		if !ok {

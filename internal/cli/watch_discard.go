@@ -24,7 +24,7 @@ var (
 )
 
 func init() {
-	watchDiscardCmd.Flags().StringVar(&watchDiscardSource, "source", "", "the source whose staged reviews to discard (github)")
+	watchDiscardCmd.Flags().StringVar(&watchDiscardSource, "source", "", "the source whose staged sessions to discard (github or documents)")
 	watchDiscardCmd.Flags().BoolVar(&watchDiscardYes, "yes", false, "discard without asking")
 	_ = watchDiscardCmd.MarkFlagRequired("source")
 	watchCmd.AddCommand(watchDiscardCmd)
@@ -56,6 +56,15 @@ question; with neither a terminal nor --yes it refuses and changes nothing.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again until it gets a new head.
+
+--source documents discards staged document sessions the same way, and
+removes each one's koto store with its record. It leaves one that was
+decided untouched, and the next pass cleans it up by its outcome. Whether a
+session recorded a decision can only be read once it has stopped, so discard
+stops and removes the session first; when the store then holds a decision,
+or can't be read, discard keeps the record, instance and koto store, and
+niwa watch decide finishes a recorded decision. A discarded document stays
+recorded as staged, so the next pass doesn't stage it again.
 
 Discard takes the workspace's pass lock, waiting up to 60 seconds for a
 running pass, and exits 1 naming the pass if it still runs.`,
@@ -126,7 +135,7 @@ func runWatchDiscard(cmd *cobra.Command, _ []string) error {
 		if !IsStdinTTY() {
 			return fmt.Errorf("niwa watch discard: there's no terminal to ask on; run it again with --yes to discard without asking. Nothing was discarded")
 		}
-		yes, err := ReadConfirmation(fmt.Sprintf("Discard these %d staged reviews? Type yes to go on: ", acting), "yes", cmd.InOrStdin(), out)
+		yes, err := ReadConfirmation(fmt.Sprintf("Discard these %d %s? Type yes to go on: ", acting, discardNoun(src.Name, true)), "yes", cmd.InOrStdin(), out)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("niwa watch discard: reading the answer: %w; nothing was discarded", err)
 		}
@@ -150,22 +159,36 @@ func runWatchDiscard(cmd *cobra.Command, _ []string) error {
 	removed, kept := 0, len(unsafe)
 	for _, row := range rows {
 		if row.refused != "" {
-			fmt.Fprintf(out, "niwa watch: kept staged review for %s (handle %s): %s\n", safeText(watch.RequestIdentity(row.rec)), safeText(row.handle), row.refused)
+			fmt.Fprintf(out, "niwa watch: kept %s for %s (handle %s): %s\n", discardNoun(src.Name, false), safeText(watch.RequestIdentity(row.rec)), safeText(row.handle), row.refused)
 			kept++
 			continue
 		}
 		if reason := d.discard(row); reason != "" {
-			fmt.Fprintf(out, "niwa watch: kept staged review for %s (handle %s): %s\n", safeText(watch.RequestIdentity(row.rec)), row.handle, reason)
+			fmt.Fprintf(out, "niwa watch: kept %s for %s (handle %s): %s\n", discardNoun(src.Name, false), safeText(watch.RequestIdentity(row.rec)), row.handle, reason)
 			kept++
 			continue
 		}
 		removed++
 	}
-	fmt.Fprintf(out, "niwa watch: discarded %d of %d staged reviews from %s\n", removed, len(rows), src.Name)
+	fmt.Fprintf(out, "niwa watch: discarded %d of %d %s from %s\n", removed, len(rows), discardNoun(src.Name, true), src.Name)
+	d.report(src.Name)
 	if kept > 0 {
-		return fmt.Errorf("niwa watch discard: %d staged reviews were kept; each is named above with the reason", kept)
+		return fmt.Errorf("niwa watch discard: %d %s were kept; each is named above with the reason", kept, discardNoun(src.Name, true))
 	}
 	return nil
+}
+
+// discardNoun names what discard acts on for a source: staged reviews for
+// github, staged document sessions for documents.
+func discardNoun(source string, plural bool) string {
+	noun := "staged review"
+	if source == watch.SourceDocuments {
+		noun = "staged document session"
+	}
+	if plural {
+		noun += "s"
+	}
+	return noun
 }
 
 // loadDiscardRecords reads the workspace's staged records for discard, as the
@@ -226,14 +249,14 @@ func discardPathRefusal(rec watch.StagedRecord, instances map[string]bool) strin
 // note for each review that holds a draft or a waiting session and for each
 // the path checks refused.
 func printDiscardList(out io.Writer, source string, rows []discardRow) {
-	fmt.Fprintf(out, "niwa watch: %d staged reviews from %s, in the order niwa watch staged shows:\n", len(rows), source)
+	fmt.Fprintf(out, "niwa watch: %d %s from %s, in the order niwa watch staged shows:\n", len(rows), discardNoun(source, true), source)
 	jobsDir := defaultJobsDir()
 	for _, row := range rows {
 		var notes []string
 		if row.refused != "" {
 			notes = append(notes, "refused: "+row.refused)
 		} else {
-			if hasReviewDraft(row.rec) {
+			if !row.rec.IsDocument() && hasReviewDraft(row.rec) {
 				notes = append(notes, "has an unsubmitted review draft")
 			}
 			if watch.ClassifySessionActivity(recordJobActivity(jobsDir, row.rec)) == watch.ActivityAttached {
@@ -265,12 +288,23 @@ type discarder struct {
 	src    watch.Source
 	gate   *removalGate
 	onReap *onReapStep
+
+	// leftStopped is each session discard couldn't remove from the agent
+	// view once it was stopped, by short id and review.
+	leftStopped []string
+	// writable is each directory niwa's check refused for group or other
+	// write, in the order met.
+	writable []string
 }
 
-// discard removes one staged review, in order: the instance lock, the
-// session id, the pre-removal check, claude stop and claude rm, then the
-// teardown a pass gives a review whose session is gone. It returns why the review was kept, or
-// "" once its record is gone.
+// discard removes one staged review or document session, in order: the
+// instance lock, a document record's checks (not decided, its own koto
+// store), the session id, the pre-removal check, claude stop and claude rm,
+// for a document the decision read on the stopped session, then the teardown
+// a pass gives a request whose session is gone, and for a document the koto
+// store's removal. It returns why the request was kept, or "" once its
+// record is gone. A document kept at the decision read has already lost its
+// session.
 func (d *discarder) discard(row discardRow) string {
 	rec := row.rec
 	release, err := takeInstanceLock(rec.InstancePath, "watch discard")
@@ -279,6 +313,24 @@ func (d *discarder) discard(row discardRow) string {
 	}
 	defer release()
 
+	// A document session's record is checked before anything is removed: a
+	// decided one is pruned by its outcome (an accepted draft's instance is
+	// where its decider publishes from), and an undecided one must name the
+	// koto store niwa names for its handle.
+	var store watch.KotoStore
+	var home string
+	if d.src.Name == watch.SourceDocuments {
+		if !rec.IsDocument() {
+			return "its record names the documents source but isn't a document session's"
+		}
+		if rec.Decided != nil {
+			return "it was decided; the next pass cleans it up by its outcome"
+		}
+		var ok bool
+		if home, store, ok = documentStoreFor(d.root, row.handle, rec); !ok {
+			return "its record names koto store " + safeText(rec.KotoRoot) + ", not the one niwa names for the handle"
+		}
+	}
 	if d.src.DiscardsSession && (!workspace.ValidSessionID(rec.SessionID) || !watch.IsSafeHandle(rec.ShortID)) {
 		return "its record holds no session id, so niwa can't stop or remove its Claude Code session; dismiss it in claude agents, and the next pass discards the record"
 	}
@@ -290,11 +342,32 @@ func (d *discarder) discard(row discardRow) string {
 			return reason
 		}
 	}
-	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard") {
+	if d.src.Name == watch.SourceDocuments {
+		// The session is stopped, so nothing writes the store now. A
+		// decision it recorded before it stopped is kept for niwa watch
+		// decide, as a pass keeps it.
+		listed, holds, why := pruneReadDecided(d.ctx, home, d.root, store, rec.StagedSession)
+		switch holds {
+		case decidedHoldsUnknown:
+			return "its session is stopped, but whether " + store.Decided() + " holds a decision can't be read (" + watch.SanitizeErrorLine(why) + ")"
+		case decidedHoldsDecision:
+			return "its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it"
+		}
+	}
+	// A person asked for this removal, so a review instance's pull-request
+	// clone is left out of the rule as niwa destroy leaves it out.
+	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard", reviewNotWork(rec.InstancePath)) {
 		reapDiscardedReview(d.onReap, d.root, rec)
 	}
 	if handles, err := watch.ListStagedHandles(d.root); err != nil || slices.Contains(handles, row.handle) {
 		return "its session and instance are gone, but its staged record couldn't be deleted"
+	}
+	if d.src.Name == watch.SourceDocuments {
+		// The record is gone and no decision was recorded, so nothing in the
+		// store is worth keeping.
+		if err := store.Remove(); err != nil {
+			fmt.Fprintf(d.out, "niwa watch: warning: could not remove the koto store of %s (handle %s): %v\n", stagedLabel(rec), row.handle, err)
+		}
 	}
 	return ""
 }
@@ -327,8 +400,43 @@ func (d *discarder) removeSession(rec watch.StagedRecord) string {
 			return ""
 		}
 	}
-	if out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID); err != nil {
+	out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
+	if err == nil {
+		return ""
+	}
+	d.leftStopped = append(d.leftStopped, safeText(rec.ShortID)+" ("+safeText(watch.RequestIdentity(rec))+")")
+	var ve *removal.VetError
+	if !errors.As(err, &ve) {
 		return "claude rm refused it: " + removal.ScrubEvidence(firstLine(out, err), 400)
 	}
-	return ""
+	// niwa's own check refused the job directory before claude rm ran.
+	reason := "niwa's check before claude rm refused it: " + removal.ScrubEvidence(err.Error(), 400)
+	if p := removal.VetWritablePath(err); p != "" {
+		// The fix is named once for every review it applies to, after the
+		// summary.
+		if !slices.Contains(d.writable, p) {
+			d.writable = append(d.writable, p)
+		}
+		return reason
+	}
+	return reason + vetRemedy(err)
+}
+
+// report prints, after discard's summary, the sessions it left stopped and
+// the one command that clears group and other write from every job
+// directory niwa's check refused for it.
+func (d *discarder) report(source string) {
+	if len(d.leftStopped) > 0 {
+		fmt.Fprintf(d.out, "niwa watch: left stopped, still listed in claude agents: %s\n", strings.Join(d.leftStopped, ", "))
+	}
+	if len(d.writable) > 0 {
+		paths := make([]string, len(d.writable))
+		for i, p := range d.writable {
+			paths[i] = removal.ShellWord(removal.StripControls(removal.StripBidi(p)))
+		}
+		fmt.Fprintf(d.out, "niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, "+
+			"and a Claude Code daemon running under umask 0002 creates them that way. "+
+			"If nobody else has written to them, run chmod go-w %s (not recursive) and run niwa watch discard --source %s again\n",
+			strings.Join(paths, " "), source)
+	}
 }

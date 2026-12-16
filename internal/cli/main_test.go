@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/diskspace"
@@ -80,6 +81,15 @@ func TestMain(m *testing.M) {
 	// Every dispatch mints a fresh caller key; the suite's are fixed, so a
 	// test comparing two launches compares what it changed.
 	newCallerKey = func() (string, error) { return suiteCallerKey, nil }
+	// The same goes for niwa mode set's and niwa wait's caller: the suite
+	// places it as a person at a terminal, and a test about placement sets
+	// sessionCallerPlace itself.
+	sessionCallerPlace = func(string) attribution.Attribution { return suitePerson }
+	// The resumed hook takes its home from the account database, which here
+	// is the developer's real home. The suite's sandbox home stands in for
+	// it, read when the hook runs; a test about where it comes from sets
+	// resumedHookHomeDir itself.
+	resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil }
 	if os.Getenv(callerBindingHelperEnv) == "" {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
@@ -87,6 +97,10 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(runWithAgentStubs(m))
 }
+
+// suitePerson is the placement the suite gives niwa mode set's and niwa
+// wait's caller by default.
+var suitePerson = attribution.Attribution{Kind: attribution.Person, Evidence: "controlling terminal, no agent ancestor"}
 
 // suiteCallerKey is the caller key every dispatch in the suite mints.
 const suiteCallerKey = "5151515151515151515151515151515151515151515151515151515151515151"

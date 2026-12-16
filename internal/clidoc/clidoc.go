@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // The document kinds. Each command's success is its own kind, and every
@@ -67,6 +69,20 @@ const (
 	// KindStatePath is the session-state file a session should read, printed
 	// by niwa instance state-path.
 	KindStatePath = "niwa.instance.statepath/v1"
+
+	// The results of niwa release add, list, withdraw and log.
+	KindReleaseAdd      = "niwa.release.add/v1"
+	KindReleaseList     = "niwa.release.list/v1"
+	KindReleaseWithdraw = "niwa.release.withdraw/v1"
+	KindReleaseLog      = "niwa.release.log/v1"
+
+	// KindDestroy is the result of niwa destroy of one instance, and
+	// KindWorktreeDestroy that of niwa worktree destroy of one worktree.
+	KindDestroy         = "niwa.destroy/v1"
+	KindWorktreeDestroy = "niwa.worktree.destroy/v1"
+
+	// KindWatchDecide is the decision niwa watch decide --json prints.
+	KindWatchDecide = "niwa.watch.decide/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -93,18 +109,34 @@ func Kinds() []string {
 		KindRetire,
 		KindWatchStaged,
 		KindStatePath,
+		KindWatchDecide,
+		KindReleaseAdd,
+		KindReleaseList,
+		KindReleaseWithdraw,
+		KindReleaseLog,
+		KindDestroy,
+		KindWorktreeDestroy,
 	}
 }
 
 // Session is the identity of one session, the same eight fields in every
 // document that describes a session. A field niwa doesn't know is left out,
 // never guessed or sent empty. Fill it field by field from values that passed
-// Clean and their format check; never by copying a record.
+// Clean and their format check; never by copying a record. CurrentName and
+// HeldForPerson are not among the eight: only the documents named on them
+// fill them.
 type Session struct {
-	DispatchID    string `json:"dispatch_id,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	ShortID       string `json:"short_id,omitempty"`
-	SessionName   string `json:"session_name,omitempty"`
+	DispatchID  string `json:"dispatch_id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	ShortID     string `json:"short_id,omitempty"`
+	SessionName string `json:"session_name,omitempty"`
+	// CurrentName is the session's name as its agent records it now, which
+	// a person may have changed since dispatch (Claude Code's /rename);
+	// SessionName stays the dispatch-time name. Only niwa sessions fills it,
+	// from the session's Claude Code job entry, and leaves it out when that
+	// entry is gone or can't be read, holds no usable name, or the agent
+	// keeps no such name. It is never filled from SessionName.
+	CurrentName   string `json:"current_name,omitempty"`
 	InstanceName  string `json:"instance_name,omitempty"`
 	InstancePath  string `json:"instance_path,omitempty"`
 	WorkspaceRoot string `json:"workspace_root,omitempty"`
@@ -118,11 +150,13 @@ type Session struct {
 
 // HeldForPerson is a session's hold as a document shows it. Reason and SetAt
 // are left out when the hold's record can't be read, and Unreadable says so.
-// The reason is session-written text that passed Clean.
+// The reason is session-written text that passed Clean. Attribution is who
+// set the hold, left out on a hold recorded without one.
 type HeldForPerson struct {
-	Reason     string `json:"reason,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Reason      string                   `json:"reason,omitempty"`
+	SetAt       string                   `json:"set_at,omitempty"`
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unreadable  bool                     `json:"unreadable,omitempty"`
 }
 
 // The words a session's mode fact takes. SetBy is who set the current mode:
@@ -154,22 +188,36 @@ const (
 )
 
 // ModeFact is a session's current mode as a document shows it. When the
-// session's state record can't be read, only Unreadable is set.
+// session's state record can't be read, only Unreadable is set. Attribution
+// is who set the mode, as niwa placed them: the person or agent behind a
+// change, or dispatch's caller for the dispatch mode; it is left out when the
+// record holds none. Unverified marks a person's change recorded without
+// one, before niwa placed callers: it still reads as a person's.
 type ModeFact struct {
-	Value      string `json:"value,omitempty"`
-	SetBy      string `json:"set_by,omitempty"`
-	Via        string `json:"via,omitempty"`
-	SetAt      string `json:"set_at,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Unreadable bool   `json:"unreadable,omitempty"`
+	Value       string                   `json:"value,omitempty"`
+	SetBy       string                   `json:"set_by,omitempty"`
+	Via         string                   `json:"via,omitempty"`
+	SetAt       string                   `json:"set_at,omitempty"`
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+	Unverified  bool                     `json:"unverified,omitempty"`
+	Reason      string                   `json:"reason,omitempty"`
+	Unreadable  bool                     `json:"unreadable,omitempty"`
 }
 
 // Activity is when a person was last active in a session. At is set with State
 // at, Reason with State unknown.
+//
+// LastUnattributedAt is a second fact beside it: when the latest unattributed
+// turn landed, a human-labelled turn a resume claimed, which niwa can't tell
+// a person from an agent for. It is left out when there is none, and when
+// niwa can't tell, in which case UnattributedReason holds one of the activity
+// reason words.
 type Activity struct {
-	State  string `json:"state"`
-	At     string `json:"at,omitempty"`
-	Reason string `json:"reason,omitempty"`
+	State              string `json:"state"`
+	At                 string `json:"at,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	LastUnattributedAt string `json:"last_unattributed_at,omitempty"`
+	UnattributedReason string `json:"unattributed_reason,omitempty"`
 }
 
 // SessionFacts is the niwa.session.facts/v1 document. Wait is the session's
@@ -218,6 +266,31 @@ type Loss struct {
 	// and from the programs the scan asks; it passed Clean, and is left out
 	// when it didn't.
 	Detail string `json:"detail,omitempty"`
+}
+
+// Released is one item a release let go: a branch or detached HEAD whose
+// commits a removal would otherwise have kept or listed as a loss. A
+// released item is never also in losses.
+type Released struct {
+	// Repo is the repository's path inside the instance.
+	Repo string `json:"repo"`
+
+	// Kind is branch or detached.
+	Kind string `json:"kind"`
+
+	// Name is the branch, or the worktree whose detached HEAD it is.
+	Name string `json:"name"`
+
+	// Commit is the commit the release was pinned to.
+	Commit string `json:"commit"`
+
+	// Proof is the pull request the release names.
+	Proof string `json:"proof"`
+
+	// Check is checked when the forge confirmed the proof and unchecked
+	// otherwise; Cause then says why it couldn't.
+	Check string `json:"check"`
+	Cause string `json:"cause,omitempty"`
 }
 
 // RecordOutcome is what happened to one of a session's records.
@@ -298,9 +371,14 @@ type WatchPass struct {
 	Deferred            int    `json:"deferred"`
 	// HeldByLimit is how many new requests the daily staging limit held;
 	// left out when zero.
-	HeldByLimit  int    `json:"held_by_limit,omitempty"`
-	WaitingSince string `json:"waiting_since,omitempty"`
-	Scheduled    bool   `json:"scheduled"`
+	HeldByLimit int `json:"held_by_limit,omitempty"`
+	// LaunchRefused is how many review launches Claude Code refused, and
+	// LaunchRetryWaiting how many PRs waited out an earlier refusal's
+	// backoff; each left out when zero.
+	LaunchRefused      int    `json:"launch_refused,omitempty"`
+	LaunchRetryWaiting int    `json:"launch_retry_waiting,omitempty"`
+	WaitingSince       string `json:"waiting_since,omitempty"`
+	Scheduled          bool   `json:"scheduled"`
 }
 
 // WatchScheduleOrphan is a niwa-named unit with no install record.

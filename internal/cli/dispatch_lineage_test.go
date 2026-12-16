@@ -275,6 +275,51 @@ func TestUserSettingsAttributesLocatesTheFile(t *testing.T) {
 	}
 }
 
+// TestUserSettingsAttributesReadsARelativeOverrideAsUnset (niwa#983): Claude
+// Code's CLAUDE_CONFIG_DIR set to a value that isn't an absolute path is read
+// as unset, the shared helper's rule, so the home file is read. A settings
+// file sitting at that relative path under niwa's own working directory is
+// never read.
+func TestUserSettingsAttributesReadsARelativeOverrideAsUnset(t *testing.T) {
+	spec := claudeLaunchSpec()
+	if spec.Lineage.SettingsHomeEnv != "CLAUDE_CONFIG_DIR" {
+		t.Fatalf("claude's settings home variable = %q, want CLAUDE_CONFIG_DIR", spec.Lineage.SettingsHomeEnv)
+	}
+	home := t.TempDir()
+	writeSettings(t, filepath.Join(append([]string{home}, spec.Lineage.SettingsHomePath...)...), `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=home"}}`)
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	writeSettings(t, filepath.Join(cwd, "rel-config"), `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=cwd"}}`)
+	absolute := t.TempDir()
+	writeSettings(t, absolute, `{"env":{"OTEL_RESOURCE_ATTRIBUTES":"from=override"}}`)
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{"unset", "", "from=home"},
+		{"blank", "   ", "from=home"},
+		{"absolute", absolute, "from=override"},
+		{"absolute with a trailing slash", absolute + "/", "from=override"},
+		{"relative", "rel-config", "from=home"},
+		{"dot relative", "./rel-config", "from=home"},
+		{"leading tilde", "~/rel-config", "from=home"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := func(k string) string {
+				if k == "CLAUDE_CONFIG_DIR" {
+					return tc.value
+				}
+				return ""
+			}
+			if v, err := userSettingsAttributes(spec, home, getenv); err != nil || v != tc.want {
+				t.Fatalf("CLAUDE_CONFIG_DIR=%q: got %q %v, want %q", tc.value, v, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestUserSettingsAttributesAbsentCases(t *testing.T) {
 	noEnv := func(string) string { return "" }
 	home := t.TempDir()

@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -20,7 +23,27 @@ import (
 // goneJudgement is what judgeGoneWorktree decided for a destroy that goes on.
 type goneJudgement struct {
 	gone, branchAbsent, repoAbsent bool
+	// record is the removal record written for the items a release let go,
+	// in the store of the workspace at root; empty when none was.
+	root, record string
+	// released is every item a release let go, which the record names.
+	released []release.Release
 }
+
+// goneKeepRefusal is a keep of judgeGoneWorktree that has a reason word of
+// its own for the niwa.refusal/v1 document. Its text and exit code are the
+// wrapped error's.
+type goneKeepRefusal struct {
+	err  error
+	word string
+}
+
+func (e *goneKeepRefusal) Error() string { return e.err.Error() }
+
+func (e *goneKeepRefusal) Unwrap() error { return e.err }
+
+// RefusalReason is the word emitRefusalIfJSON puts in the document.
+func (e *goneKeepRefusal) RefusalReason() string { return e.word }
 
 // judgeGoneWorktree runs before a forced `niwa worktree destroy` of one
 // session, on the --by-path route too. It acts only when the destroy is
@@ -109,18 +132,64 @@ func judgeGoneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) (gone
 	}
 	ctx, cancel := context.WithTimeout(ctx, passDeadline)
 	defer cancel()
-	absent, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, removalPolicy(cfg, env))
+	// The instance's releases, read from niwa's host store and bound to the
+	// creation time the instance's state records. One that can't be read
+	// is no release, so the judgement keeps what it finds.
+	var created time.Time
+	var releases release.Set
+	if c, err := removal.InstanceCreated(instanceRoot); err == nil {
+		created = c
+		releases = release.Load(userHomeDir(), class.WorkspaceRoot, filepath.Base(instanceRoot), created)
+	}
+	absent, released, why := env.BranchHeld(ctx, instanceRoot, repoDir, branch, st.WorktreePath, releases, removalPolicy(cfg, env))
 	if why != "" {
 		return goneJudgement{}, keep(why)
+	}
+	judged := goneJudgement{gone: true, branchAbsent: absent}
+	if len(released) > 0 {
+		// The removal record of what a release lets go, written before
+		// anything is deleted. A write that fails keeps the branch and the
+		// record Active; a delete that fails after it takes the record back
+		// (destroyOneWorktree).
+		rec, err := writeRemovalRecord(class.WorkspaceRoot, release.Removal{
+			Instance:      filepath.Base(instanceRoot),
+			Created:       created,
+			WorkspaceRoot: class.WorkspaceRoot,
+			RemovedAt:     time.Now(),
+			Released:      released,
+		}, instanceRoot)
+		if err != nil {
+			reason := removalRecordUnwritten + ": the removal record of the released items couldn't be written: " + err.Error()
+			return goneJudgement{}, &goneKeepRefusal{
+				err:  keep(reason),
+				word: removalRecordUnwritten,
+			}
+		}
+		judged.root, judged.record, judged.released = class.WorkspaceRoot, rec, released
+		for _, r := range released {
+			fmt.Fprintf(stderr, "worktree %s for session %s is already gone; released %s %s in %s at %s on %s\n",
+				path, id, r.Item.Kind, removal.ScrubEvidence(r.Item.Name, 200), removal.ScrubEvidence(r.Item.Repo, 200), r.Commit, removal.ScrubEvidence(r.Proof, 400))
+		}
 	}
 	if absent {
 		fmt.Fprintf(stderr, "worktree %s for session %s is already gone; branch already absent: %s, so there is nothing to delete\n",
 			path, id, name)
-		return goneJudgement{gone: true, branchAbsent: true}, nil
+		return judged, nil
 	}
-	fmt.Fprintf(stderr, "worktree %s for session %s is already gone; its proof remotes hold branch %s, so it is deleted\n",
-		path, id, name)
-	return goneJudgement{gone: true}, nil
+	holder := "its proof remotes hold"
+	if len(released) > 0 {
+		holder = "its proof remotes and its releases hold"
+	}
+	fmt.Fprintf(stderr, "worktree %s for session %s is already gone; %s branch %s, so it is deleted\n",
+		path, id, holder, name)
+	return judged, nil
+}
+
+// takeBackGoneRecord drops the removal record judgeGoneWorktree wrote, for a
+// destroy that then deleted nothing after all, so the log shows no removal
+// that didn't happen. A failure is said on w.
+func takeBackGoneRecord(w io.Writer, j goneJudgement) {
+	takeBackRemovalRecord(w, j.root, j.record)
 }
 
 // repoAbsentFromInstance returns "" only when repo is positively absent from

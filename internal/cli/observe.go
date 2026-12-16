@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -303,6 +305,10 @@ var observeArmCmd = &cobra.Command{
 	Short: "Turn the session watcher's acting on for this host",
 	Long: `Turn the session watcher's acting on for this host.
 
+Arming is a person's decision. arm refuses, writing nothing, unless niwa
+places its caller as a person at a terminal, outside every agent session.
+An agent that wants the watcher armed asks a person to arm it.
+
 arm scores the record once, as niwa observe summary does, and refuses
 unless all four accuracy conditions hold, naming each one that fails. It
 also refuses without --guard-reads-wake-record, your statement that
@@ -312,11 +318,15 @@ record, and disarm if it stops reading it: a woken worker could otherwise
 open a question the guard lets through as a typed turn. Don't arm a host
 whose dispatched workers run without sandbox write restrictions either.
 
-On success arm writes ~/.niwa/observer/armed, readable by you only, naming
-who armed the host: your operating-system user and the principal niwa's
-global config declares, when it declares one. arm refuses when it can't
-name the user. Every
-pass reads it, and once a day the watcher scores the record again: when a
+When the record and the flag pass, arm shows a code on the controlling
+terminal and goes on only once you type it. Then it writes
+~/.niwa/observer/armed, readable by you only, naming who armed the host:
+your operating-system user, the principal niwa's global config declares,
+when it declares one, and that niwa placed you as a person. arm refuses
+when it can't name the user. Every pass reads the marker, and one that
+doesn't record a person (a marker written before niwa recorded who armed
+it as a person among them) leaves acting off until a person arms the host
+again. Once a day the watcher scores the record again: when a
 condition no longer holds it removes the marker itself and records a
 decision line with reason "disarmed" naming the condition.
 
@@ -339,11 +349,16 @@ who armed the host.`,
 		if err != nil {
 			return err
 		}
+		place := observeArmPlace()
+		if err := armRefusalFor(place); err != nil {
+			return err
+		}
 		by, err := observeArmedBy()
 		if err != nil {
 			return err
 		}
-		a, err := observe.Arm(home, observeArmGuard, by, time.Now())
+		by.Attribution = place
+		a, err := observe.Arm(home, observeArmGuard, by, confirmArm, time.Now())
 		if err != nil {
 			return err
 		}
@@ -358,7 +373,9 @@ var observeDisarmCmd = &cobra.Command{
 	Long: `Turn the session watcher's acting off for this host.
 
 disarm removes ~/.niwa/observer/armed. The next pass records would-act
-where it would have acted. A host that isn't armed is left as it is.`,
+where it would have acted. A host that isn't armed is left as it is.
+Unlike arm, disarm is open to every caller, an agent session included,
+since turning acting off only holds sessions where they are.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -420,7 +437,8 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
 // Transcript names a session's transcript the way attach names it; JobsDir
-// and DaemonLog are the runner's files under the home directory. Unstick is
+// and DaemonLog are the runner's files in Claude Code's config directory,
+// under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
@@ -438,7 +456,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		},
 		JobsDir:     jobsDir,
 		SessionsDir: statusRecordsDirFor(home),
-		DaemonLog:   runner.DaemonLog(home),
+		DaemonLog:   runner.DaemonLog(home, os.Getenv),
 		FillIn:      observerFillIn(home),
 		Facts:       observerFacts,
 		// Whether a PermissionRequest hook among the session's recorded
@@ -465,6 +483,42 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// The alert sender (observe_alert.go). It reads the route at each
 		// send; with no route the watcher never calls it.
 		Send: observerSend(home),
+	}
+}
+
+// observeArmPlace places the caller of niwa observe arm. Arming is a host's
+// act, not a workspace's, so it names no workspace root: arm needs only
+// whether the caller is a person, and any caller key places an agent whether
+// or not a mapping identifies its session. A variable so a test can place
+// its caller.
+var observeArmPlace = func() attribution.Attribution { return callerplace.Place("") }
+
+// armRefusalFor is the refusal for a caller that isn't a person, or nil for a
+// person. The text names what placed the caller and, for an agent, tells it
+// to ask a person; it doesn't describe how a caller would read as one.
+func armRefusalFor(a attribution.Attribution) error {
+	switch a.Kind {
+	case attribution.Person:
+		return nil
+	case attribution.Agent:
+		return fmt.Errorf("acting stays off: arming the session watcher is a person's decision, and this runs in an agent session (%s); ask a person to arm it; nothing was written", a.Evidence)
+	}
+	return fmt.Errorf("acting stays off: arming the session watcher is a person's decision, and niwa can't place this caller as a person at a terminal (%s); nothing was written", a.Evidence)
+}
+
+// confirmArm asks the person at the controlling terminal to type the code
+// before the marker is written.
+func confirmArm() error {
+	show := "arming turns the session watcher's acting on for this host: where its decision table ends in acting, it stops and wakes dispatched sessions."
+	switch err := confirmOnTerminal(show, "arm the session watcher"); {
+	case err == nil:
+		return nil
+	case errors.Is(err, errNoTerminal):
+		return errors.New("acting stays off: arming needs a code typed at the terminal, and there is no controlling terminal; nothing was written")
+	case errors.Is(err, errNotConfirmed):
+		return errors.New("acting stays off: the code typed didn't match; nothing was written")
+	default:
+		return fmt.Errorf("acting stays off: %w", err)
 	}
 }
 
@@ -512,7 +566,8 @@ const verbObserve = "observe"
 // mode (set_by not-recorded) reads interactive, and an unreadable mode reads
 // unreadable. A wait of null is no hold, an object a hold, and an unreadable
 // one unreadable. Activity at a time gives that time, none gives the zero
-// time, and unknown, for any reason, reads unreadable.
+// time, and unknown, for any reason, reads unreadable. The last unattributed
+// turn reads the same way (unattributedFact).
 func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
 	var f observe.SessionFacts
 	if !d.Mode.Unreadable && d.Mode.Value != "" {
@@ -532,7 +587,26 @@ func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
 			f.LastPersonActivity = observe.Fact[time.Time]{Value: at, OK: true}
 		}
 	}
+	f.LastUnattributedActivity = unattributedFact(d.Activity)
 	return f
+}
+
+// unattributedFact is the observer's form of a session's last unattributed
+// turn. A reason means niwa couldn't tell, and a time that doesn't parse
+// can't be trusted: both read unreadable, which gives cant-tell. Neither
+// field means the read found no unattributed turn.
+func unattributedFact(a clidoc.Activity) observe.Fact[time.Time] {
+	switch {
+	case a.UnattributedReason != "":
+		return observe.Fact[time.Time]{}
+	case a.LastUnattributedAt == "":
+		return observe.Fact[time.Time]{OK: true}
+	}
+	at, err := time.Parse(time.RFC3339, a.LastUnattributedAt)
+	if err != nil {
+		return observe.Fact[time.Time]{}
+	}
+	return observe.Fact[time.Time]{Value: at, OK: true}
 }
 
 // fillInDispatchID is the dispatch id a filled-in marker carries when no

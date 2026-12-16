@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/filelock"
 )
@@ -33,17 +34,22 @@ import (
 // takes the mode from the launch record, so a session dispatched before this
 // store existed reads without anything being written for it.
 
-// SessionStateSchema is the schema this niwa writes. Every write produces a
-// file of this schema.
+// SessionStateSchema is the first schema, which every write produces while
+// the file holds no fact that needs v2.
 const SessionStateSchema = "niwa.session-state/v1"
 
-// SessionStateSchemaV2 is the next schema, which a later niwa writes when a
-// fact needs one of its fields: an agent's change with a via, an
-// outside-resume ledger entry, an attribution on the mode. This niwa reads it
-// but never writes it, and refuses any write to a file of it (see
-// ErrSessionStateNewer), so a newer niwa's record is never overwritten or set
-// aside by an older one.
+// SessionStateSchemaV2 is the schema a write produces when the file holds a
+// fact only v2 has a field for: an attribution on the mode, a via on an
+// agent's change, or an outside-resume ledger entry (see needsV2). A file
+// that holds none of them is written as v1, so the niwa releases before this
+// one that read only v1 keep writing it. A release that reads v2 but doesn't
+// write it refuses any write to a v2 file rather than setting it aside, and
+// so is the floor for a downgrade.
 const SessionStateSchemaV2 = "niwa.session-state/v2"
+
+// sessionStateSchemaNewest is the newest schema this niwa writes. A write
+// against a file of a later one is refused (see ErrSessionStateNewer).
+const sessionStateSchemaNewest = SessionStateSchemaV2
 
 // sessionStateSchemaPrefix is what every session-state schema starts with,
 // followed by its version number.
@@ -63,7 +69,9 @@ const (
 	ModeSetByAgent  = "agent"
 )
 
-// How a person's mode change arrived.
+// How a mode change arrived: from outside any session, or in a turn a person
+// typed in the session. A v1 file gives it only on a person's change; a v2
+// file can give an agent's change in-session-turn.
 const (
 	ModeViaOutside       = "outside"
 	ModeViaInSessionTurn = "in-session-turn"
@@ -78,25 +86,36 @@ var sessionStateLockTimeout = 5 * time.Second
 var ErrSessionStateNoChange = errors.New("no change to the session state")
 
 // ErrSessionStateNewer is wrapped by the error a write returns when the file
-// on disk has a schema newer than SessionStateSchema. The write is refused and
-// the file is left byte for byte as it was: writing it as v1 would drop the
-// newer fields, and setting it aside would lose the mode it records.
+// on disk has a schema newer than any this niwa writes. The write is refused
+// and the file is left byte for byte as it was: writing it in an older schema
+// would drop the newer fields, and setting it aside would lose the mode it
+// records.
 var ErrSessionStateNewer = errors.New("the session state's schema is newer than the one this niwa writes")
 
 // ErrSessionStateBusy wraps a failure to take a session's state lock: another
 // writer held it past the timeout, or the platform has no file locking.
 var ErrSessionStateBusy = errors.New("the session state is locked by another writer")
 
-// ModeFact is a session's current mode as a change recorded it. A v2 file's
-// mode can also carry an attribution object; this niwa reads past it, and
-// since it never writes to a v2 file, never drops it.
+// ModeFact is a session's current mode as a change recorded it.
 type ModeFact struct {
 	Value string `json:"value"`
 	SetBy string `json:"set_by"`
-	// Via is how a person's change arrived; empty for an agent's in a v1
-	// file. A v2 file can give an agent's change via in-session-turn.
+	// Via is how the change arrived. A person's change always gives one; an
+	// agent's gives in-session-turn or nothing, and only in a v2 file.
 	Via   string    `json:"via,omitempty"`
 	SetAt time.Time `json:"set_at"`
+	// Attribution is who made the change, as niwa placed the caller. Nil on
+	// a fact written before niwa placed callers: such a person's fact reads
+	// as a person's, unverified (see Unverified). Only a v2 file carries one,
+	// and its kind matches SetBy.
+	Attribution *attribution.Attribution `json:"attribution,omitempty"`
+}
+
+// Unverified reports whether m is a person's change with no attribution:
+// one niwa recorded from the caller's environment, before it placed callers.
+// It still reads as a person's, and is shown with the word "unverified".
+func (m ModeFact) Unverified() bool {
+	return m.SetBy == ModeSetByPerson && m.Attribution == nil
 }
 
 // The kinds of prompt a ledger entry records: a retask, a watch continuation
@@ -111,12 +130,14 @@ const (
 	LedgerKindObserve       = "observe"
 )
 
-// LedgerKindOutsideResume is the ledger kind a later niwa records when a
-// session is resumed from outside niwa. It appears only in a v2 file: this
-// niwa reads it there and never writes it.
+// LedgerKindOutsideResume is the ledger kind recorded when a session is
+// resumed from outside niwa. It appears only in a v2 file, so appending one
+// moves the file to v2.
 const LedgerKindOutsideResume = "outside-resume"
 
-// MaxLedgerEntries is how many ledger entries niwa keeps: the newest ones.
+// MaxLedgerEntries is how many of its own ledger entries niwa keeps: the
+// newest ones. Outside-resume entries are bounded apart from it
+// (AppendOutsideResume).
 // A file another writer left longer still reads; niwa's next append trims it.
 const MaxLedgerEntries = 32
 
@@ -140,25 +161,62 @@ type LedgerActor struct {
 	ArmedByPrincipal string `json:"armed_by_principal,omitempty"`
 }
 
-// ValidLedgerKind reports whether kind is one of the four ledger kinds this
-// niwa writes.
+// ValidLedgerKind reports whether kind is one of the ledger kinds this niwa
+// writes: the four a v1 file holds, and outside-resume, which only a v2 file
+// holds.
 func ValidLedgerKind(kind string) bool {
 	switch kind {
-	case LedgerKindRetask, LedgerKindWatchContinue, LedgerKindResume, LedgerKindObserve:
+	case LedgerKindRetask, LedgerKindWatchContinue, LedgerKindResume, LedgerKindObserve, LedgerKindOutsideResume:
 		return true
 	}
 	return false
 }
 
+// needsV2 reports whether st holds a fact only v2 has a field for: an
+// attribution on the mode, a via on an agent's change, an outside-resume
+// ledger entry, or a checkpoint's last unattributed turn. The last keeps a
+// niwa that reads v2 but doesn't write it from rewriting the checkpoint
+// without it.
+func needsV2(st SessionState) bool {
+	if m := st.Mode; m != nil && (m.Attribution != nil || (m.SetBy == ModeSetByAgent && m.Via != "")) {
+		return true
+	}
+	if cp := st.Checkpoint; cp != nil && cp.LastUnattributedAt != nil {
+		return true
+	}
+	if st.HookEvictedThrough != nil {
+		return true
+	}
+	for _, e := range st.Ledger {
+		if e.Kind == LedgerKindOutsideResume {
+			return true
+		}
+	}
+	return false
+}
+
+// schemaFor is the schema a write of st produces: v2 exactly when st holds a
+// fact that needs it, and v1 otherwise, so a file moves to v2 only when it
+// gains such a fact.
+func schemaFor(st SessionState) string {
+	if needsV2(st) {
+		return SessionStateSchemaV2
+	}
+	return SessionStateSchema
+}
+
 // Checkpoint is the activity a writing command resolved from the session's
 // transcript, saved so a later read whose 8 MiB tail no longer reaches the
 // person's last turn still knows it. LastPersonAt is nil when the command
-// found no person's activity at all; ScannedSize is the transcript's size
-// when it was scanned, and At is when the checkpoint was saved.
+// found no person's activity at all; LastUnattributedAt, likewise, when it
+// found no unattributed turn (one a resume claimed), and only a v2 file
+// carries it. ScannedSize is the transcript's size when it was scanned, and
+// At is when the checkpoint was saved.
 type Checkpoint struct {
-	LastPersonAt *time.Time `json:"last_person_at,omitempty"`
-	ScannedSize  int64      `json:"scanned_size"`
-	At           time.Time  `json:"at"`
+	LastPersonAt       *time.Time `json:"last_person_at,omitempty"`
+	LastUnattributedAt *time.Time `json:"last_unattributed_at,omitempty"`
+	ScannedSize        int64      `json:"scanned_size"`
+	At                 time.Time  `json:"at"`
 }
 
 // SessionState is the session-state file. Mode is nil until someone changes
@@ -173,6 +231,13 @@ type SessionState struct {
 	Mode       *ModeFact     `json:"mode,omitempty"`
 	Ledger     []LedgerEntry `json:"ledger,omitempty"`
 	Checkpoint *Checkpoint   `json:"checkpoint,omitempty"`
+	// HookEvictedThrough is the newest time of an outside-resume entry the
+	// ledger dropped without proof that no turn's reading rested on it
+	// (AppendOutsideResume's backstop), or nil when none was. Readers take
+	// every turn no entry claims, dated at or before it plus the claim
+	// window, as unattributed, so a dropped entry's turn never reads as a
+	// person's. Only a v2 file carries it.
+	HookEvictedThrough *time.Time `json:"hook_evicted_through,omitempty"`
 }
 
 // SessionStateDir is the session-state directory under root.
@@ -215,22 +280,23 @@ func sessionStateSchemaVersion(schema string) (int, bool) {
 }
 
 // newerSessionStateSchema reports whether schema is a session-state schema
-// newer than the one this niwa writes.
+// newer than any this niwa writes.
 func newerSessionStateSchema(schema string) bool {
 	n, ok := sessionStateSchemaVersion(schema)
-	writes, _ := sessionStateSchemaVersion(SessionStateSchema)
+	writes, _ := sessionStateSchemaVersion(sessionStateSchemaNewest)
 	return ok && n > writes
 }
 
 // refuseNewerSessionState is the error a write returns for a file whose
-// schema is newer than the one this niwa writes. It names the schema.
+// schema is newer than any this niwa writes. It names the schema.
 func refuseNewerSessionState(schema string) error {
-	return fmt.Errorf("%w: the file is %s and this niwa writes %s, so it was left as it is; upgrade niwa to change it", ErrSessionStateNewer, schema, SessionStateSchema)
+	return fmt.Errorf("%w: the file is %s and this niwa writes up to %s, so it was left as it is; upgrade niwa to change it", ErrSessionStateNewer, schema, sessionStateSchemaNewest)
 }
 
 // checkSessionState reports why st can't be sessionID's state, or nil. It
 // takes a v1 or a v2 file, and holds each to its own schema: a v1 file can't
-// carry a v2 field, so no write, which always produces v1, can carry one.
+// carry a v2 field. A write sets the schema from what the state holds
+// (schemaFor) before it checks, so it never fails here for the schema.
 func checkSessionState(st SessionState, sessionID string) error {
 	var v2 bool
 	switch st.Schema {
@@ -262,13 +328,32 @@ func checkSessionState(st SessionState, sessionID string) error {
 		if m.SetAt.IsZero() {
 			return errors.New("the session state's mode has no set_at")
 		}
+		if a := m.Attribution; a != nil {
+			if !v2 {
+				return errors.New("the session state's mode has an attribution, which only v2 carries")
+			}
+			if err := a.Check(ValidSessionID); err != nil {
+				return fmt.Errorf("the session state's mode: %w", err)
+			}
+			if string(a.Kind) != m.SetBy {
+				return errors.New("the session state's mode has an attribution of another kind than its set_by")
+			}
+		}
 	}
 	for _, e := range st.Ledger {
-		if !ValidLedgerKind(e.Kind) && (!v2 || e.Kind != LedgerKindOutsideResume) {
+		if !ValidLedgerKind(e.Kind) || (!v2 && e.Kind == LedgerKindOutsideResume) {
 			return errors.New("the session state's ledger holds an entry of no known kind")
 		}
 		if e.At.IsZero() {
 			return errors.New("the session state's ledger holds an entry with no at")
+		}
+	}
+	if w := st.HookEvictedThrough; w != nil {
+		if !v2 {
+			return errors.New("the session state has a hook_evicted_through, which only v2 carries")
+		}
+		if w.IsZero() {
+			return errors.New("the session state has an empty hook_evicted_through")
 		}
 	}
 	if cp := st.Checkpoint; cp != nil {
@@ -280,6 +365,14 @@ func checkSessionState(st SessionState, sessionID string) error {
 		}
 		if cp.LastPersonAt != nil && cp.LastPersonAt.IsZero() {
 			return errors.New("the session state's checkpoint has an empty last_person_at")
+		}
+		if u := cp.LastUnattributedAt; u != nil {
+			if !v2 {
+				return errors.New("the session state's checkpoint has a last_unattributed_at, which only v2 carries")
+			}
+			if u.IsZero() {
+				return errors.New("the session state's checkpoint has an empty last_unattributed_at")
+			}
 		}
 	}
 	return nil
@@ -347,8 +440,10 @@ func readSessionStateFile(root, sessionID string) (SessionState, string, error) 
 // file and rename, as a 0600 file in 0700 directories. holder names the
 // writer in the lock file.
 //
-// A file whose schema is newer than SessionStateSchema, v2 included, is never
-// written: the update is refused, before fn runs, with an error wrapping
+// The file is written as v1 or v2, whichever what fn leaves needs
+// (schemaFor): it moves to v2 only when it gains a fact that needs v2, and a
+// v2 file left with none goes back to v1. A file whose schema is newer than
+// v2 is never written: the update is refused, before fn runs, with an error wrapping
 // ErrSessionStateNewer, and the file is left byte for byte as it was. A
 // missing file starts from an empty state. Any other file that fails its
 // strict read is renamed aside to <id>.json.unreadable and the update starts
@@ -361,6 +456,13 @@ func readSessionStateFile(root, sessionID string) (SessionState, string, error) 
 // The lock is waited for up to sessionStateLockTimeout; an error wrapping
 // ErrSessionStateBusy says it wasn't taken. Readers never lock.
 func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn func(*SessionState) error) (SessionState, error) {
+	return updateSessionState(ctx, root, sessionID, holder, false, fn)
+}
+
+// updateSessionState is UpdateSessionState. With keepUnreadable, a file that
+// fails its strict read is left as it is and its read error returned, before
+// fn runs, instead of being set aside.
+func updateSessionState(ctx context.Context, root, sessionID, holder string, keepUnreadable bool, fn func(*SessionState) error) (SessionState, error) {
 	path, err := SessionStatePath(root, sessionID)
 	if err != nil {
 		return SessionState{}, err
@@ -380,11 +482,13 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 	case err == nil:
 	case errors.Is(err, fs.ErrNotExist):
 		st = SessionState{}
+	case keepUnreadable:
+		return SessionState{}, err
 	default:
 		unreadable = true
 		st = SessionState{}
 	}
-	st.Schema = SessionStateSchema
+	st.Schema = schemaFor(st)
 	st.SessionID = sessionID
 	current := st
 	if fn != nil {
@@ -401,7 +505,7 @@ func UpdateSessionState(ctx context.Context, root, sessionID, holder string, fn 
 			st = current
 		}
 	}
-	st.Schema = SessionStateSchema
+	st.Schema = schemaFor(st)
 	st.SessionID = sessionID
 	if err := checkSessionState(st, sessionID); err != nil {
 		return SessionState{}, err
@@ -459,13 +563,18 @@ func RefreshCheckpoint(ctx context.Context, root, sessionID, holder string, fn f
 		at := cp.LastPersonAt.UTC()
 		cp.LastPersonAt = &at
 	}
+	if cp.LastUnattributedAt != nil {
+		at := cp.LastUnattributedAt.UTC()
+		cp.LastUnattributedAt = &at
+	}
 	// A checkpoint that says what the saved one says, over the same bytes,
 	// adds nothing; the file is left as it was rather than rewritten for a
 	// newer at.
-	if old := st.Checkpoint; old != nil && old.ScannedSize == cp.ScannedSize && sameTimePtr(old.LastPersonAt, cp.LastPersonAt) {
+	if old := st.Checkpoint; old != nil && old.ScannedSize == cp.ScannedSize && sameTimePtr(old.LastPersonAt, cp.LastPersonAt) && sameTimePtr(old.LastUnattributedAt, cp.LastUnattributedAt) {
 		return nil
 	}
 	st.Checkpoint = &cp
+	st.Schema = schemaFor(st)
 	if err := checkSessionState(st, sessionID); err != nil {
 		return err
 	}
@@ -496,15 +605,136 @@ func AppendSessionLedgerBy(ctx context.Context, root, sessionID, holder, kind st
 	if !ValidLedgerKind(kind) {
 		return fmt.Errorf("%q is not a ledger kind", kind)
 	}
-	_, err := UpdateSessionState(ctx, root, sessionID, holder, func(st *SessionState) error {
-		st.Ledger = append(st.Ledger, LedgerEntry{At: at.UTC(), Kind: kind, By: by})
-		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
-		if n := len(st.Ledger); n > MaxLedgerEntries {
-			st.Ledger = slices.Clone(st.Ledger[n-MaxLedgerEntries:])
+	_, err := UpdateSessionState(ctx, root, sessionID, holder, appendLedgerEntry(LedgerEntry{At: at.UTC(), Kind: kind, By: by}))
+	return err
+}
+
+// AppendOutsideResume records, under sessionID's state lock, an
+// outside-resume ledger entry dated at: the session was resumed, by niwa or
+// by anyone else. The file moves to v2. Unlike AppendSessionLedger it never
+// sets an unreadable file aside: the entry comes from a hook that fires on
+// every resume, and setting the file aside would drop the mode a person set,
+// so a file that fails its strict read is left as it is and its error
+// returned. A newer schema is refused as every write refuses it.
+//
+// Anyone who can run the hook can call it, so it limits what a run of calls
+// can do to the ledger without ever dropping an entry a turn's reading rests
+// on. An entry is skipped when the ledger's newest entry is an outside-resume
+// entry less than OutsideResumeSpacing before it: the kept entry is earlier,
+// has no niwa entry after it, and so claims the same next turn the skipped
+// one would have, which still reads unattributed. Hook entries don't count
+// toward MaxLedgerEntries, so they never push niwa's own entries out. Once
+// the entry is added, spent, when not nil, is asked which ledger entries can
+// go (activity.Spent over the session's transcript: hook entries whose window
+// has passed and whose removal changes no turn's reading), and those go.
+//
+// Past MaxOutsideResumeEntries hook entries, which spent pruning keeps a
+// session from reaching unless its transcript can't be read (or spent is
+// nil), the oldest hook entries go without that proof, and
+// HookEvictedThrough moves up to the newest of them. Readers then take every
+// turn no entry claims, dated up to it plus the claim window, as
+// unattributed, so whatever a caller controls, a dropped entry's turn never
+// reads as a person's.
+func AppendOutsideResume(ctx context.Context, root, sessionID, holder string, at time.Time, spent func(SessionState) []bool) error {
+	_, err := updateSessionState(ctx, root, sessionID, holder, true, appendOutsideResumeEntry(at.UTC(), spent))
+	return err
+}
+
+// OutsideResumeSpacing is the least time between two outside-resume entries
+// with nothing between them; a closer one is skipped.
+const OutsideResumeSpacing = 5 * time.Second
+
+// MaxOutsideResumeEntries is the most outside-resume entries the ledger
+// keeps, a backstop for a session whose spent entries can't be found.
+const MaxOutsideResumeEntries = 256
+
+// appendOutsideResumeEntry is the update AppendOutsideResume makes. A skipped
+// entry leaves the state unchanged, so nothing is written.
+func appendOutsideResumeEntry(at time.Time, spent func(SessionState) []bool) func(*SessionState) error {
+	return func(st *SessionState) error {
+		if n := len(st.Ledger); n > 0 {
+			last := st.Ledger[n-1]
+			if last.Kind == LedgerKindOutsideResume && !at.Before(last.At) && at.Sub(last.At) < OutsideResumeSpacing {
+				return ErrSessionStateNoChange
+			}
+		}
+		if err := appendLedgerEntry(LedgerEntry{At: at, Kind: LedgerKindOutsideResume})(st); err != nil {
+			return err
+		}
+		if spent != nil {
+			view := *st
+			view.Ledger = slices.Clone(st.Ledger)
+			if drop := spent(view); len(drop) == len(st.Ledger) {
+				kept := st.Ledger[:0:0]
+				for i, e := range st.Ledger {
+					if drop[i] && e.Kind == LedgerKindOutsideResume && !e.At.Equal(at) {
+						continue
+					}
+					kept = append(kept, e)
+				}
+				st.Ledger = kept
+			}
+		}
+		count := 0
+		for _, e := range st.Ledger {
+			if e.Kind == LedgerKindOutsideResume {
+				count++
+			}
+		}
+		if count > MaxOutsideResumeEntries {
+			drop := count - MaxOutsideResumeEntries
+			kept := st.Ledger[:0:0]
+			for _, e := range st.Ledger {
+				if drop > 0 && e.Kind == LedgerKindOutsideResume {
+					drop--
+					if w := st.HookEvictedThrough; w == nil || e.At.After(*w) {
+						evicted := e.At.UTC()
+						st.HookEvictedThrough = &evicted
+					}
+					continue
+				}
+				kept = append(kept, e)
+			}
+			st.Ledger = kept
 		}
 		return nil
-	})
-	return err
+	}
+}
+
+// appendLedgerEntry is the update that adds e to the ledger, keeps it oldest
+// first and keeps the newest MaxLedgerEntries niwa entries. Outside-resume
+// entries don't count toward that limit and aren't dropped by it:
+// AppendOutsideResume bounds them.
+func appendLedgerEntry(e LedgerEntry) func(*SessionState) error {
+	return func(st *SessionState) error {
+		st.Ledger = append(st.Ledger, e)
+		sort.SliceStable(st.Ledger, func(i, j int) bool { return st.Ledger[i].At.Before(st.Ledger[j].At) })
+		drop := NiwaLedgerEntries(st.Ledger) - MaxLedgerEntries
+		if drop > 0 {
+			kept := make([]LedgerEntry, 0, len(st.Ledger)-drop)
+			for _, l := range st.Ledger {
+				if drop > 0 && l.Kind != LedgerKindOutsideResume {
+					drop--
+					continue
+				}
+				kept = append(kept, l)
+			}
+			st.Ledger = kept
+		}
+		return nil
+	}
+}
+
+// NiwaLedgerEntries is how many entries of ledger niwa wrote itself: every
+// entry but the outside-resume ones.
+func NiwaLedgerEntries(ledger []LedgerEntry) int {
+	n := 0
+	for _, e := range ledger {
+		if e.Kind != LedgerKindOutsideResume {
+			n++
+		}
+	}
+	return n
 }
 
 // lockSessionState makes the session-state store's directories, 0700, and
@@ -600,6 +830,7 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 		return err
 	}
 	st.SessionID = toID
+	st.Schema = schemaFor(st)
 	if err := checkSessionState(st, toID); err != nil {
 		return err
 	}
