@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A dispatch never gives a child more than its dispatcher holds, so a
   coordinating session that only starts and watches work must hold a named
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-pass-on-authority.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
