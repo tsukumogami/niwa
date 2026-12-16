@@ -233,6 +233,106 @@ func TestAuthorityChange_NoChange(t *testing.T) {
 	}
 }
 
+// blockInstanceCopy puts a directory where the instance's copy of the record
+// goes, which no rename replaces whoever runs the test, the way a target that
+// controls its own .niwa could stop the instance write. The returned func
+// takes it away again.
+func (f *changeFixture) blockInstanceCopy(t *testing.T) func() {
+	t.Helper()
+	p := workspace.AuthorityRecordPath(f.instance)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A change whose root copy was written and whose instance copy wasn't
+// stands: the output says what changed and names the failed write, the
+// session is woken, and a retry is neither reported as a fresh change nor
+// as a silent no-op over the stale copy. Once the instance copy can be
+// written again, a retry repairs it, and the one after that is a plain no
+// change.
+func TestAuthorityChange_AFailedInstanceWriteStillStands(t *testing.T) {
+	f := newChangeFixture(t)
+	unblock := f.blockInstanceCopy(t)
+
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--remove", "merge-pr", "-w", f.root)
+	if err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	if !strings.HasPrefix(out, "removed merge-pr\n") || !strings.Contains(out, "\ninstance copy not written (") ||
+		!strings.HasSuffix(out, "\nnotice delivered\n") {
+		t.Errorf("output = %q", out)
+	}
+	if f.wakes != 1 {
+		t.Errorf("woke %d times, want 1", f.wakes)
+	}
+	cp, found, err := workspace.ReadAuthorityCopy(f.root, modeTestDispatch)
+	if err != nil || !found {
+		t.Fatalf("root copy: found %v, %v", found, err)
+	}
+	if cp.Change == nil || len(cp.Change.History) != 1 || len(cp.Change.History[0].Removed) != 1 ||
+		cp.Change.History[0].Removed[0] != "merge-pr" {
+		t.Fatalf("root copy's change = %+v, want the removal", cp.Change)
+	}
+
+	// The same request again changes nothing in the root copy and can't
+	// write the instance copy either: it says both, and wakes nothing.
+	out, _, err = runChangeCommand(t, "--session", modeTestSession, "--remove", "merge-pr", "-w", f.root, "--json")
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if !strings.Contains(out, `"changed":null,"entry":null,"notice":{"state":"none"},"instance_copy":{"state":"unwritten","problem":"`) {
+		t.Errorf("retry document = %s", out)
+	}
+	if f.wakes != 1 {
+		t.Errorf("a retry woke the session (%d wakes)", f.wakes)
+	}
+
+	unblock()
+	out, _, err = runChangeCommand(t, "--session", modeTestSession, "--remove", "merge-pr", "-w", f.root)
+	if err != nil || out != "no change\ninstance copy repaired from the workspace root's copy\n" {
+		t.Errorf("repairing retry: output = %q, err = %v", out, err)
+	}
+	if rootBytes, instBytes := f.recordFiles(t); rootBytes != instBytes {
+		t.Errorf("the repair left the copies different:\n%s\n%s", rootBytes, instBytes)
+	}
+	out, _, err = runChangeCommand(t, "--session", modeTestSession, "--remove", "merge-pr", "-w", f.root)
+	if err != nil || out != "no change\n" {
+		t.Errorf("retry after the repair: output = %q, err = %v", out, err)
+	}
+}
+
+// A change that adds, with the instance write failing, stands the same way
+// in the document a program reads.
+func TestAuthorityChange_AFailedInstanceWriteInTheDocument(t *testing.T) {
+	f := newChangeFixture(t)
+	f.blockInstanceCopy(t)
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root, "--json")
+	if err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	var doc struct {
+		Changed      *authorityChangedDoc `json:"changed"`
+		Notice       noticeDoc            `json:"notice"`
+		InstanceCopy *instanceCopyDoc     `json:"instance_copy"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if doc.Changed == nil || len(doc.Changed.Added) != 1 || doc.Notice.State != noticeStateDelivered ||
+		doc.InstanceCopy == nil || doc.InstanceCopy.State != instanceCopyUnwritten || doc.InstanceCopy.Problem == "" {
+		t.Errorf("document = %s", out)
+	}
+}
+
 func TestAuthorityChange_Usage(t *testing.T) {
 	f := newChangeFixture(t)
 	for name, args := range map[string][]string{

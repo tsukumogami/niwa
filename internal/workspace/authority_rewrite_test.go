@@ -353,8 +353,9 @@ func TestRewriteAuthorityRecord_WritesTheRootCopyFirst(t *testing.T) {
 		rec.Change.Noticed = 1
 		return nil
 	})
-	if err == nil {
-		t.Fatal("the instance write didn't fail")
+	var ice *InstanceCopyError
+	if !errors.As(err, &ice) {
+		t.Fatalf("err = %v, want an *InstanceCopyError", err)
 	}
 	c, in := readBoth(t, root, inst)
 	if !strings.Contains(c, `"noticed": 1`) {
@@ -362,6 +363,44 @@ func TestRewriteAuthorityRecord_WritesTheRootCopyFirst(t *testing.T) {
 	}
 	if in != futureRecordFile {
 		t.Error("the instance copy changed")
+	}
+}
+
+// The repair writes the root copy's bytes to an instance copy that differs,
+// writes nothing when the two match, and names an instance write it can't
+// make as an *InstanceCopyError. A directory in the copy's place stands in
+// for a target's .niwa that refuses the write; no rename replaces it, root
+// or not.
+func TestRepairAuthorityInstanceCopy(t *testing.T) {
+	root, inst := rewriteFixture(t, futureRecordFile)
+	if repaired, err := RepairAuthorityInstanceCopy(root, inst, rewriteDispatchID); err != nil || repaired {
+		t.Fatalf("matching copies: repaired %v, %v", repaired, err)
+	}
+
+	p := AuthorityRecordPath(inst)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := RepairAuthorityInstanceCopy(root, inst, rewriteDispatchID)
+	var ice *InstanceCopyError
+	if !errors.As(err, &ice) {
+		t.Fatalf("blocked copy: err = %v, want an *InstanceCopyError", err)
+	}
+
+	if err := os.RemoveAll(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(goldenRecordFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if repaired, err := RepairAuthorityInstanceCopy(root, inst, rewriteDispatchID); err != nil || !repaired {
+		t.Fatalf("stale copy: repaired %v, %v", repaired, err)
+	}
+	if c, in := readBoth(t, root, inst); c != in {
+		t.Errorf("the repair left the copies different:\n%s\n%s", c, in)
 	}
 }
 

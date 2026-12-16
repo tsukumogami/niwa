@@ -1319,6 +1319,20 @@ wouldn't stop, and `niwa authority check` answers from the new authority at
 once. Under `--json` the document's `notice` carries `state` `pending` and the
 word as `reason`.
 
+When the root copy is written and the instance's copy can't be, the change
+still stands, because the root copy is the one every later change, wake and
+`niwa resume` reads. The session is still woken and told, and the output adds
+a line, `instance copy not written (<problem>)`, or `instance_copy` with
+`state` `unwritten` under `--json`. A session that can break writes to its own
+`.niwa` can't turn a removal into one that never happened this way. Until the
+instance copy is written again, though, `niwa authority check` and the gate
+read that stale copy, since both read the instance's record. Run the same
+command again: it changes nothing in the root copy, writes the root copy's
+bytes over the stale instance copy, and prints `instance copy repaired from
+the workspace root's copy`. Any later change that reaches the instance copy
+also writes it in full, and `niwa resume` writes it back for an instance it
+restores.
+
 A pending notice waits for the session's next niwa wake: `niwa retask`, a
 `niwa watch` continuation, the observer's wake, `niwa resume`, or another
 `niwa authority change`. That wake carries one notice of every change the

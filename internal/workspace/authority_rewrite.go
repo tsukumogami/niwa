@@ -27,6 +27,20 @@ var ErrAuthorityRecordBusy = errors.New("the authority record is locked by anoth
 // was written.
 var ErrAuthorityRecordTooLarge = errors.New("the authority record would be larger than the limit every reader takes")
 
+// InstanceCopyError is a rewrite that wrote the workspace root's copy and
+// then couldn't write the instance's. The change stands: the root copy is
+// the one every later rewrite reads and resume restores from. Only the
+// instance's copy is behind, until RepairAuthorityInstanceCopy or a later
+// rewrite writes it again. A caller must not report such a rewrite as
+// having changed nothing.
+type InstanceCopyError struct{ Err error }
+
+func (e *InstanceCopyError) Error() string {
+	return "the instance's copy of the authority record wasn't written: " + e.Err.Error()
+}
+
+func (e *InstanceCopyError) Unwrap() error { return e.Err }
+
 // RecordClassMissing is the class of a rewrite whose root copy isn't there.
 const RecordClassMissing = "is missing"
 
@@ -59,6 +73,9 @@ func AuthorityLockPath(root, dispatchID string) string {
 // and that resume restores from, so a rewrite that stops between the two
 // writes leaves the copy a restore reads up to date, and the instance's own
 // copy at worst one change behind until the next rewrite.
+//
+// A failed write of the instance copy, after the root copy was written, is
+// an *InstanceCopyError: the change stands and only that copy is behind.
 //
 // An error from change is returned unchanged and nothing is written. A lock
 // not taken within five seconds is ErrAuthorityRecordBusy, a missing copy an
@@ -116,7 +133,10 @@ func RewriteAuthorityRecord(root, instancePath, dispatchID string, change func(*
 	if instancePath == "" {
 		return nil
 	}
-	return writeRecordBytes(filepath.Join(instancePath, StateDir), AuthorityRecordPath(instancePath), data)
+	if err := writeRecordBytes(filepath.Join(instancePath, StateDir), AuthorityRecordPath(instancePath), data); err != nil {
+		return &InstanceCopyError{Err: err}
+	}
+	return nil
 }
 
 // RestoreAuthorityRecord writes an instance's authority record back from the
@@ -137,6 +157,24 @@ func RewriteAuthorityRecord(root, instancePath, dispatchID string, change func(*
 // tell is any narrower than what it would restore. A lock not taken within
 // five seconds is ErrAuthorityRecordBusy. The root copy is never written.
 func RestoreAuthorityRecord(root, instancePath, dispatchID string) (restored bool, err error) {
+	return copyRootToInstance(root, instancePath, dispatchID, "niwa authority record restore", false)
+}
+
+// RepairAuthorityInstanceCopy writes the root copy's bytes to the instance
+// copy when the two differ, as after a rewrite that returned an
+// *InstanceCopyError. It checks the root copy and takes the lock the way
+// RestoreAuthorityRecord does, and writes nothing when the instance copy
+// already holds the same bytes or there is no root copy. repaired reports
+// whether it wrote. A failed write of the instance copy is an
+// *InstanceCopyError. The root copy is never written.
+func RepairAuthorityInstanceCopy(root, instancePath, dispatchID string) (repaired bool, err error) {
+	return copyRootToInstance(root, instancePath, dispatchID, "niwa authority record repair", true)
+}
+
+// copyRootToInstance is RestoreAuthorityRecord and
+// RepairAuthorityInstanceCopy: onlyIfDiffers skips the write when the
+// instance copy already holds the root copy's bytes.
+func copyRootToInstance(root, instancePath, dispatchID, lockHolder string, onlyIfDiffers bool) (wrote bool, err error) {
 	if !authority.ValidDispatchID(dispatchID) {
 		return false, &AuthorityRecordError{Class: RecordClassMalformed, Err: errors.New("invalid dispatch id")}
 	}
@@ -146,7 +184,7 @@ func RestoreAuthorityRecord(root, instancePath, dispatchID string) (restored boo
 	if _, err := os.Lstat(copyPath); errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
-	release, err := filelock.WaitFileLock(context.Background(), AuthorityLockPath(root, dispatchID), "niwa authority record restore", authorityRecordLockWait)
+	release, err := filelock.WaitFileLock(context.Background(), AuthorityLockPath(root, dispatchID), lockHolder, authorityRecordLockWait)
 	if err != nil {
 		if errors.Is(err, filelock.ErrLockHeld) || errors.Is(err, filelock.ErrLockUnsupported) {
 			return false, fmt.Errorf("%w: %v", ErrAuthorityRecordBusy, err)
@@ -172,7 +210,16 @@ func RestoreAuthorityRecord(root, instancePath, dispatchID string) (restored boo
 	if rec.DispatchID != dispatchID {
 		return false, &AuthorityRecordError{Class: RecordClassMalformed, Err: errors.New("the copy names another dispatch")}
 	}
+	if onlyIfDiffers {
+		current, present, rerr := readRecordBytes(AuthorityRecordPath(instancePath))
+		if rerr == nil && present && bytes.Equal(current, raw) {
+			return false, nil
+		}
+	}
 	if err := writeRecordBytes(filepath.Join(instancePath, StateDir), AuthorityRecordPath(instancePath), raw); err != nil {
+		if onlyIfDiffers {
+			return false, &InstanceCopyError{Err: err}
+		}
 		return false, err
 	}
 	return true, nil

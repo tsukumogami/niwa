@@ -1306,6 +1306,7 @@ id or handle, which can name several, it is a usage refusal.
 | `changed` | What the call changed: `added` and `removed`, each a list of authority names, possibly empty, and `level_from` and `level_to` when the level moved (left out when it didn't). `null` when the call changed nothing |
 | `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `added`, `removed`, `level` with `from` and `to` when the level moved, and `reason` when one was given. `null` when the call changed nothing |
 | `notice` | Whether the session was told: `{"state": "delivered"}`, `{"state": "pending", "reason": <word>}` with the word that kept it from being told now, or `{"state": "none"}` when nothing changed |
+| `instance_copy` | Present only when the instance's copy of the record didn't take the write: `{"state": "unwritten", "problem": <text>}` when it couldn't be written, or `{"state": "repaired"}` when a call that changed nothing brought it back in line with the root copy. Left out otherwise |
 
 `niwa authority change --session <target>` with `--add <authority,...>`,
 `--remove <authority,...>` or `--level <level>`, or any mix of them, changes
@@ -1330,6 +1331,16 @@ gives `concurrency`. A session whose record can't be changed refuses with
 `target-unusable`. A request where every addition is already held, every
 removal already not held and the level already the one asked for changes
 nothing: `changed` and `entry` are `null` and the notice is `none`.
+
+The root copy is the one every later change, wake and resume reads, so a
+change written there stands even when the instance's copy can't be written
+after it. The call still exits 0, still wakes the session, and adds
+`instance_copy` with `{"state": "unwritten", "problem": <text>}`; the text
+form prints a line saying the instance copy wasn't written. A later call that
+changes nothing writes the root copy's bytes to an instance copy that differs
+from them and reports `{"state": "repaired"}`, or `unwritten` again when that
+write fails too. `instance_copy` is left out whenever the instance copy took
+the write or already matched.
 
 After the change the session is woken in place with a notice of it, through
 the same steps as `niwa retask`. A `pending` notice is not a refusal: the

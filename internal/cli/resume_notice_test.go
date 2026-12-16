@@ -139,6 +139,33 @@ func TestResumeRollsBackTheNoticeOnAFailedLaunch(t *testing.T) {
 	}
 }
 
+// A notice whose rewrite reached the root copy and not the instance's is
+// taken: the root copy is where every later wake reads noticed, so the
+// session is told now rather than told twice.
+func TestResumeTakesTheNoticeWhenOnlyTheInstanceCopyFails(t *testing.T) {
+	rf := newResumeNoticeFixture(t)
+	prev := rewriteAuthorityRecordFunc
+	rewriteAuthorityRecordFunc = func(root, _, id string, change func(*authority.Record) error) error {
+		if err := workspace.RewriteAuthorityRecord(root, "", id, change); err != nil {
+			return err
+		}
+		return &workspace.InstanceCopyError{Err: errors.New("the instance's .niwa refused the write")}
+	}
+	t.Cleanup(func() { rewriteAuthorityRecordFunc = prev })
+
+	if _, stderr, err := runResumeCmd(t, resumeTestInstance, resumeNoticePrompt); err != nil {
+		t.Fatalf("resume: %v\nstderr:\n%s", err, stderr)
+	}
+	notice, _, ok := strings.Cut(lastResumePrompt(t, rf.resumeFixture, 0), "\n\n"+resumeNoticePrompt)
+	if !ok || !isNotice(notice) {
+		t.Errorf("the resume didn't carry the notice")
+	}
+	cp, found, err := workspace.ReadAuthorityCopy(rf.root, resumeTestDispatchID)
+	if err != nil || !found || cp.Change == nil || cp.Change.Noticed != 1 {
+		t.Errorf("root copy's noticed after the resume: %+v, found %v, %v", cp.Change, found, err)
+	}
+}
+
 // A record that can't be rewritten costs the notice, not the resume: the
 // prompt goes alone and the notice stays pending.
 func TestResumeWithAnUnwritableRecordSendsThePromptAlone(t *testing.T) {

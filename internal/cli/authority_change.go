@@ -127,6 +127,55 @@ type authorityChangeDoc struct {
 	// Entry is the history entry the call appended, as the record holds it.
 	Entry  json.RawMessage `json:"entry"`
 	Notice noticeDoc       `json:"notice"`
+	// InstanceCopy is left out when the instance's copy of the record was
+	// written, or already matched the root copy.
+	InstanceCopy *instanceCopyDoc `json:"instance_copy,omitempty"`
+}
+
+// instanceCopyDoc is what became of the instance's copy of the record when
+// it didn't simply take the write: unwritten, with the problem, or repaired
+// from the root copy by a call that changed nothing.
+type instanceCopyDoc struct {
+	State   string `json:"state"`
+	Problem string `json:"problem,omitempty"`
+}
+
+const (
+	instanceCopyUnwritten = "unwritten"
+	instanceCopyRepaired  = "repaired"
+)
+
+// repairAuthorityInstanceCopyFunc is the repair a call that changed nothing
+// runs, a variable so a test can fail it.
+var repairAuthorityInstanceCopyFunc = workspace.RepairAuthorityInstanceCopy
+
+// repairInstanceCopy puts the instance's copy of the record back in step
+// with the root copy, for a call that changed nothing. nil when the two
+// already matched or the root copy can't be used (the change path reports
+// a record it can't use itself).
+func repairInstanceCopy(root, instancePath, dispatchID string) *instanceCopyDoc {
+	repaired, err := repairAuthorityInstanceCopyFunc(root, instancePath, dispatchID)
+	var instanceErr *workspace.InstanceCopyError
+	switch {
+	case errors.As(err, &instanceErr):
+		return &instanceCopyDoc{State: instanceCopyUnwritten, Problem: instanceErr.Err.Error()}
+	case err == nil && repaired:
+		return &instanceCopyDoc{State: instanceCopyRepaired}
+	}
+	return nil
+}
+
+// printInstanceCopy writes the text form's line for an instance copy that
+// didn't simply take the write.
+func printInstanceCopy(out io.Writer, d *instanceCopyDoc) {
+	if d == nil {
+		return
+	}
+	if d.State == instanceCopyRepaired {
+		fmt.Fprintln(out, "instance copy repaired from the workspace root's copy")
+		return
+	}
+	fmt.Fprintf(out, "instance copy not written (%s); the change stands in the workspace root's copy, and running the command again repairs it\n", d.Problem)
 }
 
 type authorityChangedDoc struct {
@@ -299,13 +348,29 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		DispatchID: c.DispatchID,
 		Entry:      json.RawMessage("null"),
 	}
+	// The root copy is written first, so a failed instance write leaves the
+	// change standing where every later rewrite, wake and resume reads it.
+	// Reporting it as no change would let a target that can break its own
+	// instance copy turn a removal into a silent one, so it stands, the
+	// session is woken, and the failure is named.
+	var instanceErr *workspace.InstanceCopyError
+	if errors.As(err, &instanceErr) {
+		doc.InstanceCopy = &instanceCopyDoc{State: instanceCopyUnwritten, Problem: instanceErr.Err.Error()}
+		err = nil
+	}
 	switch {
 	case errors.Is(err, authority.ErrNoChange):
+		// A request that changes nothing may follow a change whose
+		// instance write failed: the root copy already holds it, and the
+		// instance copy is put right here, so the retry isn't a silent
+		// no-op over a stale copy.
+		doc.InstanceCopy = repairInstanceCopy(root, c.InstancePath, c.DispatchID)
 		doc.Notice = noticeDoc{State: noticeStateNone}
 		if jsonOut {
 			return clidoc.Encode(out, doc)
 		}
 		fmt.Fprintln(out, "no change")
+		printInstanceCopy(out, doc.InstanceCopy)
 		return nil
 	case errors.Is(err, workspace.ErrAuthorityRecordBusy):
 		return waitRefuse(authorityChangeCommand, retaskConcurrency,
@@ -336,6 +401,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		if len(removed) > 0 {
 			fmt.Fprintln(out, removalNote)
 		}
+		printInstanceCopy(out, doc.InstanceCopy)
 	}
 
 	// The change stands from here on, whatever the wake does: a session not

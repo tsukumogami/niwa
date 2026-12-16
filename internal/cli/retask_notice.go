@@ -107,7 +107,12 @@ func takeAuthorityNotice(root, instancePath, dispatchID string, maxLen int) (not
 	if errors.Is(err, errNothingPending) {
 		return "", nil, nil
 	}
-	if err != nil {
+	// A rewrite that reached the root copy and not the instance's advanced
+	// noticed where every later wake reads it, so the notice is taken: the
+	// session is told now, and the instance copy catches up at the next
+	// write that reaches it.
+	var instanceErr *workspace.InstanceCopyError
+	if err != nil && !errors.As(err, &instanceErr) {
 		return "", nil, err
 	}
 	undo = func() {
