@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A dispatched session's named authorities and level are resolved once, at
   launch, and the authority-grants requirements hold that record fixed for
@@ -24,7 +24,7 @@ upstream: docs/briefs/BRIEF-authority-change-in-place.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
