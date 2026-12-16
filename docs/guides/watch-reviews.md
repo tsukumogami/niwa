@@ -990,15 +990,17 @@ works in this order:
    `koto status` must succeed on the session that asked it. `koto status`
    alone can't say who a question waits on, which is why decide runs both.
    The snapshot is removed afterwards.
-2. It stops the session with `claude stop`. Then it lists processes until none
+2. It checks for tampering. The instance's settings must still be the ones
+   niwa wrote at staging, and `live/` must hold no link, no hard-linked or
+   non-regular file, none of koto's trust or identity names, and no answer
+   already aimed at a question. A refusal here leaves the session running.
+3. It stops the session with `claude stop`. Then it lists processes until none
    has a working directory or an open file in the instance or `live/`, killing
    what's left for up to five rounds. A process group is killed only when every
    member is one of those processes. Any other group's members are killed one
-   at a time.
-3. It checks for tampering. The instance's settings must still be the ones
-   niwa wrote at staging, and `live/` must hold no link, no hard-linked or
-   non-regular file, none of koto's trust or identity names, and no answer
-   already aimed at a question.
+   at a time. Then it runs the tamper check again: a pass before the stop
+   says nothing about changes the session made after it, and only on the
+   stopped session does a pass hold.
 4. It copies `live/` into a fresh `decided/` beside it and runs the same
    checks on the copy. The copy also must hold no decision niwa didn't
    record, and the question must still be open. For `accept`, it exports the
@@ -1047,9 +1049,13 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `koto-failed` | koto is missing or outside the supported versions, or a koto command failed, timed out or printed something niwa can't read | Fix koto and run decide again |
 | `already-decided` | The document was decided already | Nothing; see below |
 
-A refusal after the stop (`store-tampered`, `copy-limit` or `koto-failed`)
-removes the partial `decided/` and export, and leaves the record undecided.
-The session stays stopped. Running decide on a handle that's already decided
+A `store-tampered` refusal for tampering that is already there when decide
+starts comes before the stop, and so does a `copy-limit` refusal for a
+`live/` already over 4096 entries: the session keeps running, the record is
+left as it is, and the message says the session was left running. A refusal after
+the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
+`decided/` and export, and leaves the record undecided. The session stays
+stopped, and the message says so. Running decide on a handle that's already decided
 records no new decision. It finishes any step an earlier run left undone (the
 answer, the mark, the pins, the seal) and reports `already-decided`. A
 `decided/` that holds no decision is an unfinished run's: decide removes it,
@@ -1167,10 +1173,10 @@ pass stages it again.
 Decide any waiting document sessions before upgrading to the release that
 write-denies an instance's `.niwa/` to its session. A document session
 staged before the upgrade is refused at `niwa watch decide` as
-`store-tampered`, because its settings have no deny for `.niwa/`.
-`niwa watch discard --source documents` clears it, but no later pass stages
-that document again unless its BRIEF leaves Accepted and is accepted again
-in a new commit. A review staged before the upgrade needs nothing: its next
+`store-tampered`, because its settings have no deny for `.niwa/`, and the
+refusal leaves its session running. `niwa watch discard --source documents`
+clears it, but no later pass stages that document again unless its BRIEF
+leaves Accepted and is accepted again in a new commit. A review staged before the upgrade needs nothing: its next
 wake rewrites its settings.
 
 ## Turning reviews off: [watch] reviews
