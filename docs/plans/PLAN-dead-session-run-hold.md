@@ -96,11 +96,50 @@ scratch workspace once all three are released.
 
 ### Step 3: dot-niwa passes the finding to koto
 
-In tsukumogami/dot-niwa, `[session.before_remove].command` becomes the two-line form in the design's Decision 2 and passes `--owner-ended` to `koto session needed` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`, once niwa and koto releases carry steps 1 and 2 and the workspace's koto pin, which the session-authority change owns, has moved to a koto carrying step 1. `[session.on_reap]` is untouched.
+**Goal**: In tsukumogami/dot-niwa, `[session.before_remove].command` passes `--owner-ended` to `koto session needed` only when `NIWA_REMOVE_SESSIONS_ENDED` is exactly `1`, in the two-line form of the design's Decision 2. Any other value, an empty one or a missing one runs today's command unchanged. The command keeps its `exec`, so koto's exit code is still the gate's answer, and its existing guards (the missing-path walk, the absent-koto and old-koto exits) are unchanged. `[session.on_reap]` is untouched. It needs a koto release carrying Step 1 (0.52.0), and it may land before a niwa release carries Step 2: with the variable missing the command behaves as today, so it stays inert until niwa ships Step 2.
+
+**Acceptance Criteria**:
+
+- [ ] With `NIWA_REMOVE_SESSIONS_ENDED` unset, the command runs `koto session needed "$NIWA_REMOVE_PATH"` with no flag.
+- [ ] With it set to `1`, the command runs `koto session needed --owner-ended "$NIWA_REMOVE_PATH"`.
+- [ ] With it set to `0`, the flag is not passed.
+- [ ] With it set to any other value (an empty string, `yes`, ` 1`, `1 `), the flag is not passed.
+- [ ] A koto that exits 3 (such as `cloud_bucket_unset` or `store_lock_held`) gives the gate exit 3, so the instance is kept; every other non-zero koto exit also passes through unchanged.
+- [ ] Each case above has its own test, run against a stub `koto` on `PATH` that records its arguments and exits with a chosen code.
+- [ ] `[session.on_reap]` and the command's `timeout` and `env` list are unchanged.
+
+**Check**: The hook's tests run in dot-niwa's CI (`test-hooks.yml`), with a stub `koto`. No real session, instance or koto store is touched.
+
+**Dependencies**: Step 1
+
+**Type**: feature
+
+**Complexity**: standard
+
+**Files**: `.niwa/workspace.toml`, `tests/` (a new hook test), `.github/workflows/test-hooks.yml` if the new test needs adding to it
 
 ### Step 4: the milestone's three outcomes hold end to end
 
-With all three released, a scratch workspace under a temporary directory, using niwa's test doubles, shows an ended session's instance holding a run stopped partway removed while koto still lists the run and returns its log, a live session's removal refused naming it, and an unreadable koto, or one slower than the gate's timeout, keeping the instance with that reason. It lands as a test script and its recorded output in tsukumogami/dot-niwa.
+**Goal**: The milestone's three outcomes hold end to end, run in a scratch instance under the runner's own instance with a niwa built from main (or a release carrying Step 2), koto 0.52.0 and Step 3's command. It lands in tsukumogami/dot-niwa as a test script and its recorded output.
+
+**Acceptance Criteria**:
+
+- [ ] Outcome 1: an instance holding a koto run stopped partway, with every mapped session ended and no process left, is removed by a reap, and afterwards koto still lists the run and returns its log.
+- [ ] Outcome 2: with a session still running in the instance, the removal is refused, and the refusal names the session.
+- [ ] Outcome 3: with koto unreadable, or slower than the gate's timeout, the instance is kept, with the unreadable check as the reason.
+- [ ] The script builds its own scratch workspace under a temporary directory inside the runner's instance, uses niwa's test doubles for the agent's records and the process listing, and points every niwa and koto command at that scratch workspace.
+- [ ] The script refuses to run when any path it would remove is outside its scratch directory.
+- [ ] The recorded output shows the niwa and koto versions used and each outcome's result.
+
+**Check**: Run the script once and commit its recorded output beside it. Never run reap, destroy or the remover against anything outside the scratch instance.
+
+**Dependencies**: Step 1, Step 2, Step 3
+
+**Type**: task
+
+**Complexity**: standard
+
+**Files**: a test script and its recorded output under `tests/` in tsukumogami/dot-niwa
 
 ## Implementation Sequence
 
