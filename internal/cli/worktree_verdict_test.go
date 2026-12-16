@@ -398,7 +398,7 @@ func TestWorktreeDestroyVerdict_AttachRuntimeFiles(t *testing.T) {
 		f := newVerdictFixture(t, removalUnique)
 		st := f.worktree(t, "dead")
 		putFile(t, worktree.AttachLockPath(st.WorktreePath), "")
-		attachState(t, st.WorktreePath, deadPID(t), 1)
+		attachState(t, st.WorktreePath, verdictDeadPID(t), 1)
 		_, stderr, err := f.destroy(t, "worktree", st.SessionID)
 		f.assertRemovedClean(t, st, stderr, err)
 	})
@@ -416,8 +416,8 @@ func TestWorktreeDestroyVerdict_AttachRuntimeFiles(t *testing.T) {
 	})
 }
 
-// deadPID is a process id that was running a moment ago and isn't now.
-func deadPID(t *testing.T) int {
+// verdictDeadPID is a process id that was running a moment ago and isn't now.
+func verdictDeadPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command("true")
 	if err := cmd.Run(); err != nil {
