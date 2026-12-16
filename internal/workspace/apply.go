@@ -715,6 +715,10 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		_ = os.RemoveAll(instanceRoot)
 		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
 	}
+	// The directory now holds the .gitignore, so it is no longer a bare claim
+	// a later create could take for a killed one's: the claim marker has done
+	// its job and goes.
+	RemoveInstanceClaimMarker(instanceRoot)
 
 	// Load init-time state from the workspace root. `niwa init` writes
 	// overlay URL, SkipGlobal, and NoOverlay to {workspaceRoot}/.niwa/instance.json
