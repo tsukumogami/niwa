@@ -252,7 +252,8 @@ Destroy command and hooks, unique ignored files (R1, R3, R7, R8, R9):
   and runs `niwa worktree destroy` without `--force` by session: the worktree
   and the file are still on disk, the command exits non-zero, the session
   record is still active, and standard error carries one line
-  `niwa: kept <worktree>: outside check: ...` naming the file.
+  `niwa: kept <worktree>: repository check: ...` naming the file (the rule
+  judges a loose file inside a work tree under its repository check).
 - [ ] The same case passes when the target is the worktree id, the worktree
   path, and when the command is run as `niwa session destroy`.
 - [ ] The same worktree state, torn down through `WorktreeRemove`, is kept with
@@ -316,8 +317,8 @@ Empty worktrees and the session branch (R5, R6, R12):
   its session branch are removed and no kept line is printed. The same holds
   under the default setting, and when `SubagentStop` fires instead.
 - [ ] Under `unique`, a session worktree whose only change is an edit to a
-  niwa-installed ignored file is kept by `WorktreeRemove` with an `outside
-  check` kept line.
+  niwa-installed ignored file is kept by `WorktreeRemove` with a
+  `repository check` kept line.
 - [ ] A test commits on the session branch in a worktree that holds nothing
   else and fires `WorktreeRemove`: the worktree is removed, the session branch
   and its commit remain, and the existing branch warning is printed.
