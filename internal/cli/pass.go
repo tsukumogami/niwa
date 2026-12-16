@@ -290,7 +290,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// command's warnings go.
 		gate := newRemovalGate(workspaceRoot, removeStepReap, reapStderr)
 		gate.deadline = deadline
-		steps = unitSteps{gate: gate, onReap: onReap}
+		steps = unitSteps{gate: gate, onReap: onReap, tellsEnded: true}
 		if gate.active() {
 			steps.sessionIDs = sessionIDsByInstance(workspaceRoot)
 		}

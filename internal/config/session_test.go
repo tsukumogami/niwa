@@ -325,6 +325,25 @@ env = ["SHARED_NAME"]
 	}
 }
 
+// TestBeforeRemoveEnvRefusesSessionsEnded: niwa's removal rule alone sets
+// NIWA_REMOVE_SESSIONS_ENDED, so a configuration that lists it for the
+// before_remove command fails to load, naming the field and the name.
+func TestBeforeRemoveEnvRefusesSessionsEnded(t *testing.T) {
+	_, err := Parse([]byte(sessionConfigWith(`
+[session.before_remove]
+command = "exit 0"
+env = ["OTHER_NAME", "NIWA_REMOVE_SESSIONS_ENDED"]
+`)))
+	if err == nil {
+		t.Fatal("a before_remove env listing NIWA_REMOVE_SESSIONS_ENDED loaded without complaint")
+	}
+	for _, want := range []string{"session.before_remove.env", `"NIWA_REMOVE_SESSIONS_ENDED"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error %q does not name %s", err, want)
+		}
+	}
+}
+
 // TestBeforeRemoveParse pins the authored shape of [session.before_remove]:
 // every documented key decodes, none surfaces as an unknown field, and an
 // empty timeout reads as the default.

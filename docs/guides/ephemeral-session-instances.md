@@ -1405,10 +1405,22 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   it has one; the line then names the worktree directory);
 - `NIWA_SESSION_IDS`, the session ids niwa maps to that instance,
   space-separated, empty when there are none;
+- `NIWA_REMOVE_SESSIONS_ENDED`, `1` when every session mapped to the path has
+  ended, and empty otherwise. Only `reap` and `retire` ever set it, and only
+  from their own liveness read: at least one session is mapped to the path,
+  whatever made the mapping (dispatch or the SessionStart hook), and each one
+  reads gone on all three facts the removal rule reads. A unit `retire` lets go
+  on its mark gets an empty value, since its sessions are stopped rather than
+  gone, and so does every other step. A live session, or one whose state can't
+  be read, keeps the instance before the command runs at all. niwa sets the
+  value before any name from `env`, so the same name in niwa's own environment
+  never reaches the command, and `env` can't list it. A command that reads it
+  should treat anything other than exactly `1` as "not known to have ended";
 - each name in `env` that is set in niwa's environment.
 
-`env` gets the same load-time refusals as the other session lists, and a
-`timeout` that doesn't parse or isn't positive is refused at load.
+`env` gets the same load-time refusals as the other session lists (a name
+starting `NIWA_` among them), and a `timeout` that doesn't parse or isn't
+positive is refused at load.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
