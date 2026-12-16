@@ -971,9 +971,11 @@ func runResume(cmd *cobra.Command, args []string) error {
 // records for the record's session) and the dispatch id. When none matches,
 // a session id the dispatched session runs under after its agent resumed it
 // under a new id names that session's record (resumedLaunchRecord). No match
-// refuses naming the argument; more than one refuses listing them. The record it
-// returns has been read a second time, strictly (ReadLaunchRecordChecked),
-// from a store that passed CheckLaunchStore.
+// refuses naming the argument, as unknown-target, or as invalid-record when
+// the store holds records that fail their file checks
+// (uncheckedRecordsRefusal); more than one refuses listing them. The record
+// it returns has been read again just before it is acted on
+// (ReadLaunchRecordChecked), from a store that passed CheckLaunchStore.
 func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error) {
 	if err := workspace.CheckLaunchStore(root); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1033,6 +1035,9 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 	}
 	switch len(matches) {
 	case 0:
+		if err := uncheckedRecordsRefusal(verb, arg, uncheckedRecords(entries)); err != nil {
+			return workspace.LaunchRecord{}, err
+		}
 		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskUnknownTarget, "no launch record names it")
 	case 1:
 	default:
@@ -1070,7 +1075,7 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 }
 
 // strictReadRefusal is the invalid-record refusal by verb naming arg when the
-// strict second read (ReadLaunchRecordChecked) of the launch record
+// second read (ReadLaunchRecordChecked) of the launch record
 // dispatchID fails with err. Its text is err's, as it always has been, and
 // may quote the record's schema or dispatch id; the detail its --json
 // document carries quotes neither. dispatchID is the store's file name, which
@@ -1082,6 +1087,72 @@ func strictReadRefusal(verb, arg, dispatchID string, err error) error {
 		State:     retaskInvalidRecord,
 		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
 		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes when it reads the record again before acting on it", dispatchID, verb),
+	}
+}
+
+// uncheckedRecord is a launch store file the listing refused before reading
+// it (ErrLaunchRecordUnchecked): id is its file name without ".json", err
+// the check it failed.
+type uncheckedRecord struct {
+	id  string
+	err error
+}
+
+// uncheckedRecords is every entry the listing refused before reading it, in
+// listing order.
+func uncheckedRecords(entries []workspace.LaunchRecordEntry) []uncheckedRecord {
+	var bad []uncheckedRecord
+	for _, e := range entries {
+		if errors.Is(e.Err, workspace.ErrLaunchRecordUnchecked) {
+			bad = append(bad, uncheckedRecord{strings.TrimSuffix(e.Name, ".json"), e.Err})
+		}
+	}
+	return bad
+}
+
+// uncheckedRecordRefusal is the invalid-record refusal by verb naming arg for
+// the one launch record bad, which the listing refused before reading it. Its
+// text is the failed check's, which quotes nothing from inside the record;
+// the detail its --json document carries says the record fails the checks
+// made before any read.
+func uncheckedRecordRefusal(verb, arg string, bad uncheckedRecord) error {
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    fmt.Sprintf("launch record %s: %v", bad.id, bad.err),
+		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes before reading a record", bad.id, verb),
+	}
+}
+
+// uncheckedRecordsRefusal is the invalid-record refusal for an argument no
+// checked launch record names while the store holds the records bad, which
+// failed the file checks (uncheckedRecords). The listing never reads such a
+// record's contents, so the caller can't tell whether it is the one arg
+// names; it refuses naming them rather than saying no record names arg,
+// which would hide a record left unsafe to read. One such record gives
+// uncheckedRecordRefusal; several are listed by dispatch id. It returns nil
+// when bad is empty.
+func uncheckedRecordsRefusal(verb, arg string, bad []uncheckedRecord) error {
+	switch len(bad) {
+	case 0:
+		return nil
+	case 1:
+		return uncheckedRecordRefusal(verb, arg, bad[0])
+	}
+	var detail, doc strings.Builder
+	fmt.Fprintf(&detail, "no launch record that passes its checks names it, and %d launch records fail them:", len(bad))
+	fmt.Fprintf(&doc, "no launch record that passes its checks names it, and %d launch records fail the checks niwa %s makes before reading a record:", len(bad), verb)
+	for _, b := range bad {
+		fmt.Fprintf(&detail, "\n  launch record %s: %v", b.id, b.err)
+		fmt.Fprintf(&doc, " %s", b.id)
+	}
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    detail.String(),
+		DocDetail: doc.String(),
 	}
 }
 

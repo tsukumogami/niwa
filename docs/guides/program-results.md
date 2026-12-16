@@ -112,7 +112,11 @@ short id or the dispatch id. A target that names nothing refuses with
 `ambiguous-target`, and so does one that names different sessions through two
 identifiers (one session's name equal to another's short id, say), where
 `niwa retask` and `niwa resume` would take the first identifier that matches.
-An empty target, or one that starts with `-`, is a usage error.
+A launch record that fails its file checks is never read, so it can't be
+among the matches: when it and a record that passes name the same instance,
+the target resolves to the one that passes and nothing reports
+`ambiguous-target`. An empty target, or one that starts with `-`, is a usage
+error.
 
 `--workspace` takes a workspace root's absolute path or a registry name. A
 path has to be the root of a registered workspace once symlinks are resolved;
@@ -1823,10 +1827,10 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 
 | Word | Printed by | Meaning |
 |---|---|---|
-| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
+| `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
 | `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | More than one session matches the target |
 | `not-dispatched` | sessions, mode set, retire, authority change | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
-| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command |
+| `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks |
 | `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
 | `transcript-gone` | retask, resume | The session's transcript is gone |

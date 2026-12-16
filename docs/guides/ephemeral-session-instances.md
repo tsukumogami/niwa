@@ -2093,9 +2093,9 @@ so a script can act on them.
 
 | State | Meaning | Next step |
 |-------|---------|-----------|
-| `unknown-target` | No launch record matches the target exactly. | Check the target against `niwa list`. |
+| `unknown-target` | No launch record matches the target exactly, and every record in the store passed its file checks. | Check the target against `niwa list`. |
 | `ambiguous-target` | More than one record matches; the error lists their dispatch ids. | Use the dispatch id or the instance name. |
-| `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. | Inspect the record under `.niwa-launch/`. |
+| `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. It's also the answer when no record that passes its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) matches and the store holds records that fail them: niwa reads none of those, so it can't tell whether one is the target, and names them. | Inspect the record under `.niwa-launch/`. |
 | `instance-gone` | The instance directory is gone. Retask never restores one. | `niwa resume <target> <prompt>`. |
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
