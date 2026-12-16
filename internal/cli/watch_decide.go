@@ -413,6 +413,14 @@ func withSessionNote(err error, note string) error {
 // the seed, and discarding it is the one thing that helps, as watch open and
 // the pass say. The refusal keeps its word and its detail; any other error,
 // and a refusal of a seeded store, is returned as it is.
+//
+// It wraps the whole of run, so it tags both tamper checks: the one before
+// the stop and the one decideStopped makes after it. The cause is still true
+// after the stop. HasSeed reads only whether live/ holds the seed, the stop
+// writes nothing to the store, and niwa never seeds an existing store, so a
+// store with no seed before the stop has none after it, and discarding it is
+// still what clears it. The session note decideStopped adds comes first in
+// the detail, so the refusal still says the session was stopped.
 func (d *decideRun) withSeedCause(err error) error {
 	var r *decideRefusal
 	if !errors.As(err, &r) || r.Word != decideStoreTampered || d.store.Live == "" || d.store.HasSeed() {

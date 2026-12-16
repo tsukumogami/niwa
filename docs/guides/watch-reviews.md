@@ -1239,8 +1239,8 @@ then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded
 decision. A discarded document stays staged in `documents.json`, so no later
-pass stages it again unless its BRIEF leaves Accepted and is accepted again in
-a new commit.
+pass stages it again unless the document leaves Accepted and is accepted again
+in a new commit.
 
 ### Upgrade notes
 
@@ -1276,8 +1276,8 @@ would refuse the session anyway for the reason above. `niwa watch open
 <handle>` refuses to attach to it, and each pass's kept line for it says the
 same; both name the store and `niwa watch discard --source documents`. So does
 decide's `store-tampered` refusal of such a session, after its own detail. Once
-discarded, the document is staged again only if its BRIEF leaves Accepted and
-is accepted again in a new commit.
+discarded, the document is staged again only if it leaves Accepted and is
+accepted again in a new commit.
 
 ## Turning reviews off: [watch] reviews
 
