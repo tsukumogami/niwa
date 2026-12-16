@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   `niwa cleanup` and an unforced `niwa destroy` decide with
   `workspace.ScanInstance`, which reads less than `removal.Evaluate`, the
@@ -9,14 +9,32 @@ problem: |
   directories niwa doesn't list, and stop letting a typed name confirm past
   held work, without loosening anything the scan refuses today and without
   colliding with the worktree-removal change in flight.
+decision: |
+  Cleanup and destroy keep the hand-removal scan and add a new
+  `removal.EvaluateHand`, which runs the rule's hold, records, repository and
+  outside checks (not liveness) and refuses on the union of both judges, with
+  the rule's own evidence lines and a `held` loss kind in JSON. A review
+  clone is judged against a pull-request head niwa records in its host store
+  before every fetch, read in the rule's own object store, for every route.
+  Workspace-wide destroy judges every unlisted directory first. The typed
+  name stops confirming past held work; the waivers list what they waive.
+rationale: |
+  Calling the rule keeps one definition of every check, so reap and hand
+  removal can't drift and the evidence matches byte for byte; keeping the
+  scan means nothing it refuses loosens. Leaving liveness to the commands
+  avoids keeping the invoking shell's instance and an idle session's. A head
+  recorded outside the instance is the only source the session under review
+  can't move. The build waits for niwa#1057 and lands review heads first so
+  no phase makes untouched reviews unremovable.
 upstream: docs/prds/PRD-hand-removal-keeps-reap-set.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: hand-removal-keeps-reap-set
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
