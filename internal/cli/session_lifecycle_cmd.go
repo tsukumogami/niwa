@@ -706,8 +706,8 @@ func sessionDestroy(cmd *cobra.Command, args []string) error {
 // runs with the SweptWorktree the rule returned as git invoker and remover.
 //
 // The forced path passes the discarding remover, as before, except on a
-// forced destroy of an Active session whose worktree directory is already gone. There
-// judgeGoneWorktree first judges the session branch against the proof
+// forced destroy of an Active session whose worktree directory is already
+// gone. There judgeGoneWorktree first judges the session branch against the proof
 // remotes and keeps it, with the record Active, unless it is fully held,
 // git positively answers that it doesn't exist, or the session's repository
 // is positively absent from the instance. Those go on with

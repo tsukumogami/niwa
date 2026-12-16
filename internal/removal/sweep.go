@@ -74,17 +74,16 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 // sweptMember is one repository the walk found under a swept worktree, as
 // it was opened: its target, with the walk set, and its configuration read.
 type sweptMember struct {
-	r  foundRepo
 	t  repoTarget
 	rc repoConfig
 }
 
-// sweptWalk is everything sweepWorktree computed for one worktree: the walk
-// of the instance, the worktree's own repository and its label there, each
-// member repository (its own first) as it was opened, and the SweptWorktree
-// when nothing kept it.
+// sweptWalk is what sweepWorktree computed for one worktree that its
+// callers read: the worktree's own repository and its label in the
+// instance, each member repository (its own first) as it was opened, with
+// the instance's walk set on its target, and the SweptWorktree when nothing
+// kept it.
 type sweptWalk struct {
-	walk    *found
 	own     *foundRepo
 	wtRel   string
 	members []sweptMember
@@ -105,7 +104,6 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 	// The walk runs no git; it gives the instance's spellings the path is
 	// matched against.
 	f := walkUnit(ctx, Unit{InstancePath: instance}, p)
-	w.walk = &f
 	want, ok := f.walkSpelling(workTree)
 	if !ok {
 		return w, "the worktree path is outside the instance: " + workTree
@@ -180,7 +178,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 		if i == 0 {
 			ownConfig = rc
 		}
-		w.members = append(w.members, sweptMember{r: r, t: t, rc: rc})
+		w.members = append(w.members, sweptMember{t: t, rc: rc})
 	}
 	if len(keeps) > 0 {
 		return w, strings.Join(keeps, "; ")
