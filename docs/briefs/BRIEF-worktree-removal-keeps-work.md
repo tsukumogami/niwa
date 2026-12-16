@@ -116,7 +116,6 @@ left for the developer to clean up.
 - A failed setup reporting its failure and leaving behind what its steps wrote.
 - Settling whether a failed setup that leaves nothing behind removes the empty
   worktree or keeps it, with the reason recorded.
-- Tests that reproduce each case in a scratch directory.
 
 ### Out
 
@@ -124,10 +123,9 @@ left for the developer to clean up.
   which already consults the removal rule.
 - Changing the removal rule's own checks or its inputs, including how it reads
   whether a unit's sessions have ended. Worktree removal calls the rule as it is.
-- Changing the merged protections worktree removal sits on: releases backed by
-  a merged pull request, the narrowed search path removal commands run with,
-  the 24-hour idle grace, and the attach lock being released only after the
-  recorded worktree is checked.
+- Changing the protections worktree removal already relies on, such as letting
+  go of work a merged pull request holds, the idle wait before a session counts
+  as ended, and the checks that run before a removal starts.
 - The automatic background sweep of hook worktrees, which already applies a
   stricter unchanged check than the three removals above.
 - Forced removal: a person who forces the destroy still discards the worktree.
