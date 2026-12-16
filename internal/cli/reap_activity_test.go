@@ -701,6 +701,9 @@ func TestReapIdleGrace_RejectsAValueThatWouldShortenIt(t *testing.T) {
 			t.Errorf("NIWA_REAP_IDLE_GRACE=%q gave %s, want the %s default", bad, got, defaultReapIdleGrace)
 		}
 	}
+	// 90m is under the 24h floor, so it's used only with the floor lowered,
+	// which the environment can't do.
+	lowerIdleGraceFloor(t, time.Minute)
 	t.Setenv("NIWA_REAP_IDLE_GRACE", "90m")
 	if got := reapIdleGrace(); got != 90*time.Minute {
 		t.Errorf("NIWA_REAP_IDLE_GRACE=90m gave %s, want 90m", got)

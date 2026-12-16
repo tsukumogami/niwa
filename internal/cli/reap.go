@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -52,21 +53,47 @@ const defaultReapIdleGrace = 24 * time.Hour
 // and their warning lines. A variable so a test can read them.
 var reapStderr io.Writer = os.Stderr
 
+// reapIdleGraceFloor is the shortest idle grace NIWA_REAP_IDLE_GRACE can set.
+// It is the default itself: the variable can lengthen the window but never
+// shorten it, because the session being judged can set its own environment and
+// a shorter grace would let it hasten another session's removal. Only tests
+// lower it, to watch the rule act without waiting a day.
+var reapIdleGraceFloor = defaultReapIdleGrace
+
+// idleGraceWarnOut is where the below-floor warning goes. A variable so a
+// test can read it.
+var idleGraceWarnOut io.Writer = os.Stderr
+
+// idleGraceFloorWarning prints the below-floor warning once per process, since
+// a reap reads the grace once for each instance it judges. A pointer so a test
+// can replace it with a fresh one; a sync.Once can't be reset.
+var idleGraceFloorWarning = &sync.Once{}
+
 // reapIdleGrace resolves the grace period, honoring NIWA_REAP_IDLE_GRACE.
 //
 // The override exists because the default is a judgment about how people work
-// rather than a fact about an agent, and because it is the only way to watch
-// the rule act without waiting a day for it. A value that will not parse, or is
-// not positive, is ignored in favor of the default: a typo here would otherwise
+// rather than a fact about an agent. A value that will not parse, or is not
+// positive, is ignored in favor of the default: a typo here would otherwise
 // silently shorten the window before instances are destroyed, which is the one
-// direction a misreading must never go.
+// direction a misreading must never go. For the same reason a positive value
+// below reapIdleGraceFloor is raised to the floor, with one warning line per
+// process so whoever set it sees it wasn't used.
 func reapIdleGrace() time.Duration {
-	if env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE")); env != "" {
-		if d, err := time.ParseDuration(env); err == nil && d > 0 {
-			return d
-		}
+	env := strings.TrimSpace(os.Getenv("NIWA_REAP_IDLE_GRACE"))
+	if env == "" {
+		return defaultReapIdleGrace
 	}
-	return defaultReapIdleGrace
+	d, err := time.ParseDuration(env)
+	if err != nil || d <= 0 {
+		return defaultReapIdleGrace
+	}
+	if floor := reapIdleGraceFloor; d < floor {
+		idleGraceFloorWarning.Do(func() {
+			fmt.Fprintf(idleGraceWarnOut, "niwa: warning: NIWA_REAP_IDLE_GRACE=%s is below the %s floor; using %s\n", env, floor, floor)
+		})
+		return floor
+	}
+	return d
 }
 
 func init() {
@@ -102,8 +129,9 @@ worked in this session lately, and is anything writing to it right now. A
 session nobody has touched for longer than the idle grace period, with no writer
 holding its lock, is treated as finished with, and the instance is reclaimed.
 This is the one path where an instance goes away without you deleting anything,
-so the grace period is generous -- a day by default, and settable with
-NIWA_REAP_IDLE_GRACE. A session you keep coming back to keeps its instance:
+so the grace period is generous -- a day by default. NIWA_REAP_IDLE_GRACE
+can lengthen it but not shorten it: a value under 24h is raised to 24h, and
+niwa prints one warning line saying so. A session you keep coming back to keeps its instance:
 resuming one moves its record, which starts the clock again.
 
 An agent offering neither signal leaves reap with no evidence, and an instance
