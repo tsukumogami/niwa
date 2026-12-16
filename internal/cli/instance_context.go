@@ -94,14 +94,15 @@ var authorityRedeliverySources = map[string]bool{"resume": true, "clear": true, 
 // unreadableAuthorityBlock is the block that says the grant couldn't be
 // read and names niwa authority check: what a dispatched session gets when
 // its answer can't be resolved. It is rendered once, so the recovery path
-// renders nothing.
+// renders nothing. The reason passed is only a placeholder: a record-unusable
+// answer's block says the grant couldn't be read and prints no reason.
 var unreadableAuthorityBlock = authority.RenderBlock(authority.CheckRecordUnusable("", authority.ReasonRecordMalformed, nil), "")
 
 // resolveHookAuthority answers `niwa authority check` for sessionID in the
-// instance at instanceRoot, through the same lookup the command makes:
-// the instance found as check finds it, and authority.Bind with niwa's
-// reader, resolved now. It is a seam so a test can make the lookup fail or
-// panic.
+// instance at instanceRoot, through the lookup the command makes: the
+// instance found as check finds it, then check's own bindFound with niwa's
+// reader, resolved now, so the two can't drift apart. It is a seam so a test
+// can make the lookup fail or panic.
 var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.CheckDoc, error) {
 	found, ok, err := workspace.FindInstance(instanceRoot)
 	if err != nil {
@@ -110,8 +111,7 @@ var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.Check
 	if !ok {
 		return authority.CheckDoc{}, fmt.Errorf("%s is in no instance of a niwa workspace", instanceRoot)
 	}
-	inst := authority.Instance{WorkspaceRoot: found.WorkspaceRoot, Path: found.Instance}
-	return authority.Bind(sessionID, inst, nil, newCLIBindReader())
+	return bindFound(sessionID, found, nil, newCLIBindReader())
 }
 
 // hookAuthorityBlock is the authority block the instance-root hook hands a
@@ -127,8 +127,9 @@ var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.Check
 // not-dispatched answer gets no block. A record-unusable answer gets the
 // block saying the grant couldn't be read, and so does a lookup that fails
 // or panics once the session is known to be dispatched: a dispatched session
-// is never left with nothing to go on. A panic before that point gives no
-// block, and none fails the hook.
+// is never left with nothing to go on. A panic in the launch-record read,
+// before the session is known to be dispatched, gives no block. No panic
+// fails the hook.
 func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHookPayload) (block string) {
 	if !authorityRedeliverySources[payload.Source] || !workspace.ValidSessionID(payload.SessionID) {
 		return ""
@@ -145,6 +146,9 @@ func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHook
 	if _, ok := launchRecordForSession(workspaceRoot, payload.SessionID); !ok {
 		return ""
 	}
+	// From here on the session is a dispatched one, so the recovery above
+	// hands back the can't-read block rather than nothing: set the flag
+	// after the launch-record read and before the lookup, never earlier.
 	dispatched = true
 	doc, err := resolveHookAuthority(payload.SessionID, instanceRoot)
 	if err != nil {
