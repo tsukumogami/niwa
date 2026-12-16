@@ -1755,7 +1755,7 @@ Line by line:
 | `Parent:` | the session that ran the dispatch, in one of four forms (see [The `Parent:` line](#the-parent-line)) |
 | `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names |
 | `Level:` | the live level, as `check` answers it; `unknown` for a value outside `autonomous`, `supervised` and `strict` |
-| `Permission mode:` | the mode the worker was launched with; `none passed` when the launch passed none and the agent's own settings decide it |
+| `Permission mode:` | the mode the worker was launched with; `none passed` when the launch passed none and the agent's own settings decide it; `unknown from unrecorded`, as `niwa authority check` says it, when a re-delivered block can't read the launch record |
 | `Authority:` | one line per held authority this niwa knows, in the order `check` lists them: `Authority: <name> -- reason (operator text, from <source>): "<reason>"`, or `Authority: <name> -- reason: not given` |
 
 A session that holds nothing, or holds only authorities this niwa doesn't
@@ -1923,8 +1923,9 @@ fails the hook, which exits 0.
 A mapped session whose launch record is gone, rather than broken, isn't
 treated as unreadable: the hook renders the block from the check answer, and
 since that answer then has no recorded mode, the block's line reads
-`Permission mode: none passed` while `niwa authority check` prints
-`permission mode: unknown from unrecorded`.
+`Permission mode: unknown from unrecorded`, the same words
+`niwa authority check` prints. It never reads `none passed` there, since
+niwa can't tell what the launch passed.
 
 ### The record and the agent write deny list
 

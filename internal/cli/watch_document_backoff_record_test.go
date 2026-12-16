@@ -107,7 +107,7 @@ func TestDocumentStaging_ASuccessfulStageClearsTheRecord(t *testing.T) {
 		if err != nil {
 			return res, err
 		}
-		copyPath := placeManagedDocPlugin(t, res.Path, docPluginName, "scope")
+		copyPath := placeManagedDocPlugin(t, res.Path, docPluginName, docPluginCommand)
 		writeDocLaunchPlugins(t, res.Path, []workspace.LaunchPlugin{{Name: docPluginName, Root: copyPath}}, nil)
 		return res, nil
 	}
