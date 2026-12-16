@@ -200,6 +200,82 @@ func TestMergeDeclaredPlugins_LaunchesTheListedPath(t *testing.T) {
 	}
 }
 
+// seamHomeStore points the userHomeDir seam at a fresh home and HOME at a
+// different fresh directory, so a lookup that skipped the seam would find the
+// other one. It returns both homes. Nothing here reaches the developer's own
+// home: both are temporary directories.
+func seamHomeStore(t *testing.T) (seamHome, envHome string) {
+	t.Helper()
+	seamHome = canonicalTempDir(t)
+	envHome = canonicalTempDir(t)
+	t.Setenv("HOME", envHome)
+	prev := userHomeDir
+	userHomeDir = func() string { return seamHome }
+	t.Cleanup(func() { userHomeDir = prev })
+	return seamHome, envHome
+}
+
+// TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam checks the host
+// plugin store a link inside the instance may lead into is found through the
+// userHomeDir seam, so the rule can be tested entirely under a fixture home:
+// a link into the store under the seam's home is launched, and a link into
+// the same layout under HOME, when HOME names another directory, is refused
+// as outside the store. With no home from the seam there is no store, and
+// the link is refused.
+func TestMergeDeclaredPlugins_HostPluginStoreFromTheHomeSeam(t *testing.T) {
+	t.Run("the store under the seam's home", func(t *testing.T) {
+		seamHome, _ := seamHomeStore(t)
+		inst := copyTestInstance(t)
+		store := pluginstore.Dir(seamHome, filepath.Dir(inst))
+		if got := hostPluginStoreDir(inst); got != store {
+			t.Fatalf("hostPluginStoreDir = %q, want the store under the seam's home %q", got, store)
+		}
+		niwa := niwaOwnTestTree(t, inst)
+		listed, _ := linkedDeclaredCopy(t, inst, filepath.Join(store, "release"))
+		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
+
+		got, err := mergeDeclaredPlugins(nil, inst, nil)
+		if err != nil {
+			t.Fatalf("mergeDeclaredPlugins refused a link into the store under the seam's home: %v", err)
+		}
+		if want := []string{listed, niwa}; !slices.Equal(got.PluginDirs, want) {
+			t.Fatalf("plugin dirs = %q, want the listed paths %q", got.PluginDirs, want)
+		}
+	})
+
+	t.Run("the same layout under HOME", func(t *testing.T) {
+		_, envHome := seamHomeStore(t)
+		inst := copyTestInstance(t)
+		niwa := niwaOwnTestTree(t, inst)
+		listed, _ := linkedDeclaredCopy(t, inst, filepath.Join(pluginstore.Dir(envHome, filepath.Dir(inst)), "release"))
+		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
+
+		got, err := mergeDeclaredPlugins(nil, inst, nil)
+		if err == nil {
+			t.Fatalf("mergeDeclaredPlugins accepted a link into a store under HOME rather than the seam's home and launched %q", got.PluginDirs)
+		}
+		if want := "outside the workspace's host plugin store"; !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	})
+
+	t.Run("no home from the seam", func(t *testing.T) {
+		_, envHome := seamHomeStore(t)
+		userHomeDir = func() string { return "" }
+		inst := copyTestInstance(t)
+		if got := hostPluginStoreDir(inst); got != "" {
+			t.Fatalf("hostPluginStoreDir = %q with no home from the seam, want none", got)
+		}
+		niwa := niwaOwnTestTree(t, inst)
+		listed, _ := linkedDeclaredCopy(t, inst, filepath.Join(pluginstore.Dir(envHome, filepath.Dir(inst)), "release"))
+		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
+
+		if got, err := mergeDeclaredPlugins(nil, inst, nil); err == nil {
+			t.Fatalf("mergeDeclaredPlugins accepted a linked copy with no host plugin store and launched %q", got.PluginDirs)
+		}
+	})
+}
+
 // TestMergeDeclaredPlugins_NiwaOwnTree checks niwa's own tree, which apply
 // extracts into the instance at .niwa/plugin/niwa, is still launched from
 // there while it holds the tree this niwa embeds, and that the exemption
