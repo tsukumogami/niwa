@@ -113,8 +113,9 @@ A review session staged by `niwa watch` carries no such right.
   sessions it dispatches without holding them itself.
 - Giving that right at dispatch and to a running session in place, by a person
   only.
-- How `niwa authority show` and `niwa authority check` report a session that may
-  pass an authority on without holding it.
+- What a person reading a session's authority, and a gate asking whether it may
+  act, are told about a session that may pass an authority on without holding
+  it.
 - The one-hop limit, the ceiling limit, and the refusals for a session that
   tries to confer the right or to pass it further.
 - Taking the right away, and what that does to the authority of the sessions
@@ -138,8 +139,8 @@ A review session staged by `niwa watch` carries no such right.
 - Carrying the right in a role or in the workspace root share. Whether either
   can carry it later is a question the design answers, but neither does so in
   this feature.
-- Changes to the workflow skills that dispatch workers. They keep calling
-  `niwa dispatch` as they do now.
+- Changes to the workflow skills that dispatch workers. They keep dispatching
+  workers the way they do now.
 
 ## References
 
