@@ -131,7 +131,7 @@ func realDispatchLaunch(ctx context.Context, req launchRequest) error {
 
 	bin, err := exec.LookPath(spec.Binary)
 	if err != nil {
-		return &launchSetupError{err: fmt.Errorf("dispatch: %s binary not found in PATH", spec.Binary)}
+		return launchBinaryNotFound(spec.Binary)
 	}
 
 	args := buildLaunchArgs(spec, req.Mode, instanceDir, prompt, req.Passthrough)
@@ -207,6 +207,31 @@ type launchSetupError struct {
 
 func (e *launchSetupError) Error() string { return e.err.Error() }
 func (e *launchSetupError) Unwrap() error { return e.err }
+
+// launchBinaryNotFound is the setup error for a launch binary that isn't on
+// PATH. The launcher and the watch stages' preflight both return it, so a
+// missing binary reads the same whichever of them finds it.
+func launchBinaryNotFound(binary string) *launchSetupError {
+	return &launchSetupError{err: fmt.Errorf("dispatch: %s binary not found in PATH", binary)}
+}
+
+// lookLaunchBinary is the seam the watch stages' preflight finds the launch
+// binary through. Production wires it to exec.LookPath; a test that stands in
+// for the launcher stands in for this lookup too, since a test host need not
+// have claude on PATH.
+var lookLaunchBinary = exec.LookPath
+
+// preflightLaunchBinary is the check a watch stage makes before it
+// provisions anything: the launch binary has to be on PATH, or the stage
+// fails with the setup error the launch itself would return, with nothing on
+// disk to roll back. The launcher keeps its own check, since PATH can change
+// between the two.
+func preflightLaunchBinary(spec agentplan.LaunchSpec) error {
+	if _, err := lookLaunchBinary(spec.Binary); err != nil {
+		return launchBinaryNotFound(spec.Binary)
+	}
+	return nil
+}
 
 // handOffSetupFailure reports whether runErr, from running the backgrounded
 // hand-off, is the host's setup rather than the agent's answer. A context

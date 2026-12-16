@@ -209,6 +209,13 @@ with the `niwa destroy` command for it. The review source stops at a setup
 failure, as at any failed stage. A document staging follows the same rule,
 described with the document staging failures below.
 
+A missing `claude` binary is caught before anything is built. Each review
+and document staging looks `claude` up on PATH first, so a host without it
+fetches nothing, provisions no instance and has nothing to roll back; the
+pass fails with the same error, naming `claude binary not found in PATH`.
+The launch still looks `claude` up again, since PATH can change between the
+two, and a binary gone by then is rolled back as above.
+
 ### Secret-named variables
 
 A review session reads content the PR author wrote, so it gets no
