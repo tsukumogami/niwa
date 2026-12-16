@@ -81,14 +81,16 @@ func TestCheckDocKeys(t *testing.T) {
 func TestCheckBoundGrantAndText(t *testing.T) {
 	d := CheckBound(BindingMapping, checkTestRecord(), nil, LaunchPermission{}, []string{"merge-pr"})
 	want := []grantDoc{
-		{Authority: "merge-pr", Sources: []string{"role:coordinator"}},
-		{Authority: "close-issue", Sources: []string{"dispatch", "role:coordinator"}},
+		{Authority: "merge-pr", Sources: []string{"role:coordinator"}, ReasonSource: "none"},
+		{Authority: "close-issue", Sources: []string{"dispatch", "role:coordinator"}, ReasonSource: "none"},
 	}
 	if !reflect.DeepEqual(d.Grant, want) {
 		t.Errorf("grant = %+v, want %+v", d.Grant, want)
 	}
 	text := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
+		"reason merge-pr: not given (none)\n" +
+		"reason close-issue: not given (none)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from dispatcher\n" +
 		"tool servers: s1 from dispatcher\n" +
@@ -187,6 +189,8 @@ func TestCheckParentKeys(t *testing.T) {
 func TestCheckTextDispatcherLine(t *testing.T) {
 	head := "session: bound to dispatch 3c803591-4c01-486f-a927-f96ec399d6a7 (mapping)\n" +
 		"grant: merge-pr (role coordinator), close-issue (dispatch, role coordinator)\n" +
+		"reason merge-pr: not given (none)\n" +
+		"reason close-issue: not given (none)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from dispatcher\n" +
 		"tool servers: s1 from dispatcher\n" +

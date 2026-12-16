@@ -41,7 +41,9 @@ Feature: niwa authority check tells a dispatched session from any other session 
             "authority": "merge-pr",
             "sources": [
               "dispatch"
-            ]
+            ],
+            "reason": "",
+            "reason_source": "none"
           }
         ],
         "level": "autonomous",

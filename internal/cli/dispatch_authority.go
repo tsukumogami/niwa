@@ -109,6 +109,9 @@ type dispatchAuthority struct {
 	// purpose is what the dispatch is for, nil when it has none: the
 	// --purpose value, or the parent entry's (lineage.ResolvePurpose).
 	purpose *lineage.Purpose
+	// reasons is the reason seam's answer for the resolved grant, one per
+	// authority (grantReasons). stampDispatchRecord writes it into the record.
+	reasons map[authority.Authority]authority.GrantReason
 }
 
 // purposeValue is the dispatch's purpose value, "" when it has none.
@@ -302,6 +305,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 			return nil, authorityRefusal{err}
 		}
 	}
+	auth.reasons = grantReasons(policy, req, auth.resolved.Grant)
 	// A caller whose session isn't verified holds none, and its parent
 	// session is recorded as stripped rather than as the session it named:
 	// that name is what couldn't be trusted.
@@ -1018,10 +1022,36 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 	return out
 }
 
+// grantReasons is the reason seam: given the policy, the dispatch request
+// and the grant resolved for it, it returns the reason and the reason's
+// source for each authority the grant holds, by the precedence rule in
+// authority.ReasonInputs.For. It is the one place a reason enters a
+// dispatch: storage, the check's live resolution, show, check and the
+// authority block all take reasons from what it returns, so wiring in the
+// route the owner picks for where reasons are written changes this
+// function and nothing downstream of it.
+//
+// Today no route gives a reason, so it returns none (authority.ReasonNone,
+// with an empty reason) for every authority, and every authority is still
+// held: a reason never widens or narrows a grant. A dispatch-flag route
+// would fill ReasonInputs.Dispatch from the request; a role route would fill
+// Policy.RoleReasons, which this already reads and which the check reads
+// live.
+func grantReasons(policy authority.Policy, req authority.Request, grant []authority.GrantEntry) map[authority.Authority]authority.GrantReason {
+	// No dispatch flag carries a reason yet, so req gives no Dispatch reasons.
+	in := authority.ReasonInputs{Roles: policy.RoleReasons}
+	out := make(map[authority.Authority]authority.GrantReason, len(grant))
+	for _, g := range grant {
+		out[g.Authority] = in.For(g)
+	}
+	return out
+}
+
 // stampDispatchRecord is the second half of step (8a): the identity fields
 // dispatch holds, on the record the re-check returned.
 func stampDispatchRecord(rec authority.Record, auth *dispatchAuthority, dispatchID, parentSessionID string) authority.Record {
 	rec.DispatchID = dispatchID
+	rec.Grant = authority.WithReasons(rec.Grant, auth.reasons)
 	rec.ParentSessionID = parentSessionID
 	rec.ParentDispatchID = auth.parentID
 	rec.ParentDispatchSource = auth.parentSrc

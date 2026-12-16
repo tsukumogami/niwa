@@ -134,10 +134,12 @@ const SourceDispatch Source = "dispatch"
 func RoleSource(role string) Source { return Source("role:" + role) }
 
 // GrantEntry is one granted authority with every source it came from,
-// dispatch first and then roles by name.
+// dispatch first and then roles by name, and the one reason it carries
+// (see ReasonSource). The reason is advisory: it never changes what is held.
 type GrantEntry struct {
 	Authority Authority
 	Sources   []Source
+	Reason    GrantReason
 }
 
 // RawGrantEntry is a stored grant entry this build can't hold: an authority
