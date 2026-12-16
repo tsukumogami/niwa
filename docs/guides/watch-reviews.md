@@ -783,10 +783,13 @@ starting with a letter or digit, at most 64 characters. Each
 `[[watch.document_kinds]]` entry is one kind of document:
 
 - `prefix` is the start of the file name, letters, digits, `_` and `-`, at
-  most 32 characters, starting with a letter or digit, and no two kinds share
-  one. A document is `<directory>/<prefix><topic>.md`.
+  most 32 characters, starting with a letter or digit. No two kinds share
+  one, and no kind's prefix starts with another's: `PRD-` and `PRD-X-` would
+  both match `PRD-X-alpha.md`, so the config refuses the pair, naming both
+  kinds and both prefixes. A document is `<directory>/<prefix><topic>.md`.
 - `directories` lists one to four directories inside the repository where the
-  kind's documents live, each a relative path of one to eight parts. A part
+  kind's documents live, each a relative path of one to eight parts and at
+  most 255 bytes. A part
   is letters, digits, `_`, `.` and `-`, starting with a letter, digit or `_`,
   so no part is `.` or `..` and no path is absolute, ends in `/` or reaches
   outside the repository. No kind names a directory twice, and the layout
@@ -1267,6 +1270,18 @@ niwa watch: documents: off: [watch] documents = true, but the workspace config h
 The config in [Accepted documents](#accepted-documents-watch-documents)
 keeps the behaviour earlier releases had. A niwa older than these keys warns
 about each one and ignores it, so the layout can go in before the upgrade.
+
+A layout where one kind's prefix starts with another's, such as `PRD-` and
+`PRD-X-`, loaded in earlier releases and now fails to load: a niwa command
+that reads the workspace config stops with an error naming both kinds and
+both prefixes, such as:
+
+```
+[[watch.document_kinds]] entry 2: prefix "PRD-X-" and entry 1's prefix "PRD-": one starts with the other, so a file named with the longer one matches both kinds; give the two kinds prefixes where neither starts the other
+```
+
+Rename one of the two prefixes so neither starts the other (`PRDX-` in
+place of `PRD-X-`, say), and rename that kind's documents to match.
 
 A document session staged before niwa seeded its koto store's `config.toml`
 can't run koto at all: the sandbox mounts an unreadable placeholder at that

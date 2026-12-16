@@ -952,6 +952,42 @@ func TestDocumentPass_OnWithoutLayoutIsOffWithReason(t *testing.T) {
 	}
 }
 
+// docs/guides/watch-reviews.md quotes the line a pass prints when documents
+// are on with no layout, in the Accepted documents section and again in the
+// Upgrade notes. Each quoted copy must be the line a pass prints, whole.
+func TestDocumentPass_GuideQuotesTheOffLine(t *testing.T) {
+	const lead = "niwa watch: documents: off: "
+	e := newDocPassEnvWith(t, 5, "\n[watch]\ndocuments = true\n", "alpha")
+	var printed string
+	for _, line := range strings.Split(e.mustRun(t), "\n") {
+		if strings.HasPrefix(line, lead) {
+			printed = line
+			break
+		}
+	}
+	if printed == "" {
+		t.Fatalf("the pass printed no line starting %q", lead)
+	}
+
+	guide, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "docs", "guides", "watch-reviews.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := 0
+	for _, line := range strings.Split(string(guide), "\n") {
+		if !strings.HasPrefix(line, lead) {
+			continue
+		}
+		quoted++
+		if line != printed {
+			t.Errorf("the guide quotes the off line as\n  %s\nbut a pass prints\n  %s", line, printed)
+		}
+	}
+	if quoted == 0 {
+		t.Errorf("docs/guides/watch-reviews.md quotes no line starting %q", lead)
+	}
+}
+
 // What stages comes from the layout: with only PRDs watched, an accepted
 // BRIEF stages nothing and an accepted PRD stages one session.
 func TestDocumentPass_LayoutDecidesWhatStages(t *testing.T) {
