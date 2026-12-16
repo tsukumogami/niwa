@@ -99,7 +99,10 @@ func (r grantResolver) dispatchersCap(id string, rec *authority.Record, seen map
 }
 
 // parentLinkNames reports whether dispatch id's workspace-root copy and its
-// lineage entry both name d as its parent dispatch.
+// lineage entry both name d as its parent dispatch. A pass-on right reaches
+// only a child d really dispatched: a record copy inside an instance can be
+// rewritten by the session it holds, so a session must not be able to name
+// a carrier as its parent and take the carrier's right through it.
 func (r grantResolver) parentLinkNames(id string, entry lineage.Entry, d string) bool {
 	if entry.ParentDispatch.ID != d {
 		return false

@@ -143,6 +143,13 @@ const SourcePassOnDispatcher Source = "pass-on:dispatcher"
 // SourcePassOnLineage marks a grant entry given onward from an authority the
 // dispatcher holds only through a pass-on source: held only while a live
 // dispatcher holds it, and never by the record alone.
+//
+// The walking skeleton needs it even though it doesn't exercise
+// grandchildren: a worker holding merge-pr through pass-on:dispatcher can
+// already dispatch with --grant merge-pr, and without a source of its own
+// that child's entry would be a plain dispatch grant, held by the record
+// alone and surviving the end of the right it came from. Marking it keeps
+// every passed authority conditional on the lineage above it.
 const SourcePassOnLineage Source = "pass-on:lineage"
 
 // isPassOnSource reports whether s is one of the pass-on sources.

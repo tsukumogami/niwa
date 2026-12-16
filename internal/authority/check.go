@@ -882,6 +882,11 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 // allows rather than set by set: an authority is allowed when each has it in
 // Held or PassOn; it is held when both hold it and passed on otherwise; and
 // it is derived when it is held and either holds it only as Derived.
+//
+// A plain intersection of Held, as before the pass-on right, would drop
+// PassOn whenever a dispatch combines two caps, as a dispatch from inside an
+// instance combines the session's cap with the instance's (narrowerCap):
+// the coordinator's right would vanish and its --grant would be refused.
 func CombineShares(a, b DispatcherCap) (held, passOn, derived []Authority) {
 	set := func(list []Authority) map[Authority]bool {
 		m := map[Authority]bool{}
