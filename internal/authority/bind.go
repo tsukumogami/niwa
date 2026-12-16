@@ -117,7 +117,9 @@ func CheckDispatch(dispatchID string, inst Instance, r BindReader) (CheckDoc, er
 // RenderDispatchBlock renders the block for the session dispatchID launched
 // in inst, with permissionMode as its launch mode. When the answer can't be
 // resolved (a policy that can't be loaded, say), the block says the grant
-// couldn't be read, so a delivery never fails on it.
+// couldn't be read, so a delivery never fails on it. It passes the launch's
+// own mode, not AnswerPermissionMode: the answer here reads no launch record,
+// and the launch being made knows the mode it passes.
 func RenderDispatchBlock(dispatchID string, inst Instance, permissionMode string, r BindReader) string {
 	ans, err := CheckDispatch(dispatchID, inst, r)
 	if err != nil {
