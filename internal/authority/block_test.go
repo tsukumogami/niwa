@@ -107,6 +107,7 @@ func TestBlockGoldens(t *testing.T) {
 		{"parent-address", authority.RenderBlock(bound(blockRecord(), addressParent()), "")},
 		{"parent-no-address", authority.RenderBlock(bound(blockRecord(), &authority.CheckParent{DispatchID: blockParentDp, SessionID: blockParentID, SessionSource: "handed"}), "")},
 		{"parent-stripped", authority.RenderBlock(bound(blockRecord(), &authority.CheckParent{SessionSource: "stripped"}), "")},
+		{"parent-dispatch-stripped", authority.RenderBlock(bound(blockRecord(), &authority.CheckParent{DispatchID: blockParentDp, DispatchSource: "observed"}), "")},
 		{"parent-none", authority.RenderBlock(bound(blockRecord(), nil), "")},
 	} {
 		t.Run(tc.name, func(t *testing.T) { golden(t, tc.name, tc.got) })
@@ -133,8 +134,12 @@ func TestBlockParentForms(t *testing.T) {
 		{"stripped", &authority.CheckParent{SessionSource: "stripped"},
 			`Parent: an unrecorded session`, `Escalation target: an unrecorded session`},
 		{"none", nil, `Parent: the person who ran the dispatch`, `Escalation target: the person who ran the dispatch`},
+		// A parent dispatch with no session recorded means a dispatched
+		// session ran this dispatch but its link was stripped: it is never
+		// the person, or statement 8 would send escalation past the
+		// dispatcher.
 		{"dispatch only", &authority.CheckParent{DispatchID: blockParentDp, DispatchSource: "observed"},
-			`Parent: the person who ran the dispatch`, `Escalation target: the person who ran the dispatch`},
+			`Parent: an unrecorded session`, `Escalation target: an unrecorded session`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			block := authority.RenderBlock(bound(blockRecord(), tc.parent), "")
