@@ -69,13 +69,28 @@ declares for it now, each --grant authority stays, and all of them are kept
 only inside the current grant ceiling and what the session's dispatcher holds
 now, resolved the same way up the lineage.
 
+A bound session's level is the stricter of its record's level and the
+current effective level ceiling (the machine's, the overlay's and the
+workspace's level, machine then overlay winning a tie), read again on every
+call, so lowering the configured level reaches a running session and raising
+it changes nothing. When the ceiling narrows the record, the narrowing layer
+(machine, overlay or workspace) is the source of the level and of every
+point the level answers.
+
 --point is answered in every state, never wider than the state allows: a
-bound session's points come from its record's level; a not-dispatched
-session's from the level "niwa authority decide" uses with no record,
-narrowed by the instance's own record (strict when it can't be read), with
-dispatcher read as person; a record-unusable session's are person with
-author exclusion on. Each point says its source. Points outside bound are
+bound session's points come from that level; a not-dispatched session's
+from the level "niwa authority decide" uses with no record, narrowed by the
+instance's own record (strict when it can't be read), with dispatcher read
+as person; a record-unusable session's are person with author exclusion on.
+Each point says its source. Points outside bound are
 routing facts: they grant nothing.
+
+One bound point doesn't come from the level: a point named after a grant
+(merge-pr, close-issue, cut-release, or the short names merge, close and
+release) whose authority the session's grant, resolved now, lacks. It
+answers decider person, author exclusion on, with source "holds <held>;
+needs <authority>", the words the gate refuses that command with, and keeps
+that source when the level is narrowed too.
 
 A bound answer's parent describes the dispatcher seat above the session as
 the session's lineage entry links the original occupant: its dispatch id

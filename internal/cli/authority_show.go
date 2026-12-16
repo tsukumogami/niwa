@@ -327,6 +327,10 @@ func newAuthorityShowCmd() *cobra.Command {
 the ceilings recorded with it, its roles, its grant with each authority's
 sources, its dispatch id and its parent links.
 
+show reads the record: it prints the level as recorded, never narrowed by a
+config change made since the dispatch. "niwa authority check" gives the live
+answer a gate acts on.
+
 ` + selectorHelp + `
 
 With no record, the plain output starts with "dispatch record: none" and shows
@@ -404,6 +408,10 @@ point=, level=, decider=, author_exclusion=, source= and record=present or
 record=none. The answer comes from the dispatch's level; it never reads the
 grant. With no record it comes from the level a dispatch with no authority
 flags would resolve to, and source= carries " (no dispatch record)".
+
+decide reads the record: level= is the level as recorded, never narrowed by
+a config change made since the dispatch. "niwa authority check" gives the
+live answer a gate acts on.
 
 A caller settles the point itself only when this exits 0 and prints exactly
 decider=session.
