@@ -402,7 +402,9 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 // untrusted: an empty or relative path is refused, the path must pass
 // worktree.ValidateRecordFields, and the lock's path below the instance root
 // must resolve through removal.ResolveRecorded, which refuses a ".." component
-// and a symbolic link at any component, attach.state included. Any refusal
+// and a symbolic link at any component, attach.state included. The instance
+// root is taken as given or, when the record spells it with its links
+// resolved, in that form; either is the caller's own base. Any refusal
 // prints one warning naming the session and deletes nothing. A lock that
 // isn't there is silent. The removal takes the path ResolveRecorded returned,
 // right after the check, to keep the window for a swapped component small.
