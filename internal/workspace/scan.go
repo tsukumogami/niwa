@@ -94,6 +94,10 @@ type Loss struct {
 	// sets it; a caller that asked git with the person's ignore file does
 	// (MarkHidden).
 	Hidden []string
+	// HiddenUnchecked is why asking which Files the person's own ignore
+	// file hides couldn't be done, one line; empty when it was asked, or
+	// never asked. Set only by MarkHidden.
+	HiddenUnchecked string
 }
 
 // RepoScan groups Losses for one repo (a primary working tree plus any
@@ -374,7 +378,7 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 	} else if n > 0 {
 		scan.Losses = append(scan.Losses, Loss{
 			Kind:   LossStash,
-			Detail: fmt.Sprintf("%d stash entries", n),
+			Detail: stashEntries(n),
 		})
 	}
 	return scan

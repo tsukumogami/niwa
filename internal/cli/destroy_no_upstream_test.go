@@ -119,7 +119,7 @@ func TestRunDestroy_RefusalNamesWhatItCounted(t *testing.T) {
 		"myrepo: branch session/abc (checked out at .niwa/worktrees/myrepo-abc): 1 commit not on origin/main",
 		"myrepo: 1 modified or staged file: README.md",
 		"myrepo: 1 untracked file: new.txt",
-		"myrepo: 1 stash entries",
+		"myrepo: 1 stash entry",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("refusal doesn't say %q:\n%s", want, msg)

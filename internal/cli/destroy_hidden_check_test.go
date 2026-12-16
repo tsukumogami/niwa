@@ -53,6 +53,30 @@ func TestRunDestroy_RefusalNamesAFailedHiddenCheck(t *testing.T) {
 	}
 }
 
+// TestRunDestroy_PromptNamesAFailedHiddenCheck: at a terminal, the listing
+// before the prompt says the same, and a name that doesn't match still
+// keeps the instance.
+func TestRunDestroy_PromptNamesAFailedHiddenCheck(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	noSystemGitConfig(t)
+	inst, _, wt := noUpstreamFixture(t)
+	writeFileForCLITest(t, filepath.Join(userHomeDir(), ".gitconfig"), "[core]\n\texcludesFile = my-ignores\n")
+	writeFileForCLITest(t, filepath.Join(wt, "notes.local"), "scratch\n")
+	confirmDestroyAt(t, "not-alpha")
+
+	err, stderr := runDestroyQuiet(t, []string{"alpha"})
+	if err == nil || !strings.Contains(err.Error(), "did not match") {
+		t.Fatalf("destroy = %v; want the mismatched name refused", err)
+	}
+	want := "couldn't check which untracked files only your own ignore file hides, so some of them may be hidden from your own git status, and deleted by --force or a confirmed destroy:\n  .niwa/worktrees/myrepo-abc: your core.excludesFile \"my-ignores\" isn't an absolute path"
+	if !strings.Contains(stderr, want) {
+		t.Errorf("the prompt's listing doesn't say %q:\n%s", want, stderr)
+	}
+	if _, err := os.Stat(inst); err != nil {
+		t.Errorf("instance should still exist; Stat err = %v", err)
+	}
+}
+
 // TestRunDestroy_HiddenCheckFollowsIncludesAndSystemConfig: an excludes file
 // named through an [include] in ~/.gitconfig, or in the system gitconfig, is
 // the one the person's git reads, so the files it hides are marked.
