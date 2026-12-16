@@ -93,6 +93,9 @@ func TestDispatchLineage_AnchoredParentFromAKeyBoundCaller(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			// Dispatch's reap removed the caller's mapping, since no live
+			// session holds it in this test; a running coordinator keeps it.
+			keyedMapping(t, root, callerSessionID, filepath.Join(root, "test-ws-caller"), callerTestKey)
 			sub, err := callerplace.Subtree(root, callerSessionID)
 			if err != nil {
 				t.Fatal(err)
