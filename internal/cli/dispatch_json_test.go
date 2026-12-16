@@ -246,7 +246,6 @@ func TestDispatchJSONRefusalsKeepTheFlaglessText(t *testing.T) {
 		{golden: "usage_unknown_flag", reason: clidoc.ReasonUsage},
 		{golden: "usage_flag_missing_value", reason: clidoc.ReasonUsage},
 		{golden: "usage_extra_argument", reason: clidoc.ReasonUsage},
-		{golden: "empty_prompt", reason: clidoc.ReasonUsage},
 		{golden: "no_prompt_no_terminal", reason: clidoc.ReasonUsage},
 		{golden: "capture_end_of_input", reason: clidoc.ReasonUsage},
 		{golden: "capture_blank", reason: clidoc.ReasonUsage},

@@ -84,32 +84,45 @@ type ReasonInputs struct {
 // reason given for its authority on the dispatch itself wins, then the
 // first role in the entry's source order that gives one, and the result's
 // source names whichever won. With neither, it is no reason (ReasonNone).
+// The text is cleaned (CleanText) before it is compared, so a reason that
+// cleans to nothing gives way to the next one, and the role reasons a check
+// resolves live are cleaned the way a stored reason is.
 func (in ReasonInputs) For(g GrantEntry) GrantReason {
-	if text := in.Dispatch[g.Authority]; text != "" {
-		return GrantReason{Text: text, Source: ReasonDispatch}
+	if r := cleanReason(GrantReason{Text: in.Dispatch[g.Authority], Source: ReasonDispatch}); r.Given() {
+		return r
 	}
 	for _, s := range g.Sources {
 		role, ok := strings.CutPrefix(string(s), "role:")
 		if !ok {
 			continue
 		}
-		if text := in.Roles[role][g.Authority]; text != "" {
-			return GrantReason{Text: text, Source: ReasonRole}
+		if r := cleanReason(GrantReason{Text: in.Roles[role][g.Authority], Source: ReasonRole}); r.Given() {
+			return r
 		}
 	}
 	return GrantReason{}
 }
 
 // WithReasons returns a copy of grant with each entry's reason set from
-// reasons, keyed by authority; an entry with no reason there has none.
+// reasons, keyed by authority; an entry with no reason there has none. Each
+// reason is cleaned (CleanText) before it is kept, so the record never stores
+// a control or format character or a line break, and a reason that cleans to
+// nothing is none.
 func WithReasons(grant []GrantEntry, reasons map[Authority]GrantReason) []GrantEntry {
 	out := make([]GrantEntry, len(grant))
 	for i, g := range grant {
 		g.Sources = append([]Source(nil), g.Sources...)
-		g.Reason = normalReason(reasons[g.Authority])
+		g.Reason = cleanReason(reasons[g.Authority])
 		out[i] = g
 	}
 	return out
+}
+
+// cleanReason is r with its text cleaned by the block's rule (CleanText),
+// unquoted and unescaped, then normalised; quoting belongs to rendering.
+func cleanReason(r GrantReason) GrantReason {
+	r.Text = CleanText(r.Text)
+	return normalReason(r)
 }
 
 // normalReason is r with a reason that wasn't given made the zero value, so
@@ -124,11 +137,15 @@ func normalReason(r GrantReason) GrantReason {
 // storedReason reads an entry's stored reason and reason_source leniently:
 // both are advisory and no gate reads them, so a missing key, a value of the
 // wrong type, a source this build doesn't know, or a source with no reason
-// reads as no reason, never as a malformed record.
+// reads as no reason, never as a malformed record. A stored reason is
+// cleaned again the way WithReasons cleans one at write, so a format
+// character (a bidirectional override, a tag character) a record was edited
+// to hold is dropped before show or check prints it; a control character
+// already reads as no reason (asString refuses it).
 func storedReason(text, source string) GrantReason {
 	for _, s := range knownReasonSources {
 		if source == string(s) {
-			return normalReason(GrantReason{Text: text, Source: s})
+			return cleanReason(GrantReason{Text: text, Source: s})
 		}
 	}
 	return GrantReason{}

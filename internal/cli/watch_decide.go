@@ -46,8 +46,9 @@ var watchDecideCmd = &cobra.Command{
 session.
 
 The handle is the one niwa watch printed when it staged the document.
-decide stops the session, checks its koto store and its instance, copies
-the store into a decided/ directory beside it, and records the decision
+decide checks the session's koto store and its instance, stops the
+session, checks them again, copies the store into a decided/ directory
+beside it, and records the decision
 and the answer to the session's acceptance question there with koto. For
 accept, the instance clone's docs/ tree is exported to
 ~/.niwa/w-<key>/watch-drafts/<handle>/ first. live/ is sealed read-only
@@ -360,13 +361,59 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 		return nil, err
 	}
 
-	// Step 4: stop the session and confirm nothing of it is left.
+	// Step 4: the tamper check, before anything changes the session. While
+	// the session runs, a pass here proves nothing about the copy taken
+	// later, but tampering it finds is tampering: the decide is refused with
+	// the session still running.
+	if err := d.tamperCheck(); err != nil {
+		return nil, withSessionNote(err, decideNoteLeftRunning)
+	}
+
+	// Step 5: stop the session and confirm nothing of it is left.
 	if err := d.stop(); err != nil {
 		return nil, err
 	}
 
-	// From here a refusal removes what this run made, and the record stays
-	// undecided.
+	// Steps 6 to 9 run on the stopped session. A refusal there removes what
+	// this run made, leaves the record as it was, and says the session was
+	// stopped.
+	dec, err := d.decideStopped(q, decided)
+	if err != nil {
+		return nil, withSessionNote(err, decideNoteStopped)
+	}
+
+	// Step 10: the mark, then the pins and the seal.
+	d.rec.Decided = dec
+	if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
+		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
+	}
+	d.pinAndSeal(dec.Raiser)
+	d.report(dec)
+	return dec, nil
+}
+
+// The notes a refusal carries about the session it leaves behind.
+const (
+	decideNoteLeftRunning = "the session was left running and nothing was recorded"
+	decideNoteStopped     = "the session was stopped before this refusal, and its record is unchanged"
+)
+
+// withSessionNote adds note to err: a refusal keeps its word, with the note
+// at the end of its detail.
+func withSessionNote(err error, note string) error {
+	var r *decideRefusal
+	if errors.As(err, &r) {
+		return &decideRefusal{Word: r.Word, Detail: r.Detail + "; " + note}
+	}
+	return fmt.Errorf("%w; %s", err, note)
+}
+
+// decideStopped is the part of a decide that runs once the session is
+// stopped: the tamper check again, now on a store and an instance nothing
+// can write, then the copy, the export for accept, and the decision and the
+// answer in decided/. Until the decision is recorded, any error removes
+// decided/ and the export, and the staged record is never written here.
+func (d *decideRun) decideStopped(q openQuestion, decided string) (*watch.DocumentDecision, error) {
 	recorded := false
 	defer func() {
 		if !recorded {
@@ -375,11 +422,11 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 		}
 	}()
 
-	// Step 5: the tamper check on live/.
+	// Step 6: the tamper check, on the stopped session.
 	if err := d.tamperCheck(); err != nil {
 		return nil, err
 	}
-	// Step 6: the copy, and the export for accept.
+	// Step 7: the copy, and the export for accept.
 	if err := d.copyDecided(q); err != nil {
 		return nil, err
 	}
@@ -388,20 +435,12 @@ func (d *decideRun) run() (*watch.DocumentDecision, error) {
 			return nil, err
 		}
 	}
-	// Steps 7 and 8: the decision and the answer, in decided/.
+	// Steps 8 and 9: the decision and the answer, in decided/.
 	dec, err := d.record(q)
 	if err != nil {
 		return nil, err
 	}
 	recorded = true
-
-	// Step 9: the mark, then the pins and the seal.
-	d.rec.Decided = dec
-	if err := watch.SaveStagedRecord(d.root, d.rec); err != nil {
-		return nil, fmt.Errorf("niwa watch decide: the decision %s is recorded, but the staged record couldn't be marked (%v); run niwa watch decide %s again to finish", dec.DecisionID, err, d.handle)
-	}
-	d.pinAndSeal(dec.Raiser)
-	d.report(dec)
 	return dec, nil
 }
 
@@ -843,8 +882,11 @@ func groupContained(l *removal.Listing, pg int, inside map[int]bool) bool {
 	return true
 }
 
-// tamperCheck checks, with the session stopped, that its launch settings
-// are still the ones niwa wrote and its store holds nothing it may not.
+// tamperCheck checks that the session's launch settings are still the ones
+// niwa wrote and its store holds nothing it may not. decide runs it twice:
+// before the stop, so tampering already there refuses with the session
+// untouched, and after it, where a pass holds because nothing can write the
+// instance or live/ any more.
 func (d *decideRun) tamperCheck() error {
 	inst := d.rec.InstancePath
 	merged, err := readReviewSettings(inst)

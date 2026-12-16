@@ -325,6 +325,13 @@ func (s *documentSource) Stage(ctx context.Context, sp watch.SourcePlan) (retErr
 	if !s.plan.sandbox {
 		return errors.New(documentNeedsSandbox)
 	}
+	// A host without claude can't launch the session, so the stage fails
+	// with the launch's setup error before the entry is marked or anything
+	// is provisioned: the entry stays pending, nothing is recorded, and the
+	// pass fails naming the cause (runDocumentPlans).
+	if err := preflightLaunchBinary(claudeLaunchSpec()); err != nil {
+		return err
+	}
 	// A document whose staging failed at this accepted commit before waits
 	// out the failure's backoff before anything is provisioned again.
 	failures, err := watch.DocumentLaunchFailures.Load(s.root)

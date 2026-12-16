@@ -238,7 +238,8 @@ func WritePRContext(instancePath string, c PRContext) error {
 
 // recordPRContext records the PR-context files WritePRContext has just
 // written as managed files of the instance, each with the hash of the exact
-// bytes niwa wrote, in the record and hash format recordReviewSettings uses.
+// bytes niwa wrote, in the record and hash format workspace.RecordManagedFile
+// uses.
 // The removal rule then counts them as niwa's own, so they don't keep a
 // finished review's instance, for as long as they hold those bytes; a file
 // changed after the write keeps the instance on it. The whole directory was

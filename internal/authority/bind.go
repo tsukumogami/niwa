@@ -104,6 +104,28 @@ func (e *MappingUnreadableError) Error() string {
 // Unwrap returns the read error.
 func (e *MappingUnreadableError) Unwrap() error { return e.Err }
 
+// CheckDispatch is the answer Bind gives the session dispatchID launched in
+// inst, without the session: dispatch renders the authority block before the
+// worker has a session id to bind, and a wake knows its dispatch from the
+// launch record. The grant and level are resolved live, as for a bound
+// session, so the block matches what `niwa authority check` would answer.
+// The answer carries no binding and no points.
+func CheckDispatch(dispatchID string, inst Instance, r BindReader) (CheckDoc, error) {
+	return bindToRecord("", dispatchID, inst, nil, r)
+}
+
+// RenderDispatchBlock renders the block for the session dispatchID launched
+// in inst, with permissionMode as its launch mode. When the answer can't be
+// resolved (a policy that can't be loaded, say), the block says the grant
+// couldn't be read, so a delivery never fails on it.
+func RenderDispatchBlock(dispatchID string, inst Instance, permissionMode string, r BindReader) string {
+	ans, err := CheckDispatch(dispatchID, inst, r)
+	if err != nil {
+		ans = CheckRecordUnusable(dispatchID, ReasonRecordMalformed, nil)
+	}
+	return RenderBlock(ans, permissionMode)
+}
+
 // Bind answers `niwa authority check` for sessionID in inst: through its own
 // mapping when it has one, else through the lineage entry, the agent's
 // session records while a capture is pending, or a resumed session's

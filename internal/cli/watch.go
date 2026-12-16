@@ -1670,6 +1670,14 @@ func currentHeads(ctx context.Context, client *github.APIClient, prs []github.PR
 func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.APIClient, pr github.PRRef, plan reviewPlan) (retErr error) {
 	ctx := cmd.Context()
 
+	// A host without claude can't launch the review, so the stage fails as
+	// the launch would, before anything is fetched or provisioned: nothing is
+	// built only to be rolled back, nothing is recorded, and the head stays
+	// unrecorded for the pass after the host is fixed.
+	if err := preflightLaunchBinary(claudeLaunchSpec()); err != nil {
+		return &launchSetupFailedError{err: err}
+	}
+
 	head, err := client.GetPullHead(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		return err
@@ -1937,9 +1945,7 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	// rolled-back session's instance on the file while it still holds them.
 	// A failure only warns: the file stays unrecorded, and the rule keeps the
 	// instance on it, which loses nothing.
-	if err := watch.RecordProvisionedSettings(provRes.Path); err != nil {
-		fmt.Fprintf(stderr, "niwa watch: warning: %s; the removal rule will keep this instance on that file\n", watch.SanitizeErrorLine(err.Error()))
-	}
+	recordProvisionedSettings(stderr, "watch", provRes.Path)
 	return provRes.Path, nil
 }
 
