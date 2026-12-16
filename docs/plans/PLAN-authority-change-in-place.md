@@ -107,7 +107,25 @@ adds.
 
 ### Step 4: A busy or held session keeps its notice pending until the next niwa wake
 
-A change to a busy session exits 0 with `notice pending`, and the next retask, watch or resume delivers the folded notice exactly once, including after a model switch. (PRD criteria R21, R22, R23, R24.)
+**Goal**: A change to a session that can't be told now (busy mid-turn, held for a person, or any other retask refusal) exits 0 with `notice pending: <word>`, and the next niwa wake of that session delivers one folded notice of every pending change, in order, exactly once. That wake can be `niwa retask`, a `niwa watch` or observer wake, or `niwa resume`. A worker whose model was switched after launch is told like any other.
+
+**Acceptance Criteria**:
+
+- [ ] A change to a busy session (a worker mid-turn, refused by retask as busy) exits 0 and prints `notice pending:` with retask's busy word; `--json` carries notice state `pending` with that word. `niwa authority check` answers from the new authority at once. The record's `change.noticed` is unchanged.
+- [ ] A second change while the session stays busy is also `pending`. The next wake's message carries one notice that lists both changes in order and names the authority held after the second.
+- [ ] A change to a session held for a person (an open question, a block record or another retask refusal word) is `pending` with that word, and stops nothing it would otherwise not stop.
+- [ ] `niwa resume` of a session with a pending notice puts that notice ahead of its resume prompt, advances `change.noticed` in both record copies, and a later retask or resume doesn't repeat it. Today only the retask core (retask, watch, observer and authority change's own wake) takes a notice, through `takeNotice` in `internal/cli/retask_notice.go`; resume must take it the same way, under the record lock, and roll it back if the launch fails.
+- [ ] A plain `niwa retask` of a session with a pending notice carries the notice ahead of its prompt, and one with nothing pending reads no config and carries none, as it does today.
+- [ ] A worker whose model was switched after launch (its saved options carry another `--model`) is woken by the change, and the notice is `delivered`; nothing in the authority change path refuses it as options drift.
+- [ ] A wake that doesn't deliver (a failed launch, a refused wake) leaves the notice pending; a delivered notice is never delivered again.
+
+**Check**: A functional scenario changes a busy worker's authority twice. It sees both changes reported `pending` with the busy word and `check` answering from the new authority, then releases and resumes the worker and finds one notice listing both changes in order. A retask after that carries no notice. A second scenario switches a worker's model after launch, changes its authority and sees `notice delivered`. A third holds a session for a person and sees `pending` with that word, and the next retask delivers it. Unit tests cover resume's notice step, including the rollback on a failed launch.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/resume.go`, `internal/cli/retask_notice.go`, `internal/cli/retask.go`, `internal/cli/authority_change.go`, `docs/guides/authority-grants.md`, `docs/guides/ephemeral-session-instances.md`, `test/functional/features/authority-change-notice.feature`
+
+**Notes from step 3**: A dispatcher session can now change its own child (caller key, parent read from the workspace root's copy), so a scenario here can change a session either as a person at a terminal or as its dispatcher. The functional steps in `test/functional/authority_change_dispatcher_steps_test.go` bind a caller key to a kept dispatch and run a change as that session. Every refusal of the change itself still wakes nothing, so the notice paths here start only after a change is recorded. The dispatch fake claude is now installed by rename, which fixes the intermittent "text file busy" a scenario hit when it installed the fake claude twice.
 
 ### Step 5: Destroy and resume keep the authority and its history
 
