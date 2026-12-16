@@ -966,7 +966,7 @@ func registryCollisionSuggestion(name string) string {
 	if err != nil || cfgPath == "" {
 		cfgPath = "~/.config/niwa/config.toml"
 	}
-	return fmt.Sprintf("Pass --rebind to retarget the entry to this directory, or remove the [registry.%s] section from %s and retry.", name, cfgPath)
+	return fmt.Sprintf("Pass --rebind to retarget the entry to this directory, or run niwa config unset registry %s to remove it from %s and retry.", name, cfgPath)
 }
 
 // emitVaultBootstrapPointer writes a stderr note when the parsed
