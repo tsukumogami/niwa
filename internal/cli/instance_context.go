@@ -2,8 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -114,22 +116,84 @@ var resolveHookAuthority = func(sessionID, instanceRoot string) (authority.Check
 	return bindFound(sessionID, found, nil, newCLIBindReader())
 }
 
+// hookMappedDispatch is the dispatch sessionID's session mapping names, when
+// dispatch wrote that mapping: the mapping the check binds through, read by
+// the reader it reads with. A session with no mapping of its own is tied to
+// the dispatch of the session it resumes under a new id, through the tie the
+// check follows too (resumedTie). ok is false for a session neither names,
+// a mapping a hook wrote included, and for any read that fails.
+func hookMappedDispatch(workspaceRoot, instanceRoot, sessionID string) (string, bool) {
+	m, err := authorityReadSessionMapping(workspaceRoot, sessionID)
+	if err == nil {
+		if m.Origin == workspace.MappingOriginDispatch && m.DispatchID != "" {
+			return m.DispatchID, true
+		}
+		return "", false
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	if _, rm, ok := resumedTie(sessionID, workspace.CanonicalPath(instanceRoot), workspaceRoot); ok && rm.DispatchID != "" {
+		return rm.DispatchID, true
+	}
+	return "", false
+}
+
+// hookLaunchStore reads what the launch store under workspaceRoot holds for
+// sessionID. held is true when the store has an entry for the session: the
+// file of dispatchID, the dispatch its mapping names ("" for none), whether
+// or not it reads, or else a readable record that names the session.
+// unreadable is true when that dispatch's file is there but can't be read as
+// its record, or when the store can't be listed. A file that doesn't parse
+// is the session's only when it is dispatchID's: the store names its files
+// by dispatch id and nothing inside a broken one can be trusted, so without
+// a mapping it is nobody's. It is a seam so a test can make the read panic.
+var hookLaunchStore = func(workspaceRoot, sessionID, dispatchID string) (held, unreadable bool) {
+	if dispatchID != "" {
+		_, err := workspace.ReadLaunchRecordChecked(workspaceRoot, dispatchID)
+		if err == nil {
+			return true, false
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return true, true
+		}
+	}
+	entries, err := workspace.ListLaunchRecords(workspaceRoot)
+	if err != nil {
+		return false, true
+	}
+	for _, e := range entries {
+		if e.Err == nil && e.Record.SessionID == sessionID {
+			return true, false
+		}
+	}
+	return false, false
+}
+
 // hookAuthorityBlock is the authority block the instance-root hook hands a
 // dispatched session back on a resume, clear or compact, "" for none.
 //
-// Only a session with a launch record in the workspace (the evidence the
-// koto correction acts on, launchRecordForSession) gets one, and only on
-// those sources: a startup, an unknown source, a payload with no valid
-// session id and a session with no launch record get nothing. The block is
-// rendered from the answer the check gives the session now, with the
-// permission mode that answer reads from the launch record, so it is the
-// block the launch delivered with whatever has changed since. A
-// not-dispatched answer gets no block. A record-unusable answer gets the
-// block saying the grant couldn't be read, and so does a lookup that fails
-// or panics once the session is known to be dispatched: a dispatched session
-// is never left with nothing to go on. A panic in the launch-record read,
-// before the session is known to be dispatched, gives no block. No panic
-// fails the hook.
+// Only a dispatched session gets one, and only on those sources: a startup,
+// an unknown source and a payload with no valid session id get nothing. A
+// session is dispatched here when its dispatch-written session mapping names
+// a dispatch (or it resumes, under a new id, a session whose mapping does;
+// see hookMappedDispatch), or when the launch store holds an entry for it
+// (see hookLaunchStore). A session with neither, a person's chat at the
+// instance root among them, gets nothing.
+//
+// When the session's launch record is there but doesn't read, or the store
+// can't be listed, a dispatched session gets the block saying the grant
+// couldn't be read. Otherwise the block is rendered from the answer the
+// check gives the session now, with the permission mode that answer reads
+// from the launch record, so it is the block the launch delivered with
+// whatever has changed since. A not-dispatched answer gets no block. A
+// record-unusable answer gets the can't-read block, and so does a lookup
+// that fails or panics. The mapping is read before the launch store, so a
+// panic in the store read, once the mapping has named a dispatch, gives the
+// can't-read block too: a dispatched session is never left with nothing to
+// go on. A panic before anything has named the session dispatched gives no
+// block. No panic fails the hook, and nothing but the check's own answer
+// ever renders a bound block.
 func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHookPayload) (block string) {
 	if !authorityRedeliverySources[payload.Source] || !workspace.ValidSessionID(payload.SessionID) {
 		return ""
@@ -143,13 +207,19 @@ func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHook
 			}
 		}
 	}()
-	if _, ok := launchRecordForSession(workspaceRoot, payload.SessionID); !ok {
+	// The mapping comes first and sets the flag before the store is read,
+	// so the recovery above hands a mapped session the can't-read block
+	// whatever the store read does.
+	dispatchID, mapped := hookMappedDispatch(workspaceRoot, instanceRoot, payload.SessionID)
+	dispatched = mapped
+	held, unreadable := hookLaunchStore(workspaceRoot, payload.SessionID, dispatchID)
+	if !dispatched && !held {
 		return ""
 	}
-	// From here on the session is a dispatched one, so the recovery above
-	// hands back the can't-read block rather than nothing: set the flag
-	// after the launch-record read and before the lookup, never earlier.
 	dispatched = true
+	if unreadable {
+		return unreadableAuthorityBlock
+	}
 	doc, err := resolveHookAuthority(payload.SessionID, instanceRoot)
 	if err != nil {
 		return unreadableAuthorityBlock

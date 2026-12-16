@@ -431,6 +431,28 @@ func TestInstanceContextLaunchStorePanics(t *testing.T) {
 	}
 }
 
+// TestInstanceContextResumedUnderNewID: a dispatched session its agent
+// resumed under a new id has no mapping and no launch record of its own, and
+// still gets its block through the tie the check follows: the launch's block
+// with the store intact, the can't-read block with its record broken.
+func TestInstanceContextResumedUnderNewID(t *testing.T) {
+	root, inst, req := hookDispatch(t, r8aExample)
+	resumedRecordDir(t, dispatchTestSessionID, resumedSessionID, inst)
+	if _, err := workspace.ReadSessionMapping(root, resumedSessionID); err == nil {
+		t.Fatal("the resumed id has a mapping of its own")
+	}
+	want := launchBlock(t, req)
+	for _, source := range redeliverySources {
+		if got := hookBlock(t, hookContext(t, inst, resumedSessionID, source)); got != want {
+			t.Errorf("source %q: block\n%s\nwant the launch's\n%s", source, got, want)
+		}
+	}
+	breakLaunchRecord(t, root, inst)
+	for _, source := range redeliverySources {
+		assertUnreadableBlock(t, source, hookBlock(t, hookContext(t, inst, resumedSessionID, source)))
+	}
+}
+
 // TestInstanceContextStrangerWithBrokenStore: a session with no dispatch
 // mapping and no record in the store gets the layout alone, byte for byte,
 // and never reaches the lookup, even when the store holds a record that
