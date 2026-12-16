@@ -178,15 +178,22 @@ writes them from the change state:
 - While nothing is withheld, `roles` equals the roles the session holds and
   `grant` keeps today's shape, so the older and new `CurrentGrant` agree for
   any config.
-- While anything is withheld, top-level `roles` is empty and every `role:`
-  source is scrubbed from `grant`; an entry left with no source is dropped.
-  The older niwa then holds only `dispatch` and root-share entries, a subset
-  of what the new niwa holds under any later config, ceiling or dispatcher
-  cap. Withdrawing only the role that granted the removed authority isn't
+- While anything is withheld, top-level `roles` is empty, every withheld
+  authority's `grant` entry is deleted whatever its sources (`dispatch`,
+  root-share or `role:`), every remaining `role:` source is scrubbed from
+  `grant`, and an entry left with no source is dropped. The older niwa then
+  holds only `dispatch` and root-share entries for authorities nobody
+  removed, a subset of what the new niwa holds under any later config,
+  ceiling or dispatcher cap. A session launched with `--grant merge-pr`
+  and then changed by `--remove merge-pr` has no `merge-pr` entry left for
+  any reader. Withdrawing only the role that granted the removed authority isn't
   enough: a later config edit that gives the same authority to another
   listed role would hand it back to the older niwa.
 - An added authority merges a `dispatch` source into its `grant` entry, in
-  the fixed entry order, never as a second entry. Re-adding a withheld
+  the fixed entry order, never as a second entry. Like every entry it stays
+  capped by the live ceiling and root share on each read, so re-adding an
+  authority the root share once granted widens nothing the share has since
+  narrowed. Re-adding a withheld
   authority takes it out of `withheld`; once nothing is withheld, `project`
   lists the roles again.
 
@@ -247,7 +254,9 @@ The command calls the same placement mode set uses, so "person" means one
 thing across niwa. An identified caller is checked in order: its session id
 equals the target's (`self-change`); the target is a peer (`not-dispatcher`);
 the target's `parent_dispatch_id` isn't the caller's dispatch id
-(`not-dispatcher`). A person skips all three; an unidentified or undecided
+(`not-dispatcher`). The `parent_dispatch_id` is read from the target's
+launch record under the workspace root, never from the copy inside the
+target's instance, which the target could edit. A person skips all three; an unidentified or undecided
 caller is refused `caller-unplaced`.
 
 Bounds read at the time of the change: the ceiling through the same policy
@@ -289,8 +298,11 @@ Key assumptions:
 
 After the record is written and its lock released, the command runs
 `retaskCore` as a new caller kind, `authority-change`, with the notice as the
-prompt and the changer as the ledger entry's actor. The ledger entry keeps
-the existing kind `retask`, since an older niwa may refuse an unknown kind.
+prompt. It sets no ledger `Actor`: `LedgerActor` names a watcher and who
+armed it, and only the observer sets it. The wake's ledger entry is the same
+`retask` entry the CLI writes, since an older niwa may refuse an unknown
+kind or field; who made the change is recorded in the record's history,
+not in the ledger.
 The core keeps every refusal it has and gains no caller check; `niwa retask`
 is unchanged.
 
@@ -301,9 +313,13 @@ refused. Several changes made while the session stays busy fold into one
 notice with no extra state, and when more than 32 are pending it says how
 many earlier ones have left the history.
 
-`noticed` advances through `RewriteAuthorityRecord` in the core's
-`PreDeliver` hook, after its final re-read and before the wake, and
-`PostCommit` rolls it back when the result is a refusal. Every niwa wake
+`noticed` advances through `RewriteAuthorityRecord` inside `retaskCore`
+itself, not through a caller's hooks: watch and the observer already set
+`PreDeliver`, `PreWake` and `PostCommit`, and a hook a caller sets must not
+replace the notice step. The core advances `noticed` after the caller's own
+`PreDeliver` returns nil and before the wake's ledger entry, and rolls it
+back when the ledger entry or the wake then refuses, before it calls the
+caller's `PostCommit`. Every niwa wake
 delivers a pending notice the same way: `retaskCore` (the CLI, watch and the
 observer all pass through it) prepends it to the task it delivers, and `niwa
 resume` prepends it to its prompt or uses it as the prompt. A person resuming
@@ -441,7 +457,7 @@ can't. Resume and reset put the record back from the workspace-root copy.
 | Recorded held set | `internal/cli/grant_resolve.go` | the fallback that reads a stored grant becomes "stored grant, plus `change.roles`' authorities, minus `withheld`" |
 | Rewrite helper | `internal/workspace` (from the peer dispatch design) | adds a merged-size check that refuses past 65,536 bytes |
 | Change command | `internal/cli/authority_change.go` (new) | flags, placement, bounds, the call to the helper, the retask, output |
-| Retask core | `internal/cli/retask.go` | caller kind `authority-change`; every caller kind prepends a pending notice, advancing `noticed` in `PreDeliver` and rolling it back in `PostCommit` |
+| Retask core | `internal/cli/retask.go` | caller kind `authority-change`; the core itself prepends a pending notice for every caller kind, advancing `noticed` after the caller's `PreDeliver` and rolling it back on a later refusal |
 | Resume and reset | `internal/cli/resume.go`, `internal/cli/reset.go` | the restore step; resume prepends a pending notice to its prompt |
 | Readers | `show`, `list --json`, record text | print the held set, the history, the dropped count and pending notices |
 | Reason words, kinds | `internal/clidoc` | six new reason words and the `niwa.authority.change/v1` kind |
@@ -456,8 +472,8 @@ can't. Resume and reset put the record back from the workspace-root copy.
   the count of undelivered changes and the notice text for them.
 - `workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, change)`:
   the peer dispatch design's helper, the only writer; gains a size check.
-- `retaskCaller{Kind: "authority-change", Prompt: notice, Actor: changer, PreDeliver, PostCommit}`:
-  the command's call into `retaskCore`.
+- `retaskCaller{Kind: "authority-change", Prompt: notice}`: the command's
+  call into `retaskCore`; it sets no hook and no ledger actor.
 - `niwa.authority.change/v1`: the `--json` document (Decision 5).
 
 ### Data Flow
@@ -594,8 +610,10 @@ Depends on Phase 4.
 Deliverables:
 
 - `internal/cli/retask.go`: the `authority-change` kind and the pending
-  notice in every caller kind, with the `noticed` advance and roll-back,
-  using the core's existing `PreDeliver` and `PostCommit` hooks.
+  notice in every caller kind, with the `noticed` advance and roll-back done
+  in the core itself, after the caller's `PreDeliver` and before its
+  `PostCommit`, and a test that a ledger-entry refusal after the advance
+  leaves `noticed` where it was.
 - `internal/cli/resume.go`: the pending notice in resume's prompt.
 - Functional tests with a stub session held busy, under a hold, and with a
   session whose model was switched after launch (retask's options check
@@ -689,7 +707,9 @@ and left out: it makes the size bound depend on the mix of changes, and the
 operator's own record of the removal is the terminal they made it from.
 
 **Older readers.** The projection guarantees an older niwa on the same host
-holds a subset of what the new niwa holds, at the same level, and never
+holds a subset of what the new niwa holds, at the same level, including
+after a removal of an authority granted at dispatch or by the root share,
+whose entry the projection deletes whatever its sources, and never
 reads a changed record as malformed (which would also deny the session what
 it legitimately holds). The size check refuses a change before a record
 could grow past what any reader accepts.

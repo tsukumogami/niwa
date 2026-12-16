@@ -528,9 +528,12 @@ the wrong shape for a team's rule about who decides.
   removed with it (rollback, reap, destroy); `niwa reset` of a dispatched
   instance removes it too, after which the instance reports no record
   (R23).
-  Amended by `docs/prds/PRD-authority-change-in-place.md`: a person, or
-  the session that dispatched it, may change a running session's grants
-  and level in place, and resume and reset restore the record.
+  Amended by `docs/prds/PRD-authority-change-in-place.md`, which replaces
+  the never-rewritten rule above: a person, or the session that
+  dispatched it, may change a running session's grants and level in
+  place, and resume and reset restore the record, changes included,
+  instead of leaving or removing it. Config changes, `niwa apply` and
+  other dispatches still leave it as it was.
 - **R19. Dispatch says what it resolved.** Every dispatch that launches a
   worker prints exactly one stderr line of the form
   `niwa dispatch: authority level <level> from <source>; grant <list>`,

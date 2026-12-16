@@ -294,8 +294,8 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   authority-grants PRD: it holds no authority), never a default.
 - **R19. An optional reason.** A change may carry a reason of one line, at
   most 200 characters, recorded as given in the history entry. Nothing reads
-  it to decide anything. A reason with a line break or over 200 characters is
-  a usage error.
+  it to decide anything. A reason with a line break or any other control
+  character, or over 200 characters, is a usage error.
 - **R19a. Reading the history.** `niwa authority show` lists the history after
   the current authority, oldest first, one line per change naming when, who,
   and what changed, and says how many entries were dropped when any were.
@@ -322,7 +322,8 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   exits 0 whenever the change was recorded. Its plain output says `notice
   delivered` or `notice pending:` followed by the reason retask gave (busy, held for a person, the session has ended, or any other retask
   refusal word). `--json` carries that as a notice state of `delivered` or
-  `pending` with the retask's reason word. A pending notice stays pending
+  `pending` with the retask's reason word, or `none` when the request
+  changed nothing and no retask ran. A pending notice stays pending
   until a resume delivers it. Which changes are still pending is kept with
   the record, so it survives destroy and resume like the history (R18) and
   the resume that restores the record delivers it; a delivered notice is
@@ -332,7 +333,9 @@ usable caller key), or undecided (no terminal and nothing else to go on).
 - **R24. Retask keeps no caller check of its own.** The caller check is the
   change command's (R6 to R8a), made before anything is written. `niwa
   retask` used directly keeps working as it does today, without a caller
-  check, and gains no way to change authority.
+  check, and gains no way to change authority. The one thing it adds is
+  delivering a pending notice (R22), which marks those changes delivered in
+  the record; it changes no authority.
 
 **What removal doesn't do**
 
@@ -415,7 +418,7 @@ Widening, narrowing and the level:
   and an authority past the ceiling is refused with `past-ceiling` and leaves
   the session unchanged.
 - [ ] **Check order (R12).** A dispatcher asks to add `cut-release`, which
-  neither it nor so its child's dispatcher holds, to its child, and is
+  which neither it nor its child's dispatcher holds, to its child, and is
   refused with `past-changer`. Adding `merge-pr` to a session that already
   holds it, in a workspace whose ceiling no longer allows `merge-pr`, exits 0
   with `no change`.
@@ -529,8 +532,8 @@ Telling the session:
   retask's held-for-person reason. After the hold is cleared and the session
   resumed, its message names the change.
 - [ ] **Retask is unchanged (R24).** `niwa retask` run directly from another
-  session still wakes the target with no caller check, and the target's
-  authority record is the same before and after.
+  session still wakes the target with no caller check, and, when no notice
+  is pending, the target's authority record is the same before and after.
 - [ ] **Codex (R29).** A Codex session gets a change and the history, and is
   restored by destroy and resume, as the Claude Code criteria above check.
   For an idle Codex session, the change's notice state matches what a direct

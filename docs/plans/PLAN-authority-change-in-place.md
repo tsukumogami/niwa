@@ -46,13 +46,14 @@ adds.
 **Acceptance Criteria**:
 
 - [ ] The command exits 0 and prints `added close-issue` and `notice delivered`.
-- [ ] `niwa authority check --session <id> close-issue` answers held afterwards, and merge-pr is still held.
+- [ ] `niwa authority check --session <id> --point close-issue` reports close-issue held afterwards, and `--point merge-pr` still reports merge-pr held.
 - [ ] The session's next prompt names its roles, the authorities it now holds (merge-pr and close-issue) and its level, and the session id is unchanged.
 - [ ] The record holds one history entry with `by` person, the time, and `added: [close-issue]`, and `niwa authority show --json` prints it.
+- [ ] The notice is delivered once: a following `niwa retask` of the same session with no new change carries no notice, and the record's `change.noticed` equals the history length.
 - [ ] A record nobody changed marshals byte-identical to its existing golden fixture.
 - [ ] Run from inside an agent session with no caller key, the command exits 1 with reason `caller-unplaced`, the record is unchanged and no retask happens.
 
-**Check**: A functional scenario dispatches a stub session with `--grant merge-pr`, runs the change as a person, then runs `niwa authority check` and reads the stub's received prompt and the session id; the record golden test passes unchanged.
+**Check**: A functional scenario dispatches a stub session with `--grant merge-pr`, runs the change as a person, then runs `niwa authority check --point close-issue`, retasks the stub once more with no change, and reads the stub's received prompt and the session id; the record golden test passes unchanged.
 
 **Dependencies**: None
 
@@ -79,19 +80,19 @@ adds.
 
 ### Step 3: A dispatcher changes its own child within what it holds, and every other caller is refused
 
-An identified dispatcher session adds a grant it holds to its direct child; self-change, peer, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added.
+An identified dispatcher session adds a grant it holds to its direct child; self-change, peer, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added.  (PRD criteria R7, R8, R8a, R9, R10, R11, R12, R13.)
 
 ### Step 4: A busy or held session keeps its notice pending until the next niwa wake
 
-A change to a busy session exits 0 with `notice pending`, and the next retask, watch or resume delivers the folded notice exactly once, including after a model switch.
+A change to a busy session exits 0 with `notice pending`, and the next retask, watch or resume delivers the folded notice exactly once, including after a model switch. (PRD criteria R21, R22, R23, R24.)
 
 ### Step 5: Destroy and resume keep the authority and its history
 
-Resume and reset restore the record from the root copy, pending notice included, a malformed root copy restores nothing with a warning, and the guide's never-rewritten statements name the exception, with a `@critical` scenario for widen, destroy and resume.
+Resume and reset restore the record from the root copy, pending notice included, a malformed root copy restores nothing with a warning, and the guide's never-rewritten statements name the exception, with a `@critical` scenario for widen, destroy and resume. (PRD criteria R18, R22, R26.)
 
 ### Step 6: An older niwa reads a changed record as no wider, and the record stays within its size limit
 
-A niwa from the release before this feature reads any changed record as holding no more than the new niwa at the same level, survives that release's rewrite unchanged, and a change that would push the record past its size limit is refused, with the guide's mixed-version note.
+A niwa from the release before this feature reads any changed record as holding no more than the new niwa at the same level, survives that release's rewrite unchanged, and a change that would push the record past its size limit is refused, with the guide's mixed-version note. The frozen-reader test removes one authority granted at dispatch and one granted by the root share. (PRD criteria R15, R16, R17a, R30.)
 
 ## Implementation Sequence
 
