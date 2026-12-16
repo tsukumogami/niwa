@@ -65,8 +65,8 @@ func TestRemoveRegistryEntryKeepsEveryOtherByte(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RemoveRegistryEntriesFrom: %v", err)
 	}
-	if strings.Join(res.Removed, ",") != "gone" || res.Reformatted {
-		t.Fatalf("result = %+v; want gone removed by a text edit", res)
+	if strings.Join(res.Removed, ",") != "gone" {
+		t.Fatalf("result = %+v; want gone removed", res)
 	}
 
 	got, err := os.ReadFile(path)
@@ -109,12 +109,8 @@ func TestRemoveRegistryEntryKeepsEveryOtherByte(t *testing.T) {
 
 func TestRemoveRegistryEntryQuotedName(t *testing.T) {
 	path := writeConfig(t, hostConfig)
-	res, err := RemoveRegistryEntriesFrom(path, byName("dotted.name"))
-	if err != nil {
+	if _, err := RemoveRegistryEntriesFrom(path, byName("dotted.name")); err != nil {
 		t.Fatal(err)
-	}
-	if res.Reformatted {
-		t.Error("a quoted table name fell back to a rewrite")
 	}
 	got, _ := os.ReadFile(path)
 	if strings.Contains(string(got), "dotted") {
@@ -175,12 +171,8 @@ func TestRemoveRegistryEntryKeepsTheNextTablesComment(t *testing.T) {
 # end of file note
 `
 	path := writeConfig(t, before)
-	res, err := RemoveRegistryEntriesFrom(path, byName("gone", "last"))
-	if err != nil {
+	if _, err := RemoveRegistryEntriesFrom(path, byName("gone", "last")); err != nil {
 		t.Fatal(err)
-	}
-	if res.Reformatted {
-		t.Error("fell back to a rewrite")
 	}
 	got, _ := os.ReadFile(path)
 	if string(got) != want {
@@ -283,12 +275,8 @@ func TestRemoveRegistryEntryIgnoresHeadersInStrings(t *testing.T) {
   root = "/ws/gone"
 `
 	path := writeConfig(t, tricky)
-	res, err := RemoveRegistryEntriesFrom(path, byName("gone"))
-	if err != nil {
+	if _, err := RemoveRegistryEntriesFrom(path, byName("gone")); err != nil {
 		t.Fatal(err)
-	}
-	if res.Reformatted {
-		t.Error("fell back to a rewrite")
 	}
 	got, _ := os.ReadFile(path)
 	want := "[global]\n  some_future_key = \"\"\"\n[registry.gone]\n\"\"\"\n\n"

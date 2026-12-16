@@ -19,11 +19,6 @@ import (
 type RegistryRemoval struct {
 	// Removed names the entries taken out, sorted.
 	Removed []string
-	// Reformatted is true when the entries couldn't be cut out of the file's
-	// text and the file was written again from its parsed keys instead. Every
-	// other key and value is kept either way; a reformatted file loses its
-	// comments and its layout.
-	Reformatted bool
 }
 
 // RemoveRegistryEntriesFrom removes from the config file at path every
@@ -34,10 +29,11 @@ type RegistryRemoval struct {
 // keys this build doesn't declare) and the comments keep their bytes. Only
 // the lines of each removed entry's table go. The edit is checked by parsing
 // the result: it must hold exactly what the file held less the removed
-// entries. When it doesn't -- an entry written as a dotted key or an inline
-// table under [registry], say -- the file is written from its parsed keys
-// instead, which keeps every key and value but not the comments, and
-// Reformatted says so.
+// entries. When it doesn't -- an entry written as dotted keys or an inline
+// table under [registry], which niwa never writes itself -- nothing is
+// changed and an error says so. Writing the file again from its parsed keys
+// would drop the comments and layout a person wrote, which is too much to
+// take for one entry.
 //
 // The write is atomic (see writeGlobalConfigFile). Like every other writer of
 // this file it takes no lock, so it shares writeGlobalConfigFile's stated
@@ -74,17 +70,8 @@ func RemoveRegistryEntriesFrom(path string, match func(name string, entry Regist
 	want := withoutRegistryEntries(whole, names)
 
 	out := cutRegistryTables(data, names)
-	reformatted := false
 	if !sameTOMLData(out, want) {
-		var buf bytes.Buffer
-		if err := toml.NewEncoder(&buf).Encode(want); err != nil {
-			return RegistryRemoval{}, fmt.Errorf("encoding global config: %w", err)
-		}
-		out = buf.Bytes()
-		if !sameTOMLData(out, want) {
-			return RegistryRemoval{}, fmt.Errorf("removing registry entries %s from %s: the rewritten config would not hold the same keys; nothing was changed", strings.Join(names, ", "), path)
-		}
-		reformatted = true
+		return RegistryRemoval{}, fmt.Errorf("registry entries %s in %s couldn't be edited safely: niwa only removes entries written as [registry.<name>] tables; nothing was changed", strings.Join(names, ", "), path)
 	}
 
 	if err := writeGlobalConfigFile(path, func(w io.Writer) error {
@@ -93,7 +80,7 @@ func RemoveRegistryEntriesFrom(path string, match func(name string, entry Regist
 	}); err != nil {
 		return RegistryRemoval{}, err
 	}
-	return RegistryRemoval{Removed: names, Reformatted: reformatted}, nil
+	return RegistryRemoval{Removed: names}, nil
 }
 
 // withoutRegistryEntries returns a copy of whole with the named entries taken

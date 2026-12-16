@@ -112,3 +112,33 @@ func TestDestroyedRegistryEntriesKeptWhileTheRootRemains(t *testing.T) {
 		t.Errorf("unexpected output: %q", errOut.String())
 	}
 }
+
+// A destroyed workspace whose entry is an inline table under [registry] keeps
+// it: the config is left byte for byte and destroy warns with the refusal.
+func TestDestroyedRegistryEntriesInlineEntryWarns(t *testing.T) {
+	root, _, _, _ := symlinkedRoots(t)
+	path := seedRegistry(t, nil)
+	content := fmt.Sprintf("# kept by hand\n[registry]\n  inline = { source = %q, root = %q }\n",
+		filepath.Join(root, ".niwa", "workspace.toml"), root)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries := registryEntriesFor(root)
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+
+	var errOut bytes.Buffer
+	entries.remove(&errOut)
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != content {
+		t.Errorf("the config changed:\n%s", got)
+	}
+	if !strings.Contains(errOut.String(), "warning:") || !strings.Contains(errOut.String(), "couldn't be edited safely") {
+		t.Errorf("stderr = %q; want the refusal as a warning", errOut.String())
+	}
+}

@@ -92,19 +92,10 @@ func (d destroyedRegistryEntries) remove(errOut io.Writer) {
 	}
 	res, err := config.RemoveRegistryEntriesFrom(path, d.match)
 	if err != nil {
-		fmt.Fprintf(errOut, "warning: the workspace is gone but its registry entry is still in %s: %v; remove it with niwa config unset registry <name>\n", path, err)
+		fmt.Fprintf(errOut, "warning: the workspace is gone but its registry entry was not removed: %v\n", err)
 		return
 	}
 	for _, name := range res.Removed {
 		fmt.Fprintf(errOut, "Removed registry entry: %s\n", name)
-	}
-	printReformattedNote(errOut, path, res)
-}
-
-// printReformattedNote tells the user when a registry removal had to write
-// the config again from its parsed keys, losing its comments and layout.
-func printReformattedNote(w io.Writer, path string, res config.RegistryRemoval) {
-	if res.Reformatted {
-		fmt.Fprintf(w, "note: %s was written again from its parsed keys, so its comments and layout were not kept\n", path)
 	}
 }
