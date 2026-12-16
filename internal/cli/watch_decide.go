@@ -710,9 +710,11 @@ func parseOpenQuestion(out []byte, staged string) (openQuestion, bool) {
 }
 
 // storeCopyOptions copies a koto store: private modes, links and
-// non-regular files refused, and koto's trust and identity names refused.
+// non-regular files refused, and koto's trust and identity names refused,
+// apart from the config niwa seeded, which is left out of the copy while it
+// is still exactly what niwa wrote.
 func storeCopyOptions() watch.CopyOptions {
-	return watch.CopyOptions{FileMode: 0o600, DirMode: 0o700, DeniedNames: watch.IsDeniedStoreName}
+	return watch.CopyOptions{FileMode: 0o600, DirMode: 0o700, DeniedNames: watch.IsDeniedStoreName, LeaveOut: watch.IsKotoStoreSeedAt}
 }
 
 // copyRefusal turns a copy or check error into its refusal word.
