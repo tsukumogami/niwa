@@ -426,8 +426,10 @@ type LaunchSpec struct {
 	// every time niwa sends one: the launch block also names the read-back
 	// command (authority.CodexReadBackLine), and a resume or retask that sends
 	// a prompt puts the block ahead of it. An agent with the hook (Claude Code's
-	// instance-root SessionStart hook) gets the block at launch and is left to
-	// that hook after it, so the block never arrives twice.
+	// instance-root SessionStart hook) gets the block at launch only: that hook
+	// is to re-deliver it on resume, clear and compact, which #1026 adds, so
+	// until then a resumed Claude session gets no block. The prompt never
+	// carries it a second time for such an agent.
 	AuthorityInPrompt bool
 }
 

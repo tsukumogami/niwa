@@ -286,7 +286,9 @@ line and the rest reaches the shell; pass the prompt as an argument there.
 With no prompt AND no terminal -- a script, a hook, a cron job -- dispatch fails
 immediately rather than waiting on input that will never arrive. An empty
 argument (niwa dispatch "") is a dispatch with no prompt text: the worker
-starts with niwa's own lines alone.
+starts with niwa's own lines alone. It launches a worker, it isn't refused:
+a script whose task variable is unset or empty launches one with no task, so
+check the variable before calling dispatch.
 
 Every worker's prompt starts with its authority block: its principal, its
 parent, where a step it can't take goes, its level, its permission mode and
@@ -634,6 +636,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			case errors.Is(err, promptcapture.ErrCanceled):
 				return fmt.Errorf("niwa: canceled")
 			case errors.Is(err, promptcapture.ErrEndOfInput):
+				// Only the interactive capture refuses an empty prompt: an
+				// explicit "" argument dispatches with the block alone.
 				return dispatchUsage(fmt.Errorf("niwa: error: dispatch prompt must not be empty"))
 			}
 			return fmt.Errorf("niwa: error: reading prompt: %w", err)
