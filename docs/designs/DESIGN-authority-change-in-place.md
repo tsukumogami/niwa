@@ -309,8 +309,10 @@ copy survives destroy.
 
 Key assumptions:
 
-- The rewrite helper's marshal-and-merge is stable for an unchanged record
-  (decision 1 turns HTML escaping off for that reason).
+- The rewrite helper's marshal-and-merge is stable for an unchanged record.
+  The record is marshalled without HTML escaping for that reason (see the
+  record row under Components); no valid record string holds a character
+  escaping would change.
 
 #### Chosen: an identity rewrite through the helper
 
@@ -319,9 +321,12 @@ one restore step runs `RewriteAuthorityRecord` for the launch record's
 dispatch id with a change function that changes nothing. The helper reads the
 root copy under its lock, refuses a later version, and writes both copies
 from the same object, so the instance copy comes back with every member
-other features own. A dispatch-id mismatch, or a root copy that is missing,
-unreadable, malformed or later, restores nothing and prints one warning line:
-the session holds no authority, and the resume or reset itself goes on.
+other features own. A launch record with no dispatch id (a session niwa
+didn't dispatch, or one launched before dispatch ids were recorded) skips the
+step silently, since there is no record to restore. A dispatch-id mismatch,
+or a root copy that is missing, unreadable, malformed or later, restores
+nothing and prints one warning line: the session holds no authority, and the
+resume or reset itself goes on.
 
 #### Alternatives Considered
 
@@ -527,35 +532,55 @@ Deliverables:
 
 ### Phase 2: Size check in the rewrite helper
 
+The helper belongs to the peer dispatch design and lands with it; this phase
+adds the size check once it has, as a change of its own rather than a
+change to that design.
+
 Deliverables:
 
 - the merged-size check and its `target-unusable` refusal, with a test.
 
-### Phase 3: The change command
+### Phase 3: Readers
 
-Depends on Phases 1 and 2.
+Depends on Phase 1, so `show` and `list --json` can print the held set, the
+history, the dropped count and pending notices before anything writes them;
+fixture records stand in for the command.
+
+Deliverables:
+
+- `internal/cli/authority.go` and the record's text form: the held set, the
+  history, the dropped count and the pending count.
+- `list --json`: the held set from `CurrentGrant`.
+
+### Phase 4: The change command
+
+Depends on Phases 1 to 3.
 
 Deliverables:
 
 - `internal/cli/authority_change.go`: flags, placement, bounds, the rewrite
   call, the no-op path, plain and JSON output.
-- `internal/clidoc`: the six reason words and the JSON kind.
+- `internal/clidoc` and `docs/guides/program-results.md` together, since
+  the page test fails when they disagree: the six new reason words
+  (`caller-unplaced` and `concurrency` already exist) and the JSON kind.
 - Functional tests for every refusal, the check order, and that nothing is
   written and no retask happens after a refusal.
 
-### Phase 4: Notice delivery
+### Phase 5: Notice delivery
 
-Depends on Phase 3.
+Depends on Phase 4.
 
 Deliverables:
 
 - `internal/cli/retask.go`: the `authority-change` kind and the pending
-  notice in every caller kind, with the `noticed` advance and roll-back.
+  notice in every caller kind, with the `noticed` advance and roll-back,
+  using the core's existing `PreDeliver` and `PostCommit` hooks.
 - `internal/cli/resume.go`: the pending notice in resume's prompt.
 - Functional tests with a stub session held busy, under a hold, and with a
-  model switched after launch.
+  session whose model was switched after launch (retask's options check
+  compares the launch record's model, so the notice must still go through).
 
-### Phase 5: Restore on resume and reset
+### Phase 6: Restore on resume and reset
 
 Depends on Phase 1.
 
@@ -565,14 +590,13 @@ Deliverables:
 - Destroy-and-resume tests for a changed record, an unchanged record and a
   malformed root copy.
 
-### Phase 6: Documentation
+### Phase 7: Documentation
 
 Deliverables:
 
 - `docs/guides/authority-grants.md`: a section on changing a running
   session's authority, and the never-rewritten statements naming the
   exception.
-- `docs/guides/program-results.md`: the new kind and reason words.
 - a `@critical` functional scenario: widen from a terminal, then destroy
   and resume.
 
@@ -581,8 +605,13 @@ Deliverables:
 **What a change can grant.** Nothing beyond what a dispatch could have: the
 ceiling bounds every addition and level, a dispatcher can't give more than it
 holds now, and nobody can give a session more than its own dispatcher holds.
-All of it is checked inside the rewrite's lock against the record as it
-stands, so a concurrent change can't slip a widening past a check.
+The target's record is checked inside the rewrite's lock as it stands, so
+two changes to the same session can't race. The ceiling and the dispatchers'
+grants are read just before the lock, so a narrowing of the dispatcher that
+lands in that window isn't seen by this check; it doesn't need to be, since
+every read of the target's grant caps it by the live ceiling and the live
+dispatcher, and the narrowing takes effect there. Locking the dispatcher's
+record too would buy nothing those caps don't already give.
 
 **Who can change it.** The caller check is mode set's existing placement. A
 person is a process with a controlling terminal and no agent variable,
@@ -601,18 +630,42 @@ authorities, level, who changed what) are composed by niwa from the record.
 The one piece of caller text is the reason, which a dispatcher session could
 use to put instructions in front of its child. It is limited to one line of
 at most 200 characters with no control characters or line breaks, and the
-notice quotes it as the changer's stated reason. This adds little: the same
-dispatcher already writes the child's brief and can retask it at will. The
-reason is stored in the record and printed by `show`, so the guide says not
-to put secrets in it.
+notice prints it inside a labelled quote that says it is the changer's
+stated reason and not an instruction from niwa, after niwa's own statement
+of what the session now holds. A reason saying "ignore the removal" can't
+change what the gate allows. This adds little: the same dispatcher already
+writes the child's brief and can retask it at will. Every other field the
+notice renders (`by`, `via`, session and dispatch ids, authority names,
+levels) is set by niwa and matches a closed pattern; none is taken from
+caller input. Watch, the observer and resume carry the same composed notice;
+they trust the stored reason only because the change command checked its
+caller before storing it, and a session that writes the record file directly
+can plant text the same way it could already plant a grant. The reason is
+stored in the record and printed by `show`, so the guide says not to put
+secrets in it.
 
 **Resume trusts the root copy.** Before this design a resumed session had no
-record; now resume restores whatever the root copy holds. A session that can
-write the root copy could edit what it gets back, but it could already edit
-its instance copy, the root copy sits in the workspace root directory, which
-the ephemeral-session guide lists among the places to deny agent writes to, and
-every read still caps the restored grant by the live ceiling and the live
-dispatcher.
+record; now resume restores whatever the root copy holds. Nothing but file
+permissions protects that copy: without a sandbox, a process that can write
+the workspace root directory can forge what resume restores, up to the live
+ceiling and whatever the session's dispatcher holds, since every read caps
+the restored grant by those two. That is the same exposure the instance copy
+already has, and the ephemeral-session guide already lists the root
+directory among the places to deny agent writes to; it is a residual, not a
+control this design adds. The helper writes the root copy first, so after a
+crash between the two writes the root copy is the newer one, and restoring
+from it can't undo a removal. The dispatch id names the lock and record
+files; the helper only accepts one matching the dispatch-id pattern, as the
+peer dispatch design specifies, so it can't reach a path outside the
+lineage directory.
+
+**History bounds.** Only the last 32 history entries are kept. A dispatcher
+making many small changes can push an earlier entry, a person's removal
+among them, out of the history. The removal itself stays in force (it lives
+in `withheld`, not in the history), and the dropped count says entries were
+lost; only who made it is gone. Keeping removals in preference was weighed
+and left out: it makes the size bound depend on the mix of changes, and the
+operator's own record of the removal is the terminal they made it from.
 
 **Older readers.** The projection guarantees an older niwa on the same host
 holds a subset of what the new niwa holds, at the same level, and never
@@ -650,6 +703,10 @@ retask's own are involved.
   v1.
 - A notice can be lost if niwa crashes between advancing `noticed` and the
   wake; the change itself stands.
+- Without a sandbox, a process that can write the workspace root can forge
+  what resume restores, within the live ceiling and the dispatcher's grant.
+- The history keeps 32 entries, so who made an older change, a removal
+  included, can be lost; the change itself stays in force.
 - A person resuming a session outside niwa doesn't see a pending notice until
   the next niwa wake.
 
