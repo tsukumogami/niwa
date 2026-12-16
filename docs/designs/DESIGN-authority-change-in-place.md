@@ -460,6 +460,7 @@ can't. Resume and reset put the record back from the workspace-root copy.
 | Retask core | `internal/cli/retask.go` | caller kind `authority-change`; the core itself prepends a pending notice for every caller kind, advancing `noticed` after the caller's `PreDeliver` and rolling it back on a later refusal |
 | Resume and reset | `internal/cli/resume.go`, `internal/cli/reset.go` | the restore step; resume prepends a pending notice to its prompt |
 | Readers | `show`, `list --json`, record text | print the held set, the history, the dropped count and pending notices |
+| Check report | `internal/authority/check.go`, `internal/cli/authority_check.go`, `internal/gate/reasons.go` | each held authority and the level carry a since time (the latest history entry that added it or moved the level, else the dispatch time); each point lists its gate operations, reading the effective `[gate]` table, with a fixed `deny` reported refused in the gate's own reason text and the point refused only when every operation is; the gate exports `FixedReason` and nothing in its decisions changes (tsukumogami/niwa#1046) |
 | Reason words, kinds | `internal/clidoc` | six new reason words and the `niwa.authority.change/v1` kind |
 | Guide | `docs/guides/authority-grants.md` | a section on changing a running session's authority; the never-rewritten statements name the exception |
 

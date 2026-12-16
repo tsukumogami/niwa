@@ -346,6 +346,28 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   change that removes an authority carries a line containing `doesn't cancel
   an action the session already started`.
 
+**What `niwa authority check` reports** (tsukumogami/niwa#1046)
+
+- **R25a. Since when.** `niwa authority check --json` carries, for each
+  authority the session holds, the time it last came to hold it, and the
+  time its level last changed. The time is the latest history entry that
+  added the authority or moved the level; with no such entry it is the
+  session's dispatch time, from its launch record. A caller can then record
+  since when a session holds an authority, not when it happened to read it.
+  A session nobody changed reports its dispatch time for both, and its
+  plain output is unchanged.
+- **R25b. A fixed deny in the gate table.** For each point it answers,
+  `check` reads the workspace's effective `[gate]` operations table, base
+  and overlay together as the gate reads them, and lists under the point
+  each gate operation that needs that authority with the gate's answer for
+  it. An operation the table maps to a fixed `deny` is reported refused,
+  with the table entry as its source and the reason in the gate's own
+  words (`<operation> is mapped to deny`). The point as a whole is
+  reported refused only when every one of its operations is mapped to a
+  fixed deny; when only some are, the point keeps its decider and the
+  denied operations are listed as refused under it. `check` only reads the
+  gate table; the gate's decisions don't change.
+
 **Documentation**
 
 - **R26. The guide.** `docs/guides/authority-grants.md` gains a section on
@@ -353,7 +375,11 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   the bounds (R6 to R11); that the session is retasked to learn of a change
   and what happens when it is busy or the retask is refused; where the
   history is and how to read it; that removal doesn't recall a queued action;
-  and that retask itself doesn't check its caller. Its statements that the
+  and that retask itself doesn't check its caller. Its section on `niwa
+  authority check` says what the since-when times mean (R25a) and that a
+  point is refused only when the gate table denies every operation under
+  it, with a partly denied point keeping its decider and listing the
+  denied operations (R25b). Its statements that the
   record is never rewritten, and that the level isn't re-resolved after
   dispatch, are corrected to name the change command and the restore as the
   exceptions.
@@ -541,6 +567,31 @@ Telling the session:
   retask succeeds, `pending` with the same reason word when it is refused.
 - [ ] **Offline (R28).** The change command run with networking disabled
   (no route to any host) completes and records the change.
+
+What `check` reports:
+
+- [ ] **Since when (R25a).** A session dispatched with `--grant merge-pr` at
+  time T0 has `close-issue` added at T1 and its level moved at T2.
+  `niwa authority check --json --point merge-pr --point close-issue`
+  reports merge-pr held since T0, close-issue since T1, and the level since
+  T2. After close-issue is removed and added again at T3, it reports T3. A
+  session nobody changed reports its dispatch time for every held authority
+  and the level, and its plain `check` output is byte-identical to before.
+- [ ] **A fully denied point (R25b).** In a workspace whose `[gate]` table
+  maps `pr-merge` to `deny`, a session holding `merge-pr` at `autonomous`
+  runs `check --point merge-pr`: the point is reported refused, its
+  `pr-merge` operation is refused with the table entry as its source and
+  the reason `<operation> is mapped to deny` as the gate prints it, and the
+  gate then refuses the merge with that same reason text.
+- [ ] **A partly denied point (R25b).** With `issue-close` mapped to `deny`
+  and `pr-close` left to the `close-issue` authority, `check --point
+  close-issue` for a session holding close-issue keeps the point's decider,
+  lists `issue-close` as refused with the gate's reason and `pr-close` with
+  the decider; the gate refuses an issue close and lets the pull-request
+  close through as the decider says.
+- [ ] **The gate is unchanged (R25b).** The gate's own decision tests pass
+  unchanged, and the only change under `internal/gate` is the reason text
+  made available to `check`.
 
 Documentation:
 

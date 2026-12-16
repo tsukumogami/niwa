@@ -6,7 +6,7 @@ split_mode_source: none
 tracking_level: none
 upstream: docs/designs/DESIGN-authority-change-in-place.md
 milestone: "Changing a running session's authority in place"
-step_count: 6
+step_count: 7
 ---
 
 # PLAN: Changing a running session's authority in place
@@ -80,7 +80,7 @@ adds.
 
 ### Step 3: A dispatcher changes its own child within what it holds, and every other caller is refused
 
-An identified dispatcher session adds a grant it holds to its direct child; self-change, peer, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added.  (PRD criteria R7, R8, R8a, R9, R10, R11, R12, R13.)
+An identified dispatcher session adds a grant it holds to its direct child; self-change, peer, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added. (PRD criteria R7, R8, R8a, R9, R10, R11, R12, R13.)
 
 ### Step 4: A busy or held session keeps its notice pending until the next niwa wake
 
@@ -94,8 +94,14 @@ Resume and reset restore the record from the root copy, pending notice included,
 
 A niwa from the release before this feature reads any changed record as holding no more than the new niwa at the same level, survives that release's rewrite unchanged, and a change that would push the record past its size limit is refused, with the guide's mixed-version note. The frozen-reader test removes one authority granted at dispatch and one granted by the root share. (PRD criteria R15, R16, R17a, R30.)
 
+### Step 7: `niwa authority check` says since when each authority is held and names the gate table's fixed denies
+
+`check --json` carries the time each held authority and the level last changed (the history, else the dispatch time), and lists under each point the gate operations it covers, reporting one the `[gate]` table maps to `deny` as refused in the gate's own words and the whole point refused only when every operation is denied; the only gate change exports its reason text, and the guide says how a partly denied point reads. (PRD criteria R25a, R25b, R26; tsukumogami/niwa#1046.)
+
 ## Implementation Sequence
 
 The steps run in order in one pull request. Step 6's older-reader tests can
 be written beside step 3 or 4 once step 1's record shape is fixed, since they
-read the record and touch no command code.
+read the record and touch no command code. Step 7's gate-deny half reads only
+the gate table, so it can be written beside any step after step 1; its
+since-when half needs step 1's history.
