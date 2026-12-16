@@ -104,12 +104,35 @@ type Record struct {
 	// stored on a rewrite (its key is one the typed record leaves out), and
 	// the change command refuses to change such a record.
 	ChangeUnreadable bool
+	// PassOn is the pass-on right: the named authorities a person gave this
+	// session the right to grant to the sessions it dispatches, without
+	// holding them. It is never read as held. nil is a record with no
+	// pass_on member, which is written without one, so a record without the
+	// right stays byte-identical to what dispatch wrote; an empty, non-nil
+	// list is written as [] (the right was taken away). Only the
+	// workspace-root copy counts (see the resolver's passable).
+	PassOn []PassOnEntry
 	// UnknownGrant is read-side: stored entries this build can't hold, in
 	// authority name order. A record this build writes always has none.
 	UnknownGrant []RawGrantEntry
 	// NewerVersion is read-side: the stored schema when it is a later version
 	// than v1. Such a record is read as holding nothing and is never written.
 	NewerVersion string
+}
+
+// PassOnEntry is one authority of the pass-on right and when it was given.
+type PassOnEntry struct {
+	Authority Authority `json:"authority"`
+	Since     string    `json:"since"`
+}
+
+// PassOnAuthorities lists the authorities of a pass-on member, in its order.
+func PassOnAuthorities(entries []PassOnEntry) []Authority {
+	out := make([]Authority, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Authority)
+	}
+	return out
 }
 
 // PrincipalDoc is the person a dispatch acts for, as the lineage entry's
@@ -178,6 +201,8 @@ type recordDoc struct {
 	MCPServers       *[]string     `json:"mcp_servers,omitempty"`
 	MCPServersSource string        `json:"mcp_servers_source"`
 	RootShare        *RootShareDoc `json:"root_share,omitempty"`
+	// PassOn is nil, and left out, for a record without the right.
+	PassOn *[]PassOnEntry `json:"pass_on,omitempty"`
 	// Change is the last member, so a changed record keeps every member an
 	// unchanged one has in the same place.
 	Change *Change `json:"change,omitempty"`
@@ -214,6 +239,10 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		MCPServersSource:     string(r.MCPServersSource),
 		RootShare:            r.RootShare,
 		Change:               r.Change,
+	}
+	if r.PassOn != nil {
+		entries := append([]PassOnEntry{}, r.PassOn...)
+		doc.PassOn = &entries
 	}
 	if !r.HoldsAllMCPServers() {
 		servers := append([]string{}, r.MCPServers...)
@@ -275,6 +304,7 @@ var v1Optional = map[string]string{
 	"principal":             `null`,
 	"root_share":            `null`,
 	"change":                `null`,
+	"pass_on":               `null`,
 }
 
 // The shapes of the advisory fields, the lineage entry's patterns repeated
@@ -353,6 +383,47 @@ func lenientRootShare(raw json.RawMessage) *RootShareDoc {
 		}
 	}
 	return &RootShareDoc{AppliedBy: appliedBy, Source: source, Level: level, Grant: grant}
+}
+
+// lenientPassOn reads the pass_on member. null (or no member) reads as nil.
+// Anything but an array reads as an empty right, and so does each entry that
+// isn't an object with a known authority and a since string: a member this
+// build can't use passes nothing on, never voids the record. Entries come
+// back in R3 order with no duplicates.
+func lenientPassOn(raw json.RawMessage) []PassOnEntry {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	out := []PassOnEntry{}
+	items, err := asArray(raw)
+	if err != nil {
+		return out
+	}
+	seen := map[Authority]bool{}
+	for _, item := range items {
+		item = bytes.TrimSpace(item)
+		if len(item) == 0 || item[0] != '{' {
+			continue
+		}
+		var e map[string]json.RawMessage
+		if json.Unmarshal(item, &e) != nil {
+			continue
+		}
+		name, err := asString(e["authority"])
+		a := Authority(name)
+		if err != nil || !a.Known() || seen[a] {
+			continue
+		}
+		since, err := asString(e["since"])
+		if err != nil {
+			continue
+		}
+		seen[a] = true
+		out = append(out, PassOnEntry{Authority: a, Since: since})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Authority.rank() < out[j].Authority.rank() })
+	return out
 }
 
 // ParseRecord reads a stored record.
@@ -478,6 +549,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	r.Principal = lenientPrincipal(m["principal"])
 	r.RootShare = lenientRootShare(m["root_share"])
 	r.Change, r.ChangeUnreadable = parseChange(m["change"])
+	r.PassOn = lenientPassOn(m["pass_on"])
 
 	if r.Level, err = levelField(m, "level"); err != nil {
 		return Record{}, err
@@ -603,9 +675,9 @@ func dispatchField(m map[string]json.RawMessage) (bool, Layer, string, error) {
 }
 
 // knownSources keeps the sources this build knows, dispatch first, then the
-// root share, then roles by name.
+// root share, then roles by name, then the pass-on sources.
 func knownSources(sources []string) []Source {
-	var dispatch bool
+	var dispatch, passDispatcher, passLineage bool
 	var root []Source
 	var roles []string
 	for _, s := range sources {
@@ -618,6 +690,10 @@ func knownSources(sources []string) []Source {
 			}
 		case strings.HasPrefix(s, "role:"):
 			roles = append(roles, strings.TrimPrefix(s, "role:"))
+		case s == string(SourcePassOnDispatcher):
+			passDispatcher = true
+		case s == string(SourcePassOnLineage):
+			passLineage = true
 		}
 	}
 	var out []Source
@@ -627,6 +703,12 @@ func knownSources(sources []string) []Source {
 	out = append(out, root...)
 	for _, role := range dedupSorted(roles) {
 		out = append(out, RoleSource(role))
+	}
+	if passDispatcher {
+		out = append(out, SourcePassOnDispatcher)
+	}
+	if passLineage {
+		out = append(out, SourcePassOnLineage)
 	}
 	return out
 }

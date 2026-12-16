@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
@@ -41,6 +42,7 @@ var (
 	dispatchNoDispatch    bool
 	dispatchMCPServers    []string
 	dispatchNoMCPServer   bool
+	dispatchPassOn        []string
 )
 
 const (
@@ -51,6 +53,7 @@ const (
 	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
 	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
 	dispatchMCPServerUsage   = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
+	dispatchPassOnFlagUsage  = "give this dispatch the right to grant a named authority (merge-pr, close-issue, cut-release) to the sessions it dispatches, without holding it itself; repeatable, and a comma list splits"
 	dispatchParentFromHelp   = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
@@ -85,7 +88,11 @@ var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
 // links, the principal, and the purpose, which (2e) resolves beside the
 // principal from the same parent entry.
 type dispatchAuthority struct {
-	request   authority.Request
+	request authority.Request
+	// passOn is the pass-on right --pass-on asked for, in R3 order, empty
+	// without the flag. Dispatch adds it to the child's record through
+	// workspace.RewriteAuthorityRecord before launch.
+	passOn    []authority.Authority
 	policy    authority.Policy
 	overlay   *config.WorkspaceOverlay
 	resolved  authority.Record
@@ -205,6 +212,56 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles, reasonValu
 	return req, nil
 }
 
+// parsePassOn reads the --pass-on values the way --grant's are split: each
+// a named authority, or a comma list of them. An entry that isn't an
+// authority this niwa knows is a usage error. The result is in R3 order with
+// no duplicates.
+func parsePassOn(values []string) ([]authority.Authority, error) {
+	names, err := authority.ParseNameList(values)
+	if err != nil {
+		return nil, dispatchUsage(refuse("--pass-on: %v", err))
+	}
+	seen := map[authority.Authority]bool{}
+	for _, name := range names {
+		a, err := authority.ParseAuthority(name)
+		if err != nil {
+			var uv *authority.UnknownValueError
+			if errors.As(err, &uv) {
+				uv.Key = "--pass-on"
+			}
+			return nil, dispatchUsage(authorityRefusal{err})
+		}
+		seen[a] = true
+	}
+	var out []authority.Authority
+	for _, a := range authority.Authorities() {
+		if seen[a] {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// passOnEntries is the pass_on member for the authorities given, all since
+// at.
+func passOnEntries(list []authority.Authority, at time.Time) []authority.PassOnEntry {
+	out := make([]authority.PassOnEntry, len(list))
+	for i, a := range list {
+		out[i] = authority.PassOnEntry{Authority: a, Since: at.UTC().Format(time.RFC3339)}
+	}
+	return out
+}
+
+// writeDispatchPassOn adds the pass-on right to a new dispatch's record,
+// root copy and instance copy, through workspace.RewriteAuthorityRecord.
+func writeDispatchPassOn(root, instancePath, dispatchID string, list []authority.Authority, at time.Time) error {
+	entries := passOnEntries(list, at)
+	return workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, func(rec *authority.Record) error {
+		rec.PassOn = entries
+		return nil
+	})
+}
+
 // parseGrantReasons reads the --grant-reason values, each <authority>=<text>
 // split at the first '='. A reason pairs with a --grant on the same
 // dispatch: one naming an authority this dispatch doesn't --grant (a role's
@@ -299,6 +356,10 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, err
 	}
 	req.NoDispatch = dispatchNoDispatch
+	passOn, err := parsePassOn(dispatchPassOn)
+	if err != nil {
+		return nil, err
+	}
 	if req.MCPServers, req.MCPServersSet, err = parseMCPServerFlags(dispatchMCPServers); err != nil {
 		return nil, err
 	}
@@ -317,6 +378,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, err
 	}
 	auth := &dispatchAuthority{
+		passOn:    passOn,
 		request:   req,
 		policy:    policy,
 		overlay:   overlay,
@@ -732,7 +794,7 @@ func (c callerSession) resumedAs(id string) bool {
 // and nil for an instance nothing dispatched or no instance at all.
 func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		cap := &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
+		cap := grants.recordShare(*parent)
 		cap.RecordDispatch(*parent)
 		cap.WithheldByInstance = cap.WithheldBy != ""
 		cap.RecordMCPServers(*parent)
@@ -757,6 +819,25 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	return nil
 }
 
+// recordShare is the share of the dispatch rec records, for its child: what
+// it holds now and the part it holds only through pass-on sources, what it
+// may pass on without holding (from its workspace-root copy, see
+// grantResolver.passable), and its level.
+func (r grantResolver) recordShare(rec authority.Record) *authority.DispatcherCap {
+	grant := r.grant(rec)
+	cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grant), Derived: authority.DerivedAuthorities(grant), Level: authority.CapLevel(rec.Level)}
+	inHeld := map[authority.Authority]bool{}
+	for _, a := range cap.Held {
+		inHeld[a] = true
+	}
+	for _, a := range r.passable(rec.DispatchID, map[string]bool{}) {
+		if !inHeld[a] {
+			cap.PassOn = append(cap.PassOn, a)
+		}
+	}
+	return cap
+}
+
 // sessionCap is the cap of the dispatch the session id variable's
 // dispatch-written mapping names: that dispatch's record's grant, nothing
 // when the record is missing, unusable or names another dispatch, and nil
@@ -773,7 +854,7 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
 			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
-				cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
+				cap := grants.recordShare(rec)
 				cap.RecordDispatch(rec)
 				cap.RecordMCPServers(rec)
 				return cap
@@ -805,16 +886,7 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 			WithheldWord: withheld.WithheldWord}
 	}
-	inAnchored := map[authority.Authority]bool{}
-	for _, a := range anchored.Held {
-		inAnchored[a] = true
-	}
-	held := []authority.Authority{}
-	for _, a := range session.Held {
-		if inAnchored[a] {
-			held = append(held, a)
-		}
-	}
+	held, passOn, derived := authority.CombineShares(*session, *anchored)
 	// HeldLevel holds a cap with no level to strict; a larger Level is
 	// narrower, so the narrower of the two is the larger.
 	level := session.HeldLevel()
@@ -822,7 +894,7 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 		level = l
 	}
 	servers, allServers := narrowerMCPServers(anchored, session)
-	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
+	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, PassOn: passOn, Derived: derived, Level: authority.CapLevel(level),
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
 		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 		WithheldWord: withheld.WithheldWord,

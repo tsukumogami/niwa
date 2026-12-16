@@ -29,7 +29,12 @@ import (
 // roles, minus what a change withheld), so a failed lookup can narrow the
 // answer but never widen it.
 //
-// The caps it builds carry Held only, for CurrentGrant, and no Level: they
+// A dispatcher's share for its child also carries what it may pass on
+// without holding (childShare), which CurrentGrant counts only for grant
+// entries marked with a pass-on source; what the dispatcher itself holds
+// (held) never includes it.
+//
+// The caps it builds carry Held, PassOn and Derived, for CurrentGrant, and no Level: they
 // aren't for CapByDispatcher, which would hold a child to strict under one.
 type grantResolver struct {
 	root   string
@@ -77,13 +82,113 @@ func (r grantResolver) dispatchersCap(id string, rec *authority.Record, seen map
 	}
 	var cap *authority.DispatcherCap
 	for _, d := range ids {
-		held, ok := r.held(d, path)
+		share, ok := r.childShare(d, path)
 		if !ok {
 			return nil, false
 		}
-		cap = intersectCaps(cap, held)
+		// What a dispatcher passes on without holding counts only for a
+		// child whose root-copy parent link and lineage entry both name it:
+		// the instance copy is the session's to edit, so it can't attach a
+		// session to a carrier.
+		if share != nil && len(share.PassOn) > 0 && !r.parentLinkNames(id, entry, d) {
+			share.PassOn = nil
+		}
+		cap = intersectCaps(cap, share)
 	}
 	return cap, true
+}
+
+// parentLinkNames reports whether dispatch id's workspace-root copy and its
+// lineage entry both name d as its parent dispatch.
+func (r grantResolver) parentLinkNames(id string, entry lineage.Entry, d string) bool {
+	if entry.ParentDispatch.ID != d {
+		return false
+	}
+	rec, present, err := workspace.ReadAuthorityCopy(r.root, id)
+	return err == nil && present && rec.DispatchID == id && rec.ParentDispatchID == d
+}
+
+// childShare is the most a child of dispatch id may hold now: what id holds
+// (Held, as held reads it, with Derived the part it holds only through
+// pass-on sources), and what it may pass on without holding (PassOn, its
+// live passable set minus Held). Callers that bound what a session itself
+// holds read held; callers that cap a child read childShare.
+func (r grantResolver) childShare(id string, seen map[string]bool) (*authority.DispatcherCap, bool) {
+	cap, ok := r.held(id, seen)
+	if !ok || cap == nil {
+		return cap, ok
+	}
+	share := *cap
+	inHeld := map[authority.Authority]bool{}
+	for _, a := range share.Held {
+		inHeld[a] = true
+	}
+	share.PassOn = []authority.Authority{}
+	for _, a := range r.passable(id, seen) {
+		if !inHeld[a] {
+			share.PassOn = append(share.PassOn, a)
+		}
+	}
+	return &share, true
+}
+
+// passable is what dispatch id may pass on now without holding it: the
+// pass_on member of its workspace-root copy, never the instance copy, which
+// the session can edit; kept inside the current grant ceiling and inside
+// what id's own dispatchers hold now, or the root share when it has none.
+// It is empty when the copy can't be read, names another dispatch or is of
+// a later version, when id's dispatchers can't be established or read, and
+// once id's instance is gone: a retired carrier passes nothing on.
+func (r grantResolver) passable(id string, seen map[string]bool) []authority.Authority {
+	rec, present, err := workspace.ReadAuthorityCopy(r.root, id)
+	if err != nil || !present || rec.DispatchID != id || rec.NewerVersion != "" || len(rec.PassOn) == 0 {
+		return nil
+	}
+	entry, ok := readLineage(r.root, id)
+	if !ok || entry.DispatchID != id || entry.Instance == "." || entry.Instance == ".." || filepath.Base(entry.Instance) != entry.Instance {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, entry.Instance)); err != nil {
+		return nil
+	}
+	bound := map[authority.Authority]bool{}
+	for _, a := range authority.EffectivePolicy(r.policy).GrantCeiling {
+		bound[a] = true
+	}
+	ids, ok := dispatchersOf(r.root, entry, &rec)
+	if !ok {
+		return nil
+	}
+	path := make(map[string]bool, len(seen)+1)
+	for k := range seen {
+		path[k] = true
+	}
+	path[id] = true
+	var allowed []authority.Authority
+	if len(ids) == 0 {
+		allowed = authority.EffectiveRootShare(r.policy).Grant
+	} else {
+		var cap *authority.DispatcherCap
+		for _, d := range ids {
+			held, ok := r.held(d, path)
+			if !ok {
+				return nil
+			}
+			cap = intersectCaps(cap, &authority.DispatcherCap{Held: held.Held})
+		}
+		allowed = cap.Held
+	}
+	inAllowed := map[authority.Authority]bool{}
+	for _, a := range allowed {
+		inAllowed[a] = true
+	}
+	var out []authority.Authority
+	for _, a := range authority.PassOnAuthorities(rec.PassOn) {
+		if bound[a] && inAllowed[a] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // held is the most a child of dispatch id may hold now: its current grant,
@@ -105,13 +210,22 @@ func (r grantResolver) held(id string, seen map[string]bool) (*authority.Dispatc
 	case errors.Is(err, fs.ErrNotExist):
 		rec, present, err = workspace.ReadAuthorityCopy(r.root, id)
 		if err == nil && !present {
-			return r.dispatchersCap(id, nil, seen)
+			// Passed over to its own dispatchers: what they pass on without
+			// holding never reaches past it, so it is no longer passable.
+			cap, ok := r.dispatchersCap(id, nil, seen)
+			if ok && cap != nil {
+				over := *cap
+				over.PassOn = nil
+				cap = &over
+			}
+			return cap, ok
 		}
 	}
 	if err != nil || !present || rec.DispatchID != id {
 		return nil, false
 	}
-	return &authority.DispatcherCap{DispatchID: id, Held: authority.HeldAuthorities(r.resolve(rec, seen))}, true
+	grant := r.resolve(rec, seen)
+	return &authority.DispatcherCap{DispatchID: id, Held: authority.HeldAuthorities(grant), Derived: authority.DerivedAuthorities(grant)}, true
 }
 
 // dispatchersOf names the dispatches that capped entry's dispatch when it
@@ -180,7 +294,9 @@ func callerSessionLink(source string) bool {
 }
 
 // intersectCaps is the narrower of two caps: nil is no cap, and with both a
-// child may hold only what both allow.
+// child may hold only what both allow, combined by authority.CombineShares,
+// so one dispatcher holding an authority and another passing it on together
+// allow it as passed.
 func intersectCaps(a, b *authority.DispatcherCap) *authority.DispatcherCap {
 	switch {
 	case a == nil:
@@ -188,17 +304,8 @@ func intersectCaps(a, b *authority.DispatcherCap) *authority.DispatcherCap {
 	case b == nil:
 		return a
 	}
-	inB := map[authority.Authority]bool{}
-	for _, x := range b.Held {
-		inB[x] = true
-	}
-	held := []authority.Authority{}
-	for _, x := range a.Held {
-		if inB[x] {
-			held = append(held, x)
-		}
-	}
-	return &authority.DispatcherCap{DispatchID: a.DispatchID, Held: held}
+	held, passOn, derived := authority.CombineShares(*a, *b)
+	return &authority.DispatcherCap{DispatchID: a.DispatchID, Held: held, PassOn: passOn, Derived: derived}
 }
 
 // levelOf is the level dispatch id's record holds: the workspace root's copy,

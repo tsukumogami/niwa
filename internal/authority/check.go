@@ -630,6 +630,14 @@ type DispatcherCap struct {
 	// mapping names it.
 	DispatchID string
 	Held       []Authority
+	// PassOn are the authorities the dispatcher may pass on to a child
+	// without holding them (its pass-on right, live), none of them in Held.
+	// A child given one records it with the source pass-on:dispatcher.
+	PassOn []Authority
+	// Derived is the part of Held the dispatcher holds only through pass-on
+	// sources of its own. A child given one records it with the source
+	// pass-on:lineage.
+	Derived []Authority
 	// Level is the dispatcher's level, from its record (see CapLevel). A
 	// child may run at it or narrower. It is a pointer so that a cap built
 	// without it fails closed: the zero Level is autonomous, the widest, so
@@ -795,7 +803,11 @@ func (e *WiderThanDispatcherError) Error() string {
 
 // CapByDispatcher applies the dispatcher's share to a resolved child: a
 // requested level wider than the dispatcher's, and every grant entry whose
-// authority the cap doesn't hold, refuse it with *WiderThanDispatcherError.
+// authority the cap neither holds nor passes on, refuse it with
+// *WiderThanDispatcherError. An entry the cap only passes on is recorded
+// with the one source pass-on:dispatcher, and an entry the cap holds only
+// through a passed grant (Derived) with the one source pass-on:lineage, so
+// the child holds each only while its lineage still allows it.
 // With no --level, a dispatcher narrower than the resolved level sets the
 // level, with source dispatcher, so a child given no level never runs wider
 // than its dispatcher. A dispatcher whose share leaves out dispatching
@@ -820,12 +832,27 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		l := *req.Level
 		refusal.Level = &l
 	}
-	held := map[Authority]bool{}
+	held, passOn, derived := map[Authority]bool{}, map[Authority]bool{}, map[Authority]bool{}
 	for _, a := range cap.Held {
 		held[a] = true
 	}
-	for _, g := range resolved.Grant {
-		if held[g.Authority] {
+	for _, a := range cap.PassOn {
+		passOn[a] = true
+	}
+	for _, a := range cap.Derived {
+		derived[a] = true
+	}
+	marked := make([]GrantEntry, len(resolved.Grant))
+	for i, g := range resolved.Grant {
+		marked[i] = g
+		switch {
+		case held[g.Authority] && derived[g.Authority]:
+			marked[i].Sources = []Source{SourcePassOnLineage}
+			continue
+		case held[g.Authority]:
+			continue
+		case passOn[g.Authority]:
+			marked[i].Sources = []Source{SourcePassOnDispatcher}
 			continue
 		}
 		routes := make([]string, len(g.Sources))
@@ -835,6 +862,7 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		refusal.Offenders = append(refusal.Offenders, Offender{Authority: g.Authority, Routes: routes})
 	}
 	out := resolved
+	out.Grant = marked
 	out.MCPServers = append([]string{}, resolved.MCPServers...)
 	refusal.MCPServers = capMCPServers(&out, req, *cap)
 	if refusal.Level != nil || len(refusal.Offenders) > 0 || len(refusal.MCPServers) > 0 {
@@ -848,6 +876,37 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		out.MayDispatch, out.DispatchSource = cap.HeldDispatch(), LayerDispatcher
 	}
 	return out, nil
+}
+
+// CombineShares is what a child of two dispatchers may hold, by what each
+// allows rather than set by set: an authority is allowed when each has it in
+// Held or PassOn; it is held when both hold it and passed on otherwise; and
+// it is derived when it is held and either holds it only as Derived.
+func CombineShares(a, b DispatcherCap) (held, passOn, derived []Authority) {
+	set := func(list []Authority) map[Authority]bool {
+		m := map[Authority]bool{}
+		for _, x := range list {
+			m[x] = true
+		}
+		return m
+	}
+	aHeld, aPass, aDer := set(a.Held), set(a.PassOn), set(a.Derived)
+	bHeld, bPass, bDer := set(b.Held), set(b.PassOn), set(b.Derived)
+	held, passOn, derived = []Authority{}, nil, nil
+	for _, x := range knownAuthorities {
+		if !(aHeld[x] || aPass[x]) || !(bHeld[x] || bPass[x]) {
+			continue
+		}
+		if aHeld[x] && bHeld[x] {
+			held = append(held, x)
+			if aDer[x] || bDer[x] {
+				derived = append(derived, x)
+			}
+			continue
+		}
+		passOn = append(passOn, x)
+	}
+	return held, passOn, derived
 }
 
 // sourceRoute names how a grant source was asked for, the way Resolve's

@@ -134,6 +134,22 @@ type Source string
 // SourceDispatch is the source of an authority granted with --grant.
 const SourceDispatch Source = "dispatch"
 
+// SourcePassOnDispatcher marks a grant entry a session got only because its
+// dispatcher may pass the authority on (the pass-on right) without holding
+// it. It is held only while a live dispatcher still passes it on, and never
+// by the record alone (RecordedHeld) or by a niwa that predates it.
+const SourcePassOnDispatcher Source = "pass-on:dispatcher"
+
+// SourcePassOnLineage marks a grant entry given onward from an authority the
+// dispatcher holds only through a pass-on source: held only while a live
+// dispatcher holds it, and never by the record alone.
+const SourcePassOnLineage Source = "pass-on:lineage"
+
+// isPassOnSource reports whether s is one of the pass-on sources.
+func isPassOnSource(s Source) bool {
+	return s == SourcePassOnDispatcher || s == SourcePassOnLineage
+}
+
 // RoleSource is the source of an authority granted through a role.
 func RoleSource(role string) Source { return Source("role:" + role) }
 
