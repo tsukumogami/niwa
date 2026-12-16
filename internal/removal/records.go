@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -385,4 +387,191 @@ func checkLaunchRecord(r LaunchRecordState) (Check, bool) {
 		return Check{Evidence: EvidenceNoLaunchRecord}, true
 	}
 	return Check{}, false
+}
+
+// PidSchema is a pid record's schema name.
+const PidSchema = "niwa.pid/v1"
+
+// pidsDirName is the directory under .niwa the pid records sit in.
+const pidsDirName = "pids"
+
+// PidRecord is <instance>/.niwa/pids/<pid>.json, written by niwa helper for
+// a background process the unit's own program started: its pid, start time
+// and command as the operating system reported them, the purpose its
+// starter gave, and when niwa wrote it. It counts only when its ledger entry
+// vouches for it, and only for the live process whose pid and start time
+// both match, so a reused pid never matches.
+type PidRecord struct {
+	Schema    string    `json:"schema"`
+	PID       int       `json:"pid"`
+	Started   time.Time `json:"started"`
+	Command   string    `json:"command"`
+	Purpose   string    `json:"purpose"`
+	WrittenAt time.Time `json:"written_at"`
+}
+
+// PidRecordName is the record's path under .niwa for pid.
+func PidRecordName(pid int) string {
+	return pidsDirName + "/" + strconv.Itoa(pid) + ".json"
+}
+
+// WritePidRecord writes r to the instance's .niwa/pids/<pid>.json through
+// the ledger with writer helper: a temp file beside its place, then the
+// ledger entry, then the rename. .niwa and pids are opened
+// O_DIRECTORY|O_NOFOLLOW, pids made 0700 when missing, and a link or
+// anything but a directory in either place refuses the write. The caller
+// holds the instance's lock. A ledger write that fails leaves no record.
+func WritePidRecord(ledger LedgerStore, instancePath string, r PidRecord) error {
+	if r.PID <= 0 {
+		return fmt.Errorf("%d is not a process id", r.PID)
+	}
+	if r.Started.IsZero() {
+		return errors.New("the record carries no start time")
+	}
+	r.Schema = PidSchema
+	r.WrittenAt = r.WrittenAt.UTC()
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	return ledger.WriteRecord(instancePath, PidRecordName(r.PID), b, WriterHelper, r.WrittenAt)
+}
+
+// ReadPidRecords reads the instance's registered helpers: every pid record
+// under .niwa/pids that the ledger vouches for as written by niwa helper.
+//
+// Each record goes through the shared reader, relative to a .niwa and a
+// pids opened O_DIRECTORY|O_NOFOLLOW: opened O_NOFOLLOW|O_NONBLOCK, fstat'ed
+// as a regular file the user owns, at most 64 KiB, and decoded strictly
+// with schema niwa.pid/v1. A record named for another pid, with no start
+// time, or whose bytes don't match a helper ledger entry is absent, and so
+// is every record when .niwa, pids or the ledger can't be read. An absent
+// record releases nothing: its process keeps the unit.
+func ReadPidRecords(ledger LedgerStore, instancePath string) []PidRecord {
+	d := openNiwaDir(instancePath)
+	defer d.close()
+	if d.usable() != nil {
+		return nil
+	}
+	if d.checkDir(pidsDirName) != nil {
+		return nil
+	}
+	fd, err := retryEINTR(func() (int, error) { return unix.Openat(d.fd, pidsDirName, dirOpenFlags, 0) })
+	if err != nil {
+		return nil
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || ownedDir(pidsDirName, &st) != nil {
+		return nil
+	}
+	names, err := readDirNames(fd)
+	if err != nil || len(names) > maxRecordEntries {
+		return nil
+	}
+	var l *Ledger
+	var out []PidRecord
+	for _, name := range names {
+		pid, ok := pidOfRecordName(name)
+		if !ok {
+			continue
+		}
+		if l == nil {
+			loaded, err := ledger.Load(instancePath)
+			if err != nil {
+				return nil
+			}
+			l = &loaded
+		}
+		if r, err := readPidRecordAt(fd, name, pid, *l); err == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// readPidRecordAt reads one pid record, named name in the pids directory
+// open at dirfd, and checks it against l.
+func readPidRecordAt(dirfd int, name string, pid int, l Ledger) (PidRecord, error) {
+	b, err := readCappedAt(dirfd, name, maxRecordBytes)
+	if err != nil {
+		return PidRecord{}, err
+	}
+	var r PidRecord
+	if err := decodeRecord(b, PidSchema, &r); err != nil {
+		return PidRecord{}, err
+	}
+	if r.PID != pid {
+		return PidRecord{}, fmt.Errorf("%s names pid %d", name, r.PID)
+	}
+	if r.Started.IsZero() {
+		return PidRecord{}, fmt.Errorf("%s records no start time", name)
+	}
+	e, err := l.Verify(pidsDirName+"/"+name, b)
+	if err != nil {
+		return PidRecord{}, err
+	}
+	if e.Writer != WriterHelper {
+		return PidRecord{}, fmt.Errorf("%s was not written by niwa helper", name)
+	}
+	return r, nil
+}
+
+// pidOfRecordName is the pid a record file named name is for: name is
+// <pid>.json with pid a positive decimal.
+func pidOfRecordName(name string) (int, bool) {
+	stem, ok := strings.CutSuffix(name, ".json")
+	if !ok || !isDecimal(stem) || len(stem) > 10 {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(stem)
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	return pid, true
+}
+
+// pidRecordFile reports whether name, an entry directly in pids, is named
+// as a pid record is.
+func pidRecordFile(name string) bool {
+	_, ok := pidOfRecordName(name)
+	return ok
+}
+
+// isHelper reports whether p is one of helpers: the same pid and the same
+// start time, so a later process that reused the pid isn't.
+func isHelper(p Process, helpers []PidRecord) bool {
+	for _, h := range helpers {
+		if h.PID == p.PID && h.Started.Equal(p.Start) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithoutHelpers returns procs less every process a registered helper
+// record matches by pid and start time.
+func WithoutHelpers(procs []Process, helpers []PidRecord) []Process {
+	if len(helpers) == 0 {
+		return procs
+	}
+	var out []Process
+	for _, p := range procs {
+		if !isHelper(p, helpers) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// WithoutHelpers is the listing less every process one of helpers matches
+// by pid and start time. A nil listing stays nil and a failed one keeps its
+// error, so neither decides anything it didn't before; l itself is never
+// changed.
+func (l *Listing) WithoutHelpers(helpers []PidRecord) *Listing {
+	if l == nil || l.Err != nil || len(helpers) == 0 {
+		return l
+	}
+	return &Listing{Procs: WithoutHelpers(l.Procs, helpers)}
 }

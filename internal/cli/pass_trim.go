@@ -1,0 +1,198 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The trim: a unit an acting pass keeps, whose session is gone or stopped,
+// loses its idle build trees and keeps everything else. The rule names them
+// (removal.Evaluate's KeepAndTrim, with Verdict.Trim); the pass removes each,
+// under the unit's instance lock, in this order:
+//
+//  1. the workspace's apply lock, tried shared and without waiting: while a
+//     root niwa apply holds it the pass trims nothing in the workspace for
+//     the rest of the pass;
+//  2. a fresh process listing: one that fails, or that finds a process with
+//     its working directory in the tree or a file there open, keeps the tree;
+//  3. the gate, [session.before_remove], with step "trim": a refusal keeps
+//     the whole tree;
+//  4. the removal, through removal.TrimTree's no-follow walk from the
+//     instance's directory descriptor. It stops at a repository or another
+//     filesystem it meets and keeps what's left of the tree.
+//
+// A tree kept at any step is named on one "niwa: kept build tree" line. The
+// unit stays whatever happens to its trees, and the pass carries on.
+
+// trimStep is an acting pass's trim: its gate, the session ids the gate is
+// told, and, once an apply was found holding the apply lock, why the rest
+// of the pass trims nothing.
+type trimStep struct {
+	gate       *removalGate
+	sessionIDs map[string][]string
+	applyHeld  string
+}
+
+// tryApplyLockFunc tries the workspace's apply lock, shared and without
+// waiting, for one trim. A variable so a test can hold it.
+var tryApplyLockFunc = func(workspaceRoot string) (func(), error) {
+	home := userHomeDir()
+	if home == "" {
+		return nil, errors.New("the home directory can't be resolved")
+	}
+	return workspace.TryFileLockShared(workspace.ApplyLockPath(home, workspaceRoot))
+}
+
+// trimTreeFunc removes one build tree. A variable so a test can watch the
+// removals.
+var trimTreeFunc = removal.TrimTree
+
+// newTrimStep sets up the trim for an acting pass, or returns nil when the
+// workspace turns it off.
+func (a *passActor) newTrimStep(deadline time.Time) *trimStep {
+	if a.cfg != nil && !a.cfg.Session.Removal.TrimEnabled() {
+		return nil
+	}
+	gate := newRemovalGate(a.root, removeStepTrim, reapStderr)
+	gate.deadline = deadline
+	s := &trimStep{gate: gate}
+	if gate.active() {
+		s.sessionIDs = sessionIDsByInstance(a.root)
+	}
+	return s
+}
+
+// trimUnit removes the idle build trees a KeepAndTrim verdict names from the
+// unit at instance, whose lock the caller holds, and returns how many it
+// removed.
+func (a *passActor) trimUnit(name, instance string, v removal.Verdict) int {
+	if a.trim == nil || a.verdictOnly || v.Kind != removal.KeepAndTrim {
+		return 0
+	}
+	n := 0
+	for _, tree := range v.Trim {
+		reason := a.trimTree(instance, tree)
+		if reason == "" {
+			n++
+			fmt.Fprintf(reapStderr, "niwa: trimmed %s in %s\n",
+				removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80))
+			continue
+		}
+		fmt.Fprintf(reapStderr, "niwa: kept build tree %s in %s: %s\n",
+			removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80), removal.ScrubEvidence(reason, 300))
+	}
+	return n
+}
+
+// trimTree takes one build tree through the trim's steps and returns why it
+// was kept, or "" when it was removed.
+func (a *passActor) trimTree(instance, tree string) string {
+	if a.trim.applyHeld != "" {
+		return a.trim.applyHeld
+	}
+	if a.ctx.Err() != nil {
+		return "the pass's time ran out"
+	}
+	release, err := tryApplyLockFunc(a.root)
+	if err != nil {
+		if errors.Is(err, workspace.ErrLockHeld) {
+			a.trim.applyHeld = fmt.Sprintf("a niwa apply holds the workspace's apply lock (%v)", err)
+			return a.trim.applyHeld
+		}
+		return "could not take the workspace's apply lock: " + err.Error()
+	}
+	defer release()
+
+	abs := filepath.Join(instance, filepath.FromSlash(strings.TrimSuffix(tree, "/")))
+	fresh := listProcessesFunc(a.ctx, a.env)
+	switch {
+	case fresh == nil:
+		return "no process listing was taken"
+	case fresh.Err != nil:
+		return "the process listing failed: " + fresh.Err.Error()
+	}
+	if procs := fresh.Within(abs); len(procs) > 0 {
+		return fmt.Sprintf("process %d is using it", procs[0].PID)
+	}
+	if allowed, reason := a.trim.gate.check(abs, a.trim.sessionIDs[instance]); !allowed {
+		return reason
+	}
+	if err := trimTreeFunc(instance, tree); err != nil {
+		var stop *removal.WalkStop
+		if errors.As(err, &stop) {
+			return "the removal stopped: " + stop.Reason
+		}
+		return "the removal stopped: " + err.Error()
+	}
+	return ""
+}
+
+// trimStoppedUnits trims the stopped units an acting pass doesn't take as
+// reap targets: each stopped unit with no valid mark, kept on its liveness.
+// Each is judged again under its instance's lock, as stopped and unmarked,
+// and only its idle build trees are removed. It returns how many trees it
+// removed.
+func (a *passActor) trimStoppedUnits(units []stoppedUnit, taken map[string]bool) int {
+	if a.trim == nil {
+		return 0
+	}
+	n := 0
+	for _, u := range units {
+		if a.ctx.Err() != nil {
+			break
+		}
+		if taken[filepath.Clean(u.InstancePath)] {
+			continue
+		}
+		n += a.trimStoppedUnit(u)
+	}
+	return n
+}
+
+// trimStoppedUnit judges one stopped unit under its instance's lock, taken
+// without blocking, and trims what the verdict names. A held lock, a unit
+// gone, one the dispatch-retain marker holds, one whose sessions aren't all
+// stopped now, and one whose facts can't be read in time are left alone.
+func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
+	release, err := takeInstanceLock(u.InstancePath, a.lockHolder)
+	if err != nil {
+		return 0
+	}
+	defer release()
+	if _, err := os.Lstat(u.InstancePath); err != nil {
+		return 0
+	}
+	if held, _ := removal.DispatchRetained(u.InstancePath); held {
+		return 0
+	}
+	t := reapTarget{SessionID: u.SessionID, InstancePath: u.InstancePath, Agent: u.Mapping.Agent, Mapping: u.Mapping}
+	l, reason := stoppedLiveness(a.root, t, a.jobsDir, time.Now())
+	if l != removal.LivenessStopped {
+		return 0
+	}
+	sessions, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now)
+	if !read {
+		return 0
+	}
+	unit := removal.Unit{
+		Name:           u.Name,
+		InstancePath:   u.InstancePath,
+		JobDir:         jobDirFor(a.jobsDir, u.SessionID),
+		Liveness:       l,
+		LivenessReason: reason,
+		Sessions:       sessions,
+	}
+	unit.LaunchRecord, _ = unitLaunchRecord(a.root, u.InstancePath)
+	v := removal.Evaluate(a.ctx, unit, a.policy)
+	if a.ctx.Err() != nil {
+		return 0
+	}
+	return a.trimUnit(u.Name, u.InstancePath, v)
+}

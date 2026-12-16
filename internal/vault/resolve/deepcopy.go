@@ -190,6 +190,8 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			JobScratch:   in.Removal.JobScratch,
 			Disposable:   slices.Clone(in.Removal.Disposable),
 			ProofRemotes: slices.Clone(in.Removal.ProofRemotes),
+			Trim:         cloneBoolPtr(in.Removal.Trim),
+			TrimAfter:    in.Removal.TrimAfter,
 		},
 		// Posture and Admission hold only strings and ints, so a value copy is
 		// a full copy. Leaving either out made the resolved config read as

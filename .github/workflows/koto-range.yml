@@ -1,0 +1,116 @@
+# Nightly check that koto's newest release is inside the koto range the
+# watch documents source accepts (KotoMinVersion up to, and not including,
+# KotoMaxVersion in internal/watch/kotostore.go).
+#
+# It reads koto's release tags and runs TestKotoRangeCoversNewestRelease on
+# them. When the newest release is outside the range, it opens one issue
+# naming that version, or updates the open one when a newer release is out.
+# It does nothing else: no label, and no other check depends on it, so niwa's
+# pushes, pull requests and releases never wait on koto publishing. Any other
+# failure (the tags can't be read, the test doesn't build) fails the run and
+# leaves issues alone.
+#
+# To act on the issue: check the new koto's source at its release tag for
+# where it keeps each of KotoStoreDeniedNames and any new trust or identity
+# file, update the list if anything moved, raise KotoMaxVersion, and close the
+# issue once the change is merged.
+
+name: Koto range
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+# contents: read is for the checkout; issues: write opens or updates the issue.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  koto-range:
+    name: Koto range
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Read koto's release tags
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: git ls-remote --tags --refs https://github.com/tsukumogami/koto.git > "$RUNNER_TEMP/koto-tags"
+
+      - name: Check the range
+        id: check
+        env:
+          KOTO_TAGS_FILE: ${{ runner.temp }}/koto-tags
+          KOTO_RANGE_REPORT: ${{ runner.temp }}/koto-outside
+        run: |
+          # The check must never pass without checking: no tags means no
+          # check, and a skipped or absent test result is a failure.
+          if [ ! -s "$KOTO_TAGS_FILE" ]; then
+            echo "KOTO_TAGS_FILE is missing or empty; nothing was checked" >&2
+            exit 1
+          fi
+          status=0
+          out=$(go test -count=1 -run '^TestKotoRangeCoversNewestRelease$' -v ./internal/watch/ 2>&1) || status=$?
+          printf '%s\n' "$out"
+          if [[ "$out" == *"--- SKIP: TestKotoRangeCoversNewestRelease"* ]]; then
+            echo "TestKotoRangeCoversNewestRelease skipped; nothing was checked" >&2
+            exit 1
+          fi
+          if [[ "$out" != *"--- PASS: TestKotoRangeCoversNewestRelease"* && "$out" != *"--- FAIL: TestKotoRangeCoversNewestRelease"* ]]; then
+            echo "TestKotoRangeCoversNewestRelease did not run; nothing was checked" >&2
+            exit 1
+          fi
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ ! -s "$KOTO_RANGE_REPORT" ]; then
+            echo "the check failed for a reason other than the range; no issue is opened" >&2
+            exit 1
+          fi
+          version=$(head -n 1 "$KOTO_RANGE_REPORT")
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "unexpected version in the report: $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the issue
+        if: steps.check.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.check.outputs.version }}
+          TITLE: "watch: koto's newest release is outside the documents source's supported range"
+        run: |
+          body="koto ${VERSION} is koto's newest release, and the watch documents source refuses it: it accepts koto from KotoMinVersion up to, and not including, KotoMaxVersion in internal/watch/kotostore.go.
+
+          Check koto ${VERSION}'s source at its release tag for where it keeps each of KotoStoreDeniedNames and any new trust or identity file under its home, update the list for anything that moved or was added, then raise KotoMaxVersion past ${VERSION}. Close this issue once that change is merged.
+
+          Opened by the nightly koto-range workflow (.github/workflows/koto-range.yml), which updates this issue when a newer koto release is out."
+          number=$(gh issue list --state open --limit 200 --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')
+          if [ -z "$number" ]; then
+            gh issue create --title "$TITLE" --body "$body"
+            exit 0
+          fi
+          current=$(gh issue view "$number" --json body --jq .body)
+          if [[ "$current" == *"koto ${VERSION} is koto's newest release"* ]]; then
+            echo "issue #$number already names koto ${VERSION}"
+            exit 0
+          fi
+          gh issue edit "$number" --body "$body"

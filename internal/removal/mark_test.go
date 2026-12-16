@@ -214,6 +214,17 @@ func TestReadMarkVoidedByActivity(t *testing.T) {
 	}
 }
 
+// An unattributed turn after the mark voids it exactly as a person's later
+// turn does; one before it voids nothing.
+func TestReadMarkVoidedByAnUnattributedTurn(t *testing.T) {
+	f := newMarkFixture(t)
+	f.writeValidMark(t, nil)
+	before := SessionFacts{Activity: markNow.Add(-2 * time.Hour), UnattributedActivity: markNow.Add(-time.Hour)}
+	wantMark(t, f.read(&VoidInput{LastActivity: before.LatestActivity()}), MarkValid, "")
+	after := SessionFacts{Activity: markNow.Add(-time.Hour), UnattributedActivity: markNow.Add(time.Minute)}
+	wantMark(t, f.read(&VoidInput{LastActivity: after.LatestActivity()}), MarkVoided, "mark voided: a session was active after the mark")
+}
+
 func TestReadMarkVoidedByBranches(t *testing.T) {
 	f := newMarkFixture(t)
 	head := strings.Repeat("a", 40)

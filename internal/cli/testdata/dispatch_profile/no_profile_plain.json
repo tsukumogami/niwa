@@ -1,7 +1,7 @@
 [
   "--bg",
   "--settings",
-  "{\"env\":{\"OTEL_RESOURCE_ATTRIBUTES\":\"niwa.dispatch.id=abababab-abab-4bab-abab-abababababab,niwa.brief.id=sha256:703092a7bcdc339d1eca73db990906d0d7eb6ad825cd65abb590ce86e5d5be6e,niwa.workspace=test-ws,niwa.authority.level=autonomous,niwa.authority.grant=none\",\"NIWA_REAP_KEY\":\"abababab-abab-4bab-abab-abababababab\",\"NIWA_DISPATCH_ID\":\"abababab-abab-4bab-abab-abababababab\",\"NIWA_WORKSPACE\":\"test-ws\",\"NIWA_DISPATCH_MODE\":\"auto\",\"NIWA_SESSION_STATE_DIR\":\"<workspace>/.niwa-launch/session-state\",\"NIWA_CALLER_KEY\":\"5151515151515151515151515151515151515151515151515151515151515151\"}}",
+  "{\"env\":{\"OTEL_RESOURCE_ATTRIBUTES\":\"niwa.dispatch.id=abababab-abab-4bab-abab-abababababab,niwa.brief.id=sha256:703092a7bcdc339d1eca73db990906d0d7eb6ad825cd65abb590ce86e5d5be6e,niwa.workspace=test-ws,niwa.authority.level=autonomous,niwa.authority.grant=none\",\"NIWA_REAP_KEY\":\"abababab-abab-4bab-abab-abababababab\",\"NIWA_DISPATCH_ID\":\"abababab-abab-4bab-abab-abababababab\",\"NIWA_WORKSPACE\":\"test-ws\",\"NIWA_DISPATCH_MODE\":\"auto\",\"NIWA_SESSION_STATE_DIR\":\"<workspace>/.niwa-launch/session-state\",\"NIWA_CALLER_KEY\":\"5151515151515151515151515151515151515151515151515151515151515151\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"command\":\"command -v niwa \\u003e/dev/null 2\\u003e\\u00261 \\u0026\\u0026 exec niwa instance resumed-hook \\u003e/dev/null; exec '<niwa>' instance resumed-hook \\u003e/dev/null\",\"timeout\":15,\"type\":\"command\"}],\"matcher\":\"resume\"}]}}",
   "--",
   "do a thing"
 ]

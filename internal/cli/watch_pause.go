@@ -26,9 +26,10 @@ var watchPauseCmd = &cobra.Command{
 	Use:   "pause",
 	Short: "Stop new staging in this workspace until niwa watch resume",
 	Long: `Pause staging in this workspace. Every later watch pass, scheduled or run
-by hand, still polls GitHub and prunes staged reviews, but stages no new
-review and continues none. It records what it would have done and prints
-"staging paused since <time>: <n> waiting".
+by hand, still polls GitHub and prunes staged sessions, but stages no new
+review or document session and continues no review. It records what it would
+have done from each source and prints "staging paused since <time>: <n>
+waiting".
 
 The pause is a file in the workspace's host directory
 (~/.niwa/w-<key>/watch-pause.json). The installed schedule, its unit files,
@@ -49,9 +50,10 @@ var watchResumeCmd = &cobra.Command{
 	Long: `Resume staging in this workspace and remove the pause file. Resume prints
 "<n> arrived while paused (<a> new, <b> updates to staged reviews)", counted
 from the pause file and the staged records with no network call: a new one
-has no staged review, an update is a staged review whose pull request moved
-to a new head. A pull request that closed, or stopped requesting your review,
-while paused isn't counted. The next pass stages and continues them under the
+has no staged session, an update is a staged review whose pull request moved
+to a new head. An accepted document waiting to be staged counts as new. A pull
+request that closed, or stopped requesting your review, while paused isn't
+counted. The next pass stages and continues them under the
 usual cap and per-pass bound.
 
 Resume takes the workspace's pass lock, waiting up to 60 seconds for a running

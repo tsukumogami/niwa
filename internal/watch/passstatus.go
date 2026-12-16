@@ -46,9 +46,14 @@ type PassStatus struct {
 	Deferred            int         `json:"deferred"`
 	// HeldByLimit is how many new requests the daily staging limit held this
 	// pass; left out when zero, so a record with no limit set reads as before.
-	HeldByLimit  int        `json:"held_by_limit,omitempty"`
-	WaitingSince *time.Time `json:"waiting_since,omitempty"`
-	Scheduled    bool       `json:"scheduled"`
+	HeldByLimit int `json:"held_by_limit,omitempty"`
+	// LaunchRefused is how many review launches Claude Code refused this
+	// pass, and LaunchRetryWaiting how many PRs the pass left alone while an
+	// earlier refusal's backoff runs; both left out when zero.
+	LaunchRefused      int        `json:"launch_refused,omitempty"`
+	LaunchRetryWaiting int        `json:"launch_retry_waiting,omitempty"`
+	WaitingSince       *time.Time `json:"waiting_since,omitempty"`
+	Scheduled          bool       `json:"scheduled"`
 }
 
 // PassResult is what one pass reports for its record.
@@ -61,7 +66,10 @@ type PassResult struct {
 	Staged      int
 	Deferred    int
 	HeldByLimit int
-	Scheduled   bool
+	// LaunchRefused and LaunchRetryWaiting are PassStatus's counts.
+	LaunchRefused      int
+	LaunchRetryWaiting int
+	Scheduled          bool
 }
 
 // PassStatusPath is the workspace's outcome record path.
@@ -76,13 +84,15 @@ func PassStatusPath(home, workspaceRoot string) string {
 // ends a waiting spell.
 func NextPassStatus(prev *PassStatus, r PassResult) PassStatus {
 	next := PassStatus{
-		LastStart:   r.Start.UTC(),
-		LastEnd:     r.End.UTC(),
-		Outcome:     r.Outcome,
-		Staged:      r.Staged,
-		Deferred:    r.Deferred,
-		HeldByLimit: r.HeldByLimit,
-		Scheduled:   r.Scheduled,
+		LastStart:          r.Start.UTC(),
+		LastEnd:            r.End.UTC(),
+		Outcome:            r.Outcome,
+		Staged:             r.Staged,
+		Deferred:           r.Deferred,
+		HeldByLimit:        r.HeldByLimit,
+		LaunchRefused:      r.LaunchRefused,
+		LaunchRetryWaiting: r.LaunchRetryWaiting,
+		Scheduled:          r.Scheduled,
 	}
 	if r.Err != nil {
 		next.Error = SanitizeErrorLine(r.Err.Error())

@@ -561,7 +561,7 @@ func TestMarkedUnitKeptByHoldMatchesInPreviewAndList(t *testing.T) {
 	}
 	preview := doc.Units[0].Checks
 	if len(preview) != 1 || preview[0].Check != string(removal.CheckHold) || preview[0].Review != review || preview[0].Due ||
-		!strings.Contains(preview[0].Evidence, "mode interactive, set by person; look again "+review) {
+		!strings.Contains(preview[0].Evidence, "mode interactive, set by person, unverified; look again "+review) {
 		t.Fatalf("preview checks %+v; want one hold, review %s, not due", preview, review)
 	}
 

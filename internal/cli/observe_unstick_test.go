@@ -24,12 +24,14 @@ func unstickMarker(rf *retaskFixture) observe.Marker {
 	return observe.Marker{SessionID: resumeTestSessionID, WorkspaceRoot: rf.root, Instance: rf.instancePath()}
 }
 
-// autoFacts are an auto session's facts with no hold and no person's turn.
+// autoFacts are an auto session's facts with no hold, no person's turn and
+// no unattributed turn.
 func autoFacts() observe.SessionFacts {
 	return observe.SessionFacts{
-		Mode:               observe.Fact[string]{Value: observe.ModeAuto, OK: true},
-		Wait:               observe.Fact[bool]{OK: true},
-		LastPersonActivity: observe.Fact[time.Time]{OK: true},
+		Mode:                     observe.Fact[string]{Value: observe.ModeAuto, OK: true},
+		Wait:                     observe.Fact[bool]{OK: true},
+		LastPersonActivity:       observe.Fact[time.Time]{OK: true},
+		LastUnattributedActivity: observe.Fact[time.Time]{OK: true},
 	}
 }
 
@@ -101,6 +103,13 @@ func TestObserverUnstickRefusesOnTheFactsItReadsAgain(t *testing.T) {
 		{"interactive", observe.ClassPermissionPrompt, func(f *observe.SessionFacts) { f.Mode.Value = "interactive" }, observe.WhyInteractive},
 		{"held question", observe.ClassQuestionDialog, func(f *observe.SessionFacts) { f.Wait.Value = true }, observe.WhyHeld},
 		{"person active", observe.ClassPermissionPrompt, func(f *observe.SessionFacts) { f.LastPersonActivity.Value = time.Now().Add(-time.Minute) }, observe.WhyPersonActive},
+		{"unattributed unreadable", observe.ClassPermissionPrompt, func(f *observe.SessionFacts) { f.LastUnattributedActivity.OK = false }, observe.WhyUnattributedUnreadable},
+		{"unattributed active", observe.ClassPermissionPrompt, func(f *observe.SessionFacts) {
+			f.LastUnattributedActivity.Value = time.Now().Add(-time.Minute)
+		}, observe.WhyUnattributedActive},
+		{"unattributed active on a question dialog", observe.ClassQuestionDialog, func(f *observe.SessionFacts) {
+			f.LastUnattributedActivity.Value = time.Now().Add(-time.Minute)
+		}, observe.WhyUnattributedActive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rf := newRetaskFixture(t, permissionPrompt)

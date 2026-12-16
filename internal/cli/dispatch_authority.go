@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -565,16 +566,16 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 func (c callerSession) atRoot(root string) callerSession {
 	c.rooted = true
 	c.RootAgent = c.Marker != "" || c.Key != ""
-	anc := callerAncestry{}
+	anc := callerplace.AncestryVerdict{}
 	if !c.RootAgent {
-		anc = readCallerAncestry()
-		c.RootAgent = anc.Verdict != ancestryNone
+		anc = callerplace.Ancestry()
+		c.RootAgent = anc.Verdict != callerplace.AncestryNone
 	}
 	if !c.RootAgent {
 		return c
 	}
 	if c.Key != "" {
-		id, reason := callerKeySession(root, c.Key)
+		id, reason := callerplace.KeySession(root, c.Key)
 		c.KeySession = id
 		if id == "" {
 			c.RootReason = reason + "; " + callerWayOut
@@ -595,10 +596,10 @@ func (c callerSession) atRoot(root string) callerSession {
 		case mappingHasNoKey(root, legacy):
 			c.RootReason = legacySessionReason(root, legacy)
 		default:
-			_, reason := callerKeySession(root, "")
+			_, reason := callerplace.KeySession(root, "")
 			c.RootReason = reason + "; " + callerWayOut
 		}
-	case anc.Verdict == ancestryAgent:
+	case anc.Verdict == callerplace.AncestryAgent:
 		c.RootReason = fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", anc.Detail, callerWayOut)
 	default:
 		c.RootReason = fmt.Sprintf("niwa can't read this process's ancestors to tell an agent session from a terminal (%s), so it counts this as an agent session, and no caller key is set; %s", anc.Detail, callerWayOut)

@@ -2,10 +2,12 @@ package observe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,7 +51,7 @@ func newActHarness(t *testing.T, answer func(UnstickRequest) UnstickResult, ledg
 	t.Helper()
 	home := testHome(t, sessA)
 	seedRecord(t, home, armAt, 0)
-	if _, err := Arm(home, true, testArmedBy, armAt); err != nil {
+	if _, err := Arm(home, true, testArmedBy, nil, armAt); err != nil {
 		t.Fatal(err)
 	}
 	seedDialog(t, home, armAt, nil)
@@ -309,6 +311,48 @@ func TestAPendingWakeIsDroppedOnceStale(t *testing.T) {
 	}
 }
 
+// A wake owed after a stop runs the table again before it is sent: an
+// unattributed turn in the last 30 minutes leaves the session, and one whose
+// time can't be read is cant-tell. Either way no wake is sent and the owed
+// wake is kept for a later pass.
+func TestAPendingWakeWaitsOnAnUnattributedTurn(t *testing.T) {
+	for name, c := range map[string]struct {
+		edit     func(f *SessionFacts, now time.Time)
+		decision Decision
+		reason   DecisionReason
+	}{
+		"recent": {func(f *SessionFacts, now time.Time) { f.LastUnattributedActivity.Value = now.Add(-time.Minute) },
+			DecisionLeave, WhyUnattributedActive},
+		"unreadable": {func(f *SessionFacts, _ time.Time) { f.LastUnattributedActivity.OK = false },
+			DecisionCantTell, WhyUnattributedUnreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newActHarness(t, delivered, nil)
+			h.w.cfg.Facts = func(_ Marker, now time.Time) SessionFacts {
+				f := readFacts()
+				c.edit(&f, now)
+				return f
+			}
+			pw := PendingWake{StoppedAt: armAt.Add(-time.Minute), TurnID: "turn-1", Class: ClassPermissionPrompt}
+			if err := WriteUnstickState(h.home, sessA, UnstickState{PendingWake: &pw, Updated: armAt}); err != nil {
+				t.Fatal(err)
+			}
+			h.stop()
+			pass(t, h.w)
+			if reqs := h.f.requests(); len(reqs) != 0 {
+				t.Fatalf("requests = %+v, want no wake sent", reqs)
+			}
+			lines := decisionLines(t, h.home, sessA)
+			if len(lines) != 1 || lines[0]["decision"] != string(c.decision) || lines[0]["reason"] != string(c.reason) {
+				t.Fatalf("decision lines = %v, want one %s %s", lines, c.decision, c.reason)
+			}
+			if st := h.state(t); st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" {
+				t.Fatalf("state = %+v, want the owed wake kept", st)
+			}
+		})
+	}
+}
+
 func TestARestartFindsTheActItLost(t *testing.T) {
 	t.Run("running", func(t *testing.T) {
 		h := newActHarness(t, delivered, nil)
@@ -381,6 +425,49 @@ func TestADisarmedHostNeverCallsTheActingFunction(t *testing.T) {
 	}
 	if l := decisionLines(t, h.home, sessA); len(l) != 1 || l[0]["decision"] != string(DecisionWouldAct) {
 		t.Fatalf("decision lines = %v", l)
+	}
+}
+
+// A marker written before niwa recorded who armed the host as a person, with
+// a user and a principal but no attribution, leaves the host unarmed: the
+// pass records would-act, never calls the acting function, and says why.
+// A person's arming again turns acting on.
+func TestAMarkerFromBeforeTheAttributionDoesntArm(t *testing.T) {
+	h := newActHarness(t, delivered, nil)
+	a, err := ReadArmed(h.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := json.Marshal(map[string]any{
+		"schema":    ArmedSchema,
+		"armed_at":  a.ArmedAt,
+		"summary":   a.Summary,
+		"guard_ack": true,
+		"armed_by":  map[string]any{"user": testArmedBy.User, "principal": testArmedBy.Principal},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ArmedPath(h.home), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	h.w.cfg.Log = &log
+	pass(t, h.w)
+	if h.w.actor != nil || len(h.f.requests()) != 0 {
+		t.Fatal("a host armed before the attribution acted")
+	}
+	if l := decisionLines(t, h.home, sessA); len(l) != 1 || l[0]["decision"] != string(DecisionWouldAct) {
+		t.Fatalf("decision lines = %v", l)
+	}
+	if !strings.Contains(log.String(), "armed_by.attribution") {
+		t.Errorf("the watcher didn't say why acting is off: %q", log.String())
+	}
+	if _, err := Arm(h.home, true, testArmedBy, nil, armAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadArmed(h.home); err != nil {
+		t.Fatalf("a person's arming again doesn't read as armed: %v", err)
 	}
 }
 
@@ -519,7 +606,7 @@ func TestArmingAgainClearsALeftoverLedgerLatch(t *testing.T) {
 	if err := writeLedgerLatch(h.home, armAt); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Arm(h.home, true, testArmedBy, armAt); err != nil {
+	if _, err := Arm(h.home, true, testArmedBy, nil, armAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(LedgerLatchPath(h.home)); !errors.Is(err, os.ErrNotExist) {

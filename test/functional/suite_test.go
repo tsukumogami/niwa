@@ -207,6 +207,10 @@ type testState struct {
 	// one of them runs (see dissociateState).
 	dissociate *dissociateScenario
 
+	// overInstances are the dispatch instances the over-command scenarios
+	// remembered, by the name they gave each (see over_command_steps_test.go).
+	overInstances map[string]string
+
 	// plugins is the plugin-release-hold scenario state: the marketplaces
 	// published to the fakes and the releases each one has (see
 	// pluginstore_steps_test.go).
@@ -654,6 +658,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerDispatchInterruptSteps(ctx)
 	registerDispatchSpillSteps(ctx)
 	registerReapLossScanSteps(ctx)
+	registerReleaseSteps(ctx)
 	registerReapSessionKeepSteps(ctx)
 	registerDispatchLineageSteps(ctx)
 	registerNiwaResumeSteps(ctx)
@@ -662,7 +667,10 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerRetaskSteps(ctx)
 	registerRetaskUmaskSteps(ctx)
 	registerWaitHoldSteps(ctx)
+	registerModeCallerSteps(ctx)
 	registerWatchScheduleSteps(ctx)
+	registerWatchDocumentSteps(ctx)
+	registerWatchDecideSteps(ctx)
 	registerWatchStagingSteps(ctx)
 	registerSessionVetSteps(ctx)
 	registerDispatchAuthoritySteps(ctx)
@@ -686,6 +694,9 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 
 	// --- dispatch profiles: what --profile put into the launch settings ---
 	registerDispatchProfileSteps(ctx)
+
+	// --- niwa retire: a run with no controlling terminal ---
+	registerRetireSteps(ctx)
 
 	// --- permission posture: the host config a posture scenario needs and the
 	// settings documents a declared posture reaches ---
@@ -746,4 +757,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// --- niwa workspace retry: the stream of a retry and the clone it
 	// leaves ---
 	registerWorkspaceRetrySteps(ctx)
+
+	// --- the over command's contract, answered by stub commands ---
+	registerOverCommandSteps(ctx)
 }

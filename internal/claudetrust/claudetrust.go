@@ -209,6 +209,9 @@ func ConfigHome(env Env) (string, error) {
 	if env.Home == "" {
 		return "", fmt.Errorf("no home directory to find the Claude config home under")
 	}
+	// Not claudeconfig.Dir: the trust writer refuses a relative
+	// CLAUDE_CONFIG_DIR (configDir) rather than reading it as unset, so it
+	// never writes a grant to a file Claude Code may not be reading.
 	return filepath.Join(filepath.Clean(env.Home), ".claude"), nil
 }
 

@@ -370,7 +370,7 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 	if err := checkRecordedSessionStateDir(rec); err != nil {
 		return workerTarget{}, launchRecordRefusal(verb, arg, rec.DispatchID, "session-state directory", err)
 	}
-	if err := checkRecordedEnvironmentDirs(verb, arg, rec); err != nil {
+	if err := checkRecordedEnvironmentDirs(verb, arg, filepath.Join(root, rec.InstanceName), rec); err != nil {
 		return workerTarget{}, err
 	}
 	return workerTarget{
@@ -395,12 +395,20 @@ func resolveWorkerAt(root string, wsConfig *config.WorkspaceConfig, verb, arg st
 // flag dispatch's text starts with is left out, since nobody passed it here.
 // Its --json document names no recorded value, as the other record checks'
 // documents don't.
-func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) error {
+//
+// A recorded plugin directory under the instance, or under the workspace
+// root's managed copies of marketplaces, is a declared plugin's copy as apply
+// listed it, so it gets dispatch's check on that copy again
+// (checkRecordedDeclaredCopies) and is followed to wherever it resolves now.
+func checkRecordedEnvironmentDirs(verb, arg, instancePath string, rec workspace.LaunchRecord) error {
 	env := rec.Environment
 	if env == nil {
 		return nil
 	}
-	_, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	names, err := checkEnvironmentDirs(env.PathDirs, env.PluginDirs)
+	if err == nil {
+		err = checkRecordedDeclaredCopies(instancePath, env.PluginDirs, names)
+	}
 	if err == nil {
 		return nil
 	}
@@ -416,6 +424,35 @@ func checkRecordedEnvironmentDirs(verb, arg string, rec workspace.LaunchRecord) 
 		Detail:    fmt.Sprintf("launch record %s: its launch environment can't be used: %s", rec.DispatchID, problem),
 		DocDetail: fmt.Sprintf("launch record %s: a PATH or plugin directory its launch environment holds fails the checks niwa dispatch makes", rec.DispatchID),
 	}
+}
+
+// checkRecordedDeclaredCopies runs dispatch's check on a declared plugin's
+// copy (declaredCopyCheck) over each recorded plugin directory that is one:
+// a path under the instance, or under the workspace root's managed copies of
+// marketplaces, as written. The record keeps the path apply listed, so the
+// check resolves it as it stands now, the way the launch will. names are the
+// plugin names the directories' manifests give, in the same order. A
+// caller's own plugin directory lies elsewhere and gets only the checks
+// checkEnvironmentDirs made. Every refusal is an *errEnvironmentUnusable
+// naming the plugin.
+func checkRecordedDeclaredCopies(instancePath string, pluginDirs, names []string) error {
+	managedRoot := workspace.InstanceManagedMarketplacesRoot(filepath.Clean(instancePath))
+	var instanceRepos map[string]bool
+	if state, err := workspace.LoadState(instancePath); err == nil {
+		instanceRepos = make(map[string]bool, len(state.Repos))
+		for repo := range state.Repos {
+			instanceRepos[repo] = true
+		}
+	}
+	for i, dir := range pluginDirs {
+		if !underInstance(instancePath, dir) && (managedRoot == "" || !withinDir(managedRoot, dir)) {
+			continue
+		}
+		if _, err := checkLaunchPluginCopy(declaredCopyCheck(names[i], dir, instancePath, instanceRepos)); err != nil {
+			return declaredPluginsUnusable("plugin %s: %v", quoteEntry(names[i]), err)
+		}
+	}
+	return nil
 }
 
 // checkWorkerInstance is the instance check both verbs make once they hold
@@ -725,6 +762,18 @@ func runResume(cmd *cobra.Command, args []string) error {
 			// so the resume fails closed instead: the job it just started is
 			// stopped and removed, the mapping and the launch record keep the
 			// recorded id, and the session can be resumed again.
+			//
+			// The resumed hook (instance_resumed_hook.go) can fire while this
+			// runs. Before the move its entry lands under the recorded id and
+			// moves with the file; once the mapping below names the new id it
+			// lands there. Between the move and that write it follows the
+			// resume tie to the recorded id and makes a new state file there
+			// holding only its entry. Nothing reads that file: the old
+			// mapping goes and the launch record moves to the new id. The
+			// resumed turn then reads as niwa's, claimed by this resume's own
+			// entry, never as a person's. And if the mapping write then
+			// fails, the move back below finds that file in the way, refuses,
+			// and the state stays under the new id, which the refusal says.
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
@@ -774,8 +823,14 @@ func runResume(cmd *cobra.Command, args []string) error {
 			_ = workspace.DeleteSessionMapping(root, rec.SessionID)
 			// The hold follows the state file to the new id. A hold left
 			// under the old id is still read below, so a move that fails
-			// only warns.
-			if _, err := workspace.MoveHold(root, rec.SessionID, id); err != nil {
+			// only warns. The move takes the new id's hold lock, after
+			// MoveSessionState released it, so a niwa wait clear there never
+			// removes a hold that moved in after its check.
+			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			if _, err := workspace.MoveHoldLocked(ctx, root, rec.SessionID, id, "niwa resume"); err != nil {
 				fmt.Fprintf(stderr, "niwa: warning: could not move session %s's hold to %s: %v\n", rec.SessionID, id, err)
 			}
 			rec.SessionID = id
@@ -1228,8 +1283,10 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 // checkResumeSettings refuses a settings document holding anything dispatch
 // doesn't emit: the remote-control key (true), the cross-session acceptance
 // key ("accept"), the MCP approval list (names matching
-// authority.MCPServerNamePattern) and the env object (checked like the record's own
-// environment). Any other key, a hook or a permission rule, refuses it.
+// authority.MCPServerNamePattern), the env object (checked like the record's own
+// environment) and the hooks key holding only the resumed hook
+// (checkResumeHooks). Any other key, another hook or a permission rule,
+// refuses it.
 //
 // A dispatch profile's keys are admitted only as profile resolves now, and
 // every one of them must be there: the permissions key as a lone deny list of
@@ -1288,6 +1345,10 @@ func checkResumeSettings(doc string, allowed func(string) bool, profile dispatch
 			}
 		case profilePermissionsKey:
 			if err := checkResumeDenyList(raw, profile); err != nil {
+				return err
+			}
+		case launchHooksKey:
+			if err := checkResumeHooks(raw); err != nil {
 				return err
 			}
 		default:

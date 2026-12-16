@@ -207,7 +207,7 @@ func TestObserverReadsGoneFromRemovalsVerdict(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	markers, _ := stoppedSessions(t, home, 2)
-	writeJobStateFile(t, jobsDirUnder(home), markers[1].SessionID[:8], markers[1].SessionID, markers[1].Instance, nil)
+	writeJobStateFile(t, jobsDirFor(home), markers[1].SessionID[:8], markers[1].SessionID, markers[1].Instance, nil)
 	calls := countListings(t, func() *removal.Listing { return &removal.Listing{} })
 
 	cfg := observerConfig(home, "", io.Discard)
@@ -268,7 +268,7 @@ func TestObserverLetsGoOfAGoneInstanceWithNoProcessListing(t *testing.T) {
 	markers, listing := stoppedSessions(t, home, 4)
 	// Sessions 0 and 3 have no row; 3 still has a live job entry.
 	listing.Rows = []runner.Row{listing.Rows[1], listing.Rows[2]}
-	writeJobStateFile(t, jobsDirUnder(home), markers[3].SessionID[:8], markers[3].SessionID, markers[3].Instance, nil)
+	writeJobStateFile(t, jobsDirFor(home), markers[3].SessionID[:8], markers[3].SessionID, markers[3].Instance, nil)
 	for _, i := range []int{0, 1, 3} {
 		if err := os.RemoveAll(markers[i].Instance); err != nil {
 			t.Fatal(err)

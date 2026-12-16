@@ -1098,15 +1098,22 @@ func gitTrue(v string) bool {
 	return false
 }
 
-// ref is one ref for-each-ref lists.
+// ref is one ref for-each-ref lists. Upstream is the upstream a local
+// branch's configuration names, as a full refname, empty for a branch with
+// none and for every other ref. Worktree is set only on a worktree's HEAD:
+// the worktree's path inside the instance, slash-separated, as a detached
+// release names it, and empty for a worktree outside the instance.
 type ref struct {
-	OID  string
-	Name string
+	OID      string
+	Name     string
+	Upstream string
+	Worktree string
 }
 
 // parseRefs reads for-each-ref output in the format
-// "%(objectname)%00%(refname)%00", one record a line. A record that doesn't
-// parse is an error, which keeps.
+// "%(objectname)%00%(refname)%00%(upstream)%00", one record a line; the
+// upstream field may be left out. A record that doesn't parse is an error,
+// which keeps.
 func parseRefs(out []byte) ([]ref, error) {
 	var refs []ref
 	rest := string(out)
@@ -1117,10 +1124,12 @@ func parseRefs(out []byte) ([]ref, error) {
 		}
 		rest = tail
 		oid, name, ok := strings.Cut(rec, "\x00")
-		if !ok || !isObjectID(oid) || !strings.HasPrefix(name, "refs/") || strings.ContainsAny(name, "\x00\n") {
+		name, upstream, _ := strings.Cut(name, "\x00")
+		if !ok || !isObjectID(oid) || !strings.HasPrefix(name, "refs/") || strings.ContainsAny(name, "\x00\n") ||
+			strings.ContainsAny(upstream, "\x00\n") || (upstream != "" && !strings.HasPrefix(upstream, "refs/")) {
 			return nil, fmt.Errorf("ref listing has a record that does not parse: %q", rec)
 		}
-		refs = append(refs, ref{OID: oid, Name: name})
+		refs = append(refs, ref{OID: oid, Name: name, Upstream: upstream})
 	}
 	return refs, nil
 }

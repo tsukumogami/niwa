@@ -153,6 +153,17 @@ func runApply(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("could not locate workspace configuration")
 	}
 
+	// A root apply holds the workspace's apply lock for its run, so the
+	// removal pass's trim removes no build tree while it converges the
+	// instances.
+	if scope.Mode == workspace.ApplyAll && scope.WorkspaceRoot != "" {
+		release, lockErr := takeApplyLock(cmd.Context(), scope.WorkspaceRoot, cmd.ErrOrStderr())
+		if lockErr != nil {
+			return lockErr
+		}
+		defer release()
+	}
+
 	configDir := filepath.Dir(configPath)
 	result, err := config.Load(configPath)
 	if err != nil {

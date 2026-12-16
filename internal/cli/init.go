@@ -734,7 +734,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 			if !workspace.WorkspaceConfigLeavesUserConfig(workspaceRoot) {
 				skipInstall := initNoInstallPlugins || globalCfg.SkipPluginInstall()
 				home, _ := os.UserHomeDir()
-				if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall}); installErr == nil {
+				if action, installErr := plugin.Install(home, plugin.InstallOpts{SkipInstall: skipInstall, Getenv: os.Getenv}); installErr == nil {
 					workspace.EmitPluginInstallNotice(action, reporter)
 				}
 			}

@@ -122,7 +122,7 @@ func newCapPassEnv(t *testing.T, n int, globalBody string) *capPassEnv {
 		fakePRClone(t, checkoutDir)
 		return nil
 	}
-	e.jobsDir = jobsDirUnder(home)
+	e.jobsDir = jobsDirFor(home)
 	dispatchLaunch = func(_ context.Context, req launchRequest) error {
 		e.launches++
 		writeTestFile(t, filepath.Join(req.InstanceDir, watch.DefaultDraftRelPath), keptRestageDraft)

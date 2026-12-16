@@ -176,6 +176,20 @@ Claude Code's versioned install directory counts as an agent binary even
 when its `argv[0]` has been rewritten. Today the native install's binary
 name is a version number, and only `argv[0]` matches.
 
+One kind of same-user ancestor is skipped, not read as unreadable: one the
+kernel withholds from every process of the user. On Linux that's a
+non-dumpable process, whose `/proc` files the kernel shows as root's (sshd's
+per-user session process is one), and a process holding a capability the
+caller lacks (the user's own `systemd --user` is one). These sit above
+every SSH and desktop terminal, so reading them as unknown would leave no
+person at a terminal placed as a person, and dispatch would hold a person's
+root dispatch to none. A withheld process is skipped only after its
+command name and `argv[0]` are checked against the agent binaries, so one
+that looks like an agent places as an agent. One whose command name and
+line are hidden too (`hidepid`) gives unknown. Skipping never ends the
+walk: every ancestor above a skipped one is still read, so a `claude`
+further up still places the caller as an agent.
+
 **What this test is, and isn't.** It catches an agent that strips its
 variables where it stands, which is what #920 reproduced, and any honest
 mistake. It doesn't stop a deliberate same-user adversary. A process can
@@ -234,9 +248,15 @@ mapping whose lineage entry names that dispatch as its `parent_dispatch`,
 then repeats. A link is followed only when the lineage entry's parent
 source is `keyed` or `observed`, the two sources niwa verified. `handed`,
 `mapped` and `unverified` are caller-claimed and aren't followed. A missing
-or unreadable lineage entry isn't followed either. The walk shares one
-children helper with `liveDependants` in `internal/cli/wait.go`, which
-walks the same relation today.
+or unreadable lineage entry isn't followed either. The walk reads the same
+links as `liveDependants` in `internal/cli/wait.go`, which backs `wait
+set`'s has-dependants refusal, but the two don't count the same children.
+The refusal counts the union: every mapping whose `parent_session_id` names
+the session, whatever its lineage link says, plus every child reached
+through a `keyed` or `observed` link. A live child linked only by a
+caller-claimed source must still block its parent's hold, or it's stranded
+behind a hold that retask leaves alone. The subtree grants authority, so it
+follows `keyed` and `observed` links only.
 
 A coordinator therefore manages the workers it dispatched and their
 workers. A worker can't reach its siblings, its coordinator, or sessions a
@@ -347,8 +367,11 @@ become sticky against agents.
 - **A switch to auto** is refused with a new reason word, `person-set`,
   when an agent tries it on a mode a person asked for. The refusal tells
   the agent to ask a person. An agent can switch a mode that dispatch (for
-  an agent dispatcher) or an agent set, in either direction, within its
-  subtree. This is the one place agent and person facts differ in force:
+  a dispatcher recorded as an identified agent) or an agent set, in either
+  direction, within its subtree. A dispatcher recorded any other way (a
+  person, kind `unknown`, an agent with no identified session, or no
+  attribution at all) reads as an unverified person's, so its interactive
+  mode is refused with `person-set` too. This is the one place agent and person facts differ in force:
   the difference is who may undo them, not whether they hold.
 - **`wait clear --session`** by an agent within its subtree is allowed for
   holds the target set in an agent turn, and refused with `person-set` for
@@ -556,9 +579,63 @@ release notes for B say so, and that A is the floor for a downgrade.
 Outside programs that append `observe` entries are told about v2 in the
 program-results guide.
 
-The removal mark, the wait document, `niwa.mode/v1` and `niwa.retire/v1`
-each gain an optional `attribution` object. A missing one reads as it does
-today. The armed marker is the exception (Decision 6).
+The launch record, the removal mark, the hold (the wait record), the wait
+document, `niwa.mode/v1` and `niwa.retire/v1` each gain an optional
+`attribution` object. The armed marker is the exception (Decision 6).
+
+The session state is the only record the two releases protect. Release A
+still rewrites two other records from its own types, which drops any field
+it doesn't know, including `attribution`. Measured against release A's code
+(0.55.0):
+
+| Record | Rewritten by release A | What release A does |
+|---|---|---|
+| Launch record | `niwa resume` (`internal/cli/resume.go`), when Claude Code reports the session under a new id and when the resume lowers the permission mode | Reads it with a decode that ignores unknown fields, sets the new session id or permission mode, and writes the whole record back. The dispatcher's attribution is gone. |
+| Hold (wait record) | `niwa resume` moving the hold to the new id (`workspace.MoveHold`), only on a re-key; `niwa wait set` (`workspace.WriteHold`) | The move reads the hold into its own type and writes it under the new id. The attribution is gone, and so is any later field such as whether the turn that set it was a person's. `wait set` replaces any earlier hold with a fresh one that has no attribution. |
+| Session state | `niwa mode set`, every ledger append, the activity checkpoint and the move on resume | Refuses every write to a v2 file and leaves it alone, so nothing is dropped. A v1 file never holds an attribution. |
+| Removal mark | Not rewritten. `niwa retire` and the over command each write a fresh mark of their own | Its strict read takes a mark with `attribution` as not niwa's, so the mark doesn't count and the unit is kept. |
+| `niwa.mode/v1`, `niwa.wait/v1`, `niwa.retire/v1` | Not stored | Printed and never read back. |
+
+Release A also reads the launch record strictly in one place: the removal
+pass on a marked unit (`internal/cli/pass_marked.go`) and `niwa retire`.
+There a record carrying `attribution` doesn't parse, so the unit is kept
+with the record's parse error as the reason. Resume, retask and every
+other reader take the record as before.
+
+So a downgrade to release A and back can leave a launch record or a hold
+without the attribution release B wrote, and every record written before
+release B has none. The rule for every record whose attribution can go
+missing is that a missing one reads in the direction that holds:
+
+- **Dispatch-time mode.** An interactive mode whose launch record doesn't
+  name an identified agent as its dispatcher holds as an unverified
+  person's would. That covers no attribution, kind `unknown` (what dispatch
+  records when it can't place its caller), an agent with no identified
+  session, and a person. The unit is kept, the watcher leaves the session
+  alone, and an agent's switch to auto is refused with `person-set`. Only a
+  dispatcher recorded as an identified agent gives a mode an agent in the
+  subtree may release.
+- **Hold.** A hold with no attribution, or with no record of whether a
+  person's turn set it, reads as one a person asked for. An agent's `wait
+  clear`, on its own session or with `--session`, is refused with
+  `person-set`.
+- **Mode fact.** A person's fact with no attribution reads as an unverified
+  person's (Decision 3). An agent's fact never loses its attribution,
+  because release A never rewrites a v2 file.
+- **Removal mark.** The attribution is shown and decides nothing, so a
+  missing one changes no verdict.
+
+None of these readings removes a unit, wakes a session or lets an agent act
+as a person. The cost falls on agent-set facts. A session an agent
+dispatched interactive, whose launch record lost the dispatcher's
+attribution or predates it, needs a person to change its mode. A hold that
+lost its attribution, or predates the upgrade, needs a person to clear it.
+That changes legacy behaviour: today a session clears its own hold with
+`niwa wait clear`, and after the upgrade it can't clear a hold it set
+before the upgrade without a person. A pre-upgrade hold and one release A
+rewrote can't be told apart, so no narrower rule fails closed. It's the
+same cost a legacy person fact has, and it buys a downgrade that can't turn
+a person's protection into an agent's.
 
 ## Decision Outcome
 
@@ -738,15 +815,19 @@ The work splits into eleven issues. They're listed here and not filed yet;
    `internal/callerplace`. Move the walk and key lookup, add the hardening
    from Decision 1 (unreadable same-user environment, start-time check,
    versioned-path match), and add `Terminal`, `Place` and `Subtree` (the
-   lineage join over dispatch ids, `keyed` and `observed` only, shared with
-   `liveDependants`). Dispatch reads `Ancestry` and `KeySession` and keeps
-   its rules and texts. Sharing the join changes what `wait set` counts as
-   a live dependant: today it follows `parent_session_id` one level, and
-   after this it follows the lineage links, so a child survives its
-   parent's resume. Tests: every placement row; unreadable ancestors and
-   no terminal give unknown; a stripped agent and `exec env -i` in the tool
-   shell give agent; pid reuse; subtree across a resumed parent; links that
-   aren't `keyed` or `observed` aren't followed; `wait set`'s new count.
+   lineage join over dispatch ids, `keyed` and `observed` only). Dispatch
+   reads `Ancestry` and `KeySession` and keeps its rules and texts.
+   `liveDependants` reads the same links but counts the union: each
+   mapping whose `parent_session_id` names the session, as today, plus each
+   child reached through a `keyed` or `observed` link, so a child survives
+   its parent's resume. An unverified live child still blocks the hold,
+   since a hold over it would strand it; only the subtree, which grants
+   authority, is limited to verified links. Tests: every placement row;
+   unreadable ancestors and no terminal give unknown; a stripped agent and
+   `exec env -i` in the tool shell give agent; pid reuse; subtree across a
+   resumed parent; links that aren't `keyed` or `observed` aren't followed
+   by the subtree; `wait set` still refuses over an unverified child and
+   over a child of a resumed parent.
 2. **Session-state reader for v2 (release A).** Read v1 and v2, and never
    set aside a newer schema. Writes are unchanged. This must ship in a
    release before issue 3 merges.
@@ -848,6 +929,23 @@ user, and most are also open against #498's dispatch cap:
   a sandbox that denies the escape can, and niwa doesn't sandbox its
   workers: the owner moved worker sandboxing (#908) to the backlog on
   2026-12-14. Until it lands, this route is open, not covered.
+- **Hide behind a withheld process.** Skipping a withheld ancestor widens
+  this residual. An agent that makes a process of its own non-dumpable,
+  and also renames its command name and `argv[0]`, is skipped, and its
+  variable names go unread. That's the same class as leaving the tree:
+  the rule stops accidental and lazy impersonation, not a determined agent,
+  and only a sandbox (#908) closes it.
+- **Stand under a withheld process for retire's not-under-target check.**
+  The check walks the caller's ancestors for a working directory inside the
+  target, and reads past an ancestor the process listing leaves out when
+  that ancestor is withheld from this user, as placement does; without the
+  skip, every person over ssh or under `systemd --user` would be refused.
+  Any process can make itself non-dumpable with no privilege, so an agent
+  can put such a process between itself and an ancestor inside the target,
+  or run one from inside the target, and the walk won't see its working
+  directory. It's the same residual as placement's withheld skip, and only
+  a sandbox (#908) closes it. The removal rule's tree reading still keeps
+  the unit while a process it can read has its working directory there.
 - **Read another session's caller key** from any process in that session,
   its job record, its launch record or its command line, then act as that
   session over its subtree, siblings included.
@@ -896,8 +994,11 @@ person reviews.
 - `mode set`, `retire`, `wait clear`, `observe arm` and dispatch share one
   walk and one key lookup, so a fix to either lands everywhere.
 - Within niwa's own records, each attribution error holds: none removes a
-  unit or wakes a session that would otherwise have been kept, including
-  across a downgrade to release A or later.
+  unit or wakes a session that would otherwise have been kept. A downgrade
+  to release A or later can drop the launch record's and the hold's
+  attribution (see Records), and a missing one reads as a person's, so that
+  holds too. The cost is that a person must release what an agent set
+  there.
 
 ### Negative
 

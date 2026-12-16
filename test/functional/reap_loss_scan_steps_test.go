@@ -42,9 +42,12 @@ func registerReapLossScanSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the output is a niwa\.verdicts/v1 document giving the (first dispatch instance|dispatch instance) the verdict "(keep|reap)"$`, theOutputIsAVerdictsDocumentGiving)
 	registerReapPathClassSteps(ctx)
 	registerReapMarkedSteps(ctx)
+	registerReapHelperSteps(ctx)
 	registerReapTombstoneSteps(ctx)
 	registerReapProofRemoteSteps(ctx)
 	registerReapConfigSteps(ctx)
+	registerReapTrimSteps(ctx)
+	registerReapVerdictOverSteps(ctx)
 }
 
 func theFirstDispatchInstanceStillExists(ctx context.Context) error {
@@ -578,6 +581,11 @@ type verdictsDocument struct {
 			Class  string `json:"class"`
 			Notice string `json:"notice"`
 		} `json:"paths"`
+		Trim     []string `json:"trim"`
+		TrimKept []struct {
+			Tree   string `json:"tree"`
+			Reason string `json:"reason"`
+		} `json:"trim_kept"`
 		Over json.RawMessage `json:"over"`
 	} `json:"units"`
 }

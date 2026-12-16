@@ -184,13 +184,15 @@ func (p *scheduledPass) run() error {
 
 	res, passErr := runWatchPass(p.cmd, p.cwd, root, token)
 	r := watch.PassResult{
-		Start:       p.start,
-		End:         timeNow(),
-		Outcome:     watch.OutcomeOK,
-		Staged:      res.staged,
-		Deferred:    res.deferred,
-		HeldByLimit: res.heldByLimit,
-		Scheduled:   true,
+		Start:              p.start,
+		End:                timeNow(),
+		Outcome:            watch.OutcomeOK,
+		Staged:             res.staged,
+		Deferred:           res.deferred,
+		HeldByLimit:        res.heldByLimit,
+		LaunchRefused:      res.launchRefused,
+		LaunchRetryWaiting: res.launchRetryWaiting,
+		Scheduled:          true,
 	}
 	if passErr != nil {
 		r.Outcome = watch.OutcomeFailed

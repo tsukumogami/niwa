@@ -65,7 +65,16 @@ func (p Policy) CommandRule(argv []string) (CommandMatch, bool) {
 	return CommandMatch{}, false
 }
 
-// MatchCommand returns every rule the command matches, deny rules first, each
+// BuiltinDenyRules are the command rules every gated session is denied
+// whatever the workspace's [gate] table declares: a session must not release
+// its own work past the removal checks, or drop a release, so niwa release
+// add and niwa release withdraw are refused to it. They match as any
+// [gate.commands] deny entry does. niwa release list and log only read and
+// aren't matched.
+var BuiltinDenyRules = mustRules("niwa release add", "niwa release withdraw")
+
+// MatchCommand returns every rule the command matches, deny rules first:
+// the declared deny rules, then BuiltinDenyRules, then the ask rules, each
 // list in declared order. A rule that matches only through a glob word comes
 // back with Possible set; one that matches through a run-time word comes
 // back certain (see CommandMatch.Possible).
@@ -74,7 +83,7 @@ func (p Policy) MatchCommand(cmd shellops.Command) []CommandMatch {
 	for _, list := range []struct {
 		d     Decision
 		rules []CommandRule
-	}{{Deny, p.Commands.Deny}, {Ask, p.Commands.Ask}} {
+	}{{Deny, p.Commands.Deny}, {Deny, BuiltinDenyRules}, {Ask, p.Commands.Ask}} {
 		for _, r := range list.rules {
 			if ok, possible := r.match(cmd.Argv, cmd.Patterns); ok {
 				out = append(out, CommandMatch{Decision: list.d, Rule: r.Text, Possible: possible})

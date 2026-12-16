@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 )
 
 // The steps of session-watcher-classes.feature. The dispatch fake claude
@@ -156,7 +155,7 @@ func sessionLeftAnErrorTranscript(ctx context.Context, sessionID, kind string) e
 	if err != nil {
 		return err
 	}
-	path := sessionattach.TranscriptPath(s.homeDir, inst, sessionID)
+	path := s.transcriptPath(inst, sessionID)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

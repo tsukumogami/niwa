@@ -389,6 +389,8 @@ func (m *RootSettingsMaterializer) Materialize(ctx *MaterializeContext) ([]strin
 						src = filepath.Join(configDir, script)
 					}
 					targetName := filepath.Base(script)
+					// The instance's own project .claude, not Claude Code's
+					// config directory, so CLAUDE_CONFIG_DIR doesn't apply.
 					targetDir := filepath.Join(instanceRoot, ".claude", "hooks", event)
 					target := filepath.Join(targetDir, targetName)
 

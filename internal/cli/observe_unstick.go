@@ -221,7 +221,8 @@ func refusalWord(err error) string {
 // stop or the wake, against the decision table's rows that depend on them, in
 // the table's order: an unreadable fact names itself, a session not in auto
 // mode is interactive, a held session on a question dialog is held, and a
-// person active within the window is person-active. A permission prompt on a
+// person active within the window is person-active, and an unattributed turn
+// within it is unattributed-active. A permission prompt on a
 // held session is left to AdmitHeldPrompt, which reads the pending calls.
 func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.Time) error {
 	refuse := func(why observe.DecisionReason) error {
@@ -234,6 +235,8 @@ func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.T
 		return refuse(observe.WhyHoldUnreadable)
 	case !f.LastPersonActivity.OK:
 		return refuse(observe.WhyActivityUnreadable)
+	case !f.LastUnattributedActivity.OK:
+		return refuse(observe.WhyUnattributedUnreadable)
 	case f.Mode.Value != observe.ModeAuto:
 		return refuse(observe.WhyInteractive)
 	case f.Wait.Value && class == observe.ClassQuestionDialog:
@@ -241,6 +244,9 @@ func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.T
 	}
 	if at := f.LastPersonActivity.Value; !at.IsZero() && now.Sub(at) < observe.PersonWindow {
 		return refuse(observe.WhyPersonActive)
+	}
+	if at := f.LastUnattributedActivity.Value; !at.IsZero() && now.Sub(at) < observe.PersonWindow {
+		return refuse(observe.WhyUnattributedActive)
 	}
 	return nil
 }

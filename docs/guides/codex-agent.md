@@ -512,6 +512,14 @@ or can't parse is left byte-untouched and reported as a warning — replacing it
 would discard content that isn't niwa's to discard, and failing over it would
 make one broken file break every create and apply.
 
+`CODEX_HOME` has to be an absolute path for niwa to use it. A relative value,
+or one starting with `~` (nothing expands it), would resolve against whatever
+directory niwa happens to run in, which isn't the file Codex reads. So niwa
+writes and removes no trust entry, prints a warning naming `CODEX_HOME`, and
+keeps its record of what it wrote earlier so a later apply under a usable value
+can still retract it. The MCP server name check reads nothing in that case and
+says so the same way.
+
 ### Codex's default environment excludes are off, and niwa leaves them that way
 
 Measured against codex-cli 0.147.0: `ignore_default_excludes` defaults to

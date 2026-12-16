@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 )
 
 // The alert scenarios: `niwa observe alert set` keeps a route, and the
@@ -184,7 +183,7 @@ func aSessionNiwaDidntDispatchAsks(ctx context.Context, sessionID, cwd, question
 	if err := os.WriteFile(filepath.Join(dir, "waiting-for"), []byte("input needed"), 0o600); err != nil {
 		return err
 	}
-	transcript := sessionattach.TranscriptPath(s.homeDir, cwd, sessionID)
+	transcript := s.transcriptPath(cwd, sessionID)
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
 		return err
 	}

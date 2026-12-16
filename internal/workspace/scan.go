@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // LossKind enumerates categories of work that would be lost when the
@@ -93,6 +95,11 @@ type RepoScan struct {
 	Name    string // path relative to the instance dir
 	Losses  []Loss
 	Skipped string // non-empty if the scan failed; treat as dirty
+
+	// Released are the items the scan would have listed as losses but that
+	// a release made for their current commit lets go (WithReleases). A
+	// released item is never also a loss.
+	Released []release.Release
 }
 
 // HasLoss reports whether this repo has any findings (loss or unknown).
@@ -335,13 +342,23 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 		})
 	}
 
-	// For each working tree (primary + included linked), collect losses.
+	// For each working tree (primary + included linked), collect losses. A
+	// detached release names a worktree by its path inside the instance:
+	// the repository's own path for the primary.
 	for _, tree := range trees {
-		scan.Losses = append(scan.Losses, scanWorkingTree(tree, relPath(tree), remotes, cfg)...)
+		name := filepath.ToSlash(rel)
+		if p := relPath(tree); p != "" {
+			name = filepath.ToSlash(p)
+		}
+		losses, released := scanWorkingTree(tree, relPath(tree), filepath.ToSlash(rel), name, remotes, cfg)
+		scan.Losses = append(scan.Losses, losses...)
+		scan.Released = append(scan.Released, released...)
 	}
 
 	// Branches and stashes, once per repo.
-	scan.Losses = append(scan.Losses, scanBranches(primary, remotes, branchPath, cfg)...)
+	branchLosses, released := scanBranches(primary, filepath.ToSlash(rel), remotes, branchPath, cfg)
+	scan.Losses = append(scan.Losses, branchLosses...)
+	scan.Released = append(scan.Released, released...)
 	if n, err := scanStashes(cfg, primary); err != nil {
 		scan.Losses = append(scan.Losses, Loss{Kind: LossScanError, Detail: fmt.Sprintf("listing stashes failed: %v", err)})
 	} else if n > 0 {
@@ -357,9 +374,13 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 // (primary or linked worktree). treePath is "" for the primary; for linked
 // worktrees it is the path relative to the instance dir. A check that can't
 // run is reported as LossScanError rather than skipped, so a broken or
-// unreadable tree never reads as clean.
-func scanWorkingTree(treeDir, treePath string, remotes []*remoteInfo, cfg scanConfig) []Loss {
+// unreadable tree never reads as clean. repo is the repository's slash path
+// inside the instance and name the worktree's, as a detached release names
+// them: a detached HEAD a release covers at its current commit comes back
+// among the released items instead of as a loss.
+func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo, cfg scanConfig) ([]Loss, []release.Release) {
 	var losses []Loss
+	var released []release.Release
 
 	// 1. status --porcelain: dirty + untracked.
 	dirty, untracked, err := scanStatus(cfg, treeDir)
@@ -386,7 +407,7 @@ func scanWorkingTree(treeDir, treePath string, remotes []*remoteInfo, cfg scanCo
 	}
 
 	// 2. Detached HEAD holding commits no local branch has.
-	if loss, err := scanDetachedOrphan(treeDir, remotes, cfg); err != nil {
+	if loss, rel, err := scanDetachedOrphan(treeDir, repo, name, remotes, cfg); err != nil {
 		losses = append(losses, Loss{
 			Kind:   LossScanError,
 			Detail: fmt.Sprintf("checking detached HEAD failed: %v", err),
@@ -395,9 +416,11 @@ func scanWorkingTree(treeDir, treePath string, remotes []*remoteInfo, cfg scanCo
 	} else if loss != nil {
 		loss.Path = treePath
 		losses = append(losses, *loss)
+	} else if rel != nil {
+		released = append(released, *rel)
 	}
 
-	return losses
+	return losses, released
 }
 
 // scanStatus parses `git status --porcelain=v1` output, counting modified/
@@ -427,14 +450,20 @@ func scanStatus(cfg scanConfig, treeDir string) (dirty, untracked int, err error
 
 // scanBranches judges every local branch with judgeTip and reports the ones
 // whose commits aren't durable. branchPath maps a checked-out branch to the
-// relative path of its worktree, so the finding points at it.
-func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) []Loss {
+// relative path of its worktree, so the finding points at it. repo is the
+// repository's slash path inside the instance: a branch that isn't durable
+// but that a release made for its current tip covers (WithReleases) is
+// returned among the released items instead of as a loss. The release is
+// asked only after judgeTip, so a branch that is durable anyway is never
+// listed as released.
+func scanBranches(dir, repo string, remotes []*remoteInfo, branchPath map[string]string, cfg scanConfig) ([]Loss, []release.Release) {
 	const fmtSpec = "%(refname:short)|%(objectname)|%(upstream:short)"
 	out, err := gitOutput(cfg, dir, "for-each-ref", "--format="+fmtSpec, "refs/heads")
 	if err != nil {
-		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}
+		return []Loss{{Kind: LossScanError, Detail: fmt.Sprintf("listing branches failed: %v", err)}}, nil
 	}
 	var losses []Loss
+	var released []release.Release
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
 		if line == "" {
 			continue
@@ -448,6 +477,14 @@ func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]strin
 		if v.durable {
 			continue
 		}
+		// A scan-error verdict means the check couldn't run, not that the
+		// commits are at risk; a release doesn't answer that.
+		if v.kind != LossScanError {
+			if r, ok := cfg.releases.Applies(repo, release.Item{Repo: repo, Kind: release.KindBranch, Name: branch}, tip); ok {
+				released = append(released, r)
+				continue
+			}
+		}
 		losses = append(losses, Loss{
 			Kind:   v.kind,
 			Branch: branch,
@@ -455,7 +492,7 @@ func scanBranches(dir string, remotes []*remoteInfo, branchPath map[string]strin
 			Path:   branchPath[branch],
 		})
 	}
-	return losses
+	return losses, released
 }
 
 // scanStashes returns the count of `git stash list` entries. A builder from
@@ -473,29 +510,38 @@ func scanStashes(cfg scanConfig, treeDir string) (int, error) {
 
 // scanDetachedOrphan checks a detached HEAD. Commits a local branch also
 // holds are judged with that branch; otherwise HEAD is judged like a branch
-// tip. Returns nil when HEAD is on a branch or its commits are durable.
-func scanDetachedOrphan(treeDir string, remotes []*remoteInfo, cfg scanConfig) (*Loss, error) {
+// tip. Returns nil when HEAD is on a branch or its commits are durable. A
+// HEAD that isn't durable but that a detached release of the worktree name,
+// in repository repo, covers at its current commit (WithReleases) comes back
+// as that release instead of a loss; the release is asked only after
+// judgeTip, so a durable HEAD is never listed as released.
+func scanDetachedOrphan(treeDir, repo, name string, remotes []*remoteInfo, cfg scanConfig) (*Loss, *release.Release, error) {
 	// Is HEAD detached? `symbolic-ref -q HEAD` exits 1 when detached.
 	if _, err := gitOutput(cfg, treeDir, "symbolic-ref", "-q", "HEAD"); err == nil {
-		return nil, nil // on a branch
+		return nil, nil, nil // on a branch
 	}
 	headOut, err := gitOutput(cfg, treeDir, "rev-parse", "--verify", "HEAD")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	head := strings.TrimSpace(headOut)
 	out, err := gitOutput(cfg, treeDir, "rev-list", "--count", head, "--not", "--branches")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if strings.TrimSpace(out) == "0" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	v := judgeTip(context.Background(), treeDir, head, "", "", remotes, cfg)
 	if v.durable {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return &Loss{Kind: LossDetachedOrphan, Detail: v.reason}, nil
+	if v.kind != LossScanError && repo != "" && name != "" {
+		if r, ok := cfg.releases.Applies(repo, release.Item{Repo: repo, Kind: release.KindDetached, Name: name}, head); ok {
+			return nil, &r, nil
+		}
+	}
+	return &Loss{Kind: LossDetachedOrphan, Detail: v.reason}, nil, nil
 }
 
 // listWorktrees parses `git worktree list --porcelain` and returns every

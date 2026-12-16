@@ -9,40 +9,28 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
-// EncodeProjectDir applies Claude Code's project-dir encoding rule: every
-// character that is not [A-Za-z0-9] is replaced with '-'. The leading '/'
-// of an absolute CWD becomes a leading '-' under this rule. Empirically
-// verified against claude v2.1.138.
-func EncodeProjectDir(cwd string) string {
-	var b strings.Builder
-	b.Grow(len(cwd))
-	for _, r := range cwd {
-		switch {
-		case r >= 'A' && r <= 'Z',
-			r >= 'a' && r <= 'z',
-			r >= '0' && r <= '9':
-			b.WriteRune(r)
-		default:
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
-}
-
 // TranscriptPath returns the deterministic path Claude Code writes a
 // session's transcript to:
-// <homeDir>/.claude/projects/<encoded(workerCWD)>/<convID>.jsonl.
+// <claude dir>/projects/<encoded(workerCWD)>/<convID>.jsonl, where the claude
+// dir is claudeconfig.Dir(homeDir) under this process's environment:
+// $CLAUDE_CONFIG_DIR when it is an absolute path, <homeDir>/.claude
+// otherwise.
 func TranscriptPath(homeDir, workerCWD, convID string) string {
-	return filepath.Join(
-		homeDir, ".claude", "projects",
-		EncodeProjectDir(workerCWD),
-		convID+".jsonl",
-	)
+	return TranscriptPathIn(claudeconfig.Dir(homeDir, os.Getenv), workerCWD, convID)
+}
+
+// TranscriptPathIn is TranscriptPath under a given Claude Code directory,
+// read from no environment. It is "" when claudeDir is.
+func TranscriptPathIn(claudeDir, workerCWD, convID string) string {
+	if claudeDir == "" {
+		return ""
+	}
+	return filepath.Join(claudeconfig.ProjectDir(claudeDir, workerCWD), convID+".jsonl")
 }
 
 // PreflightCase identifies which of the three failure modes Preflight
