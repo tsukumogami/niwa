@@ -27,6 +27,27 @@ Feature: niwa dispatch tells the worker its grant in its first prompt
     And the launched claude prompt has the line "Level: supervised"
     And the launched claude prompt has the line "Authority: merge-pr -- reason: not given"
 
+  @critical
+  Scenario: the instance-root hook hands the block back on resume, clear and compact
+    The worker's instance-root SessionStart hook is fed the payload Claude
+    Code would hand it; no agent runs. A startup gets the layout alone, since
+    the launch prompt carried the block.
+    Given a config repo "ws" exists with authority fixture "r8a-reviewer"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I dispatch with no prompt text and "--role reviewer" from the workspace root
+    Then the exit code is 0
+    Given I keep the dispatch as "W"
+    When the session of "W" starts with source "startup" at its instance root
+    Then the session context holds the layout and no authority block
+    When the session of "W" starts with source "resume" at its instance root
+    Then the session context ends with the launched claude prompt's authority block, once
+    When the session of "W" starts with source "clear" at its instance root
+    Then the session context ends with the launched claude prompt's authority block, once
+    When the session of "W" starts with source "compact" at its instance root
+    Then the session context ends with the launched claude prompt's authority block, once
+
   Scenario: the Parent line is the one the worker's own check gives
     Given a config repo "ws" exists with authority fixture "none"
     When I run niwa init from config repo "ws"

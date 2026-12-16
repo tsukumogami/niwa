@@ -33,9 +33,9 @@ func dispatchAuthorityPrompt(spec agentplan.LaunchSpec, block string) string {
 // whose prompt carries the block (spec.AuthorityInPrompt) the block, rendered
 // now, ahead of prompt; for any other agent, or no prompt, prompt unchanged.
 // A Claude session's block comes back through its instance-root
-// SessionStart hook (niwa instance context) on resume, clear and compact, the
-// design's next phase, so adding it here would deliver it twice once that
-// lands; a wake that sends no prompt adds no turn, so it carries nothing.
+// SessionStart hook (niwa instance context) on resume, clear and compact, so
+// adding it here would deliver it twice; a wake that sends no prompt adds no
+// turn, so it carries nothing.
 func authorityWakePrompt(spec agentplan.LaunchSpec, root, instancePath, dispatchID, permissionMode, prompt string) string {
 	if !spec.AuthorityInPrompt || prompt == "" {
 		return prompt
