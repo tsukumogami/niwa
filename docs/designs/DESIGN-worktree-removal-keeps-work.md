@@ -10,26 +10,36 @@ problem: |
   pointed at one linked worktree as it stands.
 decision: |
   A new removal.Env.EvaluateWorktree runs the sweep's single-worktree
-  evaluation (walk, configuration check, ref record) and then the repository
-  check's own read of that worktree, with its ref judgment narrowed to the
-  worktree's detached HEAD and per-worktree refs, a detached commit any local
-  ref reaches let go, and niwa's recorded ignored-file fingerprints counting
-  as generated files. One cli helper calls it before DestroySession in the
-  destroy command, both hook teardowns and the failed-create rollback, prints
-  keeps in the rule's kept-line form, and hands DestroySession the swept
-  remover. The rollback also keeps on any change against an in-memory
-  fingerprint taken between niwa's install and the first workspace hook
-  script, and removes an untouched failed worktree.
+  evaluation (walk, configuration check, ref record), factored into an
+  unexported helper that also returns the walk and member repositories, and
+  then the repository check's own read of that worktree, narrowed to the
+  worktree's detached HEAD, its per-worktree refs and the stash entries made
+  from its session branch, with a detached commit any local ref reaches let
+  go. A predicate the cli builds on the worktree package's fingerprints tells
+  it which files are niwa's unchanged ones; an ignored directory reported as
+  one entry is expanded and counts as niwa's only when every file under it
+  does. niwa records that baseline on every create path and updates it for
+  the files a re-sync rewrites. One cli helper calls the verdict before
+  DestroySession in the destroy command, both hook teardowns and the
+  failed-create rollback, prints keeps in the rule's kept-line form, and
+  hands DestroySession the swept remover. The rollback keeps on any change
+  against an in-memory fingerprint taken between niwa's install and the
+  first workspace hook script; a failure before that point fingerprints at
+  rollback time, since only niwa has written there.
 rationale: |
   Reusing the sweep's evaluation and the repository check's read keeps the
   rule's evidence and its hardening (no-follow walk, configuration check,
   filtered git environment, ref re-read before delete) without judging
-  siblings, the shared branches or the instance's files. Evaluating the
-  instance and filtering, or making the worktree its own unit, would either
-  leak those in or change the rule's inputs. The design touches no removal
-  gate, session facts or Evaluate input, so it stays clear of the concurrent
-  sessions-ended change; the remaining overlap is a possible merge conflict
-  in repo.go.
+  siblings, the shared branches, other worktrees' stashes or the instance's
+  files. Evaluating the instance and filtering, or making the worktree its
+  own unit, would either leak those in or change the rule's inputs. A
+  predicate keeps the removal package free of the worktree package, as its
+  import-boundary test requires. The design touches no removal gate,
+  session facts or Evaluate input, so it stays clear of the concurrent
+  sessions-ended change in behavior; textually it restructures
+  EvaluateSweptWorktree in sweep.go and edits readRepo and classifyLoose in
+  repo.go, so a concurrent edit to either file conflicts and has to be
+  merged by hand.
 upstream: docs/prds/PRD-worktree-removal-keeps-work.md
 decision_provenance: inline-resolved
 ---
@@ -49,10 +59,10 @@ asks `worktreeHasUncommittedChanges` (a `git status --porcelain` with no
 then tries `git branch -d` on the session branch, leaving the branch with a
 warning when it holds unmerged commits. Four callers reach it without force:
 
-- `destroySessionWorktrees` and `destroyOneWorktree` in
-  `internal/cli/worktree_destroy_resolve.go`, behind `niwa worktree destroy`
-  and its alias `niwa session destroy`, for a session, a worktree id or a
-  path;
+- `destroySessionWorktrees` in `internal/cli/worktree_destroy_resolve.go`
+  and `destroyOneWorktree` in `internal/cli/session_lifecycle_cmd.go`,
+  behind `niwa worktree destroy` and its alias `niwa session destroy`, for a
+  session, a worktree id or a path;
 - `teardownHookSession` in `internal/cli/session_from_hook_cmd.go`, behind the
   `WorktreeRemove` hook and, after its own unchanged check, `SubagentStop`;
 - `reconcileFailedHookCreate` in the same file, the rollback when
@@ -80,7 +90,11 @@ at once on an "external git directory", because a linked worktree's admin
 directory sits in the clone's `.git/worktrees/`. And under `unique` the
 files niwa's hook installs into a worktree (`.local.env`, `CLAUDE.local.md`,
 `.claude/settings.local.json`, hook scripts, `.niwa/sessions/`) read as unique,
-because nothing records them as niwa's in the instance's `managed_files`.
+because nothing records them as niwa's in the instance's `managed_files`
+until an instance-wide `niwa apply` refreshes the worktree. The only record
+of them is the session record's `IgnoredFingerprints`, and only the
+`WorktreeCreate` hook writes it (`recordIgnoredBaseline`); `niwa worktree
+create` never does, and a re-sync rewrites niwa's files without updating it.
 
 One piece of the instance machinery already judges a single worktree.
 `(*removal.Env).EvaluateSweptWorktree` (`internal/removal/sweep.go`), used by
@@ -115,10 +129,15 @@ the PRD:
   under the default the destroy command and `WorktreeRemove` let it go (R3).
   What git status keeps today stays kept (R3a).
 - A detached HEAD at a commit no local branch, tag or remote-tracking ref
-  reaches keeps; one some such ref reaches doesn't (R4). Commits on the
-  session branch don't keep, since removal leaves the branch (R5).
+  reaches keeps; one some such ref reaches doesn't (R4). Only stash entries
+  naming the worktree's session branch (or no branch, while its HEAD is
+  detached) keep (R4a). Commits on the session branch don't keep, since
+  removal leaves the branch (R5).
 - niwa's installed files, unchanged, read as nothing; one whose contents
-  changed is governed by the `ignored_files` setting (R6).
+  changed is governed by the `ignored_files` setting. niwa records them on
+  every create path and updates the record for the files a re-sync
+  rewrites; an ignored directory git reports once reads as niwa's only when
+  every file under it does (R6).
 - A keep prints `niwa: kept <worktree>: <check> check: <evidence>`, or
   `niwa: kept <worktree>: <reason>` when no verdict was reached, scrubbed
   with niwa's evidence scrub (R7).
@@ -129,8 +148,9 @@ the PRD:
   changed since niwa finished installing and before the first workspace setup
   step ran, whatever `ignored_files` says, and names the first changed path
   (R10). With nothing to keep, the rollback removes the worktree and branch
-  and marks the record ended (R11). An empty worktree is removed at session
-  end (R12).
+  and marks the record ended, including after a failure inside niwa's own
+  installation, unless a niwa file git doesn't ignore yet trips the status
+  guard (R11). An empty worktree is removed at session end (R12).
 - Anything undecidable keeps with a reason (R13); in a hook the verdict runs
   under at most the 30-second budget the removal gate uses, and a timeout
   keeps (R14). Release-by-proof, the filtered removal `PATH`, the idle-grace
@@ -182,36 +202,66 @@ Key assumptions:
 
 - The repository check's per-repository read (`readRepo` in
   `internal/removal/repo.go`) can take a field on its unexported `repoPolicy`
-  that narrows which refs it judges, with the zero value meaning what every
-  existing call sees today.
+  that narrows which refs and stash entries it judges, with the zero value
+  meaning what every existing call sees today.
+- `EvaluateSweptWorktree`'s body can move into an unexported helper that
+  also hands back what it computes today and throws away (the walk, the
+  worktree's own `foundRepo`, its label and its member repositories with
+  their configuration reads), with the exported function a thin wrapper
+  whose behavior doesn't change.
 - A detached commit that a local branch, tag or remote-tracking ref of the
   same repository reaches is safe to remove with the worktree, because the
   clone and its refs stay.
 
 #### Chosen: a worktree verdict built on the sweep's evaluation
 
-A new `(*removal.Env).EvaluateWorktree` runs `EvaluateSweptWorktree` first,
-which keeps on any walk rule or configuration-check keep under the worktree
-and records its refs. It then runs `readRepo` on the worktree's own
-repository target, the same read the repository check runs for every
-repository, with two narrowings. Its ref judgment covers only this
-worktree's HEAD when it is detached, and the worktree's per-worktree refs
-(`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`); the shared branches,
-tags and other worktrees' HEADs aren't judged. And before a detached HEAD is
-handed to the held-ref proof, `git for-each-ref --contains` asks whether any
-local branch, tag or remote-tracking ref reaches it; one that is reached is
-let go without a network call. Everything else `readRepo` does is unchanged:
-it reads the worktree's status and its untracked and ignored files and
-classifies each with `classifyLoose` (build tree, disposable pattern,
-generated, ignored under `ignored_files`, unique), and a unique one keeps
-with the rule's own evidence under the repository check. The session branch
-is never judged, because `DestroySession` leaves it in place whenever it
-holds unmerged commits (R5).
+A new `(*removal.Env).EvaluateWorktree` runs the sweep's single-worktree
+evaluation first, which keeps on any walk rule or configuration-check keep
+under the worktree and records its refs. Today that evaluation's walk,
+member repositories and worktree label are locals of
+`EvaluateSweptWorktree` (`internal/removal/sweep.go`), which returns only
+`(*SweptWorktree, string)`; a `repoTarget` rebuilt from that return would
+have a nil walk, which silently skips the identity and work-tree
+configuration checks `readRepo` relies on. So the body moves into an
+unexported `sweepWorktree` that returns all of it (described under
+Components), and both `EvaluateSweptWorktree` and `EvaluateWorktree` call
+it.
+
+`EvaluateWorktree` then runs `readRepo` on the worktree's own repository
+target, the same read the repository check runs for every repository, with
+three narrowings, all carried by one new `repoPolicy` field whose zero value
+changes nothing:
+
+- Refs: the ref judgment covers only this worktree's HEAD when it is
+  detached, and the worktree's per-worktree refs (`refs/worktree/`,
+  `refs/bisect/`, `refs/rewritten/`). The shared branches, tags, `refs/stash`
+  as a ref and other worktrees' HEADs aren't judged.
+- Stashes: `refs/stash` lives in the shared common directory, so unnarrowed
+  a stash made in any sibling worktree or the main clone would keep every
+  worktree. The narrowed read lists entries with their messages
+  (`git stash list -z --format=%gd%x00%gs`) and keeps only those whose
+  message starts `WIP on <branch>:` or `On <branch>:` for the session
+  branch, the match `worktree.WorktreeUnchanged` already makes. While the
+  worktree's HEAD is detached, entries recorded `on (no branch)` keep as
+  well, since git doesn't say which worktree made them.
+- Directory entries: see Decision 2.
+
+Before a detached HEAD is handed to the held-ref proof,
+`git for-each-ref --contains` asks whether any local branch, tag or
+remote-tracking ref reaches it; one that is reached is let go without a
+network call. The rest of `readRepo` is unchanged: it reads the worktree's
+status and its untracked and ignored files and classifies each with
+`classifyLoose` (build tree, disposable pattern, generated, ignored under
+`ignored_files`, unique), and a unique one keeps with the rule's own
+evidence under the repository check. The session branch is never judged,
+because `DestroySession` leaves it in place whenever it holds unmerged
+commits (R5).
 
 The verdict is the rule's: same check code, same evidence words, same
-`removal.Check` values. Siblings, the shared clone's branches and the
-instance's `.niwa/` files are never read, because neither the walk's
-filtering nor the narrowed read reaches them (R1). No `Unit` or `Policy`
+`removal.Check` values. Siblings, the shared clone's branches, other
+worktrees' stashes and the instance's `.niwa/` files are never judged,
+because neither the walk's filtering nor the narrowed read reaches them
+(R1, R4a). No `Unit` or `Policy`
 field the sessions-ended change uses is touched (R2).
 
 #### Alternatives Considered
@@ -240,24 +290,86 @@ matches. The hook's installed files aren't in `managed_files`, so they keep.
 
 Key assumptions:
 
-- The session record's `IgnoredFingerprints`, written by
-  `recordIgnoredBaseline` once `WorktreeCreate` setup succeeds, holds every
-  ignored file niwa and the workspace's setup scripts put in the worktree,
-  with a content fingerprint.
+- The session record's `IgnoredFingerprints`, once written on every create
+  path and updated after every re-sync (below), holds every ignored file
+  niwa and the workspace's setup scripts put in the worktree, with a
+  content fingerprint.
 - A record without fingerprints (written before that field existed, or whose
   recording failed) should fail toward keeping.
+- The removal package can't read that record's fingerprint format itself:
+  `TestImportBoundaries` (`internal/removal/imports_test.go`) forbids it
+  importing `internal/worktree`, the format (`sha256:<hex> <perm>`,
+  `symlink:<hex>`, `mode:<mode>`) is private to `fingerprintFile` in
+  `internal/worktree/unchanged.go`, and the managed-files hash removal
+  already has (`outside.go`) leaves out permission bits, so it would never
+  match a recorded value.
 
-#### Chosen: the recorded ignored-file fingerprints feed the generated predicate
+#### Chosen: a predicate built on the worktree package's fingerprints
 
-`EvaluateWorktree` takes the worktree's baseline fingerprints and wraps
-`readRepo`'s `generated` predicate: a path whose fingerprint matches the
-baseline is `ClassGenerated`, as a hashed `managed_files` entry is today. A
-niwa file whose contents changed no longer matches, so it is judged under
+The cli passes `EvaluateWorktree` a `func(rel string) bool` that answers "is
+this niwa's file, unchanged", for a path relative to the worktree. It is
+built by a new `worktree.BaselineMatcher(worktreePath, files map[string]string)`,
+which fingerprints the file at that path now with the same `fingerprintFile`
+code that wrote the record and compares; a path not in the map, or one that
+can't be read, is false. `removal` sees only the function, so its import
+boundary holds and the format stays in one package. `EvaluateWorktree`
+translates the instance-relative path `classifyLoose` hands its `generated`
+predicate (`.niwa/worktrees/<id>/.local.env`) to the worktree-relative key
+(`.local.env`) by stripping the worktree's label from the walk, and a path
+is `ClassGenerated` when either the instance's `managed_files` or this
+predicate says so, as a hashed `managed_files` entry is today. A niwa file
+whose contents or mode changed no longer matches, so it is judged under
 `ignored_files` like any other ignored file: unique under `unique`,
 disposable under the default (R6). Setup-script output recorded at create is
 niwa's too, which matches its purpose: it is reproducible and nobody wrote it
-by hand. With no fingerprints the predicate adds nothing, so under `unique`
+by hand. With no fingerprints the predicate is nil, so under `unique`
 niwa's files keep and the worktree stays, with the evidence naming them.
+
+**Directory entries.** `readRepo` reads loose files with
+`git status --porcelain=v2 -z --ignored=matching`, which reports a wholly
+ignored directory once, as `.niwa/`, and `classifyLoose` never asks the
+`generated` predicate about a directory. The recorded baseline, from
+`git ls-files --others --ignored`, lists files. So under the narrowing,
+`classifyLoose` expands a directory entry it would otherwise class as
+ignored-disposable or unique: it walks the directory without following
+links, and the directory is `ClassGenerated` only when every regular file
+and link under it satisfies the predicate. A directory holding no files at
+all is generated too, since removing it loses nothing. One file that fails
+the predicate, an entry that is neither a file, a link nor a directory, an
+unreadable entry, or more than 10,000 entries, ends the expansion and the
+directory goes on to the `ignored_files` judgment as a whole, with the
+evidence naming the directory. Build trees and disposable patterns are
+tested first, as now, so a declared build tree is never expanded. The
+expansion runs under the verdict's deadline.
+
+**Where the baseline comes from.** Today only the `WorktreeCreate` hook
+records `IgnoredFingerprints` (`recordIgnoredBaseline`,
+`internal/cli/session_from_hook_cmd.go`). Its body moves to
+`worktree.RecordIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath, git)`,
+and three more paths use it:
+
+- `runSessionCreate` (`niwa worktree create`, `niwa session create`) records
+  it after a successful content install, as the hook does. An install that
+  fails leaves the worktree, as now, with no baseline; the error already
+  tells the person to re-sync, and the re-sync records one.
+- `runSessionApply` (`niwa worktree apply <id>`) and the worktree-scoped
+  `niwa apply` (`runApplyWorktreeScope` in `internal/cli/apply.go`), after a
+  successful re-sync, call a new `worktree.RefreshIgnoredBaseline` with the
+  paths `ApplyToWorktree` returned as written. It re-fingerprints those
+  paths alone and replaces their entries, creating the record's map if it
+  had none. A path not written in this re-sync keeps its old entry, so an
+  agent's edit to a niwa file the re-sync didn't rewrite still reads
+  changed, and an agent's own ignored file is never absorbed.
+- The instance-wide `niwa apply` refresh of each live worktree
+  (`internal/workspace/apply.go`, the loop that calls `ApplyToWorktree` and
+  hashes `written` into `managed_files`) calls the same refresh. Those files
+  already reach the rule through `managed_files`; the refresh keeps the
+  session record, which the unchanged check also reads, in step with them.
+
+A side effect: `SubagentStop`'s unchanged check compares against the same
+record, so after a re-sync it no longer reads niwa's own rewrite as a
+change. That is the record meaning what it says, and nothing a person or
+agent wrote moves into it.
 
 #### Alternatives Considered
 
@@ -270,6 +382,16 @@ output wouldn't be covered.
 **Treat niwa's install paths as a fixed disposable pattern list.** Rejected:
 patterns ignore content, so an edited `settings.local.json` or a hand-edited
 `.local.env` would never keep, against R6.
+
+**Pass the fingerprints as a map and move `fingerprintFile` to a leaf
+package both import**, as `internal/scrub` is shared. Rejected: it works,
+but it moves a function `WorktreeUnchanged` and the record writer depend on
+for one more caller, where a predicate needs no move and keeps the format
+private to the package that writes it.
+
+**Re-record the whole baseline after every re-sync.** Rejected: it would
+absorb whatever the agent wrote into ignored paths since create, so a
+re-sync would quietly turn a person's notes into niwa's files.
 
 ### Decision 3: The failed-setup baseline and the empty failed worktree
 
@@ -302,14 +424,45 @@ and compares. Any added, removed or changed path keeps the worktree, prints
 error with "the worktree was kept". With no difference it asks the worktree
 verdict, with the boundary fingerprints as its baseline (so niwa's install
 reads as niwa's even with no record), and removes the worktree, branch and
-record when the verdict lets it go (R11). A failure before the callback ran
-means no workspace step ran, so only the verdict decides. A baseline that
-couldn't be taken fails the create at that point.
+record when the verdict lets it go (R11). A baseline that couldn't be taken
+fails the create at that point, before any hook script runs.
+
+**A failure before the callback.** Most of what can fail does so in
+`ApplyToWorktree`'s steps 1 to 4 (repo content, plugin skills, the payload
+configuration, materializers, `EnsureRepoExclude`), before the callback.
+Then there is no boundary fingerprint, and with no baseline the verdict
+under `unique` would read niwa's partly installed files as unique and keep
+an orphan. But at that point no workspace script has run and the agent has
+never been given the path, so everything in the worktree was written by
+niwa. The rollback therefore fingerprints the worktree at rollback time
+(`FingerprintWorktree`, ignored and untracked entries) and uses that as the
+verdict's baseline: every file reads as niwa's, and only the rest of the
+rule (the walk, the configuration check, HEAD and per-worktree refs) can
+keep. The same applies when the callback itself failed, since its failure
+is what stopped the create before step 5.
+
+Which failure points remove and which keep, with nothing else in the way:
+
+| Failure point | Outcome | Why |
+|---|---|---|
+| Steps 1 to 3, niwa's files already covered by the clone's git excludes | removed | the rollback-time baseline covers every file; `git status` is clean |
+| Steps 1 to 4, a niwa file not yet covered by the excludes (step 4 records them) | kept, error says kept | `DestroySession`'s `git status` guard sees an untracked file; the rollback doesn't force past it (R3a) |
+| The boundary callback (fingerprint failed or timed out) | removed | as for steps 1 to 3; step 4 has run, so `git status` is clean |
+| Step 5, a hook script failed, nothing changed since the boundary | removed | the diff is empty and the verdict, with the boundary baseline, lets it go |
+| Step 5, a hook script failed after changing any file | kept, setup-output line | R10, whatever `ignored_files` says |
+
+Step 6 (the repository's own setup scripts) reports failures as data and
+never fails the create, so it never reaches the rollback. The rollback
+doesn't pass `force` in the second row: that would also turn `git branch -d`
+into `-D` and skip the attach check, and keeping one worktree whose cause
+the error names is the safe direction.
 
 This settles the question the PRD put to the design: a failed setup with
-nothing to keep removes its worktree. The agent never gets the path of a
-worktree whose create failed, the hook's error carries the cause, and an
-empty leftover only brings back the orphans the rollback exists to prevent.
+nothing to keep removes its worktree, whether it failed in niwa's
+installation or in a workspace script that changed nothing. The agent never
+gets the path of a worktree whose create failed, the hook's error carries
+the cause, and an empty leftover only brings back the orphans the rollback
+exists to prevent.
 
 #### Alternatives Considered
 
@@ -348,9 +501,10 @@ inner guard, so what git status keeps today stays kept (R3a), and its
 `git branch -d` still leaves a session branch with unmerged commits. The
 helper calls no removal gate, reads no session facts and lists no processes,
 so it doesn't reach `removalGateEnv`, `removalGate`, the new sessions-ended
-helper or `unitSessionFacts`. The deadline is a new constant,
-`worktreeVerdictDeadline = 30 * time.Second`, equal to the removal gate's
-budget but not that variable, which the concurrent change edits.
+helper or `unitSessionFacts`. The deadline is a new package variable,
+`worktreeVerdictDeadline = 30 * time.Second`, which tests shorten, equal to
+the removal gate's budget but not that variable, which the concurrent change
+edits.
 
 #### Alternatives Considered
 
@@ -368,14 +522,18 @@ the code the concurrent sessions-ended change rewrites.
 Every non-forced worktree removal asks one new removal-package function,
 `EvaluateWorktree`, before it deletes anything. It is the sweep's existing
 single-worktree evaluation followed by the repository check's own read of
-that worktree, narrowed to the worktree's detached HEAD and per-worktree
-refs, with niwa's recorded fingerprints counting as generated files. So the
-evidence on a keep is the rule's, siblings and the shared branches don't
-leak in, and niwa's installed files read as niwa's while an edited one is
-judged like any other. The failed-setup rollback adds one thing the rule
-can't give it: an in-memory fingerprint taken between niwa's install and the
-first workspace hook script, so any setup output keeps the worktree whatever
-`ignored_files` says, and an untouched failed worktree is removed as today.
+that worktree, narrowed to the worktree's detached HEAD, its per-worktree
+refs and the stash entries made from its session branch, with a cli-built
+predicate over niwa's recorded fingerprints counting as generated files. So
+the evidence on a keep is the rule's, siblings, their stashes and the shared
+branches don't leak in, and niwa's installed files read as niwa's while an
+edited one is judged like any other. niwa records those fingerprints on
+every create path and updates them for what a re-sync rewrites. The
+failed-setup rollback adds one thing the rule can't give it: an in-memory
+fingerprint taken between niwa's install and the first workspace hook
+script, so any setup output keeps the worktree whatever `ignored_files`
+says, while a failure inside niwa's install, or an untouched failed
+worktree, is removed as today.
 
 The verdict sits in one cli helper the four callers share, ahead of
 `DestroySession`, and the `SweptWorktree` it returns becomes `DestroySession`'s
@@ -387,10 +545,14 @@ Security Considerations name that as accepted residual risk.
 function the sessions-ended change edits: no removal gate call, no session
 facts, no change to `Evaluate`, `Unit`, `ReadLiveness` or
 `internal/config/session.go`. Its changes inside the removal package are one
-narrowing field on the unexported `repoPolicy` and one new exported function.
-That function is in the same package the concurrent change may also touch for
-other reasons, so the open risk is a merge conflict in `repo.go`, not a
-behavior conflict.
+narrowing field on the unexported `repoPolicy` read by `readRepo` and
+`classifyLoose`, the move of `EvaluateSweptWorktree`'s body into an
+unexported helper, and one new exported function. The helper move rewrites
+most of `EvaluateSweptWorktree` in `sweep.go` as a diff even though its
+behavior doesn't change. If the concurrent change edits `sweep.go`,
+`repo.go`'s `readRepo` or `classifyLoose`, the two will conflict textually
+and need a hand merge; neither reads nor writes the sessions-ended input or
+the removal gate, so there is no behavior conflict to resolve.
 
 ## Solution Architecture
 
@@ -399,9 +561,9 @@ behavior conflict.
 ```
 niwa worktree destroy  ─┐
 WorktreeRemove hook     ├─► worktreeVerdict ─► removal.Env.EvaluateWorktree
-SubagentStop hook*      │        │                 ├─ EvaluateSweptWorktree (walk, config check, refs)
-failed-create rollback ─┘        │                 └─ readRepo(worktree, narrowed refs, baseline generated)
-                                 │
+SubagentStop hook*      │        │                 ├─ sweepWorktree (walk, config check, refs, members)
+failed-create rollback ─┘        │                 └─ readRepo(members, narrowed refs and stashes,
+                                 │                            baseline predicate, directory expansion)
                    keep ◄────────┴────────► SweptWorktree
               (kept line, exit/report)          │
                                                 ▼
@@ -413,106 +575,164 @@ failed-create rollback ─┘        │                 └─ readRepo(worktre
 
 ### Components
 
+**`internal/removal/sweep.go` (changed).** `EvaluateSweptWorktree`'s body
+moves into
+`func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Policy) (sweptWalk, string)`,
+where `sweptWalk` holds the walk (`*found`), the worktree's own
+`*foundRepo`, its label `wtRel`, each member repository as the `repoTarget`
+it was opened with (with `walk` set) and the `repoConfig` its configuration
+read returned, and the `*SweptWorktree`. The walk is run with `p`, so each
+target carries the clone URL and build trees the repository check would give
+it; `EvaluateSweptWorktree` passes `Policy{}` as it does today and returns
+`(w.swept, keep)`, so the reap sweep's behavior doesn't change. A test pins
+that its results don't move.
+
 **`internal/removal/worktree_verdict.go` (new).**
-`func (e *Env) EvaluateWorktree(ctx context.Context, instance, workTree string, p Policy, baseline map[string]string) (*SweptWorktree, Verdict)`,
-where `baseline` maps a path relative to the worktree to its recorded
-fingerprint. `EvaluateWorktree` translates each key to the instance-relative
-form `readRepo`'s `generated` predicate is called with, by prefixing the
-worktree's label from the walk (the same `wtRel` `EvaluateSweptWorktree`
-already computes), so a baseline entry `.local.env` matches the predicate's
-`.niwa/worktrees/<id>/.local.env`.
-It calls `EvaluateSweptWorktree`; a non-empty keep becomes a `Verdict` with
-one `Check{Name: CheckRepository, Evidence: keep}`. Otherwise it builds the
-worktree's `repoTarget` from the sweep's result and calls `readRepo` with a
-`repoPolicy` whose `ignoredUnique`, `disposable` and build trees come from
-`p` as the repository check builds them, whose `generated` predicate is the
-instance's managed files or a baseline fingerprint match, and whose new
-`judgeRefs` field selects only this worktree's detached HEAD and
-per-worktree refs. A detached HEAD is first tested with
-`git for-each-ref --contains <oid>` over `refs/heads/`, `refs/tags/` and
-`refs/remotes/`; a hit drops it from the judged refs. The returned
-`Verdict.Checks` are the read's keeps, each named `CheckRepository`;
-`Verdict.Kind` is `Reap` only when there are none. With `p.ConfigError` set,
-the same fail-toward-keeping substitution `Evaluate` makes applies.
 
-The baseline is a plain map so `removal` gains no dependency on the
-`worktree` package; the cli helper passes the record's
-`IgnoredFingerprints.Files`, or the rollback's boundary fingerprint, which
-has the same path-to-fingerprint shape with untracked entries added.
+```go
+type WorktreeQuery struct {
+    Instance, WorkTree string
+    // Branch is the session branch, for attributing stash entries.
+    Branch string
+    // Baseline reports whether the file at rel, relative to the worktree,
+    // is one niwa recorded and still holds what it recorded. Nil: none.
+    Baseline func(rel string) bool
+}
 
-`EvaluateSweptWorktree` returns the walk's own keeps that name no path (an
-unreadable instance directory, a failed walk) as keeps for every worktree.
-That is deliberate: they are failures to read, and failing toward keeping
-means a worktree can't be judged when its instance can't be walked.
+func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (*SweptWorktree, Verdict)
+```
 
-`readRepo` runs on every member repository `EvaluateSweptWorktree` found
-under the worktree (its own, then each submodule, gitlink and nested
-repository), so a submodule's unique files and unheld commits keep the
-worktree too; only the worktree's own read gets the narrowed refs, while a
-nested repository's refs are judged in full, since its git directory goes
-with the worktree.
+It calls `sweepWorktree`; a non-empty keep becomes a `Verdict` with one
+`Check{Name: CheckRepository, Evidence: keep}`. Otherwise it calls
+`readRepo` on each member from the helper, with the member's own target and
+configuration read, and a `repoPolicy` whose `ignoredUnique`, `disposable`
+and proof policy come from `p` as the repository check builds them, whose
+`generated` predicate is the instance's managed files or `q.Baseline` (the
+path stripped of `wtRel` + `/` first), and whose new `worktree` narrowing is
+set for the worktree's own repository (below). A detached HEAD is first
+tested with `git for-each-ref --contains <oid>` over `refs/heads/`,
+`refs/tags/` and `refs/remotes/`; a hit drops it from the judged refs. The
+returned `Verdict.Checks` are the reads' keeps, each named
+`CheckRepository`; `Verdict.Kind` is `Reap` only when there are none. With
+`p.ConfigError` set, the same fail-toward-keeping substitution `Evaluate`
+makes applies.
+
+The walk's own keeps that name no path (an unreadable instance directory, a
+failed walk) keep every worktree. That is deliberate: they are failures to
+read, and failing toward keeping means a worktree can't be judged when its
+instance can't be walked.
+
+Members other than the worktree's own repository (each submodule, gitlink
+and nested repository under it) are read without the narrowing, so their
+refs and stashes are judged in full, since their git directories go with
+the worktree.
 
 **`internal/removal/repo.go` (changed).** `repoPolicy` gains
-`judgeRefs func(ref) bool`; nil judges every ref, as now. The ref loop in
-`readRepo` skips a ref the function rejects. No exported type, no `Unit` or
-`Policy` field and no check order changes.
+`worktree *worktreeNarrowing`; nil means every existing call's behavior.
+`worktreeNarrowing` holds `judgeRefs func(ref) bool` (only the detached HEAD
+of this worktree and its per-worktree refs pass), `stashBranch string` and
+`detached bool` (which stash messages keep), and
+`generatedDir func(rel string) bool` (the directory expansion). `readRepo`
+skips a ref `judgeRefs` rejects, reads stash entries with their messages
+and keeps only the attributed ones when the narrowing is set, and
+`classifyLoose` asks `generatedDir` about a directory entry after the
+build-tree and disposable tests and before the `ignored_files` judgment. No
+exported type, no `Unit` or `Policy` field and no check order changes.
+
+**`internal/worktree/unchanged.go` (changed).**
+- `BaselineMatcher(worktreePath string, files map[string]string) func(rel string) bool`,
+  which fingerprints a path with `fingerprintFile` and compares it with
+  `files[rel]`; a missing key or a read error is false.
+- `RecordIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath, git) error`,
+  the body of today's cli `recordIgnoredBaseline`, and
+  `RefreshIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath string, written []string, git) error`,
+  which re-fingerprints only the `written` paths that sit inside the
+  worktree (given absolute, as `ApplyToWorktree` returns them) and replaces
+  their entries.
+- A `WorktreeFingerprint` type (`Files map[string]string`, the same shape as
+  `IgnoredFingerprints`), `FingerprintWorktree(ctx, path, git)`, which adds
+  the `git status --porcelain --untracked-files=all` entries, with content
+  hashes, to the ignored-file fingerprints, and a `Diff` that returns the
+  sorted added, removed and changed paths.
+
+`fingerprintFile` opens files with `O_NOFOLLOW` and `O_NONBLOCK` and reads
+only regular files, so a FIFO or a link swapped in can't hang or redirect
+the read; a link is fingerprinted by its target text. The format stays
+private to this package.
 
 **`internal/cli/worktree_verdict.go` (new).**
 `func worktreeVerdict(w io.Writer, workspaceRoot, instanceRoot string, st worktree.SessionLifecycleState, baseline map[string]string, deadline time.Duration) (swept *removal.SweptWorktree, kept bool)`.
 It loads the workspace configuration (an unreadable one, or invalid removal
 settings, keeps with that reason), builds `newRemovalEnv` and
-`removalPolicy(cfg, env)` as `keptByRule` does, runs `EvaluateWorktree`
-under `context.WithTimeout(deadline)`, and on a keep prints each line from
+`removalPolicy(cfg, env)` as `keptByRule` does, builds the query with
+`st.EffectiveBranchName()` and `worktree.BaselineMatcher(st.WorktreePath, baseline)`
+(nil when `baseline` is nil), runs `EvaluateWorktree` under
+`context.WithTimeout(deadline)`, and on a keep prints each line from
 `keptUnitLines(<worktree path>, verdict)` through `reportKeptUnit`, so the
 name and evidence pass `removal.ScrubEvidence`. A context that expired keeps
 with "the worktree's verdict timed out after 30s". Teardown and destroy pass
 `st.IgnoredFingerprints.Files` (nil when the record has none).
-`worktreeVerdictDeadline = 30 * time.Second`.
+`worktreeVerdictDeadline = 30 * time.Second`, a package variable tests can
+shorten.
 
-**`internal/cli/worktree_destroy_resolve.go` (changed).** Without `--force`,
-`destroySessionWorktrees` and `destroyOneWorktree` call `worktreeVerdict`
-per worktree; a keep leaves that record active, the loop goes on to the next
-worktree, and the command returns an error once all were tried, so it exits
-non-zero if any was kept (R8). With `--force` nothing changes.
+**`internal/cli/worktree_destroy_resolve.go` and
+`internal/cli/session_lifecycle_cmd.go` (changed).** Without `--force`,
+`destroySessionWorktrees` (in `worktree_destroy_resolve.go`) and
+`destroyOneWorktree` (in `session_lifecycle_cmd.go`, the id and path forms)
+call `worktreeVerdict` per worktree and pass the returned `SweptWorktree` to
+`DestroySession`; a keep leaves that record active, the loop goes on to the
+next worktree, and the command returns an error once all were tried, so it
+exits non-zero if any was kept (R8). With `--force` nothing changes. In the
+same file, `runSessionCreate` calls `worktree.RecordIgnoredBaseline` after a
+successful install, `runSessionApply` calls `RefreshIgnoredBaseline` with
+the paths it wrote, and `applyContentToWorktree` gains a
+`beforeHooks func() error` parameter it puts on `WorktreeApplyOptions` (nil
+for every caller but the `WorktreeCreate` hook).
+
+**`internal/cli/apply.go` (changed).** `runApplyWorktreeScope` calls
+`RefreshIgnoredBaseline` after a successful re-sync.
+
+**`internal/workspace/apply.go` (changed).** The instance-wide refresh of
+each live worktree calls `RefreshIgnoredBaseline` after a successful
+`ApplyToWorktree`; a failure to refresh is a deferred warning, like a
+failure to hash a written file is now.
 
 **`internal/cli/session_from_hook_cmd.go` (changed).**
 `teardownHookSession` calls `worktreeVerdict` after `releaseHookAttachLock`
 and before `DestroySession`; a keep returns with the record active and exit
 0 (R9). `runFromHookSubagentStop` keeps `WorktreeUnchanged` in front, then
-reaches the same teardown. The `WorktreeCreate` handler holds the boundary fingerprint
-in a local variable its `BeforeWorktreeHooks` closure fills, and passes it to
-`reconcileFailedHookCreate` as a new `boundary *worktree.WorktreeFingerprint`
-argument (nil when the closure never ran). The rollback fingerprints again
-as its first act after `ApplyToWorktree` returns; niwa writes nothing into
-the worktree between a failing hook script and that read, because
-`ApplyToWorktree` returns on the script's error before its step 6 and the
-handler's own records live under the instance's `.niwa/sessions/`, outside
-the worktree. A difference keeps with the setup-output line; otherwise it
-calls `worktreeVerdict` with `boundary.Files` and removes through the swept
-remover. A test pins that a failure with no script output removes the
-worktree, so a later niwa write in that window would show up as a failing
-test rather than a silent keep.
+reaches the same teardown. `recordIgnoredBaseline` calls the moved
+`worktree.RecordIgnoredBaseline`. The `WorktreeCreate` handler holds the
+boundary fingerprint in a local variable its `beforeHooks` closure fills,
+and passes it to `reconcileFailedHookCreate` as a new
+`boundary *worktree.WorktreeFingerprint` argument (nil when the closure
+never ran or failed). The rollback fingerprints the worktree as its first
+act after `ApplyToWorktree` returns; niwa writes nothing into the worktree
+between a failing hook script and that read, because `ApplyToWorktree`
+returns on the script's error before its step 6 and the handler's own
+records live under the instance's `.niwa/sessions/`, outside the worktree.
+With a boundary, a difference keeps with the setup-output line; otherwise,
+or with no boundary, it calls `worktreeVerdict` with a baseline (the
+boundary's files, or the rollback-time fingerprint's when there is no
+boundary) and removes through the swept remover. `DestroySession` runs
+without force, so its `git status` guard still keeps a niwa file git
+doesn't ignore yet, and the error then says the worktree was kept. Tests pin
+that a failure at the boundary, and one inside niwa's install with every
+file ignored, removes the worktree, so a later niwa write in that window
+would show up as a failing test rather than a silent keep.
 
 **`internal/workspace/worktree_content.go` (changed).**
 `WorktreeApplyOptions.BeforeWorktreeHooks func() error`, called between step
 4 (`EnsureRepoExclude`) and step 5 (`runWorktreeHooks`); its error fails the
-create there.
-
-**`internal/worktree/unchanged.go` (changed).** A `WorktreeFingerprint`
-type (`Files map[string]string`, the same shape as `IgnoredFingerprints`) and
-a `FingerprintWorktree(ctx, path, git)` that adds the
-`git status --porcelain --untracked-files=all` entries, with content hashes,
-to the ignored-file fingerprints, plus a `Diff` that returns the sorted
-added, removed and changed paths. Files are opened with `O_NOFOLLOW` and
-`O_NONBLOCK`, and only regular files are read, so a FIFO or a link swapped in
-can't hang or redirect the read; a link is fingerprinted by its target text.
-The boundary fingerprint runs under the same 30-second deadline, and an
-expiry fails the create before any hook script runs.
+create there. The boundary fingerprint runs under the 30-second deadline,
+and an expiry fails the create before any hook script runs.
 
 ### Key Interfaces
 
 - `EvaluateWorktree` returns `(*SweptWorktree, Verdict)`. A nil swept
   worktree always comes with a keeping verdict.
+- `WorktreeQuery.Baseline` is the only way the removal package learns what
+  niwa installed; it never reads a fingerprint itself.
 - Kept lines: `niwa: kept <worktree path>: repository check: <evidence>` for a
   rule keep; `niwa: kept <worktree path>: <reason>` when no verdict was
   reached (config unreadable, timeout, walk or ref read failure);
@@ -528,72 +748,80 @@ expiry fails the create before any hook script runs.
 ### Data Flow
 
 1. The caller has the session record (`SessionLifecycleState`) with its
-   validated worktree path and, for teardown and destroy, its recorded
-   `IgnoredFingerprints`; the rollback has its boundary fingerprints.
-2. `worktreeVerdict` reads the workspace configuration and builds the policy;
-   no session facts or process lists are read.
+   validated worktree path, its branch and, for teardown and destroy, its
+   recorded `IgnoredFingerprints`; the rollback has its boundary or
+   rollback-time fingerprints.
+2. `worktreeVerdict` reads the workspace configuration, builds the policy
+   and the baseline predicate; no session facts or process lists are read.
 3. `EvaluateWorktree` walks the instance (no git), runs the configuration
    check on every repository under the worktree, records HEAD and
-   per-worktree refs, then reads the worktree's status, loose files and
-   narrowed refs.
+   per-worktree refs, then reads each member's status, loose files (with
+   ignored directories expanded), attributed stashes and narrowed refs.
 4. A keep prints and returns. A let-go hands the `SweptWorktree` to
    `DestroySession`, which takes the attach lock, runs `git status`, and
    removes through the swept remover, which re-reads the refs and the
    configuration first and keeps with "changed during the pass" on any
    difference.
-5. Nothing new is persisted. The record's `Status` moves to `ended` only when
-   `DestroySession` removes the worktree, as today.
+5. The verdict persists nothing. The record's `Status` moves to `ended` only
+   when `DestroySession` removes the worktree, as today. The only new
+   writes are the baseline records on create and re-sync.
 
 ## Implementation Approach
 
-### Phase 1: The worktree verdict in the removal package
+The PLAN lands these as five steps in one pull request.
 
-Add `judgeRefs` to `repoPolicy`, the reachability pre-check, and
-`EvaluateWorktree`, with table tests in `internal/removal` built on
-`removaltest` fixtures: a unique ignored file under `unique` and under the
-default, a baseline-matching niwa file, an edited niwa file, an untracked
-unignored file, a detached commit held by no ref, one a local branch
-reaches, a sibling worktree with its own unique file and detached commit,
-a session branch with unpushed commits, an unreadable configuration and a
-git failure.
+### Phase 1: The worktree verdict and the destroy command
+
+The `sweepWorktree` refactor, the `repoPolicy` narrowing (refs, stashes,
+directory expansion), `EvaluateWorktree`, `BaselineMatcher`, and
+`worktreeVerdict` wired into both destroy functions.
 
 Deliverables:
-- `internal/removal/worktree_verdict.go`, `internal/removal/worktree_verdict_test.go`
-- `internal/removal/repo.go` (the narrowing field)
+- `internal/removal/sweep.go`, `internal/removal/repo.go`,
+  `internal/removal/worktree_verdict.go` and its test
+- `internal/worktree/unchanged.go` and its test
+- `internal/cli/worktree_verdict.go` and its test,
+  `internal/cli/worktree_destroy_resolve.go`,
+  `internal/cli/session_lifecycle_cmd.go`
 
-### Phase 2: The fingerprint boundary in worktree setup
+### Phase 2: Baselines on every create path and after re-sync
 
-Add `FingerprintWorktree` and its diff, and the `BeforeWorktreeHooks`
-callback in `ApplyToWorktree`, with tests that a callback error fails the
-create before any worktree hook script runs.
-
-Deliverables:
-- `internal/worktree/unchanged.go`, `internal/worktree/unchanged_test.go`
-- `internal/workspace/worktree_content.go` and its test
-
-### Phase 3: Wire the four callers
-
-Add `worktreeVerdict` and call it from the destroy resolver (every target
-form and the `session destroy` alias), the hook teardown, `SubagentStop` and
-the failed-create rollback. Update `destroy_session_callers_test.go` and
-`removal_callers_test.go` where they pin the old remover, and add the PRD's
-acceptance cases as scratch-directory tests that point `HOME`, the XDG
-directories and niwa's state and jobs roots at `t.TempDir()`, including a
-shortened deadline for the timeout case and a control character in a kept
-file's name for the scrub. Run them with targeted `go test ./internal/cli/
--run <Name>`; hosted CI runs the whole package.
+`RecordIgnoredBaseline` and `RefreshIgnoredBaseline`, called from
+`runSessionCreate`, the hook, `runSessionApply`, `runApplyWorktreeScope` and
+the instance-wide apply.
 
 Deliverables:
-- `internal/cli/worktree_verdict.go`, `internal/cli/worktree_verdict_test.go`
-- `internal/cli/worktree_destroy_resolve.go`, `internal/cli/session_from_hook_cmd.go`
-- updated caller tests
+- `internal/worktree/unchanged.go`, `internal/cli/session_lifecycle_cmd.go`,
+  `internal/cli/session_from_hook_cmd.go`, `internal/cli/apply.go`,
+  `internal/workspace/apply.go` and their tests
 
-### Phase 4: Guide
+### Phase 3: The session-end hooks
 
-Describe what keeps a worktree, the kept line, and that a failed setup keeps
-its output, in `docs/guides/worktree.md`.
+The detached-HEAD reachability pre-check, and `worktreeVerdict` in
+`teardownHookSession` for `WorktreeRemove` and `SubagentStop`.
 
 Deliverables:
+- `internal/removal/worktree_verdict.go`, `internal/cli/session_from_hook_cmd.go`
+  and their tests; `destroy_session_callers_test.go` and
+  `removal_callers_test.go` where they pin the old remover
+
+### Phase 4: The failed-setup boundary and rollback
+
+`FingerprintWorktree` and its diff, the `BeforeWorktreeHooks` callback, the
+`applyContentToWorktree` parameter, and the rollback.
+
+Deliverables:
+- `internal/worktree/unchanged.go`, `internal/workspace/worktree_content.go`,
+  `internal/cli/session_lifecycle_cmd.go`,
+  `internal/cli/session_from_hook_cmd.go` and their tests
+
+### Phase 5: Failing toward keeping, and the guide
+
+Unreadable configuration, git failure, timeout and scrub cases across the
+callers, and `docs/guides/worktree.md` on what keeps a worktree.
+
+Deliverables:
+- tests in `internal/cli` and `internal/removal`
 - `docs/guides/worktree.md`
 
 ## Security Considerations
@@ -620,8 +848,10 @@ lock is still released only after that check.
 
 **Permission scope.** Nothing runs with more than the user's rights, and the
 only deletion is `DestroySession`'s existing removal of one recorded
-worktree and its admin directory. The rollback's baseline is kept in memory,
-so nothing new is written to disk.
+worktree and its admin directory. The rollback's baseline is kept in memory.
+The only new writes are the ignored-file fingerprints in the session record
+on create and re-sync, through the record writer niwa already uses, and a
+re-sync rewrites only the entries for files it wrote itself.
 
 **Network and credentials.** For a detached commit no local ref reaches, the
 held-ref proof may query a remote with the user's credential helpers. The
@@ -695,12 +925,18 @@ session is ending when that window opens, so this is accepted.
 - A detached commit held only by a remote the host can't reach keeps the
   worktree; offline session ends leave worktrees behind.
 - A worktree record without fingerprints keeps under `unique`, so worktrees
-  made before the fingerprint field existed stay until a person destroys
-  them.
+  made before this change by `niwa worktree create` stay until a person
+  destroys them with `--force` or re-syncs them with `niwa worktree apply`.
+- A setup script whose re-run on a re-sync writes new files leaves output the
+  record doesn't cover, which keeps under `unique`.
+- After a re-sync, `SubagentStop`'s unchanged check no longer counts niwa's
+  own rewrite as a change, since it reads the same record.
 - Hook teardowns now pay a walk of the instance and, for a detached HEAD, a
   possible network call, inside the hook's time.
-- `repo.go` gains a narrowing field; a reader of `readRepo` has one more
-  thing to hold in mind.
+- `repo.go` gains a narrowing field; a reader of `readRepo` and
+  `classifyLoose` has one more thing to hold in mind.
+- `EvaluateSweptWorktree`'s body moves into a helper, a large diff in
+  `sweep.go` for no change in behavior.
 
 ### Mitigations
 
@@ -708,5 +944,5 @@ session is ending when that window opens, so this is accepted.
   --force` removes it once a person has looked.
 - The local reachability pre-check avoids the network for the common
   detached case, and the 30-second deadline bounds the rest; a timeout keeps.
-- `judgeRefs` is nil for every existing caller, and the Phase 1 tests pin
-  that `Evaluate`'s results don't move.
+- The narrowing is nil for every existing caller, and the Phase 1 tests pin
+  that `Evaluate`'s and `EvaluateSweptWorktree`'s results don't move.

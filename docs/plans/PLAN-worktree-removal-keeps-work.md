@@ -6,7 +6,7 @@ split_mode_source: none
 tracking_level: none
 upstream: docs/designs/DESIGN-worktree-removal-keeps-work.md
 milestone: "worktree removal keeps work"
-step_count: 4
+step_count: 5
 ---
 
 # PLAN: worktree removal keeps work
@@ -29,62 +29,124 @@ a hook script wrote, and a worktree holding nothing is still removed.
 Walking skeleton. Step 1 runs `niwa worktree destroy` on a scratch worktree
 holding a unique ignored file and on one holding nothing. That crosses the whole
 new path: the destroy command, the cli verdict helper, the removal package's
-single-worktree evaluation, and `DestroySession` with the swept remover. Every
-later step reuses that path. Step 2 adds the detached-commit judgment and wires
-the session-end hooks. Step 3 adds the failed-setup boundary and rollback. Step 4
-covers the cases where the verdict must fail toward keeping, and updates the
-guide.
+single-worktree evaluation (with the `sweepWorktree` refactor, the ref and stash
+narrowing and the baseline predicate, since without the narrowing the shared
+branches and sibling HEADs would keep the empty worktree), and `DestroySession`
+with the swept remover. Every later step reuses that path. Step 2 records niwa's
+baseline on the CLI create path and refreshes it after a re-sync, so worktrees
+not made by the hook read their own files as niwa's. Step 3 adds the
+detached-HEAD reachability pre-check and wires the session-end hooks. Step 4
+adds the failed-setup boundary and rollback. Step 5 covers the cases where the
+verdict must fail toward keeping, the kept-line scrub, and the guide.
 
 ## Steps
 
 ### Step 1: niwa worktree destroy keeps a worktree holding a unique ignored file
 
-**Goal**: `niwa worktree destroy` without `--force` asks the removal rule about the one worktree it's removing before deleting it, crossing the destroy command, the new cli verdict helper, the removal package's single-worktree evaluation (walk, configuration check, the repository check's read of the worktree, with niwa's recorded ignored-file fingerprints counting as generated) and `DestroySession` with the swept remover. It runs on a scratch workspace with `ignored_files = "unique"` holding one session worktree with an ignored file niwa didn't install, and one holding only niwa's installed files.
+**Goal**: `niwa worktree destroy` without `--force` asks the removal rule about the one worktree it's removing before deleting it. This crosses the destroy command in both of its functions (`destroySessionWorktrees` for a session target, `destroyOneWorktree` for an id or path), the new cli verdict helper, and the removal package's single-worktree evaluation: `EvaluateSweptWorktree`'s body moved into an unexported `sweepWorktree` that also returns the walk, member repositories with their configuration reads and the worktree's label; the repository check's read of each member with the new `repoPolicy` narrowing (only this worktree's detached HEAD and per-worktree refs judged, so the shared branches and sibling HEADs are excluded; only stash entries naming the session branch kept; ignored directories expanded); and a baseline predicate built by `worktree.BaselineMatcher` over the record's `IgnoredFingerprints`. `DestroySession` then runs with the swept remover. Fixtures make their worktrees through the `WorktreeCreate` hook's create path, which already records the baseline.
 
 **Acceptance Criteria**:
 
 - [ ] With `ignored_files = "unique"`, `niwa worktree destroy <session>` without `--force` on a worktree holding an ignored file niwa didn't install exits non-zero, leaves the worktree and the file on disk, leaves the session record active, and prints one stderr line `niwa: kept <worktree>: repository check: <evidence>` whose evidence names the file.
 - [ ] The same keep, exit code, active record and kept line result when the target is the worktree id, the worktree path, and when the command is run as `niwa session destroy`.
-- [ ] Under the same setting, destroying a worktree that holds only niwa's installed files, unchanged since setup, removes the worktree and its session branch, marks its record ended, prints no kept line and exits 0.
+- [ ] Under the same setting, destroying a worktree that holds only niwa's installed files, unchanged since setup, removes the worktree and its session branch, marks its record ended, prints no kept line and exits 0, even though the shared clone has another branch with unpushed commits and a sibling worktree is checked out at a commit no remote holds.
+- [ ] A directory git reports as one ignored entry (the worktree's `.niwa/`), every file under it in the baseline unchanged, doesn't keep under `unique`; after a test adds a file under it, destroy keeps with a kept line naming the directory.
 - [ ] Destroying a session with two worktrees, one holding the unique ignored file and one holding only niwa's files, removes the second, leaves the first on disk with its record active, prints exactly one kept line and exits non-zero.
 - [ ] Under the default `ignored_files`, the same ignored file doesn't keep: destroy removes the worktree with no kept line.
+- [ ] Under the default `ignored_files`, a worktree with an untracked file git doesn't ignore, and in a separate case one with a modified tracked file, is kept by destroy without `--force`, which exits non-zero.
+- [ ] A stash made in a sibling worktree and one made in the main clone of the same repository don't keep an otherwise empty worktree: destroy removes it. A stash entry made from the worktree's own session branch keeps it with a `repository check` kept line naming the stash.
 - [ ] `niwa worktree destroy --force` on the worktree holding the unique ignored file removes it and marks its record ended, with no kept line.
+- [ ] The existing `internal/removal` tests for `Evaluate` and for `EvaluateSweptWorktree` pass unchanged, so reap, retire and the reap sweep don't move, and `TestImportBoundaries` passes.
 
-**Check**: Run `go test ./internal/cli/ -run TestWorktreeDestroyVerdict -v`. The test builds its repository, instance, session records and worktrees under `t.TempDir()` and points `HOME`, the XDG directories and niwa's state and jobs roots there; it never runs destroy against a real path. Look for: the unique-file worktree still on disk after a non-forced destroy, stderr holding `niwa: kept <worktree>: repository check:` followed by the file's name, a non-zero exit, and its session record still `active`; the worktree holding only niwa's files gone with its record `ended`; and each target form (session, worktree id, path, `niwa session destroy`) plus the `--force` case passing as subtests.
+**Check**: Run `go test ./internal/removal/ -run 'TestEvaluateWorktree|TestImportBoundaries' -v` and `go test ./internal/cli/ -run TestWorktreeDestroyVerdict -v`. The tests build their repository, instance, session records and worktrees under `t.TempDir()` and point `HOME`, the XDG directories and niwa's state and jobs roots there; they never run destroy against a real path. Look for: the unique-file worktree still on disk after a non-forced destroy, stderr holding `niwa: kept <worktree>: repository check:` followed by the file's name, a non-zero exit, and its session record still `active`; the worktree holding only niwa's files gone with its record `ended` despite the unpushed branch and the sibling's unheld HEAD; the directory, stash, untracked and modified cases as listed; and each target form (session, worktree id, path, `niwa session destroy`) plus the `--force` case passing as subtests. Then run `go test ./internal/removal/` and see the existing tests pass with no edits.
 
 **Dependencies**: None
 
-**Files**: `internal/removal/worktree_verdict.go`, `internal/removal/worktree_verdict_test.go`, `internal/removal/repo.go`, `internal/cli/worktree_verdict.go`, `internal/cli/worktree_verdict_test.go`, `internal/cli/worktree_destroy_resolve.go`
+**Files**: `internal/removal/sweep.go`, `internal/removal/repo.go`, `internal/removal/worktree_verdict.go`, `internal/removal/worktree_verdict_test.go`, `internal/worktree/unchanged.go`, `internal/worktree/unchanged_test.go`, `internal/cli/worktree_verdict.go`, `internal/cli/worktree_verdict_test.go`, `internal/cli/worktree_destroy_resolve.go`, `internal/cli/session_lifecycle_cmd.go`
 
-### Step 2: the session-end hooks keep a worktree holding a detached commit no ref reaches
+### Step 2: worktrees made or re-synced by the CLI carry a current record of niwa's files
 
-**Goal**: When an agent's session leaves its worktree, the `WorktreeRemove` and `SubagentStop` teardowns ask the removal rule about that one worktree before deleting it, so a commit made on a detached HEAD that no local branch, tag or remote-tracking ref reaches survives with a kept line, while niwa's own recorded files read as niwa's and an empty worktree still goes away.
+**Goal**: niwa records the worktree's ignored files and their fingerprints on every create path, not only the `WorktreeCreate` hook, and updates the entries for the files it rewrites when a re-sync runs, so a worktree made by `niwa worktree create` or re-synced by `niwa apply` or `niwa worktree apply` reads its own niwa files as niwa's. `recordIgnoredBaseline`'s body moves to `worktree.RecordIgnoredBaseline`; a new `worktree.RefreshIgnoredBaseline` re-fingerprints only the paths a re-sync wrote. `runSessionCreate` records after a successful install; `runSessionApply`, `runApplyWorktreeScope` and the instance-wide refresh in `internal/workspace/apply.go` refresh after a successful re-sync.
 
 **Acceptance Criteria**:
 
-- [ ] With a session worktree's HEAD detached at a new commit that no local branch, tag or remote-tracking ref reaches, `WorktreeRemove` exits 0, the worktree and the commit are still on disk, the session record is still active, and stderr carries one line `niwa: kept <worktree>: repository check: <evidence>` whose evidence names the detached ref and commit; `SubagentStop` on the same state also keeps the worktree, leaves the record active and exits 0.
-- [ ] With HEAD detached at a commit a local branch already reaches and nothing else in the worktree, `WorktreeRemove` removes the worktree and prints no kept line.
+- [ ] A worktree made by `niwa worktree create`, holding only niwa's installed files, has `IgnoredFingerprints` in its session record and is removed by `niwa worktree destroy` under `ignored_files = "unique"` with no kept line; the same holds for `niwa session create`.
+- [ ] A worktree whose `niwa worktree create` content install failed has no baseline, and destroy under `unique` keeps it with a kept line naming niwa's files; after `niwa worktree apply` succeeds on it, destroy removes it.
+- [ ] After `niwa worktree apply <id>`, the worktree-scoped `niwa apply`, and the instance-wide `niwa apply` each rewrite niwa's files in a worktree with different contents, destroy under `unique` removes a worktree holding only niwa's files with no kept line.
+- [ ] An ignored file the agent wrote into the worktree before any of those re-syncs isn't added to the record: destroy under `unique` still keeps the worktree with a kept line naming that file.
+- [ ] An edit to a niwa file the re-sync didn't rewrite still reads as changed after the re-sync: destroy under `unique` keeps.
+- [ ] A hook-created worktree's baseline is written as before, and the existing `SubagentStop` and reap-sweep tests that read `IgnoredFingerprints` pass unchanged.
+
+**Check**: Run `go test ./internal/cli/ -run TestWorktreeBaselineRecord -v` and `go test ./internal/workspace/ -run TestApplyWorktreeRefresh -v`, each building its workspace, instance, clone and worktrees under `t.TempDir()` with `HOME`, the XDG directories and niwa's state and jobs roots pointed there. Look for: the record's `IgnoredFingerprints` present after each create path; a destroy with no kept line after each of the three re-syncs; the agent's pre-sync ignored file and the unrewritten edited niwa file each keeping, with the kept line naming them. Then run `go test ./internal/cli/ -run 'SubagentStop|Sweep' ` and see existing tests pass.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/worktree/unchanged.go`, `internal/worktree/unchanged_test.go`, `internal/cli/session_lifecycle_cmd.go`, `internal/cli/session_from_hook_cmd.go`, `internal/cli/apply.go`, `internal/cli/worktree_baseline_test.go`, `internal/workspace/apply.go`, `internal/workspace/apply_worktree_refresh_test.go`
+
+### Step 3: the session-end hooks keep a worktree holding a detached commit no ref reaches
+
+**Goal**: When an agent's session leaves its worktree, the `WorktreeRemove` and `SubagentStop` teardowns ask the removal rule about that one worktree before deleting it, so a commit made on a detached HEAD that no local branch, tag or remote-tracking ref reaches survives with a kept line, while niwa's own recorded files read as niwa's and an empty worktree still goes away. This step adds only what Step 1 didn't: the `git for-each-ref --contains` pre-check that lets a detached HEAD some local ref reaches go without the held-ref proof, and the call to `worktreeVerdict` in `teardownHookSession`, after `releaseHookAttachLock` and before `DestroySession`, with `SubagentStop`'s `WorktreeUnchanged` still in front.
+
+**Acceptance Criteria**:
+
+- [ ] With a session worktree's HEAD detached at a new commit that no local branch, tag or remote-tracking ref reaches, `WorktreeRemove` exits 0, the worktree and the commit are still on disk, the session record is still active, and stderr carries one line `niwa: kept <worktree>: repository check: <evidence>` whose evidence names the detached ref and commit; `SubagentStop` on the same state also keeps the worktree, leaves the record active and exits 0; `niwa worktree destroy` without `--force` on the same state keeps with a `repository check` kept line and exits non-zero.
+- [ ] With HEAD detached at a commit a local branch already reaches and nothing else in the worktree, `WorktreeRemove` and `niwa worktree destroy` each remove the worktree and print no kept line, and no proof remote is queried.
+- [ ] With `ignored_files = "unique"`, a worktree holding an ignored file niwa didn't install is kept by `WorktreeRemove` with the same `repository check` kept line, the record stays active and the hook exits 0; `SubagentStop` keeps it too, with stderr naming the worktree and why, and exits 0. Under the default `ignored_files`, `WorktreeRemove` removes it.
+- [ ] Under the default `ignored_files`, a worktree with an untracked file git doesn't ignore, and in a separate case one with a modified tracked file, is kept by `WorktreeRemove` and by `SubagentStop`, each exiting 0.
 - [ ] A session worktree holding only niwa's installed files, unchanged since the record's ignored-file fingerprints were taken, is removed with its session branch by `WorktreeRemove` under `ignored_files = "unique"` and under the default, and by `SubagentStop`, with no kept line.
 - [ ] Under `ignored_files = "unique"`, a worktree whose only change is an edit to a niwa-installed ignored file is kept by `WorktreeRemove` with a `niwa: kept <worktree>: repository check: ...` line naming that file, and the hook exits 0.
 - [ ] In an instance with two session worktrees, where the first holds a unique ignored file and a detached commit no ref reaches and the second is empty, `WorktreeRemove` on the second removes it with no kept line and leaves the first, its file and its commit untouched.
 - [ ] A worktree with commits on its session branch and nothing else is removed by `WorktreeRemove`; the session branch and its commit remain and the existing branch warning is printed.
-- [ ] The existing `internal/removal` tests for `Evaluate` pass unchanged, so instance verdicts for reap, retire and destroy don't move.
 
-**Check**: Run `go test ./internal/removal/ -run TestEvaluateWorktree -v` and `go test ./internal/cli/ -run TestHookTeardownVerdict -v`, both building their repositories, worktrees and workspaces under `t.TempDir()` with `HOME`, the XDG directories and niwa's state and jobs roots pointed there. Look for passing cases showing: the unreached detached commit keeps with a `repository check` kept line naming the ref and commit and exit 0; the branch-reached detached commit is removed; a baseline-matching niwa file doesn't keep while an edited one does under `unique`; the sibling's unique file and detached commit don't keep the empty worktree; the empty worktree is removed at session end with no kept line. Then run `go test ./internal/removal/` and see the existing `Evaluate` tests pass with no edits.
+**Check**: Run `go test ./internal/removal/ -run TestEvaluateWorktree -v` and `go test ./internal/cli/ -run TestHookTeardownVerdict -v`, both building their repositories, worktrees and workspaces under `t.TempDir()` with `HOME`, the XDG directories and niwa's state and jobs roots pointed there. Look for passing cases showing: the unreached detached commit keeps on all three removals with a `repository check` kept line naming the ref and commit, exit 0 from the hooks and non-zero from destroy; the branch-reached detached commit removed with the proof stub recording no call; the unique, untracked and modified cases as listed; a baseline-matching niwa file not keeping while an edited one does under `unique`; the sibling's unique file and detached commit not keeping the empty worktree; the empty worktree removed at session end with no kept line. Then run `go test ./internal/cli/ -run 'DestroySessionCallers|RemovalCallers'` and see the caller tests pass with their remover expectations updated.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/removal/worktree_verdict.go`, `internal/removal/worktree_verdict_test.go`, `internal/removal/repo.go`, `internal/cli/worktree_verdict.go`, `internal/cli/worktree_verdict_test.go`, `internal/cli/session_from_hook_cmd.go`
+**Files**: `internal/removal/worktree_verdict.go`, `internal/removal/worktree_verdict_test.go`, `internal/cli/session_from_hook_cmd.go`, `internal/cli/session_from_hook_verdict_test.go`, `internal/cli/destroy_session_callers_test.go`, `internal/cli/removal_callers_test.go`
 
-### Step 3: a failed worktree setup keeps what a hook script wrote and removes an untouched worktree
+### Step 4: a failed worktree setup keeps what a hook script wrote and removes a worktree only niwa touched
 
-A fingerprint taken before the first worktree hook script runs is diffed by the rollback, which keeps any change with the setup-output line and otherwise runs the verdict and removes a worktree holding nothing.
+**Goal**: The `WorktreeCreate` rollback keeps whatever a workspace hook script changed and removes a worktree that holds only niwa's install. `WorktreeApplyOptions.BeforeWorktreeHooks` runs between `EnsureRepoExclude` (step 4) and `runWorktreeHooks` (step 5); the hook passes a closure, through a new `beforeHooks` parameter on `applyContentToWorktree`, that takes `worktree.FingerprintWorktree` (ignored and untracked entries). `reconcileFailedHookCreate` fingerprints again on failure: with a boundary, any `Diff` keeps with the setup-output line, otherwise the verdict runs with the boundary as baseline; with no boundary (the failure came in niwa's own install or in the callback), the rollback-time fingerprint is the baseline, since only niwa has written there. A let-go removes through the swept remover with `DestroySession` unforced, so its `git status` guard still keeps a niwa file git doesn't ignore yet.
 
-### Step 4: the verdict fails toward keeping under a timeout, an edited remote and a hostile file name, and the worktree guide says what keeps a worktree
+**Acceptance Criteria**:
 
-A verdict past its deadline keeps, an edited remote URL makes no network call and keeps, kept lines scrub control characters, and docs/guides/worktree.md describes the kept line.
+- [ ] A workspace worktree-hook script that writes a file into an ignored path and then fails, with `ignored_files` at its default, makes the hook exit non-zero with an error naming the original cause and saying the worktree was kept; the file and the worktree are on disk, and stderr carries `niwa: kept <worktree>: setup output: <path>` naming it.
+- [ ] The same holds when the script instead writes an unignored file, when it changes the contents of a file niwa installed, and under `ignored_files = "unique"` for the ignored file.
+- [ ] A script that detaches HEAD and commits on it, then fails without changing any file, leaves the worktree kept with a `repository check` kept line naming the commit, and the commit still reachable.
+- [ ] A script that modifies a tracked file, and in a separate case leaves an untracked unignored file, then fails, keeps the worktree.
+- [ ] A failure at the boundary (the test makes the boundary fingerprint return an error) exits non-zero naming the cause and saying the worktree was removed; the worktree directory and its session branch are gone and the record is `ended`.
+- [ ] A failure inside niwa's own install, after it wrote some of its files and while git ignores all of them, removes the worktree, branch and record the same way, under `ignored_files = "unique"` as well as the default.
+- [ ] A failure in niwa's install before it records its git excludes, leaving a niwa file git doesn't ignore, exits non-zero naming the cause and saying the worktree was kept, and the worktree is on disk.
+- [ ] A hook script that fails without changing anything removes the worktree, branch and record.
+- [ ] `ApplyToWorktree` with a `BeforeWorktreeHooks` that returns an error runs no worktree hook script; with none set, every existing caller behaves as before.
+
+**Check**: Run `go test ./internal/workspace/ -run TestBeforeWorktreeHooks -v`, `go test ./internal/worktree/ -run TestFingerprintWorktree -v` and `go test ./internal/cli/ -run TestFailedCreateRollback -v`. Each builds its workspace config, worktree-hook scripts, clone and worktree under `t.TempDir()` with `HOME`, the XDG directories and niwa's state and jobs roots pointed there. Look for: the kept cases' worktrees and files on disk with the setup-output or `repository check` line and an error ending `(the worktree was kept: ...)`; the removed cases ending `(the partially created worktree was rolled back)` with the directory, branch and active record gone; the unexcluded-niwa-file case kept; and no script marker file written when the callback fails.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/worktree/unchanged.go`, `internal/worktree/unchanged_test.go`, `internal/workspace/worktree_content.go`, `internal/workspace/worktree_content_test.go`, `internal/cli/session_lifecycle_cmd.go`, `internal/cli/session_from_hook_cmd.go`, `internal/cli/session_from_hook_rollback_test.go`
+
+### Step 5: the verdict fails toward keeping, kept lines are scrubbed, and the guide says what keeps a worktree
+
+**Goal**: Every removal keeps, with a reason, when the verdict can't be reached: an unreadable workspace configuration, a failing git, an expired deadline. Kept lines pass the evidence scrub. An edited remote URL makes no network call. `docs/guides/worktree.md` describes what keeps a worktree, the kept line, and that a failed setup keeps its output. No behavior merged before this work moves.
+
+**Acceptance Criteria**:
+
+- [ ] With the workspace configuration unreadable, each of `niwa worktree destroy` without `--force`, `WorktreeRemove`, `SubagentStop` and the failed-setup rollback keeps the worktree, and the kept line or error names the unreadable configuration; destroy exits non-zero and the hooks exit 0.
+- [ ] With git failing for the worktree's repository (the test points it at a git stub that exits non-zero), `niwa worktree destroy` and `WorktreeRemove` each keep the worktree with a `niwa: kept <worktree>: <reason>` line.
+- [ ] With `worktreeVerdictDeadline` shortened and a verdict made to outlast it, `WorktreeRemove` keeps the worktree with a reason saying the verdict timed out and exits 0.
+- [ ] A worktree kept for a file whose name carries a control character prints a kept line with the control character removed.
+- [ ] A worktree whose HEAD is detached at a commit no local ref reaches, in a clone whose remote URL was edited to a host other than the workspace's clone URL, is kept and no network call is made.
+- [ ] The existing tests for release-by-proof, the filtered removal `PATH`, the 24-hour idle-grace floor and the attach lock released after the path check pass unchanged.
+- [ ] Every test added by this work builds its fixtures under a temporary directory and sets `HOME`, the XDG directories and niwa's state and jobs roots to it.
+- [ ] `docs/guides/worktree.md` says what keeps a worktree on each removal, shows the kept line, and says a failed setup keeps what its steps wrote and removes a worktree only niwa touched.
+
+**Check**: Run `go test ./internal/cli/ -run 'TestWorktreeVerdictKeeps|TestHookTeardownVerdict|TestFailedCreateRollback|TestWorktreeDestroyVerdict' -v` and `go test ./internal/removal/ -run TestEvaluateWorktree -v`, all under `t.TempDir()` fixtures with `HOME`, the XDG directories and niwa's state and jobs roots pointed there. Look for: each removal keeping on the unreadable configuration and the git stub; the shortened deadline producing a timed-out reason with exit 0; the scrubbed line holding no control character; the edited-remote case recording no transport call. Then run `go test ./internal/removal/ ./internal/worktree/` and the existing release-by-proof, filtered-`PATH`, idle-grace and attach-lock tests in `./internal/cli/` by name, and see them pass with no edits; and grep the new test files for `t.TempDir()` and `t.Setenv("HOME"`.
+
+**Dependencies**: Step 3, Step 4
+
+**Files**: `internal/cli/worktree_verdict.go`, `internal/cli/worktree_verdict_test.go`, `internal/removal/worktree_verdict_test.go`, `docs/guides/worktree.md`
 
 ## Implementation Sequence
 
-The steps run in order, each on top of the one before, and all land in one
-pull request.
+Step 1 comes first, since every later step reuses its path. Steps 2, 3 and 4 each depend only on Step 1 and can go in any order; Step 5 needs the hook teardown from Step 3 and the rollback from Step 4. All five land in one pull request.

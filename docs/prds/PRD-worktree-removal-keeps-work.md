@@ -171,6 +171,12 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   commit that no local branch, tag or remote-tracking ref in the repository
   reaches is kept by every removal in R1. A detached HEAD at a commit some such
   ref reaches doesn't keep by itself.
+- **R4a. Only this worktree's stashes keep.** The stash is shared by every
+  worktree of a repository, so a stash entry keeps the worktree only when its
+  message names the worktree's session branch (or, while the worktree's HEAD
+  is detached, names no branch), as `SubagentStop`'s unchanged check already
+  matches entries. A stash made in a sibling worktree or in the main clone
+  never keeps it.
 - **R5. Commits on a surviving branch don't keep.** A commit reachable from the
   session branch, which the removal already leaves in place when it holds
   unmerged commits, doesn't by itself keep the worktree on the destroy command,
@@ -186,6 +192,16 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   contents changed after installation is treated as any other ignored file the
   workspace's setting governs: it keeps under `unique` and doesn't under the
   default, except where R10 or `SubagentStop`'s unchanged check keeps it.
+  niwa's own files are known by a record of what it installed: niwa records
+  the worktree's ignored files and their contents when setup succeeds on
+  every create path (the `WorktreeCreate` hook, `niwa worktree create` and
+  `niwa session create`), and updates the entries for the files it rewrites
+  when `niwa apply` or `niwa worktree apply` re-syncs the worktree. Output a
+  workspace setup script wrote during a successful create is part of that
+  record. An update never absorbs a file niwa didn't write in that re-sync,
+  so a person's or an agent's ignored file stays theirs. A directory git
+  reports as one ignored entry (such as `.niwa/`) reads as niwa's only when
+  every file under it is in the record unchanged.
 - **R7. A kept worktree is named with its reason.** Each keep the rule makes
   prints one line on standard error in the form niwa prints for a kept
   instance: `niwa: kept <worktree>: <check> check: <evidence>`, where `<check>`
@@ -218,7 +234,14 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
 - **R11. A failed setup with nothing to keep removes the worktree.** When the
   rule keeps nothing and no setup step left a file (R10), the rollback removes
   the worktree directory and its session branch and marks its session record
-  ended, as it does today.
+  ended, as it does today. When setup fails before niwa's own installation
+  ends, no workspace step has run and only niwa has written into the
+  worktree, so everything it holds at the rollback counts as niwa's and the
+  worktree is removed unless the rule keeps it for another reason. One case
+  still keeps: a failure that comes before niwa has recorded its git
+  excludes can leave a niwa file git doesn't ignore, and the existing
+  `git status` guard keeps that worktree (R3a), with an error that says it
+  was kept.
 - **R12. An empty worktree's session end removes it.** A worktree that holds
   only niwa's own files (R6), on a session branch with no commits of its own, is
   removed with its branch when `WorktreeRemove` or `SubagentStop` fires, with no
@@ -285,11 +308,15 @@ Detached commits (R4):
   nothing else in the worktree, and runs the destroy command and
   `WorktreeRemove`: both remove the worktree.
 
-One worktree's verdict (R1):
+One worktree's verdict (R1, R4a):
 
 - [ ] A test makes two session worktrees in one instance, gives the first a
   unique ignored file and a detached commit, and leaves the second empty:
   `WorktreeRemove` on the second removes it, and the first is untouched.
+- [ ] A test stashes a change in a sibling worktree and another in the main
+  clone, then destroys an empty session worktree of the same repository: it
+  is removed. A stash entry made from the worktree's own session branch keeps
+  it with a `repository check` kept line naming the stash.
 
 Multiple targets (R8):
 
@@ -305,10 +332,19 @@ Failed setup (R10, R11):
   the worktree was kept, and the file is still on disk.
 - [ ] The same holds when the step instead writes an unignored file, and when it
   changes the contents of a file niwa installed.
-- [ ] A test makes `WorktreeCreate` setup fail before any step writes a file:
-  the hook exits non-zero naming the cause and says the worktree was removed;
-  the worktree directory and its session branch are gone and its session
-  record is marked ended.
+- [ ] A test makes `WorktreeCreate` setup fail at the boundary, after niwa's
+  own installation and git excludes are done and before the first workspace
+  setup step runs: the hook exits non-zero naming the cause and says the
+  worktree was removed; the worktree directory and its session branch are
+  gone and its session record is marked ended.
+- [ ] A test makes niwa's own installation fail partway, after niwa has
+  written some of its files and while git ignores all of them: the worktree,
+  its branch and record are removed in the same way, under `ignored_files =
+  "unique"` too.
+- [ ] A test makes niwa's installation fail before it records its git
+  excludes, leaving a niwa file git doesn't ignore: the hook exits non-zero
+  naming the cause and says the worktree was kept, and the worktree is on
+  disk.
 
 Empty worktrees and the session branch (R5, R6, R12):
 
@@ -322,6 +358,19 @@ Empty worktrees and the session branch (R5, R6, R12):
 - [ ] A test commits on the session branch in a worktree that holds nothing
   else and fires `WorktreeRemove`: the worktree is removed, the session branch
   and its commit remain, and the existing branch warning is printed.
+
+What niwa recorded as its own (R6):
+
+- [ ] A worktree made by `niwa worktree create`, holding only niwa's
+  installed files, is removed by `niwa worktree destroy` under `unique` with
+  no kept line.
+- [ ] After `niwa apply` and, separately, `niwa worktree apply` rewrite
+  niwa's files in a worktree with different contents, destroy under `unique`
+  still removes a worktree holding only niwa's files; an ignored file the
+  agent wrote before the re-sync still keeps it.
+- [ ] A directory git reports as one ignored entry, every file under it
+  niwa's and unchanged, doesn't keep under `unique`; a file added under it
+  keeps, with the kept line naming the directory.
 
 Kept-line scrub (R7):
 
@@ -381,6 +430,13 @@ Scratch isolation (R16):
   can't prove a detached commit is held elsewhere, so the worktree is kept
   (R13). Offline session ends may leave worktrees a later destroy or reap
   removes.
+- A worktree created before niwa recorded what it installs has no such
+  record, so under `unique` its own niwa files keep it until a person
+  destroys it with `--force` or re-syncs it with `niwa worktree apply`, which
+  records the files it writes.
+- A setup script that writes new files when a re-sync runs it again doesn't
+  have that output added to the record, so under `unique` the worktree is
+  kept afterwards. Only files niwa itself wrote in the re-sync are recorded.
 - `SubagentStop` stays stricter than the other removals: its unchanged check
   keeps a worktree whose session branch moved or whose ignored files changed,
   under either setting. That's today's behavior, kept.
@@ -394,6 +450,10 @@ Scratch isolation (R16):
   path, and the hook's error already carries the cause, so an empty leftover has
   no reader and only adds the orphans the original rollback exists to prevent.
   A failure that left output is kept (R10), which is the case worth inspecting.
+  A failure before niwa's installation ends is removed the same way, because
+  only niwa has written there, so nothing in it can be anyone's work; the one
+  exception, a niwa file git doesn't ignore yet, stays kept by today's
+  `git status` guard rather than by forcing past it (R11).
 - **Setup output keeps the worktree whatever `ignored_files` says.** The rule
   under its default lets ignored files go, which would delete exactly what
   niwa#285 reports. Alternatives: rely on the rule's verdict alone, or require
