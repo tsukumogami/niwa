@@ -993,6 +993,9 @@ func resolveLaunchRecord(root, verb, arg string) (workspace.LaunchRecord, error)
 	}
 	switch len(matches) {
 	case 0:
+		if err := uncheckedRecordsRefusal(verb, arg, entries); err != nil {
+			return workspace.LaunchRecord{}, err
+		}
 		return workspace.LaunchRecord{}, workerRefuse(verb, arg, retaskUnknownTarget, "no launch record names it")
 	case 1:
 	default:
@@ -1042,6 +1045,47 @@ func strictReadRefusal(verb, arg, dispatchID string, err error) error {
 		State:     retaskInvalidRecord,
 		Detail:    fmt.Sprintf("launch record %s: %v", dispatchID, err),
 		DocDetail: fmt.Sprintf("launch record %s: it fails the checks niwa %s makes when it reads the record again before acting on it", dispatchID, verb),
+	}
+}
+
+// uncheckedRecordsRefusal is the invalid-record refusal for an argument no
+// checked launch record names while the store holds records that failed the
+// file checks (ErrLaunchRecordUnchecked). The listing never reads such a
+// record's contents, so resume can't tell whether it is the one arg names;
+// it refuses naming them rather than saying no record names arg, which would
+// hide a record left unsafe to read. One such record gives the strict read's
+// own refusal; several are listed by dispatch id. It returns nil when every
+// entry passed its file checks.
+func uncheckedRecordsRefusal(verb, arg string, entries []workspace.LaunchRecordEntry) error {
+	type failed struct {
+		id  string
+		err error
+	}
+	var bad []failed
+	for _, e := range entries {
+		if errors.Is(e.Err, workspace.ErrLaunchRecordUnchecked) {
+			bad = append(bad, failed{strings.TrimSuffix(e.Name, ".json"), e.Err})
+		}
+	}
+	switch len(bad) {
+	case 0:
+		return nil
+	case 1:
+		return strictReadRefusal(verb, arg, bad[0].id, bad[0].err)
+	}
+	var detail, doc strings.Builder
+	fmt.Fprintf(&detail, "no launch record that passes its checks names it, and %d launch records fail them:", len(bad))
+	fmt.Fprintf(&doc, "no launch record that passes its checks names it, and %d launch records fail the checks niwa %s makes before reading a record:", len(bad), verb)
+	for _, b := range bad {
+		fmt.Fprintf(&detail, "\n  launch record %s: %v", b.id, b.err)
+		fmt.Fprintf(&doc, " %s", b.id)
+	}
+	return &workerRefusal{
+		Verb:      verb,
+		Target:    arg,
+		State:     retaskInvalidRecord,
+		Detail:    detail.String(),
+		DocDetail: doc.String(),
 	}
 }
 
