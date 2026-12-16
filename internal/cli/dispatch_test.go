@@ -178,6 +178,7 @@ func resetDispatchFlags(t *testing.T) {
 	prevLevel := dispatchLevel
 	prevLevelSet := dispatchLevelSet
 	prevGrants := dispatchGrants
+	prevGrantReasons := dispatchGrantReasons
 	prevRoles := dispatchRoles
 	prevParentFrom := dispatchParentFrom
 	prevParentFromSet := dispatchParentFromSet
@@ -187,6 +188,7 @@ func resetDispatchFlags(t *testing.T) {
 	dispatchLevel = ""
 	dispatchLevelSet = false
 	dispatchGrants = nil
+	dispatchGrantReasons = nil
 	dispatchRoles = nil
 	dispatchParentFrom = ""
 	dispatchParentFromSet = false
@@ -252,6 +254,7 @@ func resetDispatchFlags(t *testing.T) {
 		dispatchLevel = prevLevel
 		dispatchLevelSet = prevLevelSet
 		dispatchGrants = prevGrants
+		dispatchGrantReasons = prevGrantReasons
 		dispatchRoles = prevRoles
 		dispatchParentFrom = prevParentFrom
 		dispatchParentFromSet = prevParentFromSet

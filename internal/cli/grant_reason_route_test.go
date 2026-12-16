@@ -162,7 +162,7 @@ func TestDispatchWithoutAReasonIsUnchanged(t *testing.T) {
 func TestDispatchGrantReasonRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, value, want string
-		grants          []string
+		grants            []string
 	}{
 		{"no --grant names the authority", "merge-pr=why", "--grant-reason merge-pr", []string{"close-issue"}},
 		{"no grant at all", "merge-pr=why", "--grant-reason merge-pr", nil},

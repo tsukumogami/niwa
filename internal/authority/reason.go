@@ -21,9 +21,10 @@ type ReasonSource string
 //     does, so a successor dispatched under the same role reads the role's
 //     current reason with nothing carried.
 //
-// Until the owner picks where reasons are written, nothing gives one, and
-// every entry reads reason_source none with an empty reason (see the reason
-// seam, grantReasons, in internal/cli/dispatch_authority.go). A record
+// A reason is written through a role's reason key or niwa dispatch
+// --grant-reason (see the reason seam, grantReasons, in
+// internal/cli/dispatch_authority.go). Both are optional; an entry neither
+// gives one for reads reason_source none with an empty reason. A record
 // written before reasons existed, with no reason keys, reads the same way,
 // and so does a stored source this build doesn't know.
 const (
