@@ -39,8 +39,11 @@ type RegistryRemoval struct {
 // instead, which keeps every key and value but not the comments, and
 // Reformatted says so.
 //
-// The write is atomic (see writeGlobalConfigFile). A missing file, or one with
-// no matching entry, is left alone and reports nothing removed.
+// The write is atomic (see writeGlobalConfigFile). Like every other writer of
+// this file it takes no lock, so it shares writeGlobalConfigFile's stated
+// non-goal: a niwa command that writes the config between this read and its
+// rename can lose its change, or have this one lost. A missing file, or one
+// with no matching entry, is left alone and reports nothing removed.
 func RemoveRegistryEntriesFrom(path string, match func(name string, entry RegistryEntry) bool) (RegistryRemoval, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -138,9 +141,16 @@ func sameTOMLData(data []byte, want map[string]any) bool {
 
 // cutRegistryTables returns data without the lines of each [registry.<name>]
 // table for the given names, and of any table nested under one. A table runs
-// from its header line to the next header line that isn't nested under it.
-// Lines inside a multi-line string are never read as headers. The result is
-// only a candidate: the caller checks it by parsing.
+// from its header line to the next header line that isn't nested under it,
+// except that a block of comment lines after the table's last key line is
+// kept when the next header is kept: by the usual layout that block is a
+// note on the next table (or, at the end of the file, a note on nothing in
+// the removed table), so it isn't the removed entry's to take. Blank lines
+// between the last key line and that block go with the table. Lines inside a
+// multi-line string are never read as headers.
+//
+// The scanner knows only enough TOML to find headers; the result is a
+// candidate, and the caller's parse check is what decides whether it holds.
 func cutRegistryTables(data []byte, names []string) []byte {
 	drop := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -150,24 +160,56 @@ func cutRegistryTables(data []byte, names []string) []byte {
 	var out bytes.Buffer
 	cutting := false
 	inMulti := ""
+	// tail holds the comment block, and the blank lines after it, seen since
+	// the last key line of the table being cut.
+	var tail [][]byte
 	for _, line := range lines {
 		if inMulti == "" {
 			if path, ok := tableHeaderPath(line); ok {
-				cutting = len(path) >= 2 && path[0] == "registry" && drop[path[1]]
+				next := len(path) >= 2 && path[0] == "registry" && drop[path[1]]
+				if cutting && !next {
+					for _, t := range tail {
+						out.Write(t)
+					}
+				}
+				tail = nil
+				cutting = next
+				inMulti = multiLineState(line, inMulti)
+				if !cutting {
+					out.Write(line)
+				}
+				continue
 			}
 		}
+		wasMulti := inMulti != ""
 		inMulti = multiLineState(line, inMulti)
 		if !cutting {
 			out.Write(line)
+			continue
 		}
+		switch trimmed := bytes.TrimSpace(line); {
+		case wasMulti || inMulti != "":
+			tail = nil
+		case len(trimmed) == 0:
+			if len(tail) > 0 {
+				tail = append(tail, line)
+			}
+		case trimmed[0] == '#':
+			tail = append(tail, line)
+		default:
+			tail = nil
+		}
+	}
+	for _, t := range tail {
+		out.Write(t)
 	}
 	return out.Bytes()
 }
 
 // multiLineState returns which multi-line string delimiter (three double
-// quotes or three single quotes) is still open after line, given the one open before it ("" for none). It
-// counts delimiters and ignores everything else, which is enough for a
-// candidate the caller checks by parsing.
+// quotes or three single quotes) is still open after line, given the one open
+// before it ("" for none). It counts delimiters and ignores everything else,
+// which is enough for a candidate the caller checks by parsing.
 func multiLineState(line []byte, open string) string {
 	s := string(line)
 	for {

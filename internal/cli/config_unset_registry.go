@@ -52,8 +52,6 @@ func runConfigUnsetRegistry(cmd *cobra.Command, args []string) error {
 	} else {
 		fmt.Fprintf(cmd.OutOrStdout(), "Removed registry entry: %s\n", name)
 	}
-	if res.Reformatted {
-		fmt.Fprintf(cmd.ErrOrStderr(), "note: %s was written again from its parsed keys, so its comments and layout were not kept\n", cfgPath)
-	}
+	printReformattedNote(cmd.ErrOrStderr(), cfgPath, res)
 	return nil
 }

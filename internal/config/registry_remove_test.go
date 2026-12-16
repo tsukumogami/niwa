@@ -145,6 +145,49 @@ func TestRemoveRegistryEntryLastOneLeavesTheRest(t *testing.T) {
 	}
 }
 
+// A comment block after a removed entry's last key is a note on the next
+// table, or on nothing at the end of the file, and stays. A comment among the
+// removed entry's keys goes with it.
+func TestRemoveRegistryEntryKeepsTheNextTablesComment(t *testing.T) {
+	const before = `[registry]
+  [registry.gone]
+    # about gone's root
+    source = "/ws/gone/.niwa/workspace.toml"
+    root = "/ws/gone"
+
+  # the next one is the main workspace
+  [registry.main]
+    source = "/ws/main/.niwa/workspace.toml"
+    root = "/ws/main"
+
+  [registry.last]
+    source = "/ws/last/.niwa/workspace.toml"
+    root = "/ws/last"
+
+# end of file note
+`
+	const want = `[registry]
+  # the next one is the main workspace
+  [registry.main]
+    source = "/ws/main/.niwa/workspace.toml"
+    root = "/ws/main"
+
+# end of file note
+`
+	path := writeConfig(t, before)
+	res, err := RemoveRegistryEntriesFrom(path, byName("gone", "last"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reformatted {
+		t.Error("fell back to a rewrite")
+	}
+	got, _ := os.ReadFile(path)
+	if string(got) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestRemoveRegistryEntryNoMatchLeavesFileAlone(t *testing.T) {
 	path := writeConfig(t, hostConfig)
 	before, _ := os.ReadFile(path)

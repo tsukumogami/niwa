@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
-	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/tui"
@@ -592,7 +591,8 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
-	canonRoot := filelock.CanonicalPath(workspaceRoot)
+	// Read before the root goes, removed after: see destroyedRegistryEntries.
+	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Instances:         []string{},
 		BeforeRootRemoval: guard,
@@ -601,7 +601,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	}); err != nil {
 		return err
 	}
-	removeDestroyedRegistryEntries(cmd.ErrOrStderr(), workspaceRoot, canonRoot)
+	entries.remove(cmd.ErrOrStderr())
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed workspace: %s\n", workspaceRoot)
 
@@ -810,7 +810,8 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	// Only the locked, checked list is removed, and the root stays while
 	// anything else is in it. An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
-	canonRoot := filelock.CanonicalPath(workspaceRoot)
+	// Read before the root goes, removed after: see destroyedRegistryEntries.
+	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Reporter:          reporter,
 		ProgressOut:       cmd.ErrOrStderr(),
@@ -821,9 +822,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	}); err != nil {
 		return err
 	}
-	// The registry name was read above, by the schedule removal, so the
-	// entries go only now, once the root is gone.
-	removeDestroyedRegistryEntries(cmd.ErrOrStderr(), workspaceRoot, canonRoot)
+	entries.remove(cmd.ErrOrStderr())
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed workspace: %s\n", workspaceRoot)
 
