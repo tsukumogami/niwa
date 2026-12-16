@@ -307,8 +307,9 @@ to the session's sandbox write allowance, with koto's trust and identity
 files inside it denied (`config.toml`, `trust.toml`, `owner/`, `host-id`,
 `.host-id.*`, `prompt-uses/`). The workflow runs there, so its state
 survives instance removal. `niwa watch decide` checks the caller first. It
-then stops the session for good and refuses on any sign of tampering (a
-symlink, a hard link, or a file type other than a regular file). Next it
+refuses on any sign of tampering (a symlink, a hard link, or a file type
+other than a regular file) before it stops the session for good, and again
+after. Next it
 copies the session directories into a fresh `decided/` store, so no koto
 verb runs against a store the session could write. Even the waiting check
 runs `koto status` on a snapshot of `live/`, never on `live/` itself. There it records a
@@ -519,8 +520,11 @@ decide` command.
   4. Stop the session and confirm no process remains that has its working
      directory or any open file inside the instance or `live/`, killing the
      session's whole process group first; when that can't be confirmed,
-     refuse (`stop-unconfirmed`) and record nothing.
-  5. Check the store for tampering.
+     refuse (`stop-unconfirmed`) and record nothing. Before the stop, the
+     step 5 check runs once on the running session, so tampering already
+     there refuses (`store-tampered`) with the session left running and
+     nothing recorded.
+  5. Check the store for tampering, on the stopped session.
   6. Copy `live/` to `decided/`, opening each file without following links
      and stopping at 4096 files or 64 MiB, then run the tamper check again
      on the copy, the existing-answer refusal included, so nothing changed
