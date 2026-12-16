@@ -3,6 +3,8 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -167,5 +169,71 @@ func TestApplyProvisionedSettings_ALinkLosesTheRecordAndStays(t *testing.T) {
 	}
 	if _, ok := provisionedEntry(t, f.instanceRoot, path); ok {
 		t.Error("the apply carried a record for a link")
+	}
+}
+
+// A link swapped in for the file while the unchanged-file check runs is
+// never judged niwa's. The path is swapped, by atomic renames, between a
+// regular file holding other bytes and a link to a file holding the
+// recorded ones, so at any moment it is one or the other and neither may
+// pass: the regular file's bytes don't match, and the link is a link. A
+// check that looks at the path and then hashes it again by name can see the
+// regular file first and hash the link's target second.
+func TestProvisionedSettingsUnchanged_ALinkSwappedInIsNeverJudgedNiwas(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.local.json")
+	target := filepath.Join(t.TempDir(), "settings.local.json")
+	if err := os.WriteFile(target, []byte(provisionedSettingsBytes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := HashBytes([]byte(provisionedSettingsBytes))
+	other := []byte("{}\n")
+	if err := os.WriteFile(path, other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var stop atomic.Bool
+	var swaps atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		regular := filepath.Join(dir, "regular.tmp")
+		link := filepath.Join(dir, "link.tmp")
+		for !stop.Load() {
+			if err := os.WriteFile(regular, other, 0o644); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.Rename(regular, path); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Error(err)
+				return
+			}
+			if err := os.Rename(link, path); err != nil {
+				t.Error(err)
+				return
+			}
+			swaps.Add(1)
+		}
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	checks := 0
+	for time.Now().Before(deadline) {
+		checks++
+		if provisionedSettingsUnchanged(path, want) {
+			stop.Store(true)
+			wg.Wait()
+			t.Fatalf("a link swapped in for the pre-warmed file was judged niwa's (check %d, %d swaps)", checks, swaps.Load())
+		}
+	}
+	stop.Store(true)
+	wg.Wait()
+	if swaps.Load() == 0 {
+		t.Fatalf("the path was never swapped in %d checks", checks)
 	}
 }

@@ -1,11 +1,9 @@
-package watch
+package workspace
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 const provisionedTestSettings = "{\n  \"enabledPlugins\": {\n    \"tool@market\": true\n  }\n}\n"
@@ -15,7 +13,7 @@ const provisionedTestSettings = "{\n  \"enabledPlugins\": {\n    \"tool@market\"
 func provisionedInstance(t *testing.T) string {
 	t.Helper()
 	inst := t.TempDir()
-	if err := workspace.SaveState(inst, &workspace.InstanceState{SchemaVersion: workspace.SchemaVersion}); err != nil {
+	if err := SaveState(inst, &InstanceState{SchemaVersion: SchemaVersion}); err != nil {
 		t.Fatalf("SaveState: %v", err)
 	}
 	return inst
@@ -34,13 +32,13 @@ func writeProvisionedSettings(t *testing.T, inst, content string) string {
 }
 
 // provisionedEntries returns the managed entries recorded for path.
-func provisionedEntries(t *testing.T, inst, path string) []workspace.ManagedFile {
+func provisionedEntries(t *testing.T, inst, path string) []ManagedFile {
 	t.Helper()
-	state, err := workspace.LoadState(inst)
+	state, err := LoadState(inst)
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
 	}
-	var out []workspace.ManagedFile
+	var out []ManagedFile
 	for _, mf := range state.ManagedFiles {
 		if mf.Path == path {
 			out = append(out, mf)
@@ -61,7 +59,7 @@ func TestRecordProvisionedSettings_RecordsTheBytesItHoldsNow(t *testing.T) {
 			t.Fatalf("RecordProvisionedSettings: %v", err)
 		}
 		got := provisionedEntries(t, inst, p)
-		if len(got) != 1 || got[0].ContentHash != workspace.HashBytes([]byte(provisionedTestSettings)) {
+		if len(got) != 1 || got[0].ContentHash != HashBytes([]byte(provisionedTestSettings)) {
 			t.Fatalf("call %d: managed entries %+v; want one with the file's hash", i+1, got)
 		}
 	}
@@ -73,12 +71,12 @@ func TestRecordProvisionedSettings_RecordsTheBytesItHoldsNow(t *testing.T) {
 func TestRecordProvisionedSettings_TakesTheNewInstancesBytes(t *testing.T) {
 	inst := provisionedInstance(t)
 	p := writeProvisionedSettings(t, inst, provisionedTestSettings)
-	state, err := workspace.LoadState(inst)
+	state, err := LoadState(inst)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.ManagedFiles = append(state.ManagedFiles, workspace.ManagedFile{Path: p, ContentHash: workspace.HashBytes([]byte("{}\n"))})
-	if err := workspace.SaveState(inst, state); err != nil {
+	state.ManagedFiles = append(state.ManagedFiles, ManagedFile{Path: p, ContentHash: HashBytes([]byte("{}\n"))})
+	if err := SaveState(inst, state); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,7 +84,7 @@ func TestRecordProvisionedSettings_TakesTheNewInstancesBytes(t *testing.T) {
 		t.Fatalf("RecordProvisionedSettings: %v", err)
 	}
 	got := provisionedEntries(t, inst, p)
-	if len(got) != 1 || got[0].ContentHash != workspace.HashBytes([]byte(provisionedTestSettings)) {
+	if len(got) != 1 || got[0].ContentHash != HashBytes([]byte(provisionedTestSettings)) {
 		t.Fatalf("managed entries %+v; want one with the file's current hash", got)
 	}
 }
@@ -101,7 +99,7 @@ func TestRecordProvisionedSettings_RecordsNothingItCantVouchFor(t *testing.T) {
 		if err := RecordProvisionedSettings(inst); err != nil {
 			t.Fatalf("RecordProvisionedSettings: %v", err)
 		}
-		state, err := workspace.LoadState(inst)
+		state, err := LoadState(inst)
 		if err != nil {
 			t.Fatal(err)
 		}
