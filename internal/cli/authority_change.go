@@ -90,6 +90,13 @@ level already the one asked for changes nothing, prints "no change", records
 nothing and wakes nothing. The change applies at once: niwa authority check
 reads it on its next call.
 
+When the root copy is written and the instance's copy can't be, the change
+still stands and the session is still told, and a line says the instance copy
+wasn't written. niwa authority check and the gate read the instance copy, so
+until it is written they answer from the old authority. Running the same
+command again changes nothing in the root copy and writes the root copy over
+the stale instance copy, printing "instance copy repaired".
+
 The session is then told: niwa stops it if it is idle or waiting on a person,
 and wakes it with a notice of the change, as niwa retask would, in the same
 session. "notice delivered" means it was told. "notice pending: <word>" means
@@ -150,8 +157,9 @@ const (
 var repairAuthorityInstanceCopyFunc = workspace.RepairAuthorityInstanceCopy
 
 // repairInstanceCopy puts the instance's copy of the record back in step
-// with the root copy, for a call that changed nothing. nil when the two
-// already matched or the root copy can't be used (the change path reports
+// with the root copy, for a call that changed nothing. Unwritten when the
+// write fails or the record's lock is busy; nil when the two already
+// matched or the root copy can't be used (the change path reports
 // a record it can't use itself).
 func repairInstanceCopy(root, instancePath, dispatchID string) *instanceCopyDoc {
 	repaired, err := repairAuthorityInstanceCopyFunc(root, instancePath, dispatchID)
@@ -161,6 +169,10 @@ func repairInstanceCopy(root, instancePath, dispatchID string) *instanceCopyDoc 
 		return &instanceCopyDoc{State: instanceCopyUnwritten, Problem: instanceErr.Err.Error()}
 	case err == nil && repaired:
 		return &instanceCopyDoc{State: instanceCopyRepaired}
+	case errors.Is(err, workspace.ErrAuthorityRecordBusy):
+		// Whether the copies differ is unknown, so the retry says the
+		// repair didn't run rather than passing as a plain no change.
+		return &instanceCopyDoc{State: instanceCopyUnwritten, Problem: "another niwa command held the record's lock past the wait, so the instance copy wasn't checked"}
 	}
 	return nil
 }
@@ -175,7 +187,7 @@ func printInstanceCopy(out io.Writer, d *instanceCopyDoc) {
 		fmt.Fprintln(out, "instance copy repaired from the workspace root's copy")
 		return
 	}
-	fmt.Fprintf(out, "instance copy not written (%s); the change stands in the workspace root's copy, and running the command again repairs it\n", d.Problem)
+	fmt.Fprintf(out, "instance copy not written (%s); the change stands in the workspace root's copy, but niwa authority check and the gate read the instance copy until it is written: run the command again to repair it\n", d.Problem)
 }
 
 type authorityChangedDoc struct {
