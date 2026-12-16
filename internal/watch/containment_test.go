@@ -13,6 +13,15 @@ import (
 	"time"
 )
 
+// reviewSandboxStanza is the sandbox stanza a sandboxed review of inst
+// carries: the no-egress stanza with the filesystem block that denies the
+// instance's .niwa/ to Bash.
+func reviewSandboxStanza(inst string) map[string]any {
+	s := noEgressSandboxStanza()
+	s["filesystem"] = reviewFilesystemStanza(inst)
+	return s
+}
+
 // readSettings reads and parses an instance's .claude/settings.json.
 func readSettings(t *testing.T, inst string) map[string]any {
 	t.Helper()
@@ -246,7 +255,7 @@ func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
 	// A sandbox doc with all hard-deny hooks but no defaultMode / auto-allow: valid as
 	// hard-deny, rejected as ask.
 	base := map[string]any{
-		"sandbox":     noEgressSandboxStanza(),
+		"sandbox":     reviewSandboxStanza("/inst"),
 		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
@@ -261,7 +270,7 @@ func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
 
 	// Add defaultMode but still no auto-allow -> still rejected as ask.
 	withMode := map[string]any{
-		"sandbox":     noEgressSandboxStanza(),
+		"sandbox":     reviewSandboxStanza("/inst"),
 		"permissions": sandboxedPermissions("default"),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", true)},
@@ -273,7 +282,7 @@ func TestVerifyReviewSettings_RequiresAskPostureBits(t *testing.T) {
 
 	// Full ask-posture doc verifies.
 	full := map[string]any{
-		"sandbox":     noEgressSandboxStanza(),
+		"sandbox":     reviewSandboxStanza("/inst"),
 		"permissions": sandboxedPermissions("default"),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), autoAllowHook(), fsGuardHook("/inst", true)},
@@ -451,7 +460,7 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 	}
 	// A sandbox doc that has every other hook but not the post-guard -> reject.
 	noGuard := map[string]any{
-		"sandbox":     noEgressSandboxStanza(),
+		"sandbox":     reviewSandboxStanza("/inst"),
 		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			"PreToolUse": []any{sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},
@@ -466,7 +475,7 @@ func TestVerifyReviewSettings_RequiresPostGuard(t *testing.T) {
 // missing the egress-deny hook (WebFetch/WebSearch/MCP would be reachable).
 func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 	noEgress := map[string]any{
-		"sandbox":     noEgressSandboxStanza(),
+		"sandbox":     reviewSandboxStanza("/inst"),
 		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), fsGuardHook("/inst", false)},
@@ -485,7 +494,7 @@ func TestVerifyReviewSettings_RequiresEgressDeny(t *testing.T) {
 // the filesystem-guard hook (Write/Edit/NotebookEdit could escape the instance).
 func TestVerifyReviewSettings_RequiresFSGuard(t *testing.T) {
 	noFSGuard := map[string]any{
-		"sandbox":     noEgressSandboxStanza(),
+		"sandbox":     reviewSandboxStanza("/inst"),
 		"permissions": sandboxedPermissions(""),
 		"hooks": map[string]any{
 			// Has the post-guard, session-reach deny, and egress-deny hooks, but not
@@ -508,7 +517,7 @@ func TestVerifyReviewSettings_RejectsRelaxations(t *testing.T) {
 	// Build a valid sandbox doc, then relax one field at a time.
 	base := func() map[string]any {
 		return map[string]any{
-			"sandbox":     noEgressSandboxStanza(),
+			"sandbox":     reviewSandboxStanza("/inst"),
 			"permissions": sandboxedPermissions(""),
 			"hooks": map[string]any{
 				"PreToolUse": []any{postGuardHook(), sessionReachDenyHook(), sessionCommandDenyHook(), mcpDenyHook(), mcpResourceDenyHook(), egressDenyHook(), fsGuardHook("/inst", false)},

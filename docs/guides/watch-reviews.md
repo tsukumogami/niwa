@@ -663,6 +663,20 @@ review instance either asks you for approval in `claude agents` or is
 denied outright. The staged line says which. Approval needs Claude Code to
 trust the instance, which niwa grants itself when it can.
 
+Some writes inside the instance are refused outright, never asked about: the
+instance's own `.claude/` and `.mcp.json`, which Claude Code loads as the
+session's settings, and its `.niwa/`, where niwa keeps its records of the
+instance. `.niwa/instance.json` lists the files niwa wrote with their hashes,
+and the removal rule trusts that list when it decides whether a discard keeps
+the instance, so a session that could write it could make its own work pass
+as niwa's. The filesystem guard refuses Write and Edit there, comparing paths
+without regard to case and through symlinks, and refuses any file with a
+second hard link. With the sandbox on, the review's settings also deny
+`<instance>/.niwa` to Bash. A document session gets the same deny alongside
+its koto store. niwa writes `.niwa/` only from its own process, outside the
+session: provisioning and staging record its files there, and so do the
+commands that keep the removal rule's records.
+
 In both modes the review session carries hooks that refuse the tools that
 reach other sessions and the commands that drive sessions (`niwa retask`,
 `niwa resume`, `claude --resume`, `claude rm` and others). With
