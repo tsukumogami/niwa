@@ -18,8 +18,9 @@ decision: |
   GraphQL query and reads each changed document in one more, taking only its
   status line and its merged pull request's head. Staging reuses the review
   path and adds one write path, a per-handle koto store outside the
-  instance. `niwa watch decide` checks the caller, stops the session, copies
-  the store out of the session's reach, and records the decision and the
+  instance. `niwa watch decide` checks the caller, checks the store for
+  tampering, stops the session, checks it again, copies the store out of
+  the session's reach, and records the decision and the
   answer to the waiting question there. An eligible coordinator is found by
   matching the merged pull request's head against launch-record instances.
 rationale: |
@@ -833,10 +834,12 @@ accepting.
 
 **The decision command trusts nothing the session wrote in place.** `niwa
 watch decide` runs uncontained as the developer. It checks the caller
-against the staged record before anything else. It stops the session and
-confirms no process is left in the instance, so nothing can swap a file
-between the check and the copy. It then refuses on a symlink, a hard link
-or any non-regular file in the store. It copies regular files without
+against the staged record before anything else. It refuses on a symlink,
+a hard link or any non-regular file in the store while the session still
+runs, so tampering already there doesn't stop it. Then it stops the
+session and confirms no process is left in the instance, so nothing can
+swap a file between the check and the copy, and refuses on the same signs
+again. It copies regular files without
 following links, up to 4096 files and 64 MiB, into a fresh `decided/` store
 and runs koto there with a fixed environment, so a session-planted koto
 config or workflow file can't change what decide executes. If koto can't

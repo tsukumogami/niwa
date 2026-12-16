@@ -1050,8 +1050,9 @@ one of these words, as the `reason` of a `niwa.refusal/v1` document under
 | `already-decided` | The document was decided already | Nothing; see below |
 
 A `store-tampered` refusal for tampering that is already there when decide
-starts comes before the stop: the session keeps running, the record is left
-as it is, and the message says the session was left running. A refusal after
+starts comes before the stop, and so does a `copy-limit` refusal for a
+`live/` already over 4096 entries: the session keeps running, the record is
+left as it is, and the message says the session was left running. A refusal after
 the stop (`store-tampered`, `copy-limit` or `koto-failed`) removes the partial
 `decided/` and export, and leaves the record undecided. The session stays
 stopped, and the message says so. Running decide on a handle that's already decided
