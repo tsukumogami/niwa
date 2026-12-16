@@ -690,7 +690,7 @@ func TestPruneStagedRecords_InstanceLockHeld_KeepsRecord(t *testing.T) {
 	installFakeInstanceLock(t, &lock)
 
 	var out bytes.Buffer
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
 	if len(*destroyed) != 0 {
 		t.Errorf("destroyed %v while the locks were held", *destroyed)
@@ -725,7 +725,7 @@ func TestPruneStagedRecords_InstanceLockHeld_KeepsRecord(t *testing.T) {
 	// With the lock free, the next pass discards the dead review and keeps the
 	// live stale one, record and instance, while its session is live.
 	lock.errFor = nil
-	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+	pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 	if handles, _ := watch.ListStagedHandles(root); len(handles) != 1 || handles[0] != recs[1].Handle {
 		t.Errorf("records left after a free pass: %v, want only the live stale review %s", handles, recs[1].Handle)
 	}
@@ -753,7 +753,7 @@ func TestPruneStagedRecords_HoldsInstanceLockThroughDiscard(t *testing.T) {
 		}
 		t.Cleanup(func() { destroyInstanceFunc = origDestroy })
 
-		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{})
+		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
 		// Liveness is read twice per record: once by the prune, to decide the
 		// discard, and once by the discard, for the removal rule. Both reads
@@ -791,7 +791,7 @@ func TestPruneStagedRecords_HoldsInstanceLockThroughDiscard(t *testing.T) {
 		}}
 		installFakeInstanceLock(t, &lock)
 
-		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{})
+		pruneStagedRecords(context.Background(), &bytes.Buffer{}, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 
 		if lock.releases != len(recs) {
 			t.Errorf("released %d times, want %d", lock.releases, len(recs))
@@ -885,7 +885,7 @@ func lockPathCases() []lockPathCase {
 			destroyed := stubDestroyAll(t)
 			installFakeInstanceLock(t, &fakeInstanceLock{errFor: func(string) error { return lockErr }})
 			var out bytes.Buffer
-			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{})
+			pruneStagedRecords(context.Background(), &out, root, &fakeFreshnessClient{}, map[string]bool{}, nil)
 			handles, _ := watch.ListStagedHandles(root)
 			return nil, out.String(), len(*destroyed) == len(recs) && len(handles) == 0
 		}},

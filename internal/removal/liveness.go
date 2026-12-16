@@ -111,8 +111,10 @@ func ReadLiveness(_ context.Context, env LivenessEnv, u LivenessUnit, procs *Lis
 	switch verdict {
 	case SessionGone:
 		r.Liveness = LivenessGone
-		if _, recorded := InstanceHasRecordedSession(env.Home, env.LookupEnv, env.IdleGrace, u.InstancePath, env.Now); recorded || InstanceHasLiveJob(env.JobsDir, u.InstancePath) {
-			r.Liveness, r.Reason = LivenessLive, "a worker is still rooted in the instance"
+		if InstanceHasLiveJob(env.JobsDir, u.InstancePath) {
+			r.Liveness, r.Reason = LivenessLive, RootedReason("")
+		} else if why, recorded := InstanceHasRecordedSession(env.Home, env.LookupEnv, env.IdleGrace, u.InstancePath, env.Now); recorded {
+			r.Liveness, r.Reason = LivenessLive, RootedReason(why)
 		}
 	case SessionLive:
 		r.Liveness = LivenessLive
@@ -123,6 +125,18 @@ func ReadLiveness(_ context.Context, env LivenessEnv, u LivenessUnit, procs *Lis
 		r.Tree, r.TreeEvidence = readTree(procs, u.InstancePath)
 	}
 	return r
+}
+
+// RootedReason is the reason a unit is kept live because a worker may be
+// rooted in its instance: the records guard's own reason when it gave one --
+// an agent's store niwa can't find, or an agent whose records can't say a
+// session is over -- and the plain rooted worker otherwise. Without it, a
+// unit kept on a store niwa can't read would claim a worker it never saw.
+func RootedReason(guardReason string) string {
+	if guardReason != "" {
+		return guardReason
+	}
+	return "a worker is still rooted in the instance"
 }
 
 // readTree reads an instance's tree from one listing. The removal rule's
@@ -300,16 +314,78 @@ func InstanceHasLiveJob(jobsDir, instancePath string) bool {
 	return false
 }
 
+// InstanceHasJobBesides reports whether a Claude Code job rooted inside
+// instancePath belongs to a session other than the stopped ones named, and
+// gives the reason when one does. It is InstanceHasLiveJob for a unit whose
+// own stopped sessions keep their job entries: their jobs are expected, and
+// any other job there is a worker still rooted in the instance. A job entry
+// that records no session id is matched to a named session by its
+// directory's name, the leading slice of the id Claude Code names it by.
+//
+// An empty jobsDir or instancePath, or a jobs tree that can't be read, finds
+// none, as InstanceHasLiveJob does; the caller has read each named session's
+// own entry already.
+func InstanceHasJobBesides(jobsDir, instancePath string, stopped []string) bool {
+	if jobsDir == "" || instancePath == "" {
+		return false
+	}
+	instance := filepath.Clean(instancePath)
+	entries, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		js, ok := jobstate.Decode(filepath.Join(jobsDir, e.Name(), "state.json"))
+		if !ok || js.Cwd == "" || !PathWithin(filepath.Clean(js.Cwd), instance) {
+			continue
+		}
+		if !jobOfAny(e.Name(), js.SessionID, stopped) {
+			return true
+		}
+	}
+	return false
+}
+
+// jobOfAny reports whether the job entry in directory dir, recording
+// session id recorded (possibly empty), is the job of one of ids.
+func jobOfAny(dir, recorded string, ids []string) bool {
+	for _, id := range ids {
+		switch {
+		case recorded != "":
+			if recorded == id {
+				return true
+			}
+		case dir != "" && strings.HasPrefix(id, dir):
+			return true
+		}
+	}
+	return false
+}
+
 // NewProcessEnv is an Env that can take a process listing and nothing else:
 // the filtered PATH and lsof resolved as NewEnv resolves them, with no git, no
 // scratch directory and no credential read. The session watcher takes its
 // one listing a pass through it.
 func NewProcessEnv(pathEnv, root string) *Env {
 	canonRoot := canonical(root)
-	dirs := filterPATH(pathEnv, canonRoot)
 	return &Env{
 		Root: canonRoot,
-		PATH: strings.Join(dirs, string(os.PathListSeparator)),
-		Lsof: lookIn(dirs, "lsof", canonRoot),
+		PATH: FilteredPATH(pathEnv, root),
+		Lsof: lookIn(filterPATH(pathEnv, canonRoot), "lsof", canonRoot),
 	}
+}
+
+// FilteredPATH is pathEnv as the removal pass searches it for root: every
+// entry filterPATH keeps, against root canonicalized as NewProcessEnv does,
+// joined with the list separator. It is empty when no entry survives.
+//
+// The workspace's configured commands ([session.on_reap] and
+// [session.before_remove]) take their PATH from here too, so a program the
+// pass wouldn't start can't stand in for one a command names, and a later
+// change to the filter reaches both.
+func FilteredPATH(pathEnv, root string) string {
+	return strings.Join(filterPATH(pathEnv, canonical(root)), string(os.PathListSeparator))
 }

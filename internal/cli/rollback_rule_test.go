@@ -205,7 +205,11 @@ func TestWatchRollbackRule_AFailureAfterTheLaunchKeepsTheInstanceAndRecordsTheHe
 	}
 }
 
-func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndSaysTheHeadWontBeStagedAgain(t *testing.T) {
+// A failed launch produced no session, so the head stays unrecorded for a
+// later pass to retry (issue 927), and the rule leaves out the pull-request
+// clone, as niwa destroy does: with nothing else in the instance, it is
+// removed (issue 980).
+func TestWatchRollbackRule_ALaunchFailureRemovesAPRCloneOnlyInstanceAndLeavesTheHeadUnrecorded(t *testing.T) {
 	root, _ := setupWatchCharEnv(t)
 	fakes := installWatchCharFakes(t)
 	destroyInstanceFunc = realDestroyInstance // installWatchCharFakes restores the original
@@ -223,22 +227,21 @@ func TestWatchRollbackRule_ALaunchFailureKeepsTheInstanceAndSaysTheHeadWontBeSta
 		t.Fatal("stageReview succeeded, want the launch error")
 	}
 	inst := fakes.provisioned.path
-	if _, serr := os.Stat(filepath.Join(inst, watch.DefaultCloneRelDir, ".git")); serr != nil {
-		t.Fatalf("pr-clone is gone after the rollback (%v); the rule keeps a pr-clone holding a commit no remote holds", serr)
-	}
-	assertInstanceListed(t, root, inst)
+	assertInstanceGone(t, inst)
 	out := stdout.String() + stderr.String() + err.Error()
-	for _, want := range []string{"repository", watch.DefaultCloneRelDir, "won't be staged again"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("rollback output does not say %q:\n%s", want, out)
-		}
+	if strings.Contains(out, "niwa: kept "+filepath.Base(inst)) {
+		t.Errorf("rollback output names the instance as kept:\n%s", out)
 	}
+	if strings.Contains(out, "won't be staged again") {
+		t.Errorf("rollback output says the head won't be staged again:\n%s", out)
+	}
+	assertRefusedLaunchKept(t, err, watchCharHeadSHA, "")
 	handled, herr := watch.LoadHandledSet(root)
 	if herr != nil {
 		t.Fatal(herr)
 	}
-	if got := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; got != watchCharHeadSHA {
-		t.Errorf("handled set records %q for the PR, want its head %s", got, watchCharHeadSHA)
+	if got := handled[watch.HandledIdentity(watchCharPR.Owner, watchCharPR.Repo, watchCharPR.Number)]; got != "" {
+		t.Errorf("handled set records %q for the PR, want nothing so a later pass retries it", got)
 	}
 }
 

@@ -142,6 +142,13 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			SessionID:     watchCharSessionID,
 			ShortID:       watchCharShortID,
 			ReapKey:       watchContinueReapKey,
+			// The order fields as a stage writes them, matching the pass
+			// fixture's search listing, so a pass's prune finds nothing to
+			// refresh and a test that a pass leaves the record alone still
+			// sees every byte unchanged.
+			Source:    watch.SourceGitHub,
+			CreatedAt: "2026-01-01T00:00:00Z",
+			State:     watch.StateFresh,
 		},
 	}
 	if mod != nil {
@@ -192,6 +199,13 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 		}
 		if h := f.githubHandler(); h != nil {
 			h(w, r)
+			return
+		}
+		// Without a test's own handler, the new head is an ordinary push on
+		// top of the dispatched one, so the continuation goes ahead.
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":"ahead"}`)
 			return
 		}
 		t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
@@ -333,7 +347,7 @@ func (f *watchContinueFixture) calls(t *testing.T) [][]string {
 
 // wantWake is the only argv a continuation may hand the binary.
 func (f *watchContinueFixture) wantWake() []string {
-	return []string{"--bg", "--resume", watchCharSessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)}
+	return []string{"--bg", "--resume", watchCharSessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)}
 }
 
 // assertNothingDone checks no stop, fetch or wake happened and the staged

@@ -45,11 +45,12 @@ func theRetaskWorkerSetsAHoldWithReason(ctx context.Context, reason string) (con
 }
 
 func iClearTheRetaskWorkersHoldFromOutside(ctx context.Context) (context.Context, error) {
-	s, rs, err := retaskState(ctx)
+	_, rs, err := retaskState(ctx)
 	if err != nil {
 		return ctx, err
 	}
-	return ctx, runNiwa(s, s.workspaceRoot, "niwa wait clear --session "+rs.sessionID)
+	// niwa wait clear places its caller: a person's clear runs at a terminal.
+	return runAtATerminalTypingTheCode(ctx, "niwa wait clear --session "+rs.sessionID, "", nil)
 }
 
 func theRetaskWorkersHoldIsGone(ctx context.Context) error {

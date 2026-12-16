@@ -82,6 +82,13 @@ type MaterializeContext struct {
 	DiscoveredEnv  *DiscoveredEnv                  // auto-discovered env files, may be nil
 	RepoIndex      map[string]string               // repo name -> on-disk path, for marketplace resolution
 
+	// ReviewEnv is set when the instance is one niwa watch stages a review in.
+	// Env resolution then yields only config.ReviewInstanceEnvAllowlist names
+	// (reviewEnvKeep), a promote of any other name is skipped before it is
+	// looked up, so it can't trip strict mode, and EnvMaterializer writes no
+	// env-output file at all.
+	ReviewEnv bool
+
 	// Context is the run's context, which the settings document's release
 	// lookup for a github marketplace runs under. nil reads as
 	// context.Background().
@@ -273,6 +280,8 @@ func (h *HooksMaterializer) Materialize(ctx *MaterializeContext) ([]string, erro
 					}
 				}
 
+				// The repo's own project .claude, not Claude Code's config
+				// directory, so CLAUDE_CONFIG_DIR doesn't apply.
 				targetDir := filepath.Join(ctx.RepoDir, ".claude", "hooks", event)
 				target := filepath.Join(targetDir, localRename(filepath.Base(scriptPath)))
 
@@ -450,6 +459,10 @@ type WorktreeDelegation struct {
 // hooks (BuildSettingsConfig.NiwaBin).
 const niwaBinEnv = "NIWA_BIN"
 
+// NiwaBinEnv is niwaBinEnv, for the review settings check in internal/watch,
+// which keeps it in a review instance's settings env.
+const NiwaBinEnv = niwaBinEnv
+
 // worktreeFromHookCommand returns the hook command string Claude invokes for
 // the per-repo WorktreeCreate/WorktreeRemove hooks.
 func worktreeFromHookCommand(niwaPath string) string {
@@ -490,6 +503,13 @@ func worktreeFromHookCommand(niwaPath string) string {
 // The path is slash-normalized so the emitted JSON is stable across platforms.
 // See DESIGN-niwa-default-worktree.md Decision 7.
 func guardedNiwaHookCommand(niwaPath, suffix string) string {
+	return GuardedNiwaHookCommand(niwaPath, suffix)
+}
+
+// GuardedNiwaHookCommand is guardedNiwaHookCommand, for a hook niwa puts in a
+// settings document other than a materialized file: one that, like those,
+// outlives the niwa that wrote it.
+func GuardedNiwaHookCommand(niwaPath, suffix string) string {
 	normalized := filepath.ToSlash(niwaPath)
 	return "command -v niwa >/dev/null 2>&1 && exec niwa " + suffix +
 		"; exec " + shellSingleQuote(normalized) + " " + suffix
@@ -1267,10 +1287,28 @@ func resolveClaudeEnvVars(ctx *MaterializeContext) (map[string]string, []SourceE
 		}
 		sources = append(sources, applyHostEnvTable(merged, nil, "claude.env", host.Claude)...)
 	}
+	if ctx.ReviewEnv {
+		merged = reviewEnvKeep(merged)
+	}
 	if len(merged) == 0 {
 		return nil, nil, nil
 	}
 	return merged, append(slices.Clip(ctx.SessionEnvSources), sources...), nil
+}
+
+// reviewEnvKeep returns the entries of env whose names are on
+// config.ReviewInstanceEnvAllowlist, as a new map, or nil when none are.
+func reviewEnvKeep(env map[string]string) map[string]string {
+	var kept map[string]string
+	for k, v := range env {
+		if config.ReviewInstanceEnvAllowed(k) {
+			if kept == nil {
+				kept = map[string]string{}
+			}
+			kept[k] = v
+		}
+	}
+	return kept
 }
 
 // resolveDeclaredEnvVars resolves one promote list plus one inline table into
@@ -1283,6 +1321,19 @@ func resolveClaudeEnvVars(ctx *MaterializeContext) (map[string]string, []SourceE
 // list of SourceEntry tuples describing the inputs that contributed bytes:
 // forwarded from ResolveEnvVars when any keys are promoted, plus inline vars.
 func resolveDeclaredEnvVars(ctx *MaterializeContext, label string, promote []string, vars config.EnvVarsTable) (map[string]string, []SourceEntry, error) {
+	if ctx.ReviewEnv {
+		// A review instance resolves only allowlisted names. Dropping the rest
+		// before the lookup keeps a withheld key from warning or tripping
+		// strict mode: its absence is by design, not a shortfall.
+		promote = slices.DeleteFunc(slices.Clone(promote), func(k string) bool { return !config.ReviewInstanceEnvAllowed(k) })
+		kept := config.EnvVarsTable{Values: map[string]config.MaybeSecret{}}
+		for k, v := range vars.Values {
+			if config.ReviewInstanceEnvAllowed(k) {
+				kept.Values[k] = v
+			}
+		}
+		vars = kept
+	}
 	if len(promote) == 0 && len(vars.Values) == 0 {
 		return nil, nil, nil
 	}
@@ -1559,7 +1610,7 @@ func (s *SettingsMaterializer) Materialize(ctx *MaterializeContext) ([]string, e
 	// deduped against a pr-body hook the workspace still declares itself.
 	prBodyHook := resolvePrBodyHook(ctx.Effective, hooks)
 
-	approvedMCP, err := repoMCPApprovals(ctx.Config, ctx.RepoName)
+	approvedMCP, err := repoMCPApprovals(ctx.Config, ctx.RepoName, ctx.ReviewEnv)
 	if err != nil {
 		return nil, fmt.Errorf("deciding which MCP servers the repository settings approve: %w", err)
 	}
@@ -1904,6 +1955,11 @@ func sourceForMaybeSecret(fallbackLocation string, ms config.MaybeSecret) Source
 // non-git tree -- where coverage cannot be confirmed -- is a fail-closed
 // refusal rather than a silent unprotected write.
 func (e *EnvMaterializer) Materialize(ctx *MaterializeContext) ([]string, error) {
+	// A review instance gets no env-output file in any format: the session
+	// needs none, and every one would hold the repo's whole resolved env.
+	if ctx.ReviewEnv {
+		return nil, nil
+	}
 	if err := e.runEnvExamplePrePass(ctx); err != nil {
 		return nil, err
 	}

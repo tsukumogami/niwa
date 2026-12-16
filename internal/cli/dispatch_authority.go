@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -37,15 +39,17 @@ var (
 	dispatchParentFromSet bool
 	dispatchNoDispatch    bool
 	dispatchMCPServers    []string
+	dispatchNoMCPServer   bool
 )
 
 const (
-	dispatchLevelFlagUsage = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
-	dispatchGrantFlagUsage = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
-	dispatchRoleFlagUsage  = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
-	dispatchNoDispatchHelp = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
-	dispatchMCPServerUsage = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
-	dispatchParentFromHelp = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
+	dispatchLevelFlagUsage   = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
+	dispatchGrantFlagUsage   = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
+	dispatchRoleFlagUsage    = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
+	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
+	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
+	dispatchMCPServerUsage   = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
+	dispatchParentFromHelp   = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
 // optionalStringValue is a string flag that records whether it was given, so
@@ -105,6 +109,9 @@ type dispatchAuthority struct {
 	// purpose is what the dispatch is for, nil when it has none: the
 	// --purpose value, or the parent entry's (lineage.ResolvePurpose).
 	purpose *lineage.Purpose
+	// reasons is the reason seam's answer for the resolved grant, one per
+	// authority (grantReasons). stampDispatchRecord writes it into the record.
+	reasons map[authority.Authority]authority.GrantReason
 }
 
 // purposeValue is the dispatch's purpose value, "" when it has none.
@@ -157,10 +164,15 @@ func checkMachineAuthority(gc *config.GlobalConfig, cfgPath string) error {
 // value as not set, which is right for config and wrong for a value someone
 // typed, so a given --level that is blank is refused rather than resolving to
 // the level ceiling.
+//
+// Every refusal here is a mistake on the command line alone, so each carries
+// the usage word under --json. Whether a well-formed name is one the policy
+// knows, or a level within the ceiling, is decided later by authority.Resolve
+// and keeps failed.
 func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (authority.Request, error) {
 	var req authority.Request
 	if levelSet && strings.TrimSpace(level) == "" {
-		return req, refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", "))
+		return req, dispatchUsage(refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", ")))
 	}
 	l, err := authority.ParseLevel(level)
 	if err != nil {
@@ -168,19 +180,19 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (
 		if errors.As(err, &uv) {
 			uv.Key = "--level"
 		}
-		return req, authorityRefusal{err}
+		return req, dispatchUsage(authorityRefusal{err})
 	}
 	req.Level = l
 	g, err := authority.ParseNameList(grants)
 	if err != nil {
-		return req, refuse("--grant: %v", err)
+		return req, dispatchUsage(refuse("--grant: %v", err))
 	}
 	for _, name := range g {
 		req.Grants = append(req.Grants, authority.Authority(name))
 	}
 	r, err := authority.ParseNameList(roles)
 	if err != nil {
-		return req, refuse("--role: %v", err)
+		return req, dispatchUsage(refuse("--role: %v", err))
 	}
 	req.Roles = r
 	return req, nil
@@ -250,6 +262,12 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	if req.MCPServers, req.MCPServersSet, err = parseMCPServerFlags(dispatchMCPServers); err != nil {
 		return nil, err
 	}
+	if dispatchNoMCPServer {
+		if req.MCPServersSet {
+			return nil, dispatchUsage(refuse("--no-mcp-server and --mcp-server can't be used together: --no-mcp-server holds no tool server and --mcp-server names some"))
+		}
+		req.MCPServers, req.MCPServersSet = []string{}, true
+	}
 	resolved, err := authority.Resolve(policy, req)
 	if err != nil {
 		return nil, authorityRefusal{err}
@@ -287,6 +305,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 			return nil, authorityRefusal{err}
 		}
 	}
+	auth.reasons = grantReasons(policy, req, auth.resolved.Grant)
 	// A caller whose session isn't verified holds none, and its parent
 	// session is recorded as stripped rather than as the session it named:
 	// that name is what couldn't be trusted.
@@ -328,8 +347,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 // The instance's newest mapping is read only when --parent-from was not
 // given, since the rules don't consult it then. The mapping keyed by the
 // variable's value is read only at the workspace root (the working directory
-// in no instance, no --parent-from) and only when the value is a lowercase
-// UUID, the only key shape the store accepts.
+// in no instance) and only when the value is a lowercase UUID, the only key
+// shape the store accepts. With --parent-from it names no parent; it is read
+// only so an anchor can be compared with a key-bound caller's own dispatch.
 //
 // The parent's lineage entry is read by whichever parent dispatch id
 // resolved: the dispatcher's record or the root mapping. An entry that is
@@ -345,22 +365,26 @@ func gatherLineageInputs(workspaceRoot, sessionVar string, cwdInstance workspace
 		DeclaredPrincipal:  declaredPrincipal,
 	}
 	switch {
-	case dispatchParentFromSet:
 	case cwdInInstance:
-		in.NewestMappedSession = newestMappedSession(workspaceRoot, cwdInstance.Instance)
+		if !dispatchParentFromSet {
+			in.NewestMappedSession = newestMappedSession(workspaceRoot, cwdInstance.Instance)
+		}
 	// workspace.ValidSessionID is the store's lowercase-UUID key shape, not
 	// the looser calling-session shape lineage.Resolve accepts for the link.
+	// With --parent-from the mapping is still read, so lineage.Resolve can
+	// tell an anchor naming a key-bound caller's own dispatch from any other.
 	case workspace.ValidSessionID(sessionVar):
 		if m, err := workspace.ReadSessionMapping(workspaceRoot, sessionVar); err == nil {
 			in.RootMappedDispatch = m.DispatchID
 		}
 	}
-	// A record's parent id is set only for the cwd and --parent-from rows,
-	// and the root mapping is read only when neither applies, so at most one
-	// of the two names the parent dispatch. lineage.Resolve checks the entry
-	// it gets is the parent link's.
+	// A record's parent id is set only for the cwd and --parent-from rows.
+	// The root mapping names the parent dispatch only when neither applies:
+	// with --parent-from the parent is the anchor's, or none when the anchor
+	// has no record. lineage.Resolve checks the entry it gets is the parent
+	// link's.
 	parentDispatch := parentID
-	if parentDispatch == "" {
+	if parentDispatch == "" && !dispatchParentFromSet {
 		parentDispatch = in.RootMappedDispatch
 	}
 	in.ParentEntry = readParentEntry(workspaceRoot, parentDispatch)
@@ -511,7 +535,7 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	holdsNone := func(reason string) *authority.DispatcherCap {
 		none := &authority.DispatcherCap{Stripped: reason}
 		if anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance); anchored != nil && anchored.WithheldBy != "" {
-			none.WithheldBy, none.WithheldSource = anchored.WithheldBy, anchored.WithheldSource
+			none.WithheldBy, none.WithheldSource, none.WithheldByInstance, none.WithheldWord = anchored.WithheldBy, anchored.WithheldSource, true, anchored.WithheldWord
 		}
 		return none
 	}
@@ -551,16 +575,16 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 func (c callerSession) atRoot(root string) callerSession {
 	c.rooted = true
 	c.RootAgent = c.Marker != "" || c.Key != ""
-	anc := callerAncestry{}
+	anc := callerplace.AncestryVerdict{}
 	if !c.RootAgent {
-		anc = readCallerAncestry()
-		c.RootAgent = anc.Verdict != ancestryNone
+		anc = callerplace.Ancestry()
+		c.RootAgent = anc.Verdict != callerplace.AncestryNone
 	}
 	if !c.RootAgent {
 		return c
 	}
 	if c.Key != "" {
-		id, reason := callerKeySession(root, c.Key)
+		id, reason := callerplace.KeySession(root, c.Key)
 		c.KeySession = id
 		if id == "" {
 			c.RootReason = reason + "; " + callerWayOut
@@ -579,12 +603,12 @@ func (c callerSession) atRoot(root string) callerSession {
 		case legacy == "":
 			c.RootReason = why
 		case mappingHasNoKey(root, legacy):
-			c.RootReason = fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", legacy)
+			c.RootReason = legacySessionReason(root, legacy)
 		default:
-			_, reason := callerKeySession(root, "")
+			_, reason := callerplace.KeySession(root, "")
 			c.RootReason = reason + "; " + callerWayOut
 		}
-	case anc.Verdict == ancestryAgent:
+	case anc.Verdict == callerplace.AncestryAgent:
 		c.RootReason = fmt.Sprintf("no agent variable is set, but this runs in an agent session (%s) and no caller key is set, so niwa can't verify which session is calling; %s", anc.Detail, callerWayOut)
 	default:
 		c.RootReason = fmt.Sprintf("niwa can't read this process's ancestors to tell an agent session from a terminal (%s), so it counts this as an agent session, and no caller key is set; %s", anc.Detail, callerWayOut)
@@ -597,6 +621,18 @@ func (c callerSession) atRoot(root string) callerSession {
 func mappingHasNoKey(root, sessionID string) bool {
 	m, err := workspace.ReadSessionMapping(root, sessionID)
 	return err == nil && m.CallerKeySHA256 == ""
+}
+
+// legacySessionReason says why sessionID, dispatched before the binding,
+// holds none at the root, and the ways out. Inside an instance the
+// instance's own record caps a dispatch, with no caller key involved, so
+// when its mapping names one the reason points there first.
+func legacySessionReason(root, sessionID string) string {
+	inside := ""
+	if m, err := workspace.ReadSessionMapping(root, sessionID); err == nil && m.InstancePath != "" && filepath.IsAbs(m.InstancePath) {
+		inside = fmt.Sprintf("run niwa dispatch from inside its instance %s, where that instance's record caps the child, ", m.InstancePath)
+	}
+	return fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it at the workspace root; %srestart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", sessionID, inside)
 }
 
 // verifiedCallerSession is the session a keyless caller's session record
@@ -619,6 +655,12 @@ func mappingHasNoKey(root, sessionID string) bool {
 // there's no id to compare; with no record id there's nothing to look up;
 // and a disagreement is reported before the mapping read, since either id
 // might have a mapping.
+//
+// A resumed session runs under a new id while its record keeps the first
+// one, and records the new one beside it, so a variable naming the record's
+// resume id agrees with the record. The mapping is still read under the
+// record's own id, the one dispatch wrote it for. Nothing here decides a
+// cap, so accepting the pair changes only which reason is printed.
 func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 	switch {
 	case c.RecordElsewhere:
@@ -626,7 +668,7 @@ func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 	case c.RecordID == "":
 		return "", fmt.Sprintf("this runs in an agent session (%s is set) but no session record under the agent's record root names the calling session, so niwa can't verify which session is calling; %s",
 			c.Marker, callerWayOut)
-	case c.Var != "" && c.Var != c.RecordID:
+	case c.Var != "" && c.Var != c.RecordID && !c.resumedAs(c.Var):
 		return "", fmt.Sprintf("%s names session %s but the calling session's own record names %s, so niwa can't tell which session is calling; %s",
 			c.varName, strconv.Quote(c.Var), c.RecordID, callerWayOut)
 	}
@@ -638,6 +680,13 @@ func verifiedCallerSession(root string, c callerSession) (id, reason string) {
 	return c.RecordID, ""
 }
 
+// resumedAs reports whether the caller's own record says its session was
+// resumed under id: a valid session id other than the record's own.
+func (c callerSession) resumedAs(id string) bool {
+	return c.RecordResumeID != "" && c.RecordResumeID != c.RecordID &&
+		c.RecordResumeID == id && authority.ValidSessionID(id)
+}
+
 // instanceCap is the cap of the instance the dispatch runs from or names:
 // its record's grant, nothing for a dispatched instance whose record is gone,
 // and nil for an instance nothing dispatched or no instance at all.
@@ -645,6 +694,7 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	if parent != nil {
 		cap := &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
 		cap.RecordDispatch(*parent)
+		cap.WithheldByInstance = cap.WithheldBy != ""
 		cap.RecordMCPServers(*parent)
 		return cap
 	}
@@ -712,7 +762,8 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	}
 	if session.Missing || anchored.Missing {
 		return &authority.DispatcherCap{DispatchID: session.DispatchID, Missing: true,
-			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource}
+			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
+			WithheldWord: withheld.WithheldWord}
 	}
 	inAnchored := map[authority.Authority]bool{}
 	for _, a := range anchored.Held {
@@ -733,8 +784,9 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 	servers, allServers := narrowerMCPServers(anchored, session)
 	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
-		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource,
-		MCPServers: servers, AllMCPServers: allServers}
+		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
+		WithheldWord: withheld.WithheldWord,
+		MCPServers:   servers, AllMCPServers: allServers}
 }
 
 // narrowerMCPServers is the tool servers both caps hold: a cap that caps no
@@ -887,6 +939,14 @@ func recheckDispatchAuthority(auth *dispatchAuthority, workspaceRoot, wsConfigPa
 		return authority.Record{}, policyChangedRefusal(changed,
 			fmt.Sprintf("the grant would now be %s, not the %s printed above", grantAttribute(again), grantAttribute(first)))
 	}
+	// The tool servers too: the launch approves what the provisioned instance
+	// declares, so a record keeping (2e)'s list after provisioning changed
+	// [mcp.servers] could hold a server the instance no longer declares, or
+	// miss one a parentless launch approves.
+	if !slices.Equal(again.MCPServers, first.MCPServers) {
+		return authority.Record{}, policyChangedRefusal(changed,
+			fmt.Sprintf("the tool servers would now be %s, not the %s resolved before provisioning", authority.MCPServersText(again), authority.MCPServersText(first)))
+	}
 	final := first
 	final.LevelCeiling, final.LevelCeilingSource = again.LevelCeiling, again.LevelCeilingSource
 	final.GrantCeiling, final.GrantCeilingSource = again.GrantCeiling, again.GrantCeilingSource
@@ -961,6 +1021,35 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 	if !reflect.DeepEqual(before.OverlayCeiling, after.OverlayCeiling) {
 		out = append(out, "the "+authority.OverlayCeilingKey)
 	}
+	if !slices.Equal(before.MCPServers, after.MCPServers) {
+		out = append(out, "the workspace's [mcp.servers]")
+	}
+	return out
+}
+
+// grantReasons is the reason seam: given the policy, the dispatch request
+// and the grant resolved for it, it returns the reason and the reason's
+// source for each authority the grant holds, by the precedence rule in
+// authority.ReasonInputs.For. It is the one place a reason enters a
+// dispatch record: stampDispatchRecord stores what it returns, and show
+// prints that record. The check doesn't read the record's role reasons; it
+// resolves them live from Policy.RoleReasons through the same For, so a
+// route that writes role reasons fills that field (config parsing) and a
+// route that writes dispatch reasons fills ReasonInputs.Dispatch here.
+//
+// Today no route gives a reason, so it returns none (authority.ReasonNone,
+// with an empty reason) for every authority, and every authority is still
+// held: a reason never widens or narrows a grant. A dispatch-flag route
+// would fill ReasonInputs.Dispatch from the request; a role route would fill
+// Policy.RoleReasons, which this already reads and which the check reads
+// live.
+func grantReasons(policy authority.Policy, req authority.Request, grant []authority.GrantEntry) map[authority.Authority]authority.GrantReason {
+	// No dispatch flag carries a reason yet, so req gives no Dispatch reasons.
+	in := authority.ReasonInputs{Roles: policy.RoleReasons}
+	out := make(map[authority.Authority]authority.GrantReason, len(grant))
+	for _, g := range grant {
+		out[g.Authority] = in.For(g)
+	}
 	return out
 }
 
@@ -968,6 +1057,7 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 // dispatch holds, on the record the re-check returned.
 func stampDispatchRecord(rec authority.Record, auth *dispatchAuthority, dispatchID, parentSessionID string) authority.Record {
 	rec.DispatchID = dispatchID
+	rec.Grant = authority.WithReasons(rec.Grant, auth.reasons)
 	rec.ParentSessionID = parentSessionID
 	rec.ParentDispatchID = auth.parentID
 	rec.ParentDispatchSource = auth.parentSrc

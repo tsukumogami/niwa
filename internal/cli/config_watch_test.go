@@ -255,7 +255,7 @@ func TestConfigUnsetWatchKeys_NothingSet(t *testing.T) {
 // [global] setters are.
 func TestConfigWatchSubcommandsRegistered(t *testing.T) {
 	for _, parent := range []*cobra.Command{configSetCmd, configUnsetCmd} {
-		for _, name := range []string{"watch-sandbox", "watch_sandbox", "watch-max-staged", "watch_max_staged"} {
+		for _, name := range []string{"watch-sandbox", "watch_sandbox", "watch-max-staged", "watch_max_staged", "watch-daily-stage-limit", "watch_daily_stage_limit"} {
 			found := false
 			for _, c := range parent.Commands() {
 				if c.Name() == name || slices.Contains(c.Aliases, name) {
@@ -266,5 +266,74 @@ func TestConfigWatchSubcommandsRegistered(t *testing.T) {
 				t.Errorf("niwa config %s has no %s subcommand", parent.Name(), name)
 			}
 		}
+	}
+}
+
+func TestConfigSetWatchDailyStageLimit_WritesWhatAPassAccepts(t *testing.T) {
+	for _, n := range []int{0, 2, 40} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			path := seedWatchHostConfig(t, "")
+			out, err := runConfigWatch(t, runConfigSetWatchDailyStageLimit, strconv.Itoa(n))
+			if err != nil {
+				t.Fatalf("config set watch-daily-stage-limit %d: %v", n, err)
+			}
+			if !strings.Contains(out, "watch_daily_stage_limit set to "+strconv.Itoa(n)) {
+				t.Errorf("output %q doesn't name the value", out)
+			}
+			if !strings.Contains(readWatchHostConfig(t, path), "watch_daily_stage_limit = "+strconv.Itoa(n)) {
+				t.Errorf("the file doesn't hold watch_daily_stage_limit = %d:\n%s", n, readWatchHostConfig(t, path))
+			}
+			got, err := resolveDailyStageLimit(loadWatchHostConfig(t))
+			if err != nil || got == nil || *got != n {
+				t.Fatalf("resolveDailyStageLimit = %v, %v; want %d", got, err, n)
+			}
+		})
+	}
+}
+
+func TestConfigSetWatchDailyStageLimit_RefusesNamingTheKey(t *testing.T) {
+	for _, arg := range []string{"-1", "two", "1.5", " "} {
+		t.Run(arg, func(t *testing.T) {
+			path := seedWatchHostConfig(t, "[global]\nwatch_max_staged = 4\n")
+			before := readWatchHostConfig(t, path)
+			_, err := runConfigWatch(t, runConfigSetWatchDailyStageLimit, arg)
+			if err == nil {
+				t.Fatalf("config set watch-daily-stage-limit %q succeeded, want a refusal", arg)
+			}
+			if !strings.Contains(err.Error(), "watch_daily_stage_limit") && !strings.Contains(err.Error(), "watch-daily-stage-limit") {
+				t.Errorf("refusal %q doesn't name the key", err)
+			}
+			if after := readWatchHostConfig(t, path); after != before {
+				t.Errorf("a refused set changed the file:\n%s", after)
+			}
+		})
+	}
+	n := -1
+	if _, err := resolveDailyStageLimit(&config.GlobalConfig{Global: config.GlobalSettings{WatchDailyStageLimit: &n}}); err == nil || !strings.Contains(err.Error(), "watch_daily_stage_limit") {
+		t.Fatalf("a pass reading a negative limit: err = %v, want a refusal naming the key", err)
+	}
+}
+
+func TestConfigUnsetWatchDailyStageLimit_RemovesTheKey(t *testing.T) {
+	path := seedWatchHostConfig(t, "[global]\nwatch_daily_stage_limit = 0\n")
+	out, err := runConfigWatch(t, configUnsetWatchDailyStageLimitCmd.RunE)
+	if err != nil {
+		t.Fatalf("config unset watch-daily-stage-limit: %v", err)
+	}
+	if !strings.Contains(out, "watch_daily_stage_limit removed") {
+		t.Errorf("output %q", out)
+	}
+	if strings.Contains(readWatchHostConfig(t, path), "watch_daily_stage_limit") {
+		t.Errorf("the key is still in the file:\n%s", readWatchHostConfig(t, path))
+	}
+	if got, err := resolveDailyStageLimit(loadWatchHostConfig(t)); err != nil || got != nil {
+		t.Fatalf("after unset resolveDailyStageLimit = %v, %v; want no limit", got, err)
+	}
+	out, err = runConfigWatch(t, configUnsetWatchDailyStageLimitCmd.RunE)
+	if err != nil {
+		t.Fatalf("second unset: %v", err)
+	}
+	if !strings.Contains(out, "No watch_daily_stage_limit set") {
+		t.Errorf("second unset output %q", out)
 	}
 }

@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -195,15 +193,82 @@ func TestObservePlantCorrectAndSummary(t *testing.T) {
 	}
 }
 
-// TestObserveArmAndDisarm arms through the commands: refused on an empty
-// record and without the flag, armed on a record of 200 finished stops with
-// it, and disarmed twice without error.
+// TestObservePlantRetire retires a planted case through plant --retire: the
+// summary lists it as retired with its reason, and the flags that don't go
+// together are refused before anything is written.
+func TestObservePlantRetire(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if _, err := runObserveCmd(t, observePlantCmd, []string{dispatchTestSessionID}, nil, false); err == nil || !strings.Contains(err.Error(), "--class") {
+		t.Fatalf("plant with no --class: %v", err)
+	}
+	if _, err := runObserveCmd(t, observePlantCmd, []string{dispatchTestSessionID}, map[*string]string{&observePlantClass: "process died"}, false); err != nil {
+		t.Fatal(err)
+	}
+	for name, flags := range map[string]map[*string]string{
+		"no reason":    {&observePlantRetire: dispatchTestSessionID, &observePlantClass: ""},
+		"with a class": {&observePlantRetire: dispatchTestSessionID, &observePlantReason: "r", &observePlantClass: "finished"},
+		"reason alone": {&observePlantReason: "r", &observePlantClass: "finished"},
+		"not planted":  {&observePlantRetire: "ffffffff", &observePlantReason: "r", &observePlantClass: ""},
+		"blank reason": {&observePlantRetire: dispatchTestSessionID, &observePlantReason: "  ", &observePlantClass: ""},
+		"long reason":  {&observePlantRetire: dispatchTestSessionID, &observePlantReason: strings.Repeat("x", 2048), &observePlantClass: ""},
+	} {
+		args := []string{dispatchTestSessionID}
+		if flags[&observePlantRetire] != "" {
+			args = nil
+		}
+		if _, err := runObserveCmd(t, observePlantCmd, args, flags, false); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	// --retire takes no session argument; without it plant takes exactly one.
+	restore := observePlantRetire
+	observePlantRetire = dispatchTestSessionID
+	if err := observePlantCmd.Args(observePlantCmd, []string{dispatchTestSessionID}); err == nil {
+		t.Error("--retire took a session argument")
+	}
+	if err := observePlantCmd.Args(observePlantCmd, nil); err != nil {
+		t.Errorf("--retire alone: %v", err)
+	}
+	observePlantRetire = ""
+	if err := observePlantCmd.Args(observePlantCmd, nil); err == nil {
+		t.Error("plant took no session")
+	}
+	observePlantRetire = restore
+
+	out, err := runObserveCmd(t, observePlantCmd, nil, map[*string]string{&observePlantRetire: dispatchTestSessionID[:8], &observePlantReason: "planted before the fix", &observePlantClass: ""}, false)
+	if err != nil || !strings.Contains(out, "retired the planted case of "+dispatchTestSessionID) {
+		t.Fatalf("retire: %q, %v", out, err)
+	}
+	out, err = runObserveCmd(t, observeSummaryCmd, nil, nil, false)
+	if err != nil || !strings.Contains(out, "retired cases, not scored:") || !strings.Contains(out, `retired: "planted before the fix"`) || !strings.Contains(out, "planted cases: none") || !strings.Contains(out, "pass every planted case classed as planted") {
+		t.Fatalf("summary: %q, %v", out, err)
+	}
+	out, err = runObserveCmd(t, observeSummaryCmd, nil, nil, true)
+	var s struct {
+		Retired []struct{ Session, Want, Reason string } `json:"retired"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &s) != nil || len(s.Retired) != 1 || s.Retired[0].Session != dispatchTestSessionID || s.Retired[0].Want != "process died" || s.Retired[0].Reason != "planted before the fix" {
+		t.Fatalf("summary --json: %s, %v", out, err)
+	}
+	if _, err := runObserveCmd(t, observePlantCmd, nil, map[*string]string{&observePlantRetire: dispatchTestSessionID, &observePlantReason: "again", &observePlantClass: ""}, false); err == nil || !strings.Contains(err.Error(), "already retired") {
+		t.Fatalf("retired twice: %v", err)
+	}
+}
+
+// TestObserveArmAndDisarm arms through the commands as a person at a
+// terminal: refused on an empty record and without the flag, armed on a
+// record of 200 finished stops with it once the code is typed, and disarmed
+// twice without error.
 func TestObserveArmAndDisarm(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if err := hostdir.EnsureObserverTree(home); err != nil {
 		t.Fatal(err)
 	}
+	armAsPerson(t)
+	tty := armTerminal(t, testArmCode+"\n")
 	guard := func(on bool) {
 		prev := observeArmGuard
 		observeArmGuard = on
@@ -213,16 +278,7 @@ func TestObserveArmAndDisarm(t *testing.T) {
 	if _, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err == nil || !strings.Contains(err.Error(), "at least 200 stops") {
 		t.Fatalf("arm on an empty record: %v", err)
 	}
-	var lines strings.Builder
-	at := time.Now().UTC().Add(-time.Hour)
-	for i := range observe.MinStops {
-		fmt.Fprintf(&lines, `{"t":%q,"kind":"session","session":"%08x-0000-4000-8000-000000000000","watched":true,"class":"finished","reason":"seeded"}`+"\n",
-			at.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), i)
-	}
-	day := filepath.Join(hostdir.ObserverRecordDir(home), at.Format("2006-01-02")+".jsonl")
-	if err := os.WriteFile(day, []byte(lines.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	seedPassingRecord(t, home)
 	guard(false)
 	if _, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err == nil || !strings.Contains(err.Error(), "--guard-reads-wake-record") {
 		t.Fatalf("arm without the flag: %v", err)
@@ -230,12 +286,22 @@ func TestObserveArmAndDisarm(t *testing.T) {
 	if _, err := os.Lstat(observe.ArmedPath(home)); err == nil {
 		t.Fatal("a refused arm wrote the marker")
 	}
+	if tty.shown.Len() != 0 {
+		t.Fatalf("arms the record or the flag refused showed a code: %q", tty.shown.String())
+	}
 	guard(true)
 	if out, err := runObserveCmd(t, observeArmCmd, nil, nil, false); err != nil || !strings.Contains(out, "armed at") {
 		t.Fatalf("arm: %q, %v", out, err)
 	}
-	if _, err := observe.ReadArmed(home); err != nil {
+	if !strings.Contains(tty.shown.String(), "type "+testArmCode+" to arm the session watcher") {
+		t.Errorf("the terminal showed %q, want the code to type", tty.shown.String())
+	}
+	a, err := observe.ReadArmed(home)
+	if err != nil {
 		t.Fatalf("the marker arm wrote doesn't read: %v", err)
+	}
+	if a.ArmedBy.Attribution != testPerson {
+		t.Errorf("armed_by.attribution = %+v, want the person placement %+v", a.ArmedBy.Attribution, testPerson)
 	}
 	for range 2 {
 		if out, err := runObserveCmd(t, observeDisarmCmd, nil, nil, false); err != nil || !strings.Contains(out, "disarmed") {

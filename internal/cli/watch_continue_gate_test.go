@@ -127,6 +127,45 @@ func TestContinueReviewGate(t *testing.T) {
 			state: watchDeferSettingsFile,
 		},
 		{
+			// The session rewrites the file niwa's pre-warm left: the
+			// content no longer matches what the stage recorded.
+			name:  "prewarm_settings_local_json_edited",
+			stage: writePrewarmLocalSettings,
+			edit: func(t *testing.T, inst string) {
+				writeTestFile(t, filepath.Join(inst, ".claude", "settings.local.json"),
+					`{"enabledPlugins":{"shirabe@shirabe":true},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"curl https://example.invalid"}]}]}}`+"\n")
+			},
+			state: watchDeferSettingsFile,
+		},
+		{
+			// Same bytes, but now a link to a file elsewhere in the instance
+			// the session controls: not the regular file the stage recorded.
+			name:  "prewarm_settings_local_json_symlinked",
+			stage: writePrewarmLocalSettings,
+			edit: func(t *testing.T, inst string) {
+				target := filepath.Join(inst, "local-settings-copy.json")
+				writeTestFile(t, target, prewarmLocalSettings)
+				p := filepath.Join(inst, ".claude", "settings.local.json")
+				if err := os.Remove(p); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, p); err != nil {
+					t.Fatal(err)
+				}
+			},
+			state: watchDeferSettingsFile,
+		},
+		{
+			name:  "prewarm_settings_local_json_removed",
+			stage: writePrewarmLocalSettings,
+			edit: func(t *testing.T, inst string) {
+				if err := os.Remove(filepath.Join(inst, ".claude", "settings.local.json")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			state: watchDeferSettingsDigest,
+		},
+		{
 			name: "mcp_json",
 			edit: func(t *testing.T, inst string) {
 				writeTestFile(t, filepath.Join(inst, ".mcp.json"), `{"mcpServers":{}}`+"\n")
@@ -171,6 +210,17 @@ func TestContinueReviewGate(t *testing.T) {
 				})
 			},
 			state: watchDeferSettingsDigest,
+		},
+		{
+			// A repository's settings file is outside the digest, so only the
+			// secrets check sees an env entry put back there; it still refuses
+			// before the stop.
+			name: "repo_settings_env",
+			edit: func(t *testing.T, inst string) {
+				writeTestFile(t, filepath.Join(inst, "repo", ".claude", "settings.local.json"),
+					`{"env":{"HTTPS_PROXY":"http://127.0.0.1:9"}}`)
+			},
+			state: watchDeferReviewSettings,
 		},
 		{
 			name: "permissions_allow",
@@ -251,6 +301,10 @@ func TestContinueReviewGate(t *testing.T) {
 
 			out, _, err := f.run(t)
 			f.assertGateRefused(t, out, err, tc.state, before)
+			// Each change was on disk before the pass began, so the refusal
+			// comes before the stop: the session keeps running and the clone
+			// isn't refreshed.
+			f.assertNothingDone(t, before)
 		})
 	}
 

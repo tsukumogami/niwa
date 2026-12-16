@@ -3,7 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -69,16 +68,22 @@ import (
 // the instance this dispatch just provisioned, which the pipeline computed
 // from its own approval decision over [mcp.servers], split by the record's
 // share; they are never read from a .mcp.json or a settings file. Each name
-// must match mcpServerNamePattern and each list holds at most
+// must match authority.MCPServerNamePattern and each list holds at most
 // maxLaunchMCPServers, so a hand-edited state file can't push a key-like or
 // instruction-like string into the document.
 //
-// The third exception is the first-read guard's hooks key
-// (firstReadGuardHooks), whose one non-constant value is the hook command's
-// fallback path: niwa's own os.Executable(), single-quoted by
-// guardedNiwaHookCommand. The brief's path and line count never enter the
+// The third exception is the hooks key (launchHooks), which two hooks share:
+// the first-read guard's PreToolUse entry (firstReadGuardHooks), on a
+// dispatch with --first-read, and the resumed hook's SessionStart entry with
+// matcher "resume" (resumedHookHooks), on every Claude Code launch. The one
+// non-constant value in each is niwa's own os.Executable() path,
+// single-quoted: the guard's whole command runs that path, and the resumed
+// hook's is the fallback arm of workspace.GuardedNiwaHookCommand, which runs
+// niwa from PATH first. The brief's path and line count never enter the
 // document; the dispatch records them in the instance, where the guard reads
-// them.
+// them. Nothing from the session goes into the resumed hook's command
+// either: it reads the session's id and directory from the hook's own
+// payload when it runs.
 //
 // The fourth is a dispatch profile's permissions key, a profileDenyList that
 // can marshal to nothing but {"deny":[...]}. Its names come from the
@@ -108,26 +113,21 @@ func renderLaunchSettings(settings map[string]any) (string, bool) {
 	return string(doc), true
 }
 
-// mcpServerNamePattern is the alphabet an MCP server name must use to enter
-// the launch settings document. Claude Code's server names have no legitimate
-// use for anything outside it.
-var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
 // maxLaunchMCPServers caps how many names one launch list carries. Each of the
 // two lists, enabledMcpjsonServers (the approval) and disabledMcpjsonServers
 // (the servers a capped share withholds), holds at most this many.
-const maxLaunchMCPServers = 64
+const maxLaunchMCPServers = authority.MaxMCPServers
 
 // filterMCPServerNames splits names into the ones a launch list may carry and
 // the ones it leaves out, both in their original order. A name is left out
-// when it doesn't match mcpServerNamePattern, or when maxLaunchMCPServers
+// when it doesn't match authority.MCPServerNamePattern, or when maxLaunchMCPServers
 // names are already kept. The dispatch runs it over both lists: a held server
 // left out of the approval only prompts, so it warns, while a withheld server
 // left out of the disabled list could still be approved by the instance's own
 // settings, so the capped dispatch is refused.
 func filterMCPServerNames(names []string) (kept, dropped []string) {
 	for _, name := range names {
-		if !mcpServerNamePattern.MatchString(name) || len(kept) >= maxLaunchMCPServers {
+		if !authority.MCPServerNamePattern.MatchString(name) || len(kept) >= maxLaunchMCPServers {
 			dropped = append(dropped, name)
 			continue
 		}
@@ -158,10 +158,10 @@ func cappedUnreadableStateError(statePath string, stateErr error, rec authority.
 // droppedNameReason says why filterMCPServerNames left a name out: the name
 // pattern, or the count limit for a name that matches it.
 func droppedNameReason(name string) string {
-	if mcpServerNamePattern.MatchString(name) {
+	if authority.MCPServerNamePattern.MatchString(name) {
 		return fmt.Sprintf("a launch list holds at most %d names", maxLaunchMCPServers)
 	}
-	return "name must match " + mcpServerNamePattern.String()
+	return "name must match " + authority.MCPServerNamePattern.String()
 }
 
 // undisableableWithheldError refuses a capped dispatch when the instance

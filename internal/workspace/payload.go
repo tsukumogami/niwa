@@ -112,6 +112,20 @@ func MCPServersFromConfig(cfg *config.WorkspaceConfig) ([]agentplan.MCPServer, [
 	return servers, warnings
 }
 
+// payloadMCPServers returns the servers the payload step generates: every
+// declared server, or none in a review instance (review is the apply's
+// reviewEnv). A review session refuses every MCP tool call, and niwa watch's
+// continuation refuses any .mcp.json in the review instance before it stops
+// the session, so a generated file there would only start server processes,
+// outside the sandbox, that the session can't use, and keep the review from
+// ever being continued.
+func payloadMCPServers(cfg *config.WorkspaceConfig, review bool) ([]agentplan.MCPServer, []string) {
+	if review {
+		return nil, nil
+	}
+	return MCPServersFromConfig(cfg)
+}
+
 // instanceRootMCPApprovals returns the names of the declared MCP servers the
 // instance root's generated payload carries for an agent whose sessions read a
 // standing approval out of the instance root's settings document. The settings
@@ -124,8 +138,12 @@ func MCPServersFromConfig(cfg *config.WorkspaceConfig) ([]agentplan.MCPServer, [
 // all answer with nothing. The resolution warnings MCPServersFromConfig
 // returns are dropped here because the payload step resolves the same
 // declaration and reports them; only the names matter for an approval.
-func instanceRootMCPApprovals(cfg *config.WorkspaceConfig) ([]string, error) {
-	servers, _ := MCPServersFromConfig(cfg)
+//
+// A review instance (review) gets no generated servers (payloadMCPServers),
+// so it approves none either: an approval there would name servers niwa never
+// wrote, and approve whatever a file planted under that name declares.
+func instanceRootMCPApprovals(cfg *config.WorkspaceConfig, review bool) ([]string, error) {
+	servers, _ := payloadMCPServers(cfg, review)
 	if len(servers) == 0 {
 		return nil, nil
 	}
@@ -152,14 +170,13 @@ func instanceRootMCPApprovals(cfg *config.WorkspaceConfig) ([]string, error) {
 // included) the list is empty and the document stays the one a workspace
 // that never opted in gets.
 //
-// A review instance's repositories still get the list when the option is
-// on, since the settings are written before niwa watch marks the instance;
-// niwa never trusts those directories, so Claude Code never reads it there.
-func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string) ([]string, error) {
+// A review instance's repositories get no list (review), as its instance
+// root gets none.
+func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string, review bool) ([]string, error) {
 	if !trustInstancesOn(cfg) || !claudeEnabled(cfg, repoName) {
 		return nil, nil
 	}
-	return instanceRootMCPApprovals(cfg)
+	return instanceRootMCPApprovals(cfg, review)
 }
 
 // recordedMCPApprovals returns the approval list an instance's state records:
@@ -172,14 +189,16 @@ func repoMCPApprovals(cfg *config.WorkspaceConfig, repoName string) ([]string, e
 // When one didn't, the names would describe servers niwa never wrote, and a
 // launch that sent them would approve whatever the file in that place
 // declares under those names, so nothing is recorded. A review instance
-// (existing is its state; nil on create, which never makes one) records
-// nothing either: niwa watch launches its reviews itself, and nothing should
-// read an approval out of an instance staged for untrusted code.
-func recordedMCPApprovals(cfg *config.WorkspaceConfig, backed bool, existing *InstanceState) ([]string, error) {
-	if !backed || (existing != nil && existing.isReviewInstance()) {
+// (review is the apply's reviewEnv: the applier's review flag on create, the
+// state's marker on apply) records nothing either, through the same
+// instanceRootMCPApprovals the settings materializer uses: niwa watch
+// launches its reviews itself, and nothing should read an approval out of an
+// instance staged for untrusted code.
+func recordedMCPApprovals(cfg *config.WorkspaceConfig, backed, review bool) ([]string, error) {
+	if !backed {
 		return nil, nil
 	}
-	names, err := instanceRootMCPApprovals(cfg)
+	names, err := instanceRootMCPApprovals(cfg, review)
 	if err != nil {
 		return nil, err
 	}
@@ -218,13 +237,25 @@ func SessionPostureFromConfig(cfg *config.WorkspaceConfig) agentplan.SessionPost
 // carries the table in an unexpected shape degrades to a reported skip of the
 // collision check -- which is safe on the merits, because a configuration the
 // agent itself cannot load runs no session that could see a merged server.
+//
+// An agent directory override that is set but isn't an absolute path is
+// reported the same way, naming the variable, and nothing is read: taken as
+// given it would name a file under niwa's own working directory. No home and
+// no override reads nothing and reports nothing, as before: that is a caller
+// not wired to the developer's files, which is how the unit suites build
+// their Appliers, and the trust delivery stays silent for it too.
 func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]string, string) {
 	if spec.IsZero() {
 		return nil, ""
 	}
-	path, err := declaredMCPConfigPath(home, spec)
-	if err != nil {
-		return nil, ""
+	path, reason := declaredMCPConfigPath(home, spec)
+	if path == "" {
+		if reason == "" {
+			return nil, ""
+		}
+		return nil, fmt.Sprintf(
+			"%s, so niwa could not check the MCP server names it defines against the ones this workspace declares; a session there merges the two definitions field by field if they share a name",
+			reason)
 	}
 
 	data, err := os.ReadFile(path)
@@ -266,16 +297,26 @@ func ReadDeclaredMCPNames(home string, spec agentplan.MCPCollisionSpec) ([]strin
 // declaredMCPConfigPath resolves the developer-side configuration the spec
 // names: the agent's own directory override when it is set, otherwise the
 // declared directory under the developer's home.
-func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (string, error) {
-	if spec.ConfigDirEnv != "" {
-		if dir := os.Getenv(spec.ConfigDirEnv); dir != "" {
-			return filepath.Join(dir, spec.ConfigFile), nil
-		}
+//
+// It resolves through agentplan's agent-home rule, the one the session-record
+// readers use. An override that is set but isn't an absolute path --
+// relative, or starting with "~", which nothing expands -- is refused rather
+// than resolved against niwa's own working directory: the path comes back
+// empty with a reason naming the variable. No home and no override comes back
+// empty with no reason, for the caller to skip quietly.
+func declaredMCPConfigPath(home string, spec agentplan.MCPCollisionSpec) (path, reason string) {
+	// The override replaces the agent's own directory under home, which is
+	// the first component of ConfigDir; everything below it is unchanged (see
+	// MCPCollisionSpec.ConfigDir).
+	where := agentplan.SessionRecords{HomeEnv: spec.ConfigDirEnv, HomePath: spec.ConfigDir}
+	if dir := where.AgentDir(home, os.Getenv); dir != "" {
+		return filepath.Join(append(append([]string{dir}, spec.ConfigDir[1:]...), spec.ConfigFile)...), ""
 	}
-	if home == "" {
-		return "", fmt.Errorf("no home directory to resolve the configuration under")
+	if where.HomeOverrideRefused(os.Getenv) {
+		return "", fmt.Sprintf("%s is set to %q, which isn't an absolute path, so niwa can't tell which configuration a session reads",
+			spec.ConfigDirEnv, where.HomeOverride(os.Getenv))
 	}
-	return filepath.Join(append(append([]string{home}, spec.ConfigDir...), spec.ConfigFile)...), nil
+	return "", ""
 }
 
 // PayloadInstall is what one generated payload configuration produced.

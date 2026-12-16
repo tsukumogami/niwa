@@ -52,7 +52,7 @@ type ScheduleBinary struct {
 	// an upgrade that keeps the path and a safe owner still passes.
 	UID int `json:"uid"`
 	// Mode is the real file's permission bits at install. Like UID it is for
-	// display; CheckBinary refuses a group- or world-writable file whatever
+	// display; CheckBinary refuses a file another user can write whatever
 	// was recorded.
 	Mode fs.FileMode `json:"mode"`
 }

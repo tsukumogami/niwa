@@ -55,8 +55,9 @@ The mirror-repair feature (PR #511, v0.43.0) already keeps one bare mirror per
 repo per workspace at a stable path,
 `~/.niwa/w-<key>/mirrors/<repo-id>`, a symlink to the current store
 `.store/<repo-id>-<UTC stamp>-<rand>`. `mirror.EnsureHealthy` checks it and
-restores it, and `ensureMirrors` calls that once per pipeline, just before
-the clone pool. `mirror.Seed` builds a first mirror and has no caller yet.
+restores it, and the pipeline's mirror step (now `mirrorPlan`) calls that
+once per pipeline, just before the clone pool. `mirror.Seed` builds a first
+mirror and has no caller yet.
 Nothing borrows: the call finds no borrower and returns. This design adds the
 borrowing clone and everything the mirror-repair design left to this work,
 which `DESIGN-mirror-repair.md` lists under "Contract for reference clones":
@@ -231,7 +232,7 @@ count as a fallback: the clone is removed and redone in full. So no clone is
 ever left naming a resolved store.
 
 The decision to borrow is made per repo before the clone job starts, from
-the setting (Decision 2) and the mirror result. `ensureMirrors` now calls
+the setting (Decision 2) and the mirror result. `mirrorPlan` now calls
 `mirror.Seed` for a borrowing repo with no mirror, and `EnsureHealthy` for
 the rest, so the first create builds what later ones share (R2), and
 concurrent first creates serialize on the per-mirror lock (R18). A clone
@@ -359,7 +360,7 @@ probes the borrowers. Removing a store a clone still reads breaks it in a way
 `git status` hides: `git log` exits 128 and `git fsck` reports missing
 objects. That can't be undone. Every borrower list a restore receives today
 is incomplete: `EnumerateInstances` needs the instance state file, which a
-create writes only after cloning, and it ignores `kept/`. `ensureMirrors`
+create writes only after cloning, and it ignores `kept/`. `mirrorPlan`
 builds clone paths from the current config, and `niwa worktree create` passes
 one clone. R7 asks that every check, restore, probe and removal consider every
 instance on disk, kept and half-created ones included. R9 asks that a store be
@@ -395,7 +396,7 @@ disk, not the config, so a repo with borrowing off, or one the config no
 longer names, still counts (R6).
 
 The helper has two modes. The lenient mode feeds `Options.Instances` for the
-check and probe at every call site: `ensureMirrors`, the hook's recorded
+check and probe at every call site: `mirrorPlan`, the hook's recorded
 mirrors check, and `niwa worktree create`, which now passes the whole walk
 instead of one clone. `Recorded` runs over it too, so a mirror whose repo left
 the config while a clone still names it keeps being checked and restored. The
@@ -706,7 +707,7 @@ has, and a new `niwa dissociate`.
 
 - **`internal/workspace/clone.go`**: `CloneOptions.Reference`; the borrowing
   clone, the alternates rewrite and read-back, and the link-target guard.
-- **`internal/workspace/apply.go`**: `ensureMirrors` seeds or checks the
+- **`internal/workspace/apply.go`**: `mirrorPlan` seeds or checks the
   borrowing repos and returns per-repo usability; the clone pool chooses
   borrow or full per repo; `cloneResult` carries `borrowed` and `fallback`;
   the collector prints fallback warnings.
@@ -813,11 +814,12 @@ niwa dissociate [instance]
 
 ### Data Flow
 
-**A create.** `runPipeline` reaches `ensureMirrors`. For each repo whose
-setting cascade says borrow and with `borrowReleased` true: a repo with no
+**A create.** `runPipeline` builds a `mirrorPlan`, one task per repo, and
+starts each repo's clone once its own task ends. For each repo whose setting
+cascade says borrow and with `borrowReleased` true: a repo with no
 mirror gets `mirror.Seed`; the rest get `EnsureHealthy` with `Options.Instances`
 from the lenient walk and `Scan` set to the strict walk. Each repo leaves
-with a usable or unusable result. The clone pool starts. A usable repo's job
+with a usable or unusable result, and its clone job is queued. A usable repo's job
 reads the link target, runs the borrowing clone, rewrites and reads back the
 alternates line, and reads the link target again; any mismatch or failure
 removes the target and runs a full clone, setting `fallback`. The collector
@@ -896,7 +898,7 @@ Deliverables:
 ### Phase 5: The borrowing create
 
 `CloneOptions.Reference`, the alternates rewrite and guard, seeding in
-`ensureMirrors`, the per-repo choice, the fallback and its notice, on every
+`mirrorPlan`, the per-repo choice, the fallback and its notice, on every
 path that provisions an instance. Depends on Phases 3 and 4.
 
 Deliverables:

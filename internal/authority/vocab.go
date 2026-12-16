@@ -97,6 +97,73 @@ func (a Authority) rank() int {
 // Known reports whether this niwa knows the authority.
 func (a Authority) Known() bool { return a.rank() >= 0 }
 
+// pointAuthorities is the closed table of decision-point names a bound
+// session's check answers from its grant: each authority's own name and its
+// short name.
+var pointAuthorities = map[string]Authority{
+	string(MergePR):    MergePR,
+	string(CloseIssue): CloseIssue,
+	string(CutRelease): CutRelease,
+	"merge":            MergePR,
+	"close":            CloseIssue,
+	"release":          CutRelease,
+}
+
+// PointAuthority names the authority a decision point is named after, matched
+// exactly against six names: merge-pr, close-issue and cut-release, and the
+// short names merge, close and release. Any other name, including a near
+// miss such as "Release" or "release-create", maps to none.
+func PointAuthority(name string) (Authority, bool) {
+	a, ok := pointAuthorities[name]
+	return a, ok
+}
+
+// KnownHeld lists the known authorities a grant holds, in grant order. It is
+// the held list the gate checks a gated operation against, and the one the
+// check's not-held answer names.
+func KnownHeld(grant []GrantEntry) []Authority {
+	names := make([]string, len(grant))
+	for i, g := range grant {
+		names[i] = string(g.Authority)
+	}
+	return knownHeldNames(names)
+}
+
+// knownHeldNames is KnownHeld's rule over authority names as a document
+// writes them.
+func knownHeldNames(names []string) []Authority {
+	out := []Authority{}
+	for _, n := range names {
+		if a := Authority(n); a.Known() {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// NotHeldText is the gate's words for an authority a session lacks: "holds
+// <held>; needs <a>", the held list joined with commas and no space, or
+// "none". A name this niwa doesn't know is written as "unknown", so nothing
+// from outside the vocabulary reaches the text.
+func NotHeldText(held []Authority, a Authority) string {
+	names := make([]string, 0, len(held))
+	for _, h := range held {
+		names = append(names, knownOrUnknown(h))
+	}
+	list := "none"
+	if len(names) > 0 {
+		list = strings.Join(names, ",")
+	}
+	return "holds " + list + "; needs " + knownOrUnknown(a)
+}
+
+func knownOrUnknown(a Authority) string {
+	if a.Known() {
+		return string(a)
+	}
+	return "unknown"
+}
+
 // sortAuthorities orders known authorities in R3 order.
 func sortAuthorities(list []Authority) {
 	sort.SliceStable(list, func(i, j int) bool { return list[i].rank() < list[j].rank() })

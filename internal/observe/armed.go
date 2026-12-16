@@ -9,15 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 )
 
 // The armed marker turns acting on for a host. niwa observe arm writes it at
-// ~/.niwa/observer/armed only when the host's record passes the accuracy bar
-// and the person states that shirabe's question guard reads niwa's wake
-// record; niwa observe disarm removes it. Every pass reads it strictly: a
-// marker that doesn't parse, carries another schema or lacks the guard
-// acknowledgement leaves the host unarmed. Once a day the pass scores the
+// ~/.niwa/observer/armed only when a person at a terminal arms the host, the
+// host's record passes the accuracy bar, and the person states that
+// shirabe's question guard reads niwa's wake record; niwa observe disarm
+// removes it. Every pass reads it strictly: a marker that doesn't parse,
+// carries another schema, lacks the guard acknowledgement or doesn't record
+// a person as the one who armed it leaves the host unarmed. A marker written
+// before niwa recorded the attribution has none, so it reads as unarmed until
+// a person arms the host again. Once a day the pass scores the
 // record again and removes the marker itself when a condition stops holding.
 //
 // The day's check time lives beside the marker in its own file, so a restart
@@ -57,12 +61,14 @@ type Armed struct {
 }
 
 // ArmedBy is who armed a host: the operating-system user who ran niwa observe
-// arm, and niwa's configured principal on the host then, empty when none was
-// configured. Every act the host's watcher takes names it, so the record says
-// on whose arming the watcher acted. A marker with no user is unarmed.
+// arm, niwa's configured principal on the host then, empty when none was
+// configured, and how niwa placed the caller. Every act the host's watcher
+// takes names it, so the record says on whose arming the watcher acted. A
+// marker with no user, or whose attribution isn't a person, is unarmed.
 type ArmedBy struct {
-	User      string `json:"user"`
-	Principal string `json:"principal,omitempty"`
+	User        string                  `json:"user"`
+	Principal   string                  `json:"principal,omitempty"`
+	Attribution attribution.Attribution `json:"attribution"`
 }
 
 // armedCheck records when the pass last checked the marker armed at ArmedAt.
@@ -123,14 +129,20 @@ func FailingConditions(s Summary) []string {
 
 // Arm scores home's record once and writes the armed marker at now, naming by
 // as who armed it. It refuses with an *ArmRefusal, writing nothing, when a
-// condition fails or guardAck is false. A record it can't read, or a by with
-// no user, is an error and writes nothing. A ledger latch left from before
-// (one a watcher set and couldn't clear once the marker was gone) is removed
-// before the marker is written, so it can't turn the new arming off; one it
-// can't remove refuses the arm.
-func Arm(home string, guardAck bool, by ArmedBy, now time.Time) (Armed, error) {
+// condition fails or guardAck is false. A record it can't read, a by with no
+// user or whose attribution isn't a person, or a confirm that returns an
+// error, is an error and writes nothing. confirm, when not nil, is asked once
+// the record and the guard acknowledgement pass and before anything is
+// written, so a person isn't asked to confirm an arm that would be refused. A
+// ledger latch left from before (one a watcher set and couldn't clear once
+// the marker was gone) is removed before the marker is written, so it can't
+// turn the new arming off; one it can't remove refuses the arm.
+func Arm(home string, guardAck bool, by ArmedBy, confirm func() error, now time.Time) (Armed, error) {
 	if by.User == "" {
 		return Armed{}, errors.New("acting stays off: niwa can't name the user arming the host, and every act names who armed it")
+	}
+	if !by.Attribution.IsPerson() {
+		return Armed{}, errors.New("acting stays off: only a person at a terminal arms the host; nothing was written")
 	}
 	s, err := ReadSummary(home)
 	if err != nil {
@@ -139,6 +151,11 @@ func Arm(home string, guardAck bool, by ArmedBy, now time.Time) (Armed, error) {
 	refusal := &ArmRefusal{Failing: FailingConditions(s), MissingGuard: !guardAck}
 	if !s.Pass || refusal.MissingGuard {
 		return Armed{}, refusal
+	}
+	if confirm != nil {
+		if err := confirm(); err != nil {
+			return Armed{}, err
+		}
 	}
 	a := Armed{Schema: ArmedSchema, ArmedAt: now.UTC(), Summary: s, GuardAck: true, ArmedBy: by}
 	data, err := json.Marshal(a)
@@ -171,8 +188,9 @@ func Disarm(home string) error {
 // ReadArmed reads the armed marker strictly. It returns an error, and the
 // host counts as unarmed, when there is no marker (os.ErrNotExist), or the
 // marker isn't a private regular file of the user's, doesn't parse, carries
-// another schema, has no arming time, lacks the guard acknowledgement or
-// names no user who armed it.
+// another schema, has no arming time, lacks the guard acknowledgement, names
+// no user who armed it, or doesn't record that a person armed it (a marker
+// written before niwa recorded the attribution among them).
 func ReadArmed(home string) (Armed, error) {
 	path := ArmedPath(home)
 	if _, err := os.Lstat(path); err != nil {
@@ -198,6 +216,8 @@ func ReadArmed(home string) (Armed, error) {
 		return Armed{}, fmt.Errorf("the armed marker %s lacks guard_ack", path)
 	case a.ArmedBy.User == "":
 		return Armed{}, fmt.Errorf("the armed marker %s names no user in armed_by", path)
+	case !a.ArmedBy.Attribution.IsPerson():
+		return Armed{}, fmt.Errorf("the armed marker %s doesn't record a person in armed_by.attribution; a person arms the host again with niwa observe arm", path)
 	}
 	return a, nil
 }

@@ -19,6 +19,8 @@ func registerObserveSummarySteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^session "([^"]*)" is planted as "([^"]*)"$`, sessionIsPlantedAs)
 	ctx.Step(`^the accuracy summary scores session "([^"]*)" as planted "([^"]*)", (right|not judged)$`, theSummaryScoresThePlantedCase)
 	ctx.Step(`^the accuracy summary's planted condition (passes|fails)$`, theSummarysPlantedConditionIs)
+	ctx.Step(`^the planted case of session "([^"]*)" is retired because "([^"]*)"$`, thePlantedCaseIsRetired)
+	ctx.Step(`^the accuracy summary lists session "([^"]*)" as retired because "([^"]*)"$`, theSummaryListsTheRetiredCase)
 }
 
 // runNiwaArgs runs niwa from the workspace root with args as given, never
@@ -70,6 +72,10 @@ type plantedSummary struct {
 		Judged  bool   `json:"judged"`
 		Right   bool   `json:"right"`
 	} `json:"planted"`
+	Retired []struct {
+		Session string `json:"session"`
+		Reason  string `json:"reason"`
+	} `json:"retired"`
 	Conditions []struct {
 		Name string `json:"name"`
 		Pass bool   `json:"pass"`
@@ -129,4 +135,36 @@ func theSummarysPlantedConditionIs(ctx context.Context, want string) error {
 		return nil
 	}
 	return fmt.Errorf("the summary has no planted condition:\n%s", out)
+}
+
+func thePlantedCaseIsRetired(ctx context.Context, sessionID, reason string) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = runNiwaArgs(s, "observe", "plant", "--retire", sessionID, "--reason", reason)
+	return err
+}
+
+// theSummaryListsTheRetiredCase checks session is listed as retired with
+// reason and is no longer among the scored planted cases.
+func theSummaryListsTheRetiredCase(ctx context.Context, sessionID, reason string) error {
+	sum, out, err := readPlantedSummary(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range sum.Planted {
+		if p.Session == sessionID {
+			return fmt.Errorf("retired session %s is still scored as a planted case:\n%s", sessionID, out)
+		}
+	}
+	for _, r := range sum.Retired {
+		if r.Session == sessionID {
+			if r.Reason != reason {
+				return fmt.Errorf("retired session %s has reason %q, want %q:\n%s", sessionID, r.Reason, reason, out)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("the summary lists no retired case for session %s:\n%s", sessionID, out)
 }

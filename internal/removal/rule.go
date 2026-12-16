@@ -16,6 +16,9 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // CheckName names one check of the rule. The constants below are the rule's
@@ -59,8 +62,13 @@ const (
 	Keep Kind = iota
 	// Reap lets the unit go.
 	Reap
+	// KeepAndTrim leaves the unit in place and lets the trim remove the idle
+	// build trees Verdict.Trim lists.
+	KeepAndTrim
 )
 
+// String is the verdict's word: "reap", or "keep" for a unit that stays,
+// with or without a trim. Verdict.Trim says what a trim would remove.
 func (k Kind) String() string {
 	if k == Reap {
 		return "reap"
@@ -69,11 +77,16 @@ func (k Kind) String() string {
 }
 
 // Check is one keeping check: which check kept the unit, the paths it names
-// (relative to the instance), and what it saw.
+// (relative to the instance), and what it saw. A keep that a person should
+// look at again carries the time to do so in Review, zero when it has none,
+// and Due once that time has passed or the keep has no date it can trust.
+// Being due changes how a keep is shown, never whether it keeps.
 type Check struct {
 	Name     CheckName
 	Paths    []string
 	Evidence string
+	Review   time.Time
+	Due      bool
 }
 
 // Verdict is the rule's answer for one unit: the decision, every keeping
@@ -88,6 +101,19 @@ type Verdict struct {
 	// the tombstone read these same repositories and compare, so the unit
 	// is never walked a second time.
 	Repos []RepoRead
+	// Released are the items the repository check let go only because a
+	// release names them at their current commit, each once, in the order
+	// the check met them. A removal that acts on a reaping verdict writes
+	// its removal record from them first. A keeping verdict may list some
+	// too; they kept nothing.
+	Released []release.Release
+	// Trim is every idle build tree the trim would remove from a unit that
+	// stays, relative to the instance and ending in "/", in path order. It
+	// is set only on a KeepAndTrim verdict.
+	Trim []string
+	// TrimKept is every build tree of a unit that stays that the trim
+	// leaves, with why.
+	TrimKept []TrimKept
 }
 
 // First returns the first keeping check, the one that decided the verdict.
@@ -114,7 +140,28 @@ const (
 	LivenessLive
 	// LivenessUnreadable means no conclusion was reached.
 	LivenessUnreadable
+	// LivenessStopped means the session is still listed but has stopped, and
+	// the unit carries a valid mark saying the work is over. The rule treats
+	// it as it treats LivenessGone only when Unit.Marked is set, and keeps
+	// it otherwise; a live process inside the instance still keeps the unit.
+	LivenessStopped
 )
+
+// LaunchRecordState is what the caller found of a marked unit's launch
+// record in the workspace's launch store. The rule doesn't read the store
+// itself; the caller looks the record up by instance and says what it found.
+type LaunchRecordState struct {
+	// Checked says the caller looked. A marked unit whose record nobody
+	// looked for keeps.
+	Checked bool
+	// Present says a record naming the instance was found and read.
+	Present bool
+	// Path is the record's path, when one was found.
+	Path string
+	// Unreadable, when set, is why a record that exists couldn't be read
+	// strictly.
+	Unreadable string
+}
 
 // Unit is one instance the rule is asked about.
 type Unit struct {
@@ -129,6 +176,29 @@ type Unit struct {
 	// JobDir is the unit's job directory, empty when it has none. The rule
 	// judges what is in it as it judges the instance.
 	JobDir string
+	// Sessions is what the caller read about each session mapped to the
+	// unit, the way it reads Liveness: the rule reads no session record
+	// itself. Only the hold check decides from it. A unit with no mapped
+	// session has none.
+	Sessions []SessionFacts
+	// Marked says the unit is up for removal on a valid mark rather than on
+	// a deleted session. A marked unit needs its launch record.
+	Marked bool
+	// LaunchRecord is what the caller found of the unit's launch record. The
+	// rule reads it only for a marked unit.
+	LaunchRecord LaunchRecordState
+	// Releases are the instance's releases, which the caller loads from
+	// niwa's host store bound to the instance's creation time. The
+	// repository check lets a local branch go that no proof remote holds
+	// when one of them names it at its current commit. The zero set
+	// releases nothing.
+	Releases release.Set
+	// Helpers are the unit's registered helpers, as ReadPidRecords read
+	// them: pid records the ledger vouches for as written by niwa helper.
+	// A live process whose pid and start time match one is the unit's own
+	// helper and doesn't keep a unit whose session is gone or stopped; it
+	// changes nothing for a session that is working.
+	Helpers []PidRecord
 }
 
 // Policy is what the workspace and the pass give the rule.
@@ -165,6 +235,15 @@ type Policy struct {
 	// remote under one, on the whole authority and whole path segments,
 	// counts as a proof remote beside the clone URL.
 	ProofRemotes []string
+	// NotWork names repositories, by their walk label relative to the
+	// instance, that hold none of the person's work: a review instance's
+	// pull-request clone, which niwa fetched with no remote, so every commit
+	// in it reads as unpushed. The configuration check still runs on each,
+	// and a repository it keeps still keeps the unit; one it passes is read
+	// no further. Only a plain work tree at the instance's top level
+	// matches: a linked worktree, a pruned one and a repository with no work
+	// tree are judged as before.
+	NotWork []string
 	// ConfigError, when set, is why the workspace configuration couldn't be
 	// read; every repository found then keeps its unit with it as evidence.
 	ConfigError error
@@ -172,6 +251,17 @@ type Policy struct {
 	// directory sits in. The walk of a job directory compares devices with
 	// it.
 	JobsRoot string
+	// Now is the pass's one clock reading. Every date a keep carries is
+	// worked out from the unit's facts and this time, so a preview and a
+	// pass at the same time agree. A zero Now can date nothing: every keep
+	// that needs it is shown due, and no build tree is trimmed.
+	Now time.Time
+	// Trim lets the rule offer a kept unit's idle build trees for the trim
+	// ([session.removal] trim). TrimAfter is how long a build tree must go
+	// without a write to be idle ([session.removal] trim_after); zero reads
+	// as DefaultTrimAfter.
+	Trim      bool
+	TrimAfter time.Duration
 }
 
 // evalState is what one evaluation's checks share: the walk of the instance,
@@ -179,11 +269,30 @@ type Policy struct {
 // instance's .niwa held open for every read under it, the managed files read
 // from instance.json once, and the classes every check gives.
 type evalState struct {
-	walk    *found
-	niwa    niwaDir
-	managed *managedRead
-	classes classes
-	reads   []RepoRead
+	walk     *found
+	niwa     niwaDir
+	managed  *managedRead
+	classes  classes
+	reads    []RepoRead
+	released []release.Release
+}
+
+// addReleased adds rs to the evaluation's released items, each item and
+// commit once: a branch is listed by its clone and by each of its linked
+// worktrees.
+func (s *evalState) addReleased(rs []release.Release) {
+	for _, r := range rs {
+		dup := false
+		for _, have := range s.released {
+			if have.Item == r.Item && have.Commit == r.Commit {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			s.released = append(s.released, r)
+		}
+	}
 }
 
 // checkFunc is one check: the keeping results it found, none when it keeps
@@ -193,6 +302,9 @@ type checkFunc func(ctx context.Context, u Unit, p Policy, s *evalState) []Check
 // Evaluate runs the rule over one unit and returns its verdict. It reads and
 // never writes. Every check runs even after one keeps, and the verdict lists
 // every keeping check in rule order and every judged path with its class.
+// A unit it keeps whose session is gone or stopped, with the trim on, gets
+// KeepAndTrim when it holds an idle build tree, each listed in Trim; every
+// build tree that isn't idle is listed in TrimKept with why.
 func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	checks := map[CheckName]checkFunc{
 		CheckLiveness:   checkLiveness,
@@ -221,11 +333,19 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	}
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
+	v.Released = s.released
 	if len(v.Checks) == 0 {
 		v.Kind = Reap
 	}
+	if p.ConfigError == nil && ctx.Err() == nil {
+		judgeTrim(ctx, u, p, &v)
+	}
 	return v
 }
+
+// EvidenceStoppedUnmarked is the evidence a stopped unit with no retire mark
+// keeps with.
+const EvidenceStoppedUnmarked = "its session is stopped and it carries no retire mark"
 
 // noCheckYet is a check whose records the rule doesn't read yet. It keeps
 // nothing, which removes nothing an earlier reap would have kept: that reap
@@ -233,12 +353,24 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 func noCheckYet(context.Context, Unit, Policy, *evalState) []Check { return nil }
 
 // checkLiveness keeps a unit whose session isn't proven gone, and one with a
-// live process whose working directory is inside the instance. A process
-// listing that is missing or failed keeps every unit it would have cleared.
+// live process whose working directory is inside the instance. A stopped
+// session passes only for a unit that carries a valid retire mark (Marked);
+// a stopped unit with no mark keeps. A process listing that is missing or
+// failed keeps every unit it would have cleared.
 func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 	switch u.Liveness {
 	case LivenessGone:
+	case LivenessStopped:
+		if !u.Marked {
+			return []Check{{Evidence: EvidenceStoppedUnmarked}}
+		}
 	case LivenessLive:
+		// A unit read live for a reason other than its own session -- a
+		// worker rooted in the instance, or an agent's store niwa can't
+		// find -- keeps with that reason, so the kept line says why.
+		if u.LivenessReason != "" {
+			return []Check{{Evidence: u.LivenessReason}}
+		}
 		return []Check{{Evidence: "its session is still there"}}
 	default:
 		reason := u.LivenessReason
@@ -248,8 +380,10 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 		return []Check{{Evidence: reason}}
 	}
 	// The tree reading the session watcher gets from ReadLiveness, so the two
-	// can't word a live process differently.
-	_, keeps := readTree(p.Processes, u.InstancePath)
+	// can't word a live process differently. The session is gone or stopped
+	// here, so the unit's registered helpers are left out of the listing:
+	// each matched by pid and start time, so a reused pid still keeps.
+	_, keeps := readTree(p.Processes.WithoutHelpers(u.Helpers), u.InstancePath)
 	return keeps
 }
 

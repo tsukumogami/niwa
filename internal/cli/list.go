@@ -12,13 +12,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 func init() {
 	rootCmd.AddCommand(listCmd)
 	listCmd.Flags().BoolVar(&listJSON, "json", false,
-		"emit a JSON array of {name, path, ephemeral, accepts_session_messages[, keep_alive][, session_name][, authority]} records, one per instance")
+		"emit a JSON array of {name, path, ephemeral, accepts_session_messages[, keep_alive][, session_name][, authority][, unit]} records, one per instance")
 }
 
 var listJSON bool
@@ -69,7 +70,14 @@ An instance niwa dispatched with an authority record carries authority, the
 same document "niwa authority show --json" prints for it (level, ceilings,
 roles, grant and parent links). An instance with no record has no authority
 key; one whose record can't be used carries an authority object holding only
-an error naming why, and the rest of the listing is unaffected.`,
+an error naming why, and the rest of the listing is unaffected.
+
+An instance a removal pass has reached is followed by lines saying what the
+pass found: a stopped unit's time stopped, size and over answer, what keeps a
+retired or kept unit, and whether the last pass reached it. With --json the
+same instance carries unit, an object read from the record the pass left
+(state, kept_by and the rest; see docs/guides/program-results.md). A record
+niwa didn't write is reported as unreadable, never as a state.`,
 	Args: cobra.NoArgs,
 	RunE: runList,
 }
@@ -92,7 +100,12 @@ func runList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("enumerating instances: %w", err)
 	}
-	resume := annotateFromSessionMappings(records, class.WorkspaceRoot, defaultJobsDir(), time.Now())
+	now := time.Now()
+	resume := annotateFromSessionMappings(records, class.WorkspaceRoot, defaultJobsDir(), now)
+	// The unit records the removal pass leaves, each matched against the
+	// instance's ledger on the machine, so a record niwa didn't write is
+	// never read as a state.
+	ledger := removal.NewLedgerStore(userHomeDir(), class.WorkspaceRoot)
 
 	if listJSON {
 		// Always emit a JSON array (never null) so consumers can iterate
@@ -104,6 +117,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		// file `niwa authority show` reads, so the two can't disagree.
 		for i := range records {
 			records[i].Authority = listAuthority(records[i].Path)
+			records[i].Unit = listUnit(ledger, records[i].Path, now)
 		}
 		enc := json.NewEncoder(cmd.OutOrStdout())
 		if err := enc.Encode(records); err != nil {
@@ -125,6 +139,10 @@ func runList(cmd *cobra.Command, args []string) error {
 			line += acceptsSessionMessagesMarker
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), line)
+		// What the last removal pass found, from the unit record it left.
+		for _, l := range unitStateLines(removal.ReadUnit(ledger, r.Path), now) {
+			fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", l)
+		}
 		// The name the session answers to, as the dispatch recorded it. It
 		// was validated against the forwarded-name shape when the join filled
 		// it, so what prints here is never raw mapping content.

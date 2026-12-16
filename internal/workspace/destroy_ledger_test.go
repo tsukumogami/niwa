@@ -1,0 +1,62 @@
+package workspace
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/hostdir"
+)
+
+// writeLedger puts a ledger file for instance under home, as the removal
+// package's store writes one.
+func writeLedger(t *testing.T, home, root, instance string) string {
+	t.Helper()
+	p := hostdir.LedgerPath(home, root, instance)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"schema":"niwa.ledger/v1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// DestroyInstance removes the instance's ledger file with the instance, and
+// leaves another instance's ledger alone.
+func TestDestroyInstanceRemovesItsLedger(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := destroySetupWorkspace(t)
+	inst := destroySetupInstance(t, root, "doomed")
+	ledger := writeLedger(t, home, root, "doomed")
+	other := writeLedger(t, home, root, "other")
+
+	if err := DestroyInstance(root, inst); err != nil {
+		t.Fatalf("DestroyInstance: %v", err)
+	}
+	if _, err := os.Lstat(ledger); !os.IsNotExist(err) {
+		t.Errorf("the instance's ledger survived the destroy: %v", err)
+	}
+	if _, err := os.Lstat(other); err != nil {
+		t.Errorf("another instance's ledger was touched: %v", err)
+	}
+}
+
+// DestroyWorkspace removes the whole ledger directory with the workspace.
+func TestDestroyWorkspaceRemovesTheLedgerDirectory(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := destroySetupWorkspace(t)
+	destroySetupInstance(t, root, "one")
+	writeLedger(t, home, root, "one")
+	writeLedger(t, home, root, "gone-already")
+	dir := hostdir.LedgerDir(home, root)
+
+	if err := DestroyWorkspace(root, DestroyWorkspaceOpts{Home: home}); err != nil {
+		t.Fatalf("DestroyWorkspace: %v", err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("the ledger directory survived: %v", err)
+	}
+}

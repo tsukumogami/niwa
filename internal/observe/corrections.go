@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,7 +19,9 @@ import (
 // directory, one append-only JSON Lines file each. Only a person's niwa
 // observe correct and niwa observe plant write them; the watcher's pass never
 // opens either (TestOnlyPeopleWriteSideFiles holds that). They count toward
-// the record's size bound and are never pruned or compacted.
+// the record's size bound and are never pruned or compacted. A planted case
+// is taken back by appending a retired line to the planted file, so the
+// file stays append-only.
 
 const (
 	correctionsFile = "corrections.jsonl"
@@ -26,6 +29,7 @@ const (
 
 	kindCorrection = "correction"
 	kindPlanted    = "planted"
+	kindRetired    = "retired"
 )
 
 // CorrectionLine is a person's mark that one stop was wrongly classed: the
@@ -46,13 +50,17 @@ type CorrectionLine struct {
 // below the readers' line cap.
 const MaxNoteBytes = 1024
 
-// PlantedLine registers a planted case: a session a reviewer ran into a known
-// stop, and the class its first stop should get.
+// PlantedLine is one line of the planted file. A line of kind "planted"
+// registers a planted case: a session a reviewer ran into a known stop, and
+// the Class its first stop should get. A line of kind "retired" takes the
+// session's case out of the planted condition, with the person's Reason for
+// it; the case's next planted line, if any, puts it back.
 type PlantedLine struct {
 	T       time.Time `json:"t"`
 	Kind    string    `json:"kind"`
 	Session string    `json:"session"`
-	Class   Class     `json:"class"`
+	Class   Class     `json:"class,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
 }
 
 func correctionsPath(home string) string {
@@ -132,6 +140,84 @@ func Plant(home, session string, class Class, now time.Time) (PlantedLine, error
 	return line, appendSideLine(home, plantedPath(home), line)
 }
 
+// Retire takes the planted case of session out of the planted condition,
+// with reason the person's word on why, and returns the line it appended.
+// session is a full id or a leading part of one that names one case planted
+// and not retired. It refuses, writing nothing, an empty reason, one longer
+// than MaxNoteBytes or not valid UTF-8, a session with no such case, and a
+// part of an id that names more than one.
+func Retire(home, session, reason string, now time.Time) (PlantedLine, error) {
+	if strings.TrimSpace(reason) == "" {
+		return PlantedLine{}, errors.New("give the reason the case is retired")
+	}
+	if len(reason) > MaxNoteBytes || !utf8.ValidString(reason) {
+		return PlantedLine{}, fmt.Errorf("the reason must be valid UTF-8 of at most %d bytes", MaxNoteBytes)
+	}
+	if session == "" {
+		return PlantedLine{}, errors.New("name the planted session whose case you are retiring")
+	}
+	lines, err := readPlanted(home)
+	if err != nil {
+		return PlantedLine{}, err
+	}
+	cases := plantedCases(lines)
+	var found []string
+	retired := ""
+	for _, c := range cases {
+		if !strings.HasPrefix(c.session, session) {
+			continue
+		}
+		if c.retired {
+			retired = c.session
+			continue
+		}
+		found = append(found, c.session)
+	}
+	switch {
+	case len(found) == 0 && retired != "":
+		return PlantedLine{}, fmt.Errorf("the planted case of session %s is already retired", retired)
+	case len(found) == 0:
+		return PlantedLine{}, fmt.Errorf("no planted case names session %s; niwa observe summary lists the planted cases", session)
+	case len(found) > 1:
+		return PlantedLine{}, fmt.Errorf("%s names more than one planted case; give more of the session id", session)
+	}
+	line := PlantedLine{T: now.UTC(), Kind: kindRetired, Session: found[0], Reason: reason}
+	return line, appendSideLine(home, plantedPath(home), line)
+}
+
+// plantedCase is a session's planted case as its planted lines leave it: the
+// class its latest planted line gives, and whether a retired line came after
+// that, with the retired line's reason.
+type plantedCase struct {
+	session string
+	want    Class
+	retired bool
+	reason  string
+}
+
+// plantedCases folds the planted file's lines, in file order, into one case
+// per planted session, sorted by session id. A retired line before any
+// planted line of its session names no case and is ignored.
+func plantedCases(lines []PlantedLine) []plantedCase {
+	byID := map[string]*plantedCase{}
+	for _, l := range lines {
+		switch l.Kind {
+		case kindPlanted:
+			byID[l.Session] = &plantedCase{session: l.Session, want: l.Class}
+		case kindRetired:
+			if c, ok := byID[l.Session]; ok {
+				c.retired, c.reason = true, l.Reason
+			}
+		}
+	}
+	out := make([]plantedCase, 0, len(byID))
+	for _, c := range byID {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].session < out[j].session })
+	return out
+}
+
 // appendSideLine appends one line to a file beside the record, after checking
 // the observer directory is private to the user and making the record
 // directory one if it isn't yet.
@@ -159,12 +245,16 @@ func readCorrections(home string) ([]CorrectionLine, error) {
 	return out, err
 }
 
-// readPlanted reads every valid planted line. A missing file holds none.
+// readPlanted reads every valid line of the planted file, planted and
+// retired, in file order. A missing file holds none.
 func readPlanted(home string) ([]PlantedLine, error) {
 	var out []PlantedLine
 	err := readSideLines(plantedPath(home), func(raw []byte) {
 		var p PlantedLine
-		if json.Unmarshal(raw, &p) == nil && p.Kind == kindPlanted && runner.BareName(p.Session) && p.Class != "" {
+		if json.Unmarshal(raw, &p) != nil || !runner.BareName(p.Session) {
+			return
+		}
+		if (p.Kind == kindPlanted && p.Class != "") || (p.Kind == kindRetired && p.Reason != "") {
 			out = append(out, p)
 		}
 	})

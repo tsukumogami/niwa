@@ -606,3 +606,62 @@ func BenchmarkWatcherNeededWithALiveWatcher(b *testing.B) {
 		}
 	}
 }
+
+// TestRunStaysForTheRouteAndEndsAfterItsRemoval holds a watcher whose last
+// dispatched session is gone running while an alert route is set, and ends
+// it with a final pass line once the route is removed.
+func TestRunStaysForTheRouteAndEndsAfterItsRemoval(t *testing.T) {
+	home := testHome(t, sessA)
+	setTestRoute(t, home, false)
+	send := &recordingSend{}
+	r := &fakeReader{}
+	done, _ := runUntil(t, Config{Home: home, Reader: r, PID: 9, Trees: goneTrees, Send: send.send, Interval: 20 * time.Millisecond, LockWait: 100 * time.Millisecond})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if has, _ := HasMarkers(hostdir.ObserverWatchedDir(home)); has {
+			if _, err := os.Lstat(filepath.Join(hostdir.ObserverWatchedDir(home), sessA+".json")); os.IsNotExist(err) {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the gone session's marker was never removed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the watcher ended with a route still set: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := RemoveAlertRoute(home); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watcher kept running after the route was removed")
+	}
+	lines := recordLines(t, home)
+	if finalLines(lines) != 1 || lines[len(lines)-1]["final"] != true {
+		t.Fatalf("record = %v, want one final pass line last", lines)
+	}
+	if len(send.sent()) != 0 {
+		t.Errorf("sent %+v with no session waiting", send.sent())
+	}
+}
+
+// TestARouteAloneCallsForAWatcher starts a watcher for a host with a route
+// and no dispatched session.
+func TestARouteAloneCallsForAWatcher(t *testing.T) {
+	home := testHome(t)
+	if need, err := WatcherNeeded(home, time.Now()); err != nil || need {
+		t.Fatalf("WatcherNeeded with nothing set = %v, %v", need, err)
+	}
+	setTestRoute(t, home, false)
+	if need, err := WatcherNeeded(home, time.Now()); err != nil || !need {
+		t.Fatalf("WatcherNeeded with a route = %v, %v", need, err)
+	}
+}

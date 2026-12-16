@@ -44,8 +44,16 @@ type PassStatus struct {
 	FailingSince        *time.Time  `json:"failing_since,omitempty"`
 	Staged              int         `json:"staged"`
 	Deferred            int         `json:"deferred"`
-	WaitingSince        *time.Time  `json:"waiting_since,omitempty"`
-	Scheduled           bool        `json:"scheduled"`
+	// HeldByLimit is how many new requests the daily staging limit held this
+	// pass; left out when zero, so a record with no limit set reads as before.
+	HeldByLimit int `json:"held_by_limit,omitempty"`
+	// LaunchRefused is how many review launches Claude Code refused this
+	// pass, and LaunchRetryWaiting how many PRs the pass left alone while an
+	// earlier refusal's backoff runs; both left out when zero.
+	LaunchRefused      int        `json:"launch_refused,omitempty"`
+	LaunchRetryWaiting int        `json:"launch_retry_waiting,omitempty"`
+	WaitingSince       *time.Time `json:"waiting_since,omitempty"`
+	Scheduled          bool       `json:"scheduled"`
 }
 
 // PassResult is what one pass reports for its record.
@@ -54,10 +62,14 @@ type PassResult struct {
 	Outcome    PassOutcome
 	// Err is the pass's error for a failed or waiting pass; only its first line,
 	// with control characters stripped, is kept.
-	Err       error
-	Staged    int
-	Deferred  int
-	Scheduled bool
+	Err         error
+	Staged      int
+	Deferred    int
+	HeldByLimit int
+	// LaunchRefused and LaunchRetryWaiting are PassStatus's counts.
+	LaunchRefused      int
+	LaunchRetryWaiting int
+	Scheduled          bool
 }
 
 // PassStatusPath is the workspace's outcome record path.
@@ -72,12 +84,15 @@ func PassStatusPath(home, workspaceRoot string) string {
 // ends a waiting spell.
 func NextPassStatus(prev *PassStatus, r PassResult) PassStatus {
 	next := PassStatus{
-		LastStart: r.Start.UTC(),
-		LastEnd:   r.End.UTC(),
-		Outcome:   r.Outcome,
-		Staged:    r.Staged,
-		Deferred:  r.Deferred,
-		Scheduled: r.Scheduled,
+		LastStart:          r.Start.UTC(),
+		LastEnd:            r.End.UTC(),
+		Outcome:            r.Outcome,
+		Staged:             r.Staged,
+		Deferred:           r.Deferred,
+		HeldByLimit:        r.HeldByLimit,
+		LaunchRefused:      r.LaunchRefused,
+		LaunchRetryWaiting: r.LaunchRetryWaiting,
+		Scheduled:          r.Scheduled,
 	}
 	if r.Err != nil {
 		next.Error = SanitizeErrorLine(r.Err.Error())

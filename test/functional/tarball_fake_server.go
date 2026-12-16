@@ -151,10 +151,12 @@ func (s *tarballFakeServer) SetRename(oldOwner, oldRepo, newOwner, newRepo strin
 	s.renames[oldOwner+"/"+oldRepo] = newOwner + "/" + newRepo
 }
 
-// SetBehind records that each of commits is behind tip in owner/repo, so the
-// compare endpoint answers "behind" for base tip and any of them as head. The
-// same commit as base and head is "identical", and any other pair is
-// "diverged": what GitHub says for a commit only a fork holds.
+// SetBehind records that each of commits is behind tip in owner/repo. The
+// compare endpoint answers as GitHub does, with the status of head relative
+// to base: "behind" for base tip and any of them as head, "ahead" for any of
+// them as base and tip as head. The same commit as base and head is
+// "identical", and any other pair is "diverged": what GitHub says for a commit
+// only a fork holds.
 func (s *tarballFakeServer) SetBehind(owner, repo, tip string, commits []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -281,6 +283,8 @@ func (s *tarballFakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			status = "identical"
 		case s.behind[key(owner, repo, ref)]:
 			status = "behind"
+		case s.behind[key(owner, repo, head+"..."+base)]:
+			status = "ahead"
 		}
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")

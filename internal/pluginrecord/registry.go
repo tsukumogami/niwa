@@ -23,13 +23,22 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/claudeconfig"
 )
 
-// registryRelPath is the registry's location relative to the user's home
-// directory (or an injected base directory in tests). The path is fixed
-// and never derived from user input or config, so there is no
-// path-injection surface.
-const registryRelPath = ".claude/plugins/installed_plugins.json"
+// registryRelPath is the registry's location relative to Claude Code's
+// config directory: claudeconfig.Dir of the user's home directory (or an
+// injected base directory in tests), which is $CLAUDE_CONFIG_DIR when it is
+// set to an absolute path. The path is fixed and never derived from user
+// input or config, so there is no path-injection surface.
+const registryRelPath = "plugins/installed_plugins.json"
+
+// underClaudeDir joins rel onto Claude Code's config directory for the
+// home directory base.
+func underClaudeDir(base, rel string) string {
+	return filepath.Join(claudeconfig.Dir(base, os.Getenv), filepath.FromSlash(rel))
+}
 
 // backupSuffix is inserted between the registry filename and the RFC3339
 // timestamp to form a backup sibling's name.
@@ -123,9 +132,9 @@ func WithBaseDir(dir string) Option {
 	return func(c *config) { c.baseDir = dir }
 }
 
-// Locate resolves the registry path. With no options it joins
-// os.UserHomeDir with the fixed relative path; WithBaseDir substitutes a
-// caller-provided base directory.
+// Locate resolves the registry path. With no options it joins Claude
+// Code's config directory for os.UserHomeDir with the fixed relative path;
+// WithBaseDir substitutes a caller-provided home directory.
 func Locate(opts ...Option) (string, error) {
 	var c config
 	for _, opt := range opts {
@@ -139,7 +148,7 @@ func Locate(opts ...Option) (string, error) {
 		}
 		base = home
 	}
-	return filepath.Join(base, registryRelPath), nil
+	return underClaudeDir(base, registryRelPath), nil
 }
 
 // Load reads and parses the registry. A missing file loads as an empty,

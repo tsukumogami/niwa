@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -63,7 +64,9 @@ const goldenCheckBound = `{
       "authority": "merge-pr",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "level": "autonomous",
@@ -73,6 +76,7 @@ const goldenCheckBound = `{
   "dispatch_source": "root-share",
   "mcp_servers": [],
   "mcp_servers_source": "root-share",
+  "permission_mode_source": "unrecorded",
   "points": [
     {
       "point": "merge-pr",
@@ -110,9 +114,11 @@ func TestCheckPointsFollowTheLevel(t *testing.T) {
 		{authority.Strict, "person", "on"},
 	} {
 		t.Run(tc.level.String(), func(t *testing.T) {
-			w := newShowWorkspace(t, "")
+			// The points asked are authorities the session holds: one it
+			// lacks answers from the grant, not the level.
+			w := newShowWorkspace(t, checkPolicy)
 			inst := w.instance(t, "ws-1")
-			writeShowRecord(t, inst, showRecord(showDispatchA, tc.level, authority.LayerWorkspace, authority.MergePR))
+			writeShowRecord(t, inst, showRecord(showDispatchA, tc.level, authority.LayerWorkspace, authority.MergePR, authority.CloseIssue))
 			checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
 			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "close-issue").mustSucceed(t)
 			for _, point := range []string{"merge-pr", "close-issue"} {
@@ -340,9 +346,11 @@ func TestCheckPlainText(t *testing.T) {
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
 	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
+		"reason merge-pr: not given (none)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from root-share\n" +
-		"tool servers: none from root-share\n"
+		"tool servers: none from root-share\n" +
+		"permission mode: unknown from unrecorded\n"
 	want := boundHead + "point merge-pr: decider session, author exclusion off (workspace)\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -712,9 +720,11 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 			want = "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 				"grant: merge-pr (dispatch)\n" +
+				"reason merge-pr: not given (none)\n" +
 				"level: autonomous from workspace\n" +
 				"dispatch: allowed from root-share\n" +
 				"tool servers: none from root-share\n" +
+				"permission mode: unknown from unrecorded\n" +
 				"dispatcher: session " + parentName + " (no source, not observed)\n"
 			if r.stdout != want {
 				t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -831,8 +841,10 @@ func TestCheckParentCarriesTheLinkSources(t *testing.T) {
 		{"a stripped session adds nothing beside its dispatch", showDispatchB, "",
 			lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
 			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed"}`},
-		{"a stripped session and no dispatch is no parent", "", "",
-			lineage.Link{Source: lineage.SourceStripped}, none, ``},
+		{"a stripped session and no dispatch keeps the source alone", "", "",
+			lineage.Link{Source: lineage.SourceStripped}, none, `{"session_source":"stripped"}`},
+		{"a stripped session never takes the record's ids", showDispatchB, parentSession,
+			lineage.Link{Source: lineage.SourceStripped}, none, `{"session_source":"stripped"}`},
 		{"none links are no parent", "", "", none, none, ``},
 		{"none links never take the record's ids", showDispatchB, parentSession, none, none, ``},
 	} {
@@ -1148,5 +1160,169 @@ func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustFail(t, 1)
 	if !strings.Contains(r.stderr, "gave up after") {
 		t.Errorf("stderr = %q", r.stderr)
+	}
+}
+
+// TestCheckAndShowReportTheLaunchPermissionMode pins that a bound session's
+// answer carries the permission mode its worker was launched with, read from
+// the dispatch's launch record, and that a record a tool can't trust gives
+// no mode rather than the agent's default.
+func TestCheckAndShowReportTheLaunchPermissionMode(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		rec          *workspace.LaunchRecord
+		mode, source string
+		line         string
+	}{
+		{"bypass", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "bypassPermissions"},
+			"bypassPermissions", "launch-record", "permission mode: bypassPermissions from launch-record"},
+		{"no mode passed", &workspace.LaunchRecord{Agent: "claude"},
+			"", "launch-record", "permission mode: none from launch-record"},
+		{"mode the agent doesn't take", &workspace.LaunchRecord{Agent: "claude", PermissionMode: "everything"},
+			"", "unrecorded", "permission mode: unknown from unrecorded"},
+		{"no launch record", nil,
+			"", "unrecorded", "permission mode: unknown from unrecorded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, inst := boundWorkspace(t)
+			if tc.rec != nil {
+				tc.rec.DispatchID = showDispatchA
+				tc.rec.SessionID = showSessionA
+				tc.rec.InstanceName = "ws-1"
+				if err := workspace.WriteLaunchRecord(w.root, *tc.rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil {
+				t.Fatalf("%v\n%s", err, r.stdout)
+			}
+			wantMode := tc.mode
+			if wantMode == "" && tc.source == "launch-record" {
+				wantMode = "none"
+			}
+			if got, ok := doc["permission_mode"]; wantMode == "" && ok {
+				t.Errorf("permission_mode = %v, want it left out", got)
+			} else if wantMode != "" && got != wantMode {
+				t.Errorf("permission_mode = %v, want %q", got, wantMode)
+			}
+			if doc["permission_mode_source"] != tc.source {
+				t.Errorf("permission_mode_source = %v, want %q", doc["permission_mode_source"], tc.source)
+			}
+			r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
+			if !hasLine(r.stdout, tc.line) {
+				t.Errorf("check printed\n%s\nwant the line %q", r.stdout, tc.line)
+			}
+			r = runAuthorityCmd(t, inst, "show").mustSucceed(t)
+			if !hasLine(r.stdout, tc.line) {
+				t.Errorf("show printed\n%s\nwant the line %q", r.stdout, tc.line)
+			}
+		})
+	}
+}
+
+// liveLevelWorkspace is a workspace whose instance ws-1 holds a record for
+// showDispatchA at level from source granting merge-pr and close-issue, with
+// showSessionA mapped to it by dispatch, and the three policy layers: the
+// workspace's [authority] level (wsLevel, "" for none), the overlay's (""
+// for no overlay) and the machine config's body ("" for none).
+func liveLevelWorkspace(t *testing.T, level authority.Level, source authority.Layer, wsLevel, overlayLevel, machine string) (*showWorkspace, string) {
+	t.Helper()
+	body := checkPolicy
+	if wsLevel != "" {
+		body = strings.Replace(checkPolicy, "[authority]\n", "[authority]\nlevel = \""+wsLevel+"\"\n", 1)
+	}
+	w := newShowWorkspace(t, body)
+	if overlayLevel != "" {
+		if err := workspace.SaveState(w.root, &workspace.InstanceState{OverlayURL: authorityOverlayURL}); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := config.OverlayDir(authorityOverlayURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeShowFile(t, filepath.Join(dir, "workspace-overlay.toml"), "[authority]\nlevel = \""+overlayLevel+"\"\n", 0o644)
+	}
+	if machine != "" {
+		path, err := config.GlobalConfigPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeHostConfig(t, path, machine)
+	}
+	inst := w.instance(t, "ws-1")
+	writeShowRecord(t, inst, showRecord(showDispatchA, level, source, authority.MergePR, authority.CloseIssue))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	return w, inst
+}
+
+// machineLevel is a machine config body setting [global] authority_level.
+func machineLevel(level string) string {
+	return "[global]\nauthority_level = \"" + level + "\"\n"
+}
+
+// TestCheckFollowsTheLiveLevel: a bound session answers at the stricter of
+// its record's level and the current effective level ceiling, naming the
+// layer that narrowed it, machine over overlay over workspace on a tie; a
+// raised level changes nothing.
+func TestCheckFollowsTheLiveLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		level                authority.Level
+		source               authority.Layer
+		ws, overlay, machine string
+		wantLevel, wantPoint string
+	}{
+		{"machine strict", authority.Autonomous, authority.LayerWorkspace, "", "", machineLevel("strict"),
+			"level: strict from machine", "point merge-pr: decider person, author exclusion on (machine)"},
+		{"overlay strict", authority.Autonomous, authority.LayerFlag, "", "strict", "",
+			"level: strict from overlay", "point merge-pr: decider person, author exclusion on (overlay)"},
+		{"workspace supervised", authority.Autonomous, authority.LayerFlag, "supervised", "", "",
+			"level: supervised from workspace", "point merge-pr: decider dispatcher, author exclusion on (workspace)"},
+		{"machine ties the workspace", authority.Autonomous, authority.LayerFlag, "strict", "", machineLevel("strict"),
+			"level: strict from machine", "point merge-pr: decider person, author exclusion on (machine)"},
+		{"overlay ties the workspace", authority.Autonomous, authority.LayerFlag, "strict", "strict", "",
+			"level: strict from overlay", "point merge-pr: decider person, author exclusion on (overlay)"},
+		{"raising the machine changes nothing", authority.Supervised, authority.LayerFlag, "", "", machineLevel("autonomous"),
+			"level: supervised from flag", "point merge-pr: decider dispatcher, author exclusion on (flag)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, inst := liveLevelWorkspace(t, tc.level, tc.source, tc.ws, tc.overlay, tc.machine)
+			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
+			if !hasLine(r.stdout, tc.wantLevel) || !hasLine(r.stdout, tc.wantPoint) {
+				t.Errorf("a lowered configured level does not reach the running session: check printed\n%s\nwant lines %q and %q", r.stdout, tc.wantLevel, tc.wantPoint)
+			}
+		})
+	}
+}
+
+// TestCheckUnnarrowedIsUnchanged: when no layer narrows the record's level,
+// the check prints exactly what it prints with no machine config at all.
+func TestCheckUnnarrowedIsUnchanged(t *testing.T) {
+	args := func(inst string) []string {
+		return []string{"check", "--json", "--session", showSessionA, "-C", inst, "--point", "merge-pr", "--point", "release", "--point", "teardown"}
+	}
+	_, inst := liveLevelWorkspace(t, authority.Supervised, authority.LayerWorkspace, "", "", "")
+	want := runAuthorityCmd(t, inst, args(inst)...).mustSucceed(t).stdout
+	for _, machine := range []string{machineLevel("autonomous"), machineLevel("supervised")} {
+		_, inst := liveLevelWorkspace(t, authority.Supervised, authority.LayerWorkspace, "", "", machine)
+		if got := runAuthorityCmd(t, inst, args(inst)...).mustSucceed(t).stdout; got != want {
+			t.Errorf("machine %q changed the answer:\n%s\nwant\n%s", machine, got, want)
+		}
+	}
+}
+
+// TestCheckFailsOnABrokenMachineConfig: a machine config that can't be
+// parsed, or sets an unknown level, fails the check, while show and decide
+// still print the session's record.
+func TestCheckFailsOnABrokenMachineConfig(t *testing.T) {
+	for _, machine := range []string{"[global\nauthority_level = \"strict\"\n", machineLevel("lenient")} {
+		_, inst := liveLevelWorkspace(t, authority.Autonomous, authority.LayerWorkspace, "", "", machine)
+		runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustFail(t, 1)
+		if r := runAuthorityCmd(t, inst, "show", "--json").mustSucceed(t); dispatchIDOf(t, r.stdout) != showDispatchA {
+			t.Errorf("show printed\n%s", r.stdout)
+		}
+		runAuthorityCmd(t, inst, "decide", "merge-own-pr").mustSucceed(t)
 	}
 }

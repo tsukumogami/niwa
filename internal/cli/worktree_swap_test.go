@@ -134,15 +134,15 @@ func (f *listingFake) listing() []claudeSessionRow {
 }
 
 // swapPassUnit is the pass fixture with a niwa worktree at <instance>/wt
-// holding a pushed deep entry, its session listed and its job directory in
-// place.
+// holding a pushed deep entry, and a Claude Code listing that no longer
+// holds the unit's session (only an unrelated one), so the session reads
+// deleted and the pass goes on to the worktree steps.
 func swapPassUnit(t *testing.T) (passFixture, *listingFake) {
 	t.Helper()
 	f := newPassFixture(t)
 	lockTestHome(t)
 	deepWorktree(t, worktreeUnit(t, f))
-	passJobDir(t, f)
-	fake := &listingFake{rows: []claudeSessionRow{passRow()}}
+	fake := &listingFake{rows: []claudeSessionRow{unrelatedRow()}}
 	installListingFake(t, fake)
 	return f, fake
 }
@@ -235,10 +235,10 @@ func TestWorktreeSwap_AForcedDestroyRemovesTheInstanceAndDeletesNothingOutside(t
 	}
 }
 
-// A clean unit holding a niwa worktree leaves no session behind: after the
-// reap the listing shows none for it, and the worktree went with the
-// instance by the no-follow walk, with no git call removing it.
-func TestWorktreeSwap_ACleanUnitWithAWorktreeLeavesNoSessionAfterAReap(t *testing.T) {
+// A clean unit holding a niwa worktree, whose session Claude Code no longer
+// lists, goes: the worktree went with the instance by the no-follow walk,
+// with no git call removing it, and the reap ran no claude rm.
+func TestWorktreeSwap_ACleanUnitWithAWorktreeIsReapedWithNoClaudeRm(t *testing.T) {
 	f, fake := swapPassUnit(t)
 	log := gitCallLog(t)
 	removed := realRemoval(t)
@@ -249,10 +249,8 @@ func TestWorktreeSwap_ACleanUnitWithAWorktreeLeavesNoSessionAfterAReap(t *testin
 	if res.Reaped != 1 || len(*removed) != 1 {
 		t.Fatalf("reaped %d, removed %v; want the unit removed\nstderr:\n%s", res.Reaped, *removed, f.stderr.String())
 	}
-	for _, r := range fake.listing() {
-		if r.SessionID == passSessionID {
-			t.Fatalf("the listing still shows the unit's session %s", r.ID)
-		}
+	if len(fake.removed) != 0 {
+		t.Fatalf("the reap ran claude rm: %q", fake.removed)
 	}
 	if exists(f.inst) {
 		t.Fatal("the instance is still there")

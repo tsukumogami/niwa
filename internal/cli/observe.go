@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -51,11 +53,13 @@ func init() {
 		"why the stop was wrongly classed, kept on the correction line (optional)")
 	observePlantCmd.Flags().StringVar(&observePlantClass, "class", "",
 		"the class the planted session's first stop should get")
+	observePlantCmd.Flags().StringVar(&observePlantRetire, "retire", "",
+		"retire the planted case of this session (its full id or a leading part of it) instead of planting one")
+	observePlantCmd.Flags().StringVar(&observePlantReason, "reason", "",
+		"why the case is retired, kept on the retired line (required with --retire)")
 	observeSummaryCmd.Flags().BoolVar(&observeSummaryJSON, "json", false,
 		"print the summary as one JSON object")
-	for _, c := range []*cobra.Command{observeCorrectCmd, observePlantCmd} {
-		_ = c.MarkFlagRequired("class")
-	}
+	_ = observeCorrectCmd.MarkFlagRequired("class")
 	_ = observeCorrectCmd.MarkFlagRequired("at")
 }
 
@@ -67,6 +71,8 @@ var (
 	observeCorrectClass string
 	observeCorrectNote  string
 	observePlantClass   string
+	observePlantRetire  string
+	observePlantReason  string
 	observeSummaryJSON  bool
 	observeArmGuard     bool
 )
@@ -203,19 +209,50 @@ record and a longer note, and then writes nothing.`,
 }
 
 var observePlantCmd = &cobra.Command{
-	Use:   "plant <session> --class <class>",
-	Short: "Register a planted case for the accuracy summary",
-	Long: `Register a planted case for the accuracy summary.
+	Use:   "plant <session> --class <class> | plant --retire <session> --reason <text>",
+	Short: "Register or retire a planted case for the accuracy summary",
+	Long: `Register or retire a planted case for the accuracy summary.
 
 A planted case is a session you ran into a known stop on purpose. plant
 appends one line beside the record naming the session's full id and the
 class its first stop should get; niwa observe summary lists the case with
-the class it got. The session needn't have run yet.`,
-	Args: cobra.ExactArgs(1),
+the class it got. The session needn't have run yet.
+
+--retire takes a planted case out of the summary's planted condition, for a
+case whose verdict no longer says anything about the watcher: one planted
+before a fix, or one whose first stop wasn't the stop it was planted for.
+It appends a retired line with --reason, up to 1024 bytes, and leaves the
+earlier lines as they are; summary lists the case as retired with that
+reason. It takes the session's full id or a leading part that names one
+planted case, and refuses a case that isn't planted or is already retired.
+Planting the session again puts the case back.`,
+	Args: func(cmd *cobra.Command, args []string) error {
+		if observePlantRetire != "" {
+			return cobra.NoArgs(cmd, args)
+		}
+		return cobra.ExactArgs(1)(cmd, args)
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		home, err := observeHome()
 		if err != nil {
 			return err
+		}
+		if observePlantRetire != "" {
+			if observePlantClass != "" {
+				return errors.New("--retire takes no --class: it retires the case as it was planted")
+			}
+			line, err := observe.Retire(home, observePlantRetire, observePlantReason, time.Now())
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "retired the planted case of %s: %s\n", line.Session, line.Reason)
+			return nil
+		}
+		if observePlantReason != "" {
+			return errors.New("--reason goes with --retire")
+		}
+		if observePlantClass == "" {
+			return errors.New("give the class the planted session's first stop should get with --class")
 		}
 		line, err := observe.Plant(home, args[0], observe.Class(observePlantClass), time.Now())
 		if err != nil {
@@ -236,7 +273,8 @@ counted once under the class it first got. A pass whose listing couldn't be
 read neither starts nor ends a stop, and the lines an older watcher wrote
 for sessions niwa didn't dispatch count toward none. It prints the stops, the can't-tell and corrected counts
 with their shares, each planted case with the class it should get and the
-class it got, and the four conditions, each pass or fail:
+class it got, each retired case with its reason, and the four conditions,
+each pass or fail:
 
   at least 200 stops
   every planted case classed as planted
@@ -267,6 +305,10 @@ var observeArmCmd = &cobra.Command{
 	Short: "Turn the session watcher's acting on for this host",
 	Long: `Turn the session watcher's acting on for this host.
 
+Arming is a person's decision. arm refuses, writing nothing, unless niwa
+places its caller as a person at a terminal, outside every agent session.
+An agent that wants the watcher armed asks a person to arm it.
+
 arm scores the record once, as niwa observe summary does, and refuses
 unless all four accuracy conditions hold, naming each one that fails. It
 also refuses without --guard-reads-wake-record, your statement that
@@ -276,11 +318,15 @@ record, and disarm if it stops reading it: a woken worker could otherwise
 open a question the guard lets through as a typed turn. Don't arm a host
 whose dispatched workers run without sandbox write restrictions either.
 
-On success arm writes ~/.niwa/observer/armed, readable by you only, naming
-who armed the host: your operating-system user and the principal niwa's
-global config declares, when it declares one. arm refuses when it can't
-name the user. Every
-pass reads it, and once a day the watcher scores the record again: when a
+When the record and the flag pass, arm shows a code on the controlling
+terminal and goes on only once you type it. Then it writes
+~/.niwa/observer/armed, readable by you only, naming who armed the host:
+your operating-system user, the principal niwa's global config declares,
+when it declares one, and that niwa placed you as a person. arm refuses
+when it can't name the user. Every pass reads the marker, and one that
+doesn't record a person (a marker written before niwa recorded who armed
+it as a person among them) leaves acting off until a person arms the host
+again. Once a day the watcher scores the record again: when a
 condition no longer holds it removes the marker itself and records a
 decision line with reason "disarmed" naming the condition.
 
@@ -303,11 +349,16 @@ who armed the host.`,
 		if err != nil {
 			return err
 		}
+		place := observeArmPlace()
+		if err := armRefusalFor(place); err != nil {
+			return err
+		}
 		by, err := observeArmedBy()
 		if err != nil {
 			return err
 		}
-		a, err := observe.Arm(home, observeArmGuard, by, time.Now())
+		by.Attribution = place
+		a, err := observe.Arm(home, observeArmGuard, by, confirmArm, time.Now())
 		if err != nil {
 			return err
 		}
@@ -322,7 +373,9 @@ var observeDisarmCmd = &cobra.Command{
 	Long: `Turn the session watcher's acting off for this host.
 
 disarm removes ~/.niwa/observer/armed. The next pass records would-act
-where it would have acted. A host that isn't armed is left as it is.`,
+where it would have acted. A host that isn't armed is left as it is.
+Unlike arm, disarm is open to every caller, an agent session included,
+since turning acting off only holds sessions where they are.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -384,10 +437,14 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // readers package observe may not reach itself, supplied from here. Trees is
 // removal's reading through removal.ReadLiveness, the reading reap uses;
 // Transcript names a session's transcript the way attach names it; JobsDir
-// and DaemonLog are the runner's files under the home directory. Unstick is
+// and DaemonLog are the runner's files in Claude Code's config directory,
+// under CLAUDE_CONFIG_DIR when it is set. Unstick is
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
+	answers := &observerAnswers{home: home}
+	jobsDir := jobsDirFor(home)
+	orphan := newOrphanFacts(jobsDir)
 	return observe.Config{
 		Home:  home,
 		Host:  host,
@@ -397,15 +454,71 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		Transcript: func(m observe.Marker) string {
 			return sessionattach.TranscriptPath(home, m.Instance, m.SessionID)
 		},
-		JobsDir:   jobsDirUnder(home),
-		DaemonLog: runner.DaemonLog(home),
-		FillIn:    observerFillIn(home),
-		Facts:     observerFacts,
+		JobsDir:     jobsDir,
+		SessionsDir: statusRecordsDirFor(home),
+		DaemonLog:   runner.DaemonLog(home, os.Getenv),
+		FillIn:      observerFillIn(home),
+		Facts:       observerFacts,
+		// Whether a PermissionRequest hook among the session's recorded
+		// plugin directories owns its dialogs (observe_prompt_owner.go).
+		PromptOwner: observerPromptOwner,
 		// The acting function and the ledger read behind it
 		// (observe_unstick.go). The watcher calls Unstick only on an armed
 		// host.
 		Unstick:      observerUnstick,
 		WakeLedgered: observerWakeLedgered,
+		// The workspace's answering commands (answers.go), asked only
+		// about a session the table would get moving.
+		Answers:       answers.decide,
+		AnswersActive: answers.active,
+		PassBegin:     answers.begin,
+		PassEnd:       answers.end,
+		// The orphan path's facts for an idle worker (observe_orphan.go)
+		// and the workspace's question-owner command (answers.go). They
+		// only read: the orphan path records what it would send and sends
+		// nothing.
+		Parent:    orphan.parent,
+		Owner:     answers.owner,
+		Ancestors: orphan.ancestors,
+		// The alert sender (observe_alert.go). It reads the route at each
+		// send; with no route the watcher never calls it.
+		Send: observerSend(home),
+	}
+}
+
+// observeArmPlace places the caller of niwa observe arm. Arming is a host's
+// act, not a workspace's, so it names no workspace root: arm needs only
+// whether the caller is a person, and any caller key places an agent whether
+// or not a mapping identifies its session. A variable so a test can place
+// its caller.
+var observeArmPlace = func() attribution.Attribution { return callerplace.Place("") }
+
+// armRefusalFor is the refusal for a caller that isn't a person, or nil for a
+// person. The text names what placed the caller and, for an agent, tells it
+// to ask a person; it doesn't describe how a caller would read as one.
+func armRefusalFor(a attribution.Attribution) error {
+	switch a.Kind {
+	case attribution.Person:
+		return nil
+	case attribution.Agent:
+		return fmt.Errorf("acting stays off: arming the session watcher is a person's decision, and this runs in an agent session (%s); ask a person to arm it; nothing was written", a.Evidence)
+	}
+	return fmt.Errorf("acting stays off: arming the session watcher is a person's decision, and niwa can't place this caller as a person at a terminal (%s); nothing was written", a.Evidence)
+}
+
+// confirmArm asks the person at the controlling terminal to type the code
+// before the marker is written.
+func confirmArm() error {
+	show := "arming turns the session watcher's acting on for this host: where its decision table ends in acting, it stops and wakes dispatched sessions."
+	switch err := confirmOnTerminal(show, "arm the session watcher"); {
+	case err == nil:
+		return nil
+	case errors.Is(err, errNoTerminal):
+		return errors.New("acting stays off: arming needs a code typed at the terminal, and there is no controlling terminal; nothing was written")
+	case errors.Is(err, errNotConfirmed):
+		return errors.New("acting stays off: the code typed didn't match; nothing was written")
+	default:
+		return fmt.Errorf("acting stays off: %w", err)
 	}
 }
 
@@ -453,7 +566,8 @@ const verbObserve = "observe"
 // mode (set_by not-recorded) reads interactive, and an unreadable mode reads
 // unreadable. A wait of null is no hold, an object a hold, and an unreadable
 // one unreadable. Activity at a time gives that time, none gives the zero
-// time, and unknown, for any reason, reads unreadable.
+// time, and unknown, for any reason, reads unreadable. The last unattributed
+// turn reads the same way (unattributedFact).
 func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
 	var f observe.SessionFacts
 	if !d.Mode.Unreadable && d.Mode.Value != "" {
@@ -473,7 +587,26 @@ func factsFromDocument(d clidoc.SessionFacts) observe.SessionFacts {
 			f.LastPersonActivity = observe.Fact[time.Time]{Value: at, OK: true}
 		}
 	}
+	f.LastUnattributedActivity = unattributedFact(d.Activity)
 	return f
+}
+
+// unattributedFact is the observer's form of a session's last unattributed
+// turn. A reason means niwa couldn't tell, and a time that doesn't parse
+// can't be trusted: both read unreadable, which gives cant-tell. Neither
+// field means the read found no unattributed turn.
+func unattributedFact(a clidoc.Activity) observe.Fact[time.Time] {
+	switch {
+	case a.UnattributedReason != "":
+		return observe.Fact[time.Time]{}
+	case a.LastUnattributedAt == "":
+		return observe.Fact[time.Time]{OK: true}
+	}
+	at, err := time.Parse(time.RFC3339, a.LastUnattributedAt)
+	if err != nil {
+		return observe.Fact[time.Time]{}
+	}
+	return observe.Fact[time.Time]{Value: at, OK: true}
 }
 
 // fillInDispatchID is the dispatch id a filled-in marker carries when no
@@ -703,7 +836,7 @@ func observerTrees(home, pathEnv string) func(context.Context, []observe.TreeQue
 			return nil
 		}
 		procs := listProcessesFunc(ctx, removal.NewProcessEnv(pathEnv, hostdir.ObserverDir(home)))
-		env := livenessEnv(jobsDirUnder(home), time.Now())
+		env := livenessEnv(jobsDirFor(home), time.Now())
 		failure := observeListFailure(procs)
 		out := make(map[string]observe.TreeReading, len(queries))
 		for _, q := range queries {
@@ -755,7 +888,8 @@ func observeLiveness(l removal.Liveness) observe.Liveness {
 	switch l {
 	case removal.LivenessGone:
 		return observe.LivenessGone
-	case removal.LivenessLive:
+	case removal.LivenessLive, removal.LivenessStopped:
+		// A stopped session is still listed: to the watcher it is there.
 		return observe.LivenessLive
 	default:
 		return observe.LivenessUnreadable

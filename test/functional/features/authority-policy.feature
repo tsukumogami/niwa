@@ -28,6 +28,8 @@ Feature: Authority policy: declare levels, grants and roles, then inspect them
     Then the exit code is 0
     And the output contains "grant ceiling: merge-pr, close-issue, cut-release from workspace"
     And the output contains "no-flag dispatch: level supervised from workspace; grant none"
+    And the output contains "root share: level supervised; grant merge-pr, close-issue, cut-release; the ceilings default (no [authority.root])"
+    And the output contains "watch root share: level strict; grant none; the watch default (no [authority.root])"
     When I run "niwa config set authority-ceiling merge-pr"
     Then the exit code is 0
     When I run "niwa config set authority-level strict"

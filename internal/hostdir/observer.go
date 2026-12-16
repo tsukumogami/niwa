@@ -18,6 +18,12 @@ const (
 	locksDirName    = "locks"
 	exitingName     = "exiting"
 	spawnedName     = "spawned"
+	alertDirName    = "alert"
+
+	// AlertRouteName is the alert route's file in the watched directory. It
+	// has no .json suffix, so it is never read as a marker, and its presence
+	// alone is what tells the restart check a watcher is needed.
+	AlertRouteName = "alert-route"
 
 	// ObserverLockName is the watcher's lifetime lock. It sits beside the
 	// instance locks (i-<hash>.lock) and the tombstone locks (t-<hash>.lock),
@@ -35,6 +41,19 @@ func ObserverDir(home string) string {
 // observes, ~/.niwa/observer/watched.
 func ObserverWatchedDir(home string) string {
 	return filepath.Join(ObserverDir(home), watchedDirName)
+}
+
+// ObserverAlertRoutePath is the alert route,
+// ~/.niwa/observer/watched/alert-route: the topic, its optional token and the
+// sender's settings, kept 0600 beside the markers.
+func ObserverAlertRoutePath(home string) string {
+	return filepath.Join(ObserverWatchedDir(home), AlertRouteName)
+}
+
+// ObserverAlertDir holds one alert state file per session waiting on a
+// person, ~/.niwa/observer/alert.
+func ObserverAlertDir(home string) string {
+	return filepath.Join(ObserverDir(home), alertDirName)
 }
 
 // ObserverRecordDir holds the watcher's day files, ~/.niwa/observer/record.

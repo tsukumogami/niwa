@@ -1,0 +1,60 @@
+# Nightly fuzzing of the shellops classifier.
+#
+# FuzzClassify (internal/shellops/fuzz_test.go) feeds arbitrary text to
+# Classify and checks what must hold for any input: no panic, every kind in
+# the catalog, every unresolved operation naming what it could be, and output
+# inside the limits. The unit suite runs only its seed inputs; this workflow
+# runs the fuzzer itself for a fixed time each night.
+#
+# A failure prints the input that broke the property. Go also writes it under
+# internal/shellops/testdata/fuzz/FuzzClassify/, and the last step prints the
+# new files there to the log, so it can be reproduced locally with
+#
+#   go test -run 'FuzzClassify/<name>' ./internal/shellops/
+#
+# after copying the file into the same directory. Commit it there with the fix
+# so the seed corpus keeps the case.
+
+name: Fuzz shellops
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: FuzzClassify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5  # v6.2.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Fuzz Classify
+        run: go test -run '^$' -fuzz '^FuzzClassify$' -fuzztime 20m ./internal/shellops/
+
+      - name: Print the failing inputs
+        if: failure()
+        run: |
+          # Only the files the fuzzer wrote; the committed seeds are skipped.
+          git ls-files --others --exclude-standard internal/shellops/testdata/fuzz/FuzzClassify |
+            while read -r f; do
+              echo "== $f"
+              cat "$f"
+            done

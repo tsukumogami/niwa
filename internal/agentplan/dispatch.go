@@ -225,6 +225,11 @@ type SessionRecords struct {
 	// IDPath is the dotted path to the session-id field.
 	IDPath []string
 
+	// ResumeIDPath is the dotted path to the field naming the session id the
+	// record's session runs under now, when the agent resumes a session under
+	// a new id and keeps the original in IDPath; empty when it has none.
+	ResumeIDPath []string
+
 	// Handle says which of the two available strings is the user-facing
 	// handle for a matched session.
 	Handle HandleKind
@@ -415,6 +420,17 @@ type LaunchSpec struct {
 	// against an agent that never declared one refuses before it stops
 	// anything.
 	RetaskDelivery RetaskDelivery
+
+	// AuthorityInPrompt says the agent has no session-start hook to hand a
+	// dispatched session its authority block again, so the prompt carries it
+	// every time niwa sends one: the launch block also names the read-back
+	// command (authority.CodexReadBackLine), and a resume or retask that sends
+	// a prompt puts the block ahead of it. An agent with the hook (Claude Code's
+	// instance-root SessionStart hook, niwa instance context) gets the block in
+	// its launch prompt, and the hook hands it back on resume, clear and
+	// compact, so a resume or retask prompt never carries it a second time for
+	// such an agent.
+	AuthorityInPrompt bool
 }
 
 // RetaskDelivery is how an agent's worker is handed its next task in place.
@@ -461,11 +477,18 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		},
 		KnownModels: []string{"fable", "opus", "sonnet", "haiku"},
 		Records: SessionRecords{
+			// Claude Code keeps its jobs under $CLAUDE_CONFIG_DIR/jobs when
+			// the variable is set, and ~/.claude/jobs otherwise.
+			HomeEnv:  "CLAUDE_CONFIG_DIR",
 			HomePath: []string{".claude", "jobs"},
 			Depth:    1,
 			FileName: "state.json",
 			CwdPath:  []string{"cwd"},
 			IDPath:   []string{"sessionId"},
+			// A resumed job keeps its first session id in sessionId and
+			// records the id it runs under now, which CLAUDE_CODE_SESSION_ID
+			// then holds, in resumeSessionId.
+			ResumeIDPath: []string{"resumeSessionId"},
 			// The management verbs reject the full UUID with "No job
 			// matching ...", so the handle is the job directory's own name.
 			// It is the actual directory name and never a slice of the UUID,
@@ -476,6 +499,8 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 			Liveness: LivenessRecordPresence,
 		},
 		Lineage: Lineage{
+			// Claude Code's user settings sit in $CLAUDE_CONFIG_DIR when the
+			// variable is set, and in ~/.claude otherwise.
 			SettingsHomeEnv:  "CLAUDE_CONFIG_DIR",
 			SettingsHomePath: []string{".claude"},
 			SettingsFile:     "settings.json",
@@ -602,6 +627,9 @@ var launchSpecs = map[agent.Agent]LaunchSpec{
 		// race, and it clears when the turn ends.
 		ResumeDuringTurn: false,
 		HintVerbs:        []string{"resume"},
+		// Codex has no hook that runs on resume or compaction, so the block
+		// rides every prompt niwa sends it.
+		AuthorityInPrompt: true,
 	},
 }
 

@@ -324,11 +324,14 @@ func TestScheduledPass_WritableBinary(t *testing.T) {
 	e := newSchedEnv(t, "")
 	noGitHub(t)
 	e.save(t)
-	if err := os.Chmod(filepath.Join(e.bin, "gh"), 0o775); err != nil {
+	// World-writable: whether a group-writable binary passes depends on the
+	// host's account files (a user-private group passes), which the watch
+	// package's tests pin with fakes.
+	if err := os.Chmod(filepath.Join(e.bin, "gh"), 0o777); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := e.pass()
-	e.assertPreflightFailed(t, err, "group- or world-writable")
+	e.assertPreflightFailed(t, err, "is world-writable")
 }
 
 func TestScheduledPass_WritableDirectory(t *testing.T) {
@@ -804,7 +807,7 @@ func TestScheduledPass_UncheckedGHNeverRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, err := e.pass()
-		e.assertPreflightFailed(t, err, "group- or world-writable")
+		e.assertPreflightFailed(t, err, "is world-writable")
 		if ghRan(e) {
 			t.Error("the preflight ran a gh that failed its binary check")
 		}

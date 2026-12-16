@@ -645,10 +645,10 @@ func TestRetaskStateWords(t *testing.T) {
 			},
 		},
 		{
-			name: "options-drift", state: retaskOptionsDrift, contains: []string{"--model"},
+			name: "options-drift", state: retaskOptionsDrift, contains: []string{"--permission-mode"},
 			mod: func(_ *retaskFixture, s *retaskSetup) {
 				s.Session.Respawn = recordRespawn(s.Record)
-				s.Session.Respawn[5] = "haiku"
+				s.Session.Respawn[1] = "plan"
 			},
 		},
 		{
@@ -1047,13 +1047,11 @@ func TestRetaskOptionsDrift(t *testing.T) {
 		flag string
 	}{
 		{"permission mode", with(1, "plan"), "--permission-mode"},
-		{"name", with(3, "other-name"), "--name"},
-		{"model", with(5, "haiku"), "--model"},
 		{"settings by one env value", with(7, otherSettings), "--settings"},
-		{"recorded but not saved", without("--model"), "--model"},
+		{"recorded but not saved", without("--settings"), "--settings"},
 		{"unknown flag with a value", append(slices.Clone(base), "--mcp-config", "x"), "--mcp-config"},
 		{"unknown flag", append(slices.Clone(base), "--dangerously-skip-permissions"), "--dangerously-skip-permissions"},
-		{"joined spelling", append(without("--model"), "--model=haiku"), "--model"},
+		{"joined spelling", append(without("--permission-mode"), "--permission-mode=plan"), "--permission-mode"},
 		{"unrecognized option", append(slices.Clone(base), "--BAD;rm"), "an unrecognized option"},
 	}
 	for _, c := range cases {
@@ -1080,10 +1078,10 @@ func TestRetaskOptionsDrift(t *testing.T) {
 		t.Errorf("joined spellings drift at %s (%s)", flag, why)
 	}
 	// Saved, but the record holds none.
-	noModel := rf.rec
-	noModel.Model = ""
-	if flag, _ := savedOptionsDrift(base, noModel); flag != "--model" {
-		t.Errorf("a saved model the record lacks drifts at %q, want --model", flag)
+	noMode := rf.rec
+	noMode.PermissionMode = ""
+	if flag, _ := savedOptionsDrift(base, noMode); flag != "--permission-mode" {
+		t.Errorf("a saved permission mode the record lacks drifts at %q, want --permission-mode", flag)
 	}
 }
 

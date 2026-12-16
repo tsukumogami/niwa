@@ -88,7 +88,9 @@ already installed.
 Install resolves niwa, claude, gh and git on your PATH and records each
 one's real path. Every scheduled pass checks again that each binary still has
 that real path, and that it and its directory are owned by you or root and
-not writable by group or others. It
+not writable by another user: not world-writable, and not group-writable
+unless you own it and its group is your own private group (in /etc/group
+with no other member, and no other account's primary group). It
 captures a fixed set of non-secret variables (PATH, CLAUDE_CONFIG_DIR,
 CLAUDE_CODE_TMPDIR, XDG_CONFIG_HOME, XDG_STATE_HOME, NIWA_GITHUB_API_URL,
 GH_HOST, GH_CONFIG_DIR, SSL_CERT_FILE, SSL_CERT_DIR, HTTPS_PROXY, HTTP_PROXY,
@@ -268,11 +270,11 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 		return installRefusal("%v", err)
 	}
 
-	captured, err := captureScheduleEnv(cmd, ws.root)
+	captured, dropped, err := captureScheduleEnv(cmd, ws.root)
 	if err != nil {
 		return installRefusal("%v", err)
 	}
-	binaries, err := resolveScheduleBinaries(captured["PATH"])
+	binaries, err := resolveScheduleBinaries(captured["PATH"], dropped)
 	if err != nil {
 		return installRefusal("%v", err)
 	}
@@ -431,7 +433,7 @@ func lockWait() time.Duration {
 // non-empty, and checks them with the checks a scheduled pass runs again:
 // PATH entries that fail are dropped (and printed), any other failure
 // refuses. A secret-named variable is never read: the allowlist holds none.
-func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, error) {
+func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, []watch.DroppedEntry, error) {
 	env := map[string]string{}
 	for _, kv := range scheduleEnviron() {
 		name, value, ok := strings.Cut(kv, "=")
@@ -441,27 +443,35 @@ func captureScheduleEnv(cmd *cobra.Command, root string) (map[string]string, err
 		env[name] = value
 	}
 	if env["PATH"] == "" {
-		return nil, errors.New("PATH is empty, so there is nothing to find niwa, claude, gh and git on")
+		return nil, nil, errors.New("PATH is empty, so there is nothing to find niwa, claude, gh and git on")
 	}
 	checked, err := watch.CheckScheduleEnv(env, root, scheduleUID())
 	if err != nil {
-		return nil, fmt.Errorf("the environment failed its check: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
+		return nil, nil, fmt.Errorf("the environment failed its check: %s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	for _, entry := range checked.Dropped {
-		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s, which failed its check\n", watch.SanitizeErrorLine(entry))
+	for _, d := range checked.Dropped {
+		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch schedule install: dropped PATH entry %s: %s\n", watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
 	}
-	return checked.Values, nil
+	return checked.Values, checked.Dropped, nil
 }
 
 // resolveScheduleBinaries finds niwa, claude, gh and git on the captured
 // PATH, records each one's real path (and its owner and mode for display),
 // and checks each the way a scheduled pass will, so install refuses what every pass would.
-func resolveScheduleBinaries(pathValue string) ([]watch.ScheduleBinary, error) {
+// dropped is the PATH entries capture dropped: a binary found only in one of
+// them is refused with that entry and the reason it was dropped.
+func resolveScheduleBinaries(pathValue string, dropped []watch.DroppedEntry) ([]watch.ScheduleBinary, error) {
 	uid := scheduleUID()
 	var out []watch.ScheduleBinary
 	for _, name := range scheduledBinaries {
 		path := lookPathIn(name, pathValue)
 		if path == "" {
+			for _, d := range dropped {
+				if lookPathIn(name, d.Entry) != "" {
+					return nil, fmt.Errorf("%s isn't on PATH after dropping %s, which held it: that entry %s",
+						name, watch.SanitizeErrorLine(d.Entry), watch.SanitizeErrorLine(d.Reason))
+				}
+			}
 			return nil, fmt.Errorf("%s isn't on PATH (after dropping the entries that failed their check)", name)
 		}
 		real, err := filepath.EvalSymlinks(path)
@@ -686,6 +696,13 @@ func runScheduleStatus(cmd *cobra.Command, args []string) error {
 		doc.Orphans = append(doc.Orphans, clidoc.WatchScheduleOrphan{ID: u.ID, Driver: string(u.Driver), Path: safeText(u.Path)})
 	}
 
+	if ws.root != "" {
+		doc.Pause = schedulePauseRow(ws.home, ws.root)
+		if st, err := watch.LoadPassStatus(ws.home, ws.root); err == nil && st != nil {
+			doc.LastPass = schedulePassRow(st)
+		}
+	}
+
 	if scheduleStatusJSON {
 		return clidoc.Encode(cmd.OutOrStdout(), doc)
 	}
@@ -737,6 +754,18 @@ func scheduleStatusRow(ctx context.Context, home string, f scheduler.Found) clid
 	return row
 }
 
+// schedulePauseRow reads the workspace's pause file: nil when not paused.
+func schedulePauseRow(home, root string) *clidoc.WatchPause {
+	p, err := watch.LoadPause(home, root)
+	if err != nil {
+		return &clidoc.WatchPause{Paused: true, Error: watch.SanitizeErrorLine(err.Error())}
+	}
+	if p == nil {
+		return nil
+	}
+	return &clidoc.WatchPause{Paused: true, Since: safeText(p.Since), Waiting: len(p.Waiting)}
+}
+
 func schedulePassRow(st *watch.PassStatus) *clidoc.WatchPass {
 	p := &clidoc.WatchPass{
 		Outcome:             safeText(string(st.Outcome)),
@@ -746,6 +775,9 @@ func schedulePassRow(st *watch.PassStatus) *clidoc.WatchPass {
 		ConsecutiveFailures: st.ConsecutiveFailures,
 		Staged:              st.Staged,
 		Deferred:            st.Deferred,
+		HeldByLimit:         st.HeldByLimit,
+		LaunchRefused:       st.LaunchRefused,
+		LaunchRetryWaiting:  st.LaunchRetryWaiting,
 		Scheduled:           st.Scheduled,
 	}
 	if st.FailingSince != nil {
@@ -766,13 +798,42 @@ func safeText(s string) string {
 	return watch.SanitizeErrorLine(s)
 }
 
+// passSummary is the last-pass line's text: outcome, times and counts, with
+// "held by limit <n>" only when the daily staging limit held something, and
+// "launch refused <n>" and "waiting to retry <n>" only when a launch was
+// refused or a PR waited out an earlier refusal's backoff.
+func passSummary(p *clidoc.WatchPass) string {
+	counts := fmt.Sprintf("staged %d, deferred %d", p.Staged, p.Deferred)
+	if p.HeldByLimit > 0 {
+		counts += fmt.Sprintf(", held by limit %d", p.HeldByLimit)
+	}
+	if p.LaunchRefused > 0 {
+		counts += fmt.Sprintf(", launch refused %d", p.LaunchRefused)
+	}
+	if p.LaunchRetryWaiting > 0 {
+		counts += fmt.Sprintf(", waiting to retry %d", p.LaunchRetryWaiting)
+	}
+	return fmt.Sprintf("%s, started %s, ended %s (%s)", p.Outcome, p.LastStart, p.LastEnd, counts)
+}
+
 func printScheduleStatus(w io.Writer, ws scheduleWorkspace, id string, doc clidoc.WatchScheduleStatus) {
+	if p := doc.Pause; p != nil {
+		if p.Error != "" {
+			fmt.Fprintf(w, "Staging paused (%s)\n", p.Error)
+		} else {
+			fmt.Fprintf(w, "Staging paused since %s, %d waiting\n", p.Since, p.Waiting)
+		}
+	}
 	if len(doc.Schedules) == 0 && len(doc.Orphans) == 0 && len(doc.Unreadable) == 0 {
 		switch {
 		case id != "":
 			fmt.Fprintf(w, "No schedule %s is installed.\n", id)
 		case ws.root != "":
 			fmt.Fprintf(w, "No schedule is installed for %s. Run `niwa watch schedule install` to set one up.\n", ws.root)
+			// A pass run by hand still leaves an outcome record to read.
+			if p := doc.LastPass; p != nil {
+				fmt.Fprintf(w, "Last pass: %s\n", passSummary(p))
+			}
 		default:
 			fmt.Fprintln(w, "No schedules are installed on this host.")
 		}
@@ -798,7 +859,7 @@ func printScheduleStatus(w io.Writer, ws scheduleWorkspace, id string, doc clido
 		fmt.Fprintf(w, "  allow-uncontained: %s, allow-endpoints: %s\n", yesNo(s.AllowUncontained), yesNo(s.AllowEndpoints))
 		fmt.Fprintf(w, "  output:    %s\n", s.Log)
 		if p := s.LastPass; p != nil {
-			fmt.Fprintf(w, "  last pass: %s, started %s, ended %s (staged %d, deferred %d)\n", p.Outcome, p.LastStart, p.LastEnd, p.Staged, p.Deferred)
+			fmt.Fprintf(w, "  last pass: %s\n", passSummary(p))
 			if p.Error != "" {
 				fmt.Fprintf(w, "  error:     %s\n", p.Error)
 			}

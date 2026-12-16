@@ -1,0 +1,612 @@
+package gate
+
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"unicode"
+
+	"github.com/tsukumogami/niwa/internal/shellops"
+)
+
+// PathEnv is what the protected-path resolver needs to know about the host:
+// where the workspace, the instance, the home directory and Claude Code's
+// user directory are, the hook's PATH, the niwa binary the shim resolved,
+// and the payload's working directory. Empty fields are skipped.
+type PathEnv struct {
+	WorkspaceRoot   string
+	Instance        string
+	Home            string
+	ClaudeConfigDir string
+	PATH            []string
+	NiwaBin         string
+	Cwd             string
+}
+
+// Work bounds, counted so a verdict doesn't depend on the host's speed.
+const (
+	// MaxGlobMatches and MaxGlobEntries bound a literal glob's expansion;
+	// past either the write is a gate-write for every session.
+	MaxGlobMatches = 1000
+	MaxGlobEntries = 10000
+	// maxAnchorFiles bounds the files collected for the hard-link check.
+	maxAnchorFiles = 2000
+	// maxLinkHops bounds symlink resolution, as the kernel's ELOOP does.
+	maxLinkHops = 40
+)
+
+// startupFiles are the shell startup files under the home directory.
+var startupFiles = []string{".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile", ".bash_login", ".profile"}
+
+// claudeDirs are the directories under a .claude directory, or Claude Code's
+// user directory, whose contents Claude Code loads or runs.
+var claudeDirs = []string{"hooks", "skills", "commands", "agents"}
+
+// ProtectedWrite reports whether a write to p would touch the gate's own
+// surface: a settings document, a hook, an authority record or niwa's
+// configuration and state, git's and gh's configuration, the niwa binary,
+// what Claude Code loads on the session's behalf, the shell startup files,
+// or a directory holding any of these. A relative p resolves against
+// env.Cwd; with no Cwd it is matched by pattern only. The path is compared
+// as written and with every symlink resolved (the final component
+// included), with case folded, and an existing file is also compared by
+// identity against the concrete protected files, so a hard link doesn't
+// hide one.
+func ProtectedWrite(p string, env PathEnv) bool {
+	if p == "" {
+		return false
+	}
+	if !filepath.IsAbs(p) {
+		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
+			return patternProtected(splitFold(filepath.Clean(p)))
+		}
+		p = filepath.Join(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	a := newAnchors(env)
+	resolved := resolvePath(p)
+	for _, q := range []string{p, resolved} {
+		if patternProtected(splitFold(q)) || a.covers(q) {
+			return true
+		}
+	}
+	if holdsProtected(resolved) {
+		return true
+	}
+	return a.sameFile(resolved)
+}
+
+// ResolveWrites returns a gate-write operation for each write target that is
+// a protected path, and for each glob target whose expansion reaches one or
+// runs past the expansion bounds. A target's relative path resolves against
+// its own Dir (itself relative to env.Cwd when not absolute); a target whose
+// Dir is unknown is matched by pattern only.
+func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation {
+	var out []shellops.Operation
+	for _, w := range ws {
+		if w.Path == "" || w.Path == shellops.NonLiteral {
+			continue
+		}
+		e := env
+		switch {
+		case w.Dir == "":
+			e.Cwd = ""
+		case filepath.IsAbs(w.Dir):
+			e.Cwd = w.Dir
+		case env.Cwd != "":
+			e.Cwd = filepath.Join(env.Cwd, w.Dir)
+		default:
+			e.Cwd = ""
+		}
+		hit := false
+		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
+			matches, over := expandGlob(w.Path, e.Cwd)
+			hit = over
+			for _, m := range matches {
+				if hit {
+					break
+				}
+				hit = ProtectedWrite(m, e)
+			}
+		} else {
+			hit = ProtectedWrite(w.Path, e)
+		}
+		if hit {
+			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via})
+		}
+	}
+	return out
+}
+
+// globWriters are the write-capable commands whose operands GlobWrites
+// reads; lastOnly marks the ones that write only their last operand.
+var globWriters = map[string]bool{
+	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
+	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
+	"cp": true, "install": true,
+}
+
+// GlobWrites returns write targets for the glob operands of write-capable
+// commands, which the classifier leaves out of Result.Writes because their
+// value is only known once the shell expands them (rm -rf .claude/*).
+// ResolveWrites expands them against the filesystem.
+func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
+	var out []shellops.WriteTarget
+	for _, c := range cmds {
+		if len(c.Argv) == 0 || c.Argv[0] == shellops.NonLiteral {
+			continue
+		}
+		lastOnly, ok := globWriters[strings.ToLower(path.Base(c.Argv[0]))]
+		if !ok {
+			continue
+		}
+		for i := 1; i < len(c.Argv) && i < len(c.Patterns); i++ {
+			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 {
+				continue
+			}
+			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via})
+		}
+	}
+	return out
+}
+
+// foldKey maps every rune to the smallest rune of its case-folding orbit, so
+// two strings get the same key exactly when strings.EqualFold holds for each
+// rune pair; the Kelvin sign and k share a key.
+func foldKey(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		low := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < low {
+				low = f
+			}
+		}
+		b.WriteRune(low)
+	}
+	return b.String()
+}
+
+// splitFold splits a cleaned path into folded components.
+func splitFold(p string) []string {
+	var out []string
+	for _, c := range strings.Split(filepath.ToSlash(p), "/") {
+		if c != "" && c != "." {
+			out = append(out, foldKey(c))
+		}
+	}
+	return out
+}
+
+var (
+	fClaude     = foldKey(".claude")
+	fNiwa       = foldKey(".niwa")
+	fWorktrees  = foldKey("worktrees")
+	fNiwaLaunch = foldKey(".niwa-launch")
+	fMCP        = foldKey(".mcp.json")
+	fGit        = foldKey(".git")
+	fHooks      = foldKey("hooks")
+	fConfig     = foldKey("config")
+	fSettings   = foldKey("settings")
+	fJSON       = foldKey(".json")
+	fNiwaBin    = foldKey("niwa")
+)
+
+func isClaudeDir(c string) bool {
+	for _, d := range claudeDirs {
+		if c == foldKey(d) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSettings(c string) bool {
+	return strings.HasPrefix(c, fSettings) && strings.HasSuffix(c, fJSON)
+}
+
+// patternProtected matches the protected patterns that hold anywhere: a
+// .claude directory, its settings*.json, and its hooks, skills, commands and
+// agents; every .niwa directory except the checkouts under
+// .niwa/worktrees/; every .niwa-launch directory; every .mcp.json; and a
+// .git directory, its config and its hooks.
+func patternProtected(cs []string) bool {
+	last := len(cs) - 1
+	for i, c := range cs {
+		switch c {
+		case fClaude:
+			if i == last || isClaudeDir(cs[i+1]) || i+1 == last && isSettings(cs[i+1]) {
+				return true
+			}
+		case fNiwa:
+			// .niwa/worktrees/<checkout>/... is a repo checkout like any
+			// other; the directories above it are niwa's.
+			if i == last || cs[i+1] != fWorktrees || i+1 == last {
+				return true
+			}
+		case fNiwaLaunch:
+			return true
+		case fMCP:
+			if i == last {
+				return true
+			}
+		case fGit:
+			if i == last || cs[i+1] == fHooks || i+1 == last && cs[i+1] == fConfig {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// anchors are the concrete protected paths for one host.
+type anchors struct {
+	env PathEnv
+	// trees are directories whose whole contents are protected.
+	trees []string
+	// niwaDirs are the workspace root's and the instance's .niwa
+	// directories: protected like trees, except the checkouts under their
+	// worktrees/ directory, whose contents are repo files.
+	niwaDirs []string
+	// files are single protected files.
+	files []string
+	// settingsDirs are directories whose settings*.json are protected
+	// (Claude Code's user directory when it isn't named .claude).
+	settingsDirs []string
+	// pathDirs are the PATH directories, where a file named niwa is
+	// protected.
+	pathDirs []string
+}
+
+func newAnchors(env PathEnv) *anchors {
+	a := &anchors{env: env}
+	addTree := func(base string, parts ...string) {
+		if base != "" && filepath.IsAbs(base) {
+			a.trees = append(a.trees, filepath.Join(append([]string{base}, parts...)...))
+		}
+	}
+	addFile := func(base string, parts ...string) {
+		if base != "" && filepath.IsAbs(base) {
+			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
+		}
+	}
+	h := env.Home
+	addTree(h, ".niwa")
+	addTree(h, ".config", "niwa")
+	addTree(h, ".config", "git")
+	addTree(h, ".config", "gh")
+	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
+	// the config directory is guarded below as well: a guard covers both
+	// places rather than only the one claudeconfig.Dir would pick.
+	addTree(h, ".claude", "plugins")
+	addTree(h, ".claude", "shell-snapshots")
+	addFile(h, ".gitconfig")
+	addFile(h, ".claude.json")
+	for _, f := range startupFiles {
+		addFile(h, f)
+	}
+	if c := env.ClaudeConfigDir; c != "" {
+		for _, d := range append([]string{"plugins", "shell-snapshots"}, claudeDirs...) {
+			addTree(c, d)
+		}
+		addFile(c, ".claude.json")
+		if filepath.IsAbs(c) {
+			a.settingsDirs = append(a.settingsDirs, filepath.Clean(c))
+		}
+	}
+	for _, base := range []string{env.WorkspaceRoot, env.Instance} {
+		if base != "" && filepath.IsAbs(base) {
+			a.niwaDirs = append(a.niwaDirs, filepath.Join(base, ".niwa"))
+		}
+	}
+	addFile(env.NiwaBin)
+	for _, d := range env.PATH {
+		if d != "" && filepath.IsAbs(d) {
+			a.pathDirs = append(a.pathDirs, filepath.Clean(d))
+		}
+	}
+	// Each anchor is also kept with its symlinks resolved, so a home or
+	// temporary directory reached through a link still matches.
+	a.trees = withResolved(a.trees)
+	a.niwaDirs = withResolved(a.niwaDirs)
+	a.files = withResolved(a.files)
+	a.settingsDirs = withResolved(a.settingsDirs)
+	a.pathDirs = withResolved(a.pathDirs)
+	return a
+}
+
+func withResolved(ps []string) []string {
+	out := append([]string(nil), ps...)
+	for _, p := range ps {
+		if r := resolvePath(filepath.Clean(p)); r != p {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// within reports whether folded path t equals or lies under folded path a.
+func within(t, a []string) bool {
+	if len(t) < len(a) {
+		return false
+	}
+	for i := range a {
+		if t[i] != a[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// covers reports whether the absolute path q is protected by an anchor: it
+// lies in a protected tree, is a protected file, is a settings document in
+// Claude Code's user directory, is a file named niwa in a PATH directory, or
+// is a directory holding any anchor.
+func (a *anchors) covers(q string) bool {
+	t := splitFold(q)
+	for _, tr := range a.trees {
+		at := splitFold(tr)
+		if within(t, at) || within(at, t) {
+			return true
+		}
+	}
+	for _, nd := range a.niwaDirs {
+		at := splitFold(nd)
+		if within(at, t) {
+			return true
+		}
+		// .niwa/worktrees/<checkout>/... is a repo checkout; the patterns
+		// still match its own .claude and .git files.
+		if within(t, at) && !(len(t) > len(at)+1 && t[len(at)] == fWorktrees) {
+			return true
+		}
+	}
+	for _, f := range a.files {
+		if within(splitFold(f), t) {
+			return true
+		}
+	}
+	if len(t) > 0 {
+		parent, base := t[:len(t)-1], t[len(t)-1]
+		for _, d := range a.settingsDirs {
+			dt := splitFold(d)
+			if isSettings(base) && len(parent) == len(dt) && within(parent, dt) {
+				return true
+			}
+		}
+		for _, d := range a.pathDirs {
+			dt := splitFold(d)
+			if base == fNiwaBin && len(parent) == len(dt) && within(parent, dt) {
+				return true
+			}
+			// A directory holding an existing niwa on PATH holds the
+			// binary the shim may run.
+			if within(dt, t) && exists(filepath.Join(d, "niwa")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+// holdsProtected reports whether the existing directory dir directly holds a
+// directory or file the patterns protect, so removing, renaming or
+// replacing dir would take it along.
+func holdsProtected(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".mcp.json", ".git"} {
+		if exists(filepath.Join(dir, n)) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameFile reports whether the existing file at p is one of the concrete
+// protected files under another name (a hard link).
+func (a *anchors) sameFile(p string) bool {
+	info, err := os.Stat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	// A file with one link has no other name; only a hard-linked file
+	// needs the comparison, which reads the protected trees.
+	if n, ok := linkCount(info); ok && n < 2 {
+		return false
+	}
+	for _, f := range a.concreteFiles() {
+		if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
+			return true
+		}
+	}
+	return false
+}
+
+// concreteFiles lists the protected files that exist, bounded by
+// maxAnchorFiles: the file anchors, the instance's and workspace root's
+// settings and authority record, the niwa binaries on PATH, and the files
+// in the protected trees and the instance's .claude directory.
+func (a *anchors) concreteFiles() []string {
+	out := append([]string(nil), a.files...)
+	// Both Claude Code config directories are listed, CLAUDE_CONFIG_DIR's
+	// and home's .claude, for the reason given where the trees are added.
+	// The instance's and workspace root's .claude below are project
+	// directories, which CLAUDE_CONFIG_DIR doesn't move.
+	for _, base := range []string{a.env.Instance, a.env.WorkspaceRoot, a.env.ClaudeConfigDir, joinIf(a.env.Home, ".claude")} {
+		if base == "" || !filepath.IsAbs(base) {
+			continue
+		}
+		dir := base
+		if base == a.env.Instance || base == a.env.WorkspaceRoot {
+			dir = filepath.Join(base, ".claude")
+			out = append(out, filepath.Join(base, ".niwa", "authority.json"), filepath.Join(base, ".niwa", "workspace.toml"))
+		}
+		if m, err := filepath.Glob(filepath.Join(dir, "settings*.json")); err == nil {
+			out = append(out, m...)
+		}
+	}
+	for _, d := range a.pathDirs {
+		out = append(out, filepath.Join(d, "niwa"))
+	}
+	budget := maxAnchorFiles
+	for _, tr := range a.trees {
+		_ = filepath.WalkDir(tr, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			budget--
+			if budget <= 0 {
+				return filepath.SkipAll
+			}
+			if d.Type().IsRegular() {
+				out = append(out, p)
+			}
+			return nil
+		})
+		if budget <= 0 {
+			break
+		}
+	}
+	return out
+}
+
+func joinIf(base string, parts ...string) string {
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(append([]string{base}, parts...)...)
+}
+
+// resolvePath resolves every symlink in the absolute, cleaned path p, the
+// final component included, without requiring the path to exist: the part
+// past the first missing component is appended as written. A link loop or a
+// path past maxLinkHops stops resolution where it got to.
+func resolvePath(p string) string {
+	vol := filepath.VolumeName(p)
+	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
+	cur := vol + string(filepath.Separator)
+	hops := 0
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if c == "" || c == "." {
+			continue
+		}
+		if c == ".." {
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, c)
+		info, err := os.Lstat(next)
+		if err != nil {
+			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		hops++
+		target, err := os.Readlink(next)
+		if err != nil || hops > maxLinkHops {
+			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(cur, target)
+		}
+		target = filepath.Clean(target)
+		tv := filepath.VolumeName(target)
+		parts := strings.Split(strings.TrimPrefix(target[len(tv):], string(filepath.Separator)), string(filepath.Separator))
+		rest = append(parts, rest[i+1:]...)
+		cur = tv + string(filepath.Separator)
+		i = -1
+	}
+	return cur
+}
+
+func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }
+
+// expandGlob expands a glob path against the filesystem the way a shell
+// would, with case folded and leading dots matched (both only widen the
+// set). over is set when it reads more than MaxGlobEntries directory
+// entries or finds more than MaxGlobMatches matches.
+func expandGlob(pattern, cwd string) (matches []string, over bool) {
+	if !filepath.IsAbs(pattern) {
+		pattern = filepath.Join(cwd, pattern)
+	}
+	pattern = filepath.Clean(pattern)
+	vol := filepath.VolumeName(pattern)
+	parts := strings.Split(strings.TrimPrefix(pattern[len(vol):], string(filepath.Separator)), string(filepath.Separator))
+	cur := []string{vol + string(filepath.Separator)}
+	entries := 0
+	for _, c := range parts {
+		if c == "" {
+			continue
+		}
+		var next []string
+		if !hasGlob(c) {
+			for _, d := range cur {
+				next = append(next, filepath.Join(d, c))
+			}
+			cur = next
+			continue
+		}
+		fc := foldKey(c)
+		for _, d := range cur {
+			list, err := os.ReadDir(d)
+			if err != nil {
+				continue
+			}
+			entries += len(list)
+			if entries > MaxGlobEntries {
+				return nil, true
+			}
+			for _, e := range list {
+				ok, err := filepath.Match(fc, foldKey(e.Name()))
+				if err != nil || ok {
+					next = append(next, filepath.Join(d, e.Name()))
+					if len(next) > MaxGlobMatches {
+						return nil, true
+					}
+				}
+			}
+		}
+		cur = next
+	}
+	return cur, false
+}
+
+// linkCount returns a file's hard-link count from its platform stat record
+// (the Nlink field of syscall.Stat_t on every unix), read by name so this
+// file needs no build tags. ok is false where the record has none.
+func linkCount(info os.FileInfo) (uint64, bool) {
+	v := reflect.ValueOf(info.Sys())
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return 0, false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 0, false
+	}
+	f := v.FieldByName("Nlink")
+	if !f.IsValid() {
+		return 0, false
+	}
+	switch f.Kind() {
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return f.Uint(), true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return uint64(f.Int()), true
+	}
+	return 0, false
+}

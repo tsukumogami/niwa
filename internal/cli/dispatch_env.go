@@ -116,6 +116,43 @@ type launchEnvShape struct {
 	// not from the process niwa starts. launchEnvValues leaves it out of the
 	// launch record's Env.
 	CallerKey string
+	// StagedSession and KotoHome are a staged document session's marker
+	// (config.StagedSessionEnv) and its koto store (config.KotoHomeEnv). Only
+	// niwa watch fills them, for a document session. An inherited marker is
+	// removed on every launch, so no other session carries one; an inherited
+	// KOTO_HOME is removed when KotoHome is set. Each is set in both halves
+	// only when it has its shape: a koto session name, and an absolute, clean
+	// path.
+	StagedSession string
+	KotoHome      string
+	// WithholdCredentials removes every inherited name
+	// config.ReviewWithheldEnvName matches: a credential-shaped name other
+	// than the model's. Only niwa watch sets it, for a review session and its
+	// continuation, which read untrusted pull request content. The values
+	// niwa sets itself (the reap key and the rest) are added after the
+	// removal, so it never touches them.
+	//
+	// It's a name rule rather than the allowlist a review instance's files
+	// get, because base is the caller's own environment: the session needs
+	// PATH, HOME, the locale, the terminal and whatever else the caller's
+	// tools read, a set no list here could name in advance. Workspace values
+	// never enter base, so they are held to the allowlist on the file side.
+	WithholdCredentials bool
+}
+
+// withheldEnvNames lists, sorted and once each, the names in base that a
+// launch with WithholdCredentials removes. It returns names only, never a
+// value, so a caller can say what it kept out.
+func withheldEnvNames(base []string) []string {
+	var names []string
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if config.ReviewWithheldEnvName(name) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // validSessionStateDir reports whether dir may be set as
@@ -251,7 +288,8 @@ func loadDispatchEnvLists(workspaceRoot string) (passthrough, unset []string) {
 //
 // The process environment is base with every Unset name, any inherited
 // NIWA_REAP_KEY, NIWA_DISPATCH_ID, NIWA_WORKSPACE, NIWA_DISPATCH_MODE,
-// NIWA_DISPATCH_PURPOSE and CLAUDE_CODE_AUTO_COMPACT_WINDOW, and, when a
+// NIWA_DISPATCH_PURPOSE and CLAUDE_CODE_AUTO_COMPACT_WINDOW, every withheld
+// credential name when WithholdCredentials is set, and, when a
 // lineage value is composed, the inherited OTEL_RESOURCE_ATTRIBUTES removed;
 // then the lineage value, the reap key, the dispatch identity, the dispatch
 // mode and the dispatch purpose are appended. Passthrough names need nothing here: base is niwa's own
@@ -297,7 +335,10 @@ func launchEnvValues(base []string, shape launchEnvShape) map[string]string {
 
 // shapeLaunchEnv computes both halves of applyLaunchEnv. See there.
 func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
-	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true}
+	drop := map[string]bool{config.ReapKeyEnv: true, config.DispatchIDEnv: true, config.WorkspaceEnv: true, config.DispatchModeEnv: true, config.DispatchPurposeEnv: true, config.SessionStateDirEnv: true, config.CallerKeyEnv: true, config.ResumedFromEnv: true, config.StagedSessionEnv: true}
+	if shape.KotoHome != "" {
+		drop[config.KotoHomeEnv] = true
+	}
 	for _, n := range shape.Unset {
 		drop[n] = true
 	}
@@ -346,7 +387,7 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	proc := make([]string, 0, len(base)+2)
 	for _, kv := range base {
 		name, value, _ := strings.Cut(kv, "=")
-		if drop[name] {
+		if drop[name] || (shape.WithholdCredentials && config.ReviewWithheldEnvName(name)) {
 			continue
 		}
 		values[name] = value
@@ -391,6 +432,14 @@ func shapeLaunchEnv(base []string, shape launchEnvShape) ([]string, launchEnv) {
 	if validCallerKey(shape.CallerKey) {
 		proc = append(proc, config.CallerKeyEnv+"="+shape.CallerKey)
 		env.Set(config.CallerKeyEnv, shape.CallerKey)
+	}
+	if config.ValidKotoSessionName(shape.StagedSession) {
+		proc = append(proc, config.StagedSessionEnv+"="+shape.StagedSession)
+		env.Set(config.StagedSessionEnv, shape.StagedSession)
+	}
+	if shape.KotoHome != "" && filepath.IsAbs(shape.KotoHome) && filepath.Clean(shape.KotoHome) == shape.KotoHome {
+		proc = append(proc, config.KotoHomeEnv+"="+shape.KotoHome)
+		env.Set(config.KotoHomeEnv, shape.KotoHome)
 	}
 	if shape.KotoDispatcher && config.ValidKotoSessionName(shape.DispatcherAnchor) {
 		proc = append(proc, config.KotoDispatcherAnchorEnv+"="+shape.DispatcherAnchor)

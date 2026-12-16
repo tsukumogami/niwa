@@ -332,8 +332,8 @@ func theConfigDirectoryIsALinkOutside(ctx context.Context) (context.Context, err
 }
 
 // theClaudeConfigDirIsALinkOutside moves ~/.claude outside, sets
-// CLAUDE_CONFIG_DIR to a link to it, and leaves ~/.claude a link too, since
-// the fake claude always writes under ~/.claude.
+// CLAUDE_CONFIG_DIR to a link to it, and leaves ~/.claude a link too, so both
+// names reach the same jobs whichever one a reader resolves.
 func theClaudeConfigDirIsALinkOutside(ctx context.Context) (context.Context, error) {
 	s, vs, err := vetState(ctx)
 	if err != nil {

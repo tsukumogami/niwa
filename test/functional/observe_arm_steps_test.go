@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,6 +24,177 @@ func registerObserveArmSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the session watcher's armed marker is in place, readable by its owner only$`, theArmedMarkerIsInPlace)
 	ctx.Step(`^the session watcher is restarted with its last arming check a day ago$`, theWatcherRestartsADayAfterItsCheck)
 	ctx.Step(`^the session watcher's next pass records a disarmed line naming "([^"]*)"$`, theNextPassRecordsDisarmed)
+	ctx.Step(`^I run "([^"]*)" at a terminal, typing (?:the|any) code it shows$`, iRunAtATerminalTypingTheCode)
+	ctx.Step(`^I run "([^"]*)" at a terminal as a dispatched session, typing any code it shows$`, iRunAtATerminalAsADispatchedSession)
+	ctx.Step(`^I run "([^"]*)" at a terminal under an agent process with its variables removed, typing any code it shows$`, iRunAtATerminalUnderAnAgentProcess)
+	ctx.Step(`^the session watcher's armed marker records a person as who armed it$`, theArmedMarkerRecordsAPerson)
+}
+
+// The arm steps run niwa at a real terminal (a pty from `script`, see
+// steps_pty_test.go) so niwa can place its caller as a person, and type the
+// confirmation code the command shows there. A command that refuses before
+// showing a code gets nothing typed.
+
+// armCodePrompt is the line niwa observe arm shows before it reads the code.
+var armCodePrompt = regexp.MustCompile(`type ([a-z0-9]+) to arm the session watcher: `)
+
+// armCodeWait bounds how long the feed waits for the code to be shown.
+const armCodeWait = 30 * time.Second
+
+// iRunAtATerminalTypingTheCode runs command from the workspace root at a
+// terminal, with nothing between the suite and niwa that marks an agent.
+func iRunAtATerminalTypingTheCode(ctx context.Context, command string) (context.Context, error) {
+	return runAtATerminalTypingTheCode(ctx, command, "", nil)
+}
+
+// iRunAtATerminalAsADispatchedSession runs command at a terminal with the
+// caller key a session niwa dispatched carries, set for this one command.
+func iRunAtATerminalAsADispatchedSession(ctx context.Context, command string) (context.Context, error) {
+	return runAtATerminalTypingTheCode(ctx, command, "", map[string]string{"NIWA_CALLER_KEY": strings.Repeat("5", 64)})
+}
+
+// iRunAtATerminalUnderAnAgentProcess runs command at a terminal from a shell
+// started under the agent's binary name. niwa's own environment carries none
+// of the agent's variables (the suite's environment drops them), the way a
+// caller that removed them would run; only the process above it is the
+// agent's.
+func iRunAtATerminalUnderAnAgentProcess(ctx context.Context, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		return ctx, fmt.Errorf("no sh to start the agent process with: %w", err)
+	}
+	dir, err := os.MkdirTemp(s.tmpDir, "agent-ancestor-")
+	if err != nil {
+		return ctx, err
+	}
+	agentShell := filepath.Join(dir, "claude")
+	if err := os.Symlink(sh, agentShell); err != nil {
+		return ctx, err
+	}
+	return runAtATerminalTypingTheCode(ctx, command, agentShell, nil)
+}
+
+// runAtATerminalTypingTheCode runs command from the workspace root under
+// `script`, with env set for this command only. When ancestor is set, niwa
+// runs as a child of ancestor (a shell), which stays in the tree above it.
+// Once the command shows the confirmation code, the code is typed; a command
+// that exits first gets nothing typed.
+func runAtATerminalTypingTheCode(ctx context.Context, command, ancestor string, env map[string]string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		return ctx, fmt.Errorf("`script` not on PATH; cannot drive the terminal: %w", err)
+	}
+	args := strings.Fields(command)
+	if len(args) > 0 && args[0] == "niwa" {
+		args[0] = s.binPath
+	}
+	quoted := make([]string, len(args))
+	for i, a := range args {
+		quoted[i] = shellQuote(a)
+	}
+	niwa := strings.Join(quoted, " ")
+	inner := "cd " + shellQuote(s.workspaceRoot) + " && exec " + niwa
+	if ancestor != "" {
+		// "; exit $?" keeps the shell from exec'ing niwa in its place, so it
+		// stays in the tree as niwa's parent.
+		inner = "cd " + shellQuote(s.workspaceRoot) + " && exec " + shellQuote(ancestor) + " -c " + shellQuote(niwa+"; exit $?")
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, ptyStepTimeout)
+	defer cancel()
+	cmd := scriptCommand(runCtx, inner)
+	cmd.Env = s.buildEnv()
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	var out ptyTranscript
+	var stderr strings.Builder
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return ctx, err
+	}
+	cmd.Stdin = pr
+	cmd.Stdout = &out
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		pr.Close()
+		pw.Close()
+		return ctx, err
+	}
+	pr.Close()
+	exited := make(chan struct{})
+	go func() {
+		defer pw.Close()
+		deadline := time.Now().Add(armCodeWait)
+		for time.Now().Before(deadline) {
+			if m := armCodePrompt.FindStringSubmatch(out.String()); m != nil {
+				out.awaitPrompt()
+				_, _ = pw.WriteString(m[1] + "\n")
+				select {
+				case <-exited:
+				case <-time.After(ptyInputTail):
+				}
+				return
+			}
+			select {
+			case <-exited:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	runErr := cmd.Wait()
+	close(exited)
+	if runCtx.Err() == context.DeadlineExceeded {
+		return ctx, fmt.Errorf("%q at a terminal didn't finish within %s; output:\n%s", command, ptyStepTimeout, out.String())
+	}
+	s.stdout = out.String()
+	s.stderr = out.String() + stderr.String()
+	s.exitCode = 0
+	s.shellPwd = ""
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(runErr, &exitErr) {
+			return ctx, fmt.Errorf("running %q at a terminal: %w; output: %s", command, runErr, s.stderr)
+		}
+		s.exitCode = exitErr.ExitCode()
+	}
+	return ctx, nil
+}
+
+// theArmedMarkerRecordsAPerson checks armed_by.attribution: niwa placed the
+// caller as a person.
+func theArmedMarkerRecordsAPerson(ctx context.Context) error {
+	s, _, err := observeState(ctx)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(armedPath(s))
+	if err != nil {
+		return fmt.Errorf("no armed marker: %w", err)
+	}
+	var m struct {
+		ArmedBy struct {
+			Attribution struct {
+				Kind     string `json:"kind"`
+				Evidence string `json:"evidence"`
+			} `json:"attribution"`
+		} `json:"armed_by"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return fmt.Errorf("the armed marker doesn't parse: %w", err)
+	}
+	if m.ArmedBy.Attribution.Kind != "person" || m.ArmedBy.Attribution.Evidence == "" {
+		return fmt.Errorf("the armed marker's armed_by.attribution isn't a person: %s", data)
+	}
+	return nil
 }
 
 func armedPath(s *testState) string {

@@ -192,7 +192,7 @@ func retaskGoldenCases() []retaskGoldenCase {
 			name: "options-drift", word: retaskOptionsDrift,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) {
 				s.Session.Respawn = recordRespawn(s.Record)
-				s.Session.Respawn[slices.Index(s.Session.Respawn, "--model")+1] = "haiku"
+				s.Session.Respawn[slices.Index(s.Session.Respawn, "--permission-mode")+1] = "plan"
 			},
 		},
 		{
@@ -245,7 +245,7 @@ func retaskGoldenCases() []retaskGoldenCase {
 			name: "woke-with-drift", word: retaskWokeWithDrift,
 			before: func(t *testing.T, rf *retaskFixture) {
 				after := recordRespawn(rf.rec)
-				after[slices.Index(after, "--model")+1] = "fable"
+				after[slices.Index(after, "--permission-mode")+1] = "plan"
 				data, err := json.Marshal(after)
 				if err != nil {
 					t.Fatal(err)
@@ -337,7 +337,7 @@ func executeOutcome(err error) (string, int) {
 	if errors.As(err, &xe) {
 		return err.Error() + "\n", xe.code
 	}
-	return err.Error() + "\n", 1
+	return errorText(err), 1
 }
 
 // runRetaskGoldenCase sets up c's fixture, runs it and returns the fixture

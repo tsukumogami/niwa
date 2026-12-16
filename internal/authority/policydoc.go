@@ -20,13 +20,17 @@ type RoleView struct {
 
 // PolicyReport is what `niwa authority policy` prints: each layer's declared
 // values, the effective ceilings with their sources, the roles, and what a
-// dispatch with no authority flags would resolve to.
+// dispatch with no authority flags would resolve to, and the root shares a
+// session with no parent starts from: RootShare for a parentless dispatch and
+// WatchRootShare for a review niwa watch launches.
 type PolicyReport struct {
 	Policy            Policy
 	Effective         Effective
 	Roles             []RoleView
 	NoFlagLevel       Level
 	NoFlagLevelSource Layer
+	RootShare         RootShare
+	WatchRootShare    RootShare
 	Warnings          []string
 }
 
@@ -63,6 +67,8 @@ func BuildPolicyReport(p Policy, warnings []string) PolicyReport {
 		Roles:             roles,
 		NoFlagLevel:       e.LevelCeiling,
 		NoFlagLevelSource: e.LevelCeilingSource,
+		RootShare:         EffectiveRootShare(p),
+		WatchRootShare:    WatchRootShare(p),
 		Warnings:          warnings,
 	}
 }
@@ -84,19 +90,33 @@ type policyNoFlagDoc struct {
 	Grant       []grantDoc `json:"grant"`
 }
 
+// policyRootShareDoc is a root share in the policy document: its level, its
+// grant and where it came from (workspace, default or watch-default).
+type policyRootShareDoc struct {
+	Level  string   `json:"level"`
+	Grant  []string `json:"grant"`
+	Source string   `json:"source"`
+}
+
+func rootShareDoc(s RootShare) policyRootShareDoc {
+	return policyRootShareDoc{Level: s.Level.String(), Grant: names(s.Grant), Source: s.Source}
+}
+
 // policyDoc fixes the document's top-level key order.
 type policyDoc struct {
-	Schema             string          `json:"schema"`
-	Workspace          policyLayerDoc  `json:"workspace"`
-	Overlay            policyLayerDoc  `json:"overlay"`
-	Machine            policyLayerDoc  `json:"machine"`
-	LevelCeiling       string          `json:"level_ceiling"`
-	LevelCeilingSource string          `json:"level_ceiling_source"`
-	GrantCeiling       []string        `json:"grant_ceiling"`
-	GrantCeilingSource string          `json:"grant_ceiling_source"`
-	Roles              []policyRoleDoc `json:"roles"`
-	NoFlagDispatch     policyNoFlagDoc `json:"no_flag_dispatch"`
-	Warnings           []string        `json:"warnings"`
+	Schema             string             `json:"schema"`
+	Workspace          policyLayerDoc     `json:"workspace"`
+	Overlay            policyLayerDoc     `json:"overlay"`
+	Machine            policyLayerDoc     `json:"machine"`
+	LevelCeiling       string             `json:"level_ceiling"`
+	LevelCeilingSource string             `json:"level_ceiling_source"`
+	GrantCeiling       []string           `json:"grant_ceiling"`
+	GrantCeilingSource string             `json:"grant_ceiling_source"`
+	Roles              []policyRoleDoc    `json:"roles"`
+	NoFlagDispatch     policyNoFlagDoc    `json:"no_flag_dispatch"`
+	RootShare          policyRootShareDoc `json:"root_share"`
+	WatchRootShare     policyRootShareDoc `json:"watch_root_share"`
+	Warnings           []string           `json:"warnings"`
 }
 
 func names(list []Authority) []string {
@@ -138,7 +158,9 @@ func (r PolicyReport) MarshalJSON() ([]byte, error) {
 			LevelSource: string(r.NoFlagLevelSource),
 			Grant:       []grantDoc{},
 		},
-		Warnings: append([]string{}, r.Warnings...),
+		RootShare:      rootShareDoc(r.RootShare),
+		WatchRootShare: rootShareDoc(r.WatchRootShare),
+		Warnings:       append([]string{}, r.Warnings...),
 	}
 	for _, role := range r.Roles {
 		doc.Roles = append(doc.Roles, policyRoleDoc{
@@ -207,5 +229,26 @@ func (r PolicyReport) Text() string {
 		}
 	}
 	fmt.Fprintf(&b, "no-flag dispatch: level %s from %s; grant none\n", r.NoFlagLevel, r.NoFlagLevelSource)
+	fmt.Fprintf(&b, "root share: level %s; grant %s; %s\n", r.RootShare.Level, grantNone(r.RootShare.Grant), rootShareOrigin(r.RootShare.Source))
+	fmt.Fprintf(&b, "watch root share: level %s; grant %s; %s\n", r.WatchRootShare.Level, grantNone(r.WatchRootShare.Grant), rootShareOrigin(r.WatchRootShare.Source))
 	return b.String()
+}
+
+func grantNone(list []Authority) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	return strings.Join(names(list), ", ")
+}
+
+// rootShareOrigin says where a root share in the policy text came from.
+func rootShareOrigin(source string) string {
+	switch source {
+	case RootShareWorkspace:
+		return "declared in [authority.root]"
+	case RootShareWatchDefault:
+		return "the watch default (no [authority.root])"
+	default:
+		return "the ceilings default (no [authority.root])"
+	}
 }

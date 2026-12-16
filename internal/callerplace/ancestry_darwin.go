@@ -1,0 +1,120 @@
+//go:build darwin
+
+package callerplace
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+
+	"golang.org/x/sys/unix"
+)
+
+// ttyPath is the controlling terminal's device. Tests point it elsewhere.
+var ttyPath = "/dev/tty"
+
+// nodev is NODEV, the e_tdev of a process with no controlling terminal.
+const nodev = -1
+
+// ReadProc reads one process through sysctl: kern.proc.pid for the parent
+// pid, start time, command name and owner, kern.procargs2 for the executable
+// path, argv[0] and the environment it started with. Only the environment's
+// variable names are kept: a value is never kept, logged or returned.
+//
+// kern.procargs2 fails for another user's process, whose names are then
+// absent. For this user's own process a failure marks it EnvUnreadable. (The
+// OS returns a signed system binary's arguments without its environment,
+// with no error; that process reads as one that started with nothing set.)
+func ReadProc(pid int) (ProcInfo, error) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return ProcInfo{}, err
+	}
+	if kp.Proc.P_pid != int32(pid) {
+		return ProcInfo{}, fmt.Errorf("no such process")
+	}
+	st := kp.Proc.P_starttime
+	info := ProcInfo{PPid: int(kp.Eproc.Ppid), Start: uint64(st.Sec)*1_000_000 + uint64(st.Usec)}
+	comm := kp.Proc.P_comm[:]
+	if i := bytes.IndexByte(comm, 0); i >= 0 {
+		comm = comm[:i]
+	}
+	info.Comm = string(comm)
+	info.Exe = info.Comm
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		if withheldFromSameUser(kp) {
+			info.Withheld = true
+		} else {
+			info.EnvUnreadable = true
+		}
+		return info, nil
+	}
+	exe, argv0, names := parseProcArgs2(raw)
+	if exe != "" {
+		info.Exe = exe
+	}
+	info.Argv0, info.EnvNames = argv0, names
+	return info, nil
+}
+
+// withheldFromSameUser reports whether the OS withholds kp's arguments and
+// environment from this user's processes: another user's process. The walk
+// skips it, after its command name is checked.
+func withheldFromSameUser(kp *unix.KinfoProc) bool {
+	return kp.Eproc.Ucred.Uid != uint32(os.Geteuid())
+}
+
+// parseProcArgs2 reads a kern.procargs2 buffer: argc, the executable path,
+// NUL padding, argc arguments, then the environment. It returns the
+// executable path, argv[0] and the environment's names only.
+func parseProcArgs2(raw []byte) (exe, argv0 string, envNames []string) {
+	if len(raw) < 4 {
+		return "", "", nil
+	}
+	argc := int(binary.LittleEndian.Uint32(raw[:4]))
+	rest := raw[4:]
+	// The executable path, then the padding.
+	i := bytes.IndexByte(rest, 0)
+	if i < 0 {
+		return "", "", nil
+	}
+	exe = string(rest[:i])
+	rest = rest[i:]
+	for len(rest) > 0 && rest[0] == 0 {
+		rest = rest[1:]
+	}
+	for n := 0; n < argc; n++ {
+		j := bytes.IndexByte(rest, 0)
+		if j < 0 {
+			return exe, argv0, nil
+		}
+		if n == 0 {
+			argv0 = string(rest[:j])
+		}
+		rest = rest[j+1:]
+	}
+	if j := bytes.Index(rest, []byte{0, 0}); j >= 0 {
+		rest = rest[:j]
+	}
+	return exe, argv0, envNamesOf(rest)
+}
+
+// readTerminal reports whether this process has a controlling terminal: its
+// e_tdev names a device and the terminal device opens.
+func readTerminal() bool {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", os.Getpid())
+	if err != nil {
+		return false
+	}
+	if tdev := kp.Eproc.Tdev; tdev == 0 || tdev == nodev {
+		return false
+	}
+	f, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
+}

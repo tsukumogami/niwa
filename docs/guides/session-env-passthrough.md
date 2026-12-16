@@ -43,6 +43,9 @@ nothing of its own to replace it with. A name that isn't set changes nothing.
 
 `niwa watch` launches its review sessions through the same code path, so a
 review gets the same pass-through, removal and reap key as a dispatched worker.
+A review also loses every variable whose name looks like a credential, other
+than the model's own; see
+[Secret-named variables](watch-reviews.md#secret-named-variables).
 
 ## What the load refuses
 

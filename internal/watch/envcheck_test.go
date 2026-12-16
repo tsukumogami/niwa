@@ -44,10 +44,10 @@ func TestCheckPathValue(t *testing.T) {
 	if err := os.Chmod(writable, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	groupWritable := privateDir(t)
-	if err := os.Chmod(groupWritable, 0o775); err != nil {
-		t.Fatal(err)
-	}
+	groupWritable, gid := groupWritableDir(t)
+	// A group with another member, whatever the host's own files say: a
+	// user-private group is TestCheckPathValue_UserPrivateGroup's case.
+	sharedGroupAccounts(t, gid)
 	inside := filepath.Join(ws, "bin")
 	if err := os.Mkdir(inside, 0o755); err != nil {
 		t.Fatal(err)
@@ -215,8 +215,8 @@ func TestSecretEnvName(t *testing.T) {
 }
 
 // TestCheckBinary checks a binary against its recorded real path, and the
-// owner and mode rule (owned by the caller or root, not group- or
-// world-writable) on the file and its directory. The recorded UID and Mode
+// owner and mode rule (owned by the caller or root, not writable by another
+// user) on the file and its directory. The recorded UID and Mode
 // are not compared.
 func TestCheckBinary(t *testing.T) {
 	uid := os.Getuid()
@@ -245,8 +245,9 @@ func TestCheckBinary(t *testing.T) {
 	if err := os.Chmod(bin, 0o775); err != nil {
 		t.Fatal(err)
 	}
+	sharedGroupAccounts(t, groupOf(t, bin))
 	if CheckBinary(rec, link, uid) == nil {
-		t.Error("a group-writable binary passed")
+		t.Error("a binary writable by a shared group passed")
 	}
 	if err := os.Chmod(bin, 0o755); err != nil {
 		t.Fatal(err)

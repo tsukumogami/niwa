@@ -99,7 +99,7 @@ func TestResolveLedgerClaims(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := Resolve(c.res, now, c.ledger...); got != c.want {
+			if got := Resolve(c.res, now, ProgramEntries(c.ledger...)...); got != c.want {
 				t.Errorf("Resolve = %+v, want %+v", got, c.want)
 			}
 		})
@@ -110,7 +110,7 @@ func TestResolveLedgerClaims(t *testing.T) {
 func TestResolveLedgerBeyondRead(t *testing.T) {
 	wake := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 	res := Result{Turns: []Turn{{At: wake.Add(4 * time.Second), Human: true, Readable: true}}}
-	got := Resolve(res, wake.Add(time.Hour), wake)
+	got := Resolve(res, wake.Add(time.Hour), ProgramEntries(wake)...)
 	if want := (Activity{State: StateUnknown, Reason: ReasonBeyondRead}); got != want {
 		t.Errorf("Resolve = %+v, want %+v", got, want)
 	}

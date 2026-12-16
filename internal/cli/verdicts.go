@@ -6,13 +6,11 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
-
-// verdictsSchemaV1 names the document `niwa reap --verdict-only --json`
-// prints.
-const verdictsSchemaV1 = "niwa.verdicts/v1"
 
 // Limits for the unit-sourced strings the verdict printers carry. A name
 // gets the 80 characters the kept line gives it; a path and evidence get
@@ -31,6 +29,9 @@ type unitVerdict struct {
 	// short mid-evaluation, and one whose lock another command held.
 	Reached bool
 	Verdict removal.Verdict
+	// Over is what the mode found of the unit's over question, nil for a
+	// unit it doesn't apply to.
+	Over *verdictOver
 }
 
 // verdictLabel is what a unit's verdict prints as.
@@ -52,11 +53,21 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 		if !u.Reached {
 			continue
 		}
+		for _, line := range verdictOverLines(u.Over) {
+			fmt.Fprintln(w, line)
+		}
 		for _, c := range u.Verdict.Checks {
 			fmt.Fprintf(w, "  %s check: %s\n", c.Name, removal.ScrubEvidence(c.Evidence, verdictEvidenceMax))
 			for _, p := range c.Paths {
 				fmt.Fprintf(w, "    %s\n", removal.ScrubEvidence(p, verdictPathMax))
 			}
+		}
+		for _, tree := range u.Verdict.Trim {
+			fmt.Fprintf(w, "  trim: %s (idle build tree)\n", removal.ScrubEvidence(tree, verdictPathMax))
+		}
+		for _, k := range u.Verdict.TrimKept {
+			fmt.Fprintf(w, "  build tree kept: %s: %s\n",
+				removal.ScrubEvidence(k.Tree, verdictPathMax), removal.ScrubEvidence(k.Reason, verdictEvidenceMax))
 		}
 		paths := collapsePaths(u.Verdict.Paths)
 		if len(paths) == 0 {
@@ -79,21 +90,38 @@ type verdictsDoc struct {
 	Units  []verdictUnitJSON `json:"units"`
 }
 
-// verdictUnitJSON is one unit of a niwa.verdicts/v1 document. Over is
-// always null in this release.
+// verdictUnitJSON is one unit of a niwa.verdicts/v1 document. Over is null
+// for a unit the over question doesn't apply to.
 type verdictUnitJSON struct {
-	Instance string             `json:"instance"`
-	Verdict  string             `json:"verdict"`
-	Reached  bool               `json:"reached"`
-	Checks   []verdictCheckJSON `json:"checks"`
-	Paths    []verdictPathJSON  `json:"paths"`
-	Over     *struct{}          `json:"over"`
+	Instance string              `json:"instance"`
+	Verdict  string              `json:"verdict"`
+	Reached  bool                `json:"reached"`
+	Checks   []verdictCheckJSON  `json:"checks"`
+	Paths    []verdictPathJSON   `json:"paths"`
+	Trim     []string            `json:"trim"`
+	TrimKept []verdictTrimJSON   `json:"trim_kept"`
+	Over     *clidoc.VerdictOver `json:"over"`
+	// Released is every item a release let go in the rule's judgement,
+	// which a reap of the unit would record; left out when there is none.
+	Released []clidoc.Released `json:"released,omitempty"`
 }
 
+// verdictTrimJSON is one build tree of a unit that stays that the trim
+// leaves in place, and why.
+type verdictTrimJSON struct {
+	Tree   string `json:"tree"`
+	Reason string `json:"reason"`
+}
+
+// verdictCheckJSON is one keeping check. Review is when a person should look
+// at the keep again (RFC 3339), left out when the keep has no date; Due is
+// true once that time has passed or the keep has no date it can trust.
 type verdictCheckJSON struct {
 	Check    string   `json:"check"`
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
+	Review   string   `json:"review,omitempty"`
+	Due      bool     `json:"due"`
 }
 
 type verdictPathJSON struct {
@@ -107,7 +135,7 @@ type verdictPathJSON struct {
 // pass didn't reach carries verdict "keep", since nothing removes it, and
 // reached false.
 func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
-	doc := verdictsDoc{Schema: verdictsSchemaV1, Units: []verdictUnitJSON{}}
+	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
 			Instance: removal.ScrubEvidence(u.Name, verdictNameMax),
@@ -115,14 +143,21 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 			Reached:  u.Reached,
 			Checks:   []verdictCheckJSON{},
 			Paths:    []verdictPathJSON{},
+			Trim:     []string{},
+			TrimKept: []verdictTrimJSON{},
 		}
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()
+			out.Over = verdictOverJSON(u.Over)
 			for _, c := range u.Verdict.Checks {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),
 					Paths:    []string{},
 					Evidence: removal.ScrubEvidence(c.Evidence, verdictEvidenceMax),
+					Due:      c.Due,
+				}
+				if !c.Review.IsZero() {
+					jc.Review = c.Review.UTC().Format(time.RFC3339)
 				}
 				for _, p := range c.Paths {
 					jc.Paths = append(jc.Paths, removal.ScrubEvidence(p, verdictPathMax))
@@ -134,6 +169,16 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 					Path:   removal.ScrubEvidence(pc.Path, verdictPathMax),
 					Class:  string(pc.Class),
 					Notice: string(pc.Notice),
+				})
+			}
+			out.Released = releasedDocs(u.Verdict.Released)
+			for _, tree := range u.Verdict.Trim {
+				out.Trim = append(out.Trim, removal.ScrubEvidence(tree, verdictPathMax))
+			}
+			for _, k := range u.Verdict.TrimKept {
+				out.TrimKept = append(out.TrimKept, verdictTrimJSON{
+					Tree:   removal.ScrubEvidence(k.Tree, verdictPathMax),
+					Reason: removal.ScrubEvidence(k.Reason, verdictEvidenceMax),
 				})
 			}
 		}

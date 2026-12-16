@@ -33,6 +33,58 @@ import (
 // finished instance is kept outside the workspace root.
 const KeptDirName = "kept"
 
+// LedgerDirName is the directory under a workspace key directory that holds
+// one ledger file per instance: what niwa wrote under each instance's .niwa,
+// by hash, so a record the unit's agent wrote can be told from one niwa did.
+const LedgerDirName = "ledger"
+
+// LedgerDir is the workspace's ledger directory, ~/.niwa/w-<key>/ledger.
+func LedgerDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), LedgerDirName)
+}
+
+// LedgerPath is one instance's ledger file, ~/.niwa/w-<key>/ledger/<instance>.json.
+// instance is the instance directory's name.
+func LedgerPath(home, workspaceRoot, instance string) string {
+	return filepath.Join(LedgerDir(home, workspaceRoot), instance+".json")
+}
+
+// ReleasesDirName is the directory under a workspace key directory that holds
+// one release file per instance: the items a person released on a merged
+// pull request, which the removal engines then let go. It sits in the host
+// store, never inside the instance, so the instance's own agent can't write
+// a release by writing a file.
+const ReleasesDirName = "releases"
+
+// RemovalsDirName is the directory under a workspace key directory that holds
+// one record per removal that let a released item go. Each record outlives
+// the instance it names.
+const RemovalsDirName = "removals"
+
+// ReleasesDir is the workspace's release directory, ~/.niwa/w-<key>/releases.
+func ReleasesDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReleasesDirName)
+}
+
+// RemovalsDir is the workspace's removal record directory,
+// ~/.niwa/w-<key>/removals.
+func RemovalsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), RemovalsDirName)
+}
+
+// RemoveLedger removes one instance's ledger file. A missing file is no
+// error.
+func RemoveLedger(home, workspaceRoot, instance string) error {
+	if home == "" || instance == "" || strings.ContainsAny(instance, `/\`) || instance == "." || instance == ".." {
+		return nil
+	}
+	err := os.Remove(LedgerPath(home, workspaceRoot, instance))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // WorkspaceKey names a workspace's directory under ~/.niwa: "w-" and the first
 // 32 hex digits of the sha256 of the workspace root's canonical path, so the
 // same root reached through a symlink or a trailing slash gets one key.

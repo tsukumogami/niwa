@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -29,14 +30,14 @@ import (
 
 func init() {
 	dispatchCmd.Flags().StringVar(&dispatchLabel, "label", "", "optional human-friendly alias recorded on the session mapping")
-	dispatchCmd.Flags().StringVar(&dispatchBrief, "brief", "", "the file holding the worker's brief, inside the workspace. Its content digest, never its path, is recorded as the dispatch's brief identity on the worker's telemetry; without it, the prompt's digest is")
+	dispatchCmd.Flags().StringVar(&dispatchBrief, "brief", "", "the file holding the worker's brief: a regular file of at most 1 MiB inside the workspace, symlinks followed. Its content digest, never its path, is recorded as the dispatch's brief identity on the worker's telemetry; without it, the prompt's digest is")
 	dispatchCmd.Flags().IntVar(&dispatchFirstRead, "first-read", 0, "with --brief: the worker reads lines 1-N of the brief, on their own, before it reads any more of it. A guard in the worker's session refuses any other read of the brief until that read has run, and names the command that satisfies it")
 	dispatchCmd.Flags().StringVar(&dispatchEnvironment, "environment", "", `a JSON file, or "-" for standard input, holding {"path": [...], "plugin_dirs": [...]}: absolute directories put first on the worker's PATH, and plugin directories the worker loads. Both are kept on resume and retask. Anything in the document niwa can't use refuses the dispatch before anything is created`)
 	dispatchCmd.Flags().StringVar(&dispatchProfile, "profile", "", dispatchProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchNoProfile, "no-profile", false, dispatchNoProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchMarkInteractive, "interactive", false, dispatchInteractiveFlagUsage)
 	dispatchCmd.Flags().StringVar(&dispatchPurpose, "purpose", "", dispatchPurposeFlagUsage)
-	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name>, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
+	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name> in lowercase letters, digits and dashes, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
 	dispatchCmd.Flags().StringVarP(&dispatchName, "name", "n", "", "optional display name for the session, sanitized into a slug. The session name is the slug plus the instance's random suffix (<slug>-<id>), and the instance is <config>+<slug>-<id>; with no name the instance is <config>+-<id> and no session name is forwarded -- '+' always marks the end of the config name. An agent with no display-name flag gets no session name, though the slug still names the instance")
 	dispatchCmd.Flags().StringVar(&dispatchModel, "model", "", dispatchModelFlagHelp())
 	dispatchCmd.Flags().StringVar(&dispatchPermissionMode, "permission-mode", "", "permission mode to forward to the background worker; dropped for an agent that has no such flag")
@@ -65,6 +66,7 @@ func init() {
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)
 	dispatchCmd.Flags().StringArrayVar(&dispatchMCPServers, "mcp-server", nil, dispatchMCPServerUsage)
+	dispatchCmd.Flags().BoolVar(&dispatchNoMCPServer, "no-mcp-server", false, dispatchNoMCPServerUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchSkipAdmission, "skip-admission", false, "launch even when free disk is under this machine's launch floor; the check still reads and one line says the floor was bypassed")
 	dispatchCmd.Flags().BoolVar(&dispatchJSON, dispatchJSONFlag, false, "with --detach: print a niwa.dispatch/v1 document, or a niwa.refusal/v1 document on a refusal")
 	dispatchCmd.SetFlagErrorFunc(documentingFlagError(verbDispatch, dispatchJSONFlag))
@@ -282,7 +284,16 @@ indistinguishable from a typed one, so a multiline paste submits at its first
 line and the rest reaches the shell; pass the prompt as an argument there.
 
 With no prompt AND no terminal -- a script, a hook, a cron job -- dispatch fails
-immediately rather than waiting on input that will never arrive.
+immediately rather than waiting on input that will never arrive. An empty
+argument (niwa dispatch "") is a dispatch with no prompt text: the worker
+starts with niwa's own lines alone. It launches a worker, it isn't refused:
+a script whose task variable is unset or empty launches one with no task, so
+check the variable before calling dispatch.
+
+Every worker's prompt starts with its authority block: its principal, its
+parent, where a step it can't take goes, its level, its permission mode and
+each authority it holds with its reason, then the rules for using them. The
+block is rendered from the record dispatch writes, never from the prompt.
 
 --detach/-d chooses how the worker runs, not only whether a step follows it.
 Without it, an agent whose runner executes the turn in the foreground runs it
@@ -345,18 +356,17 @@ var dispatchInteractive = func() bool { return IsStdinTTY() && IsStderrTTY() }
 // the refusal document for an error it returns.
 func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// Arity selects the path, so no invocation can request both a positional
-	// prompt and a capture. An explicit empty argument stays an error: it is
-	// usually an unset variable in a script, and turning it into a capture
-	// trigger would open an interactive prompt inside a cron job.
+	// prompt and a capture. An explicit empty argument never triggers a
+	// capture, which would open an interactive prompt inside a cron job.
 	var prompt string
 	interactive := len(args) == 0
 	if !interactive {
-		prompt = args[0]
-
-		// (1) Validate the prompt before touching anything. An empty
-		// argument is a wrong command line, so its refusal says usage.
-		if err := validateDispatchPrompt(prompt); err != nil {
-			return dispatchUsage(err)
+		// (1) An empty or blank argument is a dispatch with no prompt text:
+		// the worker gets niwa's own prompt lines alone, the authority block
+		// among them, so a session dispatched with no brief text still learns
+		// its grant.
+		if strings.TrimSpace(args[0]) != "" {
+			prompt = args[0]
 		}
 	}
 	// A --purpose that is neither value is a wrong command line too, refused
@@ -547,6 +557,21 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	if _, err := lookAgentBinary(spec.Binary); err != nil {
 		return fmt.Errorf("niwa: error: %s binary not found in PATH; install it before dispatching", spec.Binary)
 	}
+	// (3') A launch that isn't foreground finds its worker's session by
+	// reading the agent's record store, and destroys the instance when it
+	// can't. A store niwa can't find -- the agent's home variable set to a
+	// path that isn't absolute, or no home directory -- would make that
+	// capture fail every time, leaving a worker nobody can stop beside an
+	// instance rolled back from under it. So it refuses here, before anything
+	// is created or launched.
+	if spec.Runner.ModeFor(dispatchDetach) != agentplan.LaunchForeground {
+		if why := removal.StoreRootUnresolved(spec.Records, userHomeDir(), os.Getenv); why != "" {
+			if removal.HomeOverrideRefused(spec.Records, os.Getenv) {
+				why += fmt.Sprintf("; set %s to an absolute path or unset it", spec.Records.HomeEnv)
+			}
+			return fmt.Errorf("niwa: error: can't dispatch a %s worker: %s", dispatchedAgent, why)
+		}
+	}
 	// (3a) koto, when it is installed, has to be one that keeps the worker's
 	// dispatcher. Checked with the binary, before anything is created, so a
 	// refusal leaves no instance, launch record or worker behind.
@@ -611,6 +636,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			case errors.Is(err, promptcapture.ErrCanceled):
 				return fmt.Errorf("niwa: canceled")
 			case errors.Is(err, promptcapture.ErrEndOfInput):
+				// Only the interactive capture refuses an empty prompt: an
+				// explicit "" argument dispatches with the block alone.
 				return dispatchUsage(fmt.Errorf("niwa: error: dispatch prompt must not be empty"))
 			}
 			return fmt.Errorf("niwa: error: reading prompt: %w", err)
@@ -724,17 +751,31 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	defer releaseInterrupt()
 
 	// (5) Self-bound orphans: run the opportunistic reclamation sweep the same
-	// way runCreate does, before creating the new instance (R12).
-	reapOpportunistically(workspaceRoot)
+	// way runCreate does, before creating the new instance (R12), then print
+	// the dispatch line with what the unit records say waits on a person.
+	// The line is printed below, once admission has answered.
+	countLine := reapBeforeDispatch(workspaceRoot)
 
 	// (5a) Admission: the reading is what's free once the reap has run. A
 	// launch under the machine's free-disk floor stops here, before the
 	// provisioner's first write, so a refusal leaves nothing behind.
 	// Every error admission returns is the free-disk floor's refusal, so
 	// diskFloorRefusal gives it the disk-floor word; its text is unchanged.
-	if err := admitLaunch(cmd.ErrOrStderr(), gc, workspaceRoot, dispatchSkipAdmission); err != nil {
-		return diskFloorRefusal(err)
+	//
+	// The refusal must be the first thing a refused dispatch says, and it is
+	// printed from the returned error, so the dispatch line rides that error
+	// and is printed after the refusal and its way-out block. A dispatch that
+	// goes ahead prints the line here, before the skip or bypass line
+	// admission may print, which is held until then.
+	var admissionOut bytes.Buffer
+	if err := admitLaunch(&admissionOut, gc, workspaceRoot, dispatchSkipAdmission); err != nil {
+		_, _ = cmd.ErrOrStderr().Write(admissionOut.Bytes())
+		return diskFloorRefusal(err, countLine)
 	}
+	if countLine != "" {
+		fmt.Fprintln(os.Stderr, countLine)
+	}
+	_, _ = cmd.ErrOrStderr().Write(admissionOut.Bytes())
 
 	// R19's line, printed once the launch is admitted and before it
 	// provisions: a dispatch that failed its preflight, prompt capture or
@@ -764,6 +805,13 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return fmt.Errorf("niwa: error: provisioning dispatch instance: %w", err)
 	}
 	instancePath := res.Path
+	// (6a) The plugin pre-warm wrote .claude/settings.local.json at the
+	// instance root, and nothing but provisioning has written there yet, so
+	// its bytes are niwa's: recorded with their hash, the removal rule the
+	// rollback at (7) asks, and a later reap, don't keep the instance on the
+	// file while it still holds them. It comes before anything below writes
+	// into the instance and before the worker launches.
+	recordProvisionedSettings(cmd.ErrOrStderr(), "dispatch", instancePath)
 
 	// (7) Arm the deferred self-rollback IMMEDIATELY after create, before any
 	// other work. ANY early return after create -- and before success is set --
@@ -1220,15 +1268,22 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 			launchSettings[config.DisabledMcpjsonServersKey] = mcpApprovalList{names: disabled}
 		}
 	}
-	// The first-read guard is the fifth contributor. resolveFirstRead already
-	// refused a --first-read this agent can't carry, so the settings flag is
-	// there whenever firstRead is set.
-	if firstRead != nil && spec.Flags.Settings != "" {
+	// The hooks key is the fifth contributor, shared by two hooks. The
+	// first-read guard: resolveFirstRead already refused a --first-read this
+	// agent can't carry, so the settings flag is there whenever firstRead is
+	// set. And the resumed hook, on every launch that carries a settings
+	// document, which records each resume of the session in its state ledger
+	// so the resumed turn reads unattributed (instance_resumed_hook.go). The
+	// settings document is what a resume re-applies the hook from, so a
+	// launch without one has nowhere to hold it.
+	withFirstRead := firstRead != nil && spec.Flags.Settings != ""
+	withResumed := spec.Flags.Settings != ""
+	if withFirstRead || withResumed {
 		niwaPath, err := os.Executable()
 		if err != nil {
 			return fmt.Errorf("niwa: error: locating niwa for the first-read guard: %w", err)
 		}
-		launchSettings[launchHooksKey] = firstReadGuardHooks(niwaPath)
+		launchSettings[launchHooksKey] = launchHooks(niwaPath, withResumed, withFirstRead)
 	}
 	// A dispatch profile's settings keys are the sixth contributor, and its
 	// deny list the fourth non-constant value (see renderLaunchSettings). The
@@ -1325,6 +1380,15 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		promptPrefix = keepAliveArmingInstruction
 		keepAliveArmed = true
 	}
+
+	// (9e) The authority block, ahead of everything else in the prefix. It is
+	// rendered now, after the record and the lineage entry were written at
+	// (8a), from the check answer for this dispatch and the permission mode
+	// (9a-derive) settled, and never from the prompt. It rides the prefix so
+	// the developer's prompt stays byte-identical and a spill never moves it
+	// into the task file. A record that can't be read gives the block that
+	// says so; it never fails the dispatch.
+	promptPrefix = dispatchAuthorityPrompt(spec, renderAuthorityBlock(workspaceRoot, instancePath, dispatchID, permissionMode)) + promptPrefix
 
 	// (9b) The process model, resolved from both of its inputs: what this
 	// agent's runner is, and whether this invocation asked to detach. Reading
@@ -1538,6 +1602,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Env:             launchEnvValues(baseEnv, envShape),
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
+		Attribution:     launchRecordAttribution(workspaceRoot),
 	}
 	// The record keeps each directory as the caller wrote it, and the PATH
 	// the worker would have had without them, so a resume can rebuild and
@@ -2066,13 +2131,13 @@ func dispatchRetainReason(instancePath string) (string, bool) {
 	return strings.TrimSpace(string(data)), true
 }
 
-// validateDispatchPrompt applies the same rules to a captured prompt as to a
-// positional one, so the two paths cannot drift into quoting different limits
-// or offering different advice.
+// validateDispatchPrompt checks a captured prompt. A positional argument that
+// is empty or blank is a dispatch with no prompt text, but a capture that
+// carries nothing is refused: the person at the terminal meant to type a
+// task, and an empty buffer is more likely a slip than a choice.
 //
 // The whitespace check exists because the capture can produce a buffer that is
-// non-empty but carries nothing: the positional path's own empty check compares
-// against the empty string and would let it through.
+// non-empty but carries nothing.
 func validateDispatchPrompt(prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return fmt.Errorf("niwa: error: dispatch prompt must not be empty")

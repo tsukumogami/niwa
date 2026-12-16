@@ -148,6 +148,11 @@ func (s *Stub) ClearKnob(name string) error {
 type Session struct {
 	Short     string
 	SessionID string
+	// StartedAs is the id the job started under, for a job Claude Code
+	// resumed under SessionID: the row lists SessionID, while the job state's
+	// sessionId reads StartedAs and its resumeSessionId SessionID. Empty is a
+	// job that runs under the id it started under.
+	StartedAs string
 	Cwd       string
 	// Alive gives the row a pid and Status while true.
 	Alive  bool
@@ -214,6 +219,9 @@ func (s *Stub) AddSession(sess Session) error {
 		"respawn": string(respawn),
 		"extra":   extra,
 	}
+	if sess.StartedAs != "" {
+		files["job_sid"] = sess.StartedAs
+	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(d, name), []byte(body), 0o644); err != nil {
 			return err
@@ -224,13 +232,20 @@ func (s *Stub) AddSession(sess Session) error {
 			return err
 		}
 	}
+	jobSID := sess.SessionID
+	if sess.StartedAs != "" {
+		jobSID = sess.StartedAs
+	}
 	doc := map[string]any{
-		"sessionId":    sess.SessionID,
+		"sessionId":    jobSID,
 		"template":     "bg",
 		"cwd":          sess.Cwd,
 		"state":        sess.State,
 		"tempo":        sess.Tempo,
 		"respawnFlags": json.RawMessage(respawn),
+	}
+	if sess.StartedAs != "" {
+		doc["resumeSessionId"] = sess.SessionID
 	}
 	if len(sess.InFlight) > 0 {
 		doc["inFlight"] = map[string]any{"tasks": sess.taskCount(), "kinds": sess.InFlight}
@@ -240,6 +255,9 @@ func (s *Stub) AddSession(sess Session) error {
 
 // WriteJobState replaces a job entry's state.json with doc.
 func (s *Stub) WriteJobState(short string, doc map[string]any) error {
+	// The stub's fixture home is the whole of its Claude Code state, and the
+	// tests that use it run with CLAUDE_CONFIG_DIR unset, so the jobs sit at
+	// the default spot under that home.
 	dir := filepath.Join(s.Home, ".claude", "jobs", short)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -288,6 +306,7 @@ func (s *Stub) SetWaitingOn(short, waitingFor string) error {
 			return err
 		}
 	}
+	// Under the fixture home, as in WriteJobState.
 	path := filepath.Join(s.Home, ".claude", "jobs", short, "state.json")
 	data, err := os.ReadFile(path)
 	if err != nil {

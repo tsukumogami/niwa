@@ -138,6 +138,18 @@ const goldenPolicyCLI = `{
     "level_source": "machine",
     "grant": []
   },
+  "root_share": {
+    "level": "strict",
+    "grant": [
+      "merge-pr"
+    ],
+    "source": "default"
+  },
+  "watch_root_share": {
+    "level": "strict",
+    "grant": [],
+    "source": "watch-default"
+  },
   "warnings": []
 }
 `
@@ -171,6 +183,8 @@ func TestAuthorityPolicy_JSONGolden(t *testing.T) {
 		"grant ceiling: merge-pr from machine",
 		"coordinator: merge-pr, close-issue (outside ceiling), cut-release (outside ceiling)",
 		"no-flag dispatch: level strict from machine; grant none",
+		"root share: level strict; grant merge-pr; the ceilings default (no [authority.root])",
+		"watch root share: level strict; grant none; the watch default (no [authority.root])",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)

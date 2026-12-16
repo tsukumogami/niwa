@@ -7,10 +7,19 @@ package authority
 //     widened role adds to it and a narrowed or removed one takes away;
 //   - every authority granted with --grant (source dispatch) stays;
 //   - every authority the root share gave (source root-share:<origin>)
-//     stays while the root share still grants it, so a narrowed root share
-//     reaches a session niwa watch started but a widened one adds nothing;
+//     stays while the watch root share (WatchRootShare) still grants it, so
+//     a narrowed root share reaches a session niwa watch started but a
+//     widened one adds nothing, and a review recorded under the old ceilings
+//     default holds nothing from it once no [authority.root] is declared;
 //   - each of them is kept only inside the current grant ceiling and, when
 //     cap is not nil, inside what the dispatcher holds now.
+//
+// Each entry carries one reason by ReasonInputs.For: a reason the record
+// stores as given on the dispatch itself, else the reason the first of the
+// entry's roles gives now (Policy.RoleReasons), else none. A role's reason
+// resolves live, so a successor dispatched under the same role reads the
+// role's current reason with nothing carried; a reason never changes which
+// entries are held.
 //
 // A nil cap is a dispatch with no dispatcher, which only the ceiling limits.
 // Entries are in R3 order with dispatch first and then roles by name, as
@@ -47,7 +56,7 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 		sources[a] = append(sources[a], s)
 	}
 	rootGrant := map[Authority]bool{}
-	for _, a := range EffectiveRootShare(p).Grant {
+	for _, a := range WatchRootShare(p).Grant {
 		rootGrant[a] = true
 	}
 	for _, g := range rec.Grant {
@@ -63,9 +72,25 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 		}
 	}
 
+	reasons := ReasonInputs{Dispatch: dispatchReasons(rec.Grant), Roles: p.RoleReasons}
 	for _, a := range knownAuthorities {
 		if len(sources[a]) > 0 && allowed[a] {
-			out = append(out, GrantEntry{Authority: a, Sources: sources[a]})
+			g := GrantEntry{Authority: a, Sources: sources[a]}
+			g.Reason = reasons.For(g)
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// dispatchReasons are the reasons rec stores as given on the dispatch
+// itself. A stored role reason is left out: CurrentGrant reads the role's
+// reason as the policy gives it now, as it reads the role's grant.
+func dispatchReasons(grant []GrantEntry) map[Authority]string {
+	out := map[Authority]string{}
+	for _, g := range grant {
+		if g.Reason.Given() && g.Reason.Source == ReasonDispatch {
+			out[g.Authority] = g.Reason.Text
 		}
 	}
 	return out

@@ -126,6 +126,11 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	home := canonicalTempDir(t)
 	t.Setenv("HOME", home)
 	resetDispatchFlags(t)
+	// resetDispatchFlags points CLAUDE_CONFIG_DIR at a scratch directory, but
+	// the stub keeps its jobs under HOME/.claude/jobs, where Claude Code keeps
+	// them with the variable unset; the jobs root follows the variable
+	// (niwa#791), so clear it to match the stub.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	on := true
 	dispatchAcceptSessionMessages = &on
 
@@ -198,7 +203,7 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 	}
 	stageArgv := onlyBackgroundLaunch(t, stub, "the fresh stage")
 	assertNoCrossSessionInbound(t, stageArgv, "the fresh stage")
-	assertLastElementIs(t, stageArgv, watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultDraftRelPath), "the fresh stage")
+	assertLastElementIs(t, stageArgv, watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath), "the fresh stage")
 
 	// --- Site 2: the continuation, of the record the stage saved.
 	if err := os.Remove(stub.Log); err != nil {
@@ -222,7 +227,7 @@ func TestWatchReviewLaunchesNeverCarryCrossSessionInbound(t *testing.T) {
 		t.Fatalf("continueReview: %v", err)
 	}
 	wakeArgv := onlyBackgroundLaunch(t, stub, "the continuation")
-	want := []string{"--bg", "--resume", rec.SessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultDraftRelPath)}
+	want := []string{"--bg", "--resume", rec.SessionID, "--", watch.BuildResumePrompt(watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)}
 	if !slices.Equal(wakeArgv, want) {
 		t.Fatalf("the continuation handed claude %q, want exactly %q\nstdout:\n%s", wakeArgv, want, out)
 	}

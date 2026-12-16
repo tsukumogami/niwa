@@ -118,9 +118,39 @@ The last pass line reads like this:
   last pass: ok, started 2026-12-12T10:05:00Z, ended 2026-12-12T10:05:41Z (staged 1, deferred 0)
 ```
 
+When the daily staging limit held new reviews (see
+[watch-reviews.md](watch-reviews.md#the-daily-staging-limit-watch_daily_stage_limit)),
+the counts end with `, held by limit <n>`. When Claude Code refused a
+review launch, they add `, launch refused <n>` and the pass is `failed`, its
+error naming each refused PR; a PR left alone while an earlier refusal's
+wait runs adds `, waiting to retry <n>`, and a pass that waited and staged
+nothing is `failed` too, its error naming each waiting PR, so a refusal
+that lasts keeps the failure streak growing (see
+[watch-reviews.md](watch-reviews.md#a-refused-launch)). An accepted document
+whose staging keeps failing is counted under `waiting to retry` the same
+way, and a pass that only waits on it is `failed`, naming the document.
+Inside a workspace with no
+schedule installed, status still shows the workspace's last pass, hand-run
+ones included, on a line of its own:
+
+```
+Last pass: ok, started 2026-12-14T12:00:00Z, ended 2026-12-14T12:01:00Z (staged 1, deferred 0, held by limit 2)
+```
+
 Its outcome is `ok`, `waiting` or `failed`. A failed streak adds a
 `failures:` line with the count and when it started, and a waiting pass adds
 the time it has been waiting for Claude Code since.
+
+While staging is paused (`niwa watch pause`, see
+[watch-reviews.md](watch-reviews.md#pausing-staging)), status starts with a
+line saying since when and how many requests are waiting, inside a workspace
+even when no schedule is installed:
+
+```
+Staging paused since 2026-12-14T09:00:00Z, 2 waiting
+```
+
+After `niwa watch resume` the line is gone.
 
 A niwa-named unit with no install record, say one left after its record was
 deleted by hand, is listed as an orphan, with the `niwa watch schedule
@@ -196,7 +226,8 @@ Every schedule keeps two records in the workspace's key directory,
   and, on cron only, their values, the two flags, and the niwa release that
   installed it.
 - `watch-status.json`, the outcome record: the last pass's outcome, its
-  start and end, its staged and deferred counts, and the failure streak.
+  start and end, its staged, deferred and held-by-limit counts, and the
+  failure streak.
   Every pass writes it, hand-run ones included.
 
 The unit each driver installs runs `niwa watch --once --scheduled` in the
@@ -284,8 +315,20 @@ HTTPS_PROXY HTTP_PROXY NO_PROXY LANG
 None of them is a secret, and install never reads a variable whose name
 contains `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL`. It drops
 `PATH` entries that other users can write to, and prints each one it
-dropped. It also resolves `niwa`, `claude`, `gh` and `git` on the captured
-`PATH` and records their real paths.
+dropped with the reason. It also resolves `niwa`, `claude`, `gh` and `git` on the captured
+`PATH` and records their real paths. When a drop leaves one of them
+unresolvable, install refuses and names the dropped entry that held it.
+
+"Other users can write to" means: owned by someone other than you or root,
+world-writable, or group-writable by a group someone else can belong to. A
+group-writable directory you own passes when its group is your own private
+group, the one Ubuntu's default `umask 0002` gives every directory under your
+home: `/etc/group` lists it with no member but you, and no other account in
+`/etc/passwd` has it as its primary group. niwa reads only those two local
+files, so a group it can't find there (one served by LDAP or sssd) is treated
+as shared. A group-writable directory owned by root is refused whatever its
+group. For an entry dropped as group- or world-writable, the message
+names the fix: `chmod g-w <dir>` or `chmod o-w <dir>`.
 
 Credentials are never written to a unit file, the crontab or the install
 record. Install refuses a `NIWA_GITHUB_API_URL`, `HTTPS_PROXY` or
@@ -299,7 +342,7 @@ Every pass reruns them before it polls GitHub, in this order:
 - on cron only, the captured variables, which the pass then applies itself;
 - each binary: its path must still resolve to the real path install
   recorded, and the file and its directory must be owned by you or root and
-  not be writable by others;
+  not be writable by others, by the same rule as `PATH` entries;
 - the GitHub token;
 - `CLAUDE_CONFIG_DIR`, against the one install recorded;
 - the sandbox posture.

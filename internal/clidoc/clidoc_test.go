@@ -23,11 +23,22 @@ func TestKindConstants(t *testing.T) {
 		KindCreateProgress: "niwa.create.progress/v1",
 		KindWorkspaceMake:  "niwa.workspace.make/v1",
 		KindWorkspaceRetry: "niwa.workspace.retry/v1",
+		KindVerdicts:       "niwa.verdicts/v1",
+		KindRetire:         "niwa.retire/v1",
 
 		KindWatchScheduleStatus: "niwa.watch.schedule.status/v1",
+		KindWatchStaged:         "niwa.watch.staged/v1",
+		KindStatePath:           "niwa.instance.statepath/v1",
+		KindWatchDecide:         "niwa.watch.decide/v1",
+		KindReleaseAdd:          "niwa.release.add/v1",
+		KindReleaseList:         "niwa.release.list/v1",
+		KindReleaseWithdraw:     "niwa.release.withdraw/v1",
+		KindReleaseLog:          "niwa.release.log/v1",
+		KindDestroy:             "niwa.destroy/v1",
+		KindWorktreeDestroy:     "niwa.worktree.destroy/v1",
 	}
-	if len(cases) != 16 {
-		t.Fatalf("want 16 distinct kinds, got %d", len(cases))
+	if len(cases) != 27 {
+		t.Fatalf("want 27 distinct kinds, got %d", len(cases))
 	}
 	for got, want := range cases {
 		if got != want {

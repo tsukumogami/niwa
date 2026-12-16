@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // guardFSInput is the subset of the Claude Code PreToolUse hook payload the
@@ -43,11 +45,14 @@ type guardFSInput struct {
 // instance is permitted (the agent must write its draft and clone-local files there);
 // a write that resolves outside the instance is not.
 //
-// Three in-instance writes are a hard deny too, in both postures and never an
+// Four in-instance writes are a hard deny too, in both postures and never an
 // operator approval (see classifyWrite): the instance's own .claude/ tree and its
 // .mcp.json, which Claude Code loads as the session's settings, hooks, skills,
 // agents, commands and MCP servers, so a write there could loosen the review's own
-// containment at its next start; a path through a symlink that can't be resolved;
+// containment at its next start; the instance's own .niwa/, whose instance.json
+// tells the removal rule which files are niwa's, so a write there could make the
+// session's work pass as niwa's and be removed with the instance; a path through a
+// symlink that can't be resolved;
 // and a file with more than one hard link. Oversized input is denied after it is
 // read to the end (see readHookInput).
 //
@@ -72,6 +77,19 @@ type guardFSInput struct {
 // time, so the guard does not have to trust an ambient value such as CLAUDE_PROJECT_DIR,
 // which could in principle be inherited wider than the instance.
 func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride string, askOutside bool) int {
+	return GuardFSDecisionStore(stdin, stdout, stderr, rootOverride, "", askOutside)
+}
+
+// GuardFSDecisionStore is GuardFSDecision for a session that may also write
+// one koto store's live/ directory outside its instance (a staged document
+// session; see KotoStore). storeLive is that directory, the --store the hook
+// bakes in, or "" for none. A write that resolves inside it is allowed like an
+// in-instance write, except to one of KotoStoreDeniedNames, which is a hard
+// deny in both postures. Anything else under the koto stores root (this
+// handle's decided/, another handle's store) is a hard deny in both postures
+// too (writeStoreOther); any other write outside the instance is decided as
+// GuardFSDecision decides it.
+func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverride, storeLive string, askOutside bool) int {
 	data, err := readHookInput(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa watch guard-fs: reading hook input: %v\n", err)
@@ -97,7 +115,34 @@ func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride str
 		fmt.Fprintln(stderr, "niwa watch guard-fs: cannot determine the review instance root; denying")
 		return 2
 	}
-	switch classifyWrite(target, root) {
+	class := classifyWrite(target, root, in.Cwd)
+	if class == writeOutside && storeLive != "" {
+		if targets, err := absWriteTargets(target, root, in.Cwd); err != nil {
+			class = writeUnresolvable
+		} else {
+			// Each base the target may resolve from is judged; a denied koto
+			// file on any wins, then the stricter verdict, as in classifyWrite.
+			// classifyWrite's verdict here is always writeOutside, which this
+			// replaces (live/ is outside the instance but allowed), so the
+			// loop starts from writeInside.
+			class = writeInside
+			for _, abs := range targets {
+				c := classifyStoreWrite(abs, storeLive)
+				if c == writeStoreDenied {
+					class = c
+					break
+				}
+				class = stricterWrite(class, c)
+			}
+		}
+	}
+	switch class {
+	case writeStoreDenied:
+		fmt.Fprintf(stderr, "niwa watch: writing koto's trust and identity files in the session's koto store is denied (target %q)\n", target)
+		return 2
+	case writeStoreOther:
+		fmt.Fprintf(stderr, "niwa watch: writing a koto store outside the session's own live/ directory is denied (target %q)\n", target)
+		return 2
 	case writeInside:
 		if askOutside {
 			emitDecision(stdout, "allow", "in-instance write permitted by niwa watch review guard")
@@ -107,6 +152,11 @@ func GuardFSDecision(stdin io.Reader, stdout, stderr io.Writer, rootOverride str
 		// A hard deny in both postures: the session's own settings are never an
 		// operator-approval question.
 		fmt.Fprintf(stderr, "niwa watch: writing the review instance's Claude Code settings (.claude/ or .mcp.json) is denied (target %q)\n", target)
+		return 2
+	case writeInstanceState:
+		// A hard deny in both postures, as for the settings: niwa's records of
+		// the instance are never the session's to change.
+		fmt.Fprintf(stderr, "niwa watch: writing the instance's niwa records (.niwa/) is denied (target %q)\n", target)
 		return 2
 	case writeUnresolvable:
 		fmt.Fprintf(stderr, "niwa watch guard-fs: cannot resolve the write target through its symlinks; denying (target %q)\n", target)
@@ -208,17 +258,29 @@ const (
 	// its .mcp.json, which Claude Code loads as the review session's project
 	// settings, hooks, skills, agents, commands and MCP servers.
 	writeInstanceSettings
+	// writeInstanceState is a write to the instance's own .niwa directory,
+	// whose instance.json holds the managed-file hashes the removal rule
+	// trusts. Only niwa writes there, from outside the session.
+	writeInstanceState
 	// writeUnresolvable is a write whose path passes through a symlink that can't
 	// be resolved (dangling, looping or unreadable), so where it lands is unknown.
 	writeUnresolvable
 	// writeHardLinked is a write to an existing file with more than one hard link,
 	// whose other names may be anywhere, the instance's settings included.
 	writeHardLinked
+	// writeStoreDenied is a write to one of koto's trust and identity files
+	// (KotoStoreDeniedNames) in a document session's koto store.
+	writeStoreDenied
+	// writeStoreOther is a write under the koto stores root outside the
+	// session's own live/ directory: its decided/ or another handle's store.
+	writeStoreOther
 )
 
 // classifyWrite decides where target (as the Write/Edit tool would open it) lands
-// relative to the instance root. A relative target is resolved against root; ".."
-// components are collapsed by filepath.Clean; and symlinks on the deepest existing
+// relative to the instance root. A relative target is resolved against root; a
+// path with ".." is judged both as the kernel walks it and as a lexical clean
+// reads it (bothSpellings), the stricter verdict wins, and a path whose part
+// before its last ".." can't be resolved is refused; and symlinks on the deepest existing
 // ancestor of BOTH target and root are resolved, so an in-instance symlink pointing
 // outside cannot be used to escape (and a symlinked root, such as macOS's /var,
 // which links into the system's private tree, still compares equal to itself).
@@ -232,6 +294,11 @@ const (
 //     symlink) doesn't get around it. A .claude/ or .mcp.json deeper in the
 //     instance, such as the PR clone's own, isn't the session's project settings
 //     and stays writable.
+//   - The instance's own .niwa/ and anything under it, compared the same way:
+//     without regard to case, as written and resolved, so a symlink into .niwa/,
+//     a .niwa that is itself a symlink, and a case variant are all refused. A
+//     hard link to a file in it is refused by the hard-link rule below. A .niwa
+//     deeper in the instance stays writable.
 //   - A path through a symlink that can't be resolved. The tool would create the
 //     symlink's target, which may be one of the files above or outside the
 //     instance.
@@ -244,11 +311,87 @@ const (
 // plant the symlink in that window; the only concurrent write surface a review
 // session has is Bash, which the OS sandbox cages to the instance -- so this is a
 // theoretical residual, tracked separately, not an open hole here.
-func classifyWrite(target, root string) writeClass {
-	if !filepath.IsAbs(target) {
-		target = filepath.Join(root, target)
+func classifyWrite(target, root, cwd string) writeClass {
+	// A ".." after a symlink climbs out of the link's target as the kernel
+	// walks it, but the tool may clean it lexically before it opens the path,
+	// so both spellings are judged (bothSpellings) and the stricter verdict
+	// wins (stricterWrite): a hard deny on either spelling is never softened
+	// to the ask an outside write gets. A relative target is judged against
+	// every base it may be resolved from (absWriteTargets) the same way.
+	targets, err := absWriteTargets(target, root, cwd)
+	if err != nil {
+		return writeUnresolvable
 	}
-	target = filepath.Clean(target)
+	class := writeInside
+	for _, abs := range targets {
+		spellings, err := bothSpellings(abs)
+		if err != nil {
+			return writeUnresolvable
+		}
+		for _, s := range spellings {
+			class = stricterWrite(class, classifyCleanWrite(s, root))
+		}
+	}
+	return class
+}
+
+// absWriteTargets makes a Write/Edit target absolute. A leading "~" or "~/"
+// is the home directory, as the file tools expand it, not a directory named
+// "~" in the instance; "~user" is an error, so the caller denies. A relative
+// target is joined to the instance root and, when the hook payload names a
+// working directory, to that too: the tool resolves it against the session's
+// working directory, which a Bash cd can move below the root (with cwd at
+// <inst>/.claude, "settings.json" is the instance's own settings). The
+// caller judges every result and the stricter verdict wins. A working
+// directory that isn't absolute is an error, so the caller denies. Not
+// filepath.Join: it cleans lexically, and the ".." components must reach
+// bothSpellings as written.
+func absWriteTargets(target, root, cwd string) ([]string, error) {
+	target, err := expandTilde(target)
+	if err != nil {
+		return nil, err
+	}
+	if filepath.IsAbs(target) {
+		return []string{target}, nil
+	}
+	targets := []string{root + string(os.PathSeparator) + target}
+	if cwd != "" {
+		if !filepath.IsAbs(cwd) {
+			return nil, fmt.Errorf("the working directory %q isn't absolute", cwd)
+		}
+		if filepath.Clean(cwd) != filepath.Clean(root) {
+			targets = append(targets, cwd+string(os.PathSeparator)+target)
+		}
+	}
+	return targets, nil
+}
+
+// writeSeverity ranks a verdict: an in-instance write, then an outside write
+// (an ask in the operator-approval posture), then every hard deny. Any verdict
+// not named here ranks as a hard deny, so a new writeClass fails closed by
+// default; keep it that way. Between two hard denies the first spelling's
+// (the physical one's) is kept, which only changes the refusal's wording.
+func writeSeverity(c writeClass) int {
+	switch c {
+	case writeInside:
+		return 0
+	case writeOutside:
+		return 1
+	}
+	return 2
+}
+
+// stricterWrite returns the more severe of two verdicts, a when they tie.
+func stricterWrite(a, b writeClass) writeClass {
+	if writeSeverity(b) > writeSeverity(a) {
+		return b
+	}
+	return a
+}
+
+// classifyCleanWrite is classifyWrite for one absolute, cleaned spelling of
+// the target.
+func classifyCleanWrite(target, root string) writeClass {
 	root = filepath.Clean(root)
 
 	rootReal, ok := resolveDeepestExisting(root)
@@ -259,10 +402,22 @@ func classifyWrite(target, root string) writeClass {
 	if !ok {
 		return writeUnresolvable
 	}
-	// The path as written, against both spellings of the root.
-	for _, r := range []string{root, rootReal} {
-		if withinDir(target, r) && isInstanceSettingsPath(target, r) {
-			return writeInstanceSettings
+	// The instance's settings, as written and resolved, against both spellings
+	// of the root, without regard to case: on a case-insensitive volume
+	// (the macOS default) /users/x/INST/.claude/settings.json is the same
+	// file, and EvalSymlinks keeps the case it was given. The fold only ever
+	// moves a verdict to the stricter side.
+	for _, p := range []string{target, targetReal} {
+		for _, r := range []string{root, rootReal} {
+			if !withinFold(p, r) {
+				continue
+			}
+			if isInstanceSettingsPath(strings.ToLower(p), strings.ToLower(r)) {
+				return writeInstanceSettings
+			}
+			if isInstanceStatePath(strings.ToLower(p), strings.ToLower(r)) {
+				return writeInstanceState
+			}
 		}
 	}
 	if !withinDir(targetReal, rootReal) {
@@ -270,6 +425,9 @@ func classifyWrite(target, root string) writeClass {
 	}
 	if isInstanceSettingsPath(targetReal, rootReal) {
 		return writeInstanceSettings
+	}
+	if isInstanceStatePath(targetReal, rootReal) {
+		return writeInstanceState
 	}
 	if hasOtherHardLinks(targetReal) {
 		return writeHardLinked
@@ -290,6 +448,20 @@ func isInstanceSettingsPath(p, root string) bool {
 		return true
 	}
 	return len(parts) == 1 && strings.EqualFold(parts[0], ".mcp.json")
+}
+
+// isInstanceStatePath reports whether p, a path within root, is root's own
+// .niwa directory or anything under it: instance.json, whose managed-file
+// hashes the removal rule trusts, and every other record niwa keeps there.
+// The comparison ignores case. A .niwa deeper in the instance, such as a
+// clone's own, isn't the instance's.
+func isInstanceStatePath(p, root string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == "." {
+		return false
+	}
+	first := strings.Split(rel, string(os.PathSeparator))[0]
+	return strings.EqualFold(first, workspace.StateDir)
 }
 
 // withinDir reports whether p is root itself or a path beneath it.

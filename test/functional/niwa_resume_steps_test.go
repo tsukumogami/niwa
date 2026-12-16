@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 
 	"github.com/cucumber/godog"
-
-	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 )
 
 // theClaudeTranscriptOfTheDispatchSessionIsKept writes the transcript Claude
@@ -35,7 +33,7 @@ func theClaudeTranscriptOfTheDispatchSessionIsKept(ctx context.Context, sessionI
 		}
 	}
 	for _, p := range paths {
-		transcript := sessionattach.TranscriptPath(s.homeDir, p, sessionID)
+		transcript := s.transcriptPath(p, sessionID)
 		if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
 			return ctx, err
 		}

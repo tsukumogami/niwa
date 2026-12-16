@@ -348,8 +348,8 @@ func TestSideFilesRefuseWhatOthersCanReach(t *testing.T) {
 
 // TestOnlyPeopleWriteSideFiles holds the watcher to never writing the
 // corrections or planted file: a run of passes leaves neither, and in the
-// package's own code only Correct and Plant reach the helper that appends
-// to them, and only Correct, Plant and the readers name their paths.
+// package's own code only Correct, Plant and Retire reach the helper that
+// appends to them, and only they and the readers name their paths.
 func TestOnlyPeopleWriteSideFiles(t *testing.T) {
 	home, _ := writeStops(t)
 	for _, p := range []string{correctionsPath(home), plantedPath(home)} {
@@ -358,9 +358,9 @@ func TestOnlyPeopleWriteSideFiles(t *testing.T) {
 		}
 	}
 	allowed := map[string]map[string]bool{
-		"appendSideLine":  {"Correct": true, "Plant": true},
+		"appendSideLine":  {"Correct": true, "Plant": true, "Retire": true},
 		"correctionsPath": {"Correct": true, "readCorrections": true},
-		"plantedPath":     {"Plant": true, "readPlanted": true},
+		"plantedPath":     {"Plant": true, "Retire": true, "readPlanted": true},
 		"correctionsFile": {"correctionsPath": true},
 		"plantedFile":     {"plantedPath": true},
 	}
@@ -390,5 +390,138 @@ func TestOnlyPeopleWriteSideFiles(t *testing.T) {
 				return true
 			})
 		}
+	}
+}
+
+// TestSummarySkipsRetiredCases holds a retired case out of the planted
+// condition and lists it with its reason, while a case planted again after
+// its retired line is scored again.
+func TestSummarySkipsRetiredCases(t *testing.T) {
+	stops := stopsN(200, 0)
+	wrongCase := PlantedLine{Kind: kindPlanted, Session: stops[0].Session, Class: ClassProcessDied}
+	retireLine := PlantedLine{Kind: kindRetired, Session: stops[0].Session, Reason: "planted before the fix"}
+	rightCase := PlantedLine{Kind: kindPlanted, Session: stops[1].Session, Class: ClassFinished}
+
+	if s := summarize(stops, nil, []PlantedLine{wrongCase, rightCase}); conditionHolds(t, s, condPlanted) || s.Pass {
+		t.Fatal("a misclassed planted case passed before it was retired")
+	}
+	s := summarize(stops, nil, []PlantedLine{wrongCase, rightCase, retireLine})
+	if !conditionHolds(t, s, condPlanted) || !s.Pass {
+		t.Fatalf("a retired case still failed the planted condition: %+v", s)
+	}
+	if len(s.Planted) != 1 || s.Planted[0].Session != stops[1].Session || !s.Planted[0].Right {
+		t.Fatalf("planted = %+v", s.Planted)
+	}
+	want := RetiredResult{Session: stops[0].Session, Want: ClassProcessDied, Got: ClassFinished, Reason: "planted before the fix"}
+	if len(s.Retired) != 1 || s.Retired[0] != want {
+		t.Fatalf("retired = %+v, want %+v", s.Retired, want)
+	}
+
+	// Planting the session again puts its case back under the condition.
+	again := PlantedLine{Kind: kindPlanted, Session: stops[0].Session, Class: ClassProcessDied}
+	if s := summarize(stops, nil, []PlantedLine{wrongCase, rightCase, retireLine, again}); conditionHolds(t, s, condPlanted) || len(s.Retired) != 0 || len(s.Planted) != 2 {
+		t.Fatalf("a case planted after its retired line wasn't scored: %+v", s)
+	}
+	// A retired line for a session never planted names no case.
+	stray := PlantedLine{Kind: kindRetired, Session: stops[2].Session, Reason: "r"}
+	if s := summarize(stops, nil, []PlantedLine{stray, rightCase}); len(s.Retired) != 0 || len(s.Planted) != 1 || !conditionHolds(t, s, condPlanted) {
+		t.Fatalf("a stray retired line made a case: %+v", s)
+	}
+	// With every case retired the condition holds, as it does with none.
+	if s := summarize(stops, nil, []PlantedLine{wrongCase, retireLine}); !conditionHolds(t, s, condPlanted) || len(s.Planted) != 0 {
+		t.Fatalf("only retired cases: %+v", s)
+	}
+
+	var out bytes.Buffer
+	if err := WriteSummary(&out, s); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range []string{"retired cases, not scored:", stops[0].Session + `  planted as "process died", retired: "planted before the fix"`, "record: pass"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("summary lacks %q:\n%s", w, out.String())
+		}
+	}
+	out.Reset()
+	if err := WriteSummaryJSON(&out, summarize(stops, nil, nil)); err != nil || !strings.Contains(out.String(), `"retired":[]`) {
+		t.Fatalf("a summary with no retired cases: %s, %v", out.String(), err)
+	}
+}
+
+// TestPlantedLinesRoundTrip writes planted and retired lines through Plant
+// and Retire and reads them back as written, in order; a line of either kind
+// missing what it needs is dropped on read.
+func TestPlantedLinesRoundTrip(t *testing.T) {
+	home, _ := writeStops(t)
+	now := time.Date(2026, 12, 12, 17, 0, 0, 0, time.UTC)
+	p, err := Plant(home, sessA, ClassProcessDied, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Retire(home, sessA[:8], "its first stop was a real turn end", now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Session != sessA || r.Kind != kindRetired || r.Class != "" {
+		t.Fatalf("retired line = %+v", r)
+	}
+	for _, bad := range []PlantedLine{
+		{T: now, Kind: kindRetired, Session: sessB},
+		{T: now, Kind: kindRetired, Session: "../x", Reason: "r"},
+		{T: now, Kind: kindPlanted, Session: sessB},
+		{T: now, Kind: "withdrawn", Session: sessB, Reason: "r"},
+	} {
+		if err := appendSideLine(home, plantedPath(home), bad); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := readPlanted(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != p || got[1] != r {
+		t.Fatalf("read back %+v, want %+v and %+v", got, p, r)
+	}
+	raw, _ := os.ReadFile(plantedPath(home))
+	first, second, _ := strings.Cut(string(raw), "\n")
+	if strings.Contains(first, `"reason"`) || strings.Contains(second[:strings.Index(second, "\n")], `"class"`) {
+		t.Fatalf("a line carries the other kind's field:\n%s", raw)
+	}
+}
+
+// TestRetireRefuses holds Retire to writing nothing for a reason that is
+// empty, too long or not UTF-8, and for a session that names no planted case,
+// more than one, or one already retired.
+func TestRetireRefuses(t *testing.T) {
+	home, _ := writeStops(t)
+	now := time.Now()
+	twin1, twin2 := "abcdef00-1111-4111-8111-111111111111", "abcdef00-2222-4222-8222-222222222222"
+	for _, id := range []string{sessA, twin1, twin2} {
+		if _, err := Plant(home, id, ClassFinished, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Retire(home, sessA, "done with it", now); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(plantedPath(home))
+	for name, try := range map[string]func() error{
+		"no reason":     func() error { _, err := Retire(home, twin1, "", now); return err },
+		"blank reason":  func() error { _, err := Retire(home, twin1, " \t\n", now); return err },
+		"long reason":   func() error { _, err := Retire(home, twin1, strings.Repeat("x", MaxNoteBytes+1), now); return err },
+		"bad UTF-8":     func() error { _, err := Retire(home, twin1, "\xff", now); return err },
+		"no session":    func() error { _, err := Retire(home, "", "r", now); return err },
+		"not planted":   func() error { _, err := Retire(home, sessB, "r", now); return err },
+		"two cases":     func() error { _, err := Retire(home, "abcdef00", "r", now); return err },
+		"retired again": func() error { _, err := Retire(home, sessA, "r", now); return err },
+	} {
+		if err := try(); err == nil {
+			t.Errorf("%s: retired", name)
+		}
+	}
+	if after, _ := os.ReadFile(plantedPath(home)); string(after) != string(before) {
+		t.Fatal("a refused retire wrote a line")
+	}
+	if _, err := Retire(home, "abcdef00-2", "r", now); err != nil {
+		t.Fatalf("a part naming one case: %v", err)
 	}
 }

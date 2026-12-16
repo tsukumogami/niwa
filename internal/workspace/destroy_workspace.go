@@ -209,6 +209,11 @@ func DestroyWorkspace(workspaceRoot string, opts DestroyWorkspaceOpts) error {
 	}
 
 	if keyDir != "" {
+		// The ledger vouches only for records inside the workspace's
+		// instances, which are gone now.
+		if err := os.RemoveAll(filepath.Join(keyDir, hostdir.LedgerDirName)); err != nil {
+			return fmt.Errorf("removing the ledger directory: %w", err)
+		}
 		// The mirrors go before the plugin store, whose removal ends by
 		// removing the key directory when it's empty: the kept instances
 		// are the only borrowers left, so the strict walk of kept/ decides.

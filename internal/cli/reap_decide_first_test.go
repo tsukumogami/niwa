@@ -19,12 +19,13 @@ import (
 // holding a linked worktree runs before the first worktree is removed, and
 // the worktrees are removed inside the tombstone by the no-follow walk alone,
 // after the check on the tombstone, the last configuration read and the last
-// full job-directory vet.
+// session check. The reap removes no Claude session itself.
 
-// decideFixture is the pass fixture with its session listed, its job
-// directory in place, an on-reap command that logs each run, and a linked
-// worktree at <instance>/wt on a pushed branch. It returns the fixture, the
-// home, the claude fake and the on-reap log.
+// decideFixture is the pass fixture with a listing that doesn't hold its
+// session (deleted, so the session steps let it through), an on-reap
+// command that logs each run, and a linked worktree at <instance>/wt on a
+// pushed branch. It returns the fixture, the home, the claude fake and the
+// on-reap log.
 func decideFixture(t *testing.T) (passFixture, string, *fakeClaudeSessions, string) {
 	t.Helper()
 	f, home, fake, log := laterKeepFixture(t)
@@ -123,10 +124,11 @@ exec '%s' "$@"
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// A keep at each check from the destroy's preparation to the last full
-// job-directory vet leaves the unit's worktree intact, the instance at its
-// own path (renamed back once it was renamed), no Claude session removed
-// and no on-reap command run.
+// A keep at each check from the destroy's preparation to the last session
+// check leaves the unit's worktree intact, the instance at its own path
+// (renamed back once it was renamed), no claude rm run and no on-reap
+// command run. At the last session check, a fresh listing that holds the
+// unit's session again, running or stopped, keeps the unit.
 func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 	t.Run("destroy preparation", func(t *testing.T) {
 		f, _, fake, log := decideFixture(t)
@@ -180,8 +182,10 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
 	})
-	t.Run("last full vet: a session now running", func(t *testing.T) {
+	t.Run("last session check: a session now running", func(t *testing.T) {
 		f, _, fake, log := decideFixture(t)
+		// The pass's first listing doesn't hold the unit's session; the
+		// listing after the final configuration read holds it, running.
 		onListing(t, func(call int) {
 			if call >= 2 {
 				row := passRow()
@@ -193,112 +197,19 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
 	})
-	t.Run("last full vet: a session newly listed", func(t *testing.T) {
+	t.Run("last session check: a session newly listed, stopped", func(t *testing.T) {
 		f, _, fake, log := decideFixture(t)
 		// The pass's first listing doesn't hold the unit's session; the
-		// listing after the final configuration read does.
-		fake.rows = nil
+		// listing after the final configuration read holds it, stopped.
 		onListing(t, func(call int) {
 			if call >= 2 {
 				fake.rows = []claudeSessionRow{passRow()}
 			}
 		})
-		keptAtActing(t, f, "newly listed")
+		keptAtActing(t, f, "Claude session "+passSessionID[:8]+" still exists")
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
 	})
-	t.Run("last full vet: a job directory swapped for a link", func(t *testing.T) {
-		f, _, fake, log := decideFixture(t)
-		out := removaltest.NewOutside(t)
-		jobDir := filepath.Join(f.jobsDir, passSessionID[:8])
-		onListing(t, func(call int) {
-			if call == 2 {
-				if err := os.Rename(jobDir, jobDir+".aside"); err != nil {
-					t.Error(err)
-				}
-				if err := os.Symlink(out.Dir, jobDir); err != nil {
-					t.Error(err)
-				}
-			}
-		})
-		keptAtActing(t, f, "failed its check")
-		assertWorktreeIntact(t, f)
-		assertNoSessionStep(t, fake, log)
-		out.AssertUnchanged(t)
-	})
-}
-
-// A per-call re-listing or job-directory vet that fails right before claude
-// rm, after the worktree was removed inside the tombstone, keeps the unit:
-// what is left is renamed back, no tombstone is left, no on-reap command
-// runs, and a directory outside the tombstone is unchanged.
-func TestDecideFirst_APerCallFailureAfterTheWorktreeRemovalsRenamesBack(t *testing.T) {
-	cases := []struct {
-		name string
-		fail func(t *testing.T, fake *fakeClaudeSessions, jobDir string, out *removaltest.Outside)
-		want string
-	}{
-		{"re-listing", func(t *testing.T, fake *fakeClaudeSessions, _ string, _ *removaltest.Outside) {
-			row := passRow()
-			row.PID = 4242
-			fake.rows = []claudeSessionRow{row}
-		}, "is still running right before claude rm"},
-		{"job-directory vet", func(t *testing.T, _ *fakeClaudeSessions, jobDir string, out *removaltest.Outside) {
-			if err := os.Rename(jobDir, jobDir+".aside"); err != nil {
-				t.Error(err)
-			}
-			if err := os.Symlink(out.Dir, jobDir); err != nil {
-				t.Error(err)
-			}
-		}, "was not removed"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f, _, fake, log := decideFixture(t)
-			out := removaltest.NewOutside(t)
-			jobDir := filepath.Join(f.jobsDir, passSessionID[:8])
-			var before string
-			onSharedTombstoneLock(t, func() {
-				if !exists(filepath.Join(f.inst, "wt", "README")) {
-					before = "the worktree was removed before the rename, outside the tombstone"
-				}
-			})
-			var atRm string
-			calls := 0
-			prevRemove := removeClaudeSessionFunc
-			removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
-				calls++
-				tombs, err := workspace.ListTombstones(f.root)
-				switch {
-				case err != nil || len(tombs) != 1:
-					atRm = fmt.Sprintf("tombstones %v (%v) at claude rm; want one", tombs, err)
-				case exists(filepath.Join(tombs[0], "wt")) || exists(filepath.Join(tombs[0], "tools", "app", ".git", "worktrees", "wt")):
-					atRm = "the worktree is still in the tombstone at claude rm"
-				}
-				c.fail(t, fake, jobDir, out)
-				return realRemoveClaudeSession(ctx, id)
-			}
-			t.Cleanup(func() { removeClaudeSessionFunc = prevRemove })
-
-			keptAtActing(t, f, c.want)
-			if before != "" {
-				t.Error(before)
-			}
-			if atRm != "" {
-				t.Error(atRm)
-			}
-			if calls != 1 {
-				t.Errorf("claude rm calls %d; want one", calls)
-			}
-			if exists(filepath.Join(f.inst, "wt")) || exists(filepath.Join(f.clone, ".git", "worktrees", "wt")) {
-				t.Error("the worktree removed inside the tombstone is back after the rename back")
-			}
-			if b, err := os.ReadFile(log); err == nil {
-				t.Errorf("the on-reap command ran for a kept unit: %q", b)
-			}
-			out.AssertUnchanged(t)
-		})
-	}
 }
 
 // tombstonePathPart is what every path inside a tombstone holds.
@@ -306,7 +217,8 @@ var tombstonePathPart = string(filepath.Separator) + workspace.TombstonePrefix
 
 // The worktree's removal inside the tombstone runs no git: a wrapper on
 // PATH logs no call from the walk's first open in the tombstone to the
-// tombstone's removal, and a directory outside the tombstone is unchanged.
+// tombstone's removal, no claude rm runs, and a directory outside the
+// tombstone is unchanged.
 func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
 	f, fake := swapPassUnit(t)
 	log := gitCallLog(t)
@@ -343,8 +255,8 @@ func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
 		calls := strings.Split(strings.TrimSpace(string(b)), "\n")
 		t.Fatalf("git calls from the first worktree removal to the tombstone's removal: %q", calls[start:end])
 	}
-	if strings.Join(fake.removed, ",") != passSessionID[:8] {
-		t.Fatalf("claude rm calls %q; want one for %s", fake.removed, passSessionID[:8])
+	if len(fake.removed) != 0 {
+		t.Fatalf("the reap ran claude rm: %q", fake.removed)
 	}
 	assertNoTombstone(t, f.root)
 	out.AssertUnchanged(t)
@@ -352,7 +264,7 @@ func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
 
 // A walk stopped inside the tombstone, by a directory swapped for a link
 // between the walk's read of its type and its open, keeps the unit: it is
-// renamed back with the path named, no session is removed, and the link's
+// renamed back with the path named, no claude rm runs, and the link's
 // target is unchanged.
 func TestDecideFirst_AWalkStoppedInsideTheTombstoneRenamesBack(t *testing.T) {
 	f, fake := swapPassUnit(t)
@@ -373,7 +285,7 @@ func TestDecideFirst_AWalkStoppedInsideTheTombstoneRenamesBack(t *testing.T) {
 		t.Fatalf("the swap inside the tombstone didn't run (%q, %v)", swapped, swapErr)
 	}
 	if len(fake.removed) != 0 {
-		t.Errorf("claude rm ran for a kept unit: %q", fake.removed)
+		t.Errorf("the reap ran claude rm: %q", fake.removed)
 	}
 	out.AssertUnchanged(t)
 }

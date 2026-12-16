@@ -157,6 +157,18 @@ func TestEvaluateKeepsAUniqueFileOutsideEveryRepository(t *testing.T) {
 	wantClass(t, v, "results.csv", ClassUnique, "")
 }
 
+// The retire mark is niwa's own record, not work: a marked unit isn't kept
+// for the mark file.
+func TestEvaluateClassesTheRetireMarkAsGenerated(t *testing.T) {
+	f := classFixture(t)
+	writeFile(t, filepath.Join(f.instance, ".niwa", MarkName), "{}\n")
+	v := Evaluate(context.Background(), f.unit(), classPolicy(t, f))
+	if v.Kind != Reap {
+		t.Fatalf("verdict %s %+v; want reap", v.Kind, v.Checks)
+	}
+	wantClass(t, v, ".niwa/"+MarkName, ClassGenerated, "")
+}
+
 func TestEvaluateCountsAnEditedManagedFileAsUnique(t *testing.T) {
 	f := classFixture(t)
 	writeFile(t, filepath.Join(f.instance, "CLAUDE.md"), "# context\nmy notes\n")

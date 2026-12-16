@@ -11,9 +11,10 @@ import (
 )
 
 // Nothing maps a session to a tombstone, and a session mapped while a unit
-// is tombstoned is not the unit's: the pass removes only the sessions it
-// listed and vetted before the first removal, by their full ids, and its
-// settlement deletes only the unit's own mapping.
+// is tombstoned is not the unit's: the pass's last session check reads the
+// mappings that name the unit's original path before the first removal, the
+// reap removes no Claude session, and its settlement deletes only the unit's
+// own mapping.
 
 const (
 	lateOriginalSID  = "55555555-5555-4555-8555-555555555555"
@@ -37,38 +38,32 @@ func TestTombstoneMapping_ClaudeOwnersIgnoresAMappingNamingATombstone(t *testing
 }
 
 // A mapping written for another session while the unit is tombstoned, after
-// the last full vet (here at the unit's claude rm), naming the instance's
-// original path or its tombstone, is left alone: the pass removes only the
-// unit's listed session and settles only the unit's mapping, and both late
-// mappings are there afterwards, naming what they were written with.
+// the last session check (here at the tombstone's removal), naming the
+// instance's original path or its tombstone, is left alone: the pass removes
+// the unit with no claude rm and settles only the unit's mapping, and both
+// late mappings are there afterwards, naming what they were written with.
+// Claude Code lists both late sessions throughout; the unit's own session it
+// no longer lists, so the unit isn't kept for it.
 func TestTombstoneMapping_AMappingWrittenWhileTheUnitIsTombstonedIsLeftAlone(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	passJobDir(t, f)
 	fake := &listingFake{rows: []claudeSessionRow{
-		passRow(),
 		{ID: lateOriginalSID[:8], SessionID: lateOriginalSID},
 		{ID: lateTombstoneSID[:8], SessionID: lateTombstoneSID},
 	}}
 	installListingFake(t, fake)
-	var removed []string
+	destroyed := realRemoval(t)
 	var written bool
-	prevRemove := removeClaudeSessionFunc
-	removeClaudeSessionFunc = func(ctx context.Context, id string) (string, error) {
+	prevRemove := removeTombstoneFunc
+	removeTombstoneFunc = func(p *workspace.DestroyPlan, tomb string) error {
 		if !written {
 			written = true
-			tombs, err := workspace.ListTombstones(f.root)
-			if err != nil || len(tombs) != 1 {
-				t.Fatalf("tombstones %v (%v) at claude rm; want one", tombs, err)
-			}
 			mapEphemeral(t, f.root, lateOriginalSID, f.inst, true)
-			mapEphemeral(t, f.root, lateTombstoneSID, tombs[0], true)
+			mapEphemeral(t, f.root, lateTombstoneSID, tomb, true)
 		}
-		removed = append(removed, id)
-		return "", nil
+		return prevRemove(p, tomb)
 	}
-	t.Cleanup(func() { removeClaudeSessionFunc = prevRemove })
-	destroyed := realRemoval(t)
+	t.Cleanup(func() { removeTombstoneFunc = prevRemove })
 
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
@@ -78,10 +73,10 @@ func TestTombstoneMapping_AMappingWrittenWhileTheUnitIsTombstonedIsLeftAlone(t *
 		t.Fatalf("reaped %d, removed %v; want the unit removed\nstderr:\n%s", res.Reaped, *destroyed, f.stderr.String())
 	}
 	if !written {
-		t.Fatal("claude rm never ran, so no late mapping was written")
+		t.Fatal("the tombstone's removal never ran, so no late mapping was written")
 	}
-	if strings.Join(removed, ",") != passSessionID[:8] {
-		t.Fatalf("claude rm calls %q; want only the unit's own session %s", removed, passSessionID[:8])
+	if len(fake.removed) != 0 {
+		t.Fatalf("the reap ran claude rm: %q", fake.removed)
 	}
 	if mappingExists(t, f.root, passSessionID) {
 		t.Error("the unit's own mapping wasn't settled")

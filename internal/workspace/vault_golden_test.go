@@ -106,7 +106,7 @@ func TestGoldenVaultPostMergeChecks(t *testing.T) {
 			requiredErr := checkRequiredKeys(effective, &stderr)
 			var strictErr error
 			if tc.strict && requiredErr == nil {
-				strictErr = strictShortfallError(keys)
+				strictErr = strictShortfallError(keys, false)
 			}
 
 			var sb strings.Builder

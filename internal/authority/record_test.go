@@ -36,14 +36,18 @@ const goldenV1 = `{
       "authority": "merge-pr",
       "sources": [
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     },
     {
       "authority": "close-issue",
       "sources": [
         "dispatch",
         "role:coordinator"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "unknown_grant": [],

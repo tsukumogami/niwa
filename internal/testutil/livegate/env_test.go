@@ -123,6 +123,17 @@ func TestBuildPathLinksOnlyNamedBinaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A PATH holding only sh, so no sandbox binary on the developer's PATH
+	// joins the named one.
+	shDir := t.TempDir()
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	if err := os.Symlink(sh, filepath.Join(shDir, "sh")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shDir)
 	if err := BuildPath(root, "sh"); err != nil {
 		t.Fatal(err)
 	}
@@ -132,5 +143,61 @@ func TestBuildPathLinksOnlyNamedBinaries(t *testing.T) {
 	}
 	if err := BuildPath(root, "no-such-binary-livegate"); err == nil {
 		t.Error("BuildPath accepted a binary that isn't on PATH")
+	}
+}
+
+// TestBuildPathReachesTheSandboxBwrap is the host with tsuku's bubblewrap and
+// socat first on the developer's PATH and a distro bwrap in /usr/bin: the run's
+// PATH must reach the tsuku binaries, the ones `niwa setup-sandbox` resolves
+// and covers, ahead of the system directories that follow the bin directory.
+func TestBuildPathReachesTheSandboxBwrap(t *testing.T) {
+	root, err := NewRoot(shortDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := filepath.Join(t.TempDir(), "tools")
+	want := map[string]string{}
+	for _, name := range []string{"bwrap", "socat"} {
+		bin := filepath.Join(tools, name+"-1.0", "bin")
+		if err := os.MkdirAll(bin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[name] = resolved
+		// tsuku's current/ directory links each tool's binary.
+		current := filepath.Join(tools, "current")
+		if err := os.MkdirAll(current, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(p, filepath.Join(current, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	t.Setenv("PATH", filepath.Join(tools, "current")+string(os.PathListSeparator)+filepath.Dir(sh))
+	if err := BuildPath(root, "sh"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Look each one up on the PATH a started process gets.
+	t.Setenv("PATH", root.Bin()+string(os.PathListSeparator)+systemPath)
+	for _, name := range []string{"bwrap", "socat"} {
+		got, err := exec.LookPath(name)
+		if err == nil {
+			got, err = filepath.EvalSymlinks(got)
+		}
+		if err != nil || got != want[name] {
+			t.Errorf("the run's PATH finds the distro %s or none (%q, %v), not the one on the developer's PATH (%s)", name, got, err, want[name])
+		}
 	}
 }

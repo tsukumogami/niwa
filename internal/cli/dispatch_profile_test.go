@@ -32,6 +32,10 @@ var updateProfileFixtures = flag.Bool("update-profile-fixtures", false, "rewrite
 
 const profileFixtureRoot = "<workspace>"
 
+// profileFixtureNiwa stands in for the test binary's path, which the resumed
+// hook's fallback arm carries in the settings document.
+const profileFixtureNiwa = "<niwa>"
+
 // profileFixtureCase is one launch shape: what the workspace declares, what
 // the machine config turns on, and which agent is launched.
 type profileFixtureCase struct {
@@ -76,8 +80,13 @@ func runProfileFixtureDispatch(t *testing.T, c profileFixtureCase, prep func(t *
 	}
 	req := reqs[0]
 	argv := buildLaunchArgs(req.Spec, req.Mode, req.InstanceDir, req.Prefix+req.Body, req.Passthrough)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, el := range argv {
-		argv[i] = strings.ReplaceAll(el, got.root, profileFixtureRoot)
+		el = strings.ReplaceAll(el, got.root, profileFixtureRoot)
+		argv[i] = strings.ReplaceAll(el, filepath.ToSlash(self), profileFixtureNiwa)
 	}
 	got.req, got.argv = req, argv
 	return got

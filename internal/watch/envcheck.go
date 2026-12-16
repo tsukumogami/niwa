@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unicode"
@@ -92,30 +93,39 @@ func CheckNoControl(name, value string) error {
 // CheckPathValue checks one path-valued value: no control character, an
 // absolute path, and, after resolving symlinks, outside the workspace (whose
 // contents come from cloned repositories), owned by the user (uid) or root,
-// and not group- or world-writable. workspaceRoot may be empty when there is
-// no workspace to stay out of. A path that doesn't exist fails: there is
-// nothing to check the owner of.
+// and not writable by another user (checkOwnerMode). workspaceRoot may be
+// empty when there is no workspace to stay out of. A path that doesn't exist
+// fails: there is nothing to check the owner of.
 func CheckPathValue(name, value, workspaceRoot string, uid int) error {
 	if err := CheckNoControl(name, value); err != nil {
 		return err
 	}
+	if reason := pathProblem(value, workspaceRoot, uid); reason != "" {
+		return &EnvValueError{Name: name, Reason: fmt.Sprintf("(%s) %s", value, reason)}
+	}
+	return nil
+}
+
+// pathProblem is CheckPathValue's check of a value already free of control
+// characters: the reason it fails, without the value, or "" when it passes.
+func pathProblem(value, workspaceRoot string, uid int) string {
 	if value == "" {
-		return &EnvValueError{Name: name, Reason: "is empty"}
+		return "is empty"
 	}
 	if !filepath.IsAbs(value) {
-		return &EnvValueError{Name: name, Reason: fmt.Sprintf("is not an absolute path (%s)", value)}
+		return "is not an absolute path"
 	}
 	real, err := filepath.EvalSymlinks(value)
 	if err != nil {
-		return &EnvValueError{Name: name, Reason: fmt.Sprintf("can't be resolved (%s): %v", value, unwrapPathError(err))}
+		return fmt.Sprintf("can't be resolved: %v", unwrapPathError(err))
 	}
 	if workspaceRoot != "" && within(real, workspaceRoot) {
-		return &EnvValueError{Name: name, Reason: fmt.Sprintf("is inside the workspace (%s)", value)}
+		return "is inside the workspace"
 	}
 	if err := checkOwnerMode(real, uid); err != nil {
-		return &EnvValueError{Name: name, Reason: fmt.Sprintf("(%s) %v", value, err)}
+		return err.Error()
 	}
-	return nil
+	return ""
 }
 
 // within reports whether p, symlinks resolved, is root or inside it. root has
@@ -131,33 +141,121 @@ func within(p, root string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// checkOwnerMode refuses a file or directory that is group- or
-// world-writable, or owned by anyone but uid or root.
+// checkOwnerMode refuses a file or directory that another user can write: one
+// owned by anyone but uid or root, one that is world-writable, or one that is
+// group-writable by a group someone else can belong to. A group-writable path
+// passes only when uid owns it and its group is one only uid can belong to
+// (userPrivateGroup), which is what Ubuntu's umask 0002 and per-user groups
+// produce under the home directory. The exception needs uid as the owner: a
+// group-writable path owned by root (or anyone else) wasn't made by uid's
+// umask, so it's refused even when its group happens to be uid's.
 func checkOwnerMode(path string, uid int) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return fmt.Errorf("can't be inspected: %v", unwrapPathError(err))
 	}
-	owner, ok := fileOwner(info)
+	owner, gid, ok := fileOwner(info)
 	if !ok {
 		return errors.New("has no readable owner")
 	}
 	if owner != uid && owner != 0 {
 		return fmt.Errorf("is owned by uid %d, not you or root", owner)
 	}
-	if info.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("is group- or world-writable (mode %s)", info.Mode().Perm())
+	perm := info.Mode().Perm()
+	if perm&0o002 != 0 {
+		return fmt.Errorf("is world-writable (mode %s); run `chmod o-w %s`", info.Mode(), path)
+	}
+	if perm&0o020 != 0 && (owner != uid || !userPrivateGroup(gid, uid)) {
+		return fmt.Errorf("is group-writable (mode %s) by group %d, which a user other than you can belong to; run `chmod g-w %s`", info.Mode(), gid, path)
 	}
 	return nil
 }
 
-// fileOwner reads the unix owner of info.
-func fileOwner(info fs.FileInfo) (int, bool) {
+// The local account files userPrivateGroup reads. Tests point them at fakes.
+var (
+	groupFile  = "/etc/group"
+	passwdFile = "/etc/passwd"
+)
+
+// userPrivateGroup reports whether gid is a group only uid can belong to:
+// groupFile lists it with no member but uid's user, and no passwdFile entry
+// but uid's has it as its primary group. It reads only the local files and
+// fails closed: an unreadable file, uid or gid not listed, or an NIS compat
+// line ("+" or "-"), which could pull in members from elsewhere, all report
+// false. A group known only to a directory service (LDAP, sssd) is therefore
+// never taken as private.
+func userPrivateGroup(gid, uid int) bool {
+	name := ""
+	ok := scanAccountFile(passwdFile, func(f []string) bool {
+		if len(f) < 4 {
+			return false
+		}
+		u, err1 := strconv.Atoi(f[2])
+		g, err2 := strconv.Atoi(f[3])
+		if err1 != nil || err2 != nil {
+			return false
+		}
+		if u == uid {
+			name = f[0]
+			return true
+		}
+		return g != gid
+	})
+	if !ok || name == "" {
+		return false
+	}
+	listed := false
+	ok = scanAccountFile(groupFile, func(f []string) bool {
+		if len(f) < 4 {
+			return false
+		}
+		g, err := strconv.Atoi(f[2])
+		if err != nil {
+			return false
+		}
+		if g != gid {
+			return true
+		}
+		listed = true
+		for _, m := range strings.Split(f[3], ",") {
+			if m != "" && m != name {
+				return false
+			}
+		}
+		return true
+	})
+	return ok && listed
+}
+
+// scanAccountFile calls each with the colon-separated fields of every
+// non-empty, non-comment line of path until each returns false. It reports
+// false then, when path can't be read, or on an NIS compat line.
+func scanAccountFile(path string, each func([]string) bool) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-") {
+			return false
+		}
+		if !each(strings.Split(line, ":")) {
+			return false
+		}
+	}
+	return true
+}
+
+// fileOwner reads the unix owner and group of info.
+func fileOwner(info fs.FileInfo) (uid, gid int, ok bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return 0, false
+		return 0, 0, false
 	}
-	return int(st.Uid), true
+	return int(st.Uid), int(st.Gid), true
 }
 
 // unwrapPathError drops the path a *fs.PathError repeats, since the caller
@@ -262,7 +360,14 @@ func bareHostName(s string) bool {
 // PATH entries it dropped.
 type CheckedEnv struct {
 	Values  map[string]string
-	Dropped []string
+	Dropped []DroppedEntry
+}
+
+// DroppedEntry is a PATH entry CheckScheduleEnv dropped, and why: the reason
+// reads after the entry, as in "dropped PATH entry <Entry>: <Reason>".
+type DroppedEntry struct {
+	Entry  string
+	Reason string
 }
 
 // CheckScheduleEnv checks a captured environment, name by name. Every value
@@ -302,8 +407,9 @@ func CheckScheduleEnv(env map[string]string, workspaceRoot string, uid int) (Che
 		case name == "PATH":
 			var kept []string
 			for _, entry := range filepath.SplitList(value) {
-				if CheckPathValue("PATH entry", entry, workspaceRoot, uid) != nil {
-					out.Dropped = append(out.Dropped, entry)
+				// The whole value passed the control-character check above.
+				if reason := pathProblem(entry, workspaceRoot, uid); reason != "" {
+					out.Dropped = append(out.Dropped, DroppedEntry{Entry: entry, Reason: reason})
 					continue
 				}
 				kept = append(kept, entry)
@@ -338,7 +444,7 @@ func envOrder(name string) int {
 // CheckBinary checks a binary a scheduled pass is about to run against what
 // install recorded: path, as resolved now, must resolve to the recorded real
 // path, and the real file and its directory must be owned by uid or root and
-// not be group- or world-writable. The content isn't pinned, since the
+// not be writable by another user (checkOwnerMode). The content isn't pinned, since the
 // binaries are supposed to change on upgrade.
 func CheckBinary(b ScheduleBinary, path string, uid int) error {
 	if err := CheckNoControl(b.Name, path); err != nil {

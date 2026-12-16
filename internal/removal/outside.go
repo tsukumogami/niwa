@@ -18,9 +18,16 @@ import (
 
 // niwaGenerated are the entries niwa itself writes directly under an
 // instance's .niwa directory: its state and records, the plugin and
-// marketplace trees it links there, and its locks and spill files. Anything
-// else found there is unique, like any other loose file.
+// marketplace trees it links there, its locks and spill files, the retire
+// mark and the unit record. Anything else found there is unique, like any
+// other loose file. The mark is niwa's record of an answer, not work: whether
+// it counts is the mark reader's question, and a unit holding one is no less
+// disposable for it. The unit record is the pass's own note of what it found.
+// The pid records in pids are judged one by one in checkOutside: a regular
+// file named <pid>.json is generated and anything else there is unique.
 var niwaGenerated = map[string]bool{
+	MarkName:               true,
+	UnitName:               true,
 	"instance.json":        true,
 	"launch-plugins.json":  true,
 	"authority.json":       true,
@@ -393,6 +400,26 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		top, inNiwa := strings.CutPrefix(slash, ".niwa/")
 		switch {
 		case slash == ".niwa" && isDir:
+			return nil
+		case inNiwa && top == pidsDirName && isDir:
+			// The pid records niwa helper writes: each is judged on its
+			// own below.
+			return nil
+		case inNiwa && strings.HasPrefix(top, pidsDirName+"/"):
+			// A regular file named <pid>.json is a pid record, niwa's own
+			// whether or not the ledger vouches for it: it holds no work,
+			// and the liveness check decides what it releases. Anything
+			// else in pids is unique, like any other loose file.
+			if !isDir && d.Type().IsRegular() && pidRecordFile(strings.TrimPrefix(top, pidsDirName+"/")) {
+				s.classes.add(slash, ClassGenerated, "")
+				return nil
+			}
+			unique = append(unique, slash)
+			if isDir {
+				s.classes.add(dirPath(slash), ClassUnique, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(slash, ClassUnique, "")
 			return nil
 		case inNiwa:
 			name, _, _ := strings.Cut(top, "/")

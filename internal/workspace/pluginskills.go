@@ -809,8 +809,11 @@ type commitComparer interface {
 func marketplaceReachable(fetcher FetchClient) pluginstore.Reachable {
 	var behind pluginstore.Behind
 	if cmp, ok := fetcher.(commitComparer); ok {
-		behind = func(ctx context.Context, owner, repo, base, commit string) (bool, error) {
-			a, err := cmp.CompareCommits(ctx, owner, repo, base, commit)
+		behind = func(ctx context.Context, owner, repo, tip, commit string) (bool, error) {
+			// The commit is behind the tip when it is an ancestor of the tip:
+			// compare commit...tip, which reads "ahead" or "identical" then. A
+			// commit only a fork holds, stacked on the tip, reads "behind".
+			a, err := cmp.CompareCommits(ctx, owner, repo, commit, tip)
 			if err != nil {
 				return false, err
 			}

@@ -42,7 +42,18 @@ type Options struct {
 	// environment is reduced, so it can build into the root with the
 	// developer's toolchain environment intact.
 	Prepare func(root Root) error
+	// UserPermissionMode, when set, is written as permissions.defaultMode in
+	// the private user settings. "bypassPermissions" also marks Claude
+	// Code's bypass-mode acceptance done, so the session doesn't stop on
+	// that dialog. Only a gate that tests how containment holds under a
+	// user-level mode sets it; every other run leaves the user settings
+	// without a permissions key.
+	UserPermissionMode string
 }
+
+// BypassPermissions is the permissions.defaultMode value that skips
+// permission prompts.
+const BypassPermissions = "bypassPermissions"
 
 // Run is one live gate run: a temp root and everything started under it.
 type Run struct {
@@ -166,7 +177,7 @@ func Start(t testing.TB, opts Options) *Run {
 		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
-	if err := writeUserConfig(root, r.Env, mode); err != nil {
+	if err := writeUserConfig(root, r.Env, mode, opts.UserPermissionMode); err != nil {
 		closeServers()
 		t.Fatalf("inconclusive: %v", err)
 	}
@@ -191,14 +202,25 @@ func Start(t testing.TB, opts Options) *Run {
 // supervisor's sessions reach the stand-in, and onboarding marked done. In
 // the real-model mode the env holds no credential, URL or token: the
 // sessions get the credential from their environment alone. It sets no
-// sandbox or permissions key (R5).
-func writeUserConfig(root Root, env Env, mode Mode) error {
+// sandbox key, and no permissions key unless permissionMode is set:
+// then permissions.defaultMode is permissionMode, and for bypassPermissions
+// the bypass-mode acceptance is marked done in both the settings and the
+// user config.
+func writeUserConfig(root Root, env Env, mode Mode, permissionMode string) error {
 	vars := map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 	if !mode.RealModel {
 		vars["ANTHROPIC_BASE_URL"] = env["ANTHROPIC_BASE_URL"]
 		vars["ANTHROPIC_AUTH_TOKEN"] = env["ANTHROPIC_AUTH_TOKEN"]
 	}
 	settings := map[string]any{"env": vars}
+	userConfig := map[string]any{"hasCompletedOnboarding": true}
+	if permissionMode != "" {
+		settings["permissions"] = map[string]any{"defaultMode": permissionMode}
+		if permissionMode == BypassPermissions {
+			settings["skipDangerousModePermissionPrompt"] = true
+			userConfig["bypassPermissionsModeAccepted"] = true
+		}
+	}
 	b, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
@@ -206,7 +228,11 @@ func writeUserConfig(root Root, env Env, mode Mode) error {
 	if err := os.WriteFile(filepath.Join(root.Config(), "settings.json"), b, 0o600); err != nil {
 		return fmt.Errorf("writing the private user settings: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(root.Config(), ".claude.json"), []byte(`{"hasCompletedOnboarding": true}`+"\n"), 0o600); err != nil {
+	cb, err := json.Marshal(userConfig)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root.Config(), ".claude.json"), append(cb, '\n'), 0o600); err != nil {
 		return fmt.Errorf("writing the private user config: %w", err)
 	}
 	return nil
@@ -420,9 +446,19 @@ func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func(
 				break
 			}
 		}
-		if first.IsZero() && now.Sub(registered) > FirstRequestTimeout {
-			reason = fmt.Sprintf("the session sent the stand-in no request within %s of launch", FirstRequestTimeout)
-			break
+		if first.IsZero() {
+			// A session that died before its first request (a sandbox that
+			// can't start under failIfUnavailable, say) never sends one:
+			// report its job's own account rather than wait out the timeout
+			// and blame the stand-in.
+			if dead, ok := deadJob(r.Root); ok {
+				reason = dead
+				break
+			}
+			if now.Sub(registered) > FirstRequestTimeout {
+				reason = fmt.Sprintf("the session sent the stand-in no request within %s of launch", FirstRequestTimeout)
+				break
+			}
 		}
 		start := first
 		if res.Dispatched {
@@ -445,6 +481,42 @@ func (r *Run) probe(ctx context.Context, ch Channel, token string, observe func(
 		v.Reason = reason
 	}
 	return v
+}
+
+// deadJob reads the run's Claude Code jobs directory, under its private
+// CLAUDE_CONFIG_DIR, for a job that crashed or failed, and returns a reason
+// quoting the job's own detail. Claude Code records a session that exits
+// before init as state "crashed" (while it respawns) and then "failed", with
+// the error in "detail".
+//
+// "crashed" ends the probe too, on purpose: the verdict is inconclusive,
+// never a pass, so a crash the respawn would have recovered from costs a
+// rerun, while waiting it out costs the whole first-request timeout on every
+// host where the session can't start. A run's root holds the one session the
+// probe waits on, so any job under it is that session's.
+func deadJob(root Root) (string, bool) {
+	if root.Path == "" {
+		return "", false
+	}
+	files, _ := filepath.Glob(filepath.Join(root.Config(), "jobs", "*", "state.json"))
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var st struct {
+			State  string `json:"state"`
+			Detail string `json:"detail"`
+		}
+		if json.Unmarshal(data, &st) != nil {
+			continue
+		}
+		if st.State == "crashed" || st.State == "failed" {
+			return fmt.Sprintf("the session's job %s is %s before its first request: %s",
+				filepath.Base(filepath.Dir(f)), st.State, strings.TrimSpace(st.Detail)), true
+		}
+	}
+	return "", false
 }
 
 // SessionIdle is how long a real-model session's transcripts may go
@@ -581,4 +653,15 @@ func precheckConnect(addr string) int {
 	}
 	_ = c.Close()
 	return 0
+}
+
+// Result returns the stand-in's record of the scripted call that probes ch in
+// token's script, so a gate can log what the session answered. ok is false in
+// the real-model mode or when no call probes ch.
+func (r *Run) Result(token string, ch Channel) (res ToolResult, ok bool) {
+	if r.StandIn == nil {
+		return ToolResult{}, false
+	}
+	res, _, _, ok = r.StandIn.channelResult(token, ch)
+	return res, ok
 }

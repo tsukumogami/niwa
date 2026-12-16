@@ -27,11 +27,12 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // needs WITHOUT a real claude, daemon, or network.
 //
 // The fake claude's `--bg` invocation writes the Claude Code job state that the
-// capture path correlates by cwd: $HOME/.claude/jobs/<short>/state.json carrying
+// capture path correlates by cwd: <jobs>/<short>/state.json carrying
 // the chosen full UUID and cwd == the launch cwd. dispatch sets cmd.Dir to the
 // instance dir, so the fake (which runs with that cwd) records the instance dir
-// as cwd, and dispatch_capture.go matches it. HOME is sandboxed, so the jobs dir
-// is hermetic.
+// as cwd, and dispatch_capture.go matches it. <jobs> is $CLAUDE_CONFIG_DIR/jobs
+// when that is set and $HOME/.claude/jobs otherwise, as Claude Code keeps them.
+// HOME is sandboxed, so the jobs dir is hermetic.
 
 // dispatchFakeClaudeScript is the fake claude that the dispatch scenarios put on
 // PATH. behaviour selects the --bg outcome:
@@ -41,7 +42,10 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 //     instead of using the pinned one, so several concurrent launches produce
 //     several distinct sessions (see dispatchFakeClaudeMintedSession);
 //   - "launch-fail": --bg exits non-zero, writing nothing (the induced launch
-//     failure that must roll the instance back).
+//     failure that must roll the instance back);
+//   - "refuse-in": as "mint", except a --bg whose working directory contains
+//     $FAKE_CLAUDE_REFUSE_IN prints "Workspace not trusted" and exits 1, as
+//     Claude Code refuses a launch in an untrusted workspace.
 //
 // Every --bg also records its OTEL_RESOURCE_ATTRIBUTES, when it has one, at
 // $HOME/dispatch-launch-otel, for the lineage scenarios, and its
@@ -83,7 +87,7 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // real code path fails loudly rather than silently hitting the network.
 func dispatchFakeClaudeScript(behaviour string) string {
 	pickSession := `  sid="${FAKE_CLAUDE_SESSION_ID:-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa}"`
-	if behaviour == dispatchFakeClaudeMintedSession {
+	if behaviour == dispatchFakeClaudeMintedSession || behaviour == dispatchFakeClaudeRefuseIn {
 		// A fresh id per invocation, so concurrent launches cannot collide on
 		// one job-state directory: the kernel's own generator on Linux, and
 		// uuidgen where there is no /proc (macOS), lowercased because macOS
@@ -102,7 +106,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
 	}
 	bg := pickSession + `
   short=$(printf '%s' "$sid" | cut -c1-8)
-  jobdir="$HOME/.claude/jobs/$short"
+  jobdir="$jobs/$short"
   mkdir -p "$jobdir"
   printf '%s\n' "$*" > "$HOME/dispatch-launch-argv"
   printf '%s\0' "$@" > "$HOME/dispatch-launch-argv-elements"
@@ -126,7 +130,20 @@ func dispatchFakeClaudeScript(behaviour string) string {
 		bg = `  echo "fake claude: induced launch failure" >&2
   exit 1`
 	}
+	if behaviour == dispatchFakeClaudeRefuseIn {
+		// Refuse the way Claude Code refuses an untrusted workspace, but only
+		// for a launch whose working directory contains the scenario's
+		// marker; every other launch mints a session as "mint" does.
+		bg = `  case "$(pwd)" in
+    *"$FAKE_CLAUDE_REFUSE_IN"*)
+      echo "Workspace not trusted" >&2
+      exit 1
+      ;;
+  esac
+` + bg
+	}
 	return fmt.Sprintf(`#!/bin/sh
+jobs="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/jobs"
 case "$1" in
   --bg)
 %s
@@ -137,7 +154,7 @@ case "$1" in
   stop)
     sid="$2"
     short=$(printf '%%s' "$sid" | cut -c1-8)
-    jobdir="$HOME/.claude/jobs/$short"
+    jobdir="$jobs/$short"
     if [ -f "$jobdir/state.json" ]; then
       printf '{"sessionId":"%%s","template":"bg","state":"done","cwd":""}\n' "$sid" > "$jobdir/state.json"
       rm -f "$jobdir/running"
@@ -156,7 +173,7 @@ case "$1" in
     printf '%%s (cwd %%s)\n' "$*" "$(pwd)" >> "$HOME/claude-agents-calls"
     printf '['
     sep=''
-    for st in "$HOME"/.claude/jobs/*/state.json; do
+    for st in "$jobs"/*/state.json; do
       [ -f "$st" ] || continue
       d=$(dirname "$st")
       id=$(basename "$d")
@@ -164,6 +181,10 @@ case "$1" in
       live=''
       [ -f "$d/running" ] && live=',"pid":4242,"status":"busy"'
       [ -f "$d/waiting-for" ] && live=',"pid":4243,"status":"waiting","waitingFor":"'"$(cat "$d/waiting-for")"'"'
+      # The row's working directory, as Claude Code lists it, from the job's
+      # state; the alert scenarios read it for the label and the transcript.
+      wd=$(sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p' "$st")
+      [ -n "$wd" ] && live="$live"',"cwd":"'"$wd"'"'
       printf '%%s{"id":"%%s","sessionId":"%%s","kind":"background","state":"done"%%s}' "$sep" "$id" "$sid" "$live"
       sep=','
     done
@@ -177,7 +198,7 @@ case "$1" in
     case "$2" in
       ''|*/*|.*) echo "fake claude: bad rm id" >&2; exit 1 ;;
     esac
-    rm -rf "$HOME/.claude/jobs/$2"
+    rm -rf "$jobs/$2"
     printf 'removed %%s\n' "$2"
     exit 0
     ;;
@@ -193,6 +214,26 @@ esac
 // that mints its own session id per launch. It is a constant because the step
 // that selects it and the script that branches on it have to agree.
 const dispatchFakeClaudeMintedSession = "mint"
+
+// dispatchFakeClaudeRefuseIn is the behaviour name for the fake claude that
+// refuses the launches whose working directory contains $FAKE_CLAUDE_REFUSE_IN
+// and mints a session for every other one.
+const dispatchFakeClaudeRefuseIn = "refuse-in"
+
+// aFakeClaudeThatRefusesLaunchesIn installs the refusing fake claude: a launch
+// in a directory whose path contains marker is refused with "Workspace not
+// trusted"; any other launch mints its own session.
+func aFakeClaudeThatRefusesLaunchesIn(ctx context.Context, marker string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if err := installDispatchFakeClaude(s, dispatchFakeClaudeRefuseIn); err != nil {
+		return ctx, err
+	}
+	s.envOverrides["FAKE_CLAUDE_REFUSE_IN"] = marker
+	return ctx, nil
+}
 
 // installDispatchFakeClaude writes the fake claude with the given behaviour into
 // a scenario-local bin dir and prepends it to PATH for every subsequent niwa
@@ -733,6 +774,7 @@ func registerDispatchSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a fake claude for dispatch with session "([^"]*)"$`, aFakeClaudeForDispatchWithSession)
 	ctx.Step(`^a fake claude for dispatch that fails to launch$`, aFakeClaudeForDispatchThatFailsToLaunch)
 	ctx.Step(`^a fake claude for dispatch that mints a new session per launch$`, aFakeClaudeForDispatchThatMintsASessionPerLaunch)
+	ctx.Step(`^a fake claude that refuses launches in directories containing "([^"]*)"$`, aFakeClaudeThatRefusesLaunchesIn)
 	ctx.Step(`^I run "([^"]*)" from the workspace root$`, iRunCommandFromTheWorkspaceRoot)
 	ctx.Step(`^a dispatch instance was created with a well-formed instance file$`, aDispatchInstanceWasCreatedWithAWellFormedInstanceFile)
 	ctx.Step(`^the dispatch instance still exists$`, theDispatchInstanceStillExists)

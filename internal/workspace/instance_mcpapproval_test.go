@@ -129,8 +129,9 @@ func TestApplyRecomputesMCPApprovals(t *testing.T) {
 }
 
 // TestApplyReviewInstanceRecordsNoMCPApprovals checks that an apply in an
-// instance niwa watch marked for review records nothing, while the settings
-// document still approves the declared server as before.
+// instance niwa watch marked for review records nothing, its settings
+// document approves nothing, and it holds no generated .mcp.json: a review
+// instance gets no MCP servers, so there is nothing to approve.
 func TestApplyReviewInstanceRecordsNoMCPApprovals(t *testing.T) {
 	f := newMCPApprovalFixture(t)
 	cfg := f.writeConfig(t, zetaServerTOML)
@@ -150,8 +151,11 @@ func TestApplyReviewInstanceRecordsNoMCPApprovals(t *testing.T) {
 	if got := recordedApprovals(t, f.instanceRoot); got != nil {
 		t.Errorf("review instance: ApprovedMCPServers = %v, want none", got)
 	}
-	if got, _ := rootSettingsApprovals(t, f.instanceRoot); !reflect.DeepEqual(got, []string{"zeta"}) {
-		t.Errorf("review instance: settings.json approves %v, want [zeta]", got)
+	if got, ok := rootSettingsApprovals(t, f.instanceRoot); ok {
+		t.Errorf("review instance: settings.json approves %v, want no %s key", got, config.EnabledMcpjsonServersKey)
+	}
+	if _, err := os.Lstat(filepath.Join(f.instanceRoot, ".mcp.json")); !os.IsNotExist(err) {
+		t.Errorf("review instance: .mcp.json is still there after the apply (lstat err = %v)", err)
 	}
 }
 
@@ -162,10 +166,10 @@ func TestRecordedMCPApprovals(t *testing.T) {
 	mcpPath := filepath.Join(t.TempDir(), ".mcp.json")
 
 	tests := []struct {
-		name     string
-		install  *PayloadInstall
-		existing *InstanceState
-		want     []string
+		name    string
+		install *PayloadInstall
+		review  bool
+		want    []string
 	}{
 		{
 			name:    "written",
@@ -181,20 +185,14 @@ func TestRecordedMCPApprovals(t *testing.T) {
 			install: &PayloadInstall{},
 		},
 		{
-			name:     "review marker",
-			install:  &PayloadInstall{Written: []string{mcpPath}},
-			existing: &InstanceState{ReviewInstance: true},
-		},
-		{
-			name:     "ordinary existing state",
-			install:  &PayloadInstall{Written: []string{mcpPath}},
-			existing: &InstanceState{},
-			want:     []string{"example", "zeta"},
+			name:    "review instance",
+			install: &PayloadInstall{Written: []string{mcpPath}},
+			review:  true,
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := recordedMCPApprovals(cfg, payloadBacksApprovals(tc.install), tc.existing)
+			got, err := recordedMCPApprovals(cfg, payloadBacksApprovals(tc.install), tc.review)
 			if err != nil {
 				t.Fatalf("recordedMCPApprovals: %v", err)
 			}

@@ -258,7 +258,7 @@ func TestCapByRootShare_MCPServers(t *testing.T) {
 // check --json carries a bound session's servers.
 func TestCheckBound_MCPServers(t *testing.T) {
 	rec := goldenRecord()
-	d := CheckBound(BindingMapping, rec, nil, nil)
+	d := CheckBound(BindingMapping, rec, nil, LaunchPermission{}, nil)
 	if d.MCPServers == nil || !reflect.DeepEqual(*d.MCPServers, []string{"github"}) || d.MCPServersSource != "dispatcher" {
 		t.Errorf("check servers = %v from %q", d.MCPServers, d.MCPServersSource)
 	}

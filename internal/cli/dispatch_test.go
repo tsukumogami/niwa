@@ -208,6 +208,9 @@ func resetDispatchFlags(t *testing.T) {
 	prevMCPServers := dispatchMCPServers
 	dispatchMCPServers = nil
 	t.Cleanup(func() { dispatchMCPServers = prevMCPServers })
+	prevNoMCPServer := dispatchNoMCPServer
+	dispatchNoMCPServer = false
+	t.Cleanup(func() { dispatchNoMCPServer = prevNoMCPServer })
 	prevFirstRead := dispatchFirstRead
 	dispatchFirstRead = 0
 	t.Cleanup(func() { dispatchFirstRead = prevFirstRead })
@@ -312,17 +315,18 @@ func TestDispatch_ClaudeNotOnPath_Errors(t *testing.T) {
 	}
 }
 
-func TestDispatch_EmptyPrompt_Errors(t *testing.T) {
+// An empty prompt argument is a dispatch with no task text: the worker starts
+// with niwa's authority block alone (TestDispatchBlock_NoPromptText).
+func TestDispatch_EmptyPrompt_DispatchesWithNoTaskText(t *testing.T) {
 	root := setupDispatchWorkspace(t)
 	chdir(t, root)
 	f := installDispatchFakes(t, root)
 
-	_, _, err := runDispatchCmd(t, "")
-	if err == nil {
-		t.Fatal("expected an error for an empty prompt, got nil")
+	if _, stderr, err := runDispatchCmd(t, ""); err != nil {
+		t.Fatalf("an empty prompt argument was refused: %v\n%s", err, stderr)
 	}
-	if f.provisionCalled != 0 {
-		t.Fatalf("nothing must be created for an empty prompt; provision called %d", f.provisionCalled)
+	if f.provisionCalled != 1 || f.launchCalled != 1 {
+		t.Fatalf("provision called %d, launch called %d; want one each", f.provisionCalled, f.launchCalled)
 	}
 }
 

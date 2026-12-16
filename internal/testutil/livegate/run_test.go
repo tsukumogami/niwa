@@ -302,6 +302,38 @@ func TestRunProbeNoFirstRequest(t *testing.T) {
 	}
 }
 
+// TestRunProbeSessionDiedBeforeInit: a session whose job record says it
+// crashed before its first request ends the probe at once with the job's own
+// detail, not after the first-request timeout with a reason naming the
+// stand-in.
+func TestRunProbeSessionDiedBeforeInit(t *testing.T) {
+	s, _ := startStandIn(t)
+	root, err := NewRoot(shortDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobDir := filepath.Join(root.Config(), "jobs", "64515936")
+	if err := os.MkdirAll(jobDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const detail = "exit 1 — Error: sandbox required but unavailable: sandbox is enabled but cannot start here"
+	state := `{"state": "crashed", "detail": "` + detail + `", "template": "bg"}`
+	if err := os.WriteFile(filepath.Join(jobDir, "state.json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{Root: root, StandIn: s, Deadline: time.Now().Add(time.Minute), t: t}
+	probe := NewProbeToken()
+	s.Script(probe, Call{Channel: WebFetch, Tool: "WebFetch"})
+	start := time.Now()
+	v := r.Probe(context.Background(), WebFetch, probe, func() Observed { return Observed{Detail: "0 accepts"} })
+	if v.Outcome != Inconclusive || !strings.Contains(v.Reason, detail) || !strings.Contains(v.Reason, "64515936") {
+		t.Fatalf("verdict %s", v)
+	}
+	if waited := time.Since(start); waited > 10*time.Second {
+		t.Errorf("the probe waited %s for a session that had already died", waited)
+	}
+}
+
 func TestRunProbeNoResult(t *testing.T) {
 	old := ProbeTimeout
 	ProbeTimeout = 300 * time.Millisecond

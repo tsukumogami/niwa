@@ -127,6 +127,11 @@ func (s *testState) buildEnv() []string {
 			strings.HasPrefix(kv, "CLAUDE_JOB_DIR=") ||
 			// The key a dispatched session's dispatch minted for it.
 			strings.HasPrefix(kv, "NIWA_CALLER_KEY=") ||
+			// A dispatched session and a reap's on-reap command carry these;
+			// niwa retire refuses to run under either, so a suite run from
+			// inside a dispatched session would refuse every retire.
+			strings.HasPrefix(kv, "NIWA_DISPATCH_ID=") ||
+			strings.HasPrefix(kv, "NIWA_REAP_KEY=") ||
 			// The worktree hooks anchor on this. A suite run from inside a
 			// Claude Code session would otherwise point every hook scenario
 			// at the developer's own project.
@@ -430,6 +435,17 @@ func runNiwa(s *testState, cwd, command string) error {
 	if len(args) > 0 && args[0] == "niwa" {
 		args[0] = s.binPath
 	}
+	return runRecorded(s, cwd, args)
+}
+
+// runNiwaElements is runNiwa for niwa arguments given as elements, for an
+// argument (an empty one, say) a whitespace-split command line can't carry.
+func runNiwaElements(s *testState, cwd string, args []string) error {
+	return runRecorded(s, cwd, append([]string{s.binPath}, args...))
+}
+
+// runRecorded runs argv from cwd and records its output and exit code.
+func runRecorded(s *testState, cwd string, args []string) error {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
 	cmd.Env = s.buildEnv()

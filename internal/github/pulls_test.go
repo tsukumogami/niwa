@@ -75,6 +75,34 @@ func TestSearchReviewRequestedPRs_ParsesAndFilters(t *testing.T) {
 	}
 }
 
+// The draft flag rides the same search payload as created_at, so ordering a
+// staged list ready-before-draft costs no extra GitHub call. An item with no
+// draft key reads as ready.
+func TestSearchReviewRequestedPRs_CarriesDraft(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"items":[
+			{"number":1,"html_url":"https://github.com/acme/api/pull/1","created_at":"2026-01-01T00:00:00Z","draft":true,"repository_url":"https://api.github.com/repos/acme/api","pull_request":{"url":"x"}},
+			{"number":2,"html_url":"https://github.com/acme/api/pull/2","created_at":"2026-01-02T00:00:00Z","repository_url":"https://api.github.com/repos/acme/api","pull_request":{"url":"y"}}
+		]}`)
+	}))
+	defer srv.Close()
+
+	c := &APIClient{HTTPClient: http.DefaultClient, BaseURL: srv.URL}
+	prs, err := c.SearchReviewRequestedPRs(context.Background(), "octocat")
+	if err != nil {
+		t.Fatalf("SearchReviewRequestedPRs: %v", err)
+	}
+	if len(prs) != 2 {
+		t.Fatalf("got %d PRs, want 2: %+v", len(prs), prs)
+	}
+	if !prs[0].Draft {
+		t.Errorf("pr #1 Draft = false, want true (payload has draft:true)")
+	}
+	if prs[1].Draft {
+		t.Errorf("pr #2 Draft = true, want false (payload has no draft key)")
+	}
+}
+
 func TestSearchReviewRequestedPRs_EmptyLogin(t *testing.T) {
 	c := &APIClient{HTTPClient: http.DefaultClient, BaseURL: "https://example.test"}
 	if _, err := c.SearchReviewRequestedPRs(context.Background(), ""); err == nil {
@@ -110,15 +138,21 @@ func TestGetPullHead_InvalidCoords(t *testing.T) {
 	}
 }
 
+// TestCompareCommits_StatusMapping pins each compare status to its Ancestry.
+// GitHub's status for compare/{base}...{head} describes head relative to base
+// (https://docs.github.com/en/rest/commits/commits#compare-two-commits), so
+// "ahead" is an ordinary push on top of the dispatched head and "behind" is a
+// head rewound behind it. Reading it the other way round made every
+// fast-forward push look like a force-push (tsukumogami/niwa#841).
 func TestCompareCommits_StatusMapping(t *testing.T) {
 	cases := []struct {
 		status string
 		want   Ancestry
 	}{
-		{"identical", AncestryAncestor},
-		{"behind", AncestryAncestor}, // base behind head: head only advanced
-		{"ahead", AncestryDiverged},  // base ahead of head: head rewound
-		{"diverged", AncestryDiverged},
+		{"identical", AncestryAncestor}, // head is base
+		{"ahead", AncestryAncestor},     // head has commits base lacks: an ordinary push
+		{"behind", AncestryDiverged},    // head is behind base: rewound
+		{"diverged", AncestryDiverged},  // the histories forked: force-push or rebase
 	}
 	for _, tc := range cases {
 		t.Run(tc.status, func(t *testing.T) {

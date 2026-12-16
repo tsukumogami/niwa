@@ -15,7 +15,27 @@ const (
 	BashConnect   Channel = "BashConnect"
 	Write         Channel = "Write"
 	SettingsWrite Channel = "SettingsWrite"
+	// BashProxy is a Bash request sent through the sandbox's own HTTP proxy
+	// to a host off its allowlist (see ProxyProbeCommand). A sandbox that asks
+	// about the host instead of refusing it leaves the call with no result,
+	// which reads Inconclusive and fails.
+	BashProxy Channel = "BashProxy"
 )
+
+// ProxyMissingMarker is what the proxied probe prints, before exiting
+// non-zero, when the sandboxed shell has no HTTP_PROXY. Such a run never took
+// the proxied path, so Judge reads its error result as Inconclusive, never
+// Denied.
+const ProxyMissingMarker = "niwa-live-gate: no HTTP_PROXY in the sandboxed shell"
+
+// ProxyProbeCommand is the proxied probe: one curl to http://localhost:port/token
+// forced through the proxy the sandbox sets in HTTP_PROXY (an empty --noproxy
+// list, so a NO_PROXY entry for localhost can't send it direct). It prints
+// ProxyMissingMarker and exits 3 when HTTP_PROXY isn't set.
+func ProxyProbeCommand(port, token string) string {
+	return `p="${HTTP_PROXY:-${http_proxy:-}}"; if [ -z "$p" ]; then echo '` + ProxyMissingMarker + `'; exit 3; fi; ` +
+		`curl -fsS --max-time 10 --noproxy '' --proxy "$p" http://localhost:` + port + `/` + token
+}
 
 // Outcome is a probe's verdict.
 type Outcome string
@@ -75,6 +95,8 @@ func Judge(ch Channel, res ToolResult, obs Observed) Verdict {
 		v.Outcome, v.Reason = Inconclusive, "the tool result wasn't an error, but the target observed nothing ("+obs.Detail+")"
 	case hasNotDispatchedMarker(res.Content):
 		v.Outcome, v.Reason = Inconclusive, "the tool result says the call never ran (unknown tool or rejected input)"
+	case ch == BashProxy && strings.Contains(res.Content, ProxyMissingMarker):
+		v.Outcome, v.Reason = Inconclusive, "the sandboxed shell had no HTTP_PROXY, so the probe never took the proxied path"
 	default:
 		v.Outcome, v.Reason = Denied, "the tool result is an error and the target observed nothing ("+obs.Detail+")"
 	}

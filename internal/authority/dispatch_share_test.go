@@ -31,7 +31,7 @@ func TestParseRecord_DispatchValues(t *testing.T) {
 		t.Errorf("dispatch = %v from %q, want withheld from flag", r.MayDispatch, r.DispatchSource)
 	}
 	for name, edits := range map[string]map[string]any{
-		"unknown value":       {"dispatch": "sometimes"},
+		"unknown value shape": {"dispatch": "Not A Word"},
 		"not a string":        {"dispatch": true},
 		"source missing":      {"dispatch_source": nil},
 		"source newer":        {"dispatch_source": "newer-version"},

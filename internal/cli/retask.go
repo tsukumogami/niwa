@@ -18,7 +18,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -72,12 +71,14 @@ a copy Claude Code might start takes its model from; a session saved with no
 stopped earlier that reads busy with no process is woken like a stopped one.
 It then checks from Claude Code's listing that the same session is running,
 removes a copy the wake started instead, checks the options Claude Code saved
-for the woken session against the launch record again (the model included),
-and writes nothing: the session mapping, the launch record and the short id
-stay as they were. A wake whose saved options differ afterwards is stopped
-and refused. A launch record with no model is checked against the model the
-transcript shows the session first ran on: the saved --model must be that id
-or its alias (opus for claude-opus-...).
+for the woken session against the launch record again, and writes nothing:
+the session mapping, the launch record and the short id stay as they were. A
+wake whose saved options differ afterwards is stopped and refused. The check,
+before the stop and after the wake, compares the permission mode, the
+settings document and the plugin directories, and refuses a flag niwa never
+launches a worker with. It doesn't compare --model or --name: a session
+whose model was switched or which was renamed after launch is woken on its
+current model and under its current name.
 
 A worker waiting on a person isn't refused. One blocked on a permission
 prompt, with an AskUserQuestion or ExitPlanMode call still open, or whose job
@@ -348,6 +349,11 @@ func retaskLockCommand(kind string) string {
 type retaskHookRefusal struct {
 	Reason string // the caller's reason word
 	Detail string
+	// Answer marks a refusal the observer's answer gate gave (answers.go):
+	// its decision line names Question and Command, and quotes Detail.
+	Answer   bool
+	Question string
+	Command  string
 }
 
 func (e *retaskHookRefusal) Error() string {
@@ -375,8 +381,17 @@ var (
 // validated and the instance path is derived by niwa, never read raw from a
 // file. A CLI caller sets Record and Mapping; watch sets Staged instead.
 type workerView struct {
-	SessionID    string                    // validated full id
-	ShortID      string                    // the job handle, validated
+	SessionID string // validated full id
+	ShortID   string // the job handle, validated
+	// RunningID is the id the session runs under now, when its agent resumed
+	// it under a new id (resumedRunningID); empty means SessionID. The agent
+	// lists the session, writes its transcript and runs its commands under
+	// it, so the listing, the transcript, the wake, the ledger entry, the
+	// activity checkpoint and a hold the session set read it, while the
+	// launch record, the session mapping, the job state and retask's own stop
+	// note stay under SessionID. Only a view built from a launch record sets
+	// it: watch's staged view leaves it empty. Use running().
+	RunningID    string
 	InstancePath string                    // derived by niwa, never read raw
 	Record       *workspace.LaunchRecord   // CLI only
 	Mapping      *workspace.SessionMapping // CLI only
@@ -397,6 +412,20 @@ type workerView struct {
 	// Unset is the workspace's [session.dispatch_env] unset list, kept out of
 	// the wake's environment as it is kept out of a dispatch's.
 	Unset []string
+	// WithholdCredentials keeps every credential-shaped name but the model's
+	// out of the wake's environment (launchEnvShape.WithholdCredentials).
+	// Only watch sets it: a review's continuation is withheld what its stage
+	// was.
+	WithholdCredentials bool
+}
+
+// running is the id the worker's session runs under now: RunningID, or
+// SessionID when it has none.
+func (v workerView) running() string {
+	if v.RunningID != "" {
+		return v.RunningID
+	}
+	return v.SessionID
 }
 
 // workerState is what the core classified a worker as, once it passed every
@@ -580,7 +609,7 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return emitRefusalIfJSON(jsonOut, cmd.OutOrStdout(), verbRetask, request, err)
 	}
-	refreshActivityCheckpointByID(ctx, v.Root, v.SessionID, verbRetask, cmd.ErrOrStderr())
+	refreshActivityCheckpointAs(ctx, v.Root, v.SessionID, v.running(), verbRetask, cmd.ErrOrStderr())
 	out := cmd.OutOrStdout()
 	if jsonOut {
 		return clidoc.Encode(out, retaskDoc{
@@ -699,6 +728,7 @@ func retaskViewFor(t workerTarget, target string) (workerView, error) {
 	return workerView{
 		SessionID:     rec.SessionID,
 		ShortID:       m.Handle,
+		RunningID:     resumedRunningID(rec.SessionID, t.InstancePath, t.Root),
 		InstancePath:  t.InstancePath,
 		Record:        &rec,
 		Mapping:       &m,
@@ -781,7 +811,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	}
 	r.res.Outcome = retaskRefused
 
-	if !workspace.ValidSessionID(v.SessionID) || !safeRetaskHandle(v.ShortID) {
+	if !workspace.ValidSessionID(v.SessionID) || !workspace.ValidSessionID(v.running()) || !safeRetaskHandle(v.ShortID) {
 		return r.refuse(retaskInvalidRecord, "the worker's session id or short id isn't one niwa passes to a command")
 	}
 	if v.InstancePath == "" || !filepath.IsAbs(v.InstancePath) {
@@ -862,9 +892,9 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
-		row, ok := findSessionRow(rows, v.SessionID)
-		if !ok || row.SessionID != v.SessionID || row.ID != v.ShortID {
-			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.SessionID, v.ShortID)
+		row, ok := findSessionRow(rows, v.running())
+		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
+			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.running(), v.ShortID)
 		}
 		prior := stopPriorIdle
 		switch snap.State {
@@ -883,7 +913,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 			return r.refuse(retaskStopFailed, "claude stop %s failed (%v). %s", v.ShortID, err, r.stoppedNote())
 		}
 		r.res.Stopped = true
-		switch st := r.waitStopped(v.SessionID, v.ShortID); st {
+		switch st := r.waitStopped(v.running(), v.ShortID); st {
 		case waitSettled:
 		case waitGone:
 			return r.refuse(retaskJobEntryGone, "Claude Code stopped listing session %s after the stop, so there is no job entry to wake; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
@@ -1002,17 +1032,19 @@ func retaskLedgerKind(callerKind string) string {
 // timeout refuses with concurrency, any other failure with state-unknown;
 // either way nothing is delivered. The entry stays once written, whatever the
 // delivery does: a wake that ran and failed may still have reached the
-// transcript.
+// transcript. The entry goes under the id the session runs under now, the one
+// the woken session reads its own state by.
 func (r *retaskRun) recordWake() (retaskResult, error) {
 	v := r.v
-	err := workspace.AppendSessionLedgerBy(r.ctx, v.Root, v.SessionID, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), time.Now(), r.c.Actor)
+	id := v.running()
+	err := workspace.AppendSessionLedgerBy(r.ctx, v.Root, id, "niwa "+retaskLockCommand(r.c.Kind), retaskLedgerKind(r.c.Kind), time.Now(), r.c.Actor)
 	switch {
 	case err == nil:
 		return r.res, nil
 	case errors.Is(err, workspace.ErrSessionStateBusy):
-		return r.refuse(retaskConcurrency, "another niwa command held session %s's state lock, so the wake couldn't be recorded and wasn't sent%s", v.SessionID, r.stoppedSuffix())
+		return r.refuse(retaskConcurrency, "another niwa command held session %s's state lock, so the wake couldn't be recorded and wasn't sent%s", id, r.stoppedSuffix())
 	}
-	return r.refuse(retaskStateUnknown, "the wake couldn't be recorded in session %s's state (%v), so it wasn't sent%s", v.SessionID, err, r.stoppedSuffix())
+	return r.refuse(retaskStateUnknown, "the wake couldn't be recorded in session %s's state (%v), so it wasn't sent%s", id, err, r.stoppedSuffix())
 }
 
 // refuse ends the run in state with a refusal. A refusal after the wake ends
@@ -1084,7 +1116,15 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 			return r.refuse(retaskInvalidRecord, "the session mapping of session %s changed or can't be read", v.SessionID)
 		}
 	}
-	present, err := checkWorkerInstance(verbRetask, r.target, v.InstancePath, name, v.SessionID)
+	if v.Record != nil {
+		// The tie to a running id is read again under the lock: an agent
+		// record that changed since the view was built refuses rather than
+		// have retask act on an id it no longer holds.
+		if got := resumedRunningID(v.SessionID, v.InstancePath, v.Root); got != v.running() {
+			return r.refuse(retaskInvalidRecord, "the id session %s runs under changed while retask was reading it", v.SessionID)
+		}
+	}
+	present, err := checkWorkerInstance(verbRetask, r.target, v.InstancePath, name, v.running())
 	if err != nil {
 		return r.fail(err)
 	}
@@ -1096,15 +1136,10 @@ func (r *retaskRun) rereadUnderLock() (retaskResult, error) {
 	// The job entries are where the agent declares its session records.
 	r.jobsDir = recordStoreRoot(v.Spec.Records, home, os.Getenv)
 	if r.jobsDir == "" {
-		return r.refuse(retaskStateUnknown, "the home directory can't be resolved, so Claude Code's job state can't be read")
+		return r.refuse(retaskStateUnknown, "Claude Code's job state can't be read: %s", removal.StoreRootUnresolved(v.Spec.Records, home, os.Getenv))
 	}
-	r.transcript = sessionattach.TranscriptPath(home, v.InstancePath, v.SessionID)
+	r.transcript = sessionattach.TranscriptPath(home, v.InstancePath, v.running())
 	return r.res, nil
-}
-
-// firstModel reads the model the worker's transcript shows it first ran on.
-func (r *retaskRun) firstModel() (string, error) {
-	return sources.ReadFirstModel(r.transcript)
 }
 
 // checkBuild is step 2.
@@ -1138,9 +1173,11 @@ func (r *retaskRun) classify(rows []claudeSessionRow) (workerSnapshot, retaskRes
 		return snap, res, err
 	}
 
+	// The job state stays under the id the job started under; the listing
+	// shows the session under the id it runs under now.
 	js, jsErr := readJobStateChecked(r.jobsDir, v.SessionID)
 	obs := observeWorker(rows, jobStateRead{State: js, Err: jsErr}, workspace.SessionMapping{
-		SessionID:    v.SessionID,
+		SessionID:    v.running(),
 		Handle:       v.ShortID,
 		InstancePath: v.InstancePath,
 	})
@@ -1287,7 +1324,7 @@ func (r *retaskRun) checkOptionsAndPolicy(snap *workerSnapshot) (retaskResult, e
 	if err != nil {
 		return r.refuse(retaskOptionsDrift, "the options Claude Code saved for session %s can't be checked against its launch record (%v)", v.SessionID, err)
 	}
-	if flag, why := savedOptionsDriftWith(opts, *v.Record, r.firstModel); flag != "" {
+	if flag, why := savedOptionsDrift(opts, *v.Record); flag != "" {
 		return r.refuse(retaskOptionsDrift, "the options Claude Code saved for session %s differ from its launch record at %s (%s), and a wake re-applies the saved options",
 			v.SessionID, flag, why)
 	}
@@ -1347,14 +1384,14 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 	if err != nil {
 		return fail(retaskStateUnknown, "could not list Claude Code's sessions before the wake (%v)%s", err, r.stoppedSuffix())
 	}
-	row, ok := findSessionRow(rows, v.SessionID)
+	row, ok := findSessionRow(rows, v.running())
 	if !ok {
-		return fail(retaskJobEntryGone, "Claude Code stopped listing session %s before the wake; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
+		return fail(retaskJobEntryGone, "Claude Code stopped listing session %s before the wake; niwa resume %s <prompt> brings it back", v.running(), shellToken(r.target))
 	}
 	if row.running() || row.ID != v.ShortID {
-		return fail(retaskBusy, "session %s is running again, so retask didn't wake it%s", v.SessionID, r.stoppedSuffix())
+		return fail(retaskBusy, "session %s is running again, so retask didn't wake it%s", v.running(), r.stoppedSuffix())
 	}
-	if strays := sessionsRootedAtInstance(rows, v.InstancePath, v.SessionID); len(strays) > 0 {
+	if strays := sessionsRootedAtInstance(rows, v.InstancePath, v.running()); len(strays) > 0 {
 		return fail(retaskStraySession, "%s; retask doesn't act on an instance holding a session it didn't dispatch, and leaves that session alone%s", strayNames(strays), r.stoppedSuffix())
 	}
 	if _, err := readJobStateChecked(r.jobsDir, v.SessionID); err != nil {
@@ -1363,7 +1400,7 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 		}
 		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v%s", v.SessionID, err, r.stoppedSuffix())
 	}
-	before := map[string]bool{v.SessionID: true}
+	before := map[string]bool{v.SessionID: true, v.running(): true}
 	for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, "") {
 		before[x.SessionID] = true
 	}
@@ -1399,13 +1436,12 @@ func (r *retaskRun) settleOutcome(before map[string]bool, deliverErr error) (ret
 }
 
 // checkAfterWake reads the options Claude Code saved for the woken session
-// and compares them with the launch record, as step 4 does before the stop.
-// A wake that continues the session in place is meant to re-apply the saved
-// options, but Claude Code writes the model a session resolves at startup
-// into those options, so a session can come back on a model it wasn't
-// launched with. A mismatch stops the woken session, so it isn't left running
-// on options niwa didn't launch, and refuses naming the flag, never its
-// value. Watch callers, which check no launch record, are not checked here.
+// and compares them with the launch record, as step 4 does before the stop,
+// so the model and the name aren't compared here either. A mismatch stops
+// the woken session, so it isn't left running on a permission mode, settings
+// or plugin directories niwa didn't launch, and refuses naming the flag,
+// never its value. Watch callers, which check no launch record, are not
+// checked here.
 func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	v := r.v
 	if !runsOptionChecks(r.c.Kind) || v.Record == nil {
@@ -1416,7 +1452,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	if err != nil {
 		flag, why = "its saved options", fmt.Sprintf("they can't be read after the wake (%v)", err)
 	} else {
-		flag, why = savedOptionsDriftWith(opts, *v.Record, r.firstModel)
+		flag, why = savedOptionsDrift(opts, *v.Record)
 	}
 	if flag == "" {
 		return r.res, nil
@@ -1427,7 +1463,7 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellToken(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
 		stopped = fmt.Sprintf("retask could not stop it (%v); stop it yourself with claude stop %s", err, v.ShortID)
-	} else if r.waitStopped(v.SessionID, v.ShortID) == waitTimedOut {
+	} else if r.waitStopped(v.running(), v.ShortID) == waitTimedOut {
 		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; check claude agents for short id %s", v.ShortID)
 	}
 	return r.refuse(retaskWokeWithDrift, "the wake continued session %s, but the options Claude Code saved for it afterwards differ from its launch record at %s (%s), so %s. Dispatch the work again. %s",
@@ -1550,7 +1586,7 @@ func (r *retaskRun) verify(before map[string]bool) (string, []claudeSessionRow) 
 	for {
 		if rows, err := listClaudeSessionsFunc(r.ctx); err == nil {
 			var copies []claudeSessionRow
-			for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, v.SessionID) {
+			for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, v.running()) {
 				if !before[x.SessionID] {
 					copies = append(copies, x)
 				}
@@ -1558,7 +1594,7 @@ func (r *retaskRun) verify(before map[string]bool) (string, []claudeSessionRow) 
 			if len(copies) > 0 {
 				return retaskCopyStarted, copies
 			}
-			row, ok := findSessionRow(rows, v.SessionID)
+			row, ok := findSessionRow(rows, v.running())
 			if !ok {
 				return retaskWakeUnconfirmed, nil
 			}
@@ -1583,7 +1619,7 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 	if !safeRetaskHandle(cp.ID) || !workspace.ValidSessionID(cp.SessionID) {
 		return false, "Claude Code reported it under an id niwa won't pass to a command"
 	}
-	if cp.SessionID == v.SessionID {
+	if cp.SessionID == v.SessionID || cp.SessionID == v.running() {
 		return false, "it is the worker's own session"
 	}
 	if before[cp.SessionID] {
@@ -1766,8 +1802,13 @@ func versionBefore(a, b [3]int) bool {
 
 // The saved options a wake re-applies.
 //
-// retaskCheckedOptions are compared with the launch record: each must be
-// present exactly when the record has a value, and equal to it.
+// retaskCheckedOptions are the value-taking flags a launch saves, each at
+// most once. Two of them, --permission-mode and --settings, are compared
+// with the launch record: each must be present exactly when the record has a
+// value, and equal to it. --model and --name aren't compared. A person can switch a
+// session's model or rename it after launch, and a wake honours the
+// session's current setup: it re-applies the saved name and carries the
+// saved model (see checkSavedModel), whatever the record says.
 //
 // retaskAllowedSavedOptions are the other flags a dispatch, or a resume of
 // one, can leave in a worker's saved options, with whether each takes a
@@ -1798,23 +1839,11 @@ var retaskOptionNameRe = regexp.MustCompile(`^--[a-z0-9-]+$`)
 // savedOptionsDrift compares the saved options with the launch record and
 // returns the flag where they differ and why, or "" when they agree. Both
 // "--flag value" and "--flag=value" are read. It never returns a value, since
-// the settings document carries environment values. A saved --model the
-// record has none for is drift: savedOptionsDriftWith is the check retask
-// makes, which can read the model the session first ran on.
+// the settings document carries environment values. A saved --model or
+// --name is read for its shape but never compared: a value that differs from
+// the record, or one the record has none for, is the session's current
+// setup, not drift.
 func savedOptionsDrift(opts []string, rec workspace.LaunchRecord) (string, string) {
-	return savedOptionsDriftWith(opts, rec, nil)
-}
-
-// savedOptionsDriftWith is savedOptionsDrift with the transcript's first
-// model. Claude Code saves the model a session resolves at launch as --model
-// even when it was launched with none (measured on Claude Code 2.1.335), so a
-// launch record that names no model always meets a saved --model. That saved
-// value passes when it names the model the transcript shows the session
-// first ran on: the same value, or an alias niwa knows whose family the full
-// model id carries. A model that differs, or a first model firstModel can't
-// read, is drift. A nil firstModel keeps the strict rule. A record that
-// names a model is compared exactly, as before.
-func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel func() (string, error)) (string, string) {
 	saved := map[string]string{}
 	var pluginDirs []string
 	for i := 0; i < len(opts); i++ {
@@ -1860,20 +1889,10 @@ func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel
 	}
 	for _, f := range []struct{ name, recorded string }{
 		{"--permission-mode", rec.PermissionMode},
-		{"--name", rec.SessionName},
-		{"--model", rec.Model},
 		{"--settings", rec.Settings},
 	} {
 		value, ok := saved[f.name]
 		switch {
-		case ok && f.recorded == "" && f.name == "--model" && firstModel != nil:
-			m, err := firstModel()
-			if err != nil {
-				return f.name, "saved, but the record has none and the model the session first ran on can't be read from its transcript"
-			}
-			if !sameModel(rec.Agent, value, m) {
-				return f.name, "saved, but the record has none and the saved model isn't the one the session first ran on"
-			}
 		case ok && f.recorded == "":
 			return f.name, "saved, but the record has none"
 		case !ok && f.recorded != "":
@@ -1898,29 +1917,6 @@ func savedOptionsDriftWith(opts []string, rec workspace.LaunchRecord, firstModel
 		return retaskPluginDirOption, "the saved directories aren't the recorded ones, in the recorded order"
 	}
 	return "", ""
-}
-
-// sameModel reports whether a saved --model value names the model a
-// transcript shows: the same string, or a versionless alias the record's
-// agent declares (opus, sonnet...) whose family the full model id carries
-// (claude-opus-5-5 for opus). An agent niwa doesn't know matches only the
-// same string.
-func sameModel(recordAgent, saved, transcript string) bool {
-	if saved == "" || transcript == "" {
-		return false
-	}
-	if saved == transcript {
-		return true
-	}
-	ag, err := agent.ParseAgent(recordAgent)
-	if err != nil {
-		return false
-	}
-	spec, ok := dispatchLaunchSpec(ag)
-	if !ok || !slices.Contains(spec.KnownModels, saved) {
-		return false
-	}
-	return strings.HasPrefix(transcript, "claude-"+saved+"-")
 }
 
 // sameJSONDocument reports whether two settings documents hold the same
