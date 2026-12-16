@@ -436,6 +436,14 @@ func launchPermission(root, dispatchID string) authority.LaunchPermission {
 	if err != nil {
 		return authority.LaunchPermission{}
 	}
+	return recordLaunchPermission(rec)
+}
+
+// recordLaunchPermission is the permission mode check reports for a launch
+// record already read: none when it holds no mode, the mode when the record's
+// agent takes it, and no record found (unknown) otherwise, so a mode the
+// agent doesn't take never reads as the one it runs with.
+func recordLaunchPermission(rec workspace.LaunchRecord) authority.LaunchPermission {
 	if rec.PermissionMode == "" {
 		return authority.LaunchPermission{Found: true}
 	}
