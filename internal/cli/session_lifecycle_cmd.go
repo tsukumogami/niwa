@@ -744,6 +744,19 @@ func destroyOneWorktree(cmd *cobra.Command, instanceRoot, sessionID string) erro
 		if verr := worktree.ValidateRecordFields(instanceRoot, active.WorktreePath, active.EffectiveBranchName()); verr != nil {
 			return fmt.Errorf("niwa: error: destroying session %s: %w", sessionID, verr)
 		}
+		switch handleGoneActive(cmd.ErrOrStderr(), instanceRoot, *active) {
+		case goneEnded:
+			if sessionDestroyJSON {
+				return clidoc.Encode(cmd.OutOrStdout(), worktreeDestroyDoc{
+					Schema:    clidoc.KindWorktreeDestroy,
+					SessionID: cleanOrEmpty(sessionID),
+				})
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s\n", sessionID)
+			return nil
+		case goneKept:
+			return &sessionattach.ExitCodeError{Code: 1}
+		}
 		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceRoot, *active, recordedFingerprints(*active), worktreeVerdictDeadline)
 		if swept == nil {
 			return &sessionattach.ExitCodeError{Code: 1}

@@ -841,7 +841,13 @@ before it runs, and it always calls `DestroySession` with `force=false`, so
 it always asks the verdict. `--force` reaches only `destroyOneWorktree`
 (a worktree id or `--by-path`), which keeps today's forced path unchanged:
 the discarding remover, or `GoneWorktreeRemover` when the worktree
-directory is already gone. In the
+directory is already gone. Without `--force`, both commands settle an
+active record whose worktree directory is confirmed gone (`os.Lstat`
+returns `fs.ErrNotExist`) before the verdict: the record is ended with no
+git call at all, and the session branch, the worktree admin directory under
+`.git/worktrees` and every ref are left alone. Any other `Lstat` error, such
+as a permission error or an unmounted path, keeps the record with a kept
+line naming the read error, and the command exits non-zero. In the
 same file, `runSessionCreate` calls `worktree.RecordIgnoredBaseline` after a
 successful install, `runSessionApply` calls `RefreshIgnoredBaseline` with
 the paths it wrote and the skill paths it delivered, and `applyContentToWorktree` gains a

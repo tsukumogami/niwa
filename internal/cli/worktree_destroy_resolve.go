@@ -415,6 +415,15 @@ func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: error: %s\n", stripControlChars(verr.Error()))
 			continue
 		}
+		switch handleGoneActive(cmd.ErrOrStderr(), instanceDir, st) {
+		case goneEnded:
+			fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s (%s) at %s\n",
+				st.SessionID, stripControlChars(st.Repo), stripControlChars(st.WorktreePath))
+			continue
+		case goneKept:
+			refused++
+			continue
+		}
 		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceDir, st, recordedFingerprints(st), worktreeVerdictDeadline)
 		if swept == nil {
 			refused++
