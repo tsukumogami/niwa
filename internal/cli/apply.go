@@ -370,11 +370,13 @@ func runApplyWorktreeScope(cmd *cobra.Command, scope *workspace.ApplyScope) erro
 	}
 
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(target.InstanceRoot, target.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, cmd.ErrOrStderr())
+	var delivered []string
+	written, err := applyContentToWorktree(target.InstanceRoot, target.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("re-syncing content into worktree %s: %w", target.WorktreePath, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), target.WorktreePath, &setup)
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), target.InstanceRoot, state.SessionID, state.WorktreePath, append(written, delivered...))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "apply: converged worktree at %s\n", target.WorktreePath)
 	printWorktreeContentFiles(cmd, written)

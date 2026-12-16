@@ -201,7 +201,7 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 	// route into reconcileFailedHookCreate and destroy a worktree whose only
 	// fault is a failing setup script.
 	var setup workspace.SetupResult
-	if _, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, cmd.ErrOrStderr()); err != nil {
+	if _, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, cmd.ErrOrStderr()); err != nil {
 		// Reconcile rather than strand (design Decision 8). CreateSession is
 		// already atomic — every failure after `git worktree add` cleans up after
 		// itself — but content install is not, so without this the tool call fails
@@ -534,24 +534,25 @@ func findAgentWorktreeSession(instanceRoot, cwd, purpose string) (worktree.Sessi
 // recordIgnoredBaseline fingerprints the git-ignored files the worktree holds
 // now that niwa has finished setting it up (its materialized content and any
 // setup-script output), so automatic teardown can tell them, and their
-// contents, from what the agent changes later. It runs before the hook prints
-// the path, so the agent hasn't touched the worktree yet. On any failure the
-// record keeps no fingerprints, which only means the worktree is never
-// removed automatically.
+// contents, from what the agent changes later. The hook runs it before it
+// prints the path, and `niwa worktree create` before it prints its own, so
+// nobody has touched the worktree yet. On any failure the record keeps no
+// fingerprints, which only means the worktree is kept at removal.
 func recordIgnoredBaseline(stderr io.Writer, instanceRoot, sessionID, worktreePath string) {
-	fingerprints, err := worktree.FingerprintIgnoredFiles(context.Background(), worktreePath, worktree.StdGitInvoker{})
-	if err != nil {
-		fmt.Fprintf(stderr, "niwa: warning: %v; the worktree won't be removed automatically\n", err)
-		return
-	}
-	sessionsDir := filepathJoinSessions(instanceRoot)
-	state, err := worktree.ReadSessionLifecycleState(sessionsDir, sessionID)
-	if err == nil {
-		state.IgnoredFingerprints = &fingerprints
-		err = worktree.WriteSessionLifecycleState(sessionsDir, state)
-	}
+	err := worktree.RecordIgnoredBaseline(context.Background(), filepathJoinSessions(instanceRoot), sessionID, worktreePath, worktree.StdGitInvoker{})
 	if err != nil {
 		fmt.Fprintf(stderr, "niwa: warning: recording the worktree's ignored files: %v; it won't be removed automatically\n", err)
+	}
+}
+
+// refreshIgnoredBaseline updates the worktree's recorded ignored files for
+// the paths a re-sync wrote (see worktree.RefreshIgnoredBaseline). A failure
+// is a warning: the record keeps what it held, which can only keep the
+// worktree at removal, never remove one.
+func refreshIgnoredBaseline(stderr io.Writer, instanceRoot, sessionID, worktreePath string, written []string) {
+	err := worktree.RefreshIgnoredBaseline(context.Background(), filepathJoinSessions(instanceRoot), sessionID, worktreePath, written, worktree.StdGitInvoker{})
+	if err != nil {
+		fmt.Fprintf(stderr, "niwa: warning: updating the worktree's recorded ignored files: %v; a removal may keep it\n", err)
 	}
 }
 

@@ -233,13 +233,19 @@ func runSessionCreate(cmd *cobra.Command, args []string) error {
 	// install failure is surfaced but does not unwind the worktree (it can
 	// be re-synced later).
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, cmd.ErrOrStderr())
+	written, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, cmd.ErrOrStderr())
 	if err != nil {
+		// No baseline is recorded: the worktree holds part of niwa's install,
+		// and a removal keeps it until a re-sync records one.
 		return fmt.Errorf("niwa: error: installing content into worktree %s (the worktree exists; re-sync it later): %w", sessionID, err)
 	}
 	// Reported on stderr so --json mode's stdout object stays the only thing
 	// on stdout, exactly as the content-file lines below are suppressed there.
 	reportWorktreeSetup(cmd.ErrOrStderr(), worktreePath, &setup)
+
+	// Record the ignored files niwa just installed, as the WorktreeCreate
+	// hook does, so a removal reads them as niwa's.
+	recordIgnoredBaseline(cmd.ErrOrStderr(), instanceRoot, sessionID, worktreePath)
 
 	// --json mode emits a single stable object and suppresses the human
 	// summary / content-file lines. The landing-path side effects below still
@@ -317,11 +323,13 @@ func runSessionApply(cmd *cobra.Command, args []string) error {
 	}
 
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(instanceRoot, state.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, cmd.ErrOrStderr())
+	var delivered []string
+	written, err := applyContentToWorktree(instanceRoot, state.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("niwa: error: re-syncing content into worktree %s: %w", sessionID, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), state.WorktreePath, &setup)
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), instanceRoot, sessionID, state.WorktreePath, append(written, delivered...))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "session: applied %s at %s\n", sessionID, state.WorktreePath)
 	printWorktreeContentFiles(cmd, written)
@@ -366,7 +374,7 @@ func reportWorktreeSetup(stderr io.Writer, worktreePath string, result *workspac
 	}
 }
 
-func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch string, setup *workspace.SetupResult, stderr io.Writer) ([]string, error) {
+func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch string, setup *workspace.SetupResult, delivered *[]string, stderr io.Writer) ([]string, error) {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
@@ -389,7 +397,7 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 	// or setup diagnostic reaches the same place every other message from the
 	// command does -- and can be observed by a test rather than escaping to the
 	// process's own stderr.
-	opts := workspace.WorktreeApplyOptions{Stderr: stderr, Setup: setup}
+	opts := workspace.WorktreeApplyOptions{Stderr: stderr, Setup: setup, DeliveredSkills: delivered}
 
 	// Decision 9: record the same worktree-delegation configuration the clone
 	// carries, so a worktree's settings do not drift from its clone's. The

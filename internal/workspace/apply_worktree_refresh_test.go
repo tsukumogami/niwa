@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,5 +310,72 @@ func TestGitRegistersWorktree_ReadsTheClonesWorktreeList(t *testing.T) {
 	}
 	if gitRegistersWorktree(clone, stray) {
 		t.Errorf("gitRegistersWorktree(%s, %s) = true for a directory git never added", clone, stray)
+	}
+}
+
+// The instance-wide apply refreshes a live worktree's recorded ignored files
+// for the plugin skills it re-delivered, and only those: a skill delivery
+// whose link target moved is recorded anew, managed_files gains no skill
+// path, and a file it wrote keeps its recorded fingerprint (managed_files
+// carries it).
+func TestRefreshWorktreeEnvs_RefreshesTheRecordForDeliveredSkillsOnly(t *testing.T) {
+	a, in, _, worktreePath, buf := worktreeRefreshFixture(t, "FOO=bar\n")
+	marketplace := filepath.Join(in.instanceRoot, ".niwa", "marketplaces", "tools")
+	writeMarketplaceTree(t, marketplace)
+	plugins := []string{"shirabe@tools"}
+	in.cfg.Claude.Plugins = &plugins
+	in.cfg.Claude.Marketplaces = config.MarketplaceConfigs{{Source: "acme/tools"}}
+	sessionsDir := filepath.Join(in.instanceRoot, StateDir, "sessions")
+
+	if _, err := a.refreshWorktreeEnvs(in); err != nil {
+		t.Fatalf("first refresh: %v", err)
+	}
+	if err := worktree.RecordIgnoredBaseline(t.Context(), sessionsDir, "aabbccdd", worktreePath, worktree.StdGitInvoker{}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() map[string]string {
+		st, err := worktree.ReadSessionLifecycleState(sessionsDir, "aabbccdd")
+		if err != nil || st.IgnoredFingerprints == nil {
+			t.Fatalf("reading the record: %v", err)
+		}
+		return st.IgnoredFingerprints.Files
+	}
+	const skill = ".codex/skills/shirabe"
+	before := read()
+	if _, ok := before[skill]; !ok {
+		t.Fatalf("the record lacks %s: %v", skill, before)
+	}
+
+	// The plugin moves inside its marketplace, and the local env file is
+	// edited by hand: the refresh rewrites it, but it isn't a skill.
+	moved := filepath.Join(marketplace, "plugins", "shirabe-v2")
+	if err := os.Rename(filepath.Join(marketplace, "plugins", "shirabe"), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marketplace, ".claude-plugin", "marketplace.json"),
+		[]byte(`{"name":"tools","plugins":[{"name":"shirabe","source":"./plugins/shirabe-v2"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	managed, err := a.refreshWorktreeEnvs(in)
+	if err != nil {
+		t.Fatalf("second refresh: %v", err)
+	}
+	a.Reporter.FlushDeferred()
+	if strings.Contains(buf.String(), "recorded ignored files") {
+		t.Errorf("the record refresh warned:\n%s", buf.String())
+	}
+	after := read()
+	if after[skill] == before[skill] {
+		t.Errorf("the re-delivered skill's recorded fingerprint didn't change")
+	}
+	for p, fp := range before {
+		if p != skill && after[p] != fp {
+			t.Errorf("%s's recorded fingerprint changed; only the skill's should", p)
+		}
+	}
+	for _, mf := range managed {
+		if strings.Contains(mf.Path, "skills") {
+			t.Errorf("managed_files gained a skill path: %s", mf.Path)
+		}
 	}
 }

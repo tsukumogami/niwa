@@ -164,6 +164,135 @@ func FingerprintIgnoredFiles(ctx context.Context, worktreePath string, gitInvoke
 	return IgnoredFingerprints{Files: files}, nil
 }
 
+// RecordIgnoredBaseline fingerprints every git-ignored file the worktree
+// holds now and writes the result to the session's record as its
+// IgnoredFingerprints, replacing any it had. A create path calls it once
+// niwa has finished setting the worktree up, before anyone else has used it,
+// so the record names niwa's files and their contents. On an error the
+// record is left as it was.
+func RecordIgnoredBaseline(ctx context.Context, sessionsDir, sessionID, worktreePath string, gitInvoker GitInvoker) error {
+	fingerprints, err := FingerprintIgnoredFiles(ctx, worktreePath, gitInvoker)
+	if err != nil {
+		return err
+	}
+	state, err := ReadSessionLifecycleState(sessionsDir, sessionID)
+	if err != nil {
+		return err
+	}
+	state.IgnoredFingerprints = &fingerprints
+	return WriteSessionLifecycleState(sessionsDir, state)
+}
+
+// RefreshIgnoredBaseline updates the session record's IgnoredFingerprints
+// for the paths a re-sync wrote, and only those, creating the record's map
+// when it has none. Each path is absolute, as ApplyToWorktree returns it;
+// one outside the worktree is skipped. A file or link is re-fingerprinted
+// and its entry replaced, and a path that is gone loses its entry. A path
+// that is a directory (a copied plugin-skill tree) is refreshed as a prefix:
+// every git-ignored file under it is re-fingerprinted and the entries under
+// it that are gone are dropped.
+//
+// Every other entry is kept as it was, so an edit to a niwa file the re-sync
+// didn't rewrite still reads as changed, and an ignored file someone else
+// wrote is never taken into the record. On an error the record is left as
+// it was.
+func RefreshIgnoredBaseline(ctx context.Context, sessionsDir, sessionID, worktreePath string, written []string, gitInvoker GitInvoker) error {
+	state, err := ReadSessionLifecycleState(sessionsDir, sessionID)
+	if err != nil {
+		return err
+	}
+	files := map[string]string{}
+	if state.IgnoredFingerprints != nil {
+		for p, fp := range state.IgnoredFingerprints.Files {
+			files[p] = fp
+		}
+	}
+	for _, abs := range written {
+		rel, ok := worktreeRelPath(worktreePath, abs)
+		if !ok {
+			continue
+		}
+		path := filepath.Join(worktreePath, filepath.FromSlash(rel))
+		info, err := os.Lstat(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			delete(files, rel)
+			continue
+		case err != nil:
+			return fmt.Errorf("refreshing the baseline for %s: %w", path, err)
+		case info.IsDir():
+			if err := refreshIgnoredTree(ctx, worktreePath, rel, files, gitInvoker); err != nil {
+				return err
+			}
+			continue
+		}
+		fp, err := fingerprintFile(ctx, path)
+		if err != nil {
+			return err
+		}
+		files[rel] = fp
+	}
+	state.IgnoredFingerprints = &IgnoredFingerprints{Files: files}
+	return WriteSessionLifecycleState(sessionsDir, state)
+}
+
+// refreshIgnoredTree replaces files' entries under the directory rel with
+// the git-ignored files git lists under it now, fingerprinted.
+func refreshIgnoredTree(ctx context.Context, worktreePath, rel string, files map[string]string, gitInvoker GitInvoker) error {
+	prefix := rel + "/"
+	for p := range files {
+		if strings.HasPrefix(p, prefix) {
+			delete(files, p)
+		}
+	}
+	out, err := gitInvoker.CommandContext(ctx, "-C", worktreePath, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ":(literal)"+prefix).Output()
+	if err != nil {
+		return fmt.Errorf("listing ignored files under %s in %s: %w", rel, worktreePath, err)
+	}
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p == "" || !strings.HasPrefix(p, prefix) {
+			continue
+		}
+		fp, err := fingerprintFile(ctx, filepath.Join(worktreePath, filepath.FromSlash(p)))
+		if err != nil {
+			return err
+		}
+		files[p] = fp
+	}
+	return nil
+}
+
+// worktreeRelPath returns abs relative to worktreePath, slash separated, and
+// whether it lies inside the worktree (the worktree itself excluded). The
+// two are compared as given and then with links resolved, since a re-sync
+// and the record may spell the worktree's path differently.
+func worktreeRelPath(worktreePath, abs string) (string, bool) {
+	try := func(base, p string) (string, bool) {
+		rel, err := filepath.Rel(base, p)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return "", false
+		}
+		return filepath.ToSlash(rel), true
+	}
+	if !filepath.IsAbs(abs) {
+		return "", false
+	}
+	if rel, ok := try(filepath.Clean(worktreePath), filepath.Clean(abs)); ok {
+		return rel, true
+	}
+	base, err := filepath.EvalSymlinks(worktreePath)
+	if err != nil {
+		return "", false
+	}
+	// The path itself may be a link (a delivered skill), so only its
+	// directory is resolved.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return "", false
+	}
+	return try(base, filepath.Join(dir, filepath.Base(abs)))
+}
+
 // fingerprintAfterLstat, when set, runs between fingerprintFile's Lstat and
 // its open of a regular file. A test seam: it lets a test swap the file for
 // something else in that window.

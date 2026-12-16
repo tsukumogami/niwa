@@ -711,6 +711,14 @@ type WorktreeApplyOptions struct {
 	// change that makes any of this fatal puts that teardown back in reach
 	// immediately; see niwa#285.
 	Setup *SetupResult
+	// DeliveredSkills, when non-nil, receives every plugin-skill path step 1b
+	// delivered into the worktree: a link to the plugin tree, or a copied
+	// tree where links aren't available. It is an output sink like Setup.
+	// These paths are not in the returned written list, whose consumers hash
+	// each path as a regular file into managed_files; a re-sync caller passes
+	// them to worktree.RefreshIgnoredBaseline so the worktree's record knows
+	// a re-delivered skill as niwa's.
+	DeliveredSkills *[]string
 	// Reporter, when non-nil, is where setup-script output is announced and
 	// streamed. It takes precedence over Stderr: a caller that supplies one
 	// gets it, a caller that supplies only Stderr gets a Reporter wrapping
@@ -845,6 +853,9 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 		}
 		skillReports = append(skillReports, skills.Warnings...)
 		contentExcludes = append(contentExcludes, skills.Excludes...)
+		if opts.DeliveredSkills != nil {
+			*opts.DeliveredSkills = append(*opts.DeliveredSkills, skills.Delivered...)
+		}
 	}
 	reportWorktreeWarnings(opts.Stderr, worktreePath, skillReports)
 
