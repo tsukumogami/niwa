@@ -64,7 +64,9 @@ const goldenCheckBound = `{
       "authority": "merge-pr",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "level": "autonomous",
@@ -344,6 +346,7 @@ func TestCheckPlainText(t *testing.T) {
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
 	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
+		"reason merge-pr: not given (none)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from root-share\n" +
 		"tool servers: none from root-share\n" +
@@ -717,6 +720,7 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 			want = "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 				"grant: merge-pr (dispatch)\n" +
+				"reason merge-pr: not given (none)\n" +
 				"level: autonomous from workspace\n" +
 				"dispatch: allowed from root-share\n" +
 				"tool servers: none from root-share\n" +
