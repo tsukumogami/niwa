@@ -244,9 +244,9 @@ Key assumptions:
 #### Chosen: enumerate, then judge each with the hand entry point
 
 `workspace.UnlistedDirs(root)` lists every entry directly under the root
-that is a real directory, has a valid instance name, isn't dot-prefixed
-and has no `.niwa/instance.json`, the same filter the unlisted-instance
-guard uses. Both workspace-wide paths call it before any removal and
+that is a real directory, isn't dot-prefixed (the root's own state, such
+as `.niwa` and `.claude`) and has no `.niwa/instance.json`, whatever its
+name. Both workspace-wide paths call it before any removal and
 judge each directory with `EvaluateHand` plus the scan's repository
 losses. For a directory with no managed-files record, the outside check
 treats the top-level names the configuration has provisioning write as
@@ -280,8 +280,8 @@ R11 fix what the output must hold.
 
 Key assumptions:
 
-- The removal record can carry waived items without a change programs
-  see.
+- The removal record can carry a new `waived` list; it is a host-side
+  record, and the program results guide documents the field.
 
 #### Chosen: one refusal value for both commands
 
@@ -356,27 +356,29 @@ with the review heads first.
 ### Overview
 
 Two new pieces in `internal/removal` (the hand entry point and the
-review-head input), one in `internal/workspace` (unlisted-directory
+review-head input), a new `internal/reviewhead` package for the record,
+one in `internal/workspace` (unlisted-directory
 enumeration), one in `internal/watch` (writing the review-head record),
 and one refusal value in `internal/cli` that cleanup and destroy share.
 
 ### Components
 
-- **`removal.EvaluateHand`** (`internal/removal/rule.go`). Runs
-  `checkHold`, `checkRecords`, `checkRepositories` and `checkOutside` in
-  `checkOrder`, with the same `evalState`, and returns a `Verdict`.
-  `Evaluate` is unchanged.
+- **`removal.EvaluateHand`** (`internal/removal/rule.go`). Filters
+  `Evaluate`'s own check table to `checkHold`, `checkRecords`,
+  `checkRepositories` and `checkOutside`, runs them in `checkOrder` with
+  the same `evalState`, and returns a `Verdict`. `Evaluate` is unchanged.
 - **Review heads** (`internal/removal/rule.go`, `repo.go`, `held.go`).
   `Unit.ReviewHeads []ReviewHead{Repo, Commit}`. `readRepo` passes the
   heads for its repository through `repoPolicy` into the proof set it
   builds; `checkHeld` treats a ref whose commit a recorded head contains
-  (an ancestry read in the clone's own object store) as held. With no head for a remote-less
+  (an ancestry read in the rule's own object store, never in the clone's; a parent missing from a shallow fetch, or any read error, keeps) as held. With no head for a remote-less
   clone, nothing changes: it keeps, as today.
-- **Review-head store** (`internal/release`-style package
-  `internal/reviewhead`). `Load(workspaceKey, instance, created)` and
-  `Write(...)`, file `~/.niwa/w-<key>/review-heads/<instance>.json`,
+- **Review-head store** (new package `internal/reviewhead`, shaped like
+  `internal/release`). `Load` and `Write` as in Key Interfaces; the file `~/.niwa/w-<key>/review-heads/<instance>.json`,
   written by temp-file-and-rename, same binding and permissions as the
-  release store.
+  release store. It accumulates: every head watch fetches is added and
+  none is dropped while the instance exists, so a force-pushed pull
+  request's earlier head still holds its commits.
 - **Watch writer** (`internal/cli/watch.go`, `watch_continue.go`,
   `internal/watch/fetch.go`). Writes the record before the clone's first
   fetch and before every continuation fetch; deletion only with the
@@ -481,7 +483,10 @@ instance (named or picked) calling both judges, with `--json` output, the
 dropped typed-name prompt, the waiver listing and the removal-record
 entries. Functional scenarios for the four non-review holdings, the scan
 kinds, the waivers and the next-step text. Updates `destroy` and
-`cleanup` help text and `docs/guides/program-results.md`.
+`cleanup` help text and `docs/guides/program-results.md`, and the existing
+tests that type the instance name past a loss
+(`internal/cli/destroy_confirm_test.go` and the destroy scenarios that use
+it).
 
 ### Phase 3: Whole-workspace removal and unlisted directories
 
@@ -552,6 +557,27 @@ before checking anything and keeps them until the root is removed. An
 unlisted directory has no lock, so it is judged last, after every listed
 instance, immediately before the root goes.
 
+**Copying from a clone the agent controls.** The copy into the rule's
+store runs with the clone's configuration, hooks, alternates and gitfile
+redirect ignored, under the same size and time caps the rule's other
+store reads use; over a cap, or any error, keeps. The recorded head is
+checked to be a full object ID before it is written, the instance name
+is the store's file name only after `ValidName`, and a recorded `Repo`
+must resolve to a repository inside the instance.
+
+**Names in the output.** Tags, branches and paths in a refusal or in the
+`waived` list are chosen by whoever wrote the instance, possibly an
+agent. They're printed with control characters escaped and a length cap,
+as the rule's evidence already is, and every next-step line is fixed
+text, so a program (or a model) reading the refusal gets no instruction
+from a name.
+
+**What changes between judging and removing.** The instance lock stops
+other niwa commands, not another process writing into the instance after
+the judgment; the same window exists for reap today and is accepted. The
+workspace path enumerates the root again just before removal and refuses
+if anything new appeared.
+
 **Permission scope.** No new privilege: the commands read files the user
 owns and write one small JSON file per review instance in a directory
 niwa already writes. No network call is added; the scan's existing forge
@@ -571,7 +597,9 @@ today; the gate's command rules are where a workspace denies that. Reap,
 discard and the rollbacks will now remove an untouched review instance
 on their own, a new automated removal whose safety rests on the
 store-based ancestry read above; a reviewer's commit, stash or dirty file
-still keeps. A
+still keeps. The build carries negative tests for a planted replace ref,
+a grafts file, a swapped alternates file and a reviewer commit on top of
+the recorded head. A
 process with write access to `~/.niwa/` can forge a review head or a
 release; that is outside this design and named in the guide.
 
