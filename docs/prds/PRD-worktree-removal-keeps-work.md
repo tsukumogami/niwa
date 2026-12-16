@@ -215,10 +215,14 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   attached to it.
 - **R7. A kept worktree is named with its reason.** Each keep the rule makes
   prints one line on standard error in the form niwa prints for a kept
-  instance: `niwa: kept <worktree>: <check> check: <evidence>`, where `<check>`
-  is one of the rule's check names (`liveness`, `hold`, `records`,
-  `repository`, `outside`, `named files`). A keep the rule couldn't reach
-  (R13) prints `niwa: kept <worktree>: <reason>`. `<worktree>` is the
+  instance: `niwa: kept <worktree>: <check> check: <evidence>`. For a
+  worktree `<check>` is always `repository`: its keeps all come from the
+  rule's repository check, including a git call, a walk or a ref read that
+  failed (R13), which print `niwa: kept <worktree>: repository check:
+  <evidence>` with the failure as the evidence. Only a verdict that never
+  ran, because the workspace configuration or its removal settings couldn't
+  be read or the deadline expired (R13, R14), prints
+  `niwa: kept <worktree>: <reason>`. `<worktree>` is the
   worktree's path relative to its instance (such as
   `.niwa/worktrees/niwa-1a2b3c4d`), short enough that the scrub's length cap
   never cuts the part that tells two worktrees apart. The worktree name and the
@@ -266,8 +270,8 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
 
 - **R13. Fail toward keeping.** Anything the rule can't decide for a worktree
   (a git error, an unreadable configuration, a remote it can't reach, a deadline
-  that expires) keeps the worktree and names why. No removal in R1 deletes on a
-  verdict it couldn't reach.
+  that expires) keeps the worktree and names why, in the line form R7 gives
+  that case. No removal in R1 deletes on a verdict it couldn't reach.
 - **R14. Bounded in a hook.** The rule's verdict in a hook path runs under a
   deadline no longer than the 30-second budget niwa's removal gate already
   uses, and an expired deadline keeps the worktree with a reason that says the
@@ -398,7 +402,8 @@ Undecidable verdicts and the deadline (R13, R14):
   destroy command, `WorktreeRemove`, `SubagentStop` and the failed-setup
   rollback: each keeps the worktree, and the kept line names the reason.
 - [ ] A test makes git fail for the worktree's repository and runs the destroy
-  command and `WorktreeRemove`: each keeps the worktree with a reason.
+  command and `WorktreeRemove`: each keeps the worktree with a
+  `repository check` kept line whose evidence carries the git failure.
 - [ ] A test shortens the hook deadline and makes the verdict outlast it: the
   `WorktreeRemove` teardown keeps the worktree with a reason that says the
   verdict timed out, and exits 0.

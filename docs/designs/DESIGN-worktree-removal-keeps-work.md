@@ -137,9 +137,12 @@ the PRD:
   every create path and updates the record for the files a re-sync
   rewrites; an ignored directory git reports once reads as niwa's only when
   every file under it does (R6).
-- A keep prints `niwa: kept <worktree>: <check> check: <evidence>`, or
-  `niwa: kept <worktree>: <reason>` when no verdict was reached, scrubbed
-  with niwa's evidence scrub (R7).
+- A keep the rule's evaluation returns, including one from a failed git
+  call, walk or ref read, prints `niwa: kept <worktree>: repository check:
+  <evidence>`. Only an unreadable configuration, invalid removal settings
+  and the timeout, which stop the verdict before or outside the evaluation,
+  print `niwa: kept <worktree>: <reason>`. Both are scrubbed with niwa's
+  evidence scrub (R7).
 - Destroy without `--force` exits non-zero on any keep, leaves the kept
   record active, still removes the targets it may, and `--force` still
   removes (R8). The hook teardowns keep, print and exit 0 (R9).
@@ -346,7 +349,10 @@ holder (`AttachAvailable` or `AttachStale`; a read or parse error counts as
 no live holder, since only a live owner process makes the file anyone's
 work). It never reaps the state, so the check has no side effect. An attach
 state whose holder is running is not niwa's: under `unique` the worktree
-keeps with the evidence naming `.niwa/attach.state`, and under the default
+keeps, and since `.niwa/` is excluded as a directory
+(`internal/gitexclude`), git reports it as one entry and the evidence names
+`.niwa/`, as for any directory whose expansion stops (Directory entries,
+below). Under the default
 `DestroySession`'s own attach check refuses it as it does now. The search
 for other runtime files found none: `scaffoldWorktreeNiwa` creates
 `.niwa/` and `.niwa/sessions/` at setup, the session records themselves live
@@ -814,9 +820,11 @@ and an expiry fails the create before any hook script runs.
 - `WorktreeQuery.Baseline` is the only way the removal package learns what
   niwa installed; it never reads a fingerprint itself.
 - Kept lines name the worktree by its path relative to the instance:
-  `niwa: kept <worktree>: repository check: <evidence>` for a
-  rule keep; `niwa: kept <worktree>: <reason>` when no verdict was
-  reached (config unreadable, timeout, walk or ref read failure);
+  `niwa: kept <worktree>: repository check: <evidence>` for anything
+  `EvaluateWorktree` keeps, including a failed walk, configuration read,
+  ref read or git call; `niwa: kept <worktree>: <reason>` only when the
+  verdict was never reached (configuration unreadable, invalid removal
+  settings, timeout);
   `niwa: kept <worktree>: setup output: <path>` for a failed setup's
   output. All pass `ScrubEvidence` (name capped at 80, evidence at 400).
 - Failed-create error text: the existing
@@ -1021,8 +1029,9 @@ session is ending when that window opens, so this is accepted.
 
 ### Mitigations
 
-- Every keep names the check and the path, and `niwa worktree destroy
-  --force` removes it once a person has looked.
+- Every keep names why: a rule keep its check and path, a verdict that
+  never ran its reason. `niwa worktree destroy --force` removes the worktree
+  once a person has looked.
 - The local reachability pre-check avoids the network for the common
   detached case, and the 30-second deadline bounds the rest; a timeout keeps.
 - The narrowing is nil for every existing caller, and the Phase 1 tests pin
