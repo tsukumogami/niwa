@@ -23,7 +23,7 @@ func declaredTestInstance(t *testing.T) (inst, demo, niwa string) {
 	t.Helper()
 	inst = copyTestInstance(t)
 	demo, _ = linkedDeclaredCopy(t, inst, hostStoreRelease(t, inst))
-	niwa = envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+	niwa = niwaOwnTestTree(t, inst)
 	return inst, demo, niwa
 }
 
@@ -281,7 +281,7 @@ func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(inst, workspace.StateDir), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+			niwa := niwaOwnTestTree(t, inst)
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
 			got, err := mergeDeclaredPlugins(nil, inst, tc.repos)

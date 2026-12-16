@@ -209,7 +209,11 @@ func mergeDeclaredPlugins(callerEnv *launchEnvironment, instancePath string, ins
 // the instance must lead into the workspace's host plugin store, where apply
 // links a shared marketplace. niwa's own name is held to more: a copy named
 // niwa inside the instance passes only as the real directory apply extracts
-// at .niwa/plugin/niwa.
+// at .niwa/plugin/niwa, and only while it holds exactly the tree this niwa
+// binary embeds. The worker can write that directory, so its place proves
+// nothing about its content; the embed is the reference because the worker
+// can't change the running binary, where a copy, manifest or hash on disk
+// would be the worker's to rewrite along with the tree.
 func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string]bool) launchPluginCopy {
 	c := launchPluginCopy{
 		name:          name,
@@ -223,6 +227,7 @@ func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string
 	}
 	if name == agentplan.NiwaPluginTreeName && root == workspace.NiwaPluginTreeRoot(instancePath) {
 		c.exempt = niwaOwnTreeResolved(instancePath)
+		c.matchEmbedded = true
 	}
 	return c
 }

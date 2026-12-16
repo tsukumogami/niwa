@@ -798,7 +798,9 @@ type retaskRun struct {
 //     holds open are what the wake declines, labelled and composed into the
 //     task ahead of the caller's prompt;
 //  6. run PreWake;
-//  7. re-read the listing and the job state, and snapshot the sessions
+//  7. re-read the listing and the job state, check a launch record's
+//     environment again now the worker can't write its instance
+//     (checkRecordedEnvironmentDirs), and snapshot the sessions
 //     rooted at the instance, run PreDeliver, then append the wake's entry
 //     to the session-state ledger (retask, watch-continue or observe),
 //     refusing with concurrency when the state lock isn't taken in time;
@@ -1445,6 +1447,19 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 			return fail(retaskJobEntryGone, "the job entry of session %s is gone; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
 		}
 		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v%s", v.SessionID, err, r.stoppedSuffix())
+	}
+	// The launch environment was checked before the stop, while a live
+	// worker could still write its instance, and so the plugin copies in it.
+	// Now that it is stopped, check again what the wake will load.
+	if v.Record != nil {
+		if err := checkRecordedEnvironmentDirs(verbRetask, r.target, v.InstancePath, *v.Record); err != nil {
+			var wr *workerRefusal
+			if errors.As(err, &wr) {
+				wr.Detail += r.stoppedSuffix()
+			}
+			res, ferr := r.fail(err)
+			return nil, res, ferr
+		}
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}
 	for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, "") {

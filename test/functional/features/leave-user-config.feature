@@ -327,6 +327,50 @@ Feature: [claude] leave_user_config leaves the Claude Code configuration alone
     And the error output contains "doesn't exist"
     And the fake claude was not launched
 
+  @leave-user-config @critical
+  Scenario: a worker's edit to its copy of niwa's own plugin refuses resume and retask, and says what changed
+    Given a config repo "lucws" exists with body:
+      """
+      [workspace]
+      name = "lucws"
+
+      [groups.tools]
+
+      [claude]
+      leave_user_config = true
+      plugins = ["demo@demo-market"]
+
+      [[claude.marketplaces]]
+      source = "repo:mkt/.claude-plugin/marketplace.json"
+
+      [repos.mkt]
+      url = "{repo:mkt}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "lucws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2"
+    And a launch environment naming a PATH directory and the plugin "carried"
+    When I dispatch "niwa-edit-task" with the launch environment from the workspace root
+    Then the exit code is 0
+    And the launch record of session "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2" holds the plugin directories "caller, demo, niwa"
+    When the dispatch instance's copy of the plugin "niwa" has its file "skills/migrate-config/SKILL.md" rewritten
+    And the fake claude's last launch is forgotten
+    And I run "niwa resume b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2 --json" from the workspace root
+    Then the exit code is not 0
+    And the refusal reason is "environment-unusable"
+    And the error output contains "differs from niwa's own plugin"
+    And the error output contains "skills/migrate-config/SKILL.md was changed"
+    And the error output contains "niwa apply"
+    And the fake claude was not launched
+    When I run "niwa retask b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2 follow-up --json" from the workspace root
+    Then the exit code is not 0
+    And the refusal reason is "environment-unusable"
+    And the error output contains "differs from niwa's own plugin"
+    And the error output contains "skills/migrate-config/SKILL.md was changed"
+    And the error output contains "niwa apply"
+    And the fake claude was not launched
+
   @leave-user-config
   Scenario: without --environment a Claude worker still gets the declared plugins, and a caller's plugin of the same name wins
     Given a config repo "lucws" exists with body:
