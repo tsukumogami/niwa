@@ -38,34 +38,14 @@ var BlockStatements = []string{
 // quotes, escapes included.
 const SanitizeMaxRunes = 200
 
-// Sanitize makes s safe to place on one line of the block: newline-like
-// separators and other whitespace become a space first, so words on either
-// side don't merge; every rune in Unicode Cc or Cf is dropped (ANSI escapes,
-// bidirectional overrides, tag characters, zero-width characters); runs of
-// spaces collapse to one and the ends are trimmed; backslash and double quote
-// are escaped; the result is cut at SanitizeMaxRunes runes, never inside an
-// escape; and it is wrapped in double quotes. A value that cleans to nothing
-// is "".
+// Sanitize makes s safe to place on one line of the block: it is cleaned
+// as CleanText cleans it (newline-like separators and other whitespace become
+// one space, every Cc and Cf rune is dropped, the ends are trimmed); then
+// backslash and double quote are escaped, the result is cut at
+// SanitizeMaxRunes runes, never inside an escape, and it is wrapped in double
+// quotes. A value that cleans to nothing is "".
 func Sanitize(s string) string {
-	var cleaned []rune
-	space := false
-	for _, r := range s {
-		// IsSpace covers CR, LF, tab, U+0085, U+2028 and U+2029, several of
-		// which are Cc and would otherwise be dropped with nothing between the
-		// words they separated.
-		if unicode.IsSpace(r) {
-			space = len(cleaned) > 0
-			continue
-		}
-		if unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) {
-			continue
-		}
-		if space {
-			cleaned = append(cleaned, ' ')
-			space = false
-		}
-		cleaned = append(cleaned, r)
-	}
+	cleaned := cleanRunes(s)
 	var b strings.Builder
 	b.WriteByte('"')
 	n := 0
@@ -85,6 +65,50 @@ func Sanitize(s string) string {
 	}
 	b.WriteByte('"')
 	return b.String()
+}
+
+// CleanText is the cleaning rule every operator-supplied value of the block
+// passes, without the quoting that belongs to rendering: newline-like
+// separators and other whitespace become a space first, so words on either
+// side don't merge; every rune in Unicode Cc or Cf is dropped (ANSI escapes,
+// bidirectional overrides, tag characters, zero-width characters); runs of
+// spaces collapse to one and the ends are trimmed; and the result is cut at
+// SanitizeMaxRunes runes. A reason is stored in this form, so the record
+// holds what the block can show.
+func CleanText(s string) string {
+	cleaned := cleanRunes(s)
+	if len(cleaned) > SanitizeMaxRunes {
+		cleaned = cleaned[:SanitizeMaxRunes]
+		for len(cleaned) > 0 && cleaned[len(cleaned)-1] == ' ' {
+			cleaned = cleaned[:len(cleaned)-1]
+		}
+	}
+	return string(cleaned)
+}
+
+// cleanRunes is the core CleanText and Sanitize share: s with whitespace
+// collapsed to single spaces, Cc and Cf dropped, and the ends trimmed.
+func cleanRunes(s string) []rune {
+	var cleaned []rune
+	space := false
+	for _, r := range s {
+		// IsSpace covers CR, LF, tab, U+0085, U+2028 and U+2029, several of
+		// which are Cc and would otherwise be dropped with nothing between the
+		// words they separated.
+		if unicode.IsSpace(r) {
+			space = len(cleaned) > 0
+			continue
+		}
+		if unicode.Is(unicode.Cc, r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		if space {
+			cleaned = append(cleaned, ' ')
+			space = false
+		}
+		cleaned = append(cleaned, r)
+	}
+	return cleaned
 }
 
 // permissionModePattern is the shape of every permission mode niwa passes
