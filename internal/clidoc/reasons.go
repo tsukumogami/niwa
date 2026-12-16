@@ -132,12 +132,12 @@ type Reason struct {
 // is a change to both.
 var reasons = []Reason{
 	// Shared by the commands that take a session target.
-	{"unknown-target", "No session in the workspace in scope matches the target exactly. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
+	{"unknown-target", "No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
 	{"ambiguous-target", "More than one session matches the target."},
 	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left."},
 
 	// Retask's other published state words.
-	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command."},
+	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks."},
 	{"instance-gone", "The instance directory is gone."},
 	{"instance-occupied", "Something other than the instance occupies its path."},
 	{"transcript-gone", "The session's transcript is gone."},
