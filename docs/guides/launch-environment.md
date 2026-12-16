@@ -246,9 +246,17 @@ carries has to be there as a regular file with the same bytes and no execute
 bit, every directory a real directory, with no link anywhere in the tree and
 nothing the binary doesn't carry. No link is followed while comparing. An
 edited skill, a removed file, an added skill, script or hooks file, a link
-added or swapped in for a file or directory, a FIFO, or a file made executable
-all refuse with `environment-unusable`. Only the execute bit is compared, not
-the whole mode, since the umask apply runs under decides the rest. The
+added or swapped in for a file or directory, a FIFO, a file made executable, or
+a file with a second hard link (another path to the same bytes) all refuse
+with `environment-unusable`. Only the execute bit is compared, not the whole
+mode, since the umask apply runs under decides the rest.
+
+The comparison holds at the moment it runs. Claude Code reads the tree when the
+worker starts, a moment later, and nothing locks the tree in between, so a
+process that can still write the instance at that point could change it after
+the check passed. Resume launches a worker that isn't running, and retask
+checks again after its stop for that reason; a process the worker left behind
+is the case the check can't rule out. The
 message names what differs, the first three paths and a count of the rest, for
 example:
 

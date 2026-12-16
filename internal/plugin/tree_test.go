@@ -81,6 +81,18 @@ func TestEmbeddedTreeDifferences_Reports(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, testSkill + " is executable"},
+		{"a file hard-linked to a path outside the tree", func(t *testing.T, root string) {
+			// Same filesystem as the tree, so the link can be made.
+			outside := filepath.Join(filepath.Dir(root), "outside.md")
+			if err := os.Link(filepath.Join(root, filepath.FromSlash(testSkill)), outside); err != nil {
+				t.Fatal(err)
+			}
+		}, testSkill + " has another hard link"},
+		{"a FIFO added", func(t *testing.T, root string) {
+			if err := syscall.Mkfifo(filepath.Join(root, "pipe"), 0o644); err != nil {
+				t.Skipf("no FIFO here: %v", err)
+			}
+		}, "pipe is not part of niwa's own plugin"},
 		{"a directory replaced by a file", func(t *testing.T, root string) {
 			dir := filepath.Join(root, "skills", "migrate-config")
 			if err := os.RemoveAll(dir); err != nil {

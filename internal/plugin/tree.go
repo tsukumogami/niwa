@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // EmbeddedTreeDifferences compares the plugin tree at root, on disk, with the
@@ -20,7 +21,7 @@ import (
 //
 // No link is followed and none is accepted: root itself and every directory
 // the embed holds must be real directories, every embedded file a regular
-// file with the same bytes and no execute bit. Anything on disk the embed lacks, of any kind, is
+// file with the same bytes, no execute bit and no second hard link. Anything on disk the embed lacks, of any kind, is
 // a difference, since a plugin loader would read an added skill or hook as
 // readily as an edited one. An entry that can't be read is a difference too:
 // a tree nothing can vouch for doesn't pass.
@@ -86,6 +87,12 @@ func EmbeddedTreeDifferences(root string) []string {
 		// a change, one that could let a loader run the file as a hook.
 		if info.Mode().Perm()&0o111 != 0 {
 			add(rel, "is executable")
+		}
+		// MaterializeTo writes every file new, so it has one name. A second
+		// hard link is another path to the same bytes, one a process outside
+		// the tree could rewrite after this comparison passed.
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && uint64(st.Nlink) > 1 {
+			add(rel, "has another hard link")
 		}
 		embedded, err := pluginFS.ReadFile(p)
 		if err != nil {
