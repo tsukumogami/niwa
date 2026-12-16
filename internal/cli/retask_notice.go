@@ -72,7 +72,7 @@ func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err erro
 		if authority.Pending(*rec) == 0 {
 			return errNothingPending
 		}
-		var now []authority.Authority
+		now := authority.HeldAuthorities(rec.Grant)
 		if policy, _, perr := loadAuthorityPolicy(r.v.Root); perr == nil {
 			now = authority.HeldAuthorities(grantResolver{root: r.v.Root, policy: policy}.grant(*rec))
 		}
