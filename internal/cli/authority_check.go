@@ -189,8 +189,8 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 
 // checkGatePolicy loads the workspace's gate policy the way the gate does
 // (newGateContext): the three config layers found from the instance, built
-// by config.GatePolicy. It is a variable so a test can count the loads.
-var checkGatePolicy = func(instance string) (gate.Policy, error) {
+// by config.GatePolicy.
+func checkGatePolicy(instance string) (gate.Policy, error) {
 	layers, err := loadPolicyLayers(instance)
 	if err != nil {
 		return gate.Policy{}, err
