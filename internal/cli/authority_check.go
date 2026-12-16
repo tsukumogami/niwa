@@ -13,7 +13,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
@@ -176,7 +179,75 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
-	return bindFound(sessionID, found, points, newCLIBindReader())
+	doc, err := bindFound(sessionID, found, points, newCLIBindReader())
+	if err != nil {
+		return authority.CheckDoc{}, err
+	}
+	addGateOperations(&doc, found.Instance)
+	return doc, nil
+}
+
+// checkGatePolicy loads the workspace's gate policy the way the gate does
+// (newGateContext): the three config layers found from the instance, built
+// by config.GatePolicy. It is a variable so a test can count the loads.
+var checkGatePolicy = func(instance string) (gate.Policy, error) {
+	layers, err := loadPolicyLayers(instance)
+	if err != nil {
+		return gate.Policy{}, err
+	}
+	p, _, err := config.GatePolicy(layers.cfg, layers.overlay, layers.global)
+	return p, err
+}
+
+// addGateOperations lists, under each point of a bound answer that names an
+// authority, the gate operations that point covers: those the effective
+// [gate] table maps to the authority, and those the built-in floor maps to
+// it that the table maps to deny. A denied one is refused with the table
+// entry as its source and the gate's own reason (gate.FixedReason); the
+// point reads as refused only when every one is (CheckDoc.SetOperations).
+// The gate itself is only read here: its decisions don't change.
+//
+// A workspace with no [gate] table has the floor, which denies none of
+// them. A table that can't be read leaves the answer as it was and says so
+// in GateTable. Only a bound answer is read: outside it the gate decides by
+// the session's state, not by the point.
+func addGateOperations(doc *authority.CheckDoc, instance string) {
+	if doc.State != authority.StateBound || len(doc.Points) == 0 {
+		return
+	}
+	policy, err := checkGatePolicy(instance)
+	if err != nil {
+		doc.GateTable = authority.GateTableUnreadable
+		return
+	}
+	floor := gate.Floor()
+	for i, p := range doc.Points {
+		a, ok := authority.PointAuthority(p.Point)
+		if !ok {
+			continue
+		}
+		want := gate.Decision(a)
+		ops := []authority.CheckOperation{}
+		for _, k := range shellops.Catalog {
+			d, ok := policy.OperationDecision(k)
+			if !ok {
+				continue
+			}
+			fl, _ := floor.OperationDecision(k)
+			switch {
+			case d == want:
+				ops = append(ops, authority.CheckOperation{Operation: string(k)})
+			case d == gate.Deny && fl == want:
+				ops = append(ops, authority.CheckOperation{
+					Operation: string(k),
+					Refused:   true,
+					Source:    "[gate.operations] " + string(k),
+					Reason:    gate.FixedReason(k, gate.Deny),
+				})
+			}
+		}
+		doc.SetOperations(i, ops)
+	}
 }
 
 // bindFound runs authority.Bind for sessionID in the instance found with the
@@ -436,18 +507,22 @@ func launchPermission(root, dispatchID string) authority.LaunchPermission {
 	if err != nil {
 		return authority.LaunchPermission{}
 	}
+	// The record's written_at is the dispatch time: resume rewrites the
+	// record but keeps it. It dates a since-when answer whatever the mode
+	// reads as below.
+	at := rec.WrittenAt
 	if rec.PermissionMode == "" {
-		return authority.LaunchPermission{Found: true}
+		return authority.LaunchPermission{Found: true, DispatchedAt: at}
 	}
 	ag, err := agent.ParseAgent(rec.Agent)
 	if err != nil {
-		return authority.LaunchPermission{}
+		return authority.LaunchPermission{DispatchedAt: at}
 	}
 	spec, ok := dispatchLaunchSpec(ag)
 	if !ok || !slices.Contains(spec.PermissionModes, rec.PermissionMode) {
-		return authority.LaunchPermission{}
+		return authority.LaunchPermission{DispatchedAt: at}
 	}
-	return authority.LaunchPermission{Found: true, Mode: rec.PermissionMode}
+	return authority.LaunchPermission{Found: true, Mode: rec.PermissionMode, DispatchedAt: at}
 }
 
 // checkParent describes the dispatcher seat above a bound session whenever a

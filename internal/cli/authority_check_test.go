@@ -80,7 +80,13 @@ const goldenCheckBound = `{
       "point": "merge-pr",
       "decider": "session",
       "author_exclusion": "off",
-      "source": "workspace"
+      "source": "workspace",
+      "operations": [
+        {
+          "operation": "pr-merge",
+          "decider": "session"
+        }
+      ]
     }
   ]
 }

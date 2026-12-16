@@ -80,7 +80,7 @@ func TestCheckDocKeys(t *testing.T) {
 
 func TestCheckBoundGrantAndText(t *testing.T) {
 	d := CheckBound(BindingMapping, checkTestRecord(), nil, LaunchPermission{}, []string{"merge-pr"})
-	want := []grantDoc{
+	want := []checkGrantDoc{
 		{Authority: "merge-pr", Sources: []string{"role:coordinator"}},
 		{Authority: "close-issue", Sources: []string{"dispatch", "role:coordinator"}},
 	}

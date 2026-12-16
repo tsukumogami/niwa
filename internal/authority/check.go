@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/linksource"
 )
@@ -148,11 +149,83 @@ const SourceRecordUnusable = "record-unusable"
 // isn't dispatched, it is decided at the level bindNotDispatched resolves;
 // for an unusable record, it is person with author exclusion on
 // (CheckRecordUnusable). Source says where the answer came from.
+//
+// Refused says the gate table maps every operation under the point to deny
+// (SetOperations): the decider is then person with author exclusion on, as
+// for an authority the grant lacks, and the source is the gate's reasons.
 type CheckPoint struct {
 	Point           string `json:"point"`
 	Decider         string `json:"decider"`
 	AuthorExclusion string `json:"author_exclusion"`
 	Source          string `json:"source"`
+	Refused         bool   `json:"refused,omitempty"`
+}
+
+// CheckOperation is one gate operation under a point: an operation the
+// workspace's [gate] table maps to the point's authority, or one the
+// built-in floor maps there and the table maps to deny. A denied one is
+// Refused, with the table entry as its Source and the gate's own reason;
+// any other is settled as the point is, and carries the point's Decider.
+type CheckOperation struct {
+	Operation string `json:"operation"`
+	Refused   bool   `json:"refused,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Decider   string `json:"decider,omitempty"`
+}
+
+// GateTableUnreadable is CheckDoc.GateTable for a [gate] table the CLI
+// couldn't read: the answer is otherwise as before, with no operations.
+const GateTableUnreadable = "unreadable"
+
+// SetOperations puts ops under the point at index i, in the order given.
+// Each operation not refused takes the point's decider. When ops is not
+// empty and every one is refused, the point reads as refused: decider
+// person, author exclusion on, and the operations' reasons, joined with
+// "; ", as its source. Called with no ops, it records an empty list.
+func (d *CheckDoc) SetOperations(i int, ops []CheckOperation) {
+	if i < 0 || i >= len(d.Points) {
+		return
+	}
+	p := &d.Points[i]
+	out := make([]CheckOperation, len(ops))
+	refused := len(ops) > 0
+	var reasons []string
+	for j, op := range ops {
+		if op.Refused {
+			reasons = append(reasons, op.Reason)
+		} else {
+			refused = false
+			op.Decider = p.Decider
+		}
+		out[j] = op
+	}
+	if refused {
+		p.Refused, p.Decider, p.AuthorExclusion, p.Source = true, Person.String(), "on", strings.Join(reasons, "; ")
+	}
+	if d.operations == nil {
+		d.operations = map[int][]CheckOperation{}
+	}
+	d.operations[i] = out
+}
+
+// Operations returns the gate operations recorded under the point at index
+// i, and whether any list was recorded for it.
+func (d CheckDoc) Operations(i int) ([]CheckOperation, bool) {
+	ops, ok := d.operations[i]
+	return ops, ok
+}
+
+// checkGrantDoc is one entry of a check answer's grant: the authority, its
+// sources and, for a bound session, since when its record has held it.
+// Since is an RFC 3339 UTC time; SinceAtOrBefore says the history that
+// would say exactly was trimmed, so the session has held it since that time
+// or earlier.
+type checkGrantDoc struct {
+	Authority       string   `json:"authority"`
+	Sources         []string `json:"sources"`
+	Since           string   `json:"since,omitempty"`
+	SinceAtOrBefore bool     `json:"since_at_or_before,omitempty"`
 }
 
 // PointAnswer is a's entry in a check document's points list.
@@ -176,17 +249,21 @@ type CheckSession struct {
 // declared in the order the document writes them; the omitempty ones are
 // present only for the states that carry them.
 type CheckDoc struct {
-	Schema             string        `json:"schema"`
-	State              CheckState    `json:"state"`
-	Reason             string        `json:"reason,omitempty"`
-	Binding            Binding       `json:"binding,omitempty"`
-	DispatchID         string        `json:"dispatch_id,omitempty"`
-	Session            *CheckSession `json:"session,omitempty"`
-	Parent             *CheckParent  `json:"parent,omitempty"`
-	Grant              []grantDoc    `json:"grant"`
-	Level              string        `json:"level,omitempty"`
-	LevelSource        string        `json:"level_source,omitempty"`
-	GrantCeilingSource string        `json:"grant_ceiling_source,omitempty"`
+	Schema      string          `json:"schema"`
+	State       CheckState      `json:"state"`
+	Reason      string          `json:"reason,omitempty"`
+	Binding     Binding         `json:"binding,omitempty"`
+	DispatchID  string          `json:"dispatch_id,omitempty"`
+	Session     *CheckSession   `json:"session,omitempty"`
+	Parent      *CheckParent    `json:"parent,omitempty"`
+	Grant       []checkGrantDoc `json:"grant"`
+	Level       string          `json:"level,omitempty"`
+	LevelSource string          `json:"level_source,omitempty"`
+	// LevelSince and LevelSinceAtOrBefore say since when a bound session's
+	// record has held its level (see sinceTime).
+	LevelSince           string `json:"level_since,omitempty"`
+	LevelSinceAtOrBefore bool   `json:"level_since_at_or_before,omitempty"`
+	GrantCeilingSource   string `json:"grant_ceiling_source,omitempty"`
 	// Dispatch and DispatchSource are a bound session's share on dispatching
 	// further, as its record reads (Record.MayDispatch).
 	Dispatch       string `json:"dispatch,omitempty"`
@@ -201,9 +278,21 @@ type CheckDoc struct {
 	// (see LaunchPermission). It is a launch fact, never a grant: it says
 	// how the agent asks before running a tool, not what the session may
 	// settle. PermissionMode is left out when no launch record was read.
-	PermissionMode       string       `json:"permission_mode,omitempty"`
-	PermissionModeSource string       `json:"permission_mode_source,omitempty"`
-	Points               []CheckPoint `json:"points,omitempty"`
+	PermissionMode       string `json:"permission_mode,omitempty"`
+	PermissionModeSource string `json:"permission_mode_source,omitempty"`
+	// GateTable is GateTableUnreadable when the CLI couldn't read the
+	// workspace's [gate] table, so no point lists its operations.
+	GateTable string       `json:"gate_table,omitempty"`
+	Points    []CheckPoint `json:"points,omitempty"`
+
+	// operations are the gate operations under each point, by the point's
+	// index (SetOperations). They are kept off CheckPoint so a point stays
+	// a comparable value, and written under each point by MarshalJSON.
+	operations map[int][]CheckOperation
+
+	// changed says the bound record carries a change member, so the plain
+	// answer says since when (Text).
+	changed bool
 
 	mcpText string
 	// dispatchLine is the bound record's dispatch line as show prints it
@@ -221,7 +310,7 @@ type CheckDoc struct {
 // order asked. With no points the document has no points member, as before
 // points were answered outside bound.
 func CheckNotDispatched(reason string, points []CheckPoint) CheckDoc {
-	return CheckDoc{Schema: CheckSchemaV1, State: StateNotDispatched, Reason: reason, Grant: []grantDoc{}, Points: points}
+	return CheckDoc{Schema: CheckSchemaV1, State: StateNotDispatched, Reason: reason, Grant: []checkGrantDoc{}, Points: points}
 }
 
 // CheckRecordUnusable is the answer for the dispatched session of
@@ -229,7 +318,7 @@ func CheckNotDispatched(reason string, points []CheckPoint) CheckDoc {
 // author exclusion on: the lost record could have held any level, and nothing
 // else answers without risking a wider one.
 func CheckRecordUnusable(dispatchID, reason string, points []string) CheckDoc {
-	d := CheckDoc{Schema: CheckSchemaV1, State: StateRecordUnusable, Reason: reason, DispatchID: dispatchID, Grant: []grantDoc{}}
+	d := CheckDoc{Schema: CheckSchemaV1, State: StateRecordUnusable, Reason: reason, DispatchID: dispatchID, Grant: []checkGrantDoc{}}
 	for _, p := range points {
 		d.Points = append(d.Points, CheckPoint{Point: p, Decider: Person.String(), AuthorExclusion: "on", Source: SourceRecordUnusable})
 	}
@@ -254,9 +343,15 @@ const PermissionModeNone = "none"
 // LaunchPermission is the permission mode a dispatch's launch record holds,
 // as CheckDoc reports it. Found says a launch record for the dispatch was
 // read; Mode is the recorded mode, "" when the launch passed none.
+//
+// DispatchedAt is the launch record's written_at: dispatch stamps it and
+// resume's rewrite keeps it, so it is the dispatch time a since-when answer
+// falls back to. It is zero when no launch record for the dispatch could be
+// read, and may be set when Found isn't (a record whose mode can't be used).
 type LaunchPermission struct {
-	Found bool
-	Mode  string
+	Found        bool
+	Mode         string
+	DispatchedAt time.Time
 }
 
 // fields returns the mode and source CheckDoc carries for p.
@@ -297,7 +392,7 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		Binding:              binding,
 		DispatchID:           rec.DispatchID,
 		Parent:               parent,
-		Grant:                []grantDoc{},
+		Grant:                []checkGrantDoc{},
 		Level:                rec.Level.String(),
 		LevelSource:          string(rec.LevelSource),
 		GrantCeilingSource:   string(rec.GrantCeilingSource),
@@ -313,11 +408,15 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		servers := append([]string{}, rec.MCPServers...)
 		d.MCPServers = &servers
 	}
+	d.changed = rec.Change != nil
+	d.LevelSince, d.LevelSinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return e.Level != nil })
 	for _, g := range rec.Grant {
-		doc := grantDoc{Authority: string(g.Authority), Sources: []string{}}
+		doc := checkGrantDoc{Authority: string(g.Authority), Sources: []string{}}
 		for _, s := range g.Sources {
 			doc.Sources = append(doc.Sources, string(s))
 		}
+		a := g.Authority
+		doc.Since, doc.SinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return slices.Contains(e.Added, a) })
 		d.Grant = append(d.Grant, doc)
 	}
 	held := KnownHeld(rec.Grant)
@@ -331,6 +430,50 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		d.Points = append(d.Points, PointAnswer(Decide(p, rec.Level, rec.LevelSource, false, NoDeclarations)))
 	}
 	return d
+}
+
+// sinceTime is since when rec has held what matches says a history entry
+// moved: the time of the newest readable entry matches accepts, else the
+// dispatch time. Once the history has been trimmed (dropped above zero) and
+// no kept entry matches, the answer is the oldest readable kept entry's
+// time, at or before which the session already held it, with atOrBefore
+// set: the entry that gave it may be among the dropped ones. A record with
+// no change member gives the dispatch time. since is "" when nothing gives
+// a time (no matching entry and no launch record to date the dispatch).
+func sinceTime(rec Record, dispatched time.Time, matches func(HistoryEntry) bool) (since string, atOrBefore bool) {
+	if c := rec.Change; c != nil {
+		for i := len(c.History) - 1; i >= 0; i-- {
+			if e := c.History[i]; !e.Unreadable && matches(e) {
+				return sinceText(e.At), false
+			}
+		}
+		if c.Dropped > 0 {
+			for _, e := range c.History {
+				if !e.Unreadable {
+					return sinceText(e.At), true
+				}
+			}
+			return "", false
+		}
+	}
+	if dispatched.IsZero() {
+		return "", false
+	}
+	return sinceText(dispatched), false
+}
+
+// sinceText is a since-when time as the check document writes it: RFC 3339,
+// UTC, to the second.
+func sinceText(t time.Time) string {
+	return t.UTC().Truncate(time.Second).Format(time.RFC3339)
+}
+
+// sinceLineText is the plain answer's words for a since-when time.
+func sinceLineText(since string, atOrBefore bool) string {
+	if atOrBefore {
+		return "since " + since + " or earlier"
+	}
+	return "since " + since
 }
 
 // Held lists the known authorities the document's grant holds, in grant
@@ -356,11 +499,26 @@ func (d CheckDoc) MarshalJSON() ([]byte, error) {
 	// omitempty would drop an empty points list; a bound answer keeps it. The
 	// outer Points shadows the embedded one and is written in its place,
 	// last, which holds while Points is CheckDoc's last field.
+	//
+	// A point with operations recorded (SetOperations) writes them after
+	// its own members; a point with none recorded is written as before.
+	type pointDoc struct {
+		CheckPoint
+		Operations *[]CheckOperation `json:"operations,omitempty"`
+	}
 	type boundDoc struct {
 		doc
-		Points []CheckPoint `json:"points"`
+		Points []pointDoc `json:"points"`
 	}
-	return json.MarshalIndent(boundDoc{doc: doc(d), Points: d.Points}, "", "  ")
+	points := make([]pointDoc, len(d.Points))
+	for i, p := range d.Points {
+		points[i].CheckPoint = p
+		if ops, ok := d.operations[i]; ok {
+			ops := append([]CheckOperation{}, ops...)
+			points[i].Operations = &ops
+		}
+	}
+	return json.MarshalIndent(boundDoc{doc: doc(d), Points: points}, "", "  ")
 }
 
 // Text is what plain `niwa authority check` prints: the session's state, its
@@ -376,7 +534,11 @@ func (d CheckDoc) Text() string {
 	case StateBound:
 		fmt.Fprintf(&b, "session: bound to dispatch %s (%s)\n", d.DispatchID, d.Binding)
 		fmt.Fprintf(&b, "grant: %s\n", GrantListText(d.grant))
-		fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
+		if d.changed && d.LevelSince != "" {
+			fmt.Fprintf(&b, "level: %s from %s, %s\n", d.Level, d.LevelSource, sinceLineText(d.LevelSince, d.LevelSinceAtOrBefore))
+		} else {
+			fmt.Fprintf(&b, "level: %s from %s\n", d.Level, d.LevelSource)
+		}
 		fmt.Fprintf(&b, "dispatch: %s\n", d.dispatchLine)
 		fmt.Fprintf(&b, "tool servers: %s from %s\n", d.mcpText, d.MCPServersSource)
 		fmt.Fprintf(&b, "%s\n", PermissionModeLine(d.PermissionMode, d.PermissionModeSource))
@@ -390,9 +552,44 @@ func (d CheckDoc) Text() string {
 		fmt.Fprintf(&b, "session: not dispatched (%s)\n", d.Reason)
 		b.WriteString("grant: none\n")
 	}
-	for _, p := range d.Points {
-		fmt.Fprintf(&b, "point %s: decider %s, author exclusion %s (%s)\n", p.Point, p.Decider, p.AuthorExclusion, p.Source)
+	if d.GateTable == GateTableUnreadable {
+		b.WriteString("gate table: unreadable, so no operation is listed\n")
 	}
+	for i, p := range d.Points {
+		b.WriteString(d.pointLine(i, p))
+	}
+	return b.String()
+}
+
+// pointLine is the plain answer's one line for the point at index i: its
+// decider, author exclusion and source, as before; then, when the record has
+// a change member and the point names an authority the grant holds, since
+// when; then each operation the gate table denies under it. A point whose
+// every operation is denied starts "refused" and lists none, since its
+// source already gives their reasons.
+func (d CheckDoc) pointLine(i int, p CheckPoint) string {
+	var b strings.Builder
+	b.WriteString("point " + p.Point + ": ")
+	if p.Refused {
+		b.WriteString("refused, ")
+	}
+	fmt.Fprintf(&b, "decider %s, author exclusion %s (%s)", p.Decider, p.AuthorExclusion, p.Source)
+	if a, ok := PointAuthority(p.Point); ok && d.changed {
+		for _, g := range d.Grant {
+			if g.Authority == string(a) && g.Since != "" {
+				b.WriteString("; held " + sinceLineText(g.Since, g.SinceAtOrBefore))
+				break
+			}
+		}
+	}
+	if !p.Refused {
+		for _, op := range d.operations[i] {
+			if op.Refused {
+				fmt.Fprintf(&b, "; refused %s (%s)", op.Operation, op.Reason)
+			}
+		}
+	}
+	b.WriteString("\n")
 	return b.String()
 }
 

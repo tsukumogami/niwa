@@ -1503,7 +1503,7 @@ cover](#a-point-the-grant-doesnt-cover)). The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant`, `level`, `level_source`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `points` |
+| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant` (each entry with its `since`, see [Since when](#since-when)), `level`, `level_source`, `level_since`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `gate_table` (only when the `[gate]` table can't be read, see [Operations the gate table denies](#operations-the-gate-table-denies)), `points` |
 | `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
@@ -1513,7 +1513,14 @@ request. It doesn't prove who is asking, and it isn't the author of anything.
 `level`, `level_source`, `grant_ceiling_source`, `dispatch`,
 `dispatch_source`, `mcp_servers`, `mcp_servers_source`, `permission_mode`,
 `permission_mode_source` and `parent` stay bound-only,
-so nothing reads a non-bound answer as if it came from a record.
+so nothing reads a non-bound answer as if it came from a record. So do the
+since-when members and a point's `operations` and `refused`.
+
+`niwa.authority.check/v1` grows by adding members, never by changing one: the
+since-when members, `gate_table`, and a point's `operations` and `refused`
+came after the first v1 answers, each left out where it has nothing to say.
+A reader ignores a member it doesn't know, and reads a missing `since` as
+unknown and a missing `refused` as false.
 
 `permission_mode` is the permission mode the session's worker was last
 launched with: the mode `niwa dispatch` passed (from `--permission-mode`, the
@@ -1707,6 +1714,126 @@ caller combines it with its own permission reading and takes the stricter.
 `decider: session` never permits a teardown on its own, `dispatcher` or
 `person` sends the teardown to that seat, and the workspace's permission
 rules keep the final word, as they do for every step.
+
+#### Since when
+
+A bound answer says since when the session has held each authority in its
+grant and its level, so a reader can tell an authority added an hour ago
+from one it was dispatched with:
+
+```json
+"grant": [
+  {
+    "authority": "merge-pr",
+    "sources": ["dispatch"],
+    "since": "2026-12-15T17:00:00Z"
+  },
+  {
+    "authority": "close-issue",
+    "sources": ["change"],
+    "since": "2026-12-15T18:00:00Z"
+  }
+],
+"level": "strict",
+"level_source": "change",
+"level_since": "2026-12-15T19:00:00Z",
+```
+
+Each time is RFC 3339 in UTC, to the second. An authority's `since` is the
+time of the newest change in the record's history that added it (see
+[Changing a running session's
+authority](#changing-a-running-sessions-authority)); `level_since` is the
+time of the newest change that moved the level. With no such change, either
+is the dispatch time, the `written_at` of the dispatch's launch record,
+which `niwa resume` keeps when it rewrites the record. So an authority
+removed and added back reads from when it was added back, and one held since
+dispatch reads the dispatch time however many other changes came after.
+
+The history keeps the last 32 changes. Once older ones have been dropped, an
+authority or a level no kept change touched may have been given by a dropped
+one, so its time is the oldest kept change's and it carries
+`since_at_or_before: true` (`level_since_at_or_before` for the level): the
+session held it at that time or earlier. Without a launch record and with no
+change to date it, the member is left out; read that as unknown. A change
+entry niwa can't read dates nothing.
+
+`level_since` dates the record's level. When the live ceiling narrows it
+(see [The live level](#the-live-level)), the answer's `level` and
+`level_source` follow the ceiling but `level_since` is still the record's,
+since niwa doesn't record when a ceiling was set.
+
+The plain answer adds the times only for a session somebody changed, so an
+unchanged session prints exactly what it printed before:
+
+```text
+level: strict from change, since 2026-12-15T19:00:00Z
+point merge-pr: decider person, author exclusion on (change); held since 2026-12-15T17:00:00Z
+```
+
+A point named after an authority the session holds gets `; held since <time>`,
+with ` or earlier` after a time from a trimmed history.
+
+#### Operations the gate table denies
+
+A workspace's `[gate]` table can map an operation to `deny` (see
+[gate-policy.md](gate-policy.md)), and the gate then refuses it whatever the
+session holds. A bound point named after an authority lists the gate
+operations that authority covers, and marks each the table denies:
+
+```json
+{
+  "point": "close-issue",
+  "decider": "session",
+  "author_exclusion": "off",
+  "source": "workspace",
+  "operations": [
+    {
+      "operation": "pr-close",
+      "decider": "session"
+    },
+    {
+      "operation": "issue-close",
+      "refused": true,
+      "source": "[gate.operations] issue-close",
+      "reason": "issue-close is mapped to deny"
+    }
+  ]
+}
+```
+
+The operations under a point are those the effective table maps to the
+point's authority, and those the built-in floor maps to it that the table
+maps to `deny`: `pr-merge` under `merge-pr`, `pr-close` and `issue-close`
+under `close-issue`, and `release-create`, `release-workflow` and `tag-push`
+under `cut-release`, unless the table moves one elsewhere. An operation the
+gate lets through carries the point's `decider`. A denied one carries
+`refused: true`, the table entry as its `source`, and as its `reason` the
+words the gate hook and `niwa gate explain` give when they refuse that
+command.
+
+A point with some operations denied keeps its own answer: the session still
+settles what's left. A point whose every operation is denied answers
+`refused: true`, `decider: person`, `author_exclusion: on`, with the denied
+operations' reasons as its `source`, joined by `; ` when there are several,
+since nothing under it can go through. The plain answer marks both:
+
+```text
+point close-issue: decider session, author exclusion off (workspace); refused issue-close (issue-close is mapped to deny)
+point merge-pr: refused, decider person, author exclusion on (pr-merge is mapped to deny)
+```
+
+`check` reads the table the way the gate does, from the instance's
+workspace, overlay and machine config. A workspace with no `[gate]` table
+gets the floor, which denies none of these, so its points list their
+operations and refuse nothing. A table that can't be read, such as one
+mapping an operation to a value the gate doesn't know, lists no operations
+and adds `"gate_table": "unreadable"` to the answer, and the plain answer a
+`gate table: unreadable, so no operation is listed` line; the points answer
+as they did before operations were listed, and the gate itself refuses
+every operation under such a table. Only a bound answer lists operations,
+and a point that names no authority, such as `teardown`, lists none.
+
+The listing reads the gate's policy; it changes nothing the gate decides.
 
 #### The dispatcher seat
 
