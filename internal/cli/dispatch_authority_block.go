@@ -56,15 +56,18 @@ func wakeDispatchID(v workerView) string {
 	return ""
 }
 
-// wakePermissionMode is the mode a woken worker runs with: the launch
-// record's, which the wake keeps, read from the store when the view holds no
-// record.
+// wakePermissionMode is the mode to render a woken worker's block with: the
+// launch record's mode, which the wake keeps, read from the store when the
+// view holds no record. It goes through the same accepted-modes check
+// `niwa authority check` applies, and renders as unknown wherever check's
+// answer would, so the block a wake sends and check agree.
 func wakePermissionMode(v workerView) string {
-	if v.Record != nil {
-		return v.Record.PermissionMode
+	var p authority.LaunchPermission
+	switch {
+	case v.Record != nil:
+		p = recordLaunchPermission(*v.Record)
+	case wakeDispatchID(v) != "":
+		p = launchPermission(v.Root, wakeDispatchID(v))
 	}
-	if id := wakeDispatchID(v); id != "" {
-		return launchPermission(v.Root, id).Mode
-	}
-	return ""
+	return authority.LaunchPermissionMode(p)
 }

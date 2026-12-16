@@ -274,13 +274,33 @@ func (p LaunchPermission) fields() (mode, source string) {
 	return p.Mode, PermissionSourceLaunchRecord
 }
 
+// PermissionModeIsUnknown says whether check calls a permission mode unknown:
+// no launch record was read, or the answer carries no mode. Check's line, the
+// block rendered from a check answer and the block a wake sends all decide
+// "unknown" through it, so they can't disagree.
+func PermissionModeIsUnknown(mode, source string) bool {
+	return source == PermissionSourceUnrecorded || mode == ""
+}
+
 // PermissionModeLine is the plain line check and show print for a bound
 // session's permission mode.
 func PermissionModeLine(mode, source string) string {
-	if source == PermissionSourceUnrecorded || mode == "" {
-		return "permission mode: unknown from " + PermissionSourceUnrecorded
+	if PermissionModeIsUnknown(mode, source) {
+		return "permission mode: " + PermissionModeUnknown
 	}
 	return "permission mode: " + mode + " from " + source
+}
+
+// LaunchPermissionMode is the mode to render a block with for p: check's own
+// mode for it ("none" when the launch passed none), or PermissionModeUnknown
+// wherever check says the mode is unknown. A wake, which renders from the
+// launch it keeps rather than from a check answer, passes this.
+func LaunchPermissionMode(p LaunchPermission) string {
+	mode, source := p.fields()
+	if PermissionModeIsUnknown(mode, source) {
+		return PermissionModeUnknown
+	}
+	return mode
 }
 
 // PermissionModeText is PermissionModeLine for a LaunchPermission.
