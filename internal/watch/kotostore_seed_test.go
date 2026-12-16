@@ -128,6 +128,11 @@ func TestKotoStore_DecideAcceptsOnlyTheSeed(t *testing.T) {
 	}
 	t.Run("other case", func(t *testing.T) {
 		s := testKotoStore(t)
+		// Remove the seed first: on a case-insensitive filesystem (macOS)
+		// Config.toml would otherwise open the read-only seed itself.
+		if err := os.Remove(filepath.Join(s.Live, KotoStoreSeedName)); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(s.Live, "Config.toml"), kotoStoreSeed, 0o400); err != nil {
 			t.Fatal(err)
 		}
