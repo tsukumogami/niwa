@@ -92,6 +92,24 @@ func TestResolveSessionTargetRefusesAMappingWithNoDispatchIDBesideAnUncheckedRec
 	tgtWantUnchecked(t, err, "stop", tgtGamma.dispatchID, "mode is 0644")
 }
 
+// A session record joins its launch record by session id before dispatch id,
+// so a failing record may be a session's own even when its file name isn't
+// the dispatch id the session record holds. A session with a session record
+// and no launch record that passes its checks refuses naming the failing
+// records, as main refused it on the second read of the record it joined.
+func TestResolveSessionTargetRefusesAMappingThatMayJoinAnUncheckedRecordBySessionID(t *testing.T) {
+	root := canonicalTempDir(t)
+	mapped := tgtAlpha
+	mapped.withLaunch = false
+	joined := tgtGamma
+	joined.sessionID = tgtAlpha.sessionID
+	tgtSeed(t, root, mapped, joined)
+	tgtChmodLaunch(t, root, joined, 0o644)
+
+	_, err := resolveSessionTarget(root, "cleanup", tgtAlpha.instanceName)
+	tgtWantUnchecked(t, err, "cleanup", joined.dispatchID, "mode is 0644")
+}
+
 // An argument that is a failing record's dispatch id refuses naming that
 // record even when another session's identifier is the same word, as it did
 // when the listing read the record and found the two ambiguous.
