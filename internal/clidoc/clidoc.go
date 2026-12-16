@@ -105,12 +105,21 @@ func Kinds() []string {
 // Session is the identity of one session, the same eight fields in every
 // document that describes a session. A field niwa doesn't know is left out,
 // never guessed or sent empty. Fill it field by field from values that passed
-// Clean and their format check; never by copying a record.
+// Clean and their format check; never by copying a record. CurrentName and
+// HeldForPerson are not among the eight: only the documents named on them
+// fill them.
 type Session struct {
-	DispatchID    string `json:"dispatch_id,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	ShortID       string `json:"short_id,omitempty"`
-	SessionName   string `json:"session_name,omitempty"`
+	DispatchID  string `json:"dispatch_id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	ShortID     string `json:"short_id,omitempty"`
+	SessionName string `json:"session_name,omitempty"`
+	// CurrentName is the session's name as its agent records it now, which
+	// a person may have changed since dispatch (Claude Code's /rename);
+	// SessionName stays the dispatch-time name. Only niwa sessions fills it,
+	// from the session's Claude Code job entry, and leaves it out when that
+	// entry is gone or can't be read, holds no usable name, or the agent
+	// keeps no such name. It is never filled from SessionName.
+	CurrentName   string `json:"current_name,omitempty"`
 	InstanceName  string `json:"instance_name,omitempty"`
 	InstancePath  string `json:"instance_path,omitempty"`
 	WorkspaceRoot string `json:"workspace_root,omitempty"`
