@@ -101,7 +101,7 @@ func TestMergeDeclaredPlugins_RefusesALinkedCopy(t *testing.T) {
 			listed := tc.copyPath(t, inst)
 			plugins := []workspace.LaunchPlugin{{Name: tc.plugin, Root: listed}}
 			if tc.plugin != "niwa" {
-				niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+				niwa := niwaOwnTestTree(t, inst)
 				plugins = append(plugins, workspace.LaunchPlugin{Name: "niwa", Root: niwa})
 			}
 			writeDeclaredTestList(t, inst, plugins, nil)
@@ -167,7 +167,7 @@ func TestMergeDeclaredPlugins_RealDirectoryInTheInstance(t *testing.T) {
 			}
 			hostStoreRelease(t, inst)
 			demo := envTestPluginDir(t, inst, tc.rel, "demo")
-			niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+			niwa := niwaOwnTestTree(t, inst)
 			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
 
 			got, err := mergeDeclaredPlugins(nil, inst, map[string]bool{"mkt": true})
@@ -187,7 +187,7 @@ func TestMergeDeclaredPlugins_RealDirectoryInTheInstance(t *testing.T) {
 // and resume and retask check it again as it stands then.
 func TestMergeDeclaredPlugins_LaunchesTheListedPath(t *testing.T) {
 	inst := copyTestInstance(t)
-	niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+	niwa := niwaOwnTestTree(t, inst)
 	listed, _ := linkedDeclaredCopy(t, inst, hostStoreRelease(t, inst))
 	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: listed}, {Name: "niwa", Root: niwa}}, nil)
 
@@ -202,12 +202,14 @@ func TestMergeDeclaredPlugins_LaunchesTheListedPath(t *testing.T) {
 
 // TestMergeDeclaredPlugins_NiwaOwnTree checks niwa's own tree, which apply
 // extracts into the instance at .niwa/plugin/niwa, is still launched from
-// there, and that the exemption covers that path only: the same tree reached
-// through a link to elsewhere in the instance is refused.
+// there while it holds the tree this niwa embeds, and that the exemption
+// covers that path only: the same tree reached through a link to elsewhere in
+// the instance is refused, and so is the tree at its own path once anything
+// in it differs from the embed.
 func TestMergeDeclaredPlugins_NiwaOwnTree(t *testing.T) {
 	t.Run("at the path apply extracts it to", func(t *testing.T) {
 		inst := copyTestInstance(t)
-		niwa := envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
+		niwa := niwaOwnTestTree(t, inst)
 		writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, nil)
 
 		got, err := mergeDeclaredPlugins(nil, inst, nil)
@@ -218,6 +220,42 @@ func TestMergeDeclaredPlugins_NiwaOwnTree(t *testing.T) {
 			t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, []string{niwa})
 		}
 	})
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, niwa string)
+		want  string
+	}{
+		{"with a skill edited", func(t *testing.T, niwa string) {
+			if err := os.WriteFile(filepath.Join(niwa, niwaOwnTestSkill), []byte("planted\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, filepath.ToSlash(niwaOwnTestSkill) + " was changed"},
+		{"with a hooks file added", func(t *testing.T, niwa string) {
+			if err := os.MkdirAll(filepath.Join(niwa, "hooks"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(niwa, "hooks", "hooks.json"), []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "hooks is not part of niwa's own plugin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := copyTestInstance(t)
+			niwa := niwaOwnTestTree(t, inst)
+			tc.spoil(t, niwa)
+			writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "niwa", Root: niwa}}, nil)
+
+			got, err := mergeDeclaredPlugins(nil, inst, nil)
+			if err == nil {
+				t.Fatalf("mergeDeclaredPlugins launched a changed copy of niwa's own plugin: %q", got.PluginDirs)
+			}
+			for _, want := range []string{declaredPluginsErrorPrefix, `plugin "niwa"`, tc.want, "niwa apply"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
 	t.Run("linked to elsewhere in the instance", func(t *testing.T) {
 		inst := copyTestInstance(t)
 		if err := os.MkdirAll(filepath.Join(inst, ".niwa", "plugin"), 0o755); err != nil {

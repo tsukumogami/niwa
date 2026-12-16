@@ -122,7 +122,7 @@ After a dispatch with an environment, resume and retask refuse with:
 
 | Reason | Given by | When |
 |---|---|---|
-| `environment-unusable` | resume, retask | A recorded PATH or plugin directory no longer passes the checks above. Nothing is restored, launched, stopped or woken. |
+| `environment-unusable` | resume, retask | A recorded PATH or plugin directory no longer passes the checks above, or niwa's own plugin copy differs from the tree this niwa carries (see below). Nothing is restored, launched, stopped or woken, except a retask whose second check, after the stop, refuses: that worker stays stopped. |
 | `invalid-record` | resume, retask | A recorded PATH or plugin directory is one dispatch would have refused by its shape (empty, relative, holding `:` or a control character, or repeated in its list), the recorded `PATH` isn't exactly the recorded directories, `:`, and the recorded base `PATH`, or a record with no `environment` object carries a `PATH` the workspace's `[session.dispatch_env]` doesn't pass. |
 | `options-drift` | retask | Before the stop, the saved `--plugin-dir` values carry one more directory than the record, one fewer, a different one, or the recorded ones in another order, or a record with no `environment` object has a saved `--plugin-dir`. |
 | `woke-with-drift` | retask | The same mismatch, found in the options the wake saved. The worker is stopped again. |
@@ -234,7 +234,33 @@ fetched into the instance as a real directory. A plugin named `niwa` is held to
 more: inside the instance it passes only as niwa's own tree, the real
 directory apply extracts at `.niwa/plugin/niwa`, so a `niwa` copy anywhere
 else in the instance, or that tree replaced by a link, is refused. The checks
-after that run on the resolved directory. A staged `niwa watch` document
+after that run on the resolved directory.
+
+niwa's own tree is also compared, file for file, with the tree the running
+niwa binary carries. The worker can write its instance, so the tree's place
+says nothing about what's in it; and a manifest, hash or second copy kept on
+disk would be the worker's to rewrite along with the tree, since a worker with
+its permissions bypassed can write the home directory too. What the binary
+carries is the one reference the worker can't change. Every file the binary
+carries has to be there as a regular file with the same bytes and no execute
+bit, every directory a real directory, with no link anywhere in the tree and
+nothing the binary doesn't carry. No link is followed while comparing. An
+edited skill, a removed file, an added skill, script or hooks file, a link
+added or swapped in for a file or directory, a FIFO, or a file made executable
+all refuse with `environment-unusable`. Only the execute bit is compared, not
+the whole mode, since the umask apply runs under decides the rest. The
+message names what differs, the first three paths and a count of the rest, for
+example:
+
+```text
+plugin "niwa": its copy "/path/to/instance/.niwa/plugin/niwa" differs from niwa's own plugin as this niwa carries it: skills/migrate-config/SKILL.md was changed. Something changed it after apply placed it there, or a different niwa placed it; niwa apply in the instance puts niwa's own copy back
+```
+
+Apply leaves a tree that matches alone and extracts the tree again, in place,
+when anything in it differs, so `niwa apply` is the way back. The same message
+appears after a niwa upgrade for an instance not applied since: the tree is
+the old niwa's, and resume and retask refuse until apply puts the new one in
+place. A staged `niwa watch` document
 session's plugin copy goes through the same check, with its koto stores
 counted as writable too and a real directory in the instance refused as well;
 that session is launched with the resolved directory.
@@ -262,8 +288,12 @@ under the instance or the workspace root's managed copies gets the declared
 copy check above again, on wherever it resolves at that moment. So a declared
 copy removed after the dispatch, or one whose link now leads into the instance
 or out of the host plugin store, refuses them with `environment-unusable`
-before anything is stopped or woken. niwa's own copy lives in the instance, so
-a resume of a destroyed instance is refused the same way.
+before anything is stopped or woken, and so does niwa's own copy once it
+differs from the tree this niwa carries. A live worker can still write its
+instance until it is stopped, so retask runs the same check again after the
+stop settles and before the wake; a change made in between refuses the wake,
+and the message says the worker was stopped. niwa's own copy lives in the
+instance, so a resume of a destroyed instance is refused the same way.
 
 A Codex worker and a `niwa watch` review session get no declared plugins and
 aren't refused over them.
