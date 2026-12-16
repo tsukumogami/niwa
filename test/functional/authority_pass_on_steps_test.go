@@ -1,11 +1,13 @@
 package functional
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -19,6 +21,12 @@ func registerAuthorityPassOnSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the first dispatch's root copy carries the pass-on right "([^"]*)" and an empty grant$`, theFirstDispatchsRootCopyCarriesThePassOnRight)
 	ctx.Step(`^the check is bound with "([^"]*)" granted from exactly "([^"]*)" and point "([^"]*)" decided by "([^"]*)"$`, theCheckIsBoundWithGrant)
 	ctx.Step(`^the check is bound with an empty grant and point "([^"]*)" decided by "([^"]*)" with author exclusion "([^"]*)" and a source ending in "([^"]*)"$`, theCheckIsBoundWithEmptyGrant)
+	ctx.Step(`^I note the last dispatch's authority record files$`, iNoteTheLastDispatchsAuthorityRecordFiles)
+	ctx.Step(`^the last dispatch's authority record files are unchanged$`, theLastDispatchsAuthorityRecordFilesAreUnchanged)
+	ctx.Step(`^the shown history is a person giving the pass-on right "([^"]*)" and then taking it away$`, theShownHistoryGivesAndTakesAwayTheRight)
+	ctx.Step(`^the pass-on right "([^"]*)" is written into the first dispatch's instance copy only$`, thePassOnRightIsWrittenIntoTheInstanceCopyOnly)
+	ctx.Step(`^the first dispatch's root copy loses its pass-on right$`, theFirstDispatchsRootCopyLosesItsPassOnRight)
+	ctx.Step(`^the last dispatch's lineage entry can't be read$`, theLastDispatchsLineageEntryCantBeRead)
 }
 
 // passOnCheckDoc is the part of a niwa.authority.check/v1 document the
@@ -132,4 +140,218 @@ func theFirstDispatchsRootCopyCarriesThePassOnRight(ctx context.Context, authori
 		return fmt.Errorf("want an empty grant, the root copy holds\n%s", data)
 	}
 	return nil
+}
+
+// lastDispatchRecordFiles are the last dispatch's two record copies: the
+// instance's and the workspace root's.
+func lastDispatchRecordFiles(s *testState) ([]string, error) {
+	id, err := lastDispatchID(s)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json"),
+		filepath.Join(s.workspaceRoot, ".niwa-lineage-authority", id+".json"),
+	}, nil
+}
+
+func iNoteTheLastDispatchsAuthorityRecordFiles(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	paths, err := lastDispatchRecordFiles(s)
+	if err != nil {
+		return err
+	}
+	s.authorityChangeNoted = map[string][]byte{}
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		s.authorityChangeNoted[p] = data
+	}
+	return nil
+}
+
+func theLastDispatchsAuthorityRecordFilesAreUnchanged(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	if len(s.authorityChangeNoted) == 0 {
+		return fmt.Errorf("no record files were noted")
+	}
+	for p, before := range s.authorityChangeNoted {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(data, before) {
+			return fmt.Errorf("%s changed:\n%s\nwas\n%s", p, data, before)
+		}
+	}
+	return nil
+}
+
+// theShownHistoryGivesAndTakesAwayTheRight reads the last niwa authority
+// show --json document: two history entries, both a person's at a
+// terminal with a time, the first giving the right and the second taking
+// it away.
+func theShownHistoryGivesAndTakesAwayTheRight(ctx context.Context, authority string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	if s.exitCode != 0 {
+		return fmt.Errorf("show exited %d\n%s%s", s.exitCode, s.stdout, s.stderr)
+	}
+	var doc struct {
+		Change *struct {
+			History []struct {
+				At string `json:"at"`
+				By struct {
+					Kind string `json:"kind"`
+				} `json:"by"`
+				Via           string   `json:"via"`
+				PassOnAdded   []string `json:"pass_on_added"`
+				PassOnRemoved []string `json:"pass_on_removed"`
+			} `json:"history"`
+		} `json:"change"`
+	}
+	if err := json.Unmarshal([]byte(s.stdout), &doc); err != nil || doc.Change == nil {
+		return fmt.Errorf("show printed no change member (%v)\n%s", err, s.stdout)
+	}
+	h := doc.Change.History
+	if len(h) != 2 {
+		return fmt.Errorf("want 2 history entries\n%s", s.stdout)
+	}
+	for _, e := range h {
+		if e.By.Kind != "person" || e.Via != "terminal" || e.At == "" {
+			return fmt.Errorf("want each entry a person's at a terminal with a time\n%s", s.stdout)
+		}
+	}
+	want := []string{authority}
+	if !slices.Equal(h[0].PassOnAdded, want) || len(h[0].PassOnRemoved) != 0 ||
+		!slices.Equal(h[1].PassOnRemoved, want) || len(h[1].PassOnAdded) != 0 {
+		return fmt.Errorf("want the right to %s given then taken away\n%s", authority, s.stdout)
+	}
+	return nil
+}
+
+// firstDispatchRecordFiles are the first dispatch's instance copy and root
+// copy.
+func firstDispatchRecordFiles(s *testState) (string, string, error) {
+	if s.authority.firstInstance == "" {
+		return "", "", fmt.Errorf("no first dispatch is kept")
+	}
+	inst := filepath.Join(s.authority.firstInstance, ".niwa", "authority.json")
+	data, err := os.ReadFile(inst)
+	if err != nil {
+		return "", "", err
+	}
+	var rec struct {
+		DispatchID string `json:"dispatch_id"`
+	}
+	if err := json.Unmarshal(data, &rec); err != nil || rec.DispatchID == "" {
+		return "", "", fmt.Errorf("no dispatch id in the first dispatch's record (%v)", err)
+	}
+	return inst, filepath.Join(s.workspaceRoot, ".niwa-lineage-authority", rec.DispatchID+".json"), nil
+}
+
+// rewriteFile replaces path's content, keeping its mode.
+func rewriteFile(path string, data []byte) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, info.Mode().Perm())
+}
+
+// thePassOnRightIsWrittenIntoTheInstanceCopyOnly adds a pass_on member to
+// the first dispatch's instance copy, the way the session it holds could,
+// leaving the workspace root's copy without one.
+func thePassOnRightIsWrittenIntoTheInstanceCopyOnly(ctx context.Context, authority string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	inst, root, err := firstDispatchRecordFiles(s)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(inst)
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(data, []byte(`"pass_on"`)) {
+		return fmt.Errorf("the instance copy already carries a pass_on member\n%s", data)
+	}
+	i := bytes.IndexByte(data, '{')
+	if i < 0 {
+		return fmt.Errorf("the instance copy isn't an object\n%s", data)
+	}
+	member := fmt.Sprintf(`"pass_on": [{"authority": %q, "since": "2026-12-16T00:00:00Z"}],`, authority)
+	edited := append(append(append([]byte{}, data[:i+1]...), member...), data[i+1:]...)
+	if err := rewriteFile(inst, edited); err != nil {
+		return err
+	}
+	rootData, err := os.ReadFile(root)
+	if err != nil {
+		return err
+	}
+	if bytes.Contains(rootData, []byte(`"pass_on"`)) {
+		return fmt.Errorf("the root copy carries a pass_on member\n%s", rootData)
+	}
+	return nil
+}
+
+var passOnMember = regexp.MustCompile(`"pass_on":\s*\[[^\]]*\]`)
+
+// theFirstDispatchsRootCopyLosesItsPassOnRight empties the pass_on member
+// of the first dispatch's workspace-root copy, leaving its instance copy
+// still carrying the right.
+func theFirstDispatchsRootCopyLosesItsPassOnRight(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	inst, root, err := firstDispatchRecordFiles(s)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(root)
+	if err != nil {
+		return err
+	}
+	if !passOnMember.Match(data) {
+		return fmt.Errorf("the root copy carries no pass_on member\n%s", data)
+	}
+	if err := rewriteFile(root, passOnMember.ReplaceAll(data, []byte(`"pass_on": []`))); err != nil {
+		return err
+	}
+	instData, err := os.ReadFile(inst)
+	if err != nil {
+		return err
+	}
+	if m := passOnMember.Find(instData); m == nil || bytes.Equal(bytes.Join(bytes.Fields(m), nil), []byte(`"pass_on":[]`)) {
+		return fmt.Errorf("the instance copy no longer carries the right\n%s", instData)
+	}
+	return nil
+}
+
+// theLastDispatchsLineageEntryCantBeRead overwrites the last dispatch's
+// lineage entry with bytes that aren't an entry, so its dispatchers can't
+// be established.
+func theLastDispatchsLineageEntryCantBeRead(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	path, err := lastLineageEntryPath(s)
+	if err != nil {
+		return err
+	}
+	return rewriteFile(path, []byte("not a lineage entry\n"))
 }

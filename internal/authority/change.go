@@ -77,6 +77,10 @@ type HistoryEntry struct {
 	Removed []Authority // R3 order
 	Level   *LevelMove  // nil when the level didn't move
 	Reason  string      // empty when none was given
+	// PassOnAdded and PassOnRemoved are the pass-on right the change gave
+	// and took away, in R3 order; written only when non-empty.
+	PassOnAdded   []Authority
+	PassOnRemoved []Authority
 
 	// Unreadable marks an entry this build couldn't read; only raw is
 	// meaningful then.
@@ -123,6 +127,10 @@ type ChangeRequest struct {
 	Remove []Authority
 	Level  *Level
 	Reason string
+	// AddPassOn and RemovePassOn give and take away the pass-on right (the
+	// record's pass_on member). Either is a change on its own.
+	AddPassOn    []Authority
+	RemovePassOn []Authority
 
 	// Held is what the session holds now, as the live resolver reads it
 	// (CurrentGrant under the policy and the dispatcher caps). When it is
@@ -153,8 +161,9 @@ func ValidReason(reason string) bool {
 // Apply applies req to rec as one change made by by at at, and re-projects
 // the top level. It returns the history entry it appended, or ErrNoChange,
 // with rec untouched, when nothing would change: every addition is already
-// held, every removal already not held, and the level, if asked for, is the
-// level the record holds.
+// held, every removal already not held, the level, if asked for, is the
+// level the record holds, and the pass-on right it would give is already
+// carried and the one it would take away already isn't (PassOnDelta).
 //
 // What counts as held is Delta's rule. Adding an authority the session
 // holds through a role therefore changes nothing. Removing one the session
@@ -176,7 +185,7 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	if !ValidReason(req.Reason) {
 		return HistoryEntry{}, fmt.Errorf("the reason must be one line of at most %d characters with no control character", MaxReasonRunes)
 	}
-	for _, list := range [][]Authority{req.Add, req.Remove} {
+	for _, list := range [][]Authority{req.Add, req.Remove, req.AddPassOn, req.RemovePassOn} {
 		for _, a := range list {
 			if !a.Known() {
 				return HistoryEntry{}, fmt.Errorf("unknown authority %s", quote(string(a)))
@@ -188,11 +197,17 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 			return HistoryEntry{}, fmt.Errorf("authority %s is both added and removed", quote(string(a)))
 		}
 	}
+	for _, a := range req.AddPassOn {
+		if containsAuthority(req.RemovePassOn, a) {
+			return HistoryEntry{}, fmt.Errorf("the right to pass on %s is both given and taken away", quote(string(a)))
+		}
+	}
 	if req.Level != nil && (*req.Level < Autonomous || *req.Level > Strict) {
 		return HistoryEntry{}, errors.New("unknown level")
 	}
 	added, removed, move := Delta(*rec, req)
-	if len(added) == 0 && len(removed) == 0 && move == nil {
+	passAdded, passRemoved := PassOnDelta(*rec, req)
+	if len(added) == 0 && len(removed) == 0 && move == nil && len(passAdded) == 0 && len(passRemoved) == 0 {
 		return HistoryEntry{}, ErrNoChange
 	}
 
@@ -212,6 +227,9 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 		Removed: removed,
 		Level:   move,
 		Reason:  req.Reason,
+
+		PassOnAdded:   passAdded,
+		PassOnRemoved: passRemoved,
 	}
 	c.History = append(c.History, entry)
 	if over := len(c.History) - MaxHistory; over > 0 {
@@ -228,8 +246,54 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	if move != nil {
 		rec.Level, rec.LevelSource = move.To, LayerChange
 	}
+	if len(passAdded) > 0 || len(passRemoved) > 0 {
+		rec.PassOn = applyPassOn(rec.PassOn, passAdded, passRemoved, entry.At)
+	}
 	project(rec)
 	return entry, nil
+}
+
+// PassOnDelta is the pass-on half of what req would change in rec: the
+// authorities it would give the right to pass on that rec's pass_on member
+// doesn't name, and those it would take away that it does, each in R3 order.
+// The member read is the record's own; the change command reads it from the
+// workspace-root copy, the one copy the right counts from.
+func PassOnDelta(rec Record, req ChangeRequest) (added, removed []Authority) {
+	carried := PassOnAuthorities(rec.PassOn)
+	added, removed = []Authority{}, []Authority{}
+	for _, a := range knownAuthorities {
+		switch {
+		case containsAuthority(req.AddPassOn, a) && !containsAuthority(carried, a):
+			added = append(added, a)
+		case containsAuthority(req.RemovePassOn, a) && containsAuthority(carried, a):
+			removed = append(removed, a)
+		}
+	}
+	return added, removed
+}
+
+// applyPassOn is the pass_on member after giving added and taking away
+// removed, in R3 order. An entry kept keeps its since; one given takes at.
+// A member emptied by a removal is written as [], non-nil.
+func applyPassOn(entries []PassOnEntry, added, removed []Authority, at time.Time) []PassOnEntry {
+	since := at.UTC().Format(time.RFC3339)
+	out := []PassOnEntry{}
+	for _, a := range knownAuthorities {
+		if containsAuthority(removed, a) {
+			continue
+		}
+		if containsAuthority(added, a) {
+			out = append(out, PassOnEntry{Authority: a, Since: since})
+			continue
+		}
+		for _, e := range entries {
+			if e.Authority == a {
+				out = append(out, e)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Delta is what req would change in rec: the additions the session doesn't
@@ -595,6 +659,12 @@ func noticeLine(e HistoryEntry) string {
 	if e.Level != nil {
 		parts = append(parts, fmt.Sprintf("level %s -> %s", e.Level.From, e.Level.To))
 	}
+	if len(e.PassOnAdded) > 0 {
+		parts = append(parts, "gave the right to pass on "+joinAuthorities(e.PassOnAdded)+" to the sessions you dispatch, without holding it")
+	}
+	if len(e.PassOnRemoved) > 0 {
+		parts = append(parts, "took away the right to pass on "+joinAuthorities(e.PassOnRemoved))
+	}
 	who := "a person at a terminal"
 	if e.By.Kind == ActorSession {
 		who = fmt.Sprintf("session %s (dispatch %s), the session that dispatched this one", e.By.SessionID, e.By.DispatchID)
@@ -733,6 +803,9 @@ type entryJSON struct {
 	Removed []string       `json:"removed"`
 	Level   *levelMoveJSON `json:"level,omitempty"`
 	Reason  string         `json:"reason,omitempty"`
+
+	PassOnAdded   []string `json:"pass_on_added,omitempty"`
+	PassOnRemoved []string `json:"pass_on_removed,omitempty"`
 }
 
 // MarshalJSON writes the entry as the record's history holds it: as stored
@@ -750,6 +823,15 @@ func (e HistoryEntry) marshal() (json.RawMessage, error) {
 		Added:   authorityNames(e.Added),
 		Removed: authorityNames(e.Removed),
 		Reason:  e.Reason,
+
+		PassOnAdded:   authorityNames(e.PassOnAdded),
+		PassOnRemoved: authorityNames(e.PassOnRemoved),
+	}
+	if len(doc.PassOnAdded) == 0 {
+		doc.PassOnAdded = nil
+	}
+	if len(doc.PassOnRemoved) == 0 {
+		doc.PassOnRemoved = nil
 	}
 	if e.By.Kind == ActorSession {
 		doc.By.SessionID, doc.By.DispatchID = e.By.SessionID, e.By.DispatchID
@@ -971,6 +1053,22 @@ func parseEntry(raw json.RawMessage) HistoryEntry {
 	if r, ok := m["reason"]; ok {
 		if e.Reason, err = asString(r); err != nil || !ValidReason(e.Reason) {
 			return bad
+		}
+	}
+	for key, dst := range map[string]*[]Authority{"pass_on_added": &e.PassOnAdded, "pass_on_removed": &e.PassOnRemoved} {
+		raw, ok := m[key]
+		if !ok {
+			continue
+		}
+		names, err := asStrings(raw)
+		if err != nil {
+			return bad
+		}
+		for _, n := range names {
+			if !ValidName(n) {
+				return bad
+			}
+			*dst = append(*dst, Authority(n))
 		}
 	}
 	return e

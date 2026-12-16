@@ -22,6 +22,8 @@ const (
 	authorityChangeSessionFlag   = "session"
 	authorityChangeAddFlag       = "add"
 	authorityChangeRemoveFlag    = "remove"
+	authorityChangeAddPassOnFlag = "add-pass-on"
+	authorityChangeRmPassOnFlag  = "remove-pass-on"
 	authorityChangeLevelFlag     = "level"
 	authorityChangeReasonFlag    = "reason"
 	authorityChangeWorkspaceFlag = "workspace"
@@ -43,7 +45,7 @@ func init() {
 // command with its own flag state, so a test can run it more than once.
 func newAuthorityChangeCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "change --session <target> [--add <authority,...>] [--remove <authority,...>] [--level <level>] [--reason <text>] [--workspace <root-or-name>] [--json]",
+		Use:   "change --session <target> [--add <authority,...>] [--remove <authority,...>] [--add-pass-on <authority,...>] [--remove-pass-on <authority,...>] [--level <level>] [--reason <text>] [--workspace <root-or-name>] [--json]",
 		Short: "Change a running dispatched session's authority and tell it",
 		Long: `Add or remove authorities, or move the level, of a dispatched session while
 it runs, and tell the session in its own transcript.
@@ -54,9 +56,18 @@ workspace --workspace names or the working directory's. Only a session niwa
 dispatch started has an authority record; any other is refused with
 not-dispatched. --add and --remove each take an authority name, or a comma
 list of them, and may be given more than once; --level takes autonomous,
-supervised or strict. At least one of the three is required, and naming one
-authority both to add and to remove is a usage error. --reason is one line of
-at most 200 characters, shown to the session as the changer's words.
+supervised or strict. --add-pass-on and --remove-pass-on take authorities the
+same way and give or take away the pass-on right: the right to grant an
+authority to the sessions this session dispatches, without holding it. At
+least one of the five is required, and naming one authority both to add and
+to remove (or both to --add-pass-on and to --remove-pass-on) is a usage
+error. --reason is one line of at most 200 characters, shown to the session
+as the changer's words.
+
+The pass-on right counts only as the workspace root's copy of the record
+carries it, and it is read live: taking it away reaches every session this
+one dispatched with the authority on that session's next read, with nothing
+written to it.
 
 A removal holds against every source: the --grant the session was dispatched
 with, a role, the root share or an earlier change. A later config edit that
@@ -116,6 +127,8 @@ delivered; 1 a refusal; 2 usage.`,
 	cmd.Flags().String(authorityChangeSessionFlag, "", "the session whose authority to change")
 	cmd.Flags().StringArray(authorityChangeAddFlag, nil, "an authority to add, or a comma list of them; repeatable")
 	cmd.Flags().StringArray(authorityChangeRemoveFlag, nil, "an authority to remove, or a comma list of them; repeatable")
+	cmd.Flags().StringArray(authorityChangeAddPassOnFlag, nil, "an authority the session may grant to the sessions it dispatches without holding it, or a comma list of them; repeatable")
+	cmd.Flags().StringArray(authorityChangeRmPassOnFlag, nil, "an authority whose pass-on right to take away, or a comma list of them; repeatable")
 	cmd.Flags().String(authorityChangeLevelFlag, "", "the level to move the session to: autonomous, supervised or strict")
 	cmd.Flags().String(authorityChangeReasonFlag, "", "why, in one line the session is shown")
 	cmd.Flags().StringP(authorityChangeWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
@@ -193,6 +206,10 @@ func printInstanceCopy(out io.Writer, d *instanceCopyDoc) {
 type authorityChangedDoc struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
+	// PassOnAdded and PassOnRemoved are left out when the change gave or
+	// took away no pass-on right.
+	PassOnAdded   []string `json:"pass_on_added,omitempty"`
+	PassOnRemoved []string `json:"pass_on_removed,omitempty"`
 	// LevelFrom and LevelTo are left out when the level didn't move.
 	LevelFrom string `json:"level_from,omitempty"`
 	LevelTo   string `json:"level_to,omitempty"`
@@ -242,6 +259,14 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 	if len(flags.removes) > 0 {
 		request[authorityChangeRemoveFlag] = fmt.Sprint(flags.removes)
 	}
+	flags.addPassOn, _ = cmd.Flags().GetStringArray(authorityChangeAddPassOnFlag)
+	if len(flags.addPassOn) > 0 {
+		request[authorityChangeAddPassOnFlag] = fmt.Sprint(flags.addPassOn)
+	}
+	flags.removePassOn, _ = cmd.Flags().GetStringArray(authorityChangeRmPassOnFlag)
+	if len(flags.removePassOn) > 0 {
+		request[authorityChangeRmPassOnFlag] = fmt.Sprint(flags.removePassOn)
+	}
 	flags.level, _ = cmd.Flags().GetString(authorityChangeLevelFlag)
 	flags.levelSet = cmd.Flags().Changed(authorityChangeLevelFlag)
 	if flags.levelSet {
@@ -263,10 +288,11 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 
 // authorityChangeFlags is what the command line asks to change, as given.
 type authorityChangeFlags struct {
-	adds, removes []string
-	level         string
-	levelSet      bool
-	reason        string
+	adds, removes           []string
+	addPassOn, removePassOn []string
+	level                   string
+	levelSet                bool
+	reason                  string
 }
 
 func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, targetSet bool, target string, flags authorityChangeFlags, wsSet bool, wsValue string) error {
@@ -334,7 +360,8 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 			r.Held = authority.HeldAuthorities(grants.grant(*rec))
 		}
 		added, removed, move := authority.Delta(*rec, r)
-		if len(added) == 0 && len(removed) == 0 && move == nil {
+		passAdded, passRemoved := authority.PassOnDelta(*rec, r)
+		if len(added) == 0 && len(removed) == 0 && move == nil && len(passAdded) == 0 && len(passRemoved) == 0 {
 			return authority.ErrNoChange
 		}
 		if len(added) > 0 || (move != nil && move.To < move.From) {
@@ -394,6 +421,12 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 
 	added, removed := authorityNameList(entry.Added), authorityNameList(entry.Removed)
 	doc.Changed = &authorityChangedDoc{Added: added, Removed: removed}
+	if len(entry.PassOnAdded) > 0 {
+		doc.Changed.PassOnAdded = authorityNameList(entry.PassOnAdded)
+	}
+	if len(entry.PassOnRemoved) > 0 {
+		doc.Changed.PassOnRemoved = authorityNameList(entry.PassOnRemoved)
+	}
 	if entry.Level != nil {
 		doc.Changed.LevelFrom, doc.Changed.LevelTo = entry.Level.From.String(), entry.Level.To.String()
 	}
@@ -406,6 +439,12 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		}
 		for _, x := range removed {
 			fmt.Fprintf(out, "removed %s\n", x)
+		}
+		for _, x := range doc.Changed.PassOnAdded {
+			fmt.Fprintf(out, "pass-on added %s\n", x)
+		}
+		for _, x := range doc.Changed.PassOnRemoved {
+			fmt.Fprintf(out, "pass-on removed %s\n", x)
 		}
 		if entry.Level != nil {
 			fmt.Fprintf(out, "level %s -> %s\n", entry.Level.From, entry.Level.To)
@@ -519,8 +558,8 @@ func parseAuthorityChangeFlags(targetSet bool, target string, flags authorityCha
 	if wsSet && wsValue == "" {
 		return req, usage("--%s needs a workspace root or name", authorityChangeWorkspaceFlag)
 	}
-	if len(flags.adds) == 0 && len(flags.removes) == 0 && !flags.levelSet {
-		return req, usage("one of --%s, --%s or --%s is required", authorityChangeAddFlag, authorityChangeRemoveFlag, authorityChangeLevelFlag)
+	if len(flags.adds) == 0 && len(flags.removes) == 0 && len(flags.addPassOn) == 0 && len(flags.removePassOn) == 0 && !flags.levelSet {
+		return req, usage("one of --%s, --%s, --%s, --%s or --%s is required", authorityChangeAddFlag, authorityChangeRemoveFlag, authorityChangeAddPassOnFlag, authorityChangeRmPassOnFlag, authorityChangeLevelFlag)
 	}
 	parse := func(flag string, raw []string) ([]authority.Authority, error) {
 		if len(raw) == 0 {
@@ -547,10 +586,23 @@ func parseAuthorityChangeFlags(targetSet bool, target string, flags authorityCha
 	if req.Remove, err = parse(authorityChangeRemoveFlag, flags.removes); err != nil {
 		return req, err
 	}
+	if req.AddPassOn, err = parse(authorityChangeAddPassOnFlag, flags.addPassOn); err != nil {
+		return req, err
+	}
+	if req.RemovePassOn, err = parse(authorityChangeRmPassOnFlag, flags.removePassOn); err != nil {
+		return req, err
+	}
 	for _, a := range req.Add {
 		for _, r := range req.Remove {
 			if a == r {
 				return req, usage("authority %s is named both to --%s and to --%s", a, authorityChangeAddFlag, authorityChangeRemoveFlag)
+			}
+		}
+	}
+	for _, a := range req.AddPassOn {
+		for _, r := range req.RemovePassOn {
+			if a == r {
+				return req, usage("authority %s is named both to --%s and to --%s", a, authorityChangeAddPassOnFlag, authorityChangeRmPassOnFlag)
 			}
 		}
 	}
