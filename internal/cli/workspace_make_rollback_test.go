@@ -251,9 +251,7 @@ func TestRegistryUndoTakesOutOnlyItsOwnEntry(t *testing.T) {
 			}
 			cfg.SetRegistryEntry("third", config.RegistryEntry{Root: "/srv/third", Source: "/srv/third/.niwa/workspace.toml"})
 			cfg.SetRegistryEntry("acme", config.RegistryEntry{Root: c.root, Source: entry.Source})
-			if err := config.SaveGlobalConfig(cfg); err != nil {
-				t.Fatal(err)
-			}
+			seedGlobalConfig(t, cfg)
 
 			if err := rb.registry.undo(); err != nil {
 				t.Fatalf("undo: %v", err)
