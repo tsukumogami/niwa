@@ -96,6 +96,13 @@ first one goes, stops destroy with the path named.
 --force never wipes the workspace: without an instance name at the workspace
 root it refuses and points at --workspace.
 
+Once the workspace root is gone, a whole-workspace destroy (--workspace, or
+destroy at the root of a workspace with no instances) removes every
+[registry.<name>] entry in the niwa config whose root is that workspace, and
+no other: the rest of the file keeps its bytes. If the config can't be
+updated, destroy warns and leaves the entry; niwa config unset registry
+<name> removes it. A destroy that keeps the root keeps its entries.
+
 Destroying an instance also removes the Claude Code background session that
 owns it (the one niwa recorded when it provisioned or dispatched into the
 instance), with ` + "`claude rm`" + `. Claude Code keeps the session's transcript, so
@@ -338,18 +345,16 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		}
 		if scan.HasLoss() {
 			// Mark the untracked files the person's own git status doesn't
-			// show. It reads only, and changes nothing the scan counts.
-			xdg := os.Getenv("XDG_CONFIG_HOME")
-			scan.MarkHidden(func(tree string, files []string) ([]string, error) {
-				return scanEnv.HiddenByUserIgnore(ctx, tree, files, xdg)
-			})
+			// show, and where that can't be checked, why. It reads only,
+			// and changes nothing the scan counts.
+			markDestroyHidden(ctx, scanEnv, []workspace.InstanceScan{scan})
 			workspace.FormatScans([]workspace.InstanceScan{scan}, cmd.ErrOrStderr(), scan.InstanceName)
 
 			if !IsStdinTTY() {
 				return destroyRefusal(scan)
 			}
-			if scan.HasHidden() {
-				fmt.Fprintln(cmd.ErrOrStderr(), destroyHiddenNote(scan))
+			for _, note := range destroyHiddenNotes([]workspace.InstanceScan{scan}, instanceDeletedBy, false) {
+				fmt.Fprintln(cmd.ErrOrStderr(), note)
 			}
 
 			matched, err := ReadConfirmation("> ", scan.InstanceName, cmd.InOrStdin(), cmd.ErrOrStderr())
@@ -584,6 +589,8 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
+	// Read before the root goes, removed after: see destroyedRegistryEntries.
+	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Instances:         []string{},
 		BeforeRootRemoval: guard,
@@ -592,6 +599,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	}); err != nil {
 		return err
 	}
+	entries.remove(cmd.ErrOrStderr())
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed workspace: %s\n", workspaceRoot)
 
@@ -714,13 +722,31 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 		}
 		scans[i].Repos = append(scans[i].Repos, findings...)
 	}
+	// The untracked files the person's own git status doesn't show are
+	// marked as an instance destroy marks them, and named after the listing
+	// with every place that couldn't be checked. It reads only, and changes
+	// nothing the scan counts.
+	markDestroyHidden(ctx, scanEnv, scans)
 	fmt.Fprintf(cmd.ErrOrStderr(), "This destroys %d instance(s) and the workspace at %s.\n", len(instances), workspaceRoot)
 	promptName := workspaceName
 	if confirm != "" {
 		// No prompt follows, so don't print its "Type ..." line.
 		promptName = ""
 	}
-	workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	notes := destroyHiddenNotes(scans, workspaceDeletedBy, true)
+	if len(notes) > 0 {
+		// The notes go before the prompt line, so FormatScans doesn't
+		// print it.
+		workspace.FormatScans(scans, cmd.ErrOrStderr(), "")
+		for _, note := range notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
+		if promptName != "" {
+			fmt.Fprintf(cmd.ErrOrStderr(), `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", promptName)
+		}
+	} else {
+		workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	}
 
 	if confirm == "" {
 		if !IsStdinTTY() {
@@ -800,6 +826,8 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	// Only the locked, checked list is removed, and the root stays while
 	// anything else is in it. An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
+	// Read before the root goes, removed after: see destroyedRegistryEntries.
+	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Reporter:          reporter,
 		ProgressOut:       cmd.ErrOrStderr(),
@@ -810,6 +838,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	}); err != nil {
 		return err
 	}
+	entries.remove(cmd.ErrOrStderr())
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed workspace: %s\n", workspaceRoot)
 
