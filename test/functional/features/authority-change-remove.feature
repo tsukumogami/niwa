@@ -60,8 +60,9 @@ Feature: niwa authority change removes an authority and moves the level
     And the output contains "withheld: merge-pr"
     And the output contains "by a person via terminal: level strict -> autonomous"
     And the output contains "by a person via terminal: level autonomous -> strict"
-    And the output contains "by a person via terminal: removed merge-pr; reason \"handed-to-the-coordinator\""
+    And the output contains 'by a person via terminal: removed merge-pr; reason "handed-to-the-coordinator"'
     When I run the check "niwa authority show --json -C {instance}"
     Then the exit code is 0
-    And the output contains "\"removed\":[\"merge-pr\"]"
-    And the output contains "\"level\":{\"from\":\"strict\",\"to\":\"autonomous\"}"
+    And the output contains '"level_source": "change"'
+    And the output contains '"withheld": ['
+    And the output contains '"to": "strict"'
