@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // TreeEntry is one entry of a listed directory: its name, its git object type
@@ -112,9 +114,10 @@ func (c *APIClient) graphQL(ctx context.Context, query string, vars map[string]a
 	return nil
 }
 
-// MaxDocTreeDirs bounds how many directories one ListDocTrees call lists.
-// The workspace config allows no more (config.MaxDocumentDirs).
-const MaxDocTreeDirs = 16
+// MaxDocTreeDirs bounds how many directories one ListDocTrees call lists. It
+// is the workspace config's own cap on distinct document directories, so a
+// pass can always list every directory a config that loaded names.
+const MaxDocTreeDirs = config.MaxDocumentDirs
 
 // listDocTreesQuery builds the query that lists n directories at one
 // commit. Each directory is the aliased field d<i> and its expression the
