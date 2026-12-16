@@ -337,10 +337,19 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			fmt.Fprintln(cmd.ErrOrStderr(), cleanupReleasedLine("lets go", r))
 		}
 		if scan.HasLoss() {
+			// Mark the untracked files the person's own git status doesn't
+			// show. It reads only, and changes nothing the scan counts.
+			xdg := os.Getenv("XDG_CONFIG_HOME")
+			scan.MarkHidden(func(tree string, files []string) ([]string, error) {
+				return scanEnv.HiddenByUserIgnore(ctx, tree, files, xdg)
+			})
 			workspace.FormatScans([]workspace.InstanceScan{scan}, cmd.ErrOrStderr(), scan.InstanceName)
 
 			if !IsStdinTTY() {
-				return fmt.Errorf("instance has unpushed work and stdin is not a terminal; aborting (resolve unpushed work, or use --force to destroy without confirmation)")
+				return destroyRefusal(scan)
+			}
+			if scan.HasHidden() {
+				fmt.Fprintln(cmd.ErrOrStderr(), destroyHiddenNote(scan))
 			}
 
 			matched, err := ReadConfirmation("> ", scan.InstanceName, cmd.InOrStdin(), cmd.ErrOrStderr())
