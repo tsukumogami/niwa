@@ -2182,8 +2182,10 @@ no `reason` key, or `reason = ""`, gives none. `check` resolves a role's
 reason live, the way it resolves the role's grant, so a change to the key
 reaches every running session dispatched under the role without a
 re-dispatch. `reason` is accepted only in a role table. Under
-`[authority.root]`, in an overlay's `[authority]`, or misspelt inside a role
-table, it's still an unknown key, with the same message as before.
+`[authority.root]` or in an overlay's `[authority]` it's still an unknown key,
+with the same message as before. A misspelt key inside a role table is
+refused too, and its message now lists `authorities, reason` as the accepted
+values.
 
 A niwa older than the one that added the key refuses a workspace config that
 holds it, with `invalid [authority.roles.<name>] key "reason"; accepted
