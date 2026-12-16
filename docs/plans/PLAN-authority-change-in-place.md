@@ -82,7 +82,28 @@ adds.
 
 ### Step 3: A dispatcher changes its own child within what it holds, and every other caller is refused
 
-An identified dispatcher session adds a grant it holds to its direct child; self-change, non-child, past-ceiling, past-changer and past-dispatcher are refused in order with nothing written and no retask, and a grantless child's `dispatch --grant merge-pr` succeeds only after merge-pr is added. (PRD criteria R7, R8, R9, R10, R11, R12, R13.)
+**Goal**: An identified dispatcher session can add an authority it holds to its own direct child and narrow it, while a session changing itself, a session changing a target it didn't dispatch, and any change past the workspace ceiling, past what the changer holds or past what the target's dispatcher holds are refused in a fixed order, with nothing written and no retask. A person's change gains the ceiling and target's-dispatcher bounds too.
+
+**Acceptance Criteria**:
+
+- [ ] A session dispatched with `--grant merge-pr,close-issue` (or holding them by role) runs `niwa authority change --session <child> --add close-issue` against a direct child holding merge-pr only; it exits 0, the child's `niwa authority check --point close-issue` reports it held, and the history entry's `by` is a session naming the dispatcher's session id and dispatch id.
+- [ ] A grantless child's `niwa dispatch --grant merge-pr` is refused before the change and succeeds after its dispatcher (or a person) adds merge-pr to it, with no other step in between.
+- [ ] A session targeting itself is refused `self-change` (adding and removing alike); a session targeting a grandchild or a session another dispatcher started is refused `not-dispatcher`. The target's parent dispatch id is read from its launch record under the workspace root, not from the target's instance copy.
+- [ ] An addition outside the effective grant ceiling, or a level wider than the level ceiling, is refused `past-ceiling` for a person and a dispatcher alike; the detail names the authority or level and the ceiling's source.
+- [ ] A dispatcher adding an authority it doesn't hold, or setting a level wider than its own, is refused `past-changer`; removing and narrowing are never refused by this bound.
+- [ ] A person adding an authority the target's dispatcher doesn't hold, or a level wider than that dispatcher's, is refused `past-dispatcher` with the dispatcher's session id in the detail; a parentless target is bounded by its root share instead.
+- [ ] A request failing several checks reports the first in the order usage, target, caller (self-change, not-dispatcher), ceiling, changer, target's dispatcher: a dispatcher adding past what it and the target's dispatcher hold gets `past-changer`. A no-op request runs after the caller checks and before the bounds, so it exits 0 `no change` and is never refused by a bound.
+- [ ] Every refusal exits 1 (usage still exits 2), writes neither record copy (byte-identical before and after), adds no history entry and retasks nothing; `--json` prints a `niwa.refusal/v1` document with the reason word, and `internal/clidoc` and `docs/guides/program-results.md` list the new words.
+- [ ] Removing an authority the session doesn't hold, one the ceiling excludes included, exits 0 `no change` and appends no history entry; adding one the ceiling excludes is refused `past-ceiling`, never recorded.
+- [ ] An unidentified agent or undecided caller is still refused `caller-unplaced`.
+
+**Check**: A functional scenario dispatches a parent session with merge-pr and close-issue and a child with merge-pr, has the parent add close-issue to the child and reads the child's check; then runs the self-change, not-dispatcher (a sibling's child), past-ceiling, past-changer and past-dispatcher cases, comparing both record copies byte for byte and confirming no wake after each; and has a grantless child's `dispatch --grant merge-pr` refused, then accepted after the add. Unit tests cover the refusal order and the no-op-before-bounds rule.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/authority_change.go`, `internal/cli/grant_resolve.go`, `internal/authority/change.go`, `internal/clidoc/reasons.go`, `docs/guides/authority-grants.md`, `docs/guides/program-results.md`, `test/functional/features/authority-change-dispatcher.feature`
+
+**Notes from step 2**: `authority.Apply` doesn't bound anything; its comment says the caller bounds additions and level moves, so the bounds belong in the CLI's rewrite function, against the record read under the lock, before `Apply`. The CLI already loads the policy and computes the live held set with `grantResolver` before calling `Apply` (passed as `ChangeRequest.Held`); the changer's and the target's dispatcher's grants can be read the same way (`grantResolver.held`). Two advisories left for this step: an add or remove of an authority the ceiling already excludes is recorded rather than refused or treated as no change, and `authority_change.go` refuses every non-person caller with `caller-unplaced` today (the guard comment around line 221 names this step as the one that lifts it). A removal is never bounded, so a removal of an authority outside the ceiling should not become `past-ceiling`.
 
 ### Step 4: A busy or held session keeps its notice pending until the next niwa wake
 
