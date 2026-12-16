@@ -623,8 +623,16 @@ anything:
 
 ```
 niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: ...
-  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)
+  run `niwa setup-sandbox` once to enable it
+  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.
+  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.
 ```
+
+Every sandbox refusal ends with those two lines. Turning the sandbox off
+isn't listed among the choices, because agent sessions read these refusals
+too and a choice in the list reads as a fix to take. It stays available to
+you, but it removes the protection the refusal exists to keep, so it's your
+call, not a way past the error for a session that hits it.
 
 On a hardened Linux host, `niwa setup-sandbox` is the one-time step that
 lets bubblewrap run. Run it without sudo. It installs an AppArmor profile,
@@ -663,7 +671,8 @@ niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cann
   your choices:
     - run the niwa installed under /home/u/.tsuku, or any niwa whose PATH finds a bwrap matching /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap first
     - run 'niwa setup-sandbox' from here to move the profile to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap: a privileged change that trusts that path instead, after which /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap is no longer covered
-    - set watch_sandbox=off (dispatch with no sandbox)
+  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.
+  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.
 ```
 
 `niwa setup-sandbox`, run from the other install, says the same before it
