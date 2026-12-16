@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A dispatch never gives a child more than its dispatcher holds, so a
   coordinating session that only starts and watches work must hold a named
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-pass-on-authority](docs/briefs/BRIEF-pass-on-authority.md); carried in Absorbed Brief.
 
