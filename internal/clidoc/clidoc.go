@@ -70,6 +70,17 @@ const (
 	// by niwa instance state-path.
 	KindStatePath = "niwa.instance.statepath/v1"
 
+	// The results of niwa release add, list, withdraw and log.
+	KindReleaseAdd      = "niwa.release.add/v1"
+	KindReleaseList     = "niwa.release.list/v1"
+	KindReleaseWithdraw = "niwa.release.withdraw/v1"
+	KindReleaseLog      = "niwa.release.log/v1"
+
+	// KindDestroy is the result of niwa destroy of one instance, and
+	// KindWorktreeDestroy that of niwa worktree destroy of one worktree.
+	KindDestroy         = "niwa.destroy/v1"
+	KindWorktreeDestroy = "niwa.worktree.destroy/v1"
+
 	// KindWatchDecide is the decision niwa watch decide --json prints.
 	KindWatchDecide = "niwa.watch.decide/v1"
 )
@@ -99,18 +110,33 @@ func Kinds() []string {
 		KindWatchStaged,
 		KindStatePath,
 		KindWatchDecide,
+		KindReleaseAdd,
+		KindReleaseList,
+		KindReleaseWithdraw,
+		KindReleaseLog,
+		KindDestroy,
+		KindWorktreeDestroy,
 	}
 }
 
 // Session is the identity of one session, the same eight fields in every
 // document that describes a session. A field niwa doesn't know is left out,
 // never guessed or sent empty. Fill it field by field from values that passed
-// Clean and their format check; never by copying a record.
+// Clean and their format check; never by copying a record. CurrentName and
+// HeldForPerson are not among the eight: only the documents named on them
+// fill them.
 type Session struct {
-	DispatchID    string `json:"dispatch_id,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	ShortID       string `json:"short_id,omitempty"`
-	SessionName   string `json:"session_name,omitempty"`
+	DispatchID  string `json:"dispatch_id,omitempty"`
+	SessionID   string `json:"session_id,omitempty"`
+	ShortID     string `json:"short_id,omitempty"`
+	SessionName string `json:"session_name,omitempty"`
+	// CurrentName is the session's name as its agent records it now, which
+	// a person may have changed since dispatch (Claude Code's /rename);
+	// SessionName stays the dispatch-time name. Only niwa sessions fills it,
+	// from the session's Claude Code job entry, and leaves it out when that
+	// entry is gone or can't be read, holds no usable name, or the agent
+	// keeps no such name. It is never filled from SessionName.
+	CurrentName   string `json:"current_name,omitempty"`
 	InstanceName  string `json:"instance_name,omitempty"`
 	InstancePath  string `json:"instance_path,omitempty"`
 	WorkspaceRoot string `json:"workspace_root,omitempty"`
@@ -240,6 +266,31 @@ type Loss struct {
 	// and from the programs the scan asks; it passed Clean, and is left out
 	// when it didn't.
 	Detail string `json:"detail,omitempty"`
+}
+
+// Released is one item a release let go: a branch or detached HEAD whose
+// commits a removal would otherwise have kept or listed as a loss. A
+// released item is never also in losses.
+type Released struct {
+	// Repo is the repository's path inside the instance.
+	Repo string `json:"repo"`
+
+	// Kind is branch or detached.
+	Kind string `json:"kind"`
+
+	// Name is the branch, or the worktree whose detached HEAD it is.
+	Name string `json:"name"`
+
+	// Commit is the commit the release was pinned to.
+	Commit string `json:"commit"`
+
+	// Proof is the pull request the release names.
+	Proof string `json:"proof"`
+
+	// Check is checked when the forge confirmed the proof and unchecked
+	// otherwise; Cause then says why it couldn't.
+	Check string `json:"check"`
+	Cause string `json:"cause,omitempty"`
 }
 
 // RecordOutcome is what happened to one of a session's records.

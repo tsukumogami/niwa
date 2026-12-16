@@ -101,6 +101,9 @@ type verdictUnitJSON struct {
 	Trim     []string            `json:"trim"`
 	TrimKept []verdictTrimJSON   `json:"trim_kept"`
 	Over     *clidoc.VerdictOver `json:"over"`
+	// Released is every item a release let go in the rule's judgement,
+	// which a reap of the unit would record; left out when there is none.
+	Released []clidoc.Released `json:"released,omitempty"`
 }
 
 // verdictTrimJSON is one build tree of a unit that stays that the trim
@@ -168,6 +171,7 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 					Notice: string(pc.Notice),
 				})
 			}
+			out.Released = releasedDocs(u.Verdict.Released)
 			for _, tree := range u.Verdict.Trim {
 				out.Trim = append(out.Trim, removal.ScrubEvidence(tree, verdictPathMax))
 			}

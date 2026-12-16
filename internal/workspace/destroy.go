@@ -12,6 +12,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
+	"github.com/tsukumogami/niwa/internal/release"
 )
 
 // ResolveInstanceTarget determines the absolute path of the target instance
@@ -118,6 +119,17 @@ func WithPluginRecordBaseDir(dir string) DestroyOption {
 	return func(o *destroyOptions) { o.pluginRecordBaseDir = dir }
 }
 
+// RemovalStartedError is a destroy whose removal of the directory began and
+// failed part way: some of the instance may be gone. Every other error
+// Remove returns comes before anything in the directory is deleted.
+type RemovalStartedError struct{ Err error }
+
+func (e *RemovalStartedError) Error() string {
+	return fmt.Sprintf("removing instance directory: %v", e.Err)
+}
+
+func (e *RemovalStartedError) Unwrap() error { return e.Err }
+
 // DestroyInstance validates that dir is a proper instance directory directly
 // under workspaceRoot, prunes the Claude Code plugin records owned by that
 // instance root, withdraws the Claude trust grant its state records, and then
@@ -216,10 +228,26 @@ func (p *DestroyPlan) Remove(at string) error {
 	p.trust.apply(p.o.reporter)
 
 	if err := os.RemoveAll(at); err != nil {
-		return fmt.Errorf("removing instance directory: %w", err)
+		return &RemovalStartedError{Err: err}
 	}
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
+	removeInstanceReleases(p.root, p.dir, p.o.reporter)
 	return nil
+}
+
+// removeInstanceReleases removes the release file niwa kept for the instance
+// at dir once the instance is gone, beside its ledger. A failure is reported
+// and never fails the destroy: a leftover file is bound to the removed
+// instance's creation time, so it releases nothing in a later instance of
+// the same name.
+func removeInstanceReleases(root, dir string, r *Reporter) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	if err := release.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
+		r.Warn("could not remove the releases of %s: %v", filepath.Base(dir), err)
+	}
 }
 
 // removeInstanceLedger removes the ledger niwa kept for the instance at dir

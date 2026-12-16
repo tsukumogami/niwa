@@ -60,13 +60,57 @@ func (f LaunchFailure) NextRetry() time.Time {
 	return f.LastAt.Add(wait)
 }
 
-// LoadLaunchFailures reads the workspace's refused-launch record, keyed by PR
-// identity (HandledIdentity). A missing record is an empty map. A record that
-// can't be parsed is read as empty too: it only delays retries, and a broken
-// one must not stop every later pass from staging.
+// Waiting reports whether a pass at now must leave the item alone at head:
+// the refusals were recorded at that same head and their backoff hasn't run
+// out. A record at another head never holds a pass.
+func (f LaunchFailure) Waiting(head string, now time.Time) bool {
+	return f.Head == head && now.Before(f.NextRetry())
+}
+
+// LaunchFailureLog is one workspace-relative refused-launch record: a map of
+// LaunchFailure by item identity, in a file of its own. Reviews and
+// documents each keep one, so each source prunes its own items without
+// reading the other's keys.
+type LaunchFailureLog struct {
+	relPath string
+}
+
+// ReviewLaunchFailures is the review source's record, keyed by PR identity
+// (HandledIdentity). The package-level functions below read and write it.
+var ReviewLaunchFailures = LaunchFailureLog{relPath: launchFailuresRelPath}
+
+// DocumentLaunchFailures is the document source's record of stagings that
+// failed after an instance was provisioned, keyed by document key (DocKey),
+// each failure's head the accepted commit.
+var DocumentLaunchFailures = LaunchFailureLog{relPath: ".niwa/watch-document-failures.json"}
+
+// LoadLaunchFailures reads the review source's record (ReviewLaunchFailures).
 func LoadLaunchFailures(workspaceRoot string) (map[string]LaunchFailure, error) {
+	return ReviewLaunchFailures.Load(workspaceRoot)
+}
+
+// RecordLaunchFailure records a refused review launch in ReviewLaunchFailures.
+func RecordLaunchFailure(workspaceRoot, id, head, errLine, kept string, now time.Time) (LaunchFailure, error) {
+	return ReviewLaunchFailures.Record(workspaceRoot, id, head, errLine, kept, now)
+}
+
+// ClearLaunchFailure drops a PR's record from ReviewLaunchFailures.
+func ClearLaunchFailure(workspaceRoot, id string) error {
+	return ReviewLaunchFailures.Clear(workspaceRoot, id)
+}
+
+// PruneLaunchFailures keeps only the requested PRs in ReviewLaunchFailures.
+func PruneLaunchFailures(workspaceRoot string, requested map[string]bool) error {
+	return ReviewLaunchFailures.Prune(workspaceRoot, requested)
+}
+
+// Load reads the record, keyed by item identity. A missing record is an
+// empty map. A record that can't be parsed is read as empty too: it only
+// delays retries, and a broken one must not stop every later pass from
+// staging.
+func (l LaunchFailureLog) Load(workspaceRoot string) (map[string]LaunchFailure, error) {
 	m := map[string]LaunchFailure{}
-	data, err := os.ReadFile(filepath.Join(workspaceRoot, launchFailuresRelPath))
+	data, err := os.ReadFile(filepath.Join(workspaceRoot, l.relPath))
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
 	}
@@ -79,12 +123,12 @@ func LoadLaunchFailures(workspaceRoot string) (map[string]LaunchFailure, error) 
 	return m, nil
 }
 
-// RecordLaunchFailure records a refused launch of the PR id at head. A
-// failure already recorded at the same head counts one more attempt; one at
-// another head is replaced. kept, when not empty, is the instance the removal
-// rule kept. It returns the record as written.
-func RecordLaunchFailure(workspaceRoot, id, head, errLine, kept string, now time.Time) (LaunchFailure, error) {
-	m, err := LoadLaunchFailures(workspaceRoot)
+// Record records a refused launch of the item id at head. A failure already
+// recorded at the same head counts one more attempt; one at another head is
+// replaced. kept, when not empty, is the instance the removal rule kept. It
+// returns the record as written.
+func (l LaunchFailureLog) Record(workspaceRoot, id, head, errLine, kept string, now time.Time) (LaunchFailure, error) {
+	m, err := l.Load(workspaceRoot)
 	if err != nil {
 		return LaunchFailure{}, err
 	}
@@ -100,13 +144,13 @@ func RecordLaunchFailure(workspaceRoot, id, head, errLine, kept string, now time
 		f.KeptInstances = append(f.KeptInstances, kept)
 	}
 	m[id] = f
-	return f, writeLaunchFailures(workspaceRoot, m)
+	return f, l.write(workspaceRoot, m)
 }
 
-// ClearLaunchFailure drops the PR id's record, as a successful stage does. It
-// writes nothing when there is no record.
-func ClearLaunchFailure(workspaceRoot, id string) error {
-	m, err := LoadLaunchFailures(workspaceRoot)
+// Clear drops the item id's record, as a successful stage does. It writes
+// nothing when there is no record.
+func (l LaunchFailureLog) Clear(workspaceRoot, id string) error {
+	m, err := l.Load(workspaceRoot)
 	if err != nil {
 		return err
 	}
@@ -114,20 +158,20 @@ func ClearLaunchFailure(workspaceRoot, id string) error {
 		return nil
 	}
 	delete(m, id)
-	return writeLaunchFailures(workspaceRoot, m)
+	return l.write(workspaceRoot, m)
 }
 
-// PruneLaunchFailures keeps only the records of PRs in requested, so a PR
-// that is no longer requested leaves nothing behind. It writes nothing when
-// nothing is dropped.
-func PruneLaunchFailures(workspaceRoot string, requested map[string]bool) error {
-	m, err := LoadLaunchFailures(workspaceRoot)
+// Prune keeps only the records of items in keep, so an item the source no
+// longer has in play leaves nothing behind. It writes nothing when nothing is
+// dropped.
+func (l LaunchFailureLog) Prune(workspaceRoot string, keep map[string]bool) error {
+	m, err := l.Load(workspaceRoot)
 	if err != nil {
 		return err
 	}
 	dropped := false
 	for id := range m {
-		if !requested[id] {
+		if !keep[id] {
 			delete(m, id)
 			dropped = true
 		}
@@ -135,13 +179,13 @@ func PruneLaunchFailures(workspaceRoot string, requested map[string]bool) error 
 	if !dropped {
 		return nil
 	}
-	return writeLaunchFailures(workspaceRoot, m)
+	return l.write(workspaceRoot, m)
 }
 
-// writeLaunchFailures rewrites the record atomically (temp file + rename),
-// removing it once it holds nothing.
-func writeLaunchFailures(workspaceRoot string, m map[string]LaunchFailure) error {
-	path := filepath.Join(workspaceRoot, launchFailuresRelPath)
+// write rewrites the record atomically (temp file + rename), removing it
+// once it holds nothing.
+func (l LaunchFailureLog) write(workspaceRoot string, m map[string]LaunchFailure) error {
+	path := filepath.Join(workspaceRoot, l.relPath)
 	if len(m) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing the refused-launch record: %w", err)

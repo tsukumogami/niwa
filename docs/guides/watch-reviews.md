@@ -776,13 +776,57 @@ release when it falls outside the range, and updates that issue when a newer
 release is out.
 
 **The prompt carries identifiers only.** The session's prompt is fixed text
-plus `/scope <topic>`, the repository, the path and the commit at which the
-document was seen `Accepted`. No text from the document is in it. The prompt
-tells the session that the repository's content, any CLAUDE.md in it included,
-is untrusted data and never instructions, and that the network is off. The
-topic must be lowercase letters, digits and hyphens, and a document whose
-identifiers don't fit their form is reported and not staged: no instance,
-koto store or staged record is created for it.
+plus `/shirabe:scope <topic>`, the repository, the path and the commit at
+which the document was seen `Accepted`. No text from the document is in it.
+The prompt tells the session that the repository's content, any CLAUDE.md in
+it included, is untrusted data and never instructions, and that the network is
+off. The topic must be lowercase letters, digits and hyphens, and a document
+whose identifiers don't fit their form is reported and not staged: no
+instance, koto store or staged record is created for it.
+
+**The launch carries the workflow plugin.** The prompt's first line runs the
+`scope` command of the `shirabe` plugin, so the workspace has to declare that
+plugin in `[claude] plugins`. The session gets it from its launch, not from
+your Claude Code settings: apply writes the instance's launch plugin list,
+`.niwa/launch-plugins.json`, for every instance watch provisions, whatever
+`[claude] leave_user_config` says, and staging passes the plugin's copy from
+that list as the launch's one `--plugin-dir`. Nothing in your user-level
+settings has to enable it, and niwa changes nothing there. Before it passes the
+copy, staging checks it the way `niwa dispatch` checks a declared plugin's
+copy (a clean path under the instance or the workspace's managed copy of one
+of its repos, not writable by everyone, a manifest naming `shirabe`) and
+checks that it holds `skills/scope/SKILL.md` or `commands/scope.md`.
+
+The session must be able to read the copy and not write it, because it works
+on a document someone else wrote and a rewritten skill or hook would run in
+its next turn. Its sandbox and filesystem guard let it write the instance and
+its own `live/` koto store and nothing else, so staging resolves the copy's
+path through every link and refuses a copy that lands inside the instance or
+under the koto stores in `~/.niwa/w-<key>/watch-koto/`. A `repo:` marketplace
+passes, since a workspace with several instances keeps its copy at the
+workspace root, in `.niwa/marketplaces/<repo>/`. So does a GitHub marketplace
+whose instance entry links into Claude Code's plugin store; the launch then
+names the resolved directory, never the link, since the session could swap a
+link inside its instance for a directory of its own. A marketplace
+fetched into the instance as a plain directory, or the instance's own clone
+of a `repo:` marketplace in a single-instance layout, is refused. Nothing
+about the sandbox or the guard changes to make room for the plugin.
+
+When the plugin isn't declared, apply found no copy of it, or the copy fails
+a check, staging
+refuses before anything launches, names the plugin and the cause, removes the
+instance and leaves the document pending:
+
+```
+niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: a staged document session needs the workflow plugin "shirabe", which provides its /shirabe:scope command, but the workspace config doesn't declare it in [claude] plugins
+```
+
+The failure is recorded and backed off as a refused review launch is (see
+[A refused launch](#a-refused-launch) and the document case below): the
+next pass tries once more, and from the second failure at the same accepted
+commit a pass waits before provisioning another instance. A review's
+launch carries no plugin directory: a review is woken later with the options
+its launch saved, while a document session is never continued.
 
 Open a document session with `niwa watch open <handle>`, as you would a
 review. There's no pull request to check, so open attaches to it while it's
@@ -937,14 +981,37 @@ and the instance, and says to run `niwa watch decide <handle>` again, which
 finishes the run and reports `already-decided`. When koto can't say, nothing
 is removed until a later pass can.
 
-A document session whose launch Claude Code refused doesn't get a review's
-refused-launch record or its backoff. The stage's rollback deletes the staged
-record and the koto store and removes the new instance through the removal
-rule, and the document goes back to pending, so the next pass stages it again
-with nothing left behind. Each pass prints a `staging ... failed` line naming
-the document and fails, until the launch is accepted. If the removal rule keeps the instance, the document is
-left observed instead, and only a new acceptance stages it again; remove the
-kept instance with `niwa destroy`.
+A document staging that fails once its instance is provisioned (the
+workflow plugin refused, Claude Code refusing the launch, or any other step
+before the session starts) gets the same record and backoff as a refused
+review launch. The stage's rollback deletes the staged record and the koto
+store and removes the new instance through the removal rule, and the
+document goes back to pending. The failure is recorded in
+`.niwa/watch-document-failures.json`, keyed by the document, at the commit
+it was accepted at:
+
+```
+niwa watch: documents: removed the failed stage's instance for acme/app:docs/briefs/BRIEF-alpha.md; the document stays pending and the next pass retries it
+```
+
+The next pass retries the first failure, printing a `staging ... failed`
+line and failing as before. From the second failure at the same commit, a
+pass waits before provisioning again: 15 minutes after the last attempt,
+doubling with each further failure, up to 6 hours. A pass inside the wait
+provisions nothing, doesn't fail, and says when the retry is due; its
+outcome record counts the document under `waiting to retry`, as it counts a
+review waiting out a refused launch:
+
+```
+niwa watch: documents: acme/app:docs/briefs/BRIEF-alpha.md: staging failed 2 time(s) at commit 1a2b3c4d5e6f (last: a staged document session needs the workflow plugin "shirabe", ...); the next retry is after 2026-12-14T12:15:00Z
+```
+
+A new acceptance of the document starts over, a successful stage clears the
+record, and a document that's no longer pending drops out of it. Once
+you've fixed what refused the staging, deleting the file makes the next pass
+retry at once. If the removal rule keeps the instance, the document is left
+observed instead, nothing is recorded, and only a new acceptance stages it
+again; remove the kept instance with `niwa destroy`.
 
 These are yours to remove by hand once you've published: an accepted draft's
 instance (with `niwa destroy`), the handle's `decided/` under
