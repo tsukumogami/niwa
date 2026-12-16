@@ -175,6 +175,40 @@ a PR that's no longer requested from you drops out of it. Once you've fixed
 what refused the launch, deleting the file makes the next pass retry at
 once.
 
+### A launch the host can't start
+
+Some launch failures come from the host, not from Claude Code, and retrying
+them on a schedule can't help until the host is fixed. niwa treats a launch
+as a setup failure when:
+
+- the `claude` binary isn't on the `PATH` the pass runs with;
+- the launcher can't be started at all, for example a file that isn't a
+  program or a script whose interpreter is missing;
+- the launcher is killed by a signal before it hands off the session (a
+  crash), while the pass itself is still running;
+- the launcher exits 126 or 127, the shell's codes for a command that can't
+  run or isn't found, as a wrapper script whose `node` is missing does.
+
+Every other launch error stays a refusal, with or without a reason on
+stderr. Claude Code refuses by exiting non-zero, so an exit that isn't
+clearly the host's is read as a refusal and backed off as above. A pass that
+was being stopped (its context cancelled) never counts as a setup failure.
+
+A setup failure fails the pass at once, naming the cause:
+
+```
+niwa watch: staging acme/widgets#42: the host can't launch Claude Code: dispatch: launching claude: exit status 127: env: 'node': No such file or directory; fix the host's setup, and a later pass stages it again
+```
+
+Nothing is written to `.niwa/watch-launch-failures.json`, so no backoff
+holds the PR: the next pass launches again, and the first one after the
+host is fixed stages the review. The instance is rolled back as for a
+refused launch: the review's `pr-clone` is left out of the removal rule,
+the PR's head stays unrecorded, and a kept instance is named in the error
+with the `niwa destroy` command for it. The review source stops at a setup
+failure, as at any failed stage. A document staging follows the same rule,
+described with the document staging failures below.
+
 ### Secret-named variables
 
 A review session reads content the PR author wrote, so it gets no
@@ -1056,6 +1090,18 @@ you've fixed what refused the staging, deleting the file makes the next pass
 retry at once. If the removal rule keeps the instance, the document is left
 observed instead, nothing is recorded, and only a new acceptance stages it
 again; remove the kept instance with `niwa destroy`.
+
+A launch the host can't start (see
+[A launch the host can't start](#a-launch-the-host-cant-start)) is the
+exception: it's rolled back the same way but never recorded, so no backoff
+holds the document. The document source fails at once naming the cause,
+leaves the document pending, and provisions nothing for any other document
+that pass:
+
+```
+niwa watch: documents: staging acme/app:docs/briefs/BRIEF-alpha.md failed: the host can't launch Claude Code: dispatch: claude binary not found in PATH; fix the host's setup, and a later pass stages it again
+niwa watch: documents: not staging acme/app:docs/briefs/BRIEF-beta.md this pass: the host can't launch Claude Code; left pending
+```
 
 These are yours to remove by hand once you've published: an accepted draft's
 instance (with `niwa destroy`), the handle's `decided/` under

@@ -685,7 +685,10 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 			// passed was destroyed and left the PR unrecorded, so a later
 			// run re-attempts it; one whose instance the rule kept recorded
 			// the PR handled at this head (see stageReview), so a later run
-			// stages it again only once its head moves.
+			// stages it again only once its head moves. A launch the host's
+			// setup stopped (launchSetupFailedError) fails here too, at once
+			// and naming its cause, with no refused-launch record and the
+			// head unrecorded, so the pass after the fix stages it.
 			reviewErr = fmt.Errorf("niwa watch: staging %s/%s#%d: %w", pr.Owner, pr.Repo, pr.Number, err)
 			continue
 		}
@@ -1740,7 +1743,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// configuration check flags, another repository's work, files outside
 	// every repository. The head stays unrecorded and the caller records the
 	// refusal for a later pass to retry; a kept instance goes back to the
-	// caller on the error so it can be named.
+	// caller on the error so it can be named. A launch the host's setup
+	// stopped never produced a session either, so its rollback is the same,
+	// but nothing is recorded for it and nothing backs it off.
 	success := false
 	defer func() {
 		if success {
@@ -1749,8 +1754,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		stderr := cmd.ErrOrStderr()
 		var refused *launchRefusedError
 		isRefused := errors.As(retErr, &refused)
+		var setup *launchSetupFailedError
+		isSetup := errors.As(retErr, &setup)
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
-		if isRefused {
+		if isRefused || isSetup {
 			u.NotWork = reviewNotWork(instancePath)
 		}
 		if !keptByRule(stderr, root, u) {
@@ -1760,6 +1767,10 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		withdrawKeptReviewTrust(instancePath)
 		if isRefused {
 			refused.kept = instancePath
+			return
+		}
+		if isSetup {
+			setup.kept = instancePath
 			return
 		}
 		if err := watch.AppendHandled(root, pr.Owner, pr.Repo, pr.Number, head.SHA); err != nil {
@@ -1840,7 +1851,13 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// as a dispatch's is.
 	// A launch error means no session was handed off: the launcher returns
 	// nil once Claude Code backgrounds the worker.
+	// One the host's setup stopped (no claude, a launcher that crashed) is
+	// a setup failure, never a refusal (see launchSetupError).
 	if err := dispatchLaunch(ctx, watchReviewLaunch(instancePath, slug, prompt, reviewModel, plan.sandbox, watchLaunchEnv(root, reapKey))); err != nil {
+		var setup *launchSetupError
+		if errors.As(err, &setup) {
+			return &launchSetupFailedError{err: err}
+		}
 		return &launchRefusedError{err: err, head: head.SHA}
 	}
 

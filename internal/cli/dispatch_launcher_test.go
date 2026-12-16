@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -433,6 +434,71 @@ func TestRealDispatchLaunch_BackgroundedRefusalSaysWhy(t *testing.T) {
 	}
 	if took := time.Since(start); took > 4*time.Second {
 		t.Errorf("the launch waited %v on a stream a left-running process held", took)
+	}
+}
+
+// TestRealDispatchLaunch_SetupFailuresAreTyped pins which launch errors are
+// the host's setup (launchSetupError) and which stay plain, read as a
+// refusal: a binary that isn't found, can't be started, is killed by a signal
+// or exits 126 or 127 is the host's; any other non-zero exit, said or silent,
+// and anything after the context is cancelled is not. The error text is the
+// same either way.
+func TestRealDispatchLaunch_SetupFailuresAreTyped(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skipf("no shell to launch: %v", err)
+	}
+	file := func(content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "claude")
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	script := func(body string) string { return file("#!/bin/sh\n" + body + "\n") }
+	launch := func(ctx context.Context, binary string) error {
+		t.Helper()
+		return realDispatchLaunch(ctx, launchRequest{
+			Spec:        agentplan.LaunchSpec{Binary: binary},
+			Mode:        agentplan.LaunchBackgrounded,
+			InstanceDir: t.TempDir(),
+			Body:        "do the thing",
+		})
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	cases := []struct {
+		name   string
+		ctx    context.Context
+		binary string
+		setup  bool
+		text   string
+	}{
+		{"missing binary", context.Background(), "niwa-test-no-such-claude", true, "dispatch: niwa-test-no-such-claude binary not found in PATH"},
+		{"not a program", context.Background(), file("not a program\n"), true, "exec format error"},
+		{"missing interpreter", context.Background(), file("#!/niwa-test-no-such-interpreter\n"), true, "no such file or directory"},
+		{"killed by a signal", context.Background(), script("kill -KILL $$"), true, "signal: killed"},
+		{"wrapper command missing", context.Background(), script("echo 'node: not found' >&2; exit 127"), true, "exit status 127: node: not found"},
+		{"wrapper command not executable", context.Background(), script("exit 126"), true, "exit status 126"},
+		{"refusal saying why", context.Background(), script("echo 'Workspace not trusted' >&2; exit 1"), false, "exit status 1: Workspace not trusted"},
+		{"silent non-zero exit", context.Background(), script("exit 2"), false, "exit status 2"},
+		{"cancelled pass", cancelled, script("exit 0"), false, "context canceled"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := launch(tc.ctx, tc.binary)
+			if err == nil {
+				t.Fatal("the launch returned no error")
+			}
+			var setup *launchSetupError
+			if got := errors.As(err, &setup); got != tc.setup {
+				t.Errorf("launch error %q: setup failure %v, want %v", err, got, tc.setup)
+			}
+			if !strings.Contains(err.Error(), tc.text) {
+				t.Errorf("launch error %q doesn't carry %q", err, tc.text)
+			}
+		})
 	}
 }
 
