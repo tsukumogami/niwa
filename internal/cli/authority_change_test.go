@@ -43,6 +43,11 @@ func newChangeFixture(t *testing.T) *changeFixture {
 	if err := workspace.WriteAuthorityCopy(f.root, rec); err != nil {
 		t.Fatal(err)
 	}
+	// The workspace declares the ceiling the record was dispatched under,
+	// and the lineage store holds the dispatch with no dispatcher, so the
+	// root share bounds what a change adds.
+	probeWriteFile(t, filepath.Join(f.root, ".niwa", "workspace.toml"), "[workspace]\nname = \"ws\"\n\n[authority]\nceiling = [\"merge-pr\", \"close-issue\"]\n")
+	writeEntry(t, f.root, modeTestDispatch, "inst-mode", noLink, noLink)
 	prevNow := authorityChangeNow
 	authorityChangeNow = func() time.Time { return time.Date(2026, 12, 15, 18, 0, 0, 500, time.UTC) }
 	prevWake := authorityChangeWake
@@ -119,11 +124,12 @@ func TestAuthorityChange_PersonAddsAndTheSessionIsTold(t *testing.T) {
 	}
 }
 
-func TestAuthorityChange_RefusesEveryCallerButAPerson(t *testing.T) {
+// A caller niwa can place neither as a person nor as a session its caller
+// key identifies is refused before anything is read or written.
+func TestAuthorityChange_RefusesAnUnplacedCaller(t *testing.T) {
 	for name, a := range map[string]attribution.Attribution{
 		"unknown":           {Kind: attribution.Unknown},
 		"agent without key": {Kind: attribution.Agent},
-		"identified agent":  {Kind: attribution.Agent, Session: modeTestSession},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newChangeFixture(t)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -198,4 +199,84 @@ func intersectCaps(a, b *authority.DispatcherCap) *authority.DispatcherCap {
 		}
 	}
 	return &authority.DispatcherCap{DispatchID: a.DispatchID, Held: held}
+}
+
+// levelOf is the level dispatch id's record holds: the workspace root's copy,
+// or the instance's record when there is no copy. A record that can't be
+// read, names another dispatch or is of a later version is held to strict,
+// the level counterpart of holding none.
+func (r grantResolver) levelOf(id string) authority.Level {
+	rec, present, err := workspace.ReadAuthorityCopy(r.root, id)
+	if err == nil && !present {
+		entry, ok := readLineage(r.root, id)
+		if !ok || entry.DispatchID != id || entry.Instance == "." || entry.Instance == ".." || filepath.Base(entry.Instance) != entry.Instance {
+			return authority.Strict
+		}
+		rec, present, err = workspace.ReadAuthorityRecord(filepath.Join(r.root, entry.Instance))
+	}
+	if err != nil || !present || rec.DispatchID != id || rec.NewerVersion != "" {
+		return authority.Strict
+	}
+	return rec.Level
+}
+
+// changerShare is what the dispatcher session making a change holds now: its
+// live grant, read the way the never-wider check reads a dispatcher's, and
+// its recorded level. A dispatch whose grant can't be read holds none, at
+// strict.
+func (r grantResolver) changerShare(sessionID, dispatchID string) authority.ShareBound {
+	who := fmt.Sprintf("the changing session %s (dispatch %s)", sessionID, dispatchID)
+	cap, ok := r.held(dispatchID, map[string]bool{})
+	if !ok || cap == nil {
+		return authority.ShareBound{Held: []authority.Authority{}, Level: authority.Strict, Who: who + ", whose grant niwa can't read, so it holds none"}
+	}
+	return authority.ShareBound{Held: cap.Held, Level: r.levelOf(dispatchID), Who: who}
+}
+
+// dispatcherShare is what rec's dispatchers hold now, the most a change may
+// give rec's session: the authorities every one of them holds, read the way
+// the never-wider check reads them, at the narrowest of their levels. A
+// session with no dispatcher is bounded by the root share instead. When its
+// dispatchers can't be established or one of them can't be read, it holds
+// none, at strict, so a failed lookup refuses an addition rather than
+// letting it through.
+func (r grantResolver) dispatcherShare(rec authority.Record) authority.ShareBound {
+	who := "the target's dispatcher"
+	if rec.ParentDispatchID != "" {
+		// The record names its parent's session only when the dispatch
+		// could read it; the parent's own lineage entry records the
+		// session it started.
+		session := rec.ParentSessionID
+		if pe, ok := readLineage(r.root, rec.ParentDispatchID); ok && pe.DispatchID == rec.ParentDispatchID && pe.SessionID != "" {
+			session = pe.SessionID
+		}
+		if session != "" {
+			who += " session " + session
+		}
+		who += fmt.Sprintf(" (dispatch %s)", rec.ParentDispatchID)
+	}
+	none := authority.ShareBound{Held: []authority.Authority{}, Level: authority.Strict, Who: who + ", which niwa can't read, so it holds none"}
+	entry, ok := readLineage(r.root, rec.DispatchID)
+	if !ok || entry.DispatchID != rec.DispatchID {
+		return none
+	}
+	ids, ok := dispatchersOf(r.root, entry, &rec)
+	if !ok {
+		return none
+	}
+	if len(ids) == 0 {
+		share := authority.EffectiveRootShare(r.policy)
+		return authority.ShareBound{Held: share.Grant, Level: share.Level, Who: fmt.Sprintf("the root share (%s), which bounds a session no other session dispatched", share.Source)}
+	}
+	var cap *authority.DispatcherCap
+	level := authority.Autonomous
+	for _, id := range ids {
+		held, ok := r.held(id, map[string]bool{rec.DispatchID: true})
+		if !ok {
+			return none
+		}
+		cap = intersectCaps(cap, held)
+		level = authority.Narrower(level, r.levelOf(id))
+	}
+	return authority.ShareBound{Held: cap.Held, Level: level, Who: who}
 }

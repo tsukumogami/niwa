@@ -1309,11 +1309,21 @@ id or handle, which can name several, it is a usage refusal.
 
 `niwa authority change --session <target>` with `--add <authority,...>`,
 `--remove <authority,...>` or `--level <level>`, or any mix of them, changes
-what a running dispatched session holds. Only a person at a terminal can
-make the change: niwa places its caller first (see
-[Attribution](#attribution)), and any caller it can't place as a person, an
-agent session included, refuses with `caller-unplaced` before anything is
-written or woken. The change is written to the workspace root's copy of the
+what a running dispatched session holds. niwa places its caller first (see
+[Attribution](#attribution)): a person at a terminal may change any
+dispatched session, and a session its caller key identifies only its own
+direct children; any other caller refuses with `caller-unplaced` before
+anything is written or woken. A session naming itself refuses with
+`self-change`, and one naming a session it didn't dispatch with
+`not-dispatcher`. An addition or a wider level is then held to the ceilings
+(`past-ceiling`), the dispatcher making the change (`past-changer`) and the
+target's dispatcher, or the root share for a session with none
+(`past-dispatcher`), in that order; a request that changes nothing is
+answered before any bound. A refusal writes nothing and wakes nothing. A
+bounded request when the workspace's configuration can't be read refuses
+with `config-unreadable`.
+
+The change is written to the workspace root's copy of the
 session's authority record first and the instance's copy second, under the
 record's lock; another writer holding that lock for more than five seconds
 gives `concurrency`. A session whose record can't be changed refuses with
@@ -1843,8 +1853,13 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
-| `caller-unplaced` | mode set, wait clear, retire, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can't place as a person at a terminal, an agent session included, since only a person may change a session's authority |
+| `caller-unplaced` | mode set, wait clear, retire, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
+| `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
+| `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
+| `past-ceiling` | authority change | `niwa authority change` was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed |
+| `past-changer` | authority change | A dispatcher session asked `niwa authority change` to add an authority it doesn't hold, or to move its child to a level wider than its own; the detail names each, and nothing changed |
+| `past-dispatcher` | authority change | `niwa authority change` was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; the detail names the dispatcher's session, and nothing changed |
 | `person-turn-required` | none | No command gives it now. An earlier `niwa mode set` gave it for a switch to `interactive` inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse |
 | `person-set` | mode set, wait clear | An agent tried to release what a person asked for: to switch a session to `auto` off an `interactive` mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |
@@ -1857,7 +1872,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `mid-refresh` | workspace check | The workspace was left partway through a configuration refresh |
 | `not-workspace-root` | workspace check | The folder is inside a workspace but isn't its root; the refusal's `root` names the root |
 | `not-in-workspace` | workspace check, retask, resume, stop, cleanup, retire, dispatch, workspace retry, instance state-path | The folder, or for the other commands the working directory, isn't in any workspace; stop and cleanup give it only when `--workspace` wasn't given |
-| `config-unreadable` | workspace check | The workspace configuration can't be read |
+| `config-unreadable` | workspace check, authority change | The workspace configuration can't be read |
 | `config-syntax` | workspace check | The workspace configuration isn't valid TOML |
 | `config-invalid` | workspace check | The workspace configuration fails niwa's checks |
 | `repos-empty` | workspace make | No `--repo` was given |

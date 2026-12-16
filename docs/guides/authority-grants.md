@@ -1186,8 +1186,8 @@ one reads `check`.
 
 ## Changing a running session's authority
 
-A person at a terminal can change what a dispatched session holds while it
-runs, without stopping it:
+A person at a terminal, or a dispatcher session for its own child, can
+change what a dispatched session holds while it runs, without stopping it:
 
 ```text
 niwa authority change --session <target> [--add <a,...>] [--remove <a,...>]
@@ -1200,8 +1200,51 @@ niwa authority change --session <target> [--add <a,...>] [--remove <a,...>]
 `strict`. At least one of the three is needed, and naming an authority both
 to add and to remove is a usage error. `--reason` is one line of at most 200
 characters, recorded with the change and shown to the session as the
-changer's words. A caller niwa can't place as a person, an agent session
-included, is refused with `caller-unplaced` and nothing changes.
+changer's words.
+
+### Who may change a session, and how far
+
+niwa places the caller the way `niwa mode set` does (see
+[Placing the caller](#placing-the-caller)):
+
+- **A person at a terminal** may change any dispatched session.
+- **A dispatched session its caller key identifies** may change only its own
+  direct children. Naming itself is refused with `self-change`, adding and
+  removing alike. Naming any other session, a grandchild, a sibling's child
+  or a session a person started, is refused with `not-dispatcher`. The
+  target's parent is read from the copy of its record at the workspace root,
+  never the copy inside its instance, which the target could edit. The
+  history entry's `by` names the dispatcher's session id and dispatch id,
+  with `via` `caller-key`.
+- **Any other caller**, an agent session no caller key identifies included,
+  is refused with `caller-unplaced`.
+
+An addition, or a move to a level wider than the one the session holds, is
+then held to three bounds, checked in this order, each read when the change
+is made:
+
+1. **The ceilings** (`past-ceiling`): an authority outside the effective
+   grant ceiling, or a level wider than the level ceiling. The detail names
+   each and the layer the ceiling came from.
+2. **The changer** (`past-changer`): for a dispatcher, an authority it
+   doesn't hold now, as the never-wider check reads it, or a level wider than
+   its own. A person has no such bound.
+3. **The target's dispatcher** (`past-dispatcher`): an authority the
+   session's dispatcher doesn't hold now, or a level wider than its level;
+   the detail names the dispatcher's session. A session no other session
+   dispatched is bounded by the root share instead.
+
+The first bound that fails is the one reported, so a dispatcher adding what
+neither it nor the target's dispatcher holds gets `past-changer`. A removal
+and a move to a narrower level are never bounded. A request that changes
+nothing is answered before any bound is read. What counts as held is what
+the session holds now, so removing an authority the ceiling excludes is no
+change, and adding it back is `past-ceiling`. A refusal exits 1, writes
+neither copy of the record, adds no history entry and wakes nothing.
+
+Since the never-wider check reads a dispatcher's live grant, an authority a
+change gives a session reaches its next dispatch: a child given `merge-pr`
+can dispatch its own child with `--grant merge-pr` right after.
 
 The command applies the whole request or none of it, and prints one line per
 fact: `added close-issue`, `removed merge-pr`, `level strict -> autonomous`.

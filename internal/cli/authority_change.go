@@ -65,10 +65,22 @@ only a later --add does. A removal stops the session's next guarded call. It
 doesn't cancel an action the session already started, such as an auto-merge
 already enabled or a release workflow already dispatched.
 
-Only a person at a terminal can change a session's authority. niwa places
-its caller from its process tree, its caller key and its controlling
-terminal; any caller it can't place as a person, an agent session included,
-is refused with caller-unplaced and nothing changes.
+niwa places its caller from its process tree, its caller key and its
+controlling terminal. A person at a terminal may change any dispatched
+session. A dispatched session its caller key identifies may change only the
+sessions it dispatched itself: changing itself is refused with self-change,
+and any other session (a grandchild, a sibling's child, a session a person
+started) with not-dispatcher, read from the target's record at the workspace
+root. Any other caller is refused with caller-unplaced.
+
+An addition, or a move to a wider level, is held to three bounds, checked in
+this order: the workspace's grant and level ceilings (past-ceiling), what a
+dispatcher making the change holds and its level (past-changer), and what the
+target's dispatcher holds and its level, or the root share for a session no
+other session dispatched (past-dispatcher). A removal and a move to a
+narrower level are never bounded. A request that changes nothing is
+answered "no change" before any bound is read. A refusal writes nothing and
+wakes nothing.
 
 The change is written to both copies of the session's authority record, the
 workspace root's first and the instance's second, with one history entry
@@ -219,33 +231,67 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 			"the session's records name no dispatch id or instance niwa can use, so it has no authority record to change")
 	}
 
-	// Only a person changes authority for now. An agent, identified by its
-	// caller key or not, is refused like a caller niwa can't place: the
-	// dispatcher's own change, with its bounds, is a later step, and until it
-	// lands no agent may widen what a session holds. This runs before any
-	// write and any wake.
+	// A person at a terminal may change any dispatched session, and a
+	// dispatched session its caller key identifies may change its own
+	// direct children; any other caller is refused before any write and any
+	// wake.
+	var by authority.Actor
+	var changer *authorityChanger
 	a := sessionCallerPlace(root)
-	if a.Kind != attribution.Person {
+	switch {
+	case a.Kind == attribution.Person:
+		by = authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal}
+	case a.Identified():
+		changer = &authorityChanger{sessionID: a.Session}
+		if m, merr := workspace.ReadSessionMapping(root, a.Session); merr == nil && m.Origin == workspace.MappingOriginDispatch && authority.ValidDispatchID(m.DispatchID) {
+			changer.dispatchID = m.DispatchID
+		}
+		by = authority.Actor{Kind: authority.ActorSession, SessionID: changer.sessionID, DispatchID: changer.dispatchID, Via: authority.ViaCallerKey}
+	default:
 		return waitRefuse(authorityChangeCommand, clidoc.ReasonCallerUnplaced,
-			"only a person at a terminal can change a session's authority, and niwa can't place this caller as one, so nothing changed; ask a person to do it")
+			"only a person at a terminal, or a dispatched session its caller key identifies, can change a session's authority, and niwa can place this caller as neither, so nothing changed")
 	}
-	by := authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal}
 
-	// What the session holds now is read under the policy as it stands, so
-	// a removal of an authority a role gained since dispatch withholds it
-	// rather than reading as no change. A policy that can't be read leaves
-	// Apply the recorded grant.
+	// The policy is read as it stands, so a removal of an authority a role
+	// gained since dispatch withholds it rather than reading as no change,
+	// and the bounds are the ceilings in force now. A policy that can't be
+	// read leaves the no-op test to the recorded grant and refuses any
+	// change a bound would have to hold.
 	policy, _, perr := loadAuthorityPolicy(root)
+	grants := grantResolver{root: root, policy: policy}
 	var entry authority.HistoryEntry
 	err = workspace.RewriteAuthorityRecord(root, c.InstancePath, c.DispatchID, func(rec *authority.Record) error {
+		// Every check that reads the target's record reads the copy at
+		// the workspace root, under its lock: the copy in the target's
+		// instance is one the target could edit.
+		if err := changer.checkTarget(c.SessionID, *rec); err != nil {
+			return err
+		}
 		r := req
 		if perr == nil {
-			r.Held = authority.HeldAuthorities(grantResolver{root: root, policy: policy}.grant(*rec))
+			r.Held = authority.HeldAuthorities(grants.grant(*rec))
+		}
+		added, removed, move := authority.Delta(*rec, r)
+		if len(added) == 0 && len(removed) == 0 && move == nil {
+			return authority.ErrNoChange
+		}
+		if len(added) > 0 || (move != nil && move.To < move.From) {
+			if perr != nil {
+				return waitRefuse(authorityChangeCommand, clidoc.ReasonConfigUnreadable,
+					"the workspace's authority policy can't be read (%v), so an addition or a wider level can't be held to its ceiling; nothing changed", perr)
+			}
+			if err := authority.CheckBounds(added, move, changeBounds(grants, changer, *rec)); err != nil {
+				return boundRefusal(err)
+			}
 		}
 		var aerr error
 		entry, aerr = authority.Apply(rec, r, authorityChangeNow(), by)
 		return aerr
 	})
+	var refused *waitRefusal
+	if errors.As(err, &refused) {
+		return err
+	}
 	doc := authorityChangeDoc{
 		Schema:     clidoc.KindAuthorityChange,
 		Session:    sessionIdentity(c),
@@ -316,6 +362,69 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		fmt.Fprintf(out, "notice pending: %s\n", doc.Notice.Reason)
 	}
 	return nil
+}
+
+// authorityChanger is a dispatched session changing a session's authority,
+// as its caller key identified it. dispatchID is the dispatch its
+// dispatch-written mapping names, empty when the mapping names none.
+type authorityChanger struct {
+	sessionID, dispatchID string
+}
+
+// checkTarget runs the caller checks against the target's record, in order:
+// a session may not change itself (self-change), and may change only a
+// session whose recorded parent dispatch is its own (not-dispatcher). A nil
+// changer is a person, who passes both.
+func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Record) error {
+	if ch == nil {
+		return nil
+	}
+	if ch.sessionID == targetSession || (ch.dispatchID != "" && ch.dispatchID == rec.DispatchID) {
+		return waitRefuse(authorityChangeCommand, clidoc.ReasonSelfChange,
+			"a session can't change its own authority; ask its dispatcher or a person, so nothing changed")
+	}
+	if ch.dispatchID == "" || rec.ParentDispatchID != ch.dispatchID {
+		return waitRefuse(authorityChangeCommand, clidoc.ReasonNotDispatcher,
+			"the session's record at the workspace root names another parent dispatch, and a session can change only the sessions it dispatched itself; ask that session's dispatcher or a person, so nothing changed")
+	}
+	return nil
+}
+
+// changeBounds are the limits a change to rec is held to: the ceilings in
+// force now, the changer's own share when a session makes it, and the
+// target's dispatcher's share, or the root share for a session no other
+// session dispatched.
+func changeBounds(grants grantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
+	e := authority.EffectivePolicy(grants.policy)
+	b := authority.ChangeBounds{
+		Ceiling:            e.GrantCeiling,
+		CeilingSource:      e.GrantCeilingSource,
+		LevelCeiling:       e.LevelCeiling,
+		LevelCeilingSource: e.LevelCeilingSource,
+		Dispatcher:         grants.dispatcherShare(rec),
+	}
+	if changer != nil {
+		share := grants.changerShare(changer.sessionID, changer.dispatchID)
+		b.Changer = &share
+	}
+	return b
+}
+
+// boundRefusal turns CheckBounds' refusal into the command's, with the word
+// for the bound that failed.
+func boundRefusal(err error) error {
+	var be *authority.BoundError
+	if !errors.As(err, &be) {
+		return err
+	}
+	word := clidoc.ReasonPastDispatcher
+	switch be.Bound {
+	case authority.BoundCeiling:
+		word = clidoc.ReasonPastCeiling
+	case authority.BoundChanger:
+		word = clidoc.ReasonPastChanger
+	}
+	return waitRefuse(authorityChangeCommand, word, "%s, so nothing changed", be.Detail)
 }
 
 // parseAuthorityChangeFlags checks the command line and returns the request.

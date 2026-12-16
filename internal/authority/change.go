@@ -125,12 +125,13 @@ type ChangeRequest struct {
 	Reason string
 
 	// Held is what the session holds now, as the live resolver reads it
-	// (CurrentGrant under the policy and the dispatcher caps). Apply
-	// counts an authority as held when it is here or in the recorded
-	// grant and not withheld: the recorded view alone would miss an
-	// authority a role gained since dispatch, so removing it would read as
-	// no change while the session still held it. Nil reads the recorded
-	// grant only.
+	// (CurrentGrant under the policy and the dispatcher caps). When it is
+	// set, it alone says what is held: the recorded view would miss an
+	// authority a role gained since dispatch, and would count one the
+	// ceiling or a dispatcher now excludes, so removing that one would be
+	// recorded and adding it would read as no change. Nil, for a caller
+	// that can't read the policy, reads the recorded grant minus what is
+	// withheld.
 	Held []Authority
 }
 
@@ -155,17 +156,16 @@ func ValidReason(reason string) bool {
 // held, every removal already not held, and the level, if asked for, is the
 // level the record holds.
 //
-// An authority is held when req.Held names it, or when the stored grant has
-// an entry for it and it isn't withheld. Adding an authority the session
-// holds through a role therefore changes nothing, and adding one a later
-// ceiling excludes is a no-op too rather than a refusal. Removing one the
-// session holds withholds it against every source, roles included, so a
-// later config edit that gives it to another role doesn't bring it back.
+// What counts as held is Delta's rule. Adding an authority the session
+// holds through a role therefore changes nothing. Removing one the session
+// holds withholds it against every source, roles included, so a later config
+// edit that gives it to another role doesn't bring it back.
 //
-// A level move sets the record's level and its level source to change. The
-// level is not bounded here: Apply checks only that it is one of the three.
-// Holding a move inside the ceilings and the dispatcher's own level is the
-// caller's job.
+// A level move sets the record's level and its level source to change.
+// Nothing is bounded here: Apply checks only that every name and the level
+// are known. Holding an addition or a wider level inside the ceilings, the
+// changer's share and the target's dispatcher's is the caller's job
+// (CheckBounds), against the same Delta, before Apply runs.
 func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry, error) {
 	if rec.NewerVersion != "" {
 		return HistoryEntry{}, errors.New("a record of a later schema version can't be changed")
@@ -191,26 +191,7 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	if req.Level != nil && (*req.Level < Autonomous || *req.Level > Strict) {
 		return HistoryEntry{}, errors.New("unknown level")
 	}
-	var withheld []Authority
-	if rec.Change != nil {
-		withheld = rec.Change.Withheld
-	}
-	held := func(a Authority) bool {
-		return containsAuthority(req.Held, a) || (grantHas(rec.Grant, a) && !containsAuthority(withheld, a))
-	}
-	added, removed := []Authority{}, []Authority{}
-	for _, a := range knownAuthorities {
-		switch {
-		case containsAuthority(req.Add, a) && !held(a):
-			added = append(added, a)
-		case containsAuthority(req.Remove, a) && held(a):
-			removed = append(removed, a)
-		}
-	}
-	var move *LevelMove
-	if req.Level != nil && *req.Level != rec.Level {
-		move = &LevelMove{From: rec.Level, To: *req.Level}
-	}
+	added, removed, move := Delta(*rec, req)
 	if len(added) == 0 && len(removed) == 0 && move == nil {
 		return HistoryEntry{}, ErrNoChange
 	}
@@ -249,6 +230,140 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	}
 	project(rec)
 	return entry, nil
+}
+
+// Delta is what req would change in rec: the additions the session doesn't
+// hold, the removals it does, in R3 order, and the level move, nil when the
+// level asked for is the one it holds or none was asked for. All three empty
+// is a request that changes nothing.
+//
+// An authority is held when req.Held names it, when req.Held is set; with
+// no live view, when the stored grant has an entry for it that isn't
+// withheld. Delta checks nothing; Apply refuses an unknown name or level.
+func Delta(rec Record, req ChangeRequest) (added, removed []Authority, move *LevelMove) {
+	var withheld []Authority
+	if rec.Change != nil {
+		withheld = rec.Change.Withheld
+	}
+	held := func(a Authority) bool {
+		if req.Held != nil {
+			return containsAuthority(req.Held, a)
+		}
+		return grantHas(rec.Grant, a) && !containsAuthority(withheld, a)
+	}
+	added, removed = []Authority{}, []Authority{}
+	for _, a := range knownAuthorities {
+		switch {
+		case containsAuthority(req.Add, a) && !held(a):
+			added = append(added, a)
+		case containsAuthority(req.Remove, a) && held(a):
+			removed = append(removed, a)
+		}
+	}
+	if req.Level != nil && *req.Level != rec.Level {
+		move = &LevelMove{From: rec.Level, To: *req.Level}
+	}
+	return added, removed, move
+}
+
+// The bounds a change is held to, in the order CheckBounds checks them.
+const (
+	// BoundCeiling: the workspace's grant or level ceiling.
+	BoundCeiling = "ceiling"
+	// BoundChanger: what the dispatcher making the change holds.
+	BoundChanger = "changer"
+	// BoundDispatcher: what the target's dispatcher holds, or for a target
+	// with no dispatcher the root share.
+	BoundDispatcher = "dispatcher"
+)
+
+// ShareBound is a share a change may not reach past: the authorities it
+// holds and its level. Who names it in a refusal, such as "the dispatching
+// session <id> (dispatch <id>)" or "the root share (default)".
+type ShareBound struct {
+	Held  []Authority
+	Level Level
+	Who   string
+}
+
+// ChangeBounds are the limits CheckBounds holds a change to. Changer is nil
+// for a person, who is bounded by the ceilings and the target's dispatcher
+// only.
+type ChangeBounds struct {
+	Ceiling            []Authority
+	CeilingSource      Layer
+	LevelCeiling       Level
+	LevelCeilingSource Layer
+	Changer            *ShareBound
+	Dispatcher         ShareBound
+}
+
+// BoundError refuses a change that reaches past one of its bounds. Bound is
+// BoundCeiling, BoundChanger or BoundDispatcher, and Detail names every
+// authority or level past it and what the bound holds.
+type BoundError struct {
+	Bound  string
+	Detail string
+}
+
+func (e *BoundError) Error() string { return e.Detail }
+
+// CheckBounds refuses the additions and the level move a change would make
+// when they reach past a bound, checking the ceiling first, then the
+// changer's share, then the target's dispatcher's, and reporting the first
+// bound that fails with every offender against it. Only additions and a
+// level wider than the one the session holds are bounded: a removal, and a
+// move to a narrower level, never are. added and move are Delta's.
+func CheckBounds(added []Authority, move *LevelMove, b ChangeBounds) error {
+	var wider *Level
+	if move != nil && move.To < move.From {
+		to := move.To
+		wider = &to
+	}
+	if len(added) == 0 && wider == nil {
+		return nil
+	}
+	var lines []string
+	for _, a := range added {
+		if !containsAuthority(b.Ceiling, a) {
+			lines = append(lines, fmt.Sprintf("authority %s is outside the grant ceiling (%s, from %s)", a, authorityListOrNone(b.Ceiling), b.CeilingSource))
+		}
+	}
+	if wider != nil && *wider < b.LevelCeiling {
+		lines = append(lines, fmt.Sprintf("level %s is wider than the level ceiling (%s, from %s)", *wider, b.LevelCeiling, b.LevelCeilingSource))
+	}
+	if len(lines) > 0 {
+		return &BoundError{Bound: BoundCeiling, Detail: strings.Join(lines, "; ")}
+	}
+	share := func(bound string, s ShareBound) error {
+		var lines []string
+		for _, a := range added {
+			if !containsAuthority(s.Held, a) {
+				lines = append(lines, fmt.Sprintf("authority %s is past what %s holds (%s)", a, s.Who, authorityListOrNone(s.Held)))
+			}
+		}
+		if wider != nil && *wider < s.Level {
+			lines = append(lines, fmt.Sprintf("level %s is wider than %s's level (%s)", *wider, s.Who, s.Level))
+		}
+		if len(lines) > 0 {
+			return &BoundError{Bound: bound, Detail: strings.Join(lines, "; ")}
+		}
+		return nil
+	}
+	if b.Changer != nil {
+		if err := share(BoundChanger, *b.Changer); err != nil {
+			return err
+		}
+	}
+	return share(BoundDispatcher, b.Dispatcher)
+}
+
+// authorityListOrNone is list comma-joined, or "none" when it is empty.
+func authorityListOrNone(list []Authority) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	return joinAuthorities(list)
 }
 
 // snapshotOf is what dispatch resolved, as rec holds it before its first
