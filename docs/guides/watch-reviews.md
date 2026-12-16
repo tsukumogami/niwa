@@ -561,6 +561,18 @@ Discard's removal rule leaves out the review's `pr-clone/` as
 PR with no remote, so its commits would always read as unpushed. Every other
 repository and file in the instance is still checked.
 
+Files niwa wrote into the instance don't count as work. That includes the
+`.claude/settings.local.json` the plugin pre-warm writes at the instance
+root while niwa provisions it: right after provisioning, before the stage
+writes anything or a session starts, niwa records the file in the
+instance's managed files with the hash of its bytes. The rule passes it only
+while it still holds those bytes, so a copy the session changed, or a link
+put in its place, keeps the instance like any other file the session wrote.
+If niwa can't record the file, it warns that the rule will keep the instance
+on it. Document sessions are provisioned the same way, so the same holds for
+a failed document stage's rollback and for `niwa watch discard --source
+documents`.
+
 When niwa's removal rule keeps an instance, the session is already gone, so
 the record is still deleted and the review counts as discarded; the line
 says the rule kept its instance, and the instance waits for the normal

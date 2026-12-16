@@ -1931,6 +1931,15 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	if err != nil {
 		return "", fmt.Errorf("provisioning contained instance: %w", err)
 	}
+	// The plugin pre-warm wrote .claude/settings.local.json at the instance
+	// root, and nothing else has run there yet, so its bytes are niwa's:
+	// recorded with their hash, the removal rule doesn't keep a discarded or
+	// rolled-back session's instance on the file while it still holds them.
+	// A failure only warns: the file stays unrecorded, and the rule keeps the
+	// instance on it, which loses nothing.
+	if err := watch.RecordProvisionedSettings(provRes.Path); err != nil {
+		fmt.Fprintf(stderr, "niwa watch: warning: %s; the removal rule will keep this instance on that file\n", watch.SanitizeErrorLine(err.Error()))
+	}
 	return provRes.Path, nil
 }
 
