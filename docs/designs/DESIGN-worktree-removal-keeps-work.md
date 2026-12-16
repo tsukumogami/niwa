@@ -749,21 +749,24 @@ line's text after the worktree name, which the rollback puts in its
 It first finds the workspace root, since none of the four callers holds
 one: `teardownHookSession` and `reconcileFailedHookCreate` get only the
 instance `ResolveHookInstance` returned, and `destroyOneWorktree` only the
-instance `resolveInstanceRoot` found. It derives the root the way the reap
-sweep (`reap_worktrees.go`), `discoverInstanceRoot` (`session.go`),
-`resolveDestroyScope` and `DiscoverHookInstance` already tell the two
-layouts apart. When `workspace.IsSingleInstanceLayout(instanceRoot)` holds,
-the instance is the workspace root (a named `instance.json` in its own
-`.niwa/` and no child instances), and the root is `instanceRoot` itself. Otherwise the root is
-the parent, `filepath.Dir(instanceRoot)`, the derivation
-`checkWorktreeMirror`, `workspace/status.go` and `workspace/apply.go`
-already use, accepted only when the parent holds `.niwa/workspace.toml`
-(a new exported `workspace.IsWorkspaceRoot`, today's unexported
-`isWorkspaceRoot`). In that layout a `.niwa/workspace.toml` inside the
-instance is never read: an instance that isn't single-instance and has one
-is refused, as `DiscoverHookInstance` refuses it. The parent is also the
-hook anchor when an ephemeral session was launched at the workspace root.
-Anything else keeps with "the instance's workspace root can't be found".
+instance `resolveInstanceRoot` found. The parent is checked first. When
+`workspace.IsWorkspaceRoot(filepath.Dir(instanceRoot))` holds (a new export
+of today's unexported `isWorkspaceRoot`: the directory holds
+`.niwa/workspace.toml`) and that root's `EnumerateInstances` lists this
+instance, compared with links resolved, the parent is the root: the
+derivation `checkWorktreeMirror`, `workspace/status.go` and
+`workspace/apply.go` already use, and also the hook anchor when an
+ephemeral session was launched at the workspace root. Then no
+configuration inside the instance is ever read. Otherwise `instanceRoot` is
+the root only when `IsWorkspaceRoot(instanceRoot)` and
+`IsSingleInstanceLayout(instanceRoot)` both hold, the single-instance
+layout the reap sweep and `resolveDestroyScope` recognize. The order
+matters: `IsSingleInstanceLayout` expects a workspace root and returns true
+for any directory with a named `instance.json` and no child instances,
+which every ordinary child instance is, since apply writes its
+`instance_name`; asked first, it would read a config planted inside a
+child instance. Anything else keeps with "the instance's workspace root
+can't be found".
 The configuration is then read
 with `loadWorkspaceConfig(root)`, the fixed path under the root that
 `keptByRule`'s callers use, never with `config.Discover` from the instance,
