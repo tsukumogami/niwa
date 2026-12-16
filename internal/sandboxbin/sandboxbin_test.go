@@ -248,6 +248,36 @@ func TestCheckCoveredAnotherInstall(t *testing.T) {
 	}
 }
 
+// TestChoicesLeaveOffToTheNote: the choices for another install are the safe
+// ones only; turning the sandbox off lives in OffNote, whose lines keep the
+// refusal's indent and say it's the person's decision, not a session's.
+func TestChoicesLeaveOffToTheNote(t *testing.T) {
+	u := Uncovered{
+		Profile:    "/etc/apparmor.d/niwa-bwrap",
+		Attachment: "/home/u/.tsuku/tools/bubblewrap-*/bin/bwrap",
+		Resolved:   "/srv/other/tools/bubblewrap-0.13.1/bin/bwrap",
+	}
+	choices := u.Choices()
+	if len(choices) != 2 {
+		t.Errorf("Choices() = %q, want the two safe choices", choices)
+	}
+	for _, c := range choices {
+		if strings.Contains(c, "watch_sandbox") {
+			t.Errorf("a choice offers turning the sandbox off: %q", c)
+		}
+	}
+	for _, line := range strings.Split(OffNote, "\n") {
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
+			t.Errorf("OffNote line %q doesn't carry the refusal's two-space indent", line)
+		}
+	}
+	for _, want := range []string{"not a fix", "watch_sandbox=off", "removes the no-egress protection", "the person's decision", "a session must not set it", "asks a person"} {
+		if !strings.Contains(OffNote, want) {
+			t.Errorf("OffNote doesn't say %q:\n%s", want, OffNote)
+		}
+	}
+}
+
 // TestCheckPrivate covers a glob profile whose tree stops being private after
 // setup: a later bubblewrap version that another user's group can write.
 func TestCheckPrivate(t *testing.T) {

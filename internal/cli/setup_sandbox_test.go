@@ -362,12 +362,14 @@ func TestWatchPreflightRefusesAnotherTsukuHome(t *testing.T) {
 		"niwa resolved bwrap to " + bwrap,
 		"run the niwa installed under /home/u/.tsuku",
 		"move the profile to " + bwrap,
-		"watch_sandbox=off",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the refusal doesn't say %q:\n%s", want, msg)
 		}
 	}
+	// Turning the sandbox off is not one of the choices: it comes after
+	// them, in the note that says it's the person's decision.
+	assertOffApart(t, msg)
 
 	out, err := runSetupSandboxForTest(t)
 	if err == nil {

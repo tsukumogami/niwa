@@ -226,14 +226,16 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 		// A bwrap from another install than the profile's (a second tsuku
 		// home, say) isn't fixed by running setup-sandbox once: that would
 		// move the one-attachment profile off the bwrap it covers now. Give
-		// the real choices instead of the one-time-setup hint.
+		// the real choices instead of the one-time-setup hint. Either way,
+		// turning the sandbox off comes after the choices, as OffNote, not
+		// as one of them.
 		var uncovered sandboxbin.Uncovered
 		if errors.As(err, &uncovered) && !uncovered.SameInstall() {
 			return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
-				"  your choices:\n    - %s", err, strings.Join(uncovered.Choices(), "\n    - "))
+				"  your choices:\n    - %s\n%s", err, strings.Join(uncovered.Choices(), "\n    - "), sandboxbin.OffNote)
 		}
 		return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
-			"  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)", err)
+			"  run `niwa setup-sandbox` once to enable it\n%s", err, sandboxbin.OffNote)
 	}
 	return reviewPlan{sandbox: true}, nil
 }

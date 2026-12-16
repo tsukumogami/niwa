@@ -234,7 +234,8 @@ func (u Uncovered) Error() string {
 
 // Choices lists what the person can do about a bwrap from another install,
 // one line each, for a refusal to print after Error. It names the tsuku home
-// the profile covers when the attachment is in tsuku's layout.
+// the profile covers when the attachment is in tsuku's layout. Turning the
+// sandbox off isn't among them: a refusal prints OffNote after the choices.
 func (u Uncovered) Choices() []string {
 	useCovered := "run a niwa whose PATH finds a bwrap matching " + u.Attachment + " first"
 	if home, ok := tsukuHome(u.Attachment); ok {
@@ -243,9 +244,18 @@ func (u Uncovered) Choices() []string {
 	return []string{
 		useCovered,
 		fmt.Sprintf("run '%s' from here to move the profile to %s: a privileged change that trusts that path instead, after which %s is no longer covered", FixCommand, u.Resolved, u.Attachment),
-		"set watch_sandbox=off (dispatch with no sandbox)",
 	}
 }
+
+// OffNote is what every sandbox refusal says about watch_sandbox=off, after
+// its choices and apart from them. Agent sessions read these refusals too,
+// and a peer bullet reads as a fix to take; the note keeps the setting
+// visible to the person while saying it isn't a fix, it drops the no-egress
+// protection, and a session must not set it to get past the refusal. Each
+// line carries the refusal's two-space indent, and the note never starts a
+// refusal: scheduled passes and the failure notice keep only the first line.
+const OffNote = "  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.\n" +
+	"  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead."
 
 // tsukuHome returns the tsuku home an attachment in tsuku's layout belongs
 // to: the parent of its tools directory, for an exact path or a version glob.
