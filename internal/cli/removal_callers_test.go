@@ -166,14 +166,16 @@ func TestRemovalCallers_EveryCallerIsAccountedFor(t *testing.T) {
 }
 
 // isGateCall reports whether fun asks the pre-removal gate: a removalGate's
-// ask or check, called on a value or field named gate, or destroy's preflight,
+// ask, check, askEnded or checkEnded, called on a value or field named gate, or destroy's preflight,
 // which asks it for every instance.
 func isGateCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
 		return f.Name == "destroyPreflight"
 	case *ast.SelectorExpr:
-		if f.Sel.Name != "ask" && f.Sel.Name != "check" {
+		switch f.Sel.Name {
+		case "ask", "check", "askEnded", "checkEnded":
+		default:
 			return false
 		}
 		switch recv := f.X.(type) {
