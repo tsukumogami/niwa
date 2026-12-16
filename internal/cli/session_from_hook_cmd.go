@@ -396,15 +396,16 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 	fmt.Fprintf(stderr, "niwa: warning: reconciling session %s on %s: %v\n", sessionID, event, err)
 }
 
-// releaseHookAttachLock removes the attach lock in the worktree that state's record
-// names, only once the recorded path is shown to lie inside the instance. The
+// releaseHookAttachLock removes the attach lock of the worktree that the
+// session record (state) names, only once that path is shown to lie inside
+// the instance. The
 // record is a file any process running as the user can write, so its path is
 // untrusted: an empty or relative path is refused, the path must pass
 // worktree.ValidateRecordFields, and the lock's path below the instance root
 // must resolve through removal.ResolveRecorded, which refuses a ".." component
 // and a symbolic link at any component, attach.state included. The instance
-// root is taken as given or, when the record spells it with its links
-// resolved, in that form; either is the caller's own base. Any refusal
+// root is taken as the caller gave it or, when the record spells it with its
+// links resolved, in that resolved form; both name the same directory. Any refusal
 // prints one warning naming the session and deletes nothing. A lock that
 // isn't there is silent. The removal takes the path ResolveRecorded returned,
 // right after the check, to keep the window for a swapped component small.
@@ -422,8 +423,9 @@ func releaseHookAttachLock(stderr io.Writer, instanceRoot, sessionID string, sta
 	}
 }
 
-// hookAttachLockPath returns the on-disk path of the attach lock in the worktree
-// state's record names, checked as releaseHookAttachLock describes. An error wrapping
+// hookAttachLockPath returns the on-disk path of the attach lock of the
+// worktree the session record (state) names, checked as releaseHookAttachLock
+// describes. An error wrapping
 // fs.ErrNotExist means the path checks out but the lock, or a directory on the
 // way to it, isn't there.
 func hookAttachLockPath(instanceRoot string, state worktree.SessionLifecycleState) (string, error) {
@@ -438,8 +440,9 @@ func hookAttachLockPath(instanceRoot string, state worktree.SessionLifecycleStat
 		return "", err
 	}
 	// The record may spell the instance root as given or with its links
-	// resolved (a symlinked temp directory or home). Either is the caller's
-	// base; any other spelling leaves a ".." in the relative path, which
+	// resolved (a symlinked temp directory or home), so a path that climbs
+	// out of the root as given is measured again against the resolved root.
+	// Any other spelling still leaves a ".." in the relative path, which
 	// ResolveRecorded refuses, so the lock is kept.
 	lock := worktree.AttachStatePath(p)
 	root := instanceRoot
