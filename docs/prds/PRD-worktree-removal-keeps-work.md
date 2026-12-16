@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   niwa removes a session worktree when a person destroys it by command, when the
   agent's session leaves it, and when a worktree setup fails and is rolled back.
@@ -22,7 +22,7 @@ source_issue: 285
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
