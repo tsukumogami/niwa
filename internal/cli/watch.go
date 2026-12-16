@@ -1670,6 +1670,14 @@ func currentHeads(ctx context.Context, client *github.APIClient, prs []github.PR
 func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.APIClient, pr github.PRRef, plan reviewPlan) (retErr error) {
 	ctx := cmd.Context()
 
+	// A host without claude can't launch the review, so the stage fails as
+	// the launch would, before anything is fetched or provisioned: nothing is
+	// built only to be rolled back, nothing is recorded, and the head stays
+	// unrecorded for the pass after the host is fixed.
+	if err := preflightLaunchBinary(claudeLaunchSpec()); err != nil {
+		return &launchSetupFailedError{err: err}
+	}
+
 	head, err := client.GetPullHead(ctx, pr.Owner, pr.Repo, pr.Number)
 	if err != nil {
 		return err
