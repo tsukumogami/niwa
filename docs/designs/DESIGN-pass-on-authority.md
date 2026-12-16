@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   niwa caps every dispatched child by what its dispatcher holds, at dispatch
   and again on every read of the child's held set, and that one cap is the only
@@ -10,14 +10,37 @@ problem: |
   splitting "what this session holds" from "what its children may hold" in the
   record, in the dispatch cap and in the live lineage walk, without any reader
   that exists today, an older niwa included, counting the new right as held.
+decision: |
+  The pass-on right is stored as a new optional pass_on member on the
+  carrier's authority record, given by a person with niwa dispatch --pass-on
+  or niwa authority change --add-pass-on and written through
+  RewriteAuthorityRecord. A new resolver function reads it from the
+  workspace-root copy only and caps it live by the ceiling and the carrier's
+  dispatchers; the dispatcher walk caps a child by what the dispatcher holds
+  plus what it may pass on, while the carrier's own held set is untouched. A
+  session below the carrier records a passed authority with the source
+  pass-on:dispatcher or pass-on:lineage, which this release holds only while
+  the walk confirms it and which the fallback and older releases never hold.
+  A session asking for the right is refused with person-only.
+rationale: |
+  A separate member leaves every held answer, the gate's included, on today's
+  code path, and v0.57.0 ignores it and keeps its bytes. Marking passed
+  entries with sources older readers don't know is what makes the
+  record-alone fallback and mixed-version hosts fail narrow at every level,
+  which a member on the carrier alone can't. Reading the right from the root
+  copy closes the instance-copy route to widening children, and riding the
+  existing live walk makes removal reach every child with no write to it.
+  Alternatives that put the right in grant, in change, or in a new schema
+  version were weaker on older-reader safety or muddled existing members.
 upstream: docs/prds/PRD-pass-on-authority.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Passing on an authority without holding it
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
