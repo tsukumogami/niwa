@@ -83,6 +83,10 @@ const (
 
 	// KindWatchDecide is the decision niwa watch decide --json prints.
 	KindWatchDecide = "niwa.watch.decide/v1"
+
+	// KindAuthorityChange is the result of niwa authority change: what
+	// changed and whether the session was told.
+	KindAuthorityChange = "niwa.authority.change/v1"
 )
 
 // Kinds returns every kind the package defines, reserved ones included, in
@@ -116,6 +120,7 @@ func Kinds() []string {
 		KindReleaseLog,
 		KindDestroy,
 		KindWorktreeDestroy,
+		KindAuthorityChange,
 	}
 }
 

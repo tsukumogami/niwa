@@ -85,10 +85,18 @@ const (
 )
 
 // ReasonCallerUnplaced is the reason a command that places its caller (niwa
-// mode set, niwa wait clear and niwa retire) gives when niwa can't place it:
-// nothing marks it an agent, but an ancestor couldn't be read or it has no
-// controlling terminal.
+// mode set, niwa wait clear, niwa retire and niwa authority change) gives
+// when niwa can't place it: nothing marks it an agent, but an ancestor
+// couldn't be read or it has no controlling terminal. niwa authority change
+// gives it for every caller it can't place as a person, an agent session
+// included, since only a person may change a session's authority.
 const ReasonCallerUnplaced = "caller-unplaced"
+
+// ReasonTargetUnusable is the reason niwa authority change gives when the
+// session it names has no authority record it can change: no usable dispatch
+// id or instance, a copy that is missing, unreadable or malformed, one a
+// later niwa wrote, or a change that would take it past the size limit.
+const ReasonTargetUnusable = "target-unusable"
 
 // The reasons only niwa retire gives. It gives session-running, concurrency,
 // state-unknown, not-dispatched, instance-gone, caller-unplaced,
@@ -148,7 +156,7 @@ var reasons = []Reason{
 	{"policy-tightened", "The recorded permission mode is looser than the one current policy gives a new dispatch, or the current policy's mode can't be ordered against it."},
 	{"options-drift", "The options Claude Code saved for the job differ from the launch record (the model and the session name aren't compared), or hold a --model retask can't carry into the wake."},
 	{"stray-session", "Another session is rooted in the instance."},
-	{"concurrency", "Another niwa command holds the instance's lock or the session's state lock, or the platform has no file locking."},
+	{"concurrency", "Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
 	{"build-forks", "The Claude Code build is too old to continue a session in place, or can't be read."},
 	{"stop-failed", "claude stop failed."},
@@ -202,7 +210,8 @@ var reasons = []Reason{
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
 	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},
-	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change, any caller niwa can't place as a person at a terminal, an agent session included, since only a person may change a session's authority."},
+	{ReasonTargetUnusable, "The session has no authority record niwa authority change can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed."},
 	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
 	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
 

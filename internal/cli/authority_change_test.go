@@ -1,0 +1,267 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// changeFixture is the mode fixture's dispatched session with an authority
+// record in both copies: merge-pr held, close-issue under the ceiling.
+type changeFixture struct {
+	*modeFixture
+	instance string
+	wakes    int
+}
+
+func newChangeFixture(t *testing.T) *changeFixture {
+	t.Helper()
+	f := &changeFixture{modeFixture: newModeFixture(t, "auto")}
+	f.instance = filepath.Join(f.root, "inst-mode")
+	if err := writeMinimalInstanceState(f.instance); err != nil {
+		t.Fatal(err)
+	}
+	doc := strings.Replace(noticeRecordDoc, resumeTestDispatchID, modeTestDispatch, 1)
+	rec, err := authority.ParseRecord([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteAuthorityRecord(f.instance, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.WriteAuthorityCopy(f.root, rec); err != nil {
+		t.Fatal(err)
+	}
+	prevNow := authorityChangeNow
+	authorityChangeNow = func() time.Time { return time.Date(2026, 12, 15, 18, 0, 0, 500, time.UTC) }
+	prevWake := authorityChangeWake
+	f.setWake(t, nil)
+	t.Cleanup(func() { authorityChangeNow, authorityChangeWake = prevNow, prevWake })
+	return f
+}
+
+// setWake makes the wake answer err, counting calls.
+func (f *changeFixture) setWake(t *testing.T, err error) {
+	t.Helper()
+	authorityChangeWake = func(_ context.Context, root, sessionID string) (workerView, error) {
+		f.wakes++
+		if sessionID != modeTestSession {
+			t.Errorf("the wake named session %s, want %s", sessionID, modeTestSession)
+		}
+		return workerView{Root: root, SessionID: sessionID}, err
+	}
+}
+
+func (f *changeFixture) recordFiles(t *testing.T) (string, string) {
+	t.Helper()
+	cp, err := os.ReadFile(workspace.AuthorityCopyPath(f.root, modeTestDispatch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := os.ReadFile(workspace.AuthorityRecordPath(f.instance))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(cp), string(inst)
+}
+
+func runChangeCommand(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	cmd := newAuthorityChangeCmd()
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs(args)
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetContext(context.Background())
+	err := cmd.Execute()
+	return out.String(), errOut.String(), err
+}
+
+func TestAuthorityChange_PersonAddsAndTheSessionIsTold(t *testing.T) {
+	f := newChangeFixture(t)
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+	if err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	if out != "added close-issue\nnotice delivered\n" {
+		t.Errorf("output = %q", out)
+	}
+	if f.wakes != 1 {
+		t.Errorf("woke %d times, want 1", f.wakes)
+	}
+	cp, inst := f.recordFiles(t)
+	if cp != inst {
+		t.Errorf("the two copies differ:\n%s\n%s", cp, inst)
+	}
+	rec, err := authority.ParseRecord([]byte(cp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Change == nil || len(rec.Change.History) != 1 {
+		t.Fatalf("change = %+v, want one history entry", rec.Change)
+	}
+	e := rec.Change.History[0]
+	if e.By.Kind != authority.ActorPerson || e.By.Via != authority.ViaTerminal ||
+		len(e.Added) != 1 || e.Added[0] != "close-issue" || !e.At.Equal(time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)) {
+		t.Errorf("entry = %+v", e)
+	}
+}
+
+func TestAuthorityChange_RefusesEveryCallerButAPerson(t *testing.T) {
+	for name, a := range map[string]attribution.Attribution{
+		"unknown":           {Kind: attribution.Unknown},
+		"agent without key": {Kind: attribution.Agent},
+		"identified agent":  {Kind: attribution.Agent, Session: modeTestSession},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newChangeFixture(t)
+			prev := sessionCallerPlace
+			sessionCallerPlace = func(string) attribution.Attribution { return a }
+			t.Cleanup(func() { sessionCallerPlace = prev })
+			cp0, inst0 := f.recordFiles(t)
+			out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root, "--json")
+			var wr *waitRefusal
+			if !errors.As(err, &wr) || wr.word != clidoc.ReasonCallerUnplaced {
+				t.Fatalf("err = %v, want caller-unplaced", err)
+			}
+			if !strings.Contains(out, `"reason":"caller-unplaced"`) {
+				t.Errorf("refusal document = %s", out)
+			}
+			if cp, inst := f.recordFiles(t); cp != cp0 || inst != inst0 {
+				t.Error("a refused change wrote the record")
+			}
+			if f.wakes != 0 {
+				t.Error("a refused change woke the session")
+			}
+		})
+	}
+}
+
+func TestAuthorityChange_APendingNoticeStillChanges(t *testing.T) {
+	f := newChangeFixture(t)
+	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskBusy, "the worker is mid-turn"))
+	out, stderr, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+	if err != nil {
+		t.Fatalf("change: %v", err)
+	}
+	if out != "added close-issue\nnotice pending: busy\n" {
+		t.Errorf("output = %q", out)
+	}
+	if !strings.Contains(stderr, "busy") {
+		t.Errorf("stderr doesn't say why: %q", stderr)
+	}
+	cp, _ := f.recordFiles(t)
+	if !strings.Contains(cp, `"added": [`) {
+		t.Error("the change wasn't written")
+	}
+}
+
+func TestAuthorityChange_AnotherWakeToldItFirst(t *testing.T) {
+	f := newChangeFixture(t)
+	f.setWake(t, workerRefuse(verbRetask, modeTestSession, retaskNoticeDelivered, "told"))
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+	if err != nil || out != "added close-issue\nnotice delivered\n" {
+		t.Errorf("output = %q, err = %v", out, err)
+	}
+}
+
+func TestAuthorityChange_JSON(t *testing.T) {
+	f := newChangeFixture(t)
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root, "--json", "--reason", "needs to close #12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Schema     string          `json:"schema"`
+		Session    clidoc.Session  `json:"session"`
+		DispatchID string          `json:"dispatch_id"`
+		Changed    json.RawMessage `json:"changed"`
+		Entry      json.RawMessage `json:"entry"`
+		Notice     json.RawMessage `json:"notice"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if doc.Schema != clidoc.KindAuthorityChange || doc.Session.SessionID != modeTestSession || doc.DispatchID != modeTestDispatch {
+		t.Errorf("doc = %s", out)
+	}
+	if string(doc.Changed) != `{"added":["close-issue"],"removed":[]}` {
+		t.Errorf("changed = %s", doc.Changed)
+	}
+	if string(doc.Entry) != `{"at":"2026-12-15T18:00:00Z","by":{"kind":"person"},"via":"terminal","added":["close-issue"],"removed":[],"reason":"needs to close #12"}` {
+		t.Errorf("entry = %s", doc.Entry)
+	}
+	if string(doc.Notice) != `{"state":"delivered"}` {
+		t.Errorf("notice = %s", doc.Notice)
+	}
+}
+
+func TestAuthorityChange_NoChange(t *testing.T) {
+	f := newChangeFixture(t)
+	cp0, inst0 := f.recordFiles(t)
+	out, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "merge-pr", "-w", f.root)
+	if err != nil || out != "no change\n" {
+		t.Errorf("output = %q, err = %v", out, err)
+	}
+	if cp, inst := f.recordFiles(t); cp != cp0 || inst != inst0 {
+		t.Error("a no-op wrote the record")
+	}
+	if f.wakes != 0 {
+		t.Error("a no-op woke the session")
+	}
+	out, _, _ = runChangeCommand(t, "--session", modeTestSession, "--add", "merge-pr", "-w", f.root, "--json")
+	if !strings.Contains(out, `"changed":null,"entry":null,"notice":{"state":"none"}`) {
+		t.Errorf("no-op document = %s", out)
+	}
+}
+
+func TestAuthorityChange_Usage(t *testing.T) {
+	f := newChangeFixture(t)
+	for name, args := range map[string][]string{
+		"no session":       {"--add", "close-issue"},
+		"no add":           {"--session", modeTestSession},
+		"unknown":          {"--session", modeTestSession, "--add", "rewrite-history"},
+		"empty entry":      {"--session", modeTestSession, "--add", "close-issue,"},
+		"reason with line": {"--session", modeTestSession, "--add", "close-issue", "--reason", "a\nb"},
+		"unknown flag":     {"--session", modeTestSession, "--add", "close-issue", "--level", "strict"},
+		"positional":       {"x", "--session", modeTestSession, "--add", "close-issue"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := runChangeCommand(t, append(args, "-w", f.root)...)
+			var ec *exitCodeError
+			if !errors.As(err, &ec) || ec.code != 2 {
+				t.Errorf("err = %v, want a usage error (exit 2)", err)
+			}
+		})
+	}
+	if f.wakes != 0 {
+		t.Error("a usage error woke the session")
+	}
+}
+
+func TestAuthorityChange_UnusableRecord(t *testing.T) {
+	f := newChangeFixture(t)
+	if err := os.Remove(workspace.AuthorityCopyPath(f.root, modeTestDispatch)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := runChangeCommand(t, "--session", modeTestSession, "--add", "close-issue", "-w", f.root)
+	var wr *waitRefusal
+	if !errors.As(err, &wr) || wr.word != clidoc.ReasonTargetUnusable {
+		t.Fatalf("err = %v, want target-unusable", err)
+	}
+	if f.wakes != 0 {
+		t.Error("an unusable record woke the session")
+	}
+}
