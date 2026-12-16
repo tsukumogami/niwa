@@ -142,13 +142,12 @@ func TestApply_MergesADispatchSourceIntoARoleEntry(t *testing.T) {
 	}
 }
 
-func TestApply_RefusesWhatThisStepDoesNotApply(t *testing.T) {
+func TestApply_RefusesABadRequest(t *testing.T) {
 	rec := grantedMergePR()
-	strict := Strict
 	for _, req := range []ChangeRequest{
-		{Remove: []Authority{MergePR}},
-		{Level: &strict},
 		{Add: []Authority{"open-gate"}},
+		{Remove: []Authority{"open-gate"}},
+		{Add: []Authority{CloseIssue}, Remove: []Authority{CloseIssue}},
 		{Add: []Authority{CloseIssue}, Reason: "two\nlines"},
 	} {
 		if _, err := Apply(&rec, req, changeAt, personAtTerminal); err == nil || errors.Is(err, ErrNoChange) {

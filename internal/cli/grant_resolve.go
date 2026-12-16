@@ -23,8 +23,10 @@ import (
 // kept at the workspace root; with no copy (a dispatch an older niwa made) it
 // is passed over to its own dispatchers, since it can't act any more and
 // nothing says what it held. Anything else that keeps the dispatchers from
-// being established or read caps the dispatch at its own recorded grant
-// instead, so a failed lookup can narrow the answer but never widen it.
+// being established or read caps the dispatch at what its record alone holds
+// instead (authority.RecordedHeld: the stored grant, plus a changed record's
+// roles, minus what a change withheld), so a failed lookup can narrow the
+// answer but never widen it.
 //
 // The caps it builds carry Held only, for CurrentGrant, and no Level: they
 // aren't for CapByDispatcher, which would hold a child to strict under one.
@@ -41,7 +43,7 @@ func (r grantResolver) grant(rec authority.Record) []authority.GrantEntry {
 func (r grantResolver) resolve(rec authority.Record, seen map[string]bool) []authority.GrantEntry {
 	cap, ok := r.dispatchersCap(rec.DispatchID, &rec, seen)
 	if !ok {
-		cap = &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(rec.Grant)}
+		cap = &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.RecordedHeld(r.policy, rec)}
 	}
 	return authority.CurrentGrant(r.policy, rec, cap)
 }

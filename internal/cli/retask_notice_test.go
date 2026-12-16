@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +42,20 @@ const noticeRecordDoc = `{
 // change pending: close-issue added by a person.
 func writeChangedRecord(t *testing.T, rf *retaskFixture) {
 	t.Helper()
+	// The notice names what the session holds now as the live resolver
+	// reads it, so the workspace declares the ceiling the record was
+	// dispatched under.
+	cfg := filepath.Join(rf.root, ".niwa", "workspace.toml")
+	f, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\n[authority]\nlevel = \"autonomous\"\nceiling = [\"merge-pr\", \"close-issue\"]\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 	rec, err := authority.ParseRecord([]byte(noticeRecordDoc))
 	if err != nil {
 		t.Fatal(err)

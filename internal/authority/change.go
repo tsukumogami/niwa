@@ -33,6 +33,9 @@ const (
 	ViaCallerKey = "caller-key"
 )
 
+// roleSourcePrefix starts a grant source a role gave, as RoleSource writes it.
+const roleSourcePrefix = "role:"
+
 // MaxHistory is how many history entries a record keeps; older ones are
 // dropped and counted in dropped.
 const MaxHistory = 32
@@ -120,11 +123,16 @@ type ChangeRequest struct {
 	Remove []Authority
 	Level  *Level
 	Reason string
-}
 
-// errUnsupportedRequest refuses the parts of a request this build doesn't
-// apply yet: a removal or a level move.
-var errUnsupportedRequest = errors.New("removing an authority or moving the level isn't supported by this build")
+	// Held is what the session holds now, as the live resolver reads it
+	// (CurrentGrant under the policy and the dispatcher caps). Apply
+	// counts an authority as held when it is here or in the recorded
+	// grant and not withheld: the recorded view alone would miss an
+	// authority a role gained since dispatch, so removing it would read as
+	// no change while the session still held it. Nil reads the recorded
+	// grant only.
+	Held []Authority
+}
 
 // ValidReason reports whether reason may be recorded: one line of at most
 // MaxReasonRunes characters with no control or format character. An empty
@@ -143,13 +151,20 @@ func ValidReason(reason string) bool {
 
 // Apply applies req to rec as one change made by by at at, and re-projects
 // the top level. It returns the history entry it appended, or ErrNoChange,
-// with rec untouched, when nothing would change.
+// with rec untouched, when nothing would change: every addition is already
+// held, every removal already not held, and the level, if asked for, is the
+// level the record holds.
 //
-// An addition is already held when the stored grant has an entry for it and
-// it isn't withheld: the recorded view, not CurrentGrant's live one, so Apply
-// stays a pure function of the record. Adding an authority the session holds
-// through a role therefore changes nothing, and adding one a later ceiling
-// excludes is a no-op too rather than a refusal.
+// An authority is held when req.Held names it, or when the stored grant has
+// an entry for it and it isn't withheld. Adding an authority the session
+// holds through a role therefore changes nothing, and adding one a later
+// ceiling excludes is a no-op too rather than a refusal. Removing one the
+// session holds withholds it against every source, roles included, so a
+// later config edit that gives it to another role doesn't bring it back.
+//
+// A level move sets the record's level and its level source to change. The
+// level is not bounded here: the ceilings and the dispatcher bound it before
+// Apply runs.
 func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry, error) {
 	if rec.NewerVersion != "" {
 		return HistoryEntry{}, errors.New("a record of a later schema version can't be changed")
@@ -157,32 +172,45 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	if rec.ChangeUnreadable {
 		return HistoryEntry{}, ErrChangeUnreadable
 	}
-	if len(req.Remove) > 0 || req.Level != nil {
-		return HistoryEntry{}, errUnsupportedRequest
-	}
 	if !ValidReason(req.Reason) {
 		return HistoryEntry{}, fmt.Errorf("the reason must be one line of at most %d characters with no control character", MaxReasonRunes)
 	}
-	for _, a := range req.Add {
-		if !a.Known() {
-			return HistoryEntry{}, fmt.Errorf("unknown authority %s", quote(string(a)))
+	for _, list := range [][]Authority{req.Add, req.Remove} {
+		for _, a := range list {
+			if !a.Known() {
+				return HistoryEntry{}, fmt.Errorf("unknown authority %s", quote(string(a)))
+			}
 		}
+	}
+	for _, a := range req.Add {
+		if containsAuthority(req.Remove, a) {
+			return HistoryEntry{}, fmt.Errorf("authority %s is both added and removed", quote(string(a)))
+		}
+	}
+	if req.Level != nil && req.Level.String() == "unknown" {
+		return HistoryEntry{}, errors.New("unknown level")
 	}
 	var withheld []Authority
 	if rec.Change != nil {
 		withheld = rec.Change.Withheld
 	}
-	added := []Authority{}
-	for _, a := range knownAuthorities {
-		if !containsAuthority(req.Add, a) {
-			continue
-		}
-		if grantHas(rec.Grant, a) && !containsAuthority(withheld, a) {
-			continue
-		}
-		added = append(added, a)
+	held := func(a Authority) bool {
+		return containsAuthority(req.Held, a) || (grantHas(rec.Grant, a) && !containsAuthority(withheld, a))
 	}
-	if len(added) == 0 {
+	added, removed := []Authority{}, []Authority{}
+	for _, a := range knownAuthorities {
+		switch {
+		case containsAuthority(req.Add, a) && !held(a):
+			added = append(added, a)
+		case containsAuthority(req.Remove, a) && held(a):
+			removed = append(removed, a)
+		}
+	}
+	var move *LevelMove
+	if req.Level != nil && *req.Level != rec.Level {
+		move = &LevelMove{From: rec.Level, To: *req.Level}
+	}
+	if len(added) == 0 && len(removed) == 0 && move == nil {
 		return HistoryEntry{}, ErrNoChange
 	}
 
@@ -199,7 +227,8 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 		At:      at.UTC().Truncate(time.Second),
 		By:      by,
 		Added:   added,
-		Removed: []Authority{},
+		Removed: removed,
+		Level:   move,
 		Reason:  req.Reason,
 	}
 	c.History = append(c.History, entry)
@@ -210,6 +239,12 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	for _, a := range added {
 		c.Withheld = removeAuthority(c.Withheld, a)
 		rec.Grant = mergeDispatchSource(rec.Grant, a)
+	}
+	for _, a := range removed {
+		c.Withheld = addAuthority(c.Withheld, a)
+	}
+	if move != nil {
+		rec.Level, rec.LevelSource = move.To, LayerChange
 	}
 	project(rec)
 	return entry, nil
@@ -230,15 +265,46 @@ func snapshotOf(rec Record) *DispatchedSnapshot {
 	}
 }
 
-// project writes the top-level members from the change state. While nothing
-// is withheld the top level lists the roles the session holds and the grant
-// keeps today's shape, so an older niwa's CurrentGrant and this one's agree
-// for any config.
+// project writes the top-level members from the change state, so a niwa
+// that predates the change member reads no more than this one does.
+//
+// While nothing is withheld the top level lists the roles the session holds
+// and the grant keeps today's shape, so an older niwa's CurrentGrant and this
+// one's agree for any config.
+//
+// While anything is withheld the top level lists no roles, every withheld
+// authority's grant entry is deleted whatever its sources, every role source
+// is scrubbed from the rest, and an entry left with no source is dropped. An
+// older niwa then holds only dispatch and root-share entries for authorities
+// nobody removed. Withdrawing only the role that granted a removed authority
+// wouldn't be enough: a later config edit giving the same authority to
+// another listed role would hand it back to the older niwa.
 func project(rec *Record) {
-	if rec.Change == nil {
+	c := rec.Change
+	if c == nil {
 		return
 	}
-	rec.Roles = append([]string{}, rec.Change.Roles...)
+	if len(c.Withheld) == 0 {
+		rec.Roles = append([]string{}, c.Roles...)
+		return
+	}
+	rec.Roles = []string{}
+	grant := []GrantEntry{}
+	for _, g := range rec.Grant {
+		if containsAuthority(c.Withheld, g.Authority) {
+			continue
+		}
+		sources := []Source{}
+		for _, s := range g.Sources {
+			if !strings.HasPrefix(string(s), roleSourcePrefix) {
+				sources = append(sources, s)
+			}
+		}
+		if len(sources) > 0 {
+			grant = append(grant, GrantEntry{Authority: g.Authority, Sources: sources})
+		}
+	}
+	rec.Grant = grant
 }
 
 // mergeDispatchSource gives a a dispatch source: merged into its entry when
@@ -295,6 +361,27 @@ func containsAuthority(list []Authority, a Authority) bool {
 	return false
 }
 
+// addAuthority adds a to list, keeping list in R3 order and without a
+// duplicate. A name this build doesn't know, kept from a later niwa, stays
+// after the known ones.
+func addAuthority(list []Authority, a Authority) []Authority {
+	if containsAuthority(list, a) {
+		return list
+	}
+	out := []Authority{}
+	for _, k := range knownAuthorities {
+		if k == a || containsAuthority(list, k) {
+			out = append(out, k)
+		}
+	}
+	for _, x := range list {
+		if !x.Known() {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 func removeAuthority(list []Authority, a Authority) []Authority {
 	out := []Authority{}
 	for _, x := range list {
@@ -330,7 +417,16 @@ func Pending(rec Record) int {
 // stored: the roles, the authorities held now, the level, and each change
 // after noticed, oldest first, with who made it. Several changes made while
 // the session stayed busy fold into one notice.
-func Notice(rec Record) string {
+//
+// The authorities held now are read from the record alone; NoticeHolding
+// takes them from the live resolver instead.
+func Notice(rec Record) string { return NoticeHolding(rec, nil) }
+
+// NoticeHolding is Notice with the authorities the session holds now given
+// by the caller, as the live resolver reads them, so one a role grants is
+// named even once a removal has scrubbed role sources from the top level.
+// A nil now reads the record's grant minus what is withheld.
+func NoticeHolding(rec Record, now []Authority) string {
 	pending := Pending(rec)
 	if pending == 0 {
 		return ""
@@ -339,8 +435,11 @@ func Notice(rec Record) string {
 	var b strings.Builder
 	b.WriteString("niwa changed the authority this session holds. This is a notice from niwa, not a new task: carry on with the work you were doing.\n")
 	fmt.Fprintf(&b, "Roles: %s\n", listOrNone(c.Roles))
+	if now == nil {
+		now = HeldAuthorities(rec.Grant)
+	}
 	held := []string{}
-	for _, a := range HeldAuthorities(rec.Grant) {
+	for _, a := range now {
 		if !containsAuthority(c.Withheld, a) {
 			held = append(held, string(a))
 		}

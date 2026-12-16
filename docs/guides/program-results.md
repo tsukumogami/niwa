@@ -1303,12 +1303,13 @@ id or handle, which can name several, it is a usage refusal.
 | `schema` | `niwa.authority.change/v1` |
 | `session` | The session whose authority changed |
 | `dispatch_id` | The dispatch whose authority record was changed |
-| `changed` | What the call changed: `added` and `removed`, each a list of authority names, possibly empty. `null` when the call changed nothing |
-| `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `added`, `removed`, and `reason` when one was given. `null` when the call changed nothing |
+| `changed` | What the call changed: `added` and `removed`, each a list of authority names, possibly empty, and `level_from` and `level_to` when the level moved (left out when it didn't). `null` when the call changed nothing |
+| `entry` | The history entry the call appended to the record, as the record holds it: `at`, `by`, `via`, `added`, `removed`, `level` with `from` and `to` when the level moved, and `reason` when one was given. `null` when the call changed nothing |
 | `notice` | Whether the session was told: `{"state": "delivered"}`, `{"state": "pending", "reason": <word>}` with the word that kept it from being told now, or `{"state": "none"}` when nothing changed |
 
-`niwa authority change --session <target> --add <authority,...>` adds
-authorities to a running dispatched session. Only a person at a terminal can
+`niwa authority change --session <target>` with `--add <authority,...>`,
+`--remove <authority,...>` or `--level <level>`, or any mix of them, changes
+what a running dispatched session holds. Only a person at a terminal can
 make the change: niwa places its caller first (see
 [Attribution](#attribution)), and any caller it can't place as a person, an
 agent session included, refuses with `caller-unplaced` before anything is
@@ -1316,7 +1317,8 @@ written or woken. The change is written to the workspace root's copy of the
 session's authority record first and the instance's copy second, under the
 record's lock; another writer holding that lock for more than five seconds
 gives `concurrency`. A session whose record can't be changed refuses with
-`target-unusable`. Adding an authority the session already holds changes
+`target-unusable`. A request where every addition is already held, every
+removal already not held and the level already the one asked for changes
 nothing: `changed` and `entry` are `null` and the notice is `none`.
 
 After the change the session is woken in place with a notice of it, through

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,8 @@ const (
 
 	authorityChangeSessionFlag   = "session"
 	authorityChangeAddFlag       = "add"
+	authorityChangeRemoveFlag    = "remove"
+	authorityChangeLevelFlag     = "level"
 	authorityChangeReasonFlag    = "reason"
 	authorityChangeWorkspaceFlag = "workspace"
 	authorityChangeJSONFlag      = "json"
@@ -40,18 +43,27 @@ func init() {
 // command with its own flag state, so a test can run it more than once.
 func newAuthorityChangeCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "change --session <target> --add <authority,...> [--reason <text>] [--workspace <root-or-name>] [--json]",
-		Short: "Add an authority to a running dispatched session and tell it",
-		Long: `Add one or more authorities to a dispatched session while it runs, and tell
-the session in its own transcript.
+		Use:   "change --session <target> [--add <authority,...>] [--remove <authority,...>] [--level <level>] [--reason <text>] [--workspace <root-or-name>] [--json]",
+		Short: "Change a running dispatched session's authority and tell it",
+		Long: `Add or remove authorities, or move the level, of a dispatched session while
+it runs, and tell the session in its own transcript.
 
 --session names the session the way niwa stop's target does: its instance
 name or path, session id, session name, short id or dispatch id, in the
 workspace --workspace names or the working directory's. Only a session niwa
 dispatch started has an authority record; any other is refused with
-not-dispatched. --add takes an authority name, or a comma list of them, and
-may be given more than once. --reason is one line of at most 200 characters,
-shown to the session as the changer's words.
+not-dispatched. --add and --remove each take an authority name, or a comma
+list of them, and may be given more than once; --level takes autonomous,
+supervised or strict. At least one of the three is required, and naming one
+authority both to add and to remove is a usage error. --reason is one line of
+at most 200 characters, shown to the session as the changer's words.
+
+A removal holds against every source: the --grant the session was dispatched
+with, a role, the root share or an earlier change. A later config edit that
+gives the authority to another role the session holds doesn't bring it back;
+only a later --add does. A removal stops the session's next guarded call. It
+doesn't cancel an action the session already started, such as an auto-merge
+already enabled or a release workflow already dispatched.
 
 Only a person at a terminal can change a session's authority. niwa places
 its caller from its process tree, its caller key and its controlling
@@ -60,9 +72,11 @@ is refused with caller-unplaced and nothing changes.
 
 The change is written to both copies of the session's authority record, the
 workspace root's first and the instance's second, with one history entry
-saying who made it and when. An authority the session already holds changes
-nothing and prints "no change". The change applies at once: niwa authority
-check reads it on its next call.
+saying who made it and when; niwa authority show lists the history. A request
+where every addition is already held, every removal already not held and the
+level already the one asked for changes nothing, prints "no change", records
+nothing and wakes nothing. The change applies at once: niwa authority check
+reads it on its next call.
 
 The session is then told: niwa stops it if it is idle or waiting on a person,
 and wakes it with a notice of the change, as niwa retask would, in the same
@@ -81,6 +95,8 @@ delivered; 1 a refusal; 2 usage.`,
 	}
 	cmd.Flags().String(authorityChangeSessionFlag, "", "the session whose authority to change")
 	cmd.Flags().StringArray(authorityChangeAddFlag, nil, "an authority to add, or a comma list of them; repeatable")
+	cmd.Flags().StringArray(authorityChangeRemoveFlag, nil, "an authority to remove, or a comma list of them; repeatable")
+	cmd.Flags().String(authorityChangeLevelFlag, "", "the level to move the session to: autonomous, supervised or strict")
 	cmd.Flags().String(authorityChangeReasonFlag, "", "why, in one line the session is shown")
 	cmd.Flags().StringP(authorityChangeWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(authorityChangeJSONFlag, false, "print a niwa.authority.change/v1 document, or a niwa.refusal/v1 document on a refusal")
@@ -103,7 +119,14 @@ type authorityChangeDoc struct {
 type authorityChangedDoc struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
+	// LevelFrom and LevelTo are left out when the level didn't move.
+	LevelFrom string `json:"level_from,omitempty"`
+	LevelTo   string `json:"level_to,omitempty"`
 }
+
+// removalNote is the line a change that removes an authority prints: taking
+// an authority away stops the session's next guarded call, nothing earlier.
+const removalNote = "a removal stops the session's next guarded call; it doesn't cancel an action the session already started, such as an auto-merge already enabled or a release workflow already dispatched"
 
 // noticeDoc is whether the session was told: delivered, pending with the
 // word that kept it from being told, or none when nothing changed.
@@ -136,26 +159,44 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 	if cmd.Flags().Changed(authorityChangeSessionFlag) {
 		request[authorityChangeSessionFlag] = target
 	}
-	adds, _ := cmd.Flags().GetStringArray(authorityChangeAddFlag)
-	if len(adds) > 0 {
-		request[authorityChangeAddFlag] = fmt.Sprint(adds)
+	var flags authorityChangeFlags
+	flags.adds, _ = cmd.Flags().GetStringArray(authorityChangeAddFlag)
+	if len(flags.adds) > 0 {
+		request[authorityChangeAddFlag] = fmt.Sprint(flags.adds)
+	}
+	flags.removes, _ = cmd.Flags().GetStringArray(authorityChangeRemoveFlag)
+	if len(flags.removes) > 0 {
+		request[authorityChangeRemoveFlag] = fmt.Sprint(flags.removes)
+	}
+	flags.level, _ = cmd.Flags().GetString(authorityChangeLevelFlag)
+	flags.levelSet = cmd.Flags().Changed(authorityChangeLevelFlag)
+	if flags.levelSet {
+		request[authorityChangeLevelFlag] = flags.level
 	}
 	wsValue, _ := cmd.Flags().GetString(authorityChangeWorkspaceFlag)
 	wsSet := cmd.Flags().Changed(authorityChangeWorkspaceFlag)
 	if wsSet {
 		request[authorityChangeWorkspaceFlag] = wsValue
 	}
-	reason, _ := cmd.Flags().GetString(authorityChangeReasonFlag)
+	flags.reason, _ = cmd.Flags().GetString(authorityChangeReasonFlag)
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := authorityChange(ctx, out, cmd.ErrOrStderr(), jsonOut, cmd.Flags().Changed(authorityChangeSessionFlag), target, adds, reason, wsSet, wsValue)
+	err := authorityChange(ctx, out, cmd.ErrOrStderr(), jsonOut, cmd.Flags().Changed(authorityChangeSessionFlag), target, flags, wsSet, wsValue)
 	return emitRefusalIfJSON(jsonOut, out, authorityChangeCommand, request, err)
 }
 
-func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, targetSet bool, target string, adds []string, reason string, wsSet bool, wsValue string) error {
-	req, err := parseAuthorityChangeFlags(targetSet, target, adds, reason, wsSet, wsValue)
+// authorityChangeFlags is what the command line asks to change, as given.
+type authorityChangeFlags struct {
+	adds, removes []string
+	level         string
+	levelSet      bool
+	reason        string
+}
+
+func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, targetSet bool, target string, flags authorityChangeFlags, wsSet bool, wsValue string) error {
+	req, err := parseAuthorityChangeFlags(targetSet, target, flags, wsSet, wsValue)
 	if err != nil {
 		return err
 	}
@@ -190,10 +231,19 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 	}
 	by := authority.Actor{Kind: authority.ActorPerson, Via: authority.ViaTerminal}
 
+	// What the session holds now is read under the policy as it stands, so
+	// a removal of an authority a role gained since dispatch withholds it
+	// rather than reading as no change. A policy that can't be read leaves
+	// Apply the recorded grant.
+	policy, _, perr := loadAuthorityPolicy(root)
 	var entry authority.HistoryEntry
 	err = workspace.RewriteAuthorityRecord(root, c.InstancePath, c.DispatchID, func(rec *authority.Record) error {
+		r := req
+		if perr == nil {
+			r.Held = authority.HeldAuthorities(grantResolver{root: root, policy: policy}.grant(*rec))
+		}
 		var aerr error
-		entry, aerr = authority.Apply(rec, req, authorityChangeNow(), by)
+		entry, aerr = authority.Apply(rec, r, authorityChangeNow(), by)
 		return aerr
 	})
 	doc := authorityChangeDoc{
@@ -218,17 +268,26 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 			"the session's authority record can't be changed (%s), so nothing changed", authorityRecordProblem(err))
 	}
 
-	added := make([]string, 0, len(entry.Added))
-	for _, x := range entry.Added {
-		added = append(added, string(x))
+	added, removed := authorityNameList(entry.Added), authorityNameList(entry.Removed)
+	doc.Changed = &authorityChangedDoc{Added: added, Removed: removed}
+	if entry.Level != nil {
+		doc.Changed.LevelFrom, doc.Changed.LevelTo = entry.Level.From.String(), entry.Level.To.String()
 	}
-	doc.Changed = &authorityChangedDoc{Added: added, Removed: []string{}}
 	if raw, merr := entry.MarshalJSON(); merr == nil {
 		doc.Entry = raw
 	}
 	if !jsonOut {
 		for _, x := range added {
 			fmt.Fprintf(out, "added %s\n", x)
+		}
+		for _, x := range removed {
+			fmt.Fprintf(out, "removed %s\n", x)
+		}
+		if entry.Level != nil {
+			fmt.Fprintf(out, "level %s -> %s\n", entry.Level.From, entry.Level.To)
+		}
+		if len(removed) > 0 {
+			fmt.Fprintln(out, removalNote)
 		}
 	}
 
@@ -261,7 +320,7 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 
 // parseAuthorityChangeFlags checks the command line and returns the request.
 // Every failure is a usage refusal, exit 2.
-func parseAuthorityChangeFlags(targetSet bool, target string, adds []string, reason string, wsSet bool, wsValue string) (authority.ChangeRequest, error) {
+func parseAuthorityChangeFlags(targetSet bool, target string, flags authorityChangeFlags, wsSet bool, wsValue string) (authority.ChangeRequest, error) {
 	var req authority.ChangeRequest
 	usage := func(format string, args ...any) error {
 		return &usageRefusal{err: usageError("niwa: error: %s: "+format, append([]any{authorityChangeCommand}, args...)...)}
@@ -272,25 +331,64 @@ func parseAuthorityChangeFlags(targetSet bool, target string, adds []string, rea
 	if wsSet && wsValue == "" {
 		return req, usage("--%s needs a workspace root or name", authorityChangeWorkspaceFlag)
 	}
-	if len(adds) == 0 {
-		return req, usage("--%s <authority> is required", authorityChangeAddFlag)
+	if len(flags.adds) == 0 && len(flags.removes) == 0 && !flags.levelSet {
+		return req, usage("one of --%s, --%s or --%s is required", authorityChangeAddFlag, authorityChangeRemoveFlag, authorityChangeLevelFlag)
 	}
-	names, err := authority.ParseNameList(adds)
-	if err != nil {
-		return req, usage("--%s: %v", authorityChangeAddFlag, err)
-	}
-	for _, n := range names {
-		a, err := authority.ParseAuthority(n)
-		if err != nil {
-			return req, usage("--%s: %v", authorityChangeAddFlag, err)
+	parse := func(flag string, raw []string) ([]authority.Authority, error) {
+		if len(raw) == 0 {
+			return nil, nil
 		}
-		req.Add = append(req.Add, a)
+		names, err := authority.ParseNameList(raw)
+		if err != nil {
+			return nil, usage("--%s: %v", flag, err)
+		}
+		var out []authority.Authority
+		for _, n := range names {
+			a, err := authority.ParseAuthority(n)
+			if err != nil {
+				return nil, usage("--%s: %v", flag, err)
+			}
+			out = append(out, a)
+		}
+		return out, nil
 	}
-	if !authority.ValidReason(reason) {
+	var err error
+	if req.Add, err = parse(authorityChangeAddFlag, flags.adds); err != nil {
+		return req, err
+	}
+	if req.Remove, err = parse(authorityChangeRemoveFlag, flags.removes); err != nil {
+		return req, err
+	}
+	for _, a := range req.Add {
+		for _, r := range req.Remove {
+			if a == r {
+				return req, usage("authority %s is named both to --%s and to --%s", a, authorityChangeAddFlag, authorityChangeRemoveFlag)
+			}
+		}
+	}
+	if flags.levelSet {
+		l, err := authority.ParseLevel(flags.level)
+		if err != nil {
+			return req, usage("--%s: %v", authorityChangeLevelFlag, err)
+		}
+		if l == nil {
+			return req, usage("--%s needs a level: %s", authorityChangeLevelFlag, strings.Join(authority.LevelNames(), ", "))
+		}
+		req.Level = l
+	}
+	if !authority.ValidReason(flags.reason) {
 		return req, usage("--%s must be one line of at most %d characters with no control or format character", authorityChangeReasonFlag, authority.MaxReasonRunes)
 	}
-	req.Reason = reason
+	req.Reason = flags.reason
 	return req, nil
+}
+
+func authorityNameList(list []authority.Authority) []string {
+	out := make([]string, 0, len(list))
+	for _, a := range list {
+		out = append(out, string(a))
+	}
+	return out
 }
 
 // authorityRecordProblem says why a record couldn't be changed, without

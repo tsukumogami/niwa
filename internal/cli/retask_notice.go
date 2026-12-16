@@ -62,11 +62,21 @@ func (r *retaskRun) takeNotice(maxLen int) (notice string, undo func(), err erro
 		return "", nil, nil
 	}
 	prev, advanced := 0, 0
+	// The notice names what the session holds now as the live resolver
+	// reads it, so an authority a role grants is named after a removal has
+	// taken role sources off the record's top level. A policy that can't be
+	// read leaves the notice to the record's own grant. It is loaded only
+	// once a notice is known to be pending, so a plain retask reads no
+	// config.
 	err = rewriteAuthorityRecordFunc(r.v.Root, r.v.InstancePath, id, func(rec *authority.Record) error {
 		if authority.Pending(*rec) == 0 {
 			return errNothingPending
 		}
-		text := authority.Notice(*rec)
+		var now []authority.Authority
+		if policy, _, perr := loadAuthorityPolicy(r.v.Root); perr == nil {
+			now = authority.HeldAuthorities(grantResolver{root: r.v.Root, policy: policy}.grant(*rec))
+		}
+		text := authority.NoticeHolding(*rec, now)
 		if len(text) > maxLen {
 			return errNothingPending
 		}

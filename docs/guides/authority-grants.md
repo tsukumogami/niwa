@@ -1184,6 +1184,68 @@ stored, its level included, so the by-instance reference checks below
 follow neither a role change nor a lowered level: a gate that should follow
 one reads `check`.
 
+## Changing a running session's authority
+
+A person at a terminal can change what a dispatched session holds while it
+runs, without stopping it:
+
+```text
+niwa authority change --session <target> [--add <a,...>] [--remove <a,...>]
+                      [--level <level>] [--reason <text>] [--json]
+```
+
+`--session` names the session the way `niwa stop` does. `--add` and
+`--remove` take authority names, comma-separated and repeatable, checked as
+`--grant` checks them; `--level` takes `autonomous`, `supervised` or
+`strict`. At least one of the three is needed, and naming an authority both
+to add and to remove is a usage error. `--reason` is one line of at most 200
+characters, recorded with the change and shown to the session as the
+changer's words. A caller niwa can't place as a person, an agent session
+included, is refused with `caller-unplaced` and nothing changes.
+
+The command applies the whole request or none of it, and prints one line per
+fact: `added close-issue`, `removed merge-pr`, `level strict -> autonomous`.
+It takes effect on the next read: `niwa authority check`, the gate and the
+never-wider check answer from the new grant and level on their next call.
+
+- **An addition** behaves like `--grant` for the rest of the session's life:
+  it survives a role being narrowed, and it stays inside the live ceiling and
+  what the session's dispatcher holds, as every authority does.
+- **A removal** holds against every source: the `--grant` the session was
+  dispatched with, a role, the root share or an earlier addition. A later
+  config edit doesn't bring it back, even one that gives the authority to
+  another role the session holds; only a later `--add` does. The session's
+  other role authorities stay held, and it keeps its roles.
+- **A level move** sets the level the record holds, with `change` as its
+  source, so `check` and `decide` move the decider of each point the level
+  answers: `autonomous` gives the session, `strict` the person. A lowered
+  configuration still narrows a raised level, as it narrows any record's.
+
+A removal stops the session's next guarded call. It doesn't recall an action
+the session already queued or started before the change: an auto-merge
+already enabled, a release workflow already dispatched or a merge already
+under way runs to its end. Undo those by hand if they shouldn't happen. The
+command's output for a removal carries a line saying it doesn't cancel an
+action the session already started.
+
+A request that changes nothing, where every addition is already held, every
+removal is already not held and the level is the one asked for, prints `no
+change`, exits 0, records nothing and wakes nothing.
+
+The change is written to both copies of the session's authority record, the
+workspace root's first, with one history entry saying when, who and what
+changed. Then the session is told: niwa stops it if it's idle and wakes it
+in the same session, through the same steps as `niwa retask`, with a notice
+naming its roles, the authorities it holds now, its level and each change.
+`notice delivered` means it was told; `notice pending: <word>` means it
+couldn't be told now, and the change stands all the same.
+
+`niwa authority show` lists what a changed session holds now, the roles it
+holds, what a change withheld, what dispatch resolved, and every change,
+oldest first, with when, who and what. The record keeps the last 32 changes
+and counts the ones it dropped. `show --json` carries the same history in the
+record's `change` member.
+
 ## Reading it back
 
 ### `niwa authority show`

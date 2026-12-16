@@ -231,11 +231,14 @@ func TestAuthorityChange_Usage(t *testing.T) {
 	f := newChangeFixture(t)
 	for name, args := range map[string][]string{
 		"no session":       {"--add", "close-issue"},
-		"no add":           {"--session", modeTestSession},
+		"nothing asked":    {"--session", modeTestSession},
 		"unknown":          {"--session", modeTestSession, "--add", "rewrite-history"},
 		"empty entry":      {"--session", modeTestSession, "--add", "close-issue,"},
 		"reason with line": {"--session", modeTestSession, "--add", "close-issue", "--reason", "a\nb"},
-		"unknown flag":     {"--session", modeTestSession, "--add", "close-issue", "--level", "strict"},
+		"unknown flag":     {"--session", modeTestSession, "--add", "close-issue", "--grant", "strict"},
+		"unknown level":    {"--session", modeTestSession, "--level", "lax"},
+		"empty level":      {"--session", modeTestSession, "--level", ""},
+		"add and remove":   {"--session", modeTestSession, "--add", "close-issue", "--remove", "merge-pr,close-issue"},
 		"positional":       {"x", "--session", modeTestSession, "--add", "close-issue"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -86,3 +86,35 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 	}
 	return out
 }
+
+// RecordedHeld is what rec's dispatch holds by its record alone, with no cap
+// from its dispatchers: the stored grant's authorities, plus every authority
+// p gives the roles the change member lists, minus what is withheld, in R3
+// order. The never-wider check falls back to it when it can't establish a
+// dispatch's dispatchers. A changed record's top level stops listing role
+// sources once anything is withheld, so the stored grant alone would drop
+// what the session holds through its roles; without the change member this is
+// the stored grant's authorities, as it always was.
+func RecordedHeld(p Policy, rec Record) []Authority {
+	held := map[Authority]bool{}
+	for _, a := range HeldAuthorities(rec.Grant) {
+		held[a] = true
+	}
+	if rec.Change != nil {
+		for _, role := range rec.Change.Roles {
+			for _, a := range p.Roles[role] {
+				held[a] = true
+			}
+		}
+		for _, a := range rec.Change.Withheld {
+			delete(held, a)
+		}
+	}
+	out := []Authority{}
+	for _, a := range knownAuthorities {
+		if held[a] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
