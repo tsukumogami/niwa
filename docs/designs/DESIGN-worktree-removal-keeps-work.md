@@ -35,11 +35,10 @@ rationale: |
   own unit, would either leak those in or change the rule's inputs. A
   predicate keeps the removal package free of the worktree package, as its
   import-boundary test requires. The design touches no removal gate,
-  session facts or Evaluate input, so it stays clear of the concurrent
-  sessions-ended change in behavior; textually it restructures
-  EvaluateSweptWorktree in sweep.go and edits readRepo and classifyLoose in
-  repo.go, so a concurrent edit to either file conflicts and has to be
-  merged by hand.
+  session facts or Evaluate input. The sessions-ended change (niwa PR
+  #1056) has landed on main and edited the removal gate, the pass files and
+  the session config, none of which this design touches, and neither
+  sweep.go nor repo.go, which it does; no overlap remains.
 upstream: docs/prds/PRD-worktree-removal-keeps-work.md
 decision_provenance: inline-resolved
 ---
@@ -162,11 +161,13 @@ the PRD:
 - **No second idea of "work".** The keep must come from the rule's own check
   code and evidence words, so a worktree a reap would keep is one a
   session's end keeps, and a later change to the rule reaches both.
-- **Leave the sessions-ended input alone.** Another change is moving how the
-  rule's callers learn a unit's sessions have ended (the removal gate's
-  environment and a new helper in `pass_act.go`, plus
-  `internal/config/session.go`). This design must not edit that code; it
-  should not need the removal gate at all.
+- **Leave the sessions-ended input alone.** niwa PR #1056, now merged,
+  changed how the rule's callers learn a unit's sessions have ended: the
+  removal gate's environment (`removalGateEnv`, `checkEnded`, `askEnded`),
+  the `sessionsEnded` helper and `unitSteps.tellsEnded` in `pass_act.go`,
+  and `BeforeRemoveSessionsEndedEnv` in `internal/config/session.go`. This
+  design must not edit that code; it should not need the removal gate at
+  all.
 - **One worktree, not its instance.** The verdict must ignore siblings, the
   shared clone's branches other than this worktree's HEAD, and the
   instance's `.niwa/` files.
@@ -327,6 +328,31 @@ disposable under the default (R6). Setup-script output recorded at create is
 niwa's too, which matches its purpose: it is reproducible and nobody wrote it
 by hand. With no fingerprints the predicate is nil, so under `unique`
 niwa's files keep and the worktree stays, with the evidence naming them.
+
+**Runtime files.** niwa writes files into a worktree's `.niwa/` after setup,
+which no baseline can hold. `niwa session attach` creates
+`.niwa/attach.lock` (`sessionattach/attach.go`, through
+`worktree.AttachLockPath`) and nothing ever deletes it: detach and the hook
+teardown remove only `.niwa/attach.state`, and `WriteAttachState` stages that
+file as `.niwa/attach.state.tmp`, which a crash between write and rename
+leaves behind. Judged against the baseline alone, any worktree ever attached
+to would keep on every non-forced destroy and session-end teardown under
+`unique`. So `BaselineMatcher` answers true for these paths whatever the
+map holds, without fingerprinting them: `.niwa/attach.lock` when it is a
+regular file (by `Lstat`, so a link there is still judged), and
+`.niwa/attach.state` and `.niwa/attach.state.tmp` when they are regular
+files and `worktree.ReadAttachState(worktreePath, false)` reports no live
+holder (`AttachAvailable` or `AttachStale`; a read or parse error counts as
+no live holder, since only a live owner process makes the file anyone's
+work). It never reaps the state, so the check has no side effect. An attach
+state whose holder is running is not niwa's: under `unique` the worktree
+keeps with the evidence naming `.niwa/attach.state`, and under the default
+`DestroySession`'s own attach check refuses it as it does now. The search
+for other runtime files found none: `scaffoldWorktreeNiwa` creates
+`.niwa/` and `.niwa/sessions/` at setup, the session records themselves live
+under the instance's `.niwa/sessions/`, and an empty directory already reads
+as generated. The list sits in `unchanged.go` next to the attach-state path
+helpers, so a new runtime file is added in one place.
 
 **Directory entries.** `readRepo` reads loose files with
 `git status --porcelain=v2 -z --ignored=matching`, which reports a wholly
@@ -508,10 +534,10 @@ inner guard, so what git status keeps today stays kept (R3a), and its
 `git branch -d` still leaves a session branch with unmerged commits. The
 helper calls no removal gate, reads no session facts and lists no processes,
 so it doesn't reach `removalGateEnv`, `removalGate`, the new sessions-ended
-helper or `unitSessionFacts`. The deadline is a new package variable,
-`worktreeVerdictDeadline = 30 * time.Second`, which tests shorten, equal to
-the removal gate's budget but not that variable, which the concurrent change
-edits.
+helper `sessionsEnded` or `unitSessionFacts`. The deadline is a new package
+variable, `worktreeVerdictDeadline = 30 * time.Second`, which tests shorten,
+equal to the removal gate's `defaultRemovalGateBudget` but not that
+variable, so the gate's budget and the verdict's can change apart.
 
 #### Alternatives Considered
 
@@ -522,7 +548,7 @@ carry a removal-rule dependency it doesn't have.
 
 **Call the workspace's pre-removal command (the removal gate) as the sweep
 does.** Rejected: the PRD doesn't ask for it, and its environment is exactly
-the code the concurrent sessions-ended change rewrites.
+the code the sessions-ended change (niwa PR #1056) rewrote.
 
 ## Decision Outcome
 
@@ -556,10 +582,13 @@ narrowing field on the unexported `repoPolicy` read by `readRepo` and
 `classifyLoose`, the move of `EvaluateSweptWorktree`'s body into an
 unexported helper, and one new exported function. The helper move rewrites
 most of `EvaluateSweptWorktree` in `sweep.go` as a diff even though its
-behavior doesn't change. If the concurrent change edits `sweep.go`,
-`repo.go`'s `readRepo` or `classifyLoose`, the two will conflict textually
-and need a hand merge; neither reads nor writes the sessions-ended input or
-the removal gate, so there is no behavior conflict to resolve.
+behavior doesn't change. The sessions-ended change has since merged to
+main without touching `internal/removal`, so `sweep.go` and `repo.go` carry
+no edit of its to merge with, and this branch merges main cleanly. Nothing
+here reads or writes the sessions-ended input or the removal gate, so there
+is no behavior overlap either. The only remaining exposure is ordinary: a
+later change to `sweep.go`, `readRepo` or `classifyLoose` would need a hand
+merge against the helper move.
 
 ## Solution Architecture
 
@@ -670,6 +699,9 @@ that can't be read keeps as it does now.
 - `BaselineMatcher(ctx context.Context, worktreePath string, files map[string]string) func(rel string) bool`,
   which fingerprints a path with `fingerprintFile` and compares it with
   `files[rel]`; a missing key, a read error or an expired `ctx` is false.
+  niwa's runtime files (`.niwa/attach.lock`, and `.niwa/attach.state` and
+  its `.tmp` copy with no live holder) are true whatever `files` holds, as
+  the Runtime files paragraph in Decision 2 says.
 - `RecordIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath, git) error`,
   the body of today's cli `recordIgnoredBaseline`, and
   `RefreshIgnoredBaseline(ctx, sessionsDir, sessionID, worktreePath string, written []string, git) error`,
@@ -963,7 +995,7 @@ session is ending when that window opens, so this is accepted.
 - The verdict-to-delete window is narrowed the way the sweep narrows it:
   refs and configuration are read again, and `DestroySession`'s status
   guard sees any new unignored file, right before the delete.
-- No code the concurrent sessions-ended change edits is touched.
+- No code the sessions-ended change (niwa PR #1056) edited is touched.
 
 ### Negative
 

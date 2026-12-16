@@ -204,7 +204,15 @@ session ends, so keeping work doesn't come at the price of orphaned worktrees.
   record. An update never absorbs a file niwa didn't write in that re-sync,
   so a person's or an agent's ignored file stays theirs. A directory git
   reports as one ignored entry (such as `.niwa/`) reads as niwa's only when
-  every file under it is in the record unchanged.
+  every file under it is in the record unchanged. The runtime files niwa
+  writes into a worktree's `.niwa/` after setup are niwa's whatever the
+  record says: the attach lock `niwa session attach` creates and never
+  deletes (`.niwa/attach.lock`), and the attach state (`.niwa/attach.state`,
+  or its `.tmp` staging copy) once the process that wrote it has exited. A
+  worktree that was attached to and then detached reads as holding nothing
+  more than before. An attach state whose holder is still running is not
+  niwa's, so a destroy under `unique` keeps the worktree while a session is
+  attached to it.
 - **R7. A kept worktree is named with its reason.** Each keep the rule makes
   prints one line on standard error in the form niwa prints for a kept
   instance: `niwa: kept <worktree>: <check> check: <evidence>`, where `<check>`
@@ -415,8 +423,8 @@ Scratch isolation (R16):
   retire` already consult the removal rule for whole instances; nothing about
   them changes here.
 - **The rule's checks and inputs.** Worktree removal calls the rule as it is.
-  How the rule learns whether a unit's sessions have ended is being changed
-  separately and isn't touched here.
+  How the rule learns whether a unit's sessions have ended was changed
+  separately (niwa PR #1056, merged) and isn't touched here.
 - **The background sweep of hook worktrees.** It already applies the rule and
   a stricter unchanged check during `niwa reap`, and nothing about it changes.
 - **Forced removal.** `--force` still discards a worktree whatever it holds.
