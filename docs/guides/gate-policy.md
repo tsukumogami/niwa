@@ -75,6 +75,7 @@ the `~/.niwa/` protection below.
 |---|---|
 | `[gate.operations]` | Each catalog operation mapped to an authority (`merge-pr`, `close-issue`, `cut-release`) or a fixed `deny`, `ask` or `allow` |
 | `[gate.commands] deny`, `ask` | Command rules: literal word sequences matched against the start of a command's argv |
+| `[gate.commands.authority]` | Command rules a grant decides, each mapped to an authority (none by default; see [Letting a grant decide a command](#letting-a-grant-decide-a-command)) |
 | `[gate.scripts]` | Script entry points by the authority a run of one needs |
 | `[gate.release] workflows` | The workflows, by file name or display name, that count as release workflows |
 | `[gate.branches] protected` | Branches a push to which is `protected-push` |
@@ -105,6 +106,43 @@ How the entries match:
 - A tool on a `forge_servers` server that matches no gated entry and no
   `read` entry is unresolved.
 
+### Letting a grant decide a command
+
+An ask from a command rule has no authority behind it, so for a dispatched
+session in a mode that doesn't prompt (every detached worker) it's always a
+deny, and no grant can lift it. `[gate.commands.authority]` is the opt-out:
+it maps a command rule to an authority, and a command that rule matches is
+then decided by the session's grant, the way an operation mapped to that
+authority is (the table in [The verdicts](#the-verdicts), by the authority's
+column).
+
+```toml
+[gate.commands.authority]
+"niwa apply"         = "cut-release"
+"claude plugin list" = "cut-release"
+```
+
+With this, a release session holding `cut-release` runs
+`niwa apply --cascade --no-pull` and `claude plugin list --json` under
+`bypassPermissions`. Everything else stays as it was:
+
+- A command an authority rule matches is taken out of each `ask` rule whose
+  words are the same as the authority rule's or a leading part of them, so
+  `"claude"` in `ask` no longer holds `claude plugin list`, but still holds
+  `claude -p ...` and `claude plugin install ...`. An `ask` rule that's
+  longer or different still applies, and every `deny` rule, the built-in
+  ones included, still applies.
+- Only a match through literal words takes a command out of an `ask` rule.
+  `claude "$X"` matches every `claude` rule, so it's still held by the
+  `claude` ask. A match only through a glob word is unresolved, as for any
+  rule.
+- A session without the authority, a record-unusable one, and one whose
+  point is settled by a person or the dispatcher get that column's cell, and
+  the ask rule still turns an ask there to deny.
+- A session niwa didn't dispatch is asked, as the `ask` rule would.
+- The values are authority names only, never `allow`, `ask` or `deny`: the
+  decision stays tied to a grant. With no table, nothing changes.
+
 ### Layers
 
 The base table, from `workspace.toml`, declares. An overlay's `[gate]` may
@@ -112,7 +150,9 @@ only narrow: an operation can go from `allow` to anything, from `ask` to
 `deny` and from an authority to `deny`, and lists only gain entries. An
 overlay value that would widen is dropped with a warning and the lower
 layer's value stands. The overlay's `[gate.tools] read` list is dropped with
-a warning too, since a read entry lets a call through.
+a warning too, since a read entry lets a call through, and so is any
+`[gate.commands.authority]` entry the base doesn't already map the same way,
+since it would let a grant decide a command an `ask` rule holds.
 
 The machine config, `~/.config/niwa/config.toml`, carries one gate key, the
 exemption described below.
@@ -175,13 +215,22 @@ instance is missed:
   `CLAUDE_CONFIG_DIR`), `~/.claude.json`, every `.mcp.json`, and the plugin
   cache under `~/.claude/plugins/`;
 - every `.niwa/` directory under the workspace root, except the checkouts
-  under `.niwa/worktrees/`, every `.niwa-launch/` directory, `~/.niwa/` (the
-  verdict log included) and `~/.config/niwa/`;
+  under `.niwa/worktrees/` and the briefs under `.niwa/dispatch-briefs/`,
+  every `.niwa-launch/` directory, `~/.niwa/` (the verdict log included) and
+  `~/.config/niwa/`;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
   shell snapshots and the shell startup files.
+
+`.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
+descriptions standing sessions keep current. Nothing the gate trusts reads
+them, so a session may write them. The directory itself, and everything else
+under `.niwa/` (`workspace.toml`, `instance.json`, `authority.json` and the
+rest), stays protected, as does a brief that's a symlink to one of those
+files or a hard link to `workspace.toml` or `authority.json`, and a `.claude`
+or `.git` directory under it.
 
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
@@ -347,7 +396,9 @@ when the payload's `permission_mode` prompts (`default`, `acceptEdits` or
 Any other mode, or none in the payload, turns the ask into deny with the
 same reason. The payload's mode is read first because it's the mode the
 session runs in now; the recorded one can only make it stricter. A session
-niwa didn't dispatch keeps its asks.
+niwa didn't dispatch keeps its asks. To let a dispatched session run a
+command an `ask` rule holds, map it to an authority (see
+[Letting a grant decide a command](#letting-a-grant-decide-a-command)).
 
 ### The unresolved rule
 

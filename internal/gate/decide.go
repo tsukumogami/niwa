@@ -410,7 +410,7 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			}
 			top, why := sevNone, ""
 			for _, a := range auths {
-				sv, r := authorityCell(a, op.Kind, b, s, fromMarker)
+				sv, r := authorityCell(a, b, s, fromMarker, kindName(op.Kind))
 				if sv > top {
 					top, why = sv, r
 				}
@@ -455,7 +455,7 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 				}
 				return sv, RuleFloor, undispatchedReason(op.Kind, def)
 			}
-			sv, why := authorityCell(a, op.Kind, b, s, fromMarker)
+			sv, why := authorityCell(a, b, s, fromMarker, kindName(op.Kind))
 			if fromMarker {
 				return sv, RuleMarker, why
 			}
@@ -472,6 +472,24 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, p Policy, defa
 	for _, m := range p.MatchCommand(*cmd) {
 		rule := RuleCommandPrefix + m.Rule
 		it := &item{cmd: cmd, rule: rule}
+		if a, isAuth := m.Decision.Authority(); isAuth && !m.Possible {
+			// A [gate.commands.authority] rule: the grant decides, as for
+			// an operation mapped to the authority. A session niwa didn't
+			// dispatch is asked, as an ask rule would.
+			m := m
+			it.decide = func(b Binding, s session, fromMarker bool) (severity, string, string) {
+				if s == sessNotDispatched {
+					return sevAsk, rule, commandReason(m)
+				}
+				sv, why := authorityCell(a, b, s, fromMarker, "command "+m.Rule)
+				if fromMarker {
+					return sv, RuleMarker, why
+				}
+				return sv, rule, why
+			}
+			out = append(out, it)
+			continue
+		}
 		if !m.Possible {
 			it.sev, it.why = sevOf(m.Decision), commandReason(m)
 			out = append(out, it)
