@@ -345,18 +345,16 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		}
 		if scan.HasLoss() {
 			// Mark the untracked files the person's own git status doesn't
-			// show. It reads only, and changes nothing the scan counts.
-			xdg := os.Getenv("XDG_CONFIG_HOME")
-			scan.MarkHidden(func(tree string, files []string) ([]string, error) {
-				return scanEnv.HiddenByUserIgnore(ctx, tree, files, xdg)
-			})
+			// show, and where that can't be checked, why. It reads only,
+			// and changes nothing the scan counts.
+			markDestroyHidden(ctx, scanEnv, []workspace.InstanceScan{scan})
 			workspace.FormatScans([]workspace.InstanceScan{scan}, cmd.ErrOrStderr(), scan.InstanceName)
 
 			if !IsStdinTTY() {
 				return destroyRefusal(scan)
 			}
-			if scan.HasHidden() {
-				fmt.Fprintln(cmd.ErrOrStderr(), destroyHiddenNote(scan))
+			for _, note := range destroyHiddenNotes([]workspace.InstanceScan{scan}, instanceDeletedBy, false) {
+				fmt.Fprintln(cmd.ErrOrStderr(), note)
 			}
 
 			matched, err := ReadConfirmation("> ", scan.InstanceName, cmd.InOrStdin(), cmd.ErrOrStderr())
@@ -724,13 +722,31 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 		}
 		scans[i].Repos = append(scans[i].Repos, findings...)
 	}
+	// The untracked files the person's own git status doesn't show are
+	// marked as an instance destroy marks them, and named after the listing
+	// with every place that couldn't be checked. It reads only, and changes
+	// nothing the scan counts.
+	markDestroyHidden(ctx, scanEnv, scans)
 	fmt.Fprintf(cmd.ErrOrStderr(), "This destroys %d instance(s) and the workspace at %s.\n", len(instances), workspaceRoot)
 	promptName := workspaceName
 	if confirm != "" {
 		// No prompt follows, so don't print its "Type ..." line.
 		promptName = ""
 	}
-	workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	notes := destroyHiddenNotes(scans, workspaceDeletedBy, true)
+	if len(notes) > 0 {
+		// The notes go before the prompt line, so FormatScans doesn't
+		// print it.
+		workspace.FormatScans(scans, cmd.ErrOrStderr(), "")
+		for _, note := range notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
+		if promptName != "" {
+			fmt.Fprintf(cmd.ErrOrStderr(), `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", promptName)
+		}
+	} else {
+		workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	}
 
 	if confirm == "" {
 		if !IsStdinTTY() {

@@ -75,9 +75,6 @@ func TestMarkHidden(t *testing.T) {
 	if want := []string{filepath.Join("/ws/alpha", ".niwa/worktrees/myrepo-abc")}; !reflect.DeepEqual(asked, want) {
 		t.Errorf("asked about %q, want only the untracked finding's tree %q", asked, want)
 	}
-	if !s.HasHidden() {
-		t.Fatal("HasHidden is false after marking")
-	}
 	lines := s.LossLines()
 	if want := ".niwa/worktrees/myrepo-abc: 2 untracked files: notes.local, seen.txt; 1 of them hidden from your git status, ignored only by your own ignore file: notes.local"; lines[2] != want {
 		t.Errorf("untracked line = %q, want %q", lines[2], want)
@@ -95,7 +92,38 @@ func TestMarkHidden_ErrorMarksNothing(t *testing.T) {
 	s.MarkHidden(func(string, []string) ([]string, error) {
 		return []string{"notes.local"}, errors.New("no git")
 	})
-	if s.HasHidden() {
-		t.Error("an unanswered question marked files hidden")
+	if got := s.HiddenLines(); len(got) != 0 {
+		t.Errorf("an unanswered question marked files hidden: %q", got)
+	}
+}
+
+// A lookup that fails is recorded on its finding, and named per working
+// tree with why, on one line.
+func TestMarkHidden_ErrorIsReported(t *testing.T) {
+	s := refusalScan()
+	s.MarkHidden(func(string, []string) ([]string, error) {
+		return nil, errors.New("fatal: bad config line 1\n\tin file \x1b[31mx")
+	})
+	lines := s.LossLines()
+	if want := ".niwa/worktrees/myrepo-abc: 2 untracked files: notes.local, seen.txt; couldn't check which of them only your own ignore file hides"; lines[2] != want {
+		t.Errorf("untracked line = %q, want %q", lines[2], want)
+	}
+	if got, want := s.HiddenUncheckedLines(), []string{".niwa/worktrees/myrepo-abc: fatal: bad config line 1 in file [31mx"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("HiddenUncheckedLines = %q, want %q", got, want)
+	}
+
+	// Asked again and answered, the finding is no longer unchecked.
+	s.MarkHidden(func(string, []string) ([]string, error) { return nil, nil })
+	if got := s.HiddenUncheckedLines(); len(got) != 0 {
+		t.Errorf("a lookup that later answered is still reported unchecked: %q", got)
+	}
+}
+
+func TestStashEntries(t *testing.T) {
+	if got := stashEntries(1); got != "1 stash entry" {
+		t.Errorf("stashEntries(1) = %q", got)
+	}
+	if got := stashEntries(3); got != "3 stash entries" {
+		t.Errorf("stashEntries(3) = %q", got)
 	}
 }
