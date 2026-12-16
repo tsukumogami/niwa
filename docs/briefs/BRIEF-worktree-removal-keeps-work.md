@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   Three of niwa's worktree removals (the destroy command, the teardown when an
   agent's session leaves its worktree, and the rollback of a failed setup) decide
@@ -20,7 +20,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
