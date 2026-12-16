@@ -369,7 +369,10 @@ func checkSessionInstance(workspaceRoot string, m workspace.SessionMapping, all 
 // exit 1, so a script can tell "all gone" from "some kept" without parsing
 // stdout.
 //
-// Each active worktree is judged by the removal rule first (worktreeVerdict)
+// An active record whose worktree directory is confirmed gone is ended
+// first by handleGoneActive, with no verdict and no git call; an unreadable
+// path counts as a refusal. Each other active worktree is judged by the
+// removal rule (worktreeVerdict)
 // and removed through the SweptWorktree the verdict returns, as both git
 // invoker and remover, so what it judged is read again right before the
 // delete. A kept worktree prints its kept line, keeps its record active and

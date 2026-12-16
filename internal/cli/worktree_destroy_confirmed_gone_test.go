@@ -46,6 +46,7 @@ func TestWorktreeDestroy_ConfirmedGoneIsRemovedWithoutForce(t *testing.T) {
 	if _, serr := os.Stat(admin); serr != nil {
 		t.Errorf("admin dir %s is gone: %v", admin, serr)
 	}
+	// goneLogLines returns one empty line when git was never called.
 	if len(lines) > 0 && lines[0] != "" {
 		t.Errorf("confirmed gone ran git:\n%s", strings.Join(lines, "\n"))
 	}
@@ -61,6 +62,7 @@ func TestWorktreeDestroy_UnreadableWorktreePathIsKept(t *testing.T) {
 	st := createViaHook(t, f, "unreadable")
 	parent := filepath.Dir(st.WorktreePath)
 	goneUnreadable(t, parent, 0o000)
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
 
 	sessionDestroyForce = false
 	cmd, out, errb := newCallerCmd()
