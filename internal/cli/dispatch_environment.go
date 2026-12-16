@@ -235,10 +235,12 @@ func declaredCopyCheck(name, root, instancePath string, instanceRepos map[string
 // hostPluginStoreDir is the workspace's host plugin store,
 // ~/.niwa/w-<key>/plugins, where apply holds a shared marketplace's release
 // and links each instance to it. It is empty when the home can't be found,
-// and then no link inside the instance is accepted.
+// and then no link inside the instance is accepted. The home comes from the
+// userHomeDir seam, so a test that points it at a fixture home finds the
+// store there.
 func hostPluginStoreDir(instancePath string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := userHomeDir()
+	if home == "" {
 		return ""
 	}
 	return pluginstore.Dir(home, filepath.Dir(filepath.Clean(instancePath)))
