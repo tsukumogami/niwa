@@ -228,8 +228,9 @@ usable caller key), or undecided (no terminal and nothing else to go on).
   `self-change`, `not-dispatcher`, `past-ceiling`, `past-changer`,
   `past-dispatcher`, `concurrency`) and whose `detail` names each offending
   authority or the level, and the ceiling's source or the dispatcher's
-  session id where one applies. A usage error exits with niwa's usage-error
-  status and prints no refusal document, as other niwa commands do. When a
+  session id where one applies. A refusal exits 1. A usage error exits 2
+  and, under `--json`, prints a refusal whose reason is `usage`, as niwa's
+  other session commands do (`docs/guides/program-results.md`). When a
   request fails more than one check, the first in this order is reported:
   usage (R4, R19), target (R3), caller (R8, R8a, R7), ceiling (R9), changer
   (R10), target's dispatcher (R11). So a dispatcher changing its own child
