@@ -878,6 +878,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// store, so what this dispatch was granted still resolves once its
 	// instance is gone, and caps what its children hold then. A failure
 	// refuses the dispatch like the record's, and the rollback removes both.
+	// Both writes go through the rewrite helper's merge-and-write path, over
+	// an empty object; every write after launch, such as niwa authority
+	// change's, is workspace.RewriteAuthorityRecord's, which writes this
+	// copy first and the instance's second.
 	if err := workspace.WriteAuthorityCopy(workspaceRoot, authRecord); err != nil {
 		return fmt.Errorf("niwa: error: writing the copy of the dispatch's authority record: %w", err)
 	}

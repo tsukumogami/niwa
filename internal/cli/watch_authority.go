@@ -20,7 +20,9 @@ var writeWatchAuthorityRecordFunc = writeWatchAuthorityRecord
 // resolves it, and the record carries the root share's level and grant,
 // each with a source naming it, and root_share applied by watch. The record
 // gets a dispatch id of its own; it has no parent links and no lineage
-// entry.
+// entry. workspace.WriteAuthorityRecord writes it through the rewrite
+// helper's write path; a review has no root copy, so nothing rewrites it
+// later.
 //
 // A policy that can't be resolved (an invalid [authority] value, an
 // unreadable config) fails the stage rather than launching a session with no

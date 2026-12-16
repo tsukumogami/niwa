@@ -1,0 +1,287 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/filelock"
+)
+
+// ErrAuthorityRecordBusy is a rewrite that couldn't take the record's lock:
+// another writer held it past the wait, or the platform has no file locking.
+// Nothing was written.
+var ErrAuthorityRecordBusy = errors.New("the authority record is locked by another writer")
+
+// ErrAuthorityRecordTooLarge is a rewrite whose merged record would be
+// larger than authority.MaxRecordBytes, which every reader refuses. Nothing
+// was written.
+var ErrAuthorityRecordTooLarge = errors.New("the authority record would be larger than the limit every reader takes")
+
+// RecordClassMissing is the class of a rewrite whose root copy isn't there.
+const RecordClassMissing = "is missing"
+
+// authorityRecordLockTimeout is how long a rewrite waits for the record's
+// lock.
+const authorityRecordLockTimeout = 5 * time.Second
+
+// authorityRecordLockWait is the wait a rewrite uses, a variable so a test
+// can shorten it.
+var authorityRecordLockWait = authorityRecordLockTimeout
+
+// AuthorityLockPath returns the lock every rewrite of dispatchID's record
+// holds across both writes. It sits beside the root copy, under the root
+// agents are denied. The id must already have passed
+// authority.ValidDispatchID.
+func AuthorityLockPath(root, dispatchID string) string {
+	return filepath.Join(root, AuthorityCopyDirName, dispatchID+".lock")
+}
+
+// RewriteAuthorityRecord is the only way to change an authority record after
+// launch. Under the record's lock it reads the root copy, refuses a record of
+// a later schema version (ErrNewerVersionRecord) or one naming another
+// dispatch, hands the typed record to change, and merges the members the
+// typed record owns over the stored object, so every member this build has
+// no typed field for keeps its bytes. It then writes the same bytes to the
+// root copy and, when instancePath is set, to the instance copy, each
+// atomically on its own.
+//
+// The root copy is written first: it is the one that outlives the instance
+// and that resume restores from, so a rewrite that stops between the two
+// writes leaves the copy a restore reads up to date, and the instance's own
+// copy at worst one change behind until the next rewrite.
+//
+// An error from change is returned unchanged and nothing is written. A lock
+// not taken within five seconds is ErrAuthorityRecordBusy, a missing copy an
+// *AuthorityRecordError of RecordClassMissing, an unreadable or malformed one
+// an *AuthorityRecordError, and a merged record past the size limit
+// ErrAuthorityRecordTooLarge.
+func RewriteAuthorityRecord(root, instancePath, dispatchID string, change func(*authority.Record) error) error {
+	if !authority.ValidDispatchID(dispatchID) {
+		return fmt.Errorf("rewriting the authority record: invalid dispatch id")
+	}
+	dir := filepath.Join(root, AuthorityCopyDirName)
+	release, err := filelock.WaitFileLock(context.Background(), AuthorityLockPath(root, dispatchID), "niwa authority record rewrite", authorityRecordLockWait)
+	if err != nil {
+		if errors.Is(err, filelock.ErrLockHeld) || errors.Is(err, filelock.ErrLockUnsupported) {
+			return fmt.Errorf("%w: %v", ErrAuthorityRecordBusy, err)
+		}
+		return fmt.Errorf("locking the authority record: %w", err)
+	}
+	defer release()
+
+	copyPath := AuthorityCopyPath(root, dispatchID)
+	raw, found, err := readRecordBytes(copyPath)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return &AuthorityRecordError{Class: RecordClassMissing}
+	}
+	rec, err := authority.ParseRecord(raw)
+	if err != nil {
+		return &AuthorityRecordError{Class: RecordClassMalformed, Err: err}
+	}
+	if rec.NewerVersion != "" {
+		return ErrNewerVersionRecord
+	}
+	if rec.DispatchID != dispatchID {
+		return &AuthorityRecordError{Class: RecordClassMalformed, Err: errors.New("the copy names another dispatch")}
+	}
+	if err := change(&rec); err != nil {
+		return err
+	}
+	if rec.NewerVersion != "" || rec.DispatchID != dispatchID {
+		return fmt.Errorf("rewriting the authority record: the change replaced the record's version or dispatch id")
+	}
+	data, err := mergeRecordBytes(raw, rec)
+	if err != nil {
+		return fmt.Errorf("encoding the authority record: %w", err)
+	}
+	if len(data) > authority.MaxRecordBytes {
+		return ErrAuthorityRecordTooLarge
+	}
+	if err := writeRecordBytes(dir, copyPath, data); err != nil {
+		return err
+	}
+	if instancePath == "" {
+		return nil
+	}
+	return writeRecordBytes(filepath.Join(instancePath, StateDir), AuthorityRecordPath(instancePath), data)
+}
+
+// jsonMember is one member of a JSON object, its value compacted.
+type jsonMember struct {
+	key   string
+	value []byte
+}
+
+// mergeRecordBytes is the record's bytes after a rewrite: the stored object
+// raw with every member rec's marshal writes replaced in place, the members
+// raw lacks appended in the marshal's order, and every other member of raw
+// kept as stored. A member the marshal leaves out (an omitted optional one,
+// or a change member this build couldn't read) stays as stored, so a
+// rewrite never drops what it can't read. The whole object is then indented
+// as the record has always been, with a closing newline.
+//
+// With raw nil, the result is exactly rec.MarshalJSON() and a newline: the
+// marshal's output is compact once its indentation is stripped, and indenting
+// it again gives the same bytes. That is how the launch writers keep writing
+// today's files.
+func mergeRecordBytes(raw []byte, rec authority.Record) ([]byte, error) {
+	typed, err := rec.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	owned, err := objectMembers(typed)
+	if err != nil {
+		return nil, err
+	}
+	var stored []jsonMember
+	if raw != nil {
+		if stored, err = objectMembers(raw); err != nil {
+			return nil, err
+		}
+	}
+	byKey := map[string][]byte{}
+	for _, m := range owned {
+		byKey[m.key] = m.value
+	}
+	written := map[string]bool{}
+	var out []jsonMember
+	for _, m := range stored {
+		if v, ok := byKey[m.key]; ok {
+			// A key stored twice is written once, at its first place.
+			if !written[m.key] {
+				out = append(out, jsonMember{key: m.key, value: v})
+				written[m.key] = true
+			}
+			continue
+		}
+		out = append(out, m)
+	}
+	for _, m := range owned {
+		if !written[m.key] {
+			out = append(out, m)
+			written[m.key] = true
+		}
+	}
+
+	var compact bytes.Buffer
+	compact.WriteByte('{')
+	for i, m := range out {
+		if i > 0 {
+			compact.WriteByte(',')
+		}
+		k, err := marshalKey(m.key)
+		if err != nil {
+			return nil, err
+		}
+		compact.Write(k)
+		compact.WriteByte(':')
+		compact.Write(m.value)
+	}
+	compact.WriteByte('}')
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, compact.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	indented.WriteByte('\n')
+	return indented.Bytes(), nil
+}
+
+// marshalKey writes an object key as the record's marshal does, without
+// HTML escaping.
+func marshalKey(key string) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(key); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// objectMembers decodes a JSON object into its members in stored order, each
+// value compacted with its escapes as stored.
+func objectMembers(data []byte) ([]jsonMember, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, errors.New("the record is not a JSON object")
+	}
+	var out []jsonMember
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := tok.(string)
+		if !ok {
+			return nil, errors.New("the record holds a key that isn't a string")
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		var c bytes.Buffer
+		if err := json.Compact(&c, v); err != nil {
+			return nil, err
+		}
+		out = append(out, jsonMember{key: key, value: c.Bytes()})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// writeRecordBytes writes data to path, in dir, mode 0600, through a
+// temporary file opened O_EXCL|O_NOFOLLOW, synced, then renamed over the
+// final path, so a reader sees either the old record or the whole new one.
+// Instances are only built on Linux and macOS, where O_NOFOLLOW is
+// available. It is the one function that puts an authority record on disk;
+// the guard test in authority_writer_guard_test.go keeps it so.
+func writeRecordBytes(dir, path string, data []byte) error {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return fmt.Errorf("naming the authority record's temporary file: %w", err)
+	}
+	tmpPath := filepath.Join(dir, "."+filepath.Base(path)+"."+hex.EncodeToString(suffix[:]))
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("creating the authority record: %w", err)
+	}
+	// Runs on every path; after a successful rename the temp name is gone
+	// and both calls are no-ops.
+	defer func() {
+		f.Close()
+		os.Remove(tmpPath)
+	}()
+	if _, err := f.Write(data); err != nil {
+		return fmt.Errorf("writing the authority record: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("flushing the authority record: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("closing the authority record: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("placing the authority record: %w", err)
+	}
+	return nil
+}
