@@ -74,7 +74,22 @@ Walking skeleton. Step 1 runs one real case end to end: a session dispatched wit
 
 ### Step 3: Help and guide describe the live answer
 
-The `niwa authority check`, `show` and `decide` help and the authority guide describe the live level and the not-held answer, and no longer say the level is not re-resolved.
+**Goal**: The `niwa authority check`, `show` and `decide` help and the authority guide (`docs/guides/authority-grants.md`) say what steps 1 and 2 made true. `check` answers a bound session at the stricter of its record's level and the current effective level ceiling (machine, then overlay, then workspace on a tie), re-read on every call, naming the narrowing layer as the level's and the points' source; a point named `merge-pr`, `close-issue`, `cut-release`, `merge`, `close` or `release` whose authority the session's live grant lacks answers decider person, author exclusion on, source `holds <held>; needs <authority>`, the gate's own words. `show` and `decide` stay record readers and say so: they print the level as recorded and never the live narrowing. No code behaviour changes.
+
+**Acceptance Criteria**:
+
+- [ ] `niwa authority check --help` says a bound session's level is the stricter of its record's and the current effective level ceiling, read on every call, and that the narrowing layer (`machine`, `overlay` or `workspace`) is then the source of the level and of every level-answered point.
+- [ ] `niwa authority check --help` says a point named after a grant the session lacks (`merge-pr`, `close-issue`, `cut-release`, or the short names `merge`, `close`, `release`) answers person, author exclusion on, with source `holds <held>; needs <authority>`, and that this source is kept when the level is also narrowed.
+- [ ] `niwa authority show --help` and `niwa authority decide --help` say they print the record's level as stored, not narrowed by a later config change, and point at `check` for the live answer.
+- [ ] `docs/guides/authority-grants.md` no longer says the level isn't re-resolved (the sentence "The level isn't re-resolved; it stays as recorded." near the end of the grant section); it says `check`, the gate hook and gate explain follow a lowered level while `show`, `decide` and `niwa list --json` print the record as stored, and that raising the level changes nothing for a running session.
+- [ ] The guide's `niwa authority check` section describes the not-held point answer and the live level, with one example each: `point release: decider person, author exclusion on (holds merge-pr,close-issue; needs cut-release)` and `level: strict from machine` with `point merge-pr: decider person, author exclusion on (machine)`.
+- [ ] Nothing outside help text, the guide and any pinned help-text test changes; existing tests pass.
+
+**Check**: Run `go build ./... && go test ./internal/cli/...` and see it pass. Run `go run ./cmd/niwa authority check --help`, `go run ./cmd/niwa authority show --help` and `go run ./cmd/niwa authority decide --help` and read the live-level and not-held wording in check's help and the record-reader wording in show's and decide's. Run `grep -n "isn't re-resolved" docs/guides/authority-grants.md` and see no match; grep the guide for `holds merge-pr,close-issue; needs cut-release` and `level: strict from machine` and see both.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/authority_check.go`, `internal/cli/authority_show.go`, `docs/guides/authority-grants.md`, and any help-text test that pins those strings
 
 ## Implementation Sequence
 
