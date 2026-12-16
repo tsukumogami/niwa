@@ -16,18 +16,33 @@ import (
 // These tests cover the merge of a leave_user_config instance's plugin list
 // into a Claude Code worker's launch environment.
 
-// declaredTestInstance makes an instance directory holding a declared plugin
-// "demo" and niwa's own copy, and returns the instance path and the two
-// copies' paths.
+// declaredTestInstance makes an instance directory holding niwa's own copy
+// and a link to a declared plugin "demo" in a store outside it, and returns
+// the instance path and the two copies' listed paths.
 func declaredTestInstance(t *testing.T) (inst, demo, niwa string) {
 	t.Helper()
 	inst = t.TempDir()
 	if err := os.MkdirAll(filepath.Join(inst, workspace.StateDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	demo = envTestPluginDir(t, inst, filepath.Join("tools", "mkt", "plugins", "demo"), "demo")
+	demo, _ = linkedDeclaredCopy(t, inst, filepath.Join(t.TempDir(), "release"))
 	niwa = envTestPluginDir(t, inst, filepath.Join(".niwa", "plugin", "niwa"), "niwa")
 	return inst, demo, niwa
+}
+
+// launchedDirs is the plugin directories a launch names for listed copies:
+// each with its links resolved.
+func launchedDirs(t *testing.T, listed ...string) []string {
+	t.Helper()
+	out := make([]string, 0, len(listed))
+	for _, p := range listed {
+		r, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // writeDeclaredTestList writes the plugin list into inst at mode 0600.
@@ -65,7 +80,7 @@ func TestMergeDeclaredPlugins_AfterTheCallers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
-	if want := []string{callerPlugin, demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+	if want := append([]string{callerPlugin}, launchedDirs(t, demo, niwa)...); !slices.Equal(got.PluginDirs, want) {
 		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
 	}
 	if want := []string{"mine", "demo", "niwa"}; !slices.Equal(got.PluginNames, want) {
@@ -90,7 +105,7 @@ func TestMergeDeclaredPlugins_WithoutACallerEnvironment(t *testing.T) {
 	if got == nil {
 		t.Fatal("got no environment, want the declared plugins")
 	}
-	if want := []string{demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+	if want := launchedDirs(t, demo, niwa); !slices.Equal(got.PluginDirs, want) {
 		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
 	}
 	if len(got.PathDirs) != 0 {
@@ -131,39 +146,13 @@ func TestMergeDeclaredPlugins_CallerSuppliesAnUnresolvedPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mergeDeclaredPlugins: %v", err)
 	}
-	if want := []string{callerDemo, niwa}; !slices.Equal(got.PluginDirs, want) {
+	if want := append([]string{callerDemo}, launchedDirs(t, niwa)...); !slices.Equal(got.PluginDirs, want) {
 		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
 	}
 
 	other := &launchEnvironment{PluginDirs: []string{envTestPluginDir(t, t.TempDir(), "mine", "mine")}, PluginNames: []string{"mine"}}
 	if _, err := mergeDeclaredPlugins(other, inst, nil); err == nil || !strings.Contains(err.Error(), `no copy of the plugin "demo"`) {
 		t.Errorf("mergeDeclaredPlugins with demo not supplied = %v, want the unresolved refusal", err)
-	}
-}
-
-// TestMergeDeclaredPlugins_StoreLinkedCopy checks a copy reached through a
-// link out of the instance (as a marketplace shared through the host plugin
-// store is) is accepted: containment is judged on the path as written.
-func TestMergeDeclaredPlugins_StoreLinkedCopy(t *testing.T) {
-	inst, _, niwa := declaredTestInstance(t)
-	store := t.TempDir()
-	envTestPluginDir(t, store, filepath.Join("release", "plugins", "demo"), "demo")
-	if err := os.MkdirAll(filepath.Join(inst, ".niwa", "marketplaces"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(inst, ".niwa", "marketplaces", "demo-market")
-	if err := os.Symlink(filepath.Join(store, "release"), link); err != nil {
-		t.Fatal(err)
-	}
-	demo := filepath.Join(link, "plugins", "demo")
-	writeDeclaredTestList(t, inst, []workspace.LaunchPlugin{{Name: "demo", Root: demo}, {Name: "niwa", Root: niwa}}, nil)
-
-	got, err := mergeDeclaredPlugins(nil, inst, nil)
-	if err != nil {
-		t.Fatalf("mergeDeclaredPlugins: %v", err)
-	}
-	if want := []string{demo, niwa}; !slices.Equal(got.PluginDirs, want) {
-		t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
 	}
 }
 
@@ -323,7 +312,7 @@ func TestMergeDeclaredPlugins_ManagedMarketplaceCopy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("mergeDeclaredPlugins: %v", err)
 			}
-			if want := []string{demo, niwa}; !slices.Equal(got.PluginDirs, want) {
+			if want := launchedDirs(t, demo, niwa); !slices.Equal(got.PluginDirs, want) {
 				t.Errorf("plugin dirs = %q, want %q", got.PluginDirs, want)
 			}
 		})

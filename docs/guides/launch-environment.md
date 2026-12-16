@@ -221,19 +221,36 @@ state, only the instance itself counts. A copy
 that reaches the host plugin store under `~/.niwa` through a link, as a shared
 marketplace does, still counts as under the instance.
 
+Then every link in the path is resolved, and a copy that resolves inside the
+instance is refused, since the worker runs there and can rewrite a skill or
+hook it would load. That refuses the instance's own clone of a `repo:`
+marketplace (a single-instance layout, or a workspace whose managed copy was
+never fetched), a marketplace fetched into the instance as a real directory,
+and a link from the instance to somewhere else in it. The one copy inside the
+instance that passes is niwa's own, where apply extracts it at
+`.niwa/plugin/niwa`. The checks after that run on the resolved directory, and
+the worker is launched with it rather than the listed path, so swapping an
+in-instance link after the check changes nothing. A staged `niwa watch`
+document session's plugin copy goes through the same check, with its koto
+stores counted as writable too.
+
 The list itself is read without following a symlink, and it has to be a
 regular file you own with mode 0600. Dispatch refuses with
 `environment-unusable` when the list is missing, fails those checks, isn't
 valid JSON, is over its size limit or names another schema, when
 it holds an `unresolved` plugin the caller's `plugin_dirs` don't supply, a plugin with no name or a name listed
-twice, or when a listed copy is gone, sits outside both places above, fails
-a check or has a manifest naming another plugin. The message starts with
+twice, or when a listed copy is gone, sits outside both places above,
+resolves inside the instance, fails a check or has a manifest naming another
+plugin. The message starts with
 `niwa: error: declared plugins:` and names the plugin. This check comes after
 the instance is created, so the dispatch removes the instance on the way out,
 as it does for any launch that fails.
 
 The launch record's `plugin_dirs` hold the merged list: the caller's first,
-then the declared plugins, then niwa's own. Such a dispatch writes the
+then the declared plugins, then niwa's own, each declared copy by its resolved
+path. For the managed copy of a `repo:` marketplace that's a checkout under
+`checkouts`, which apply removes two updates later, so resuming a worker after
+that is refused as a copy that's gone. Such a dispatch writes the
 `environment` object even without `--environment`. Resume and retask check
 that list as they check a caller's directories, so a declared copy removed
 after the dispatch refuses them with `environment-unusable`. niwa's own copy
