@@ -13,8 +13,10 @@ import (
 
 // launchRefusedError is a stage whose Claude Code launch never handed off a
 // session, such as one Claude Code refused with "Workspace not trusted". The
-// stage's rollback leaves the PR's head unrecorded, so the pass records the
-// refusal and a later pass retries it (see watch.LaunchFailure).
+// stage's rollback leaves the review's pull-request clone out of the removal
+// rule, so the instance is removed unless something else in it keeps it, and
+// leaves the PR's head unrecorded, so the pass records the refusal and a
+// later pass retries it (see watch.LaunchFailure).
 type launchRefusedError struct {
 	err error
 	// head is the PR head the stage was for.
@@ -74,4 +76,24 @@ func backoffLine(pr github.PRRef, f watch.LaunchFailure) string {
 // `niwa watch schedule status` say which PRs were dropped.
 func refusedLaunchesError(names []string) error {
 	return fmt.Errorf("niwa watch: Claude Code refused %d review launch(es): %s; a later pass retries them", len(names), strings.Join(names, ", "))
+}
+
+// refusalWait is a PR a pass left alone while an earlier refusal's backoff
+// runs: its identity and the refused-launch record at its current head.
+type refusalWait struct {
+	name    string
+	failure watch.LaunchFailure
+}
+
+// refusalWaitError is the error of a pass that waited out a refusal's
+// backoff and staged nothing: each PR still refused at its head, with how
+// many launches were refused there and when the next retry is due. It keeps
+// the pass failing while the refusal lasts, so the failure notice fires.
+func refusalWaitError(waits []refusalWait) error {
+	parts := make([]string, len(waits))
+	for i, w := range waits {
+		parts[i] = fmt.Sprintf("%s (refused %d time(s), next retry after %s)",
+			w.name, w.failure.Attempts, w.failure.NextRetry().UTC().Format(time.RFC3339))
+	}
+	return fmt.Errorf("niwa watch: Claude Code still refuses the review launch for %d PR(s) at the same head: %s", len(waits), strings.Join(parts, ", "))
 }

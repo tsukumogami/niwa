@@ -218,6 +218,7 @@ Feature: staging controls for niwa watch
     And the error output contains "Workspace not trusted; the head stays unrecorded and the next pass retries it"
     And the error output contains "Claude Code refused 1 review launch(es): acme/widget#1"
     And the error output does not contain "won't be staged again"
+    And the error output does not contain "the refused launch's instance"
     When I run "niwa watch schedule status --json" from the workspace root
     Then the exit code is 0
     And the schedule status JSON shows the last pass failed with 1 refused launch and 1 staged, naming "acme/widget#1"

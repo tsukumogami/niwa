@@ -35,10 +35,12 @@ type rollbackUnit struct {
 	// jobs root.
 	SessionID string
 	// NotWork, when set, is the repositories the rule reads as holding none
-	// of the person's work (removal.Policy.NotWork). Only a command a person
-	// runs to remove the instance sets it, as niwa destroy leaves out the
-	// same clone: a failed stage's rollback keeps judging a review's
-	// pull-request clone, so the instance stays for inspection.
+	// of the person's work (removal.Policy.NotWork). A command a person runs
+	// to remove the instance sets it, as niwa destroy leaves out the same
+	// clone, and so does the rollback of a review launch Claude Code refused,
+	// which never produced a session. Any other failed stage's rollback keeps
+	// judging a review's pull-request clone, so the instance stays for
+	// inspection.
 	NotWork []string
 }
 

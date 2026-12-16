@@ -17,10 +17,11 @@ const launchFailuresRelPath = ".niwa/watch-launch-failures.json"
 // Backoff for a PR whose launch keeps being refused at the same head. The
 // first refusal is retried by the next pass. From the second on, a pass waits
 // LaunchRetryBase after the last attempt, doubling with each further refusal,
-// up to LaunchRetryMax. Every refused attempt leaves the instance the removal
-// rule kept (its pr-clone holds the PR's commit), so retrying on every pass
-// of a five-minute schedule would pile those up; the cap still retries a few
-// times a day, so a refusal fixed later is picked up without a push.
+// up to LaunchRetryMax. A refused attempt provisions and removes an instance
+// each time, and keeps one when the removal rule finds something in it to
+// keep, so retrying on every pass of a five-minute schedule would churn or
+// pile them up; the cap still retries a few times a day, so a refusal fixed
+// later is picked up without a push.
 const (
 	LaunchRetryBase = 15 * time.Minute
 	LaunchRetryMax  = 6 * time.Hour

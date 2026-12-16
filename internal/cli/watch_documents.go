@@ -545,6 +545,31 @@ func (s *documentSource) Commit(_ context.Context, sp watch.SourcePlan) error {
 type docPassResult struct {
 	capBlocked bool
 	failed     bool
+	// waits are the documents left alone while an earlier failed staging's
+	// backoff runs.
+	waits []docWait
+}
+
+// docWait is a document a pass left alone while an earlier failed staging's
+// backoff runs: its repository and path, and the failure record at its
+// accepted commit.
+type docWait struct {
+	name    string
+	failure watch.LaunchFailure
+}
+
+// docWaitError is the error of a pass that waited out a failed document
+// staging's backoff and staged nothing: each document whose staging still
+// fails at its accepted commit, with how many stagings failed there and when
+// the next retry is due. It keeps the pass failing while the failure lasts,
+// so the failure notice fires, as refusalWaitError does for reviews.
+func docWaitError(waits []docWait) error {
+	parts := make([]string, len(waits))
+	for i, w := range waits {
+		parts[i] = fmt.Sprintf("%s (failed %d time(s), next retry after %s)",
+			w.name, w.failure.Attempts, w.failure.NextRetry().UTC().Format(time.RFC3339))
+	}
+	return fmt.Errorf("niwa watch: documents: staging still fails for %d document(s) at the same accepted commit: %s", len(waits), strings.Join(parts, ", "))
 }
 
 // runDocumentPlans runs the document source's plans against what the
@@ -589,12 +614,14 @@ func runDocumentPlans(ctx context.Context, out io.Writer, docs *documentSource, 
 				continue
 			}
 			// An earlier failed staging's backoff still runs: nothing was
-			// provisioned, the entry stays pending, and the source didn't
-			// fail, as a review waiting out a refused launch doesn't.
+			// provisioned and the entry stays pending. The source didn't fail
+			// this pass, but the wait is kept, so a pass that staged nothing
+			// fails on it, as a review waiting out a refused launch does.
 			var wait *launchBackoffError
 			if errors.As(err, &wait) {
 				fmt.Fprintln(out, docBackoffLine(dp.entry, wait.failure))
 				res.launchRetryWaiting++
+				dr.waits = append(dr.waits, docWait{name: dp.entry.Repo + ":" + dp.entry.Path, failure: wait.failure})
 				continue
 			}
 			fmt.Fprintf(out, "niwa watch: documents: staging %s:%s failed: %s\n", dp.entry.Repo, dp.entry.Path, watch.SanitizeErrorLine(err.Error()))
