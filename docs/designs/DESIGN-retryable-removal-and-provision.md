@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   A removal or provision that stops partway leaves a directory niwa can't
   name or finish. The marker (`.niwa/instance.json`) goes inside the same
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
