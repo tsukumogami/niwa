@@ -314,7 +314,9 @@ type Released struct {
 // Clean; a value that didn't is left out.
 type Waived struct {
 	// Check is the removal rule's check name: hold, records, repository or
-	// outside. The scan's findings are listed under repository.
+	// outside. The scan's findings are listed under repository. A forced
+	// destroy whose scan couldn't finish or ran past its deadline lists that
+	// as one item under scan, with the error as its evidence.
 	Check string `json:"check"`
 
 	// Evidence is what the check saw, the text niwa reap prints for the same
