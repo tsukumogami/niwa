@@ -308,7 +308,45 @@ type checkFunc func(ctx context.Context, u Unit, p Policy, s *evalState) []Check
 // KeepAndTrim when it holds an idle build tree, each listed in Trim; every
 // build tree that isn't idle is listed in TrimKept with why.
 func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
-	checks := map[CheckName]checkFunc{
+	v, p := runChecks(ctx, u, p, nil)
+	if len(v.Checks) == 0 {
+		v.Kind = Reap
+	}
+	if p.ConfigError == nil && ctx.Err() == nil {
+		judgeTrim(ctx, u, p, &v)
+	}
+	return v
+}
+
+// EvaluateHand runs the checks a person's own removal command (destroy or
+// cleanup) shares with the rule: hold, records, repository and outside, in
+// the rule's order, over the same state Evaluate uses. It never runs the
+// liveness check, the session checks or the named-files placeholder: the
+// command decides about running sessions itself, and the unit it is given
+// carries none. The evidence of every check is the text Evaluate produces
+// for the same unit, because the same functions produce it. It reads and
+// never writes, and never trims.
+//
+// A verdict with no keeping check is Reap, as Evaluate's is.
+func EvaluateHand(ctx context.Context, u Unit, p Policy) Verdict {
+	v, _ := runChecks(ctx, u, p, handChecks)
+	if len(v.Checks) == 0 {
+		v.Kind = Reap
+	}
+	return v
+}
+
+// handChecks are the checks EvaluateHand runs.
+var handChecks = map[CheckName]bool{
+	CheckHold:       true,
+	CheckRecords:    true,
+	CheckRepository: true,
+	CheckOutside:    true,
+}
+
+// ruleChecks is the rule's check table, one function per check name.
+func ruleChecks() map[CheckName]checkFunc {
+	return map[CheckName]checkFunc{
 		CheckLiveness:   checkLiveness,
 		CheckHold:       checkHold,
 		CheckRecords:    checkRecords,
@@ -316,6 +354,15 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 		CheckOutside:    checkOutside,
 		CheckNamedFiles: noCheckYet,
 	}
+}
+
+// runChecks runs the rule's checks over one unit, in checkOrder, and returns
+// the verdict without its Kind or trim. only, when not nil, limits the run to
+// the names it holds. It also returns the policy the checks ran under: a
+// policy with a ConfigError can't know what the workspace counts as
+// disposable, so nothing counts as disposable on its say.
+func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (Verdict, Policy) {
+	checks := ruleChecks()
 	if p.ConfigError != nil {
 		// Without the workspace configuration the rule can't know what the
 		// workspace counts as disposable, so nothing counts as disposable
@@ -328,6 +375,9 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	defer s.niwa.close()
 	var v Verdict
 	for _, name := range checkOrder {
+		if only != nil && !only[name] {
+			continue
+		}
 		for _, c := range checks[name](ctx, u, p, s) {
 			c.Name = name
 			v.Checks = append(v.Checks, c)
@@ -336,13 +386,7 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
 	v.Released = s.released
-	if len(v.Checks) == 0 {
-		v.Kind = Reap
-	}
-	if p.ConfigError == nil && ctx.Err() == nil {
-		judgeTrim(ctx, u, p, &v)
-	}
-	return v
+	return v, p
 }
 
 // EvidenceStoppedUnmarked is the evidence a stopped unit with no retire mark
