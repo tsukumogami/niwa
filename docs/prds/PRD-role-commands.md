@@ -243,18 +243,37 @@ private fleet has nowhere to live except the public base config.
   id given with `--session`, which is required: niwa never guesses the session,
   since the newest one at the root could be one a worker started. The session
   shows its own id in `niwa authority check`. Binding again replaces the
-  earlier session, and `niwa authority bind-root --clear` removes the binding. The command is one of niwa's
-  built-in deny rules, so a gated session can't bind itself or a session it
-  started, and the binding file sits under `.niwa`, so gate-write refuses a
-  session's write to it.
+  earlier session, and `niwa authority bind-root --clear` removes the binding.
+  Every gated session is denied the command whatever the workspace config
+  says. The deny is decided from the parsed niwa command path, not a literal
+  prefix, so it holds with global flags before the subcommand (`niwa
+  --instance x authority bind-root`), a path to the binary, any case of the
+  command word, and the command reached through `env`, `sh -c`, `bash -c`,
+  `xargs`, `exec` or `nohup`. A niwa line whose subcommand path can't be read,
+  because a word before it is a run-time word, is denied when any word is
+  `bind-root`. A renamed or copied niwa binary doesn't look like niwa on the
+  line, so the command also refuses to run unless standard input and output
+  are a terminal and the person types the session id back. The binding file
+  sits under `.niwa`, so gate-write refuses a session's write to it, and
+  renaming, removing, replacing or symlinking `.niwa` or a directory holding
+  it is a gated write too; the reader also refuses a `.niwa` that is a symlink.
+  Writes from inside an interpreter, and a renamed binary run under a
+  pseudo-terminal the session made, are the gap tracked in #1144, as for the
+  launch record.
 - **R14b.** The binding names a session id and nothing else. Compaction keeps
-  the id, so the bound session keeps its roles across it. A resume that Claude
-  Code gives a new id, and a new session started fresh at the root, hold no
-  machine role until a person binds the new id. That one command per fresh
-  start or re-identified resume is the cost of naming one session. The gate
-  can't tell the owner's resume of the bound session from another same-user
-  process resuming it under the same id; that process continues the bound
-  conversation and holds its roles. This is named under Known Limitations.
+  the id, so the bound session keeps its roles across it. `/clear` starts a new
+  session id, so the role is gone after every `/clear` until a person binds
+  again. A resume that Claude Code gives a new id, and a new session started
+  fresh at the root, likewise hold no machine role until a person binds the
+  new id. One bind per fresh start, `/clear` or re-identified resume is the
+  cost of naming one session. The gate can't tell the owner's resume of the
+  bound session from another process resuming it under the same id, a
+  dispatched worker running `claude --resume <bound id>` at the root with
+  `NIWA_DISPATCH_MODE` unset included; the bound id is readable in the binding
+  file. That process continues the bound conversation and holds its roles. A
+  workspace whose ask rules cover `claude` asks before a gated session runs
+  that line, but an interpreter or a renamed binary gets past that rule, so
+  this is named under Known Limitations, not claimed as bounded.
 - **R14c.** The launch directory is read from `CLAUDE_PROJECT_DIR`. A session
   that forges it, by starting a new session with the variable set to the
   instance root, gains nothing: the new session has its own session id, which
@@ -438,14 +457,31 @@ pr view` as an authority rule bound to `merge-pr`, and a base role `upkeep` with
       unset and `CLAUDE_PROJECT_DIR` set to R, each get the command asked. A
       session carrying a dispatch marker at R gets it asked even when the
       binding names its id.
-- [ ] `niwa authority bind-root` run from a gated session is denied by a
-      built-in deny rule, and a gated session's write to the binding file is
-      refused by gate-write.
+- [ ] From a gated session, each of these is denied: `niwa authority
+      bind-root --session x`, `niwa --instance i authority bind-root --session
+      x`, `/usr/local/bin/niwa authority bind-root`, `NIWA authority
+      bind-root`, `env niwa authority bind-root`, `env -i PATH=/x niwa
+      authority bind-root`, `sh -c 'niwa authority bind-root'`, `bash -c "niwa
+      authority bind-root"`, `echo x | xargs niwa authority bind-root`, `exec
+      niwa authority bind-root`, `nohup niwa authority bind-root` and `niwa
+      $X bind-root`. `niwa authority check` is not denied.
+- [ ] `niwa authority bind-root --session x` with standard input not a
+      terminal, as a copy of the binary renamed `x` would be run from a gated
+      session, is refused and writes nothing.
+- [ ] A gated session's write to the binding file, and each of `mv .niwa y`,
+      `mv y .niwa`, `rm -rf .niwa`, `ln -sfn y .niwa` and `mv <instance> y`
+      run at the instance root, are refused by gate-write. With `.niwa`
+      replaced by a symlink outside the gate, no machine role applies.
+- [ ] After `/clear` in S, the new session id gets `claude plugin list` asked
+      until it is bound.
 - [ ] With no machine config, or one that can't be parsed, no machine role
       applies. An entry missing `roles` is ignored with a warning and a valid
       entry beside it still applies.
-- [ ] During a gate decision for a session the binding doesn't apply to, no file
-      is read beyond those the same decision reads with no machine assignment.
+- [ ] During a gate decision for a session not launched at a root an entry
+      names, or carrying a dispatch marker, no file is read beyond those the
+      same decision reads with no machine assignment. A second session at the
+      root an entry names reads the binding file and nothing more before it
+      is refused.
 - [ ] Under the same entry and binding, a session launched in a worktree under
       R, and a session dispatched into R, get the command asked. S changing
       directory into a worktree keeps the role.
@@ -564,12 +600,19 @@ pr view` as an authority rule bound to `merge-pr`, and a base role `upkeep` with
 - The host correspondent's original need, running `niwa apply` without a prompt,
   isn't met by this feature. The owner keeps answering apply asks for an
   undispatched session until the grant tracked in #1187 lands.
-- A machine role names one session, so a fresh session at the root, or a
-  resume Claude Code gives a new id, needs the owner to run `niwa authority
-  bind-root` once before it holds the role.
+- A machine role names one session, so a fresh session at the root, every
+  `/clear`, and a resume Claude Code gives a new id each need the owner to run
+  `niwa authority bind-root` again before the session holds the role.
 - A process running as the same user that resumes the bound session under its
-  own id continues that conversation with its roles. The binding stops a new
-  session from claiming the roles, not a takeover of the bound one.
+  id continues that conversation with its roles. That includes a dispatched
+  worker running `claude --resume <bound id>` at the root with the dispatch
+  marker unset, since the bound id is readable. A workspace ask rule on
+  `claude` asks for that line, but an interpreter or a renamed binary gets
+  past it. The binding stops a new session from claiming the roles, not a
+  takeover of the bound one.
+- Writes from inside an interpreter, and a renamed niwa binary run under a
+  pseudo-terminal the session made, can reach the binding file or the bind
+  command without the gate seeing them (#1144).
 - The release session's CI follow-up is limited the same way until #1117
   classifies re-runs, since those commands are asked by gate operations rather
   than command rules.
@@ -646,7 +689,7 @@ the dispatch marker is only an environment variable a worker can unset before
 starting a session. The session id comes from Claude Code's hook payload, which
 the session can't choose, so a session started by a worker, by the root session
 or by anyone else at the root holds nothing until a person binds it. The cost is
-one command per fresh start; compaction keeps the binding.
+one command per fresh start or `/clear`; compaction keeps the binding.
 Alternatives rejected: any undispatched session launched at the root, which the
 first draft allowed and which let a dispatched worker gain the role by starting
 a session there; and walking the process ancestry for an agent or dispatched

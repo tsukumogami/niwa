@@ -246,13 +246,47 @@ new command, `niwa authority bind-root --session <id>`, run by a person at the
 instance root, writes `.niwa/root-session.json` in the instance: the schema,
 the session id, the time it was bound, and the host identity. `--session` is
 required; niwa doesn't guess, since the newest session at the root could be
-one a worker started. `--clear` removes the file. `niwa authority bind-root`
-is added to `BuiltinDenyRules`, beside `niwa release add` and `withdraw`, so no
-gated session can run it, and the file sits under the instance's `.niwa`
+one a worker started. `--clear` removes the file. `niwa authority check`,
+which any session may run, prints the session's own id so the owner can copy
+it.
+
+**Keeping the bind from sessions.** niwa writes the binding file itself, so
+gate-write never sees that write; the control is keeping every gated session
+from running the command. A literal `BuiltinDenyRules` prefix would miss `niwa
+--instance x authority bind-root`, so the deny is decided from the parsed
+command instead, by `rootBindItem` in `commandItems`. For each command
+`shellops` parses whose command word, compared without case and with any path
+stripped, is `niwa`, it walks the words through the cobra `FlagTable` Decision
+4 builds, skipping global flags and the values of those that take one, to the
+subcommand path; R9's apply-pipeline check walks the same way. A path of
+`authority bind-root` gives a deny item with rule `builtin:bind-root`. A walk
+that hits a run-time word before the path is complete gives a deny item when
+any word, compared without case, is `bind-root`. `shellops` already unwraps
+`env` (with or without `-i` and assignments), `sh -c` and the other shells'
+`-c` strings, `xargs`, `exec`, `nohup` and `command` into the commands it
+parses, so the check sees the inner `niwa` in each. The deny runs for every
+gated session, whatever its binding, and no role or grant answers it.
+
+A renamed or copied binary (`cp "$(command -v niwa)" x; ./x authority
+bind-root`) doesn't look like niwa on the line. So the command checks too: it
+refuses unless standard input and standard output are terminals, prints the
+session id it is about to bind, and requires the person to type that id back.
+A Bash tool call has no terminal, so a renamed copy run from a session is
+refused. A session that makes a pseudo-terminal through an interpreter or
+`script` and drives the prompt itself gets past this, which is the same gap
+as a write from inside an interpreter, tracked in #1144.
+
+**Keeping the file from sessions.** The file sits under the instance's `.niwa`
 directory, which gate-write already protects (`internal/gate/protect.go`
 covers every `.niwa` directory except `worktrees/` and `dispatch-briefs/`).
-`niwa authority check`, which any session may run, prints the session's own id
-so the owner can copy it.
+Renaming, removing or replacing `.niwa` is a gated write, since `.niwa` is a
+protected path, and so is renaming or removing a directory that holds it
+(`holdsProtected`), and a symlink created at `.niwa` (`ln -sfn`) is a write
+to the protected path. The reader adds its own check: it opens `.niwa` with
+`Lstat` and refuses a symlink, so a `.niwa` swapped for a link outside the
+gate's view gives no machine role. A write to the file, or a swap of `.niwa`,
+from inside an interpreter isn't seen by gate-write (#1144); that is the same
+residual the launch record has.
 
 A session qualifies only when all of these hold (R14):
 
@@ -286,18 +320,25 @@ What each path gets:
 - A session a dispatched worker starts at the root, with `NIWA_DISPATCH_MODE`
   unset and `CLAUDE_PROJECT_DIR` set to the root, passes checks 1 to 3 and fails
   check 4. A forged `CLAUDE_PROJECT_DIR` buys only check 2.
-- Compaction keeps the session id. A resume Claude Code gives a new id needs a
-  new bind (R14b). The design doesn't follow resumes through the agent's
+- Compaction keeps the session id. `/clear` starts a new id, so the role is
+  gone after every `/clear` until a person binds again. A resume Claude Code
+  gives a new id needs a new bind too (R14b). The design doesn't follow resumes through the agent's
   session records, as `resumedTie` does for dispatched sessions: a record tying
   a new id to the bound one is written by any same-user process, so following
   it would hand the roles to whoever writes the record.
-- A same-user process that resumes the bound session under the bound id
-  continues that conversation and holds its roles. The gate sees the same id
-  and the same launch directory, so it can't tell the takeover apart. This is
-  the cost of binding by id, and it is named in the guides and the PRD's Known
-  Limitations.
+- A process that resumes the bound session under the bound id continues
+  that conversation and holds its roles. That includes a dispatched worker
+  running `claude --resume <bound id>` at the root with `NIWA_DISPATCH_MODE`
+  unset: the bound id is readable in the binding file, and the resumed
+  session carries no marker. The gate sees the same id and the same launch
+  directory, so it can't tell the takeover apart. Nothing built into the gate
+  asks before a dispatched session launches `claude`; a workspace whose ask
+  rules cover `claude` asks for that line, but an interpreter or a renamed
+  binary gets past a command rule. So this is not bounded; it is the cost of
+  binding by id, named in the guides and the PRD's Known Limitations.
 
-The binding costs the owner one command per fresh correspondent session.
+The binding costs the owner one command per fresh correspondent session, per
+`/clear`, and per resume that gets a new id.
 `niwa authority check` in a session at the root says whether the binding names
 it, so a missing bind is visible rather than a silent prompt.
 
@@ -525,7 +566,9 @@ keeps its current behavior.
   `internal/cli/authority_bindroot.go`, new).** `niwa authority bind-root
   --session <id> | --clear` writes or removes `.niwa/root-session.json`;
   `ReadRootSession(instance)` reads it with the checks Decision 2 lists. `niwa
-  authority bind-root` joins `BuiltinDenyRules` in `internal/gate/commands.go`.
+  authority bind-root` is denied to every gated session by `rootBindItem` in
+  `internal/gate/decide.go`, from the parsed command path. The command
+  requires a terminal and the session id typed back.
 - **Launch record (`internal/authority/record.go`).** Unchanged: only `niwa
   dispatch` writes `.niwa/authority.json`. A test asserts gate-write refuses a
   session's edit-tool write and shell-redirect write to it.
@@ -706,8 +749,14 @@ Depends on Phase 3.
 Deliverables:
 - `GlobalConfig.InstanceRoles` and its validation
 - `machineid_darwin.go`, `machineid_linux.go` and the stub
-- `niwa authority bind-root`, the binding file and its reader, and the
-  built-in deny rule
+- `niwa authority bind-root` with its terminal check, the binding file and
+  its reader (refusing a symlinked `.niwa`), and `rootBindItem`
+- Deny tests for `niwa authority bind-root` with global flags before the
+  subcommand, a path, any case, `env` and `env -i`, `sh -c`, `bash -c`,
+  `xargs`, `exec`, `nohup`, and a run-time word before the path; a refusal
+  test for a run without a terminal (the renamed-copy case); gate-write tests
+  for the binding file and for `mv`, `rm -rf` and `ln -sfn` on `.niwa` and on
+  the instance directory
 - `MachineRoles` and its use in `bind()` for not-dispatched sessions, with the
   session id check
 - `niwa config set` refusal for `instance_roles`, and the personal-config
@@ -761,7 +810,7 @@ runs `gh` to check the token; it writes and installs nothing.
 
 **Lifting what must never be lifted.** Roles are consulted only inside the
 closures for ask-rule matches, so an authority rule, a deny rule, niwa's
-built-in deny rules for release publishing and root binding, an operation ask
+built-in deny rules for release publishing, the bind-root deny, an operation ask
 (a `gh run rerun`, a push, a merge) and the unresolved rule are never answered
 by a role. At load, an entry a deny rule or an authority rule covers is
 refused. The authority refusal matters most for machine roles: a machine role
@@ -796,7 +845,8 @@ niwa reads, including under `XDG_CONFIG_HOME`; the launch record
 (`.niwa/authority.json`, written only by `niwa dispatch`) and the binding
 (`.niwa/root-session.json`) sit under the instance's `.niwa` directory, which
 gate-write protects; `niwa config set` refuses the key; `niwa authority
-bind-root` is a built-in deny rule; and an environment assignment on a command
+bind-root` is denied to every gated session from the parsed command path and
+needs a terminal; and an environment assignment on a command
 can't match a role entry. A dispatched session never reads the machine
 setting, and it can hand a worker only roles it holds itself.
 
@@ -813,9 +863,12 @@ detached or re-parented process has none to walk.
 **Taking over the bound session.** A same-user process that resumes the bound
 session under the bound id continues that conversation and holds its roles.
 The gate sees the same id and launch directory and can't tell it from the
-owner. The binding stops new sessions from claiming roles; it doesn't stop a
-takeover of the bound one, which needs the bound session's transcript and the
-ability to run `claude` as the user. A resume under a new id gets nothing until
+owner. A dispatched worker can do this: the bound id is readable in the
+binding file, and `claude --resume <bound id>` run at the root with
+`NIWA_DISPATCH_MODE` unset carries no marker. Nothing built into the gate asks
+before a session launches `claude`; a workspace ask rule on `claude` does, and
+an interpreter or a renamed binary gets past it. The binding stops new
+sessions from claiming roles; it doesn't stop a takeover of the bound one. A resume under a new id gets nothing until
 the owner binds it, which is why the design doesn't follow resumes through
 session records any same-user process can write.
 
@@ -840,7 +893,10 @@ through the block's existing sanitizer, so a line break or control character in
 a config value can't forge a new line of the block.
 
 **Residual risk.** These risks remain and are named in the guides. The bound
-session can be taken over by a same-user process resuming it under its id. Gate-write
+session can be taken over by a same-user process resuming it under its id, a
+dispatched worker included. A renamed niwa binary driven through a
+pseudo-terminal the session made can run the bind, and an interpreter can
+write the binding file or swap `.niwa` (#1144). Gate-write
 doesn't see writes made from inside an interpreter, and a lifted command that
 runs code is a new way to reach that gap without a person; the vetting rule is
 the mitigation until the gap is closed separately. Live resolution means a
@@ -865,8 +921,9 @@ prints in `niwa authority check` are identifiers, not secrets.
 - Authority rules, deny rules, operation asks and the unresolved rule are
   untouched by construction, because roles are consulted only inside ask-rule
   closures, and entries an authority rule covers are refused at load.
-- A machine role reaches one person-chosen session, so a worker can't gain it
-  by starting a session at the root.
+- A machine role reaches one person-chosen session, so a worker that starts a
+  new session at the root gets nothing. A worker that resumes the bound
+  session itself is not stopped; see Negative.
 - One resolved role set serves dispatch, the gate, `niwa authority check` and
   `niwa gate explain`, so they can't disagree.
 - A bad role line costs one entry and a diagnostic, not every gated call.
@@ -881,7 +938,11 @@ prints in `niwa authority check` are identifiers, not secrets.
 - A gate call for the session an entry names reads `.niwa/root-session.json`,
   `.niwa/instance.json` and, on Linux, `/etc/machine-id` (PRD R35).
 - The owner runs `niwa authority bind-root` once per fresh correspondent
-  session, and again after a resume that gets a new id.
+  session, and again after every `/clear` and every resume that gets a new id.
+- A process that resumes the bound session under its id, a dispatched worker
+  running `claude --resume <bound id>` included, holds the bound session's
+  roles. Only a workspace ask rule on `claude` stands in the way, and an
+  interpreter or renamed binary gets past it.
 - A lifted command could do the work an authority rule guards only if the
   owner moves that line out of the authority rule, which is a reviewed config
   change.
@@ -899,7 +960,10 @@ prints in `niwa authority check` are identifiers, not secrets.
 
 - `niwa apply` stays with a per-dispatch grant or a person's answer. A grant
   the owner can give a host correspondent is tracked as follow-up work in
-  #1187, and can name its session through the same root session binding.
+  #1187, and can name its session through the same root session binding. The
+  binding names a session and carries nothing else: no authority, and never
+  `cut-release`. Whatever #1187 grants, it grants on its own terms; the
+  binding only says which session it reaches.
 - `niwa authority check` prints the session's own id and whether the binding
   names it, so binding is a copy, and a missing bind shows as a line rather
   than a puzzling prompt.
