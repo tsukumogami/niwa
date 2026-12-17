@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -19,6 +20,12 @@ const retaskBlockTask = "next task"
 // binary and the wake stubbed, and returns the prompt the wake sent: the
 // last element of its argv.
 func claudeWake(t *testing.T, root, inst string) string {
+	t.Helper()
+	return claudeWakeTask(t, root, inst, retaskBlockTask)
+}
+
+// claudeWakeTask is claudeWake with the task given.
+func claudeWakeTask(t *testing.T, root, inst, task string) string {
 	t.Helper()
 	prevLook, prevWake := lookAgentBinary, retaskWakeFunc
 	t.Cleanup(func() { lookAgentBinary, retaskWakeFunc = prevLook, prevWake })
@@ -34,7 +41,7 @@ func claudeWake(t *testing.T, root, inst string) string {
 			view.Record = &rec
 		}
 	}
-	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(context.Background(), workerSnapshot{View: view}, retaskBlockTask, nil); err != nil {
+	if err := (resumeWakeDeliverer{spec: claudeLaunchSpec()}).Deliver(context.Background(), workerSnapshot{View: view}, task, nil); err != nil {
 		t.Fatalf("the wake failed: %v", err)
 	}
 	if len(argv) == 0 {
@@ -115,4 +122,107 @@ func TestRetaskWakeClaudeRecordUnusable(t *testing.T) {
 		t.Fatalf("a Claude `niwa retask` wake: prompt %q, want a block, a blank line and the task (no authority block reaches the woken session)", prompt)
 	}
 	assertUnreadableBlock(t, "retask", block+"\n")
+}
+
+// TestWakeMarkerOnlyQuietsAFreshResume: clear and compact after a wake
+// print the block and leave the marker for the wake's own resume; a marker
+// older than the window doesn't quiet a resume.
+func TestWakeMarkerOnlyQuietsAFreshResume(t *testing.T) {
+	root, inst, _ := hookDispatch(t, r8aExample)
+	want := hookBlock(t, hookContext(t, inst, dispatchTestSessionID, "resume"))
+	claudeWake(t, root, inst)
+	for _, source := range []string{"clear", "compact"} {
+		if got := hookBlock(t, hookContext(t, inst, dispatchTestSessionID, source)); got != want {
+			t.Errorf("%s after a wake: block\n%q\nwant\n%q", source, got, want)
+		}
+	}
+	if text := hookContext(t, inst, dispatchTestSessionID, "resume"); strings.Contains(text, authority.BlockHeader) {
+		t.Errorf("the wake's resume printed the block after a clear and a compact:\n%s", text)
+	}
+	stale := time.Now().Add(-wakeAuthorityWindow - time.Minute)
+	if err := workspace.MarkWakeAuthority(context.Background(), root, dispatchTestSessionID, stale); err != nil {
+		t.Fatal(err)
+	}
+	if got := hookBlock(t, hookContext(t, inst, dispatchTestSessionID, "resume")); got != want {
+		t.Errorf("a resume after a stale marker: block\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestResumeClearsTheWakeMarker: niwa resume's launch carries no block for
+// Claude Code, which gets it from the resume hook, so a marker a retask wake
+// left just before is removed before the launch and can't quiet that hook.
+func TestResumeClearsTheWakeMarker(t *testing.T) {
+	var launches, envs [][]string
+	c := resumeGoldenCase{
+		name:    "clears-wake-marker",
+		present: true,
+		before: func(t *testing.T, f *resumeFixture) {
+			countResumeLaunches(&launches, &envs)
+			if err := workspace.MarkWakeAuthority(context.Background(), f.root, resumeTestSessionID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	f, _, stderr, code, err := runResumeCase(t, c)
+	if code != 0 {
+		t.Fatalf("resume exited %d: %v\nstderr:\n%s", code, err, stderr)
+	}
+	if len(launches) != 1 {
+		t.Fatalf("%d launches, want 1", len(launches))
+	}
+	if workspace.TakeWakeAuthority(f.root, resumeTestSessionID, time.Now(), wakeAuthorityWindow) {
+		t.Error("the wake marker survived niwa resume's launch")
+	}
+}
+
+// TestWakeNotDispatchedLeavesNoMarker: a wake that carries no block leaves
+// no marker, so the session's next resume is untouched.
+func TestWakeNotDispatchedLeavesNoMarker(t *testing.T) {
+	root, inst, _ := hookDispatch(t, r8aExample)
+	m, err := workspace.ReadSessionMapping(root, dispatchTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMapping(t, root, dispatchTestSessionID, inst, "", m.DispatchID)
+	claudeWake(t, root, inst)
+	path, err := workspace.WakeAuthorityPath(root, dispatchTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		t.Error("a wake that carried no block left a marker")
+	}
+}
+
+// TestWakeTaskWithNoRoomGoesAlone: a task that leaves no room for the block
+// in the one argument the wake travels in goes alone, rather than failing a
+// wake whose worker is already stopped, and leaves no marker, so the next
+// resume gets the block from the hook. A task with just enough room still
+// carries it.
+func TestWakeTaskWithNoRoomGoesAlone(t *testing.T) {
+	root, inst, _ := hookDispatch(t, r8aExample)
+	block := hookBlock(t, hookContext(t, inst, dispatchTestSessionID, "resume"))
+	path, err := workspace.WakeAuthorityPath(root, dispatchTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fits := strings.Repeat("a", maxArgStringBytes-len(block)-1)
+	if got := claudeWakeTask(t, root, inst, fits); got != block+"\n"+fits {
+		t.Errorf("a task with just enough room went without the block (%d bytes sent)", len(got))
+	}
+	if err := workspace.ClearWakeAuthority(root, dispatchTestSessionID); err != nil {
+		t.Fatal(err)
+	}
+
+	over := fits + "a"
+	if got := claudeWakeTask(t, root, inst, over); got != over {
+		t.Errorf("a task with no room for the block was sent as %d bytes, want the task alone (%d)", len(got), len(over))
+	}
+	if _, err := os.Lstat(path); err == nil {
+		t.Error("a wake that carried no block left a marker")
+	}
+	if got := hookContext(t, inst, dispatchTestSessionID, "resume"); strings.Count(got, authority.BlockHeader) != 1 {
+		t.Errorf("the resume after a wake with no block holds the block %d times, want once", strings.Count(got, authority.BlockHeader))
+	}
 }

@@ -822,7 +822,11 @@ Bash gets past it.
   decisions read both, through the session-facts document: an agent that can
   write its own file can turn itself from interactive to auto, or claim a
   person's turn as niwa's so the person's activity no longer holds the
-  watcher back. Deny it by name even where a rule covers the root's other
+  watcher back. It also holds the marker a Claude retask wake leaves for the
+  next resume ([A retask wake and the
+  hook](authority-grants.md#a-retask-wake-and-the-hook)): an agent that
+  writes its own marker within two minutes of a resume keeps that resume's
+  authority block out of its context. Deny it by name even where a rule covers the root's other
   entries, since the directory sits beside the instances rather than inside
   `.niwa/`.
 - **`~/.gitconfig` and `~/.config/git/config`.** niwa reads the person's
