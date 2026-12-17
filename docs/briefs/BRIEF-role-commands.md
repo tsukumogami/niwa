@@ -1,0 +1,164 @@
+---
+schema: brief/v1
+status: Draft
+problem: |
+  The gate can let a session past an ask rule only through one of the three
+  forge authorities, so workspace upkeep such as re-applying config or updating
+  plugins is tied to release power, and a session niwa didn't dispatch has no
+  way to hold any of it: the owner answers the same ask by hand every time.
+outcome: |
+  An owner gives a session a named job that answers a short, exact list of
+  asks for it, without handing it release power. Host upkeep sessions keep that
+  job across restarts, read-only forms of gated commands stop asking, and the
+  public base config still bounds what any job, base or overlay, can lift.
+---
+
+# BRIEF: role commands
+
+## Status
+
+Draft
+
+## Problem Statement
+
+niwa's gate sorts commands into deny, ask and allowed. An ask rule stops a
+session and waits for a person, which is right for most of what it covers. The
+only way a session can get past an ask rule without a person is a
+`[gate.commands.authority]` entry that binds the command to one of three forge
+authorities: `merge-pr`, `close-issue` or `cut-release`. A role
+(`[authority.roles.<name>]`) is just a bundle of those authorities that `--role`
+expands at dispatch; the gate never sees the role itself.
+
+So every command permission has to borrow a forge authority, and the pairing is
+arbitrary. The tsukumogami workspace config binds `niwa apply` and
+`claude plugin list` to `cut-release`. A session whose whole job is keeping its
+host's tools current has to hold the power to publish a release before it can
+run `niwa apply`. A session handed `cut-release` to ship one release can also
+re-apply the whole workspace. Neither of those is what anyone meant to grant.
+
+The bundle is also too coarse. An authority rule matches by argv prefix, so a
+rule for `niwa apply` also covers `niwa apply --cascade --force` and a pulling
+apply that moves every instance's clones to config nobody reviewed. And read-only
+forms like `niwa apply --help` or `--dry-run` ask today, even though they change
+nothing.
+
+Two kinds of session fall outside the mechanism entirely. A session niwa didn't
+dispatch, such as a host's long-running correspondent, has no launch record, so
+no grant or role ever reaches it: every apply or plugin update is a prompt the
+owner answers by hand, again after each restart. And the workspace overlay can't
+declare a role at all (its `[authority.roles]` table is decoded only to warn that
+it has no effect), so a role that only makes sense for one private fleet, a host
+correspondent or a releaser, has nowhere to live except the public base config.
+
+## User Outcome
+
+The workspace owner can describe a job, such as host upkeep or release
+follow-up, as a role, and give that role the exact commands the job needs. A
+session holding the role gets those commands through the gate without a prompt
+and without holding `cut-release` or any other forge authority. A session
+holding `cut-release` for one release gets no workspace upkeep along with it.
+
+The owner of a host stops answering the same `niwa apply` prompt for the
+long-running session they started by hand. They assign the role to that
+instance once, on that machine, and the session it roots holds it across
+restarts and compaction, while workers dispatched into the same instance don't
+inherit it.
+
+Every session stops being asked about `--help` and `--dry-run` forms of a gated
+command. Anyone reading `niwa authority check` or a session's authority block
+can see which roles it holds and what each one lets through.
+
+A role never goes past what the gate's author intended: it answers only exact
+command lines, never a whole prefix; it never stands in for a deny rule; and an
+overlay can add a role only from the commands the public base config marks as
+liftable, so no overlay merge can widen what a session can do on its own say-so.
+
+## User Journeys
+
+### Host correspondent keeps a machine current
+
+The owner of a machine runs a long-lived Claude session at an instance root that
+niwa didn't dispatch. When a new niwa or plugin release lands, the session needs
+to run `niwa apply --no-pull` and update plugins from the marketplaces the
+workspace already declares. Today each of those is a prompt the owner answers.
+With the owner's machine setting naming a correspondent role for that instance,
+the session runs exactly those command lines without asking, and still gets asked
+for anything else, including a pulling apply or adding a new marketplace.
+
+### Release session follows up on CI
+
+A coordinator dispatches a release session with a per-dispatch `cut-release`
+grant and a releaser role. After the release is cut, a CI run fails. The session
+re-runs the failed jobs of that run, or starts a named CI workflow, through the
+role's exact command forms. It can't re-run a Release or Finalize run or start a
+prepare-release, because those aren't the exact forms the role lists, and the
+`cut-release` grant ends with that dispatch rather than living in the role.
+
+### Coordinator dispatches with an overlay role
+
+A coordinator in a workspace whose overlay declares a fleet-specific role
+dispatches a worker with `--role <overlay-role>`. The worker holds it the same
+way it would a base role. If the overlay tried to redefine a base role, or listed
+a command the base config doesn't mark liftable, the owner sees a warning at
+config load naming the overlay and the role or command, and that part has no
+effect.
+
+### Owner checks what a session can do
+
+Before handing work to a session, or when a prompt surprises them, the owner runs
+`niwa authority check` or reads the session's authority block. It names the roles
+the session holds, where they came from, and the commands each one lifts, so the
+answer to "why didn't this ask?" or "why did this ask?" is on the screen.
+
+### Any session reads help
+
+A session unsure how `niwa apply` behaves runs `niwa apply --help`, or tries a
+`--dry-run`. It gets the output without a prompt, whatever roles it holds.
+
+## Scope Boundary
+
+**In scope:**
+
+- A role carrying its own command permissions alongside its authorities, and the
+  gate deciding an ask-covered command from the roles a session holds.
+- Exact whole-command-line matching for role commands, and the config-load
+  refusal of a role that lists a deny-covered command.
+- Treating `--help` and `--dry-run` forms of gated commands as reads that never
+  ask.
+- Where a session's roles come from: its launch record for a dispatched session,
+  and a machine setting keyed by instance path and host for an undispatched
+  instance root session; the machine role file sitting under gate-write
+  protection.
+- The overlay declaring new role names, bounded by the resolved ceiling for
+  authorities and by a base-config liftable list for commands.
+- Showing held roles and their commands in `niwa authority check` and the
+  authority block.
+- The design-level case for whether a role may carry `niwa apply --no-pull`
+  forms, or whether `niwa apply` stays behind a grant.
+
+**Out of scope:**
+
+- Putting `cut-release` or any other publishing step into a long-lived role.
+  Grants stay per dispatch; a role carries only follow-up commands that publish
+  nothing by themselves.
+- Lineage verbs, such as stopping or removing only one's own workers. "Only mine"
+  needs a lineage check no argv pattern can express; that work is tracked in
+  #1142.
+- Classifying CI re-runs by what they re-run. This feature lets a role hold a
+  narrow exact form; teaching the gate to tell a CI re-run from a release re-run
+  is #1117's parser work.
+- Writes made from inside an interpreter (a script editing a settings file) that
+  gate-write can't see from the command line. That gap is real and belongs in its
+  own issue.
+- Moving the tsukumogami workspace config's `[gate.commands.authority]` rules to
+  roles. That is a follow-up change to the workspace config repo, listed by this
+  work and not made by it.
+
+## Open Questions
+
+- Can a role holding only `niwa apply --no-pull` forms be shown bounded, given
+  that an apply re-applies hooks and gate rules from config on disk, or does
+  `niwa apply` stay with a grant the owner can give a correspondent? The design
+  settles this.
+
+None of these questions block the brief.
