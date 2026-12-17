@@ -212,9 +212,17 @@ names, so the instance stays listed as half-removed; only entries move. A
 retry deletes what is already in staging without judging it, and judges
 everything still in place under the keep rules as before.
 
-This loosens no keep rule. Nothing enters staging unless it passed the
-judgment of the attempt that moved it, which ran under the instance lock
-before the flip and again after it; the move is a single `rename(2)`, so an
+This loosens no keep rule. An entry moves only after its last read-only
+check passes: for a linked worktree, the read that includes the lock check
+and the `.git` and admin-directory check, the same checks `removeWorktreeAt`
+refuses on. A refusal on an entry therefore happens before its move, and
+nothing refused is ever in staging. Nothing enters staging unless it passed
+the judgment of the attempt that moved it, which ran under the instance lock
+before the flip and again after it. As a second guard, the retry's deletion
+from staging uses the same no-follow walk and, for a staged worktree, the
+same lock and admin-directory check; a staged worktree that now fails it is
+left in place and reported as kept, not deleted. The move is a single
+`rename(2)`, so an
 entry is either in place, whole and judged, or in staging, whole and already
 judged; and an entry is half-deleted only inside staging, where it is never
 judged. An unlocked writer (a hook, a shell) that adds a file into staging is
