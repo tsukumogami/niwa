@@ -121,38 +121,38 @@ A session unsure how `niwa apply` behaves runs `niwa apply --help`, or tries a
 
 - A role carrying its own command permissions alongside its authorities, and the
   gate deciding an ask-covered command from the roles a session holds.
-- Exact whole-command-line matching for role commands, and the config-load
-  refusal of a role that lists a deny-covered command.
-- Treating `--help` and `--dry-run` forms of gated commands as reads that never
-  ask.
-- Where a session's roles come from: its launch record for a dispatched session,
-  and a machine setting keyed by instance path and host for an undispatched
-  instance root session; the machine role file sitting under gate-write
-  protection.
-- The overlay declaring new role names, bounded by the resolved ceiling for
-  authorities and by a base-config liftable list for commands.
-- Showing held roles and their commands in `niwa authority check` and the
-  authority block.
-- The design-level case for whether a role may carry `niwa apply --no-pull`
-  forms, or whether `niwa apply` stays behind a grant.
+- Matching a role's commands against the whole command line rather than its
+  start, and refusing at config load a role that lists a command a deny rule
+  covers.
+- Treating the help and dry-run forms of gated commands as reads that never ask.
+- Where a session's roles come from: its launch record when niwa dispatched it,
+  and a per-machine assignment for the root session of an instance nobody
+  dispatched, with that assignment protected the way other gate-relevant files
+  are.
+- The overlay declaring new roles, bounded by the authority ceiling and by a
+  list of liftable commands only the public base config can set.
+- Showing held roles and the commands they lift wherever a session's authority
+  is reported today.
+- The case for whether a role may carry a workspace re-apply that pulls no new
+  config, or whether re-applying stays behind a per-dispatch grant.
 
 **Out of scope:**
 
-- Putting `cut-release` or any other publishing step into a long-lived role.
-  Grants stay per dispatch; a role carries only follow-up commands that publish
-  nothing by themselves.
-- Lineage verbs, such as stopping or removing only one's own workers. "Only mine"
-  needs a lineage check no argv pattern can express; that work is tracked in
-  #1142.
-- Classifying CI re-runs by what they re-run. This feature lets a role hold a
-  narrow exact form; teaching the gate to tell a CI re-run from a release re-run
-  is #1117's parser work.
-- Writes made from inside an interpreter (a script editing a settings file) that
-  gate-write can't see from the command line. That gap is real and belongs in its
-  own issue.
-- Moving the tsukumogami workspace config's `[gate.commands.authority]` rules to
-  roles. That is a follow-up change to the workspace config repo, listed by this
-  work and not made by it.
+- Putting release publishing, or any other step that publishes on its own, into
+  a long-lived role. Grants stay per dispatch; a role carries only follow-up
+  commands that publish nothing by themselves.
+- Letting a session stop or remove only the workers it started. "Only mine"
+  needs a check on who launched what, which no command-line pattern can
+  express; that is separate work.
+- Telling a re-run of a CI job apart from a re-run of a release job. This
+  feature lets a role hold one narrow form; teaching the gate the difference is
+  separate parser work.
+- Writes made from inside an interpreter, such as a script editing a settings
+  file, that the gate can't see from the command line. The gap is real and
+  belongs in its own issue.
+- Moving the existing authority-bound command rules in the tsukumogami
+  workspace config over to roles. That is a follow-up change to the workspace
+  config, listed by this work and not made by it.
 
 ## Open Questions
 
