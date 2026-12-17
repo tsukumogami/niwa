@@ -29,7 +29,9 @@ dialog wait from the first pass that saw the dialog), then `act` or
 answer commands (`[session.answers]`, `internal/cli/answers.go`) only when the
 table has already reached `act`/`would-act` with `nobody-there`, and an answer
 can only add a leave. The act path (`internal/cli/observe_unstick.go`) checks
-the same facts again inside retask's pre-stop and pre-wake hooks.
+the same facts again inside retask's `PreStop` and `PreDeliver` hooks. Those
+hooks don't run `Decide`. They run `observeFactsRefusal`, a shorter copy of
+the fact rows that refuses `held` for any held session on a question dialog.
 
 The requirements this design answers, stated here so the design reads on its
 own:
@@ -66,7 +68,7 @@ own:
   version, an authority check that can't answer or answers no, and an
   unreadable hold record all record `cant-tell`, count no attempt, change no
   kept state, and are decided again next pass. `disarmed` stays `leave`.
-- **Same rule in the act.** The pre-stop and pre-wake re-checks use the same
+- **Same rule in the act.** The `PreStop` and `PreDeliver` re-checks use the same
   sources and order, and refuse with `cant-tell` reasons `mode-changed` or
   `case-changed` when the mode's `since` is later than the pass's decision or
   the case changed.
@@ -74,9 +76,12 @@ own:
   dialog wait reaches `act` by the same rule whether or not an in-session
   decline exists. Acting stays off until the owner arms a host whose record
   passed the accuracy check.
-- **Compatibility.** New decision-line fields are additive and leave
-  `niwa observe summary` unchanged; the guide's reason table stays held to the
-  code by the existing test.
+- **Compatibility.** New decision-line fields are additive: the summary
+  reads a record with them exactly as it reads the same record without them.
+  The summary's counts by decision do change wherever a line's decision
+  changes, which is the doubt rows moving from `leave` to `cant-tell`
+  (Decision 4). The guide's reason table stays held to the code by the
+  existing test.
 
 Two pieces this design reads but doesn't define. The blocking mark is read
 from the wait a session declares: an open need is blocking when the wait in
@@ -133,8 +138,10 @@ or holds the session's needs list, or is unreadable. The mode fact is niwa's
 recorded mode, or, where `final_say` is set, the mode answer with its `since`
 time. `Decide` gets a new row, `blocking-need`, which takes the place of
 `held` when the needs fact is present. The `interactive` row reads the
-effective mode. The act's pre-stop and pre-wake hooks call the same gatherer
-and the same `Decide`, so the pass and the act can't read different inputs.
+effective mode. The act's `PreStop` and `PreDeliver` hooks call the same
+gatherer. Their `observeFactsRefusal` takes the same effective mode and needs
+fact, and its `held` case is replaced by the same needs rows `Decide` uses.
+So the pass and the act can't read different inputs.
 An unreadable mode reaches the existing unreadable-facts rows first and
 records `cant-tell`. An unreadable needs read is checked later, at the row
 where `blocking-need` sits, after `interactive`: a session that reads
@@ -297,9 +304,15 @@ retask's hold check (`checkHold` in `internal/cli/retask_hold.go`) refuses any
 session with a readable hold as `held-for-person`. The one exception is
 `AdmitHeldPrompt`, which the observer sets only for permission prompts
 (`internal/cli/observe_unstick.go`). It admits the hold only when no open call
-is a question-tool call. So the act would refuse exactly the dialogs the
-record says it would move, and the record would overstate what an armed host
-does.
+is a question-tool call. Before retask's check is ever reached, the
+observer's own `PreStop` and `PreDeliver` hooks run `observeFactsRefusal`
+(`internal/cli/observe_unstick.go`), which refuses `held` outright for any
+held session on a question dialog. So two checks would refuse exactly the
+dialogs the record says it would move, and the record would overstate what an
+armed host does. Both refusals also lose their reason: retask reports every
+hold refusal as `held-for-person`, and the actor (`settleAct` in
+`internal/observe/actor.go`) records that as `leave held`, so an unreadable
+input there can't be recorded as `cant-tell`.
 
 Key assumptions:
 
@@ -309,28 +322,49 @@ Key assumptions:
 
 #### Chosen: Admit a held session for a dialog that isn't a blocking need
 
-`retaskCaller.AdmitHeldPrompt` (a bool) becomes `AdmitHeld`, a function the
-caller supplies. retask calls it with the open calls it read before the stop
-and again after it. A nil function keeps today's refusal for every readable
-hold, so `niwa retask` from the command line and `niwa watch` are unchanged.
+Both checks change, and both say why they refuse.
+
+**The observer's hooks.** `observeFactsRefusal` loses its `held` case. Where
+the needs read is connected, it takes in its place the same two rows `Decide`
+uses after `interactive`, fed by the same fresh needs read: `needs-unreadable`
+(`cant-tell`) when the read can't be used, and `blocking-need` (`leave`) when
+the case is `blocking`. Where the read isn't connected, the `held` case stays
+as it is, so a held question dialog without the read is still refused there.
+
+**retask's hold check.** `retaskCaller.AdmitHeldPrompt` (a bool) becomes
+`AdmitHeld`, a function the caller supplies. It returns a verdict, not a
+bool: whether to admit, and when not, the reason word. retask calls it with
+the open calls it read before the stop and again after it. A nil function
+keeps today's refusal for every readable hold, so `niwa retask` from the
+command line and `niwa watch` are unchanged.
+
+retask records the verdict's reason on its result (the `Reason` field hook
+refusals already fill). It also adds one state word, `hold-unreadable`, used
+instead of `held-for-person` when the hold record can't be read or the
+verdict's reason is `hold-unreadable`, so the command line's own output is
+right too. `settleAct` already takes a result's `Reason` before its state
+word and maps it through `refusalDecision`, so `hold-unreadable` records
+`cant-tell` and `blocking-need` records `leave`. Its explicit mapping gains
+`hold-unreadable` as `cant-tell`, and `held-for-person` with no reason stays
+`leave held`.
 
 The observer passes one function for both classes:
 
 - On a permission prompt with no needs read configured, it is today's rule:
   admit when no open call is a question-tool call.
 - With the needs read configured, on a permission prompt or a question
-  dialog, it reads the needs again (the same read the hook's `check` already
+  dialog, it reads the needs again (the same read the hook's check already
   made for `case-changed`). It admits when every open question-tool call
-  matches as `non-blocking` or `untagged`. It refuses when any matches
-  `blocking`. When the read is unreadable, or the open calls can't be read,
-  it refuses with `hold-unreadable`.
+  matches as `non-blocking` or `untagged`. It refuses with `blocking-need`
+  when any matches `blocking`. When the read is unreadable, or the open calls
+  can't be read, it refuses with `hold-unreadable`.
 - On a question dialog with no needs read configured, it is nil. Without the
   read, niwa's wait record is the only thing that marks a question as wanted,
   so the hold still refuses, as it does today, and the pass records `held`
   before it ever asks.
 
-An unreadable hold record still refuses whatever the function says. Its
-reason becomes `hold-unreadable` (`cant-tell`), as Decision 4 sets.
+An unreadable hold record still refuses whatever the function says, with
+state and reason `hold-unreadable` (`cant-tell`), as Decision 4 sets.
 
 #### Alternatives Considered
 
@@ -438,20 +472,34 @@ The act path reuses the first four through the hooks it already has.
     `cant-tell`.
 - **Unstick store** (`unstick_store.go`). Adds `auto_since` and the decided
   `since`.
-- **Act hooks** (`internal/cli/observe_unstick.go`). Each of the pre-stop and
-  pre-wake checks re-gathers facts and re-runs `Decide`. They add two
-  refusals: `mode-changed` when the fresh `since` is later than the stored
-  one, and `case-changed` when the fresh case differs from the decided one.
-  Each check fetches the needs read once, alongside the facts it already
-  re-reads. The caller sets `AdmitHeld` (below) for both dialog classes.
+- **Act hooks** (`internal/cli/observe_unstick.go`). The `PreStop` and
+  `PreDeliver` hooks re-gather facts through the same gatherer, including the
+  effective mode and one fresh needs read per hook. They add two refusals:
+  `mode-changed` when the fresh `since` is later than the stored one, and
+  `case-changed` when the fresh case differs from the decided one. The caller
+  sets `AdmitHeld` (below) for both dialog classes.
+- **Hook fact check** (`observeFactsRefusal`, `internal/cli/observe_unstick.go`).
+  Where the needs read is connected, its `held` case gives way to
+  `needs-unreadable` and `blocking-need`, fed by the hook's fresh needs read
+  and placed after `interactive` as in `Decide`. Where it isn't connected,
+  `held` stays.
 - **Retask hold admission** (`internal/cli/retask.go`, `retask_hold.go`).
   `retaskCaller.AdmitHeldPrompt bool` becomes
-  `AdmitHeld func(open []sources.PendingCall) bool`. `checkHoldUnder` calls
-  it with the open calls it reads before the stop and after it, in place of
-  `heldPromptAdmissible`. A nil function refuses every readable hold, as the
-  command line and `niwa watch` do today. The observer's function applies
-  Decision 5's three cases. An unreadable hold record refuses with
-  `hold-unreadable` before the function is consulted.
+  `AdmitHeld func(open []sources.PendingCall) holdVerdict`, where
+  `holdVerdict` is `{Admit bool; Reason string}`. `checkHoldUnder` calls it
+  with the open calls it reads before the stop and after it, in place of
+  `heldPromptAdmissible`. A refusal puts the verdict's reason on the result's
+  `Reason`. A nil function refuses every readable hold, as the command line
+  and `niwa watch` do today. The observer's function applies Decision 5's
+  three cases. An unreadable hold record refuses before the function is
+  consulted.
+- **Retask state word** (`internal/cli/retask.go`). Adds `hold-unreadable`,
+  used in place of `held-for-person` when the hold record or the verdict's
+  inputs can't be read.
+- **Actor mapping** (`settleAct`, `internal/observe/actor.go`). A result's
+  `Reason` is already read first through `refusalDecision`. The state-word
+  mapping gains `hold-unreadable` as `cant-tell` with that reason, and
+  `held-for-person` with no reason stays `leave held`.
 - **Decision line** (`internal/observe/render.go`). Adds `case` when the needs
   fact is present, and `mode_source` (`niwa` or `workspace`) when
   `final_say` is set. Both fields are additive.
@@ -495,9 +543,11 @@ Each pass, for a session on a dialog:
 3. The tag matcher sets the case.
 4. `Decide` walks the table.
 5. The decision line is written with `case` and `mode_source`.
-6. On an armed host an `act` starts retask. Its pre-stop and pre-wake hooks
-   repeat steps 2-4 and refuse on `mode-changed` or `case-changed`. Its hold
-   check admits a held session through the observer's `AdmitHeld`.
+6. On an armed host an `act` starts retask. Its `PreStop` and `PreDeliver`
+   hooks repeat steps 2-3, run `observeFactsRefusal` with the needs rows in
+   place of `held`, and refuse on `mode-changed` or `case-changed`. Its hold
+   check admits a held session through the observer's `AdmitHeld`, and any
+   refusal carries its reason word back to `settleAct`.
 
 On an unarmed host step 6 never runs.
 
@@ -506,8 +556,8 @@ On an unarmed host step 6 never runs.
 ### Phase 1: Doubt rows
 
 Move `answer-failed`, `answer-timeout`, `answer-undecided` and `no-authority`
-to `cant-tell`. Add `hold-unreadable` for retask's unreadable hold record.
-Regenerate the guide table and update the doc comments that call these
+to `cant-tell`. Add retask's `hold-unreadable` state word for its unreadable
+hold record, with its `settleAct` mapping to `cant-tell`. Regenerate the guide table and update the doc comments that call these
 `leave`. This phase stands alone. It changes the record for every workspace,
 opted in or not: sessions behind a failing answer command, or refused by the
 authority check, record `cant-tell` where they recorded `leave`. The decision
@@ -535,10 +585,15 @@ and the `case-changed` hook refusal. Tests cover:
 
 ### Phase 4: Retask hold admission
 
-Replace `AdmitHeldPrompt` with `AdmitHeld`, and have the observer pass
-Decision 5's function. Tests cover a held session on an untagged, a
-non-blocking and a blocking question dialog, with the read connected and
-without it, and keep today's prompt cases passing unchanged.
+Replace `AdmitHeldPrompt` with `AdmitHeld` and its verdict, have the observer
+pass Decision 5's function, and replace `observeFactsRefusal`'s `held` case
+with the needs rows where the read is connected. Tests cover a held session
+on an untagged, a non-blocking and a blocking question dialog, with the read
+connected and without it, through both the hooks and the hold check. They
+check the recorded line for each: `act` for the first two, `leave
+blocking-need` for the third, `cant-tell hold-unreadable` for an unreadable
+read, and `leave held` without the read. Today's prompt cases keep passing
+unchanged.
 
 ### Phase 5: Guide and acting text
 

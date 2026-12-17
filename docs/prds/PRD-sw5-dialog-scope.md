@@ -195,9 +195,11 @@ standing by writing a tag into it. Otherwise the prompt is `untagged` or
 rows whether or not the session holds blocking needs elsewhere.
 
 **R5. The case is on the record.** Where the needs read is connected, the
-rule asks it once per pass for each dialog in a session that reads auto,
-before any other row. Every decision line for that dialog, whatever row
-decides it, carries a `case` field with one of four values: `untagged`,
+rule asks it once per pass for each dialog in a session whose mode reads
+auto. It asks before the table runs, but the table first uses the answer at
+the rows that follow `interactive`: an unreadable read and a blocking case
+are decided there, never ahead of the mode. Every decision line for that
+dialog, whatever row decides it, carries a `case` field with one of four values: `untagged`,
 `non-blocking`, `blocking`, or `unreadable` when the read couldn't be used
 (R8). A session that reads interactive records `leave` with reason
 `interactive` whatever the read would say, even while the read is broken, and
@@ -286,11 +288,13 @@ check `niwa observe summary` reports. Until then every `act` the rule reaches
 is recorded as `would-act`. On an armed host, the act must move what the
 record says it would move. A session holding a niwa wait record and standing
 on a `non-blocking` or `untagged` question dialog records `would-act`, so
-retask's hold check has to admit it rather than refuse it as held for a
-person. It admits such a session only when every open question-tool call is
-`non-blocking` or `untagged` by a fresh needs read. It refuses with
-`hold-unreadable` (`cant-tell`) when that read or the open calls can't be
-read. Without a connected needs read, a held session on a question dialog is
+neither the act's own `PreStop` and `PreDeliver` fact checks nor retask's
+hold check may refuse it as held for a person. Each admits such a session
+only when every open question-tool call is `non-blocking` or `untagged` by a
+fresh needs read. Each refuses with `blocking-need` (`leave`) when one is
+`blocking`, and with `hold-unreadable` (`cant-tell`) when that read or the
+open calls can't be read. The refusal's reason word reaches the decision
+line; a refusal from these checks is never recorded as a bare `held`. Without a connected needs read, a held session on a question dialog is
 still refused, as today. `niwa retask` from the command line and `niwa watch`
 keep today's refusal for every readable hold.
 
@@ -306,7 +310,9 @@ dialog's case is no longer what the pass saw.
 **R13. Record compatibility.** New fields on decision lines are additive. A
 reader that doesn't know them reads the line as before, and `niwa observe
 summary` gives the same counts for a record with them as for the same record
-with them removed.
+with them removed. The summary's counts by decision do change where a line's
+decision itself changes, which is the R8 rows moving from `leave` to
+`cant-tell`; that comes from the decision word, not from the new fields.
 
 **R14. Guide and code agree.** Every new reason word (`blocking-need`,
 `needs-unreadable`, `mode-changed`, `case-changed`), every changed one
@@ -388,12 +394,12 @@ what a workspace may configure. A workspace without koto loses nothing.
   decline is installed but didn't fire for that prompt.
 - [ ] In each case below, an act stops and wakes nothing, and records
   `cant-tell` with the reason shown:
-  - the pre-stop re-check finds the mode's `since` later than the pass's
+  - the `PreStop` re-check finds the mode's `since` later than the pass's
     decision (`mode-changed`);
-  - the pre-wake re-check finds the same (`mode-changed`);
-  - the pre-stop re-check finds the dialog's case changed to `blocking`
+  - the `PreDeliver` re-check finds the same (`mode-changed`);
+  - the `PreStop` re-check finds the dialog's case changed to `blocking`
     (`case-changed`);
-  - the pre-wake re-check finds the same (`case-changed`).
+  - the `PreDeliver` re-check finds the same (`case-changed`).
 - [ ] Where the mode is connected, an `auto` mode answer with no `since`
   records `cant-tell` with reason `answer-unreadable`.
 - [ ] Where the needs read is connected, a session that reads interactive
