@@ -220,18 +220,36 @@ func TestIdentityChangeIsHeldAndAStatFailureIsCouldNotCheck(t *testing.T) {
 }
 
 func TestVetInputsThatNameNothingAreCouldNotCheck(t *testing.T) {
+	// A jobs root that isn't a clean absolute path and a session id that
+	// can't name a job directory are could-not-check, and their way out
+	// names the fault: running again can't change either answer.
 	f := newVetFixture(t)
-	for name, err := range map[string]error{
-		"jobs root not clean": VetJobDir(context.Background(), "relative/jobs", f.home, f.id, f.id),
-		"bad session id":      VetJobDir(context.Background(), f.jobs, f.home, "../x", "../x"),
-		"no job directory":    VetJobDir(context.Background(), f.jobs, f.home, "ffffffff", "ffffffff"),
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"jobs root not clean": {VetJobDir(context.Background(), "relative/jobs", f.home, f.id, f.id), `"relative/jobs"`},
+		"bad session id":      {VetJobDir(context.Background(), f.jobs, f.home, "../x", "../x"), `"../x"`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ve := vetErr(t, err)
+			ve := vetErr(t, c.err)
 			if VetClass(ve) != KeepCouldNotCheck {
 				t.Errorf("%s: class held for %q; nothing was found", name, ve.Reason)
 			}
+			if !strings.Contains(ve.Remedy, c.want) || strings.Contains(ve.Remedy, unreadableRemedy) {
+				t.Errorf("%s: remedy %q doesn't name the fault", name, ve.Remedy)
+			}
+			for _, bad := range []string{"--force", "discard", "unpushed"} {
+				if strings.Contains(ve.Remedy, bad) {
+					t.Errorf("%s: remedy offers %q", name, bad)
+				}
+			}
 		})
+	}
+	// A missing job directory passes: there's nothing on disk to protect,
+	// and running again would never change a could-not-check answer.
+	if err := VetJobDir(context.Background(), f.jobs, f.home, "ffffffff", "ffffffff"); err != nil {
+		t.Errorf("a missing job directory refused: %v", err)
 	}
 }
 

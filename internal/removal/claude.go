@@ -463,7 +463,7 @@ func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) err
 			ve.Remedy = linkRemedy(ve.link, rmID)
 		case ve.writable:
 			ve.Remedy = writableRemedy(ve.Path)
-		case ve.unreadable:
+		case ve.unreadable && ve.Remedy == "":
 			ve.Remedy = unreadableRemedy
 		}
 	}
@@ -472,7 +472,9 @@ func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) err
 
 func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) error {
 	if jobsRoot == "" || !filepath.IsAbs(jobsRoot) || filepath.Clean(jobsRoot) != jobsRoot {
-		return vetUnreadable(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot)
+		ve := vetUnreadable(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot).(*VetError)
+		ve.Remedy = fmt.Sprintf("The jobs root niwa was given, %q, isn't a clean absolute path, so running this again gives the same answer: fix where that value comes from (Claude Code's configuration directory or the home directory) and run it again.", jobsRoot)
+		return ve
 	}
 	if err := v.expired(ctx, jobsRoot); err != nil {
 		return err
@@ -534,7 +536,9 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 
 	for _, s := range []string{id, rmID} {
 		if !validJobID(s) {
-			return vetUnreadable(filepath.Join(jobsRoot, s), "the session id %q can't name a job directory", s)
+			ve := vetUnreadable(filepath.Join(jobsRoot, s), "the session id %q can't name a job directory", s).(*VetError)
+			ve.Remedy = fmt.Sprintf("The session record names session id %q, which can't name a job directory, so running this again gives the same answer: correct or remove that session record and run it again.", s)
+			return ve
 		}
 	}
 	jobDir, err := vetJobDirFor(jobsRoot, id)
@@ -542,8 +546,16 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 		return err
 	}
 	if jobDir == "" {
-		missing := filepath.Join(jobsRoot, id)
-		return vetUnreadable(missing, "no job directory for session %s: %s is missing", id, missing)
+		// No job directory: there is nothing on disk for claude rm to
+		// remove, so the vet passes, provided the path claude rm acts on is
+		// missing too. Every other check still judges the instance.
+		missing := filepath.Join(jobsRoot, rmID)
+		if _, err := v.lstat(missing); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
+			return vetUnreadable(missing, "the job directory can't be read at %s, where claude rm %s acts: %s", missing, rmID, errText(err))
+		}
+		return vetFail(missing, "no job directory for session %s, yet %s, where claude rm %s acts, is there", id, missing, rmID)
 	}
 	info, err := v.lstat(jobDir)
 	if err != nil {

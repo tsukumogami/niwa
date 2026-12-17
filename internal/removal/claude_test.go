@@ -83,11 +83,12 @@ func TestVetJobDirPassesAPlainJobDirectory(t *testing.T) {
 	}
 }
 
-func TestVetJobDirNamesAMissingJobDirectory(t *testing.T) {
+func TestVetJobDirPassesAMissingJobDirectory(t *testing.T) {
+	// No job directory: nothing on disk for claude rm to remove, so the vet
+	// passes and the instance's other checks decide.
 	f := newVetFixture(t)
-	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "99999999", "99999999"))
-	if want := filepath.Join(f.jobs, "99999999"); ve.Path != want || !strings.Contains(ve.Reason, want) {
-		t.Fatalf("missing job directory named %q (%s); want %q", ve.Path, ve.Reason, want)
+	if err := VetJobDir(context.Background(), f.jobs, f.home, "99999999", "99999999"); err != nil {
+		t.Fatalf("a missing job directory refused: %v", err)
 	}
 }
 
@@ -445,7 +446,7 @@ func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
 // other write names a directory to tighten.
 func TestVetWritablePathIsEmptyForOtherRefusals(t *testing.T) {
 	f := newVetFixture(t)
-	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "no-such-session-id", "no-such-session-id"))
+	ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, "../x", "../x"))
 	if got := VetWritablePath(ve); got != "" {
 		t.Errorf("VetWritablePath = %q for %q; want empty", got, ve.Reason)
 	}
