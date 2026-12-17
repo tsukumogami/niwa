@@ -235,3 +235,14 @@ func TestEvaluateWorktree_ADetachedCommitARefReachesGoesWithoutTheProof(t *testi
 		})
 	}
 }
+
+// A clone whose remote URL was edited to another host is not the workspace's
+// clone: the detached commit keeps without asking that host anything. The
+// environment admits only file remotes, so a query to the edited URL would
+// show as a failure of the proof, not as the unrecognized-remote keep.
+func TestEvaluateWorktree_AnEditedRemoteURLKeepsWithoutAProofQuery(t *testing.T) {
+	f, p, e := detachedWorktreeFixture(t)
+	gitRun(t, f.clone, "remote", "set-url", "origin", "https://other.invalid/elsewhere/app.git")
+	s, v := evalDetached(t, f, p, e)
+	wantKeep(t, s, v, "remote not recognized")
+}

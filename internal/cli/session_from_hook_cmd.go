@@ -426,26 +426,36 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //     with no symbolic link below the instance root. A record that fails
 //     keeps every lock where it is, with a warning, and DestroySession then
 //     refuses the record or the still-attached worktree.
-//  2. For an active record, settle a worktree directory confirmed gone (the
+//  2. A record that can't be read keeps the worktree: the hook names the
+//     read error, runs no git call and no DestroySession, and leaves the
+//     record, the branch and the directory as they were.
+//  3. For an active record, settle a worktree directory confirmed gone (the
 //     record ends, no git call), then ask the removal rule about the worktree
 //     (worktreeVerdict). A kept worktree stays with its record active and a
 //     kept line on stderr. The removal itself goes through the swept
 //     worktree, so what the rule read is read again right before the delete.
-//  3. Destroy without force. The dirty guard stays armed, and an unmerged
+//  4. Destroy without force. The dirty guard stays armed, and an unmerged
 //     branch survives (`git branch -d`).
-//  4. A dirty rejection means real uncommitted work: log and retain rather
+//  5. A dirty rejection means real uncommitted work: log and retain rather
 //     than force-delete. The developer reclaims it with `niwa worktree
 //     destroy --force`; the session record persists, so this is a surfaced
 //     orphan, not a silent one.
 func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string) {
 	state, readErr := worktree.ReadSessionLifecycleState(
 		filepathJoinSessions(instanceRoot), sessionID)
-	if readErr == nil {
-		releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
+	if readErr != nil {
+		// A record that can't be read says nothing about the worktree it
+		// names, so the worktree stays: the record, the branch and the
+		// directory are left as they were, and no git call or DestroySession
+		// runs. The hook still succeeds.
+		fmt.Fprintf(stderr, "niwa: warning: keeping the worktree of session %s on %s: the session record can't be read: %v\n",
+			sessionID, event, removal.ScrubEvidence(readErr.Error(), 400))
+		return
 	}
+	releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
 
 	var err error
-	if readErr == nil && state.Status == worktree.SessionStatusActive {
+	if state.Status == worktree.SessionStatusActive {
 		// The removal rule judges the worktree before anything is deleted,
 		// as `niwa worktree destroy` does. A kept worktree stays on disk
 		// with its record active and a kept line on stderr; the hook still
@@ -464,7 +474,7 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, swept, swept)
 		done()
 	} else {
-		// A record that can't be read or is already terminal: DestroySession
+		// An already-terminal record: DestroySession
 		// answers it with no git call.
 		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
 			worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}})
