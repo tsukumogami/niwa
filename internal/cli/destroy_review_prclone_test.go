@@ -27,6 +27,18 @@ func writePRClone(t *testing.T, instDir string) {
 	gitRunForCLITest(t, dir, "commit", "-m", "pr head")
 }
 
+// recordPRCloneHead records the pr-clone's HEAD as the pull-request head
+// niwa watch fetched into it, as the watch stage does before its fetch, so
+// the removal rule's hand judgment counts the clone's commits as the pull
+// request's.
+func recordPRCloneHead(t *testing.T, root, instDir string) {
+	t.Helper()
+	sha := gitOutForCLITest(t, filepath.Join(instDir, watch.DefaultCloneRelDir), "rev-parse", "HEAD")
+	if err := recordReviewHead(root, instDir, sha); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func runDestroyQuiet(t *testing.T, args []string) (error, string) {
 	t.Helper()
 	cmd := destroyCmd
@@ -48,6 +60,7 @@ func TestRunDestroy_ReviewInstancePRCloneIsNotUnpushedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	writePRClone(t, inst)
+	recordPRCloneHead(t, root, inst)
 
 	if err, stderr := runDestroyQuiet(t, []string{"alpha"}); err != nil {
 		t.Fatalf("destroy refused a review instance holding only its pr-clone: %v\nstderr: %s", err, stderr)
@@ -68,6 +81,7 @@ func TestRunDestroy_ReviewInstanceStillRefusesOtherUnpushedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	writePRClone(t, inst)
+	recordPRCloneHead(t, root, inst)
 
 	repoDir := filepath.Join(inst, "myrepo")
 	scanInitGitRepoForCLITest(t, repoDir)
@@ -77,15 +91,12 @@ func TestRunDestroy_ReviewInstanceStillRefusesOtherUnpushedWork(t *testing.T) {
 	gitRunForCLITest(t, repoDir, "add", "second.txt")
 	gitRunForCLITest(t, repoDir, "commit", "-m", "ahead")
 
-	err, stderr := runDestroyQuiet(t, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "unpushed work") {
+	err, _ := runDestroyQuiet(t, []string{"alpha"})
+	if err == nil || !strings.Contains(err.Error(), "myrepo: branch main") {
 		t.Fatalf("want an unpushed-work refusal for myrepo; got %v", err)
 	}
-	if !strings.Contains(stderr, "myrepo") {
-		t.Errorf("refusal should name myrepo; stderr: %q", stderr)
-	}
-	if strings.Contains(stderr, watch.DefaultCloneRelDir) {
-		t.Errorf("refusal should not name the pr-clone; stderr: %q", stderr)
+	if strings.Contains(err.Error(), watch.DefaultCloneRelDir) {
+		t.Errorf("refusal should not name the pr-clone; got: %v", err)
 	}
 	if _, err := os.Stat(inst); err != nil {
 		t.Errorf("instance should still exist; Stat err = %v", err)
@@ -102,7 +113,7 @@ func TestRunDestroy_OrdinaryInstancePRCloneDirIsScanned(t *testing.T) {
 	writePRClone(t, inst)
 
 	err, _ := runDestroyQuiet(t, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "unpushed work") {
+	if err == nil || !strings.Contains(err.Error(), "pr-clone: branch main") {
 		t.Fatalf("want an unpushed-work refusal for pr-clone in an ordinary instance; got %v", err)
 	}
 	if _, err := os.Stat(inst); err != nil {
@@ -123,12 +134,12 @@ func TestRunDestroy_ReviewInstanceFlaggedPRCloneStillRefuses(t *testing.T) {
 	}
 	gitRunForCLITest(t, inst, "init", "--bare", "--initial-branch=main", watch.DefaultCloneRelDir)
 
-	err, stderr := runDestroyQuiet(t, []string{"alpha"})
+	err, _ := runDestroyQuiet(t, []string{"alpha"})
 	if err == nil {
 		t.Fatal("destroy removed a review instance whose pr-clone the scan flagged")
 	}
-	if !strings.Contains(stderr, watch.DefaultCloneRelDir) {
-		t.Errorf("refusal should name the pr-clone; stderr: %q", stderr)
+	if !strings.Contains(err.Error(), watch.DefaultCloneRelDir) {
+		t.Errorf("refusal should name the pr-clone; got: %v", err)
 	}
 	if _, err := os.Stat(inst); err != nil {
 		t.Errorf("instance should still exist; Stat err = %v", err)

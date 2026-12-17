@@ -25,6 +25,13 @@ import (
 // upstream. It returns the instance directory, the clone and the worktree.
 func noUpstreamFixture(t *testing.T) (inst, repo, wt string) {
 	t.Helper()
+	return noUpstreamFixtureAt(t, filepath.Join(".niwa", "worktrees", "myrepo-abc"))
+}
+
+// noUpstreamFixtureAt is noUpstreamFixture with the linked worktree at
+// wtRel inside the instance.
+func noUpstreamFixtureAt(t *testing.T, wtRel string) (inst, repo, wt string) {
+	t.Helper()
 	root := destroyTestSetup(t, []string{"alpha"})
 	chdirTo(t, root)
 	inst = filepath.Join(root, "alpha")
@@ -50,8 +57,9 @@ func noUpstreamFixture(t *testing.T) (inst, repo, wt string) {
 
 	repo = filepath.Join(inst, "myrepo")
 	gitRunForCLITest(t, inst, "clone", "-q", "file://"+bare, repo)
+	declareRepoURL(t, root, "myrepo", "file://"+bare)
 
-	wt = filepath.Join(inst, ".niwa", "worktrees", "myrepo-abc")
+	wt = filepath.Join(inst, wtRel)
 	gitRunForCLITest(t, repo, "worktree", "add", "-q", "--no-track", "-b", "session/abc", wt, "origin/main")
 	return inst, repo, wt
 }
@@ -85,11 +93,11 @@ func TestRunDestroy_NoUpstreamBranchWithUnpushedCommitRefuses(t *testing.T) {
 	gitRunForCLITest(t, wt, "commit", "-q", "-m", "local only")
 
 	err, stderr := runDestroyQuiet(t, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "unpushed work") {
+	if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
 		t.Fatalf("want an unpushed-work refusal; got %v\nstderr: %s", err, stderr)
 	}
-	if !strings.Contains(stderr, "session/abc") {
-		t.Errorf("refusal should name branch session/abc; stderr: %q", stderr)
+	if !strings.Contains(err.Error(), "branch session/abc") {
+		t.Errorf("refusal should name branch session/abc; got: %v", err)
 	}
 	if _, err := os.Stat(inst); err != nil {
 		t.Errorf("instance should still exist; Stat err = %v", err)
@@ -114,8 +122,12 @@ func TestRunDestroy_RefusalNamesWhatItCounted(t *testing.T) {
 		t.Fatal("destroy removed an instance holding unpushed work")
 	}
 	msg := err.Error()
+	if strings.Contains(msg, "--force") {
+		t.Errorf("a refusal with no terminal names the waiver:\n%s", msg)
+	}
 	for _, want := range []string{
-		"instance has unpushed work and stdin is not a terminal",
+		"instance alpha holds work that isn't safe to lose; nothing was destroyed.",
+		"destroy counted:",
 		"myrepo: branch session/abc (checked out at .niwa/worktrees/myrepo-abc): 1 commit not on origin/main",
 		"myrepo: 1 modified or staged file: README.md",
 		"myrepo: 1 untracked file: new.txt",
@@ -167,7 +179,7 @@ func TestRunDestroy_RefusalMarksFilesOnlyTheUsersIgnoreHides(t *testing.T) {
 			msg := err.Error()
 			for _, want := range []string{
 				".niwa/worktrees/myrepo-abc: 2 untracked files: notes.local, seen.txt; 1 of them hidden from your git status, ignored only by your own ignore file: notes.local",
-				"hidden from your own git status (only your own ignore file ignores them), and deleted by --force or a confirmed destroy:\n  .niwa/worktrees/myrepo-abc: notes.local",
+				"hidden from your own git status (only your own ignore file ignores them), and deleted by a forced destroy:\n  .niwa/worktrees/myrepo-abc: notes.local",
 			} {
 				if !strings.Contains(msg, want) {
 					t.Errorf("refusal doesn't say %q:\n%s", want, msg)

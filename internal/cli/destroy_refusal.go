@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"os"
 	"strings"
 
@@ -13,29 +12,9 @@ import (
 // instanceDeletedBy and workspaceDeletedBy say what deletes a counted file,
 // in the notes an instance destroy and a workspace destroy print.
 const (
-	instanceDeletedBy  = "--force or a confirmed destroy"
+	instanceDeletedBy  = "a forced destroy"
 	workspaceDeletedBy = "a confirmed workspace destroy"
 )
-
-// destroyRefusal is the error an unforced destroy returns when the scan
-// counted work and no terminal can confirm: the refusal names each thing it
-// counted, one line each, so the person can see what is at risk without
-// reaching for --force. When some counted file is one the person's own git
-// status doesn't show, the refusal names those files again and says --force
-// would delete them; where that couldn't be checked, it says so and why.
-func destroyRefusal(scan workspace.InstanceScan) error {
-	var b strings.Builder
-	b.WriteString("instance has unpushed work and stdin is not a terminal; aborting (resolve unpushed work, or use --force to destroy without confirmation). destroy counted:")
-	for _, line := range scan.LossLines() {
-		b.WriteString("\n  ")
-		b.WriteString(line)
-	}
-	for _, note := range destroyHiddenNotes([]workspace.InstanceScan{scan}, instanceDeletedBy, false) {
-		b.WriteString("\n")
-		b.WriteString(note)
-	}
-	return errors.New(b.String())
-}
 
 // destroyHiddenNotes are the notes on the counted untracked files the
 // person's own git status may not show: one naming the files only their own

@@ -202,10 +202,12 @@ func destroyWorktreeInstance(t *testing.T) (string, string, string) {
 	passGit(t, seed, "commit", "-q", "-m", "init")
 	passGit(t, seed, "push", "-q", remote, "main")
 	clone := filepath.Join(root, "alpha", "app")
-	passGit(t, root, "clone", "-q", remote, clone)
+	passGit(t, root, "clone", "-q", "file://"+remote, clone)
 	wt := filepath.Join(root, "alpha", "wt")
 	passGit(t, clone, "worktree", "add", "-q", wt, "-b", "wt-branch", "main")
 	passGit(t, clone, "push", "-q", "-u", "origin", "wt-branch")
+	declareRepoURL(t, root, "app", "file://"+remote)
+	fileRemoteRemovalEnv(t)
 	return root, clone, wt
 }
 

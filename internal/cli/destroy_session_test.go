@@ -464,7 +464,7 @@ func TestRunDestroy_UnpushedRefusalKeepsSession(t *testing.T) {
 	setDestroyFlags(t, false, false, "")
 
 	err := runDestroy(destroyCmd, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "unpushed work") {
+	if err == nil || !strings.Contains(err.Error(), "myrepo: branch main") {
 		t.Fatalf("destroy should refuse over unpushed work; got: %v", err)
 	}
 	// The preflight lists the sessions before any prompt, to see whether one

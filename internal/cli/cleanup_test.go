@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -979,7 +980,7 @@ func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
 		t.Fatalf("document losses = %+v, want %+v", doc.Losses, losses)
 	}
 	for i := range losses {
-		if doc.Losses[i] != losses[i] {
+		if !reflect.DeepEqual(doc.Losses[i], losses[i]) {
 			t.Errorf("document loss %d = %+v, want %+v", i, doc.Losses[i], losses[i])
 		}
 	}
@@ -1059,7 +1060,7 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
 	}
 	for i := range want {
-		if losses[i] != want[i] {
+		if !reflect.DeepEqual(losses[i], want[i]) {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
 	}
@@ -1135,7 +1136,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
 	}
 	for i := range want {
-		if losses[i] != want[i] {
+		if !reflect.DeepEqual(losses[i], want[i]) {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
 	}

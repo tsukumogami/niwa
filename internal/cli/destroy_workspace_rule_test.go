@@ -64,7 +64,7 @@ func TestDestroyWorkspaceRule_AChangeAtTheFreshStatusStopsBeforeAnyWorktreeGoes(
 	chdirTo(t, root)
 	quietDestroyCmd()
 	setDestroyFlags(t, false, true, "testws")
-	log := destroyGitWrapper(t, "alpha/wt")
+	log := destroyGitWrapperAt(t, "alpha/wt", 2)
 	var removed []string
 	var calls []int
 	prev := worktreeRemover

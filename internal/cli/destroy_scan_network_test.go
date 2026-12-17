@@ -48,7 +48,7 @@ func rewoundRemoteInstance(t *testing.T) (root, clone, remote, second string) {
 	passGit(t, clone, "push", "-q", "origin", "main")
 	second = filepath.Join(canonicalTempDir(t), "second.git")
 	passGit(t, root, "clone", "-q", "--bare", remote, second)
-	passGit(t, remote, "update-ref", "refs/heads/main", base)
+	passGit(t, strings.TrimPrefix(remote, "file://"), "update-ref", "refs/heads/main", base)
 	return root, clone, remote, second
 }
 
@@ -86,7 +86,7 @@ func TestDestroyScanNetwork_ARewoundReachableRemoteKeeps(t *testing.T) {
 	if tracking := strings.TrimSpace(passGitOut(t, clone, "rev-parse", "refs/remotes/origin/main")); tracking != head {
 		t.Fatalf("the clone's origin/main is %s, want its own HEAD %s", tracking, head)
 	}
-	if onRemote := strings.TrimSpace(passGitOut(t, remote, "rev-parse", "refs/heads/main")); onRemote == head {
+	if onRemote := strings.TrimSpace(passGitOut(t, strings.TrimPrefix(remote, "file://"), "rev-parse", "refs/heads/main")); onRemote == head {
 		t.Fatalf("the remote's main still holds %s; it was not rewound", head)
 	}
 	stderr := quietDestroyCmd()
