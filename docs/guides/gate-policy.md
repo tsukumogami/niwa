@@ -507,15 +507,19 @@ the repository of the directory gh would run in, as the gate tracks it
 through `cd`. A REST path's `{owner}/{repo}` is that directory's repository
 too. A line that writes a variable that can move gh to another repository
 or host isn't looked up, whether it exports it, prefixes a command with it,
-or only assigns it (`declare`, a `for` loop, `unset`, `read` included): an
-inherited variable reaches gh either way. Those are any `GH_` or `GIT_`
+or only assigns it (`declare`, a `for` loop, `unset`, `read`, `let` and
+arithmetic like `((HOME=1))` included): an inherited variable reaches gh
+either way. Those are any `GH_` or `GIT_`
 variable (`GIT_DIR` picks the repository whose remotes gh reads, and
 `GIT_CONFIG_COUNT` with its keys can rewrite a remote through
 `url.<base>.insteadOf`), `HOME` and `XDG_CONFIG_HOME` (gh's config and its
 default host live under them, and git's own config under `HOME`). Nor is a
-line that runs `env` with `-C`/`--chdir`, `-i`/`--ignore-environment` or
-`-u`/`--unset`, that sources a file or uses a variable for the id, the
-file, the repository or the directory, or a full `https://` endpoint. Those
+line that runs `env` with any option rather than only `NAME=value` settings
+(GNU `env` takes a shortened long option such as `--ch=`), that runs a
+program switching user (`sudo`, `su`, `doas`, `runuser`, `pkexec` and the
+like, since another user has another `HOME`), that sources a file or uses a
+variable for the id, the file, the repository or the directory, or a full
+`https://` endpoint. Those
 keep the `unlisted-workflow` reason. Only the first re-run on a line is read
 exactly; a second one on the same line has no target and keeps its refusal.
 
