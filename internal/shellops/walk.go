@@ -418,6 +418,13 @@ type scope struct {
 	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
 	// later command name means what it says (see taintLookup).
 	lookupUnknown bool
+	// ghMoved: the line wrote a name that can move gh to another repository
+	// or host (see noteWrite), ran env with any option, or ran a program
+	// that switches user (switchesUser). A written name reaches gh even
+	// unexported when it is inherited, as HOME always is, so any write
+	// counts. It is set up the chain too, so it errs toward naming no
+	// repository.
+	ghMoved bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -436,6 +443,7 @@ func (s *scope) setVar(name, v string) {
 	if s.written != nil {
 		s.written[name] = true
 	}
+	s.noteWrite(name)
 }
 
 // unsetVar forgets name's value: it is assigned, but not to a known value.
@@ -443,6 +451,28 @@ func (s *scope) unsetVar(name string) {
 	delete(s.vars, name)
 	if s.written != nil {
 		s.written[name] = true
+	}
+	s.noteWrite(name)
+}
+
+// noteWrite is where every write to a variable is seen: an assignment,
+// declare, a for loop, unset, an arithmetic target, let, and the names
+// read, printf -v and getopts fill. Writing a name that can move gh to
+// another repository or host (movesGHTarget), or one the walker can't
+// name (""), drops the target the gate would look up. An inherited name
+// reaches gh whether or not it's exported, so no write is exempt. sc may
+// be nil where a caller has no scope.
+func (s *scope) noteWrite(name string) {
+	if s != nil && (name == "" || movesGHTarget(name)) {
+		s.markGHMoved()
+	}
+}
+
+// markGHMoved sets ghMoved here and in every scope this one was copied
+// from.
+func (s *scope) markGHMoved() {
+	for p := s; p != nil; p = p.up {
+		p.ghMoved = true
 	}
 }
 
@@ -517,6 +547,7 @@ func (s *scope) spent() *scope {
 		cfgUnknown:    true,
 		exported:      map[string]bool{},
 		lookupUnknown: true,
+		ghMoved:       true,
 		up:            s,
 	}
 }
@@ -539,6 +570,7 @@ func (s *scope) clone() *scope {
 		exported:      make(map[string]bool, len(s.exported)),
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
+		ghMoved:       s.ghMoved,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -938,6 +970,9 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.allexport {
 		dst.allexport = true
 	}
+	if after.ghMoved {
+		dst.ghMoved = true
+	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
 			dst.aliases[k] = &alias{literal: false}
@@ -1274,6 +1309,8 @@ func (c *classifier) arithTarget(t syntax.ArithmExpr, sc *scope, via string) {
 	}
 	if isName(name) {
 		c.specialAssign(name, sc, via)
+	} else {
+		sc.noteWrite("")
 	}
 }
 

@@ -1301,6 +1301,11 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		return
 	}
 	rest := argv[1:]
+	if switchesUser[base] {
+		// Another user has another HOME, and with it gh's config and
+		// git's; sudo -D and su - change the directory too.
+		sc.markGHMoved()
+	}
 	switch {
 	case base == "gh":
 		c.gh(rest, argvW, sc, depth, nameVia)
@@ -1873,6 +1878,11 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0)
 }
 
+// switchesUser names the programs that run their command as another user,
+// or may: the repository gh acts on is read from that user's HOME.
+var switchesUser = opts("sudo", "su", "doas", "runuser", "pkexec", "sg", "newgrp", "setpriv", "chroot",
+	"machinectl", "systemd-run", "run0", "ksu", "calife", "super", "dzdo", "pfexec")
+
 func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, positional int, sc *scope, depth int, via string, in *stdin, forks int) {
 	for i < len(rest) {
 		if !c.step() {
@@ -1886,6 +1896,13 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		if v == "--" {
 			i++
 			break
+		}
+		if base == "env" && strings.HasPrefix(v, "-") {
+			// Only NAME=value keeps the repository: an option can
+			// change the directory (-C), strip names gh and git read
+			// (-i, -u), or split more of them in (-S), and GNU env
+			// takes any unambiguous prefix of a long one (--ch=).
+			sc.markGHMoved()
 		}
 		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
 			name, val, _ := strings.Cut(v, "=")

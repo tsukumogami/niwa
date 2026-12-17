@@ -295,6 +295,7 @@ func unmodelledVar(name string) bool {
 // specialAssign makes an assignment to a special variable the walker
 // doesn't model unresolved.
 func (c *classifier) specialAssign(name string, sc *scope, via string) {
+	sc.noteWrite(name)
 	if unmodelledVar(name) {
 		c.unresolved(ReasonUnmodelled, c.catalog(), nil, sc, via)
 	}
@@ -305,6 +306,7 @@ func (c *classifier) specialAssign(name string, sc *scope, via string) {
 // modelled or not, is unresolved, since the value it gets is unknown. IFS is
 // left to noteIFS and the lookup arrays to lookupWrites.
 func (c *classifier) slotAssign(name string, sc *scope, via string) {
+	sc.noteWrite(name)
 	if name == "IFS" || bashLookupArrays[name] || zshLookupArrays[name] {
 		return
 	}
