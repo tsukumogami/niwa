@@ -123,8 +123,8 @@ func (r *handRefusal) scanLines() []string {
 	return lines
 }
 
-// heldChecks and failedChecks split the rule's keeps: an item found, and a
-// check that couldn't run.
+// heldChecks is the rule's keeps that found an item; the ones that couldn't
+// run are reported by failedChecks.
 func (r *handRefusal) heldChecks() []removal.Check {
 	var out []removal.Check
 	for _, c := range r.verdict.Checks {

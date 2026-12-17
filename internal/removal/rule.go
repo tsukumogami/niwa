@@ -97,11 +97,10 @@ type Check struct {
 type KeepClass uint8
 
 const (
-	// KeepUnset is the zero value: nobody set a class, and the keep is read
-	// as held.
+	// KeepUnset is the zero value, an item found (a marker, a commit no
+	// remote has, a file): nobody sets a class on a keep that found
+	// something, and the keep is read as held.
 	KeepUnset KeepClass = iota
-	// KeepHeld is an item found: a marker, a commit no remote has, a file.
-	KeepHeld
 	// KeepCouldNotCheck is a check that couldn't run: an unreadable path, a
 	// remote that couldn't be reached, a git command that failed.
 	KeepCouldNotCheck
@@ -111,14 +110,6 @@ const (
 // KeepCouldNotCheck, so a keep nobody classified is read as held and still
 // keeps.
 func (c Check) Held() bool { return c.Class != KeepCouldNotCheck }
-
-// String is the class's word, held or could-not-check.
-func (c KeepClass) String() string {
-	if c == KeepCouldNotCheck {
-		return "could-not-check"
-	}
-	return "held"
-}
 
 // Verdict is the rule's answer for one unit: the decision, every keeping
 // check in rule order, and the class of every path the rule judged, in path
