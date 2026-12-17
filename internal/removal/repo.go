@@ -522,7 +522,19 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		if nw != nil && nw.head != nil {
 			h := *nw.head
 			h.Worktree = t.releaseWorktree(t.Dirs.WorkTree)
-			judged = append(judged, h)
+			// A detached HEAD that a local branch, tag or remote-tracking
+			// ref reaches loses nothing when its worktree goes: the ref
+			// keeps the commit, so no proof remote is asked. A read that
+			// fails judges the HEAD as before.
+			reached, reachErr := refsReach(ctx, e, t.Dirs, opts, h.OID)
+			switch {
+			case reachErr != nil:
+				keepAt(&errs, reachErr.Error())
+				gitDirClass = ClassUnique
+				judged = append(judged, h)
+			case !reached:
+				judged = append(judged, h)
+			}
 		}
 		ps := selectProofs(rc.remotes, t.URL, rp.proof, e.allowFile)
 		held := e.checkHeld(ctx, t, opts, judged, ps)
@@ -846,6 +858,21 @@ func listRefs(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]ref, strin
 	}
 	refs, err := parseRefs(out)
 	return refs, warn, err
+}
+
+// refsReach reports whether any local branch, tag or remote-tracking ref
+// has the commit oid in its history.
+func refsReach(ctx context.Context, e *Env, r repoDirs, o callOpts, oid string) (bool, error) {
+	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--count=1", "--format=%(refname)",
+		"--contains", oid, "refs/heads/", "refs/tags/", "refs/remotes/")
+	if err != nil {
+		return false, err
+	}
+	out, err := run(cmd)
+	if err != nil {
+		return false, fmt.Errorf("checking which refs reach HEAD: %v", err)
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
 }
 
 // worktreeHead is one worktree's HEAD from git worktree list.

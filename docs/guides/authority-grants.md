@@ -2007,11 +2007,24 @@ wins wherever the two differ.
 
 | Agent | At launch | In a `niwa resume` or `niwa retask` wake prompt | After a resume, clear or compact |
 |-------|-----------|-------------------------------------------------|----------------------------------|
-| Claude | at the top of the launch prompt | never | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)) |
+| Claude | at the top of the launch prompt | a `niwa retask` wake: ahead of the task, rendered again, with no read-back line. A `niwa resume` wake: never | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)) |
 | Codex | at the top of the launch prompt, followed by the read-back line | ahead of the wake's prompt, rendered again, with the read-back line; a wake that sends no prompt adds no turn and carries nothing | nothing: Codex has no session-start hook to hand it back |
 
-A Claude wake prompt carries no block because the hook delivers one when the
-resumed session starts, and two copies would be one too many. A Codex
+A `niwa resume` wake prompt to a Claude worker carries no block because the
+hook delivers one when the resumed session starts, and two copies would be
+one too many. A `niwa retask` wake is different: Claude Code fires no
+SessionStart hook when `claude --bg --resume` wakes a stopped background
+session (seen on Claude Code 2.1.351), so the hook never runs and the woken
+session would get no block and no `Parent:` line. The retask wake puts the
+block ahead of the task instead, rendered from the current check answer the
+way the hook renders it, followed by a blank line and the task byte for byte.
+A session the check answers `not-dispatched` for gets the task alone, and one
+it answers `record-unusable` for gets the block that says the grant couldn't
+be read. When the block and the task together wouldn't fit in the one
+argument the wake travels in, the task goes alone, and the session's next
+resume, clear or compact gets the block from the hook. How the hook avoids a
+second copy on a Claude Code build that does fire it on that wake is under
+[A retask wake and the hook](#a-retask-wake-and-the-hook). A Codex
 session gets this line after its block instead, since nothing hands the
 block back once its context is compacted:
 
@@ -2273,6 +2286,40 @@ gives a stricter mode than the recorded one it relaunches in that stricter
 mode and says so on stderr. Its block names the mode it relaunches with, the
 downgraded one included, not the mode the record held before.
 
+### A retask wake and the hook
+
+A Claude retask wake carries the block in its prompt because Claude Code
+fires no SessionStart hook on that wake today. A later Claude Code might fire
+the hook's `resume` source on it, and then the session would get the block
+twice. Nothing in the hook's payload tells a retask wake from any other
+resume, and the transcript can't settle it either: the hook runs before the
+wake's prompt is written there. So the wake leaves a marker for the hook.
+
+Just before it sends a prompt that holds the block, the wake writes
+`<session-id>.wake-authority` in the workspace root's
+`.niwa-launch/session-state/`, holding the time it was written, under the
+same lock as the session's other state there. On a `resume` source the hook
+removes that marker before it renders anything. When its own removal
+succeeded and the marker is no older than two minutes, the hook adds no
+block for that resume; otherwise it adds the block as before. So:
+
+- the marker is single-use: the first `resume` after the wake takes it, and
+  every later resume, clear or compact gets the block from the hook;
+- `clear` and `compact` never read it, so a compact right after a wake still
+  gets the block;
+- a marker older than two minutes (a wake that never started its session, or
+  a build that fires no hook) is removed and ignored at the next resume, so
+  it can't silence a later one;
+- a marker that isn't a small regular file, a symbolic link among them, is
+  removed and ignored;
+- `niwa resume` removes the session's marker before it relaunches, and
+  removing a session's state removes it too.
+
+What's left is a narrow window: a person who runs `claude --resume` on the
+session themselves within two minutes of a retask wake that fired no hook
+gets no block on that resume. The retask's prompt already put the block in
+that session's context a moment before, so the session isn't left without it.
+
 ### The record and the agent write deny list
 
 The block, `show` and `check` all read the instance's authority record,
@@ -2327,8 +2374,10 @@ twice, or disagrees with `check`.
    session's SessionStart context holds the block exactly once, and the
    resume prompt itself holds none.
 7. Retask: run `niwa retask <target> "Reply with the word ready again."`. The
-   woken session's context holds the block exactly once, and the retask
-   prompt holds none.
+   woken session's context holds the block exactly once: at the top of the
+   retask prompt, ahead of the task after a blank line, and not again in a
+   SessionStart context for the wake. Record whether the wake fired a
+   SessionStart hook at all.
 8. Resume under a new session id: if step 6 printed a session id other than
    the one from step 2, check that the resumed session's first SessionStart
    context holds the block and not the layout alone. The hook ties a new id
