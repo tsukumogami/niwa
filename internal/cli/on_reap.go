@@ -125,6 +125,11 @@ type onReapStep struct {
 	loaded bool
 	cfg    config.SessionOnReapConfig
 	cfgErr error
+	// wsCfg is the whole workspace config, which the secrets list resolves
+	// against.
+	wsCfg *config.WorkspaceConfig
+	// secrets holds the listed secrets once the first run resolved them.
+	secrets stepSecrets
 
 	started time.Time
 	// deadline, when set, is the end of the pass the step runs within; no
@@ -151,6 +156,7 @@ func (s *onReapStep) load() {
 	switch {
 	case err == nil:
 		s.cfg = cfg.Session.OnReap
+		s.wsCfg = cfg
 	case errors.Is(err, fs.ErrNotExist):
 		// No configuration, so no command.
 	default:
@@ -170,6 +176,9 @@ func (s *onReapStep) declared() bool {
 // session id comes from a mapping and the reason can carry the command's
 // stderr or a configuration error, so both pass scrubOnReapText.
 func (s *onReapStep) warn(sessionID, reason string) {
+	if redact := secretsRedactor(s.secrets.secrets); redact != nil {
+		reason = redact(reason)
+	}
 	fmt.Fprintf(s.out, "niwa: warning: on-reap for session %s: %s\n",
 		scrubOnReapText(sessionID, 80), scrubOnReapText(reason, maxOnReapReasonBytes))
 }
@@ -226,6 +235,17 @@ func (s *onReapStep) run(r removedSession) onReapOutcome {
 
 	if s.started.IsZero() {
 		s.started = time.Now()
+	}
+	if len(s.cfg.Secrets) > 0 && !s.secrets.done {
+		// Resolving happens once per step and comes out of the step's budget
+		// and the pass's time, never out of the command's own timeout.
+		left := onReapStepBudget - time.Since(s.started)
+		if !s.deadline.IsZero() {
+			left = min(left, time.Until(s.deadline))
+		}
+		s.secrets.get(s.workspaceRoot, s.wsCfg, s.cfg.Secrets, left, "on-reap", func(line string) {
+			fmt.Fprintln(s.out, line)
+		})
 	}
 	remaining := onReapStepBudget - time.Since(s.started)
 	if remaining <= 0 {
@@ -290,11 +310,13 @@ func (s *onReapStep) exec(command string, timeout time.Duration, cutBy string, r
 
 	stdout := newScrubLineWriter(s.out, 400)
 	stdout.prefix = fmt.Sprintf("niwa: on-reap for session %s: ", scrubOnReapText(r.SessionID, 80))
+	redact := secretsRedactor(s.secrets.secrets)
+	stdout.redact = redact
 	defer stdout.Flush()
 	stderr := &tailBuffer{max: maxOnReapStderrBytes}
 	cmd := exec.CommandContext(ctx, onReapShell, "-c", command)
 	cmd.Dir = s.workspaceRoot
-	cmd.Env = onReapEnv(s.cfg.Env, r, configuredCommandPATH(s.workspaceRoot))
+	cmd.Env = withSecrets(onReapEnv(s.cfg.Env, r, configuredCommandPATH(s.workspaceRoot)), s.secrets.secrets, s.cfg.Secrets)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -322,7 +344,7 @@ func (s *onReapStep) exec(command string, timeout time.Duration, cutBy string, r
 		return onReapSucceeded, ""
 	case errors.As(err, &exitErr):
 		reason := fmt.Sprintf("exited with status %d", exitErr.ExitCode())
-		if line := lastLine(stderr.String()); line != "" {
+		if line := lastLine(stderr.redactedString(redact)); line != "" {
 			reason += ": " + line
 		}
 		return onReapFailed, reason
@@ -600,6 +622,8 @@ type tailBuffer struct {
 	mu  sync.Mutex
 	max int
 	buf []byte
+	// cut is set once the front of what was written has been dropped.
+	cut bool
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
@@ -608,8 +632,31 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if over := len(t.buf) - t.max; over > 0 {
 		t.buf = t.buf[over:]
+		t.cut = true
 	}
 	return len(p), nil
+}
+
+// redactedString is String for a command that received workspace secrets:
+// redact runs over whole lines only. When the front was dropped, the first
+// line held may be the back half of a value redact can no longer recognise,
+// so that line is left out, and with no line break held, everything is.
+func (t *tailBuffer) redactedString(redact func(string) string) string {
+	s := t.String()
+	if redact == nil {
+		return s
+	}
+	t.mu.Lock()
+	cut := t.cut
+	t.mu.Unlock()
+	if cut {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			return ""
+		}
+		s = s[i+1:]
+	}
+	return redact(s)
 }
 
 func (t *tailBuffer) String() string {

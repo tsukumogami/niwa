@@ -85,6 +85,11 @@ type removalGate struct {
 	loaded bool
 	cfg    config.SessionBeforeRemoveConfig
 	cfgErr error
+	// wsCfg is the whole workspace config, which the secrets list resolves
+	// against.
+	wsCfg *config.WorkspaceConfig
+	// secrets holds the listed secrets once the first ask resolved them.
+	secrets stepSecrets
 
 	started time.Time
 	// deadline, when set, is the end of the pass the gate asks within; no
@@ -108,6 +113,7 @@ func (g *removalGate) load() {
 	switch {
 	case err == nil:
 		g.cfg = cfg.Session.BeforeRemove
+		g.wsCfg = cfg
 	case errors.Is(err, fs.ErrNotExist):
 		// No configuration, so no command.
 	default:
@@ -161,6 +167,20 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 			remaining = left
 		}
 	}
+	if len(g.cfg.Secrets) > 0 && !g.secrets.done {
+		// Resolving happens once per pass and comes out of the gate's budget,
+		// never out of the command's own timeout.
+		g.secrets.get(g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
+			fmt.Fprintln(g.out, line)
+		})
+		remaining = g.budget - time.Since(g.started)
+		if !g.deadline.IsZero() {
+			remaining = min(remaining, time.Until(g.deadline))
+		}
+		if remaining <= 0 {
+			return false, "this step's before_remove time ran out while its secrets were resolved"
+		}
+	}
 	timeout := g.cfg.TimeoutDuration()
 	if timeout > remaining {
 		timeout = remaining
@@ -192,10 +212,11 @@ func (g *removalGate) askEnded(path string, sessionIDs []string, ended bool) boo
 // prints. Stdin is /dev/null, and stdout and stderr share one bounded tail.
 func (g *removalGate) exec(command string, timeout time.Duration, path string, sessionIDs []string, ended bool) (bool, string) {
 	output := &tailBuffer{max: maxRemovalGateOutputBytes}
+	redact := secretsRedactor(g.secrets.secrets)
 	run := runConfiguredCommand(configuredCommand{
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, configuredCommandPATH(g.workspaceRoot)),
+		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, configuredCommandPATH(g.workspaceRoot)), g.secrets.secrets, g.cfg.Secrets),
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,
@@ -215,12 +236,16 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 		// leaves a background helper behind keep every path forever.
 		return true, ""
 	case errors.As(err, &exitErr):
-		if line := lastLine(output.String()); line != "" {
+		if line := lastLine(output.redactedString(redact)); line != "" {
 			return false, "reason from before_remove: " + strconv.Quote(scrubGateText(line, maxRemovalGateReasonBytes))
 		}
 		return false, fmt.Sprintf("before_remove exited with status %d", exitErr.ExitCode())
 	default:
-		return false, "before_remove could not start: " + scrubGateText(err.Error(), maxRemovalGateReasonBytes)
+		msg := err.Error()
+		if redact != nil {
+			msg = redact(msg)
+		}
+		return false, "before_remove could not start: " + scrubGateText(msg, maxRemovalGateReasonBytes)
 	}
 }
 
