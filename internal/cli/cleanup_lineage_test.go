@@ -129,7 +129,8 @@ func TestCleanupARecordNamingAKeyedSessionPlacesNobody(t *testing.T) {
 	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
 	asKeylessClaude(t, lineageManagerB)
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-	assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonUnboundSession)
+	wr := assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonUnboundSession)
+	assertUnplacedAgentRefusalExplains(t, wr.Detail)
 }
 
 // Each caller niwa can't place as a person or as a session with a subtree is

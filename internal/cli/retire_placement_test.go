@@ -250,6 +250,36 @@ func TestRetire_CallersThatMayNotRetire(t *testing.T) {
 	}
 }
 
+// An agent niwa can't place is told why no niwa command is left to it: a
+// manager dispatched before caller keys is placed by the records its dispatch
+// wrote and retires its own workers, this caller matched none, and niwa stop
+// and niwa cleanup refuse it too. So the refusal never sends it to a command
+// that refuses it in turn.
+func TestRetire_AnUnplacedAgentIsToldWhyOnlyAPersonIsLeft(t *testing.T) {
+	f := newRetireFixture(t, true)
+	retirePlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}
+	}
+	doc, _ := f.refusal(t, "test-ws-pass")
+	assertUnplacedAgentRefusalExplains(t, doc.Detail)
+	f.unmarked(t)
+}
+
+// assertUnplacedAgentRefusalExplains checks the refusal of an agent niwa
+// can't place names the record route a dispatched manager has and says every
+// teardown verb refuses this caller.
+func assertUnplacedAgentRefusalExplains(t *testing.T, detail string) {
+	t.Helper()
+	for _, want := range []string{
+		"a manager niwa dispatched before caller keys is placed by its dispatch records",
+		"niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place",
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("refusal %q doesn't say %q", detail, want)
+		}
+	}
+}
+
 // An identified agent holding a pseudo-terminal can't override the over
 // command's answer: it is refused before any code is asked for, even over its
 // own worker.
