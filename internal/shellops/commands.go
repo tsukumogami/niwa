@@ -1301,6 +1301,11 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		return
 	}
 	rest := argv[1:]
+	if switchesUser[base] {
+		// Another user has another HOME, and with it gh's config and
+		// git's; sudo -D and su - change the directory too.
+		sc.markGHMoved()
+	}
 	switch {
 	case base == "gh":
 		c.gh(rest, argvW, sc, depth, nameVia)
@@ -1873,26 +1878,10 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0)
 }
 
-// envMovesGH reports whether an env option changes the directory or the
-// environment its command runs with: -C/--chdir, -i/--ignore-environment
-// or a bare -, and -u/--unset. A short cluster holding i, C or u counts,
-// erring toward naming no repository.
-func envMovesGH(v string) bool {
-	switch {
-	case v == "-":
-		return true
-	case strings.HasPrefix(v, "--"):
-		for _, o := range []string{"--chdir", "--ignore-environment", "--unset"} {
-			if v == o || strings.HasPrefix(v, o+"=") {
-				return true
-			}
-		}
-		return false
-	case len(v) > 1 && v[0] == '-':
-		return strings.ContainsAny(v[1:], "iCu")
-	}
-	return false
-}
+// switchesUser names the programs that run their command as another user,
+// or may: the repository gh acts on is read from that user's HOME.
+var switchesUser = opts("sudo", "su", "doas", "runuser", "pkexec", "sg", "newgrp", "setpriv", "chroot",
+	"machinectl", "systemd-run", "run0", "ksu", "calife", "super", "dzdo", "pfexec")
 
 func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, positional int, sc *scope, depth int, via string, in *stdin, forks int) {
 	for i < len(rest) {
@@ -1908,10 +1897,11 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 			i++
 			break
 		}
-		if base == "env" && envMovesGH(v) {
-			// -C/--chdir runs the command in another directory, and -i
-			// or -u strips names gh and git read: the repository the
-			// gate would look up is no longer the one gh acts on.
+		if base == "env" && strings.HasPrefix(v, "-") {
+			// Only NAME=value keeps the repository: an option can
+			// change the directory (-C), strip names gh and git read
+			// (-i, -u), or split more of them in (-S), and GNU env
+			// takes any unambiguous prefix of a long one (--ch=).
 			sc.markGHMoved()
 		}
 		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {

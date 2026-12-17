@@ -419,10 +419,11 @@ type scope struct {
 	// later command name means what it says (see taintLookup).
 	lookupUnknown bool
 	// ghMoved: the line wrote a name that can move gh to another repository
-	// or host (see movesGHTarget), or ran env with flags that change its
-	// directory or environment. A written name reaches gh even unexported
-	// when it is inherited, as HOME always is, so any write counts. It is
-	// set up the chain too, so it errs toward naming no repository.
+	// or host (see noteWrite), ran env with any option, or ran a program
+	// that switches user (switchesUser). A written name reaches gh even
+	// unexported when it is inherited, as HOME always is, so any write
+	// counts. It is set up the chain too, so it errs toward naming no
+	// repository.
 	ghMoved bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
@@ -442,9 +443,7 @@ func (s *scope) setVar(name, v string) {
 	if s.written != nil {
 		s.written[name] = true
 	}
-	if movesGHTarget(name) {
-		s.markGHMoved()
-	}
+	s.noteWrite(name)
 }
 
 // unsetVar forgets name's value: it is assigned, but not to a known value.
@@ -453,7 +452,18 @@ func (s *scope) unsetVar(name string) {
 	if s.written != nil {
 		s.written[name] = true
 	}
-	if movesGHTarget(name) {
+	s.noteWrite(name)
+}
+
+// noteWrite is where every write to a variable is seen: an assignment,
+// declare, a for loop, unset, an arithmetic target, let, and the names
+// read, printf -v and getopts fill. Writing a name that can move gh to
+// another repository or host (movesGHTarget), or one the walker can't
+// name (""), drops the target the gate would look up. An inherited name
+// reaches gh whether or not it's exported, so no write is exempt. sc may
+// be nil where a caller has no scope.
+func (s *scope) noteWrite(name string) {
+	if s != nil && (name == "" || movesGHTarget(name)) {
 		s.markGHMoved()
 	}
 }
@@ -1299,6 +1309,8 @@ func (c *classifier) arithTarget(t syntax.ArithmExpr, sc *scope, via string) {
 	}
 	if isName(name) {
 		c.specialAssign(name, sc, via)
+	} else {
+		sc.noteWrite("")
 	}
 }
 

@@ -461,12 +461,12 @@ func movesGHTarget(name string) bool {
 
 // repoTarget is the repository a gh call acts on, or nil when the line
 // doesn't name it exactly: a repository that isn't one literal OWNER/REPO or
-// HOST/OWNER/REPO, a directory the walk lost without a repository, a
-// variable the line writes or exports that can move gh elsewhere (see
-// movesGHTarget and scope.ghMoved), an env that changes its command's
-// directory or environment, git configuration the line can't see, or a line
-// whose commands can't be read for certain. repo, when not empty, is the repository a REST path names;
-// otherwise -R/--repo is read from r.
+// HOST/OWNER/REPO, a directory the walk lost without a repository, any
+// write to a variable that can move gh elsewhere (see scope.noteWrite), an
+// env with any option, a program that switches user, git configuration the
+// line can't see, or a line whose commands can't be read for certain.
+// repo, when not empty, is the repository a REST path names; otherwise
+// -R/--repo is read from r.
 func (c *classifier) repoTarget(sc *scope, r ghReading, repo string) *RunTarget {
 	if sc.broken || sc.lookupUnknown || sc.cfgUnknown || sc.ghMoved {
 		return nil
