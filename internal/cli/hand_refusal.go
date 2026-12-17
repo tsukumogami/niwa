@@ -13,10 +13,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// lossKindHeld is the kind of a loss that stands for a keeping check of the
-// removal rule rather than a finding of the unpushed-work scan.
-const lossKindHeld = "held"
-
 // handRefusal is what a hand removal (a person's own destroy of an instance)
 // refuses with: the union of what workspace.ScanInstance found and what the
 // removal rule's checks keep the instance for, as removal.EvaluateHand
@@ -181,7 +177,7 @@ func (r *handRefusal) Text(tty bool) string {
 func (r *handRefusal) JSON() []clidoc.Loss {
 	losses := append(cleanupLosses(r.scan), cleanupWorktreeLosses(r.scan, r.worktrees, r.listed)...)
 	for _, c := range r.verdict.Checks {
-		loss := clidoc.Loss{Kind: lossKindHeld}
+		loss := clidoc.Loss{Kind: string(workspace.LossHeld)}
 		if v, ok := clidoc.Clean(string(c.Name)); ok {
 			loss.Check = v
 		}

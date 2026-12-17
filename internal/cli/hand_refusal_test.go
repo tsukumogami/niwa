@@ -83,7 +83,7 @@ func TestHandRefusalJSONCarriesAHeldLossPerCheck(t *testing.T) {
 	}
 	var held int
 	for _, l := range doc.Losses {
-		if l.Kind != lossKindHeld {
+		if l.Kind != string(workspace.LossHeld) {
 			continue
 		}
 		held++
