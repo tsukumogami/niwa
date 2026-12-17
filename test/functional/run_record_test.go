@@ -336,13 +336,23 @@ func exemptStatus(sr scenarioRecord, selected bool) string {
 //   - in CI, a skip no declaration covers for opts.goos;
 //   - in a full run, an exemption or a declaration whose scenario wasn't
 //     selected, which means it no longer exists under that name;
-//   - an exemption whose RequiredEnv is set and whose scenario didn't run.
+//   - an exemption whose RequiredEnv is set and whose scenario didn't run;
+//   - a run that selected no scenario at all, in any run mode. godog passes
+//     such a run, so a path, line or tag that matches nothing would
+//     otherwise look like a green suite.
 func (r *runRecord) report(w io.Writer, opts reportOptions) []string {
 	getenv := opts.getenv
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
 	var problems []string
+
+	r.mu.Lock()
+	selected := len(r.order)
+	r.mu.Unlock()
+	if selected == 0 {
+		problems = append(problems, "no scenario selected")
+	}
 
 	exempt := map[string]bool{}
 	for _, e := range r.exemptions {
@@ -390,6 +400,44 @@ func (r *runRecord) report(w io.Writer, opts reportOptions) []string {
 		}
 	}
 	return problems
+}
+
+// parseFeaturePaths turns a NIWA_TEST_PATHS value into godog paths. The value
+// is a colon-joined list, and a godog line filter also uses a colon, so a
+// segment made only of digits is the line of the path before it:
+// "features/a.feature:12:features/b.feature" is "features/a.feature:12" and
+// "features/b.feature". Every value without a line parses as a plain split.
+// An empty segment, a line with no path before it and two lines in a row
+// ("a.feature:12:34") are errors naming the value.
+func parseFeaturePaths(value string) ([]string, error) {
+	var paths []string
+	lastWasLine := false
+	for _, seg := range strings.Split(value, ":") {
+		switch {
+		case seg == "":
+			return nil, fmt.Errorf("%q: empty entry; join feature paths with a single ':'", value)
+		case !isDigits(seg):
+			paths = append(paths, seg)
+			lastWasLine = false
+		case len(paths) == 0:
+			return nil, fmt.Errorf("%q: line %s has no feature path before it", value, seg)
+		case lastWasLine:
+			return nil, fmt.Errorf("%q: line %s follows another line; a path takes one line", value, seg)
+		default:
+			paths[len(paths)-1] += ":" + seg
+			lastWasLine = true
+		}
+	}
+	return paths, nil
+}
+
+func isDigits(s string) bool {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // declared reports whether a declaration covers this exact skip.
@@ -740,5 +788,86 @@ func TestRunRecordCanary(t *testing.T) {
 	wantSkip := `skipped: canary.feature: "canary skips": the canary needs nothing it has (not declared)`
 	if strings.TrimRight(out.String(), "\n") != wantSkip {
 		t.Errorf("skip record:\n%s\nwant:\n%s", out.String(), wantSkip)
+	}
+}
+
+// TestParseFeaturePaths covers the NIWA_TEST_PATHS forms in use (a single
+// path and the Makefile's colon-joined lists, which must parse as a plain
+// split), the godog line filter, and each rejected form.
+func TestParseFeaturePaths(t *testing.T) {
+	authority := "features/authority-policy.feature:features/dispatch-authority.feature:features/authority-read.feature:features/authority-gate-contract.feature:features/authority-check.feature:features/authority-check-capture.feature:features/authority-never-wider.feature"
+	mirror := "features/mirror-repair.feature:features/mirror-remote-identity.feature:features/mirror-retention.feature:features/mirror-network-env.feature"
+	cases := []struct {
+		name    string
+		value   string
+		want    []string
+		wantErr string
+	}{
+		{name: "single path", value: "features/install-integration.feature", want: []string{"features/install-integration.feature"}},
+		{name: "authority list", value: authority, want: strings.Split(authority, ":")},
+		{name: "mirror-repair list", value: mirror, want: strings.Split(mirror, ":")},
+		{name: "path and line", value: "features/a.feature:12", want: []string{"features/a.feature:12"}},
+		{name: "line then another path", value: "features/a.feature:12:features/b.feature", want: []string{"features/a.feature:12", "features/b.feature"}},
+		{name: "a line on each path", value: "features/a.feature:12:features/b.feature:7", want: []string{"features/a.feature:12", "features/b.feature:7"}},
+		{name: "empty value", value: "", wantErr: `"": empty entry`},
+		{name: "empty segment", value: "features/a.feature::features/b.feature", wantErr: `"features/a.feature::features/b.feature": empty entry`},
+		{name: "trailing colon", value: "features/a.feature:", wantErr: `"features/a.feature:": empty entry`},
+		{name: "leading line", value: "12:features/a.feature", wantErr: `"12:features/a.feature": line 12 has no feature path before it`},
+		{name: "two lines in a row", value: "a.feature:12:34", wantErr: `"a.feature:12:34": line 34 follows another line`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := parseFeaturePaths(c.value)
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("parseFeaturePaths(%q) = %q, %v; want an error containing %q", c.value, got, err, c.wantErr)
+				}
+				if got != nil {
+					t.Errorf("parseFeaturePaths(%q) returned paths %q with its error", c.value, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseFeaturePaths(%q): %v", c.value, err)
+			}
+			if len(got) != len(c.want) || strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+				t.Errorf("parseFeaturePaths(%q) = %q, want %q", c.value, got, c.want)
+			}
+		})
+	}
+}
+
+// TestNoScenarioSelected checks that a record with nothing selected fails in
+// every run mode, and that one selected scenario, whatever its outcome, is
+// enough to clear it.
+func TestNoScenarioSelected(t *testing.T) {
+	const want = "no scenario selected"
+	has := func(problems []string) bool {
+		for _, p := range problems {
+			if p == want {
+				return true
+			}
+		}
+		return false
+	}
+	modes := []struct {
+		name string
+		opts reportOptions
+	}{
+		{"full", reportOptions{full: true, goos: "linux"}},
+		{"filtered", reportOptions{goos: "linux"}},
+		{"ci", reportOptions{ci: true, goos: "darwin"}},
+	}
+	for _, m := range modes {
+		if problems := newRunRecord(exemptions, expectedSkips).report(io.Discard, m.opts); !has(problems) {
+			t.Errorf("%s run with nothing selected: problems = %q, want %q", m.name, problems, want)
+		}
+		for _, o := range []outcome{outcomePassed, outcomeSkipped, outcomeFailed} {
+			r := newRunRecord(nil, nil)
+			r.record(scenarioKey("features/a.feature", "one"), o, "")
+			if problems := r.report(io.Discard, m.opts); has(problems) {
+				t.Errorf("%s run with one selected scenario (outcome %d): problems = %q, want no %q", m.name, o, problems, want)
+			}
+		}
 	}
 }

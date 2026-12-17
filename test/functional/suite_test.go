@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -315,9 +314,16 @@ func TestFeatures(t *testing.T) {
 	}
 	binPath = absBin
 
+	// NIWA_TEST_PATHS is a colon-joined list of feature files, each of which
+	// may carry a godog line filter (features/a.feature:12). A malformed value
+	// stops the test here, before godog runs a scenario.
 	paths := []string{"features"}
 	if p := os.Getenv("NIWA_TEST_PATHS"); p != "" {
-		paths = strings.Split(p, string(os.PathListSeparator))
+		parsed, err := parseFeaturePaths(p)
+		if err != nil {
+			t.Fatalf("NIWA_TEST_PATHS: %v", err)
+		}
+		paths = parsed
 	}
 
 	// Strict fails a scenario on an undefined or pending step, which godog

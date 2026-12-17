@@ -24,8 +24,9 @@ make test-functional          # full suite
 make test-functional-critical # only @critical scenarios (faster)
 ```
 
-Both targets build the binary first. Set `NIWA_TEST_BINARY` and
-`NIWA_TEST_TAGS` to run the suite directly with `go test` if needed.
+Both targets build the binary first. Set `NIWA_TEST_BINARY`, and
+`NIWA_TEST_TAGS` or `NIWA_TEST_PATHS` (see "Picking scenarios" below), to run
+the suite directly with `go test` if needed.
 
 Two tests run the niwa binary: `TestFeatures` and
 `TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
@@ -49,6 +50,76 @@ The Linux and macOS unit steps in `.github/workflows/test.yml` and the unit
 step of `make test-authority` do this; the functional jobs run the two tests
 with the binary. A new test that runs the binary should get it through
 `functionalBinary(t)` and be added to those `-skip` patterns.
+
+### Picking scenarios
+
+`NIWA_TEST_TAGS` takes a godog tag expression such as `@critical`.
+`NIWA_TEST_PATHS` takes feature files, relative to `test/functional/`, joined
+with `:`. Any file can carry a line number after it, which runs only the
+scenario at that line:
+
+```
+make build-test
+NIWA_TEST_BINARY=$PWD/niwa-test \
+NIWA_TEST_PATHS=features/install-integration.feature:26 \
+go test -v -run TestFeatures ./test/functional/
+```
+
+Because the list and the line share the separator, a segment made only of
+digits is read as the line of the file before it.
+`features/a.feature:12:features/b.feature` runs the scenario at line 12 of
+`a.feature` and all of `b.feature`. The lists the Makefile targets and the
+macOS functional shards pass have no lines, so they split exactly as they
+always have. Three forms are refused before any scenario runs, with a
+`TestFeatures` failure that quotes the value: an empty entry (`a::b`, or a
+leading or trailing `:`), a line with no file before it (`12:a.feature`), and
+two lines in a row (`a.feature:12:34`).
+
+A run whose paths and tags select no scenario at all fails with `no scenario
+selected`. godog on its own passes such a run, so a misspelt tag or a line
+that holds no scenario would otherwise look like a green suite.
+
+### What a run reports
+
+The suite runs godog in strict mode, so an undefined or pending step fails
+its scenario. After the scenarios finish, `TestFeatures` prints two records to
+standard output, unindented so `grep '^exempt:'` and `grep '^skipped:'` find
+them in a `-v` log, and then fails on any problem the records found.
+
+The exemption record has one `exempt:` line for each entry of the
+`exemptions` table in `run_record_test.go`. The table lists the five
+scenarios that need a live agent (the codex CLI and a Codex login, or the
+claude CLI) and may not run on a host without one. Each line gives the
+feature, the scenario, what became of it (`ran`, `skipped`, `pending` or `not
+selected`) and the table's reason, which ends in `runs in:` and the CI job
+that runs it, or `none`. `TestExemptionsHoldExactlyFive` pins the table at
+five entries: adding one is a decision, not a way to make a run pass. An
+exempt scenario can be made mandatory for one job. The Claude integration
+job sets `NIWA_TEST_REQUIRE_CLAUDE=1`, and with it set the claude scenario
+fails the run unless it ran.
+
+The skip record has one `skipped:` line for each reason any other scenario
+skipped for. A skip that the `expectedSkips` table declares for this
+operating system, with the same reason text, ends in `(expected on
+<goos>)`; any other ends in `(not declared)`. With `CI` or `GITHUB_ACTIONS`
+set, an undeclared skip fails the run, so a gate that starts skipping on a
+CI runner where it used to run can't pass quietly. Outside CI the line is
+printed and nothing fails. A full run, with neither `NIWA_TEST_PATHS` nor
+`NIWA_TEST_TAGS` set, also fails on an `exemptions` or `expectedSkips` entry
+whose scenario no longer exists.
+
+A step that can't run on this host skips its scenario with `skipBecause`:
+
+```go
+if _, err := exec.LookPath("hdiutil"); err != nil {
+    return skipBecause("no hdiutil on this host, so no other filesystem can be attached without root")
+}
+```
+
+Pass a string literal saying what's missing. The reason is printed and
+matched against `expectedSkips` word for word, so it must never carry a
+probe's output or an environment value. A skip that CI runners are meant to
+hit needs an `expectedSkips` entry for each operating system it skips on.
 
 ## Structure
 
