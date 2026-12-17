@@ -985,8 +985,8 @@ func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
 			t.Errorf("refusal text lacks %q:\n%s", want, err.Error())
 		}
 	}
-	if strings.Contains(err.Error(), cleanupVerbDiscarded) || strings.Contains(err.Error(), "--"+cleanupDiscardUnpushedFlag) {
-		t.Errorf("refusal text says the work was discarded, or names the waiver without a terminal:\n%s", err.Error())
+	if strings.Contains(err.Error(), cleanupVerbDiscarded) {
+		t.Errorf("refusal text says the work was discarded:\n%s", err.Error())
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 

@@ -1,0 +1,125 @@
+package cli
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/linksource"
+)
+
+// cleanupLineageFixture is the cleanup fixture with tgtAlpha a finished
+// worker manager A dispatched before caller keys.
+func cleanupLineageFixture(t *testing.T) *cleanupFixture {
+	t.Helper()
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedLineageWorker(t, f.root, tgtAlpha, lineageManagerA, lineageManagerADispatch, linksource.Observed)
+	return f
+}
+
+// assertCleanupLineageRefused checks cleanup refused target with word and
+// removed nothing, and that the refusal names the cleanup a person runs and
+// no claude command.
+func assertCleanupLineageRefused(t *testing.T, f *cleanupFixture, out string, err error, target, word string) *workerRefusal {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("cleanup removed %s; want it refused, since cleanup must refuse any other session (another manager's workers, host sessions, a release session); output %s", target, out)
+	}
+	wr, _ := assertCleanupRefused(t, out, err, target, word)
+	assertCleanupKeptAll(t, f, tgtAlpha)
+	if !strings.Contains(wr.Detail, "niwa cleanup "+target) {
+		t.Errorf("refusal %q doesn't name the cleanup a person runs", wr.Detail)
+	}
+	if strings.Contains(wr.Detail, "claude ") {
+		t.Errorf("refusal %q names a claude command", wr.Detail)
+	}
+	return wr
+}
+
+// A manager's caller key places it, and niwa cleanup refuses a worker
+// another manager dispatched, with nothing removed.
+func TestCleanupRefusesASiblingManagersWorker(t *testing.T) {
+	f := cleanupLineageFixture(t)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	withoutAgentVariables(t)
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, lineageManagerB) {
+		t.Errorf("refusal %q doesn't name the calling session %s", wr.Detail, lineageManagerB)
+	}
+}
+
+// A manager dispatched before caller keys cleans up its own finished
+// worker, placed by its Claude Code session record against its old-format
+// mapping and launch record.
+func TestCleanupAKeylessManagerCleansUpItsOwnWorker(t *testing.T) {
+	f := cleanupLineageFixture(t)
+	asKeylessClaude(t, lineageManagerA)
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("manager A couldn't clean up its own worker: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the worker's instance is still there: %v", err)
+	}
+}
+
+// A keyless manager whose record names it is placed as itself, so a worker
+// another manager dispatched is refused.
+func TestCleanupAKeylessManagerIsRefusedAnotherManagersWorker(t *testing.T) {
+	f := cleanupLineageFixture(t)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, "")
+	asKeylessClaude(t, lineageManagerB)
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, lineageManagerB) {
+		t.Errorf("refusal %q doesn't name manager %s", wr.Detail, lineageManagerB)
+	}
+}
+
+// A record can't claim a session that carries a caller key: the mapping's
+// key hash refuses the match, so the caller stays an agent niwa can't
+// identify, and cleanup removes nothing.
+func TestCleanupARecordNamingAKeyedSessionPlacesNobody(t *testing.T) {
+	f := cleanupLineageFixture(t)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	asKeylessClaude(t, lineageManagerB)
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonUnboundSession)
+}
+
+// The unpushed-work refusal names the way out, niwa cleanup
+// --discard-unpushed, as a command a person runs, in the text whether or not
+// a terminal is attached and in the document's detail.
+func TestCleanupUnpushedRefusalNamesTheDiscardAPersonRuns(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	clone := cleanupCloneInto(t, f.inst)
+	writeTestFile(t, filepath.Join(clone, "notes.txt"), "not committed\n")
+	want := "niwa cleanup --" + cleanupDiscardUnpushedFlag + " " + tgtAlpha.sessionID
+
+	_, _, err := f.run(t, tgtAlpha.sessionID)
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "a person") {
+		t.Errorf("refusal text doesn't name %q as what a person runs (where only a person can resolve it, the refusal should say so in those words):\n%v", want, err)
+	}
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+	if !strings.Contains(doc.Detail, want) || !strings.Contains(doc.Detail, "a person") {
+		t.Errorf("document detail %q doesn't name %q as what a person runs (where only a person can resolve it, the refusal should say so in those words)", doc.Detail, want)
+	}
+	if strings.Contains(doc.Detail, "destroyed") {
+		t.Errorf("document detail %q speaks of a destroy, not a cleanup", doc.Detail)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+}
