@@ -57,6 +57,19 @@ func (s *localGitServer) createRepoWithFiles(name string, files map[string]strin
 // symlink rather than a regular file — the hostile shape the composer's
 // O_NOFOLLOW read exists to refuse.
 func (s *localGitServer) createRepoWithSpec(name string, files, symlinks map[string]string) (string, error) {
+	return s.createRepoWithExecutables(name, files, nil, symlinks)
+}
+
+// SourceRepoWithExecutables creates a bare repo named <name>.git carrying
+// committed files, plus files committed with the execute bit (a setup script
+// apply runs, say), and returns its file:// URL.
+func (s *localGitServer) SourceRepoWithExecutables(name string, files, executables map[string]string) (string, error) {
+	return s.createRepoWithExecutables(name, files, executables, nil)
+}
+
+// createRepoWithExecutables is createRepoWithSpec plus files written with
+// mode 0755, which git commits as executable.
+func (s *localGitServer) createRepoWithExecutables(name string, files, executables, symlinks map[string]string) (string, error) {
 	repoPath := filepath.Join(s.root, name+".git")
 	out, err := fixtureGit(s.root, "init", "--bare", repoPath)
 	if err != nil {
@@ -84,6 +97,15 @@ func (s *localGitServer) createRepoWithSpec(name string, files, symlinks map[str
 			return "", fmt.Errorf("creating parent dir for %s: %w", filename, err)
 		}
 		if err = os.WriteFile(targetPath, []byte(content), 0o644); err != nil {
+			return "", fmt.Errorf("writing %s: %w", filename, err)
+		}
+	}
+	for filename, content := range executables {
+		targetPath := filepath.Join(workDir, filename)
+		if err = os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			return "", fmt.Errorf("creating parent dir for %s: %w", filename, err)
+		}
+		if err = os.WriteFile(targetPath, []byte(content), 0o755); err != nil {
 			return "", fmt.Errorf("writing %s: %w", filename, err)
 		}
 	}

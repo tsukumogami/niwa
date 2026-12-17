@@ -647,6 +647,9 @@ Each `losses` entry:
 | `repo` | The repository directory in the instance, or for work in a linked worktree inside the instance that worktree's path there, a branch checked out in one included; absent when its name can't be printed safely, rather than a guess. Each piece of work is listed once, with one exception: a linked worktree niwa can't confirm the scan reads through its repository (for example, its repository is kept or not found, its admin directory doesn't name it back, or one of the git files that link them can't be read safely) is also read as a repository of its own, so the repository's stashes and other repository-wide entries can be listed under the worktree's path as well |
 | `kind` | The unpushed-work scan's own word for what it found, one of the words below |
 | `detail` | The scan's text about it, when there is any. It quotes names from the repository and from the programs the scan asks: the git branch the work is on, remote and default-branch names, a fork's parent repository, the changed entries in a linked worktree, and for a `scan-error` the scan raised itself the git or GitHub error that stopped it. A `scan-error` for a repository or linked worktree niwa couldn't read at all, or for a linked worktree niwa won't remove on its own, carries a fixed sentence instead, unless the scan already raised a `scan-error` under that worktree's path, including one about the repository as a whole when the worktree was read as a repository of its own, which is then the one listed. An `external-wt` detail names the worktree's path outside the instance |
+| `check` | Only on a `held` loss: the name of the removal rule's check that keeps the instance (`hold`, `records`, `repository` or `outside`) |
+| `evidence` | Only on a `held` loss: what that check saw, the text `niwa reap` prints for the same keep after `<check> check: ` |
+| `paths` | Only on a `held` loss: the paths the check names, relative to the instance. Left out when it names none |
 
 `kind` is one of these words:
 
@@ -662,6 +665,7 @@ Each `losses` entry:
 | `stash` | Stash entries |
 | `detached` | A detached HEAD with commits no local branch holds, which fail the same check a branch gets |
 | `external-wt` | A linked worktree outside the instance. Its files survive, but the repository's record of it goes with the instance |
+| `held` | Only in a refusal from `niwa destroy`: a check of the removal rule that `niwa reap` makes too keeps the instance, for work the scan doesn't read (a local tag, an ignored file the workspace marks unique, a file outside every repository, an edit an index flag hides, a commit of a reviewer's in a pull request's clone) or for a record or hold marker. `check`, `evidence` and `paths` say which and what |
 
 `--discard-unpushed` is a yes for whatever the scan finds at the time of the
 call, not only for the losses an earlier refusal listed: work committed
@@ -1285,7 +1289,12 @@ holds that instance's records only.
 | `released` | Every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
 
 `--json` replaces the `Destroyed instance:` line; the other lines destroy
-prints, including a landing path, go where they went before. It covers
+prints, including a landing path, go where they went before. An unforced
+destroy that finds work to keep is a `niwa.refusal/v1` document with reason
+`unpushed-work`: its `losses` list the scan's findings and, for each check of
+the removal rule that keeps the instance (the checks `niwa reap` makes, less
+its session checks), a loss of kind `held` carrying `check`, `evidence` and
+`paths` (see [niwa.cleanup/v1](#niwacleanupv1)). It covers
 destroying one instance only: given with `--workspace`, or at the root of a
 workspace with no instance, it is a usage refusal.
 
@@ -1365,7 +1374,7 @@ or format character, and a flag error with `usage`.
 | `request` | What you asked for, as you gave it, with the keys listed below. Always an object; a value niwa can't print safely is left out |
 | `reason` | A word from the closed set below |
 | `detail` | Human text; not part of the contract |
-| `losses` | `unpushed-work`: what a cleanup would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
+| `losses` | `unpushed-work`: what a cleanup or a destroy would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
 | `session` | `session-unknown`: what niwa knows of the worker it launched, in the session object's shape: `dispatch_id`, `instance_name` and `instance_path`, each left out when it fails its check (see [niwa.dispatch/v1](#niwadispatchv1)) |
@@ -1857,7 +1866,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
-| `unpushed-work` | cleanup | The instance holds unpushed work; the refusal's `losses` lists it |
+| `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |

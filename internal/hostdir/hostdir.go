@@ -72,6 +72,19 @@ func ReleasesDir(home, workspaceRoot string) string {
 	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReleasesDirName)
 }
 
+// ReviewHeadsDirName is the directory under a workspace key directory that
+// holds one review-head record per review instance: the pull-request heads
+// niwa watch fetched into the instance's clone. It lives in niwa's host
+// store, outside the instance, so the session under review can't change it
+// through the instance.
+const ReviewHeadsDirName = "review-heads"
+
+// ReviewHeadsDir is the workspace's review-head directory,
+// ~/.niwa/w-<key>/review-heads.
+func ReviewHeadsDir(home, workspaceRoot string) string {
+	return filepath.Join(WorkspaceDir(home, workspaceRoot), ReviewHeadsDirName)
+}
+
 // RemovalsDir is the workspace's removal record directory,
 // ~/.niwa/w-<key>/removals.
 func RemovalsDir(home, workspaceRoot string) string {

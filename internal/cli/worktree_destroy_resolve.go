@@ -369,12 +369,22 @@ func checkSessionInstance(workspaceRoot string, m workspace.SessionMapping, all 
 // exit 1, so a script can tell "all gone" from "some kept" without parsing
 // stdout.
 //
+// An active record whose worktree directory is confirmed gone is ended
+// first by handleGoneActive, with no verdict and no git call; an unreadable
+// path counts as a refusal. Each other active worktree is judged by the
+// removal rule (worktreeVerdict)
+// and removed through the SweptWorktree the verdict returns, as both git
+// invoker and remover, so what it judged is read again right before the
+// delete. A kept worktree prints its kept line, keeps its record active and
+// counts as a refusal. There is no forced path: a session target with
+// --force is refused before this runs.
+//
 // The instance directory is re-checked immediately before each destroy, which
 // narrows the window between the membership check and the git call without
 // closing it. The record's own fields are validated inside DestroySession,
 // beside the git calls that consume them, which is what actually bounds where
 // teardown can reach.
-func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace.SessionMapping, git worktree.GitInvoker) error {
+func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace.SessionMapping) error {
 	states, err := worktree.ListSessionLifecycleStates(filepath.Join(instanceDir, ".niwa", "sessions"))
 	if err != nil {
 		return fmt.Errorf("niwa: error: listing worktrees of %s: %w", instanceDir, err)
@@ -401,8 +411,29 @@ func destroySessionWorktrees(cmd *cobra.Command, instanceDir string, m workspace
 		if info, statErr := os.Lstat(instanceDir); statErr != nil || !info.IsDir() {
 			return fmt.Errorf("niwa: error: instance %s disappeared during teardown", instanceDir)
 		}
-		state, destroyErr := worktree.DestroySession(cmd.Context(), instanceDir, st.SessionID, false, git,
-			worktree.DiscardingGitWorktreeRemover{Ctx: cmd.Context(), Git: git})
+		// The removal rule judges the worktree first; a kept one stays with
+		// its record active and its kept line printed, and the loop goes on.
+		if verr := worktree.ValidateRecordFields(instanceDir, st.WorktreePath, st.EffectiveBranchName()); verr != nil {
+			refused++
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: error: %s\n", stripControlChars(verr.Error()))
+			continue
+		}
+		switch handleGoneActive(cmd.ErrOrStderr(), instanceDir, st) {
+		case goneEnded:
+			fmt.Fprintf(cmd.OutOrStdout(), "session: destroyed %s (%s) at %s\n",
+				st.SessionID, stripControlChars(st.Repo), stripControlChars(st.WorktreePath))
+			continue
+		case goneKept:
+			refused++
+			continue
+		}
+		swept, done, _ := worktreeVerdict(cmd.ErrOrStderr(), instanceDir, st, recordedFingerprints(st), worktreeVerdictDeadline)
+		if swept == nil {
+			refused++
+			continue
+		}
+		state, destroyErr := worktree.DestroySession(cmd.Context(), instanceDir, st.SessionID, false, swept, swept)
+		done()
 		if destroyErr != nil {
 			refused++
 			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: error: %s\n", stripControlChars(destroyErr.Error()))

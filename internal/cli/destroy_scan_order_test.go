@@ -79,49 +79,35 @@ func TestDestroyScanOrder_AFlaggedRepositoryGetsNoGitCallAndIsListedAsLoss(t *te
 	err := runDestroy(destroyCmd, []string{"alpha"})
 	assertNoMarker(t, marker)
 	assertOnlyConfigReads(t, log, clone)
-	if err == nil || !strings.Contains(err.Error(), "not a terminal") {
-		t.Fatalf("destroy = %v; want it listed as loss and aborted because stdin isn't a terminal", err)
+	if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
+		t.Fatalf("destroy = %v; want it listed as loss and refused", err)
 	}
-	if !strings.Contains(stderr.String(), "core.fsmonitor") {
-		t.Errorf("the scan's listing does not name core.fsmonitor:\n%s", stderr.String())
+	if !strings.Contains(err.Error(), "core.fsmonitor") {
+		t.Errorf("the refusal does not name core.fsmonitor:\n%v\nstderr:\n%s", err, stderr.String())
 	}
 	assertInstancesExist(t, root, "alpha")
 }
 
-func TestDestroyScanOrder_AFlaggedRepositoryAtATerminalGoesOnlyOnAMatch(t *testing.T) {
-	t.Run("a match destroys the instance with the repository in it", func(t *testing.T) {
-		root, clone := destroyScanInstance(t, nil)
-		marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
-		passGit(t, clone, "config", "core.fsmonitor", markerScript(t, marker))
-		stderr := quietDestroyCmd()
-		confirmDestroyAt(t, "alpha")
+// At a terminal the instance name no longer confirms past a flagged
+// repository: the refusal names it and the waiver, and no prompt reads the
+// name, whether it matches or not.
+func TestDestroyScanOrder_AFlaggedRepositoryAtATerminalIsRefusedWhateverIsTyped(t *testing.T) {
+	for _, typed := range []string{"alpha", "not-alpha"} {
+		t.Run(typed, func(t *testing.T) {
+			root, clone := destroyScanInstance(t, nil)
+			marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
+			passGit(t, clone, "config", "core.fsmonitor", markerScript(t, marker))
+			quietDestroyCmd()
+			confirmDestroyAt(t, typed)
 
-		err := runDestroy(destroyCmd, []string{"alpha"})
-		assertNoMarker(t, marker)
-		if err != nil {
-			t.Fatalf("a confirmed destroy: %v\n%s", err, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "core.fsmonitor") {
-			t.Errorf("the destroy went ahead without listing core.fsmonitor as loss first:\n%s", stderr.String())
-		}
-		if _, err := os.Lstat(filepath.Join(root, "alpha")); !os.IsNotExist(err) {
-			t.Errorf("the instance is still there after a confirmed destroy: %v", err)
-		}
-	})
-	t.Run("a mismatch keeps it", func(t *testing.T) {
-		root, clone := destroyScanInstance(t, nil)
-		marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
-		passGit(t, clone, "config", "core.fsmonitor", markerScript(t, marker))
-		stderr := quietDestroyCmd()
-		confirmDestroyAt(t, "not-alpha")
-
-		err := runDestroy(destroyCmd, []string{"alpha"})
-		assertNoMarker(t, marker)
-		if err == nil || !strings.Contains(err.Error(), "did not match") {
-			t.Fatalf("destroy = %v; want the confirmation asked and refused on a mismatch\n%s", err, stderr.String())
-		}
-		assertInstancesExist(t, root, "alpha")
-	})
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			assertNoMarker(t, marker)
+			if err == nil || !strings.Contains(err.Error(), "core.fsmonitor") || !strings.Contains(err.Error(), "--force destroys the instance anyway") {
+				t.Fatalf("destroy = %v; want a refusal naming core.fsmonitor and the waiver", err)
+			}
+			assertInstancesExist(t, root, "alpha")
+		})
+	}
 }
 
 // plantBeforeFirstStatus puts a git on PATH that logs each call and, on the

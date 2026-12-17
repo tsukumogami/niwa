@@ -76,6 +76,12 @@ const (
 	// repo's .git/worktrees/ will be removed when the instance is
 	// wiped, leaving it orphaned-as-a-worktree.
 	LossExternalWorktree LossKind = "external-wt"
+
+	// LossHeld: a keeping check of the removal rule, such as a hold marker
+	// or a running session, rather than a finding of this scan. The scan
+	// never reports it; a hand removal's refusal does, so it is listed here
+	// with every other word a refusal's loss kind can carry.
+	LossHeld LossKind = "held"
 )
 
 // Loss is one finding for one ref-or-state in one repo.

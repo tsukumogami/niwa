@@ -251,12 +251,24 @@ a file with a second hard link (another path to the same bytes) all refuse
 with `environment-unusable`. Only the execute bit is compared, not the whole
 mode, since the umask apply runs under decides the rest.
 
-The comparison holds at the moment it runs. Claude Code reads the tree when the
-worker starts, a moment later, and nothing locks the tree in between, so a
-process that can still write the instance at that point could change it after
-the check passed. Resume launches a worker that isn't running, and retask
-checks again after its stop for that reason; a process the worker left behind
-is the case the check can't rule out.
+The comparison holds at the moment it runs, and nothing locks the tree after
+it. The agent reads the tree when the worker starts, a moment later, and may
+read a skill's text only when the skill is used, so a process that can write
+the instance can change the tree after the check passed: before the worker
+starts, or while it runs. Resume launches a worker that isn't running, and
+retask checks again after its stop for that reason; a process the worker left
+behind is the case the check can't rule out.
+
+niwa can't close that gap. The worker runs as you, so any place niwa could put
+a tree for it to read, in the instance or outside it, is one the worker or a
+process it started can write, and a file niwa made read-only the same user can
+make writable again. Extracting a fresh tree for each launch doesn't help
+either, since a retask wake reuses the path the first launch loaded. Only
+isolation from outside, such as a separate user or a sandbox that denies the
+worker writes to the tree, keeps a process the worker started from changing
+it. What the check does guarantee is that a tree changed before the launch is
+refused, so a change has to happen in that short window, or during the
+session, to reach the agent.
 
 The message names what differs, the first three paths and a count of the rest, for
 example:
@@ -305,7 +317,8 @@ and the message says the worker was stopped. niwa's own copy lives in the
 instance, so a resume of a destroyed instance is refused the same way.
 
 A Codex worker and a `niwa watch` review session get no declared plugins and
-aren't refused over them.
+aren't refused over them. A Codex worker does read niwa's own plugin, and a
+Codex dispatch checks it; see the next section.
 
 Turning the setting on doesn't undo what niwa wrote before. Trusted-folder
 entries and plugin records from earlier runs stay where they are, and the
@@ -333,6 +346,48 @@ create and dispatch, is the sign you haven't done it yet.
 The workspace root's own settings document follows `workspace.toml` alone, as
 its other settings do. Set only in the overlay, the setting covers every
 instance but not the document at the workspace root.
+
+## niwa's own plugin and a Codex worker
+
+Apply delivers niwa's own plugin to Codex in every instance, whatever
+`leave_user_config` says. It extracts the tree at `.niwa/plugin/niwa`, the same
+tree a Claude Code worker gets above, and places a link to it at
+`.codex/skills/niwa` at the instance root, which is where a Codex worker
+started there reads its skills. So a Codex worker reads the same tree a worker
+can write.
+
+A Codex dispatch checks that delivery just before it starts `codex`, after
+every other step dispatch takes, so as little time as possible passes between
+the check and the launch:
+
+- `.codex/skills/niwa` has to be the link apply places, leading to niwa's own
+  tree in the instance. A real directory there, or a link that leads anywhere
+  else, is refused, even when what it leads to holds the right files, since
+  nothing vouches for that tree when Codex reads it. Where apply couldn't make
+  a link and copied the tree instead, that copy is refused the same way.
+- The tree the link leads to gets the comparison above with the tree the
+  running niwa carries, file for file.
+
+A refusal has the reason `environment-unusable`, starts with
+`niwa: error: niwa's own plugin:`, names what differs, and says that `niwa
+apply` in the instance puts niwa's copy back. For example:
+
+```text
+niwa: error: niwa's own plugin: plugin "niwa": its copy "/path/to/instance/.niwa/plugin/niwa" differs from niwa's own plugin as this niwa carries it: skills/migrate-config/SKILL.md was changed. Something changed it after apply placed it there, or a different niwa placed it; niwa apply in the instance puts niwa's own copy back
+```
+
+The dispatch removes the instance it created, and `codex` isn't started. An
+instance with nothing at `.codex/skills/niwa` passes, since Codex then reads no
+copy of niwa's plugin from it. A Claude Code dispatch doesn't read this link
+and isn't refused over it.
+
+The check is dispatch's alone. niwa doesn't resume or retask a Codex worker,
+so what comes after a dispatch, `codex resume` with the id dispatch prints or a
+`codex` you start in the instance yourself, is started by you, and nothing
+checks the tree before it reads it. If you aren't sure what the tree holds, run
+`niwa apply` in the instance first: apply puts niwa's copy back when it
+differs. The limits above hold here too: the check covers the tree as it is
+when it runs, not what a process the worker left behind does to it after.
 
 ## Trust the directories as code
 

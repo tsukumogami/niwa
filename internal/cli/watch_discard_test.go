@@ -519,6 +519,11 @@ func TestWatchDiscard_APRCloneHoldingThePRHeadDoesNotKeepTheInstance(t *testing.
 		t.Fatal(err)
 	}
 	writePRClone(t, rec.InstancePath)
+	// The clone's commit is the PR head the stage recorded before its fetch.
+	head := strings.TrimSpace(passGitOut(t, filepath.Join(rec.InstancePath, watch.DefaultCloneRelDir), "rev-parse", "HEAD"))
+	if err := recordReviewHead(d.root, rec.InstancePath, head); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := runDiscard(t, "github", true, "")
 	if err != nil {

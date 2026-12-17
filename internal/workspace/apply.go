@@ -3324,6 +3324,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		// worktree is non-fatal — warn, forward-carry its prior entries (it is
 		// live), and move on rather than failing the whole apply.
 		var setup SetupResult
+		var delivered []string
 		written, refreshErr := ApplyToWorktree(
 			in.cfg, in.configDir, in.instanceRoot, wtPath, group, s.Repo,
 			s.Purpose, s.EffectiveBranchName(),
@@ -3338,6 +3339,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 				Reporter:               a.Reporter,
 				Redactor:               in.redactor,
 				Setup:                  &setup,
+				DeliveredSkills:        &delivered,
 				GlobalEnvExamplePolicy: in.globalEnvExamplePolicy,
 				GlobalEnvOutput:        in.globalEnvOutput,
 				DeveloperHome:          a.DeveloperHome,
@@ -3368,6 +3370,17 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		}
 		if worktreeSetupFailed && in.setupIncomplete != nil {
 			*in.setupIncomplete = append(*in.setupIncomplete, worktreeSetupLocation(s.Repo, wtPath))
+		}
+
+		// The written paths reach the worktree's removal verdict through
+		// managed_files below. The delivered plugin skills don't (a link or a
+		// copied tree isn't hashed as a file there), so the worktree's own
+		// record is refreshed for them, and only them. A failure leaves the
+		// record as it was, which can only keep the worktree at removal.
+		if len(delivered) > 0 {
+			if err := worktree.RefreshIgnoredBaseline(context.Background(), sessionsDir, s.SessionID, wtPath, delivered, worktree.StdGitInvoker{}); err != nil {
+				a.Reporter.DeferWarn("could not update the recorded ignored files of worktree %s (repo %s): %v", wtPath, s.Repo, err)
+			}
 		}
 
 		for _, p := range written {

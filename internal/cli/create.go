@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -277,6 +278,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// be removed is only warned about.
 	if err := release.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the release file a removed instance %s left couldn't be removed: %v\n", instanceName, err)
+	}
+	if err := reviewhead.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the review-head record a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
 
 	// Wire the plugin auto-installer so the rank-2 overlay notice

@@ -183,12 +183,12 @@ var reasons = []Reason{
 	// Stop and cleanup.
 	{"short-id-shared", "Another listed session shares the short id the stop or the removal would use."},
 
-	// Cleanup.
+	// Cleanup, and destroy for unpushed-work.
 	{"session-running", "The session is still running; stop it first with niwa stop."},
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
-	{"unpushed-work", "The instance holds unpushed work; the refusal's losses lists it."},
+	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it."},
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
