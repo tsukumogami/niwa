@@ -62,6 +62,8 @@ docs updated alongside the behaviour they describe.
 
 **Goal**: Every functional run prints a skip record that names each skipped scenario with a fixed reason and says whether that skip is declared for the host's operating system. With `CI` set, a skip that isn't declared fails the run by name. A full-suite run (neither `NIWA_TEST_PATHS` nor `NIWA_TEST_TAGS` set) fails on a stale exemption or declared-skip entry. The Claude integration step fails if its exempt scenario didn't run. The macOS watch-schedule cron scenario skips with a reason on any host that isn't Linux, and that skip is declared for darwin, so no macOS shard reports it pending.
 
+What step 1 landed and this step builds on: the run record in `run_record_test.go` already records each scenario's outcome and the reason a `skipBecause` error carries, and prints the five `exempt:` lines; the cron scenario's gate already returns `skipBecause("the cron scheduler driver runs only on linux")` off Linux, so here it needs only its darwin declaration. The skip record and the declaration table go beside the exemption table in the same file. Skips that still carry no fixed reason include the bare `godog.ErrSkip` in `authority_contract_steps_test.go` (added on main after scoping) and the Codex gates that wrap a probe's text; each moves to `skipBecause` with a fixed reason. The macOS functional shards pass `NIWA_TEST_PATHS`, so the stale-entry checks run only in the full Linux job there. In `.github/workflows/test.yml`, the tool installs in the functional jobs go through `./.github/actions/ci-download` and `retry-download.sh` (niwa#956) and stay exactly as they are; this step only adds what the CI run needs to read (for example `CI` or `NIWA_TEST_REQUIRE_CLAUDE` on the job that runs the Claude integration target) and adds no tool download.
+
 **Acceptance Criteria**:
 
 - [ ] A run in which a non-exempt scenario skips prints a line starting `skipped:` with the feature file, the scenario name and a non-empty reason, ending in `(expected on <goos>)` when a declaration covers it and `(not declared)` otherwise.
@@ -78,7 +80,7 @@ docs updated alongside the behaviour they describe.
 
 **Dependencies**: Step 1
 
-**Files**: `test/functional/run_record_test.go`, `test/functional/suite_test.go`, `test/functional/watch_schedule_steps_test.go`, `test/functional/codex_agent_steps_test.go`, `test/functional/launch_environment_steps_test.go`, `test/functional/session_message_steps_test.go`, `test/functional/reap_config_steps_test.go`, `test/functional/session_vet_steps_test.go`, `.github/workflows/test.yml`
+**Files**: `test/functional/run_record_test.go`, `test/functional/suite_test.go`, `test/functional/watch_schedule_steps_test.go`, `test/functional/codex_agent_steps_test.go`, `test/functional/launch_environment_steps_test.go`, `test/functional/session_message_steps_test.go`, `test/functional/reap_config_steps_test.go`, `test/functional/session_vet_steps_test.go`, `test/functional/authority_contract_steps_test.go`, `.github/workflows/test.yml`
 
 ### Step 3: a test run without the niwa binary fails with "no functional scenario ran" unless a unit caller opts out
 
