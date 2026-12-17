@@ -82,9 +82,32 @@ What step 1 landed and this step builds on: the run record in `run_record_test.g
 
 **Files**: `test/functional/run_record_test.go`, `test/functional/suite_test.go`, `test/functional/watch_schedule_steps_test.go`, `test/functional/codex_agent_steps_test.go`, `test/functional/launch_environment_steps_test.go`, `test/functional/session_message_steps_test.go`, `test/functional/reap_config_steps_test.go`, `test/functional/session_vet_steps_test.go`, `test/functional/authority_contract_steps_test.go`, `.github/workflows/test.yml`
 
-### Step 3: a test run without the niwa binary fails with "no functional scenario ran" unless a unit caller opts out
+### Step 3: a test run without the niwa binary fails in CI with "no functional scenario ran" and says "functional suite not run" elsewhere
 
-TestFeatures and the direct dispatch test fail when the binary is unset, and the Makefile and CI unit steps opt out and print "functional suite not run".
+**Goal**: The functional package can no longer pass quietly without its binary. With `NIWA_TEST_BINARY` unset, `TestFeatures` and `TestDispatchAuthorityRefusalExitsNonZeroDirect` fail when `CI` or `GITHUB_ACTIONS` is set (the existing `runningInCI()`), with a message containing `no functional scenario ran` that names `make test-functional`. Without either variable they print the line `functional suite not run: NIWA_TEST_BINARY unset` and skip; never a bare passing line. With the binary set, nothing about either test changes. There is no opt-out variable.
+
+What steps 1 and 2 landed and this step builds on: `TestFeatures` in `suite_test.go` already runs strict mode and reports the run record after the suite; today both binary tests call `t.Skip("NIWA_TEST_BINARY not set; run via 'make test-functional'")` (`suite_test.go`, `dispatch_authority_direct_test.go`). `runningInCI()` lives in `steps_test.go`.
+
+The callers that run the package with no binary and must keep passing: the Linux job's `go test -race -timeout 20m ./...` and the macOS unit shard that runs every package but `internal/cli` (`xargs go test -race ...`), both in `.github/workflows/test.yml` and both with `CI` set on hosted runners; `make test` (`go test ./...`); and `make test-authority`'s unit step, whose `-run '$(AUTHORITY_UNIT_TESTS)'` matches `TestDispatchAuthorityRefusalExitsNonZeroDirect` through `Authority`. The two CI commands and the `test-authority` unit step leave the two binary tests out by name with `-skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$'` (go.mod's Go 1.26 supports `-skip`) and echo `functional suite not run: covered by the functional job` (or `by the TestFeatures line below` for `test-authority`) so the line reaches the log, since a passing package's output is hidden without `-v`. `make test` runs locally without `CI` and needs no change; if it ever runs with `CI` set it fails, which is the point. The functional jobs, the Claude integration target and every `make test-functional*` target set the binary and are untouched. The `niwa#956` install steps (`ci-download`, `retry-download.sh`) in `test.yml` stay exactly as they are. The local verification map's default `go test -race -timeout 20m ./...` (`.claude/shirabe-extensions/work-on.md` and `verification-map.json`) runs without `CI` and keeps passing on the skip line; confirm, don't change.
+
+This step follows the coordinator's 2026-12-17 ruling, which amends the PRD's R10, R11 and package-run criterion and the design's Decision 2 in the same pull request: the failure belongs in CI, and a developer host without the binary gets an explicit skip line rather than a red check it can't clear.
+
+**Acceptance Criteria**:
+
+- [ ] With `NIWA_TEST_BINARY` unset and `CI=true`, `go test ./test/functional/` exits non-zero, its output contains `no functional scenario ran` and names `make test-functional`, and no `ok` line is printed for the package. The same holds with `GITHUB_ACTIONS=true` and `CI` unset.
+- [ ] With `NIWA_TEST_BINARY`, `CI` and `GITHUB_ACTIONS` all unset, `go test -v ./test/functional/` exits zero and prints `functional suite not run: NIWA_TEST_BINARY unset` from `TestFeatures` and from `TestDispatchAuthorityRefusalExitsNonZeroDirect`, each reported as skipped, not passed.
+- [ ] With `CI=true` and `NIWA_TEST_BINARY` unset, `go test -run TestDispatchAuthorityRefusalExitsNonZeroDirect ./test/functional/` exits non-zero with `no functional scenario ran`.
+- [ ] With the binary set, `TestFeatures` and the direct test behave as before whether or not `CI` is set: the run record, strict mode and every step 2 check are unchanged.
+- [ ] A `-run` that selects only unit tests (for example `go test -run TestSkipRecord ./test/functional/` with `CI=true` and no binary) exits zero.
+- [ ] With `CI=true` and no binary, the Linux unit command, the macOS non-cli unit shard command and `make test-authority`'s unit step each exit zero and print a line containing `functional suite not run`; each still runs `TestCI_AuthorityRunsWithoutKoto` and the authority unit tests in the package.
+- [ ] `make test` without `CI` exits zero and prints no `ok` line for `test/functional` that hides an unrun suite (`-v` shows the skip line).
+- [ ] The Linux unit and functional jobs and all four macOS unit and functional shards pass on the pull request, and the Linux unit step's log shows the `functional suite not run` line.
+
+**Check**: With `CI`, `GITHUB_ACTIONS` and `NIWA_TEST_BINARY` unset, run `go test -v ./test/functional/` and see both binary tests skip with `functional suite not run: NIWA_TEST_BINARY unset` and an exit of zero. Run `CI=true go test ./test/functional/` and see it exit non-zero with `no functional scenario ran` and no `ok` line. Run the Linux unit command from `test.yml` with `CI=true` and see it pass and print `functional suite not run`. On the pull request, confirm the Linux unit step and the macOS non-cli unit shard pass and show the line.
+
+**Dependencies**: Step 1
+
+**Files**: `test/functional/suite_test.go`, `test/functional/dispatch_authority_direct_test.go`, `Makefile`, `.github/workflows/test.yml`, `docs/guides/functional-testing.md`
 
 ### Step 4: NIWA_TEST_PATHS runs a single scenario by path:line and a selection of zero scenarios fails
 
