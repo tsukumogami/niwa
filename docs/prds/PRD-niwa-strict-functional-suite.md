@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   niwa's functional suite reports green when some of its scenarios never ran.
   Undefined and pending steps leave their scenarios unrun without failing the
@@ -23,7 +23,7 @@ source_issue: 305
 
 ## Status
 
-In Progress
+Done
 
 This PRD owns the requirements for making a green functional run mean that
 every scenario meant to run did run. It closes its brief's two open
