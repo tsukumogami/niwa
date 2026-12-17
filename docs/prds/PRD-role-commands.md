@@ -15,7 +15,8 @@ goals: |
   from a protected machine setting. --help on a gated command never asks, overlays can add roles
   only from commands the base config marks liftable, no role ever overrides a
   deny rule, and niwa authority check shows each held role and what it lifts.
-upstream: docs/briefs/BRIEF-role-commands.md
+absorbed:
+  - docs/briefs/BRIEF-role-commands.md
 source_issue: 1143
 ---
 
@@ -24,6 +25,25 @@ source_issue: 1143
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-role-commands](docs/briefs/BRIEF-role-commands.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The brief framed this as a coupling problem: the gate lets a session past an ask
+only through a forge authority, so workspace upkeep rides on release power, and
+a session niwa didn't dispatch can hold nothing, leaving the owner to answer the
+same prompt by hand after every restart. The outcome it set: an owner gives a
+session a named job that answers a short, exact list of asks without release
+power, a host upkeep session keeps that job across restarts, `--help` stops
+asking, an overlay can add a job for its own fleet, and anyone can see what a
+session holds. Its five journeys, the host correspondent, the release session's
+CI follow-up, the coordinator with an overlay role, the owner checking a
+session, and the worker reading help, are the User Stories below; the two it
+could not promise in full, re-applying the workspace and re-running CI jobs,
+are the Known Limitations. Its boundary, which keeps release publishing per
+dispatch and leaves lineage verbs, the interpreter-write gap and the config
+migration to other work, is the Out of Scope list below.
 
 ## Problem Statement
 
