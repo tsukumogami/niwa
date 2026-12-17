@@ -193,6 +193,20 @@ func TestGateHookRunLookupOnlyBareGh(t *testing.T) {
 		// A {NAME}> redirect assigns the fd number to NAME.
 		"true {HOME}>/dev/null; gh run rerun 123 -R o/r",
 		"gh run rerun 123 -R o/r {HOME}>/dev/null",
+		// A write redirect runs before gh starts: truncating .git/HEAD in
+		// a nested repository sends git to the one around it.
+		"gh workflow run publish.yml > .git/HEAD",
+		"gh run rerun 123 -R o/r > out.txt 2>&1",
+		"gh run rerun 123 -R o/r >> out.txt",
+		"gh run rerun 123 -R o/r 2> err.txt",
+		"gh workflow run publish.yml > .git/commondir",
+		// zsh expands a brace range whose dots are quoted: -{R'..'R} is -R.
+		"gh workflow run publish.yml -{R'..'R} o/B",
+		"gh run rerun 123 -R {owner}/r",
+		// A word mixing quoted and unquoted parts.
+		"gh run rerun 123 -R o/'r'",
+		// A comment.
+		"gh run rerun 123 -R o/r # again",
 	} {
 		resetGHCalls(t)
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
@@ -200,10 +214,11 @@ func TestGateHookRunLookupOnlyBareGh(t *testing.T) {
 			t.Errorf("%s: gh was called: %q", c, calls)
 		}
 	}
-	// A bare gh command with plain redirects and quoted literals is still
-	// looked up.
+	// A bare gh command with fd duplicates, /dev/null and whole quoted
+	// literals is still looked up.
 	for _, c := range []string{
-		"gh run rerun 123 -R o/r > out.txt 2>&1",
+		"gh run rerun 123 -R o/r > /dev/null 2>&1",
+		"gh api -X POST repos/{owner}/{repo}/actions/runs/123/rerun",
 		"gh run rerun 123 -R 'o/r'",
 		`gh run rerun "123" --repo o/r`,
 	} {
