@@ -60,3 +60,28 @@ func TestDestroyWorkspaceRemovesTheLedgerDirectory(t *testing.T) {
 		t.Errorf("the ledger directory survived: %v", err)
 	}
 }
+
+// DestroyWorkspace removes the held on-reap failure counts with the
+// workspace: the session records they belong to were under the root.
+func TestDestroyWorkspaceRemovesHeldOnReapCounts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := destroySetupWorkspace(t)
+	dir := filepath.Join(hostdir.WorkspaceDir(home, root), hostdir.OnReapFailuresDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "11111111-1111-1111-1111-111111111111"), []byte("3 2026-01-01T00:00:00Z\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := DestroyWorkspace(root, DestroyWorkspaceOpts{Home: home}); err != nil {
+		t.Fatalf("DestroyWorkspace: %v", err)
+	}
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Errorf("the held on-reap counts survived: %v", err)
+	}
+	if _, err := os.Lstat(hostdir.WorkspaceDir(home, root)); !os.IsNotExist(err) {
+		t.Errorf("the key directory survived with nothing left in it: %v", err)
+	}
+}

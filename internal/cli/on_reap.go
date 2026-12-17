@@ -35,8 +35,13 @@ import (
 //
 // A run never changes the outcome of the step it runs in. A failure, a
 // timeout or a skip prints one warning line and keeps the session's mapping,
-// so the next reap that finds the session gone runs the command again; after
-// onReapFailureLimit failed runs the mapping is dropped with a final warning.
+// so the next reap that finds the session gone runs the command again. Only a
+// run that started and failed counts toward onReapFailureLimit: a skip (no
+// time left, a key that isn't a plain identifier, a configuration that can't
+// be read, a shell that couldn't be started) leaves the count as it was, so a
+// mapping dropped at the limit is always one whose command ran and failed
+// that many times. After onReapFailureLimit such runs the mapping is dropped
+// with a final warning.
 // When the mapping can't be written back, the raised count is held in the
 // workspace's host directory instead (heldOnReapFailures), so a command that
 // keeps failing still reaches the limit. A held count belongs to the mapping
@@ -47,8 +52,9 @@ const (
 	// onReapHeldCountDir is the directory, under the workspace's host
 	// directory (~/.niwa/w-<key>), that holds a failure count the mapping
 	// store couldn't take: one file per session id, holding the count in
-	// decimal and the Created time of the mapping it was held for.
-	onReapHeldCountDir = "on-reap-failures"
+	// decimal and the Created time of the mapping it was held for. niwa
+	// destroy --workspace removes it with the root.
+	onReapHeldCountDir = hostdir.OnReapFailuresDirName
 
 	// onReapFailureLimit is the failed run that drops a mapping: it is kept
 	// through the first nine and dropped, with a final warning, on the tenth.
@@ -124,6 +130,9 @@ type onReapStep struct {
 	// deadline, when set, is the end of the pass the step runs within; no
 	// run gets time past it, whatever is left of the step's own budget.
 	deadline time.Time
+	// deadlineReason is what a run skipped at deadline says ran out; empty
+	// reads as the pass's time.
+	deadlineReason string
 }
 
 func newOnReapStep(workspaceRoot string, out io.Writer) *onReapStep {
@@ -165,30 +174,54 @@ func (s *onReapStep) warn(sessionID, reason string) {
 		scrubOnReapText(sessionID, 80), scrubOnReapText(reason, maxOnReapReasonBytes))
 }
 
-// run runs the command for one removed session and reports whether it
-// succeeded. A workspace that declares no command succeeds without running
-// anything. Anything else that keeps the command from succeeding has printed
-// its warning line by the time this returns false.
-func (s *onReapStep) run(r removedSession) bool {
+// onReapOutcome is how one on-reap run went, as settle needs to know it.
+type onReapOutcome int
+
+const (
+	// onReapSucceeded: the command ran and exited 0, or the workspace
+	// declares no command.
+	onReapSucceeded onReapOutcome = iota
+	// onReapFailed: the command started and didn't succeed: a non-zero exit,
+	// or a kill at the end of its own full configured timeout. Only this
+	// outcome counts toward onReapFailureLimit.
+	onReapFailed
+	// onReapNotStarted: the command never started, so nothing about it
+	// failed: no time was left, a value it would be given isn't a plain
+	// identifier, the configuration couldn't be read, or the shell couldn't
+	// be started. The failure count stays as it was.
+	onReapNotStarted
+	// onReapCutShort: the command started, but the time it was given was
+	// less than its configured timeout (the step's budget or the pass's
+	// deadline was nearer), and it was killed when that shorter time ran
+	// out. niwa's clock stopped it, not its own timeout, so it says nothing
+	// about the command and the failure count stays as it was.
+	onReapCutShort
+)
+
+// run runs the command for one removed session and reports how it went. A
+// workspace that declares no command succeeds without running anything.
+// Anything else that keeps the command from succeeding has printed its
+// warning line by the time this returns.
+func (s *onReapStep) run(r removedSession) onReapOutcome {
 	s.load()
 	if s.cfgErr != nil {
 		s.warn(r.SessionID, fmt.Sprintf("could not read [session.on_reap] from %s: %v", workspaceConfigPath(s.workspaceRoot), s.cfgErr))
-		return false
+		return onReapNotStarted
 	}
 	command := strings.TrimSpace(s.cfg.Command)
 	if command == "" {
-		return true
+		return onReapSucceeded
 	}
 	// Both values reach the command's environment, and a command is free to
 	// put them on a command line of its own, so each is checked here, at
 	// reap, whatever was checked when it was written.
 	if !validReapKey(r.ReapKey) {
 		s.warn(r.SessionID, "its reap key is not a plain identifier, so the command was not run")
-		return false
+		return onReapNotStarted
 	}
 	if !validReapKey(r.SessionID) {
 		s.warn(r.SessionID, "its session id is not a plain identifier, so the command was not run")
-		return false
+		return onReapNotStarted
 	}
 
 	if s.started.IsZero() {
@@ -197,31 +230,45 @@ func (s *onReapStep) run(r removedSession) bool {
 	remaining := onReapStepBudget - time.Since(s.started)
 	if remaining <= 0 {
 		s.warn(r.SessionID, fmt.Sprintf("skipped: this step's %s on-reap budget is spent; a later reap runs it", onReapStepBudget))
-		return false
+		return onReapNotStarted
 	}
+	// limiter names what bounds remaining, for the warning of a run that
+	// limit cuts short.
+	limiter := fmt.Sprintf("this step's %s on-reap budget ran out", onReapStepBudget)
 	if !s.deadline.IsZero() {
+		what := s.deadlineReason
+		if what == "" {
+			what = "the pass's time ran out"
+		}
 		left := time.Until(s.deadline)
 		if left <= 0 {
-			s.warn(r.SessionID, "skipped: the pass's time ran out; a later reap runs it")
-			return false
+			s.warn(r.SessionID, "skipped: "+what+"; a later reap runs it")
+			return onReapNotStarted
 		}
 		if left < remaining {
 			remaining = left
+			limiter = what
 		}
 	}
 	timeout := s.cfg.TimeoutDuration()
+	// cutBy is empty when the command gets its whole configured timeout; a
+	// kill then is its own timeout and counts. Otherwise it names the limit
+	// that shortened the run, and a kill is that limit's, not the command's.
+	cutBy := ""
 	if timeout > remaining {
 		timeout = remaining
+		cutBy = limiter
 	}
 
-	if reason := s.exec(command, timeout, r); reason != "" {
+	outcome, reason := s.exec(command, timeout, cutBy, r)
+	if outcome != onReapSucceeded {
 		s.warn(r.SessionID, reason)
-		return false
 	}
-	return true
+	return outcome
 }
 
-// exec runs command once and returns "" on success or the reason it failed.
+// exec runs command once and returns its outcome, with the reason when it
+// didn't succeed.
 //
 // The command runs under sh -c from the workspace root, in its own process
 // group, with stdin at /dev/null. On timeout the whole group is killed. Its
@@ -233,7 +280,11 @@ func (s *onReapStep) run(r removedSession) bool {
 // so the warning can quote its last line. cmd.WaitDelay stops Wait from
 // waiting on a pipe a grandchild still holds, including one that left the
 // group with setsid and so outlived the kill.
-func (s *onReapStep) exec(command string, timeout time.Duration, r removedSession) string {
+//
+// cutBy is empty when timeout is the command's whole configured timeout, and
+// otherwise names the step budget or pass deadline that shortened it: a kill
+// at a shortened timeout is onReapCutShort, not onReapFailed.
+func (s *onReapStep) exec(command string, timeout time.Duration, cutBy string, r removedSession) (onReapOutcome, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -253,24 +304,30 @@ func (s *onReapStep) exec(command string, timeout time.Duration, r removedSessio
 	}
 	cmd.WaitDelay = onReapWaitDelay
 
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		// No process, so nothing ran and nothing failed: the count stays.
+		return onReapNotStarted, fmt.Sprintf("could not start: %v; a later reap runs it", err)
+	}
+	err := cmd.Wait()
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
-		return ""
+		return onReapSucceeded, ""
+	case ctx.Err() != nil && cutBy != "":
+		return onReapCutShort, fmt.Sprintf("cut short after %s, before its own timeout, because %s; not counted as a failure; a later reap runs it again", timeout, cutBy)
 	case ctx.Err() != nil:
-		return fmt.Sprintf("timed out after %s", timeout)
+		return onReapFailed, fmt.Sprintf("timed out after %s", timeout)
 	case errors.Is(err, exec.ErrWaitDelay):
 		// The shell exited 0 and something it started kept a pipe open.
-		return ""
+		return onReapSucceeded, ""
 	case errors.As(err, &exitErr):
 		reason := fmt.Sprintf("exited with status %d", exitErr.ExitCode())
 		if line := lastLine(stderr.String()); line != "" {
 			reason += ": " + line
 		}
-		return reason
+		return onReapFailed, reason
 	default:
-		return fmt.Sprintf("could not start: %v", err)
+		return onReapFailed, fmt.Sprintf("failed: %v", err)
 	}
 }
 
@@ -305,8 +362,9 @@ func onReapEnv(declared []string, r removedSession, commandPATH string) []string
 }
 
 // settle runs the command for a removed session's mapping and settles the
-// mapping: deleted when the run succeeds, kept with its failure count raised
-// when it doesn't, and dropped with a final warning once the count reaches
+// mapping: deleted when the run succeeds, kept as it is when the command
+// never started, kept with its failure count raised when it started and
+// failed, and dropped with a final warning once that count reaches
 // onReapFailureLimit.
 //
 // A mapping already at the limit, which an earlier settle gave up on but
@@ -332,7 +390,7 @@ func (s *onReapStep) pastOnReapLimit(m workspace.SessionMapping) bool {
 func (s *onReapStep) giveUp(m workspace.SessionMapping) {
 	sessionID := m.SessionID
 	if err := workspace.DeleteSessionMapping(s.workspaceRoot, sessionID); err != nil {
-		s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; could not drop its session record, so later reaps only retry the removal", onReapFailureLimit))
+		s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; its command ran each time and never succeeded; could not drop its session record, so later reaps only retry the removal", onReapFailureLimit))
 		fmt.Fprintf(s.out, "niwa: warning: deleting session mapping %s: %s\n",
 			scrubOnReapText(sessionID, 80), scrubOnReapText(err.Error(), 400))
 		m.OnReapFailures = onReapFailureLimit
@@ -342,23 +400,30 @@ func (s *onReapStep) giveUp(m workspace.SessionMapping) {
 		}
 		return
 	}
-	s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; dropped its session record", onReapFailureLimit))
+	s.warn(sessionID, fmt.Sprintf("gave up after %d failed runs; its command ran each time and never succeeded; dropped its session record", onReapFailureLimit))
 	s.dropHeldOnReapFailures(sessionID)
 	s.removeLaunchNotes(sessionID)
 }
 
 // settleMapping settles a removed session's mapping once settle knows how
-// its on-reap run went: deleted when ran is true, kept with its failure count
-// raised when it isn't, and dropped with a final warning once the count
-// reaches onReapFailureLimit.
+// its on-reap run went: deleted when it succeeded, left exactly as it is
+// (count, held count and all) when the command never started, kept with its
+// failure count raised when it started and failed, and dropped with a final
+// warning once that count reaches onReapFailureLimit.
 //
 // The count starts from the larger of the mapping's and the one held for
 // this mapping, since a held count is one an earlier settle couldn't write
 // back. A mapping write that fails holds the raised count; one that succeeds
 // removes the held copy.
-func (s *onReapStep) settleMapping(m workspace.SessionMapping, ran bool) {
-	if ran {
+func (s *onReapStep) settleMapping(m workspace.SessionMapping, outcome onReapOutcome) {
+	switch outcome {
+	case onReapSucceeded:
 		s.deleteMapping(m.SessionID)
+		return
+	case onReapNotStarted, onReapCutShort:
+		// Nothing ran, or niwa's clock stopped it before its own timeout, so
+		// nothing about the command failed: the warning line already promised
+		// a later reap, and the record stays for it unchanged.
 		return
 	}
 	if held := s.heldOnReapFailures(m); held > m.OnReapFailures {

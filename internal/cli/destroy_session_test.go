@@ -215,7 +215,7 @@ func TestRemoveOwningSessions_OnReap(t *testing.T) {
 		{name: "timed-out run keeps the mapping", fake: fakeClaudeSessions{rows: nil}, command: "sleep 10", wantRuns: 1, wantMapping: true, wantWarnings: 1, wantWarning: "timed out after 1s"},
 		{name: "failed removal runs nothing", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID}}, rmErr: errors.New("exit status 1")}, wantRuns: 0, wantMapping: true},
 		{name: "running session runs nothing", fake: fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 9}}}, wantRuns: 0, wantMapping: true},
-		{name: "unreadable configuration is a failed run", fake: fakeClaudeSessions{rows: nil}, breakConfig: true, wantRuns: 0, wantMapping: true, wantWarnings: 1, wantWarning: "could not read [session.on_reap]"},
+		{name: "unreadable configuration keeps the mapping", fake: fakeClaudeSessions{rows: nil}, breakConfig: true, wantRuns: 0, wantMapping: true, wantWarnings: 1, wantWarning: "could not read [session.on_reap]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
