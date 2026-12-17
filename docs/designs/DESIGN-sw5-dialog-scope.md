@@ -143,7 +143,9 @@ gatherer. Their `observeFactsRefusal` takes the same effective mode and needs
 fact, and its `held` case is replaced by the same needs rows `Decide` uses.
 So the pass and the act can't read different inputs.
 An unreadable mode reaches the existing unreadable-facts rows first and
-records `cant-tell`. An unreadable needs read is checked later, at the row
+records `cant-tell`. So does an unreadable niwa wait record: its
+`hold-unreadable` row stays ahead of `interactive`, even where the needs read
+is configured. An unreadable needs read is checked later, at the row
 where `blocking-need` sits, after `interactive`: a session that reads
 interactive is left as `interactive` even while the needs read is broken, and
 only a session that would otherwise go on to `blocking-need` records
@@ -237,7 +239,8 @@ is the mode answer's `since`. Where niwa's own record decides, it comes from
 the record the mode was read from: the session state's `mode.set_at` when
 that mode is set and reads auto (a person's or the agent's change through
 `niwa mode`), and otherwise the launch record's dispatch time, since a mode
-taken from the launch record never changes after launch. The `too-soon` row measures from the later of `first_seen` and
+taken from the launch record never changes after launch. The `too-soon` row
+measures from the later of `first_seen` and
 `auto_since`. A `since` in the future reads as now. The act stores the `since`
 its decision used, and each hook refuses with `mode-changed` when the fresh
 answer's `since` is later.
@@ -338,12 +341,18 @@ the open calls it read before the stop and again after it. A nil function
 keeps today's refusal for every readable hold, so `niwa retask` from the
 command line and `niwa watch` are unchanged.
 
-retask records the verdict's reason on its result (the `Reason` field hook
-refusals already fill). It also adds one state word, `hold-unreadable`, used
-instead of `held-for-person` when the hold record can't be read or the
-verdict's reason is `hold-unreadable`, so the command line's own output is
-right too. `settleAct` already takes a result's `Reason` before its state
-word and maps it through `refusalDecision`, so `hold-unreadable` records
+Today the reason the observer records reaches it only from a hook refusal:
+`unstickResult` (`internal/cli/observe_unstick.go`) copies the reason word
+from a returned `retaskHookRefusal`. retask's own result, `retaskResult`, has
+no reason field, and the hold check refuses with a state word only. So
+`retaskResult` gains a `Reason` field. The hold check fills it from the
+verdict when it refuses, and `unstickResult` copies it into the observer's
+`UnstickResult.Reason` when no hook refusal supplied one. retask also adds
+one state word, `hold-unreadable`, used instead of `held-for-person` when the
+hold record can't be read or the verdict's reason is `hold-unreadable`, so
+the command line's own output is right too. `settleAct` already takes a
+result's `Reason` before its state word and maps it through
+`refusalDecision`, so `hold-unreadable` records
 `cant-tell` and `blocking-need` records `leave`. Its explicit mapping gains
 `hold-unreadable` as `cant-tell`, and `held-for-person` with no reason stays
 `leave held`.
@@ -488,14 +497,19 @@ The act path reuses the first four through the hooks it already has.
   `AdmitHeld func(open []sources.PendingCall) holdVerdict`, where
   `holdVerdict` is `{Admit bool; Reason string}`. `checkHoldUnder` calls it
   with the open calls it reads before the stop and after it, in place of
-  `heldPromptAdmissible`. A refusal puts the verdict's reason on the result's
-  `Reason`. A nil function refuses every readable hold, as the command line
-  and `niwa watch` do today. The observer's function applies Decision 5's
-  three cases. An unreadable hold record refuses before the function is
-  consulted.
-- **Retask state word** (`internal/cli/retask.go`). Adds `hold-unreadable`,
-  used in place of `held-for-person` when the hold record or the verdict's
-  inputs can't be read.
+  `heldPromptAdmissible`. A refusal writes the verdict's reason into the new
+  `retaskResult.Reason`. A nil function refuses every readable hold, as the
+  command line and `niwa watch` do today. The observer's function applies
+  Decision 5's three cases. An unreadable hold record refuses before the
+  function is consulted, with `Reason` set to `hold-unreadable`.
+- **Retask result** (`retaskResult`, `internal/cli/retask.go`). Gains a
+  `Reason` field, empty except on a hold refusal that carries a verdict's
+  reason or an unreadable hold record. It also gains the state word
+  `hold-unreadable`, used in place of `held-for-person` when the hold record
+  or the verdict's inputs can't be read.
+- **Result copy** (`unstickResult`, `internal/cli/observe_unstick.go`). Copies
+  the reason from a returned `retaskHookRefusal`, as today, and otherwise
+  from `retaskResult.Reason`, into the observer's `UnstickResult.Reason`.
 - **Actor mapping** (`settleAct`, `internal/observe/actor.go`). A result's
   `Reason` is already read first through `refusalDecision`. The state-word
   mapping gains `hold-unreadable` as `cant-tell` with that reason, and
@@ -557,7 +571,8 @@ On an unarmed host step 6 never runs.
 
 Move `answer-failed`, `answer-timeout`, `answer-undecided` and `no-authority`
 to `cant-tell`. Add retask's `hold-unreadable` state word for its unreadable
-hold record, with its `settleAct` mapping to `cant-tell`. Regenerate the guide table and update the doc comments that call these
+hold record, with its `settleAct` mapping to `cant-tell`. Regenerate the
+guide table and update the doc comments that call these
 `leave`. This phase stands alone. It changes the record for every workspace,
 opted in or not: sessions behind a failing answer command, or refused by the
 authority check, record `cant-tell` where they recorded `leave`. The decision

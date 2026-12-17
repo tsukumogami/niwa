@@ -199,7 +199,8 @@ rule asks it once per pass for each dialog in a session whose mode reads
 auto. It asks before the table runs, but the table first uses the answer at
 the rows that follow `interactive`: an unreadable read and a blocking case
 are decided there, never ahead of the mode. Every decision line for that
-dialog, whatever row decides it, carries a `case` field with one of four values: `untagged`,
+dialog, whatever row decides it, carries a `case` field with one of four
+values: `untagged`,
 `non-blocking`, `blocking`, or `unreadable` when the read couldn't be used
 (R8). A session that reads interactive records `leave` with reason
 `interactive` whatever the read would say, even while the read is broken, and
@@ -224,7 +225,8 @@ of two times: the first pass that saw the dialog, and the time the session's
 mode last turned auto. That is the `since` time the `mode` answer gives.
 With niwa's own record it is the session state's mode `set_at` when a mode
 set through `niwa mode` reads auto, and otherwise the dispatch time, since a
-mode taken from the launch record doesn't change after launch. A dialog that stood through a lease therefore
+mode taken from the launch record doesn't change after launch. A dialog that
+stood through a lease therefore
 still waits the full 10 minutes after the lease lapses, and records `leave`
 with reason `too-soon` until then.
 
@@ -294,7 +296,8 @@ only when every open question-tool call is `non-blocking` or `untagged` by a
 fresh needs read. Each refuses with `blocking-need` (`leave`) when one is
 `blocking`, and with `hold-unreadable` (`cant-tell`) when that read or the
 open calls can't be read. The refusal's reason word reaches the decision
-line; a refusal from these checks is never recorded as a bare `held`. Without a connected needs read, a held session on a question dialog is
+line; a refusal from these checks is never recorded as a bare `held`.
+Without a connected needs read, a held session on a question dialog is
 still refused, as today. `niwa retask` from the command line and `niwa watch`
 keep today's refusal for every readable hold.
 
