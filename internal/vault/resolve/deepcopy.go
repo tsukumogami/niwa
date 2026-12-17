@@ -166,11 +166,13 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Command: in.OnReap.Command,
 			Timeout: in.OnReap.Timeout,
 			Env:     slices.Clone(in.OnReap.Env),
+			Secrets: slices.Clone(in.OnReap.Secrets),
 		},
 		BeforeRemove: config.SessionBeforeRemoveConfig{
 			Command: in.BeforeRemove.Command,
 			Timeout: in.BeforeRemove.Timeout,
 			Env:     slices.Clone(in.BeforeRemove.Env),
+			Secrets: slices.Clone(in.BeforeRemove.Secrets),
 		},
 		Over: config.SessionOverConfig{
 			Command: in.Over.Command,

@@ -433,11 +433,17 @@ const DefaultOnReapTimeout = 10 * time.Second
 // session it removes.
 //
 // Command runs under sh -c from the workspace root with a fixed environment:
-// PATH, HOME, NIWA_REAP_KEY, NIWA_SESSION_ID, NIWA_INSTANCE_PATH, and each
-// name in Env that is set in niwa's environment. Env is the command's own
-// list. It reaches only the command's process environment, never a command
-// line, so a name may appear here and in [session.dispatch_env] too; it gets
-// the same load-time refusals all the same.
+// PATH, HOME, NIWA_REAP_KEY, NIWA_SESSION_ID, NIWA_INSTANCE_PATH, each name in
+// Env that is set in niwa's environment, and each name in Secrets that
+// resolves. Env is the command's own list. It reaches only the command's
+// process environment, never a command line, so a name may appear here and in
+// [session.dispatch_env] too; it gets the same load-time refusals all the
+// same.
+//
+// Secrets names workspace secrets the command receives (see
+// ValidateHookSecrets for what a name must be). Each is resolved when the
+// command first runs, the way apply resolves it for an instance, and set only
+// in the command's process environment.
 //
 // Timeout bounds one run, "10s" when empty. The command has the trust level of
 // a hook the workspace configuration installs.
@@ -445,6 +451,7 @@ type SessionOnReapConfig struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
+	Secrets []string `toml:"secrets,omitempty"`
 }
 
 // TimeoutDuration returns the per-run timeout. The load refused a value that
@@ -474,15 +481,17 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 //
 // Command runs under sh -c from the workspace root with stdin empty and a
 // fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP,
-// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, and each name in Env that is
-// set in niwa's environment. NIWA_REMOVE_SESSIONS_ENDED is "1" only when a
-// reap or retire found every session mapped to the path gone, and empty
-// otherwise; Env can't list it. Timeout bounds one run, "10s" when empty. The
-// command has the trust level of a hook the workspace configuration installs.
+// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, each name in Env that is set
+// in niwa's environment, and each name in Secrets that resolves, as for
+// [session.on_reap]. NIWA_REMOVE_SESSIONS_ENDED is "1" only when a reap or
+// retire found every session mapped to the path gone, and empty otherwise;
+// Env can't list it. Timeout bounds one run, "10s" when empty. The command has
+// the trust level of a hook the workspace configuration installs.
 type SessionBeforeRemoveConfig struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
+	Secrets []string `toml:"secrets,omitempty"`
 }
 
 // BeforeRemoveSessionsEndedEnv is the variable niwa's removal rule sets for
@@ -851,6 +860,94 @@ var ReviewInstanceEnvAllowlist = ModelCredentialEnvNames
 // ReviewInstanceEnvAllowed reports whether name is on ReviewInstanceEnvAllowlist.
 func ReviewInstanceEnvAllowed(name string) bool {
 	return slices.Contains(ReviewInstanceEnvAllowlist, name)
+}
+
+// HookSecretsFields are the keys that name secrets a workspace's removal
+// commands receive, in the order the load checks them.
+var HookSecretsFields = []string{"session.on_reap.secrets", "session.before_remove.secrets"}
+
+// DeclaredSecretNames is every name the workspace config declares as a
+// secret: the keys of [env.secrets] and [claude.env.secrets], with or without
+// a value, including each one's required, recommended and optional tables.
+// Per-repo and per-instance tables don't count, since a removal command runs
+// for the workspace rather than for one repo.
+func DeclaredSecretNames(cfg *WorkspaceConfig) map[string]bool {
+	names := map[string]bool{}
+	for _, t := range []EnvVarsTable{cfg.Env.Secrets, cfg.Claude.Env.Secrets} {
+		for n := range t.Values {
+			names[n] = true
+		}
+		for _, m := range []map[string]string{t.Required, t.Recommended, t.Optional} {
+			for n := range m {
+				names[n] = true
+			}
+		}
+	}
+	return names
+}
+
+// ValidateHookSecrets applies the load-time refusals for the secrets lists of
+// [session.on_reap] and [session.before_remove].
+//
+// These lists are the one way a credential reaches a removal command. Their
+// values are never on a command line or in a file niwa writes, so the
+// credential-shape refusal the env lists carry doesn't apply. What keeps them
+// narrow instead is that a name must already be declared as a secret in this
+// file's [env.secrets] or [claude.env.secrets] (a declaration with no value,
+// in an optional table, is enough), so the list can't pull an arbitrary
+// variable out of a host. A name can't also appear in the same table's env
+// list, and the names niwa reserves stay reserved.
+func ValidateHookSecrets(cfg *WorkspaceConfig) error {
+	declared := DeclaredSecretNames(cfg)
+	for _, list := range []struct {
+		field   string
+		secrets []string
+		env     []string
+	}{
+		{HookSecretsFields[0], cfg.Session.OnReap.Secrets, cfg.Session.OnReap.Env},
+		{HookSecretsFields[1], cfg.Session.BeforeRemove.Secrets, cfg.Session.BeforeRemove.Env},
+	} {
+		seen := make(map[string]bool, len(list.secrets))
+		for _, name := range list.secrets {
+			if err := validateHookSecretName(name); err != nil {
+				return fmt.Errorf("%s: %q: %w", list.field, name, err)
+			}
+			if seen[name] {
+				return fmt.Errorf("%s: %q is listed more than once", list.field, name)
+			}
+			seen[name] = true
+			if slices.Contains(list.env, name) {
+				return fmt.Errorf("%s: %q is also in the table's env list; a secret goes in secrets only", list.field, name)
+			}
+			if !declared[name] {
+				return fmt.Errorf("%s: %q is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets", list.field, name)
+			}
+		}
+	}
+	return nil
+}
+
+// validateHookSecretName is ValidateSessionEnvName without the credential
+// refusal: the name must be a variable name and not one niwa reserves or sets.
+func validateHookSecretName(name string) error {
+	if !envNamePattern.MatchString(name) {
+		return fmt.Errorf("not a variable name: use letters, digits and '_', not starting with a digit")
+	}
+	upper := strings.ToUpper(name)
+	for _, p := range []string{"NIWA_", "CLAUDE_"} {
+		if strings.HasPrefix(upper, p) {
+			return fmt.Errorf("names starting %s are reserved", p)
+		}
+	}
+	for _, n := range LaunchSettingsEnvNames {
+		if upper == n {
+			return fmt.Errorf("niwa sets %s itself", n)
+		}
+	}
+	if upper == "PATH" || upper == "HOME" {
+		return fmt.Errorf("niwa sets %s itself", upper)
+	}
+	return nil
 }
 
 // validateSessionDeclaration applies the load-time refusals for the
