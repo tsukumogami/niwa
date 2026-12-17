@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   `niwa cleanup` and an unforced `niwa destroy` judge an instance with the
   hand-removal scan, which reads less than the removal rule reap uses. A
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-hand-removal-keeps-reap-set](docs/briefs/BRIEF-hand-removal-keeps-reap-set.md); carried in Absorbed Brief.
 
