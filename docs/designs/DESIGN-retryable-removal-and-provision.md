@@ -378,7 +378,7 @@ and other entries, delete the rest of `.niwa/`, delete `instance.json`,
 remove the empty directory, delete the session mapping. Reap's rename-aside
 is retired. `niwa create` writes the marker as `provisioning` before the
 first clone and as `ready` at the end. `niwa list` labels `provisioning` as
-half-made (when its claimer is dead) and `removing` as half-removed. `Apply`,
+half-made (when its instance lock is free) and `removing` as half-removed. `Apply`,
 create and workspace retry take the instance lock and refuse any marker that
 isn't `ready`.
 
@@ -412,7 +412,8 @@ injection is through function-variable seams on each step.
   `CreateWith` on an existing directory, and `workspace retry`; refusal on a
   non-`ready` marker.
 - **`internal/workspace/enumerate`.** `EnumerateInstanceRecords` returns the
-  lifecycle with each record; `isDeadClaim` is the half-made test.
+  lifecycle with each record; a `provisioning` record whose instance lock
+  can be taken is half-made (Decision 2).
 - **`internal/cli/list.go`.** A state label and JSON field.
 - **`internal/cli/destroy.go`, `cleanup.go`, `pass_act.go`.** The three routes
   call the same removal and settle the mapping last. `actReap` no longer
@@ -480,8 +481,8 @@ apply locks, mapping order) doesn't touch those places and could go first.
 
 Add `Lifecycle`, the atomic write helpers, and the list label and JSON field.
 `niwa create` writes `provisioning` and `ready`. Tests: a create killed after
-the marker (injected after each clone) lists as half-made; a live claimer
-lists as being made.
+the marker (injected after each clone) lists as half-made; one whose
+create still holds the instance lock lists as being made.
 
 ### Phase 2: Locks and refusal in apply, create and retry
 
