@@ -432,8 +432,10 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
   them still keeps. A hand caller passes a non-nil slice even when it
   found no worktree. Reap passes one too, built per unit from
   `removal.FindWorktrees` on the unit's instance, so reap and a hand
-  removal give one answer on an instance holding a clean linked worktree;
-  each worktree's content is still judged by the repository check. Nil
+  removal give one answer on an instance holding a clean linked worktree.
+  The rule's walk finds each linked worktree as a repository, so the
+  repository check still reads its status and branches; the slice only
+  stops the outside check from counting the worktree directories again. Nil
   counts `.niwa/worktrees` whole and is left only to a caller that judges
   no worktree itself.
 - **`handRefusal`** (`internal/cli/hand_refusal.go`, new). Built from a
