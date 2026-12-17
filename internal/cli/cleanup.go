@@ -886,7 +886,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 	var made int
 	var writableErr error
 	if rmErr != nil && ctx.Err() == nil {
-		made, writableErr = cleanupOwnerWritableFunc(ctx, c.SessionID, c.ShortID)
+		made, writableErr = cleanupOwnerWritable(ctx, c.SessionID, c.ShortID)
 		if writableErr == nil && made > 0 {
 			_, rmErr = removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
 		}
@@ -929,10 +929,11 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 	return nil
 }
 
-// cleanupOwnerWritableFunc makes session id's job directory writable by its
+// cleanupOwnerWritable makes session id's job directory writable by its
 // owner after claude rm, given rmID, kept its entry, and returns how many
-// directories it changed. A variable so a test can count or fail it.
-var cleanupOwnerWritableFunc = func(ctx context.Context, id, rmID string) (int, error) {
+// directories it changed. An error after some directories changed still
+// means no retry: the walk stopped on something it couldn't vouch for.
+func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
 	cc := claudeCallsFrom(ctx)
 	if cc == nil {
 		return 0, errors.New("the jobs root isn't known")
@@ -950,8 +951,8 @@ var cleanupOwnerWritableFunc = func(ctx context.Context, id, rmID string) (int, 
 const maxCleanupRmCauseBytes = 400
 
 // cleanupRmCause is what a refusal says about a claude rm that kept the
-// entry: what the owner-writable pass did, made directories having been
-// retried once. Neither Claude Code's output nor its error is quoted, since
+// entry: whether the owner-writable pass failed, changed directories (and so
+// claude rm was retried once), or found nothing to change. Neither Claude Code's output nor its error is quoted, since
 // either can carry what the session held; only niwa's own pass error is,
 // scrubbed and bounded.
 func cleanupRmCause(made int, writableErr error) string {

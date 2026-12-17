@@ -213,7 +213,7 @@ func TestCleanupNestedWorktreeWithUnpushedWorkIsRefusedUnlessDiscarded(t *testin
 // each refuse it, here in the nested worktree Claude Code made for the
 // session, with the work named and nothing removed. A branch with no upstream
 // whose commits are all on the default branch holds nothing to lose and isn't
-// counted. Main already refused each of these; the table keeps it so.
+// counted. Each refusal held before this table was added; it keeps them so.
 func TestCleanupStrictUnpushedCheckRefusesEachKindOfWork(t *testing.T) {
 	cases := []struct {
 		name   string

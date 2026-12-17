@@ -32,7 +32,8 @@ const maxWritableDepth = 64
 // symbolic link, changes no file, link or other entry, adds no bit but the
 // owner's write bit, and leaves alone a directory owned by another uid, on
 // another device, or that can't be opened (one with no owner read bit);
-// when such directories were all it found, that is the error. A
+// unopenable directories are counted, and when they were all it found,
+// that is the error; the others are passed over without a word. A
 // directory that changes while it is read stops the walk with an error;
 // what was already changed stays changed, which is safe, since claude rm
 // deletes the whole job directory and no bit beyond the owner's is added.
