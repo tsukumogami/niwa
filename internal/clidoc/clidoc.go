@@ -307,6 +307,25 @@ type Released struct {
 	Cause string `json:"cause,omitempty"`
 }
 
+// Waived is one item a forced removal let go: a check of the removal rule
+// that would have kept the instance, or a finding of the unpushed-work scan,
+// which --force or --discard-unpushed overrode. It is listed in the removal
+// record's waived member, which niwa release log prints. Each value passed
+// Clean; a value that didn't is left out.
+type Waived struct {
+	// Check is the removal rule's check name: hold, records, repository or
+	// outside. The scan's findings are listed under repository.
+	Check string `json:"check"`
+
+	// Evidence is what the check saw, the text niwa reap prints for the same
+	// keep after "<check> check: ".
+	Evidence string `json:"evidence"`
+
+	// Paths are the paths the check names, relative to the instance. Left
+	// out when it names none.
+	Paths []string `json:"paths,omitempty"`
+}
+
 // RecordOutcome is what happened to one of a session's records.
 type RecordOutcome struct {
 	// Name is one of agent-entry, instance, session-record, launch-record,
