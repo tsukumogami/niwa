@@ -37,6 +37,9 @@ const (
 	// ReasonForgeTool: a tool on a forge server that matches no gated and
 	// no read entry.
 	ReasonForgeTool = "forge-tool"
+	// ReasonRunLookup: a re-run that names its run, whose workflow the
+	// gate tried to read from GitHub and couldn't.
+	ReasonRunLookup = "run-lookup"
 )
 
 // Fixed reasons.
@@ -65,7 +68,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonGhExtension:      "use a built-in gh command",
 	shellops.ReasonGhSubcommand:     "use a gh subcommand the gate knows",
 	shellops.ReasonGitSubcommand:    "use a built-in git command, not an alias",
-	shellops.ReasonUnlistedWorkflow: "name a listed release workflow literally",
+	shellops.ReasonUnlistedWorkflow: "name the workflow file, or the run by its id and a literal --repo",
 	shellops.ReasonGraphQLInput:     "put the query inline in -f query=",
 	shellops.ReasonAPIFields:        "pass gh api fields as literal -f values",
 	shellops.ReasonRefspec:          "write the refspec literally",
@@ -73,6 +76,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonSedExec:          "drop sed's e command",
 	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                 "use a tool the gate lists",
+	ReasonRunLookup:                 "re-run once gh can read the run from GitHub",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is

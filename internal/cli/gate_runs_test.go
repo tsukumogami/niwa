@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/gate"
@@ -32,7 +33,6 @@ func stubRunGH(t *testing.T, wfPath, wfName string, exit int) {
 		t.Fatal(err)
 	}
 }
-
 
 // ghCalls is what the stub gh logged, one line per call.
 func ghCalls(t *testing.T) []string {
@@ -183,4 +183,30 @@ func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	}
 	wantVerdict(t, "prepare-release.yml", bash(t, inst, showSessionA, "gh workflow run prepare-release.yml", "bypassPermissions"),
 		gate.VerdictDeny, "cut-release")
+}
+
+// A gh that never answers costs the gate its lookup budget and no more: the
+// whole process group is killed at the deadline, a child it started
+// included, and the re-run is decided as a failed lookup, not as a gate
+// failure.
+func TestGateHookRunRerunLookupBudget(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
+	body := "#!/bin/sh\n( while :; do :; done ) &\nwhile :; do :; done\n"
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "stub-bin", "gh"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := gateRunLookupBudget
+	gateRunLookupBudget = 300 * time.Millisecond
+	t.Cleanup(func() { gateRunLookupBudget = old })
+	c := "gh run rerun 123 && gh run rerun 456 && gh run rerun --job 77"
+	start := time.Now()
+	doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("%s: took %v, past the 300ms lookup budget", c, d)
+	}
+	wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow")
+	if doc.Failure != "" {
+		t.Errorf("%s: failure %q, want a decided verdict", c, doc.Failure)
+	}
 }

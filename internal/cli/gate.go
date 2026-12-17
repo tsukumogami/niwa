@@ -708,7 +708,8 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			}
 			return gateRoute{in: in}
 		}
-		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
+		ops := gate.ResolveRuns(res.Operations, ghRunLookup(), opts.IsReleaseWorkflow)
+		in.Operations = append(append(append(in.Operations, ops...), writes...), gate.ResolveRefs(res.Refs)...)
 		in.Commands = res.Commands
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input

@@ -1,0 +1,105 @@
+package shellops
+
+import (
+	"testing"
+)
+
+// The run a re-run names rides on its unresolved operation, and only when
+// the line names it exactly.
+func TestRunTargets(t *testing.T) {
+	opts := Options{Cwd: "/w/repo"}
+	cases := []struct {
+		cmd  string
+		want *RunTarget
+	}{
+		{"gh run rerun 123", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh run rerun 123 --failed", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh run rerun --failed 123", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh run rerun --debug 123", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh run rerun 123 -R o/r", &RunTarget{ID: "123", Repo: "o/r"}},
+		{"gh -R ghe.example.com/o/r run rerun 123", &RunTarget{ID: "123", Repo: "o/r", Host: "ghe.example.com"}},
+		{"gh run rerun --job 77", &RunTarget{ID: "77", Job: true, Dir: "/w/repo"}},
+		{"gh run rerun -j 77 --repo o/r", &RunTarget{ID: "77", Job: true, Repo: "o/r"}},
+		{"cd sub && gh run rerun 123", &RunTarget{ID: "123", Dir: "/w/repo/sub"}},
+		{"gh api -X POST repos/o/r/actions/runs/123/rerun", &RunTarget{ID: "123", Repo: "o/r"}},
+		{"gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs --hostname h.example", &RunTarget{ID: "123", Repo: "o/r", Host: "h.example"}},
+		{"gh api -X POST repos/{owner}/{repo}/actions/runs/123/rerun", &RunTarget{ID: "123", Dir: "/w/repo"}},
+		{"gh api -X POST repos/o/r/actions/jobs/77/rerun", &RunTarget{ID: "77", Job: true, Repo: "o/r"}},
+
+		{"gh run rerun", nil},
+		{`gh run rerun "$ID"`, nil},
+		{"gh run rerun 12a", nil},
+		{"gh run rerun 123 -R o/r -R x/y", nil},
+		{`gh run rerun 123 -R "$R"`, nil},
+		{"gh run rerun 123 -R https://github.com/o/r", nil},
+		{"gh run rerun 123 -R o/r/x/y", nil},
+		{"gh run rerun 123 -R o/..", nil},
+		{"gh run rerun 123 --job 77", nil},
+		{"GH_REPO=x/y gh run rerun 123", nil},
+		{"env GH_HOST=h gh run rerun 123", nil},
+		{"export GH_CONFIG_DIR=/tmp/x; gh run rerun 123", nil},
+		{"set -a; GH_REPO=x/y; gh run rerun 123", nil},
+		{"source f; gh run rerun 123", nil},
+		{`cd "$D" && gh run rerun 123`, nil},
+		{"gh api -X POST https://api.github.com/repos/o/r/actions/runs/123/rerun", nil},
+		{`gh api -X POST repos/o/r/actions/runs/123/rerun --hostname "$H"`, nil},
+	}
+	for _, tc := range cases {
+		res := Classify(tc.cmd, opts)
+		var got []*RunTarget
+		for _, o := range res.Operations {
+			if o.Kind == Unresolved && len(o.CouldBe) == 1 && o.CouldBe[0] == ReleaseWorkflow {
+				got = append(got, o.Run)
+			}
+		}
+		if len(got) == 0 {
+			t.Errorf("%s: no release-workflow operation in %v", tc.cmd, res.Operations)
+			continue
+		}
+		for _, g := range got {
+			if (g == nil) != (tc.want == nil) || g != nil && *g != *tc.want {
+				t.Errorf("%s: run %+v, want %+v", tc.cmd, g, tc.want)
+			}
+		}
+	}
+}
+
+// A literal workflow file that isn't listed is no release workflow; a
+// number, a display name or a missing selector still could be one.
+func TestUnlistedWorkflowFile(t *testing.T) {
+	opts := Options{ReleaseWorkflows: []string{"prepare-release.yml", "Prepare Release"}}
+	for cmd, want := range map[string]string{
+		"gh workflow run test.yml": "",
+		"gh workflow run CI.YAML":  "",
+		"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches":            "",
+		"gh workflow run prepare-release.yml":                                       "release-workflow",
+		"gh api -X POST repos/o/r/actions/workflows/prepare-release.yml/dispatches": "release-workflow",
+		"gh workflow run 4242":              "?release-workflow",
+		`gh workflow run "Prepare Release"`: "release-workflow",
+		"gh workflow run Nightly":           "?release-workflow",
+		"gh workflow run":                   "?release-workflow",
+		"gh workflow run 'te*.yml'":         "",
+		"gh workflow run te*.yml":           "?release-workflow",
+	} {
+		if got := summary(Classify(cmd, opts)); got != want {
+			t.Errorf("%s: %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+func TestOptionsIsReleaseWorkflow(t *testing.T) {
+	o := Options{ReleaseWorkflows: []string{"prepare-release.yml", "Prepare Release"}}
+	for name, want := range map[string]bool{
+		"prepare-release.yml":                   true,
+		".github/workflows/prepare-release.yml": true,
+		"prepare-release":                       true,
+		"prepare release":                       true,
+		"Prepare Release":                       true,
+		"ci.yml":                                false,
+		"CI":                                    false,
+	} {
+		if got := o.IsReleaseWorkflow(name); got != want {
+			t.Errorf("IsReleaseWorkflow(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

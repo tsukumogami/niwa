@@ -701,7 +701,8 @@ func TestValidateConfig_OverlayListWidening(t *testing.T) {
 			warns:   []string{`overlay [gate.scripts] merge-pr entry "gh"`},
 		},
 		{
-			// gh workflow run ci.yml goes from unresolved to cut-release.
+			// A listed name moves gh workflow run and a re-run of its runs
+			// to cut-release, from unresolved or from allowed.
 			name:    "release workflow under cut-release",
 			overlay: table("release", table("workflows", list("ci.yml"))),
 			ok:      not(hasWorkflow("ci.yml")),
