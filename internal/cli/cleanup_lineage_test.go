@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -15,13 +16,15 @@ import (
 )
 
 // cleanupLineageFixture is the cleanup fixture with tgtAlpha a finished
-// worker manager A dispatched before caller keys.
+// worker manager A dispatched before caller keys, and the caller placed for
+// real.
 func cleanupLineageFixture(t *testing.T) *cleanupFixture {
 	t.Helper()
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
 	seedLineageWorker(t, f.root, tgtAlpha, lineageManagerA, lineageManagerADispatch, linksource.Observed)
+	cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 	return f
 }
 
@@ -96,6 +99,53 @@ func TestCleanupARecordNamingAKeyedSessionPlacesNobody(t *testing.T) {
 	asKeylessClaude(t, lineageManagerB)
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonUnboundSession)
+}
+
+// Each caller niwa can't place as a person or as a session with a subtree is
+// refused before anything is removed, and the refusal names the cleanup a
+// person runs.
+func TestCleanupRefusesCallersThatMayNotCleanUp(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		place attribution.Attribution
+		want  string
+	}{
+		{"unknown", attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal}, clidoc.ReasonCallerUnplaced},
+		{"unidentified agent", attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}, clidoc.ReasonUnboundSession},
+		{"unmatched key", attribution.Attribution{Kind: attribution.Agent, Evidence: callerplace.EvidenceUnmatchedKey}, clidoc.ReasonUnboundSession},
+		{"identified agent with no subtree", attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerB, Evidence: callerplace.EvidenceCallerKey}, clidoc.ReasonSessionContext},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cleanupLineageFixture(t)
+			cleanupPlace = func(string) attribution.Attribution { return tc.place }
+			out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr := assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, tc.want)
+			if !strings.Contains(wr.Detail, "nothing was removed") {
+				t.Errorf("refusal %q doesn't say nothing was removed", wr.Detail)
+			}
+			if len(f.locks) != 0 {
+				t.Errorf("the instance lock was taken for %v before the caller was refused", f.locks)
+			}
+		})
+	}
+}
+
+// An identified manager cleans up a finished worker it dispatched.
+func TestCleanupAKeyedManagerCleansUpItsSubtree(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtBeta)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	seedLineageWorker(t, f.root, tgtBeta, lineageManagerB, lineageManagerBDispatch, linksource.Keyed)
+	cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	withoutAgentVariables(t)
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+	out, _, err := f.run(t, "--json", tgtBeta.sessionID)
+	if err != nil {
+		t.Fatalf("manager B couldn't clean up its own worker: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(f.root, tgtBeta.instanceName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the worker's instance is still there: %v", err)
+	}
 }
 
 // The unpushed-work refusal names the way out, niwa cleanup

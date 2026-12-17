@@ -188,7 +188,7 @@ var reasons = []Reason{
 	{"instance-shared", "Another session that exists, or might, uses the same instance."},
 	{"instance-in-use", "A live process is still using the instance."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
-	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it."},
+	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as the way out a person takes."},
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
@@ -216,7 +216,7 @@ var reasons = []Reason{
 	{"workspace-unknown", "The workspace named with --workspace isn't in the registry, or its root isn't usable."},
 
 	// Wait.
-	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa instance state-path, CLAUDE_CODE_SESSION_ID is unset or malformed, so niwa can't tell which session is calling; for niwa wait clear and niwa mode set, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for niwa retire and niwa stop, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started."},
+	{ReasonUnboundSession, "For niwa wait set, CLAUDE_CODE_SESSION_ID is unset, malformed or names no session that niwa dispatch mapped; for niwa instance state-path, CLAUDE_CODE_SESSION_ID is unset or malformed, so niwa can't tell which session is calling; for niwa wait clear and niwa mode set, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for niwa retire, niwa stop and niwa cleanup, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started."},
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
 	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},

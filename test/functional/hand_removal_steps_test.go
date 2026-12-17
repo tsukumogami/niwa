@@ -154,7 +154,20 @@ func iCleanUpTheDispatchInstanceFromTheWorkspaceRoot(ctx context.Context, flags 
 	if s.lastDispatchInstancePath == "" {
 		return ctx, fmt.Errorf("no dispatch instance recorded to clean up")
 	}
-	return ctx, runNiwa(s, s.workspaceRoot, strings.TrimSpace("niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath)))
+	return ctx, cleanUpAsAPerson(ctx, s, strings.TrimSpace("niwa cleanup "+flags+" "+filepath.Base(s.lastDispatchInstancePath)))
+}
+
+// cleanUpAsAPerson runs command, a niwa cleanup, from the workspace root
+// under a pty: niwa cleanup acts only for a caller it places as a person at
+// a terminal or as a dispatched session, and the suite's own process is
+// neither. Its standard output and standard error stay apart (runAtATerminal).
+func cleanUpAsAPerson(ctx context.Context, s *testState, command string) error {
+	run, err := runAtATerminal(ctx, s, command)
+	if err != nil {
+		return err
+	}
+	s.stdout, s.stderr, s.exitCode = run.stdout, run.stderr, run.exitCode
+	return nil
 }
 
 // iCleanUpTheNotedReviewInstance records a session record for the noted
@@ -177,7 +190,7 @@ func iCleanUpTheNotedReviewInstance(ctx context.Context) (context.Context, error
 	if ctx, err := theDispatchSessionIsDeleted(ctx, n.session); err != nil {
 		return ctx, err
 	}
-	return ctx, runNiwa(s, s.workspaceRoot, "niwa cleanup "+n.session)
+	return ctx, cleanUpAsAPerson(ctx, s, "niwa cleanup "+n.session)
 }
 
 // theErrorOutputHasALineForEach checks the error output holds, for each
