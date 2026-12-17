@@ -28,6 +28,8 @@ func registerAuthorityPassOnSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the first dispatch's root copy loses its pass-on right$`, theFirstDispatchsRootCopyLosesItsPassOnRight)
 	ctx.Step(`^the last dispatch's lineage entry can't be read$`, theLastDispatchsLineageEntryCantBeRead)
 	ctx.Step(`^I run the dispatch "([^"]*)" at a terminal$`, iRunTheDispatchAtATerminal)
+	ctx.Step(`^the check may pass on exactly "([^"]*)" with point "([^"]*)" marked$`, theCheckMayPassOnExactly)
+	ctx.Step(`^the check may pass on nothing and marks no point$`, theCheckMayPassOnNothing)
 }
 
 // iRunTheDispatchAtATerminal runs a dispatch from the workspace root at a
@@ -54,11 +56,13 @@ type passOnCheckDoc struct {
 		Authority string   `json:"authority"`
 		Sources   []string `json:"sources"`
 	} `json:"grant"`
+	PassOn *[]string `json:"pass_on"`
 	Points []struct {
 		Point           string `json:"point"`
 		Decider         string `json:"decider"`
 		AuthorExclusion string `json:"author_exclusion"`
 		Source          string `json:"source"`
+		MayPassOn       bool   `json:"may_pass_on"`
 	} `json:"points"`
 }
 
@@ -111,6 +115,51 @@ func theCheckIsBoundWithEmptyGrant(ctx context.Context, point, decider, exclusio
 	if len(doc.Points) != 1 || doc.Points[0].Point != point || doc.Points[0].Decider != decider ||
 		doc.Points[0].AuthorExclusion != exclusion || !strings.HasSuffix(doc.Points[0].Source, sourceSuffix) {
 		return fmt.Errorf("want point %s decided by %s, author exclusion %s, source ending in %q\n%s", point, decider, exclusion, sourceSuffix, s.stdout)
+	}
+	return nil
+}
+
+// theCheckMayPassOnExactly checks that the last check's pass_on member is
+// exactly the comma-separated list given and that the point named is
+// marked may_pass_on.
+func theCheckMayPassOnExactly(ctx context.Context, list, point string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	doc, err := lastCheckDoc(s)
+	if err != nil {
+		return err
+	}
+	if doc.PassOn == nil || !slices.Equal(*doc.PassOn, strings.Split(list, ",")) {
+		return fmt.Errorf("want pass_on exactly %s\n%s", list, s.stdout)
+	}
+	for _, p := range doc.Points {
+		if p.Point == point && p.MayPassOn {
+			return nil
+		}
+	}
+	return fmt.Errorf("want point %s marked may_pass_on\n%s", point, s.stdout)
+}
+
+// theCheckMayPassOnNothing checks that the last check carries an empty
+// pass_on member and no point marked may_pass_on.
+func theCheckMayPassOnNothing(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	doc, err := lastCheckDoc(s)
+	if err != nil {
+		return err
+	}
+	if doc.PassOn == nil || len(*doc.PassOn) != 0 {
+		return fmt.Errorf("want an empty pass_on member\n%s", s.stdout)
+	}
+	for _, p := range doc.Points {
+		if p.MayPassOn {
+			return fmt.Errorf("point %s is marked may_pass_on\n%s", p.Point, s.stdout)
+		}
 	}
 	return nil
 }

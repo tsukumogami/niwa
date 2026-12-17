@@ -1355,7 +1355,10 @@ write fails too. `instance_copy` is left out whenever the instance copy took
 the write or already matched.
 
 After the change the session is woken in place with a notice of it, through
-the same steps as `niwa retask`. A `pending` notice is not a refusal: the
+the same steps as `niwa retask`. When the change gave or took away the pass-on
+right, the notice names everything the session may pass on after it, as
+`niwa authority check` reads it from the workspace root's copy, or says it may
+pass on nothing. A `pending` notice is not a refusal: the
 change stands and the call exits 0, and the session's next wake, by `niwa
 retask` or a later change, carries the notice. The `reason` is one of the
 retask words above (`busy`, `held-for-person`, `job-entry-gone` and the

@@ -223,3 +223,36 @@ Feature: a person can give a session the right to pass an authority on without h
     And the error output contains "past-dispatcher"
     And the error output contains "holds (none)"
     And the noted authority records are unchanged and nothing was woken
+
+  @critical @pass-on
+  Scenario: check and show say what a carrier may pass on, and a worker's held-now line follows the carrier's right
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run the dispatch "niwa dispatch hello-task --detach --pass-on merge-pr" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch instance as the first dispatch
+    When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {first-instance} --point merge-pr"
+    Then the check is bound with an empty grant and point "merge-pr" decided by "person" with author exclusion "on" and a source ending in "needs merge-pr"
+    And the check may pass on exactly "merge-pr" with point "merge-pr" marked
+    When I run the check "niwa authority check --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {first-instance} --point merge-pr"
+    Then the exit code is 0
+    And the output contains "point merge-pr: may pass merge-pr on to the sessions it dispatches, and doesn't hold it"
+    When I run the check "niwa authority show -C {first-instance}"
+    Then the exit code is 0
+    And the output contains "grant: none"
+    And the output contains "May pass on: merge-pr"
+    Given a fake claude for dispatch with session "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    When I dispatch with "--grant merge-pr" from inside the first dispatch instance
+    Then the exit code is 0
+    When I run the check "niwa authority show -C {instance}"
+    Then the exit code is 0
+    And the output contains "held now: merge-pr (pass-on dispatcher)"
+    And the output does not contain "May pass on"
+    Given the first dispatch's root copy loses its pass-on right
+    When I run the check "niwa authority show -C {instance}"
+    Then the exit code is 0
+    And the output contains "held now: none"
+    When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {first-instance} --point merge-pr"
+    Then the check may pass on nothing and marks no point
+    When I run the check "niwa authority show -C {first-instance}"
+    Then the exit code is 0
+    And the output does not contain "May pass on"

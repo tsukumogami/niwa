@@ -86,11 +86,13 @@ func GrantListText(grant []GrantEntry) string {
 // mistake it for something held. A record stored in a later schema version
 // holds nothing, and says so on its first line.
 //
-// For a changed record, held is a "held now" line printed before the
-// history, giving what the session holds under the policy as it stands
-// (CurrentGrant's answer, rendered by the caller): the record alone can't
-// say, since a removal scrubs role sources from its grant. An empty held
-// leaves the line out.
+// held is a "held now" line giving what the session holds under the policy
+// as it stands (CurrentGrant's answer, rendered by the caller): the record
+// alone can't say, since a removal scrubs role sources from its grant and a
+// pass-on source holds only while a dispatcher still passes the authority
+// on. For a changed record it is printed before the history; for any other
+// it is printed after the parent and principal lines. An empty held leaves
+// the line out, and the caller decides when to give one.
 func (r Record) Text(held string) string {
 	var b strings.Builder
 	if r.NewerVersion != "" {
@@ -157,8 +159,22 @@ func (r Record) Text(held string) string {
 		}
 		fmt.Fprintf(&b, "root share: %s root share applied by %s (level %s, grant %s)\n", rs.Source, rs.AppliedBy, rs.Level, grant)
 	}
+	if r.Change == nil && held != "" {
+		fmt.Fprintf(&b, "held now: %s\n", held)
+	}
 	b.WriteString(r.ChangeText(held))
 	return b.String()
+}
+
+// MayPassOnText is the line `niwa authority show` prints for a session's
+// live passable set, apart from its grant and its held-now line: the
+// authorities it may pass on to the sessions it dispatches without holding
+// them. It is "" for an empty set, which show leaves out.
+func MayPassOnText(passable []Authority) string {
+	if len(passable) == 0 {
+		return ""
+	}
+	return "May pass on: " + joinAuthorities(passable) + "\n"
 }
 
 // ChangeText is the part of `niwa authority show` that only a changed record

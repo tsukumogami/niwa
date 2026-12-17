@@ -203,6 +203,9 @@ type recordDoc struct {
 	RootShare        *RootShareDoc `json:"root_share,omitempty"`
 	// PassOn is nil, and left out, for a record without the right.
 	PassOn *[]PassOnEntry `json:"pass_on,omitempty"`
+	// MayPassOn is show's live passable set (ShowJSON). The record file
+	// never stores it: MarshalJSON leaves it nil.
+	MayPassOn *[]string `json:"may_pass_on,omitempty"`
 	// Change is the last member, so a changed record keeps every member an
 	// unchanged one has in the same place.
 	Change *Change `json:"change,omitempty"`
@@ -215,7 +218,30 @@ type recordDoc struct {
 // record's document has no record_version key. The no-record answer is not a
 // Record and is built by its caller.
 func (r Record) MarshalJSON() ([]byte, error) {
+	return r.marshal(nil)
+}
+
+// ShowJSON is the document `niwa authority show --json` prints for a record
+// that exists: the record as MarshalJSON writes it, plus may_pass_on, the
+// live passable set the caller read (the resolver's, from the
+// workspace-root copy), after the stored pass_on member. may_pass_on is
+// written when the record carries a pass_on member or the set is not empty,
+// so a record without the right prints as before, and a right stored only
+// in a copy that doesn't count reads as an empty may_pass_on.
+func (r Record) ShowJSON(mayPassOn []Authority) ([]byte, error) {
+	if r.PassOn == nil && len(mayPassOn) == 0 {
+		return r.marshal(nil)
+	}
+	names := make([]string, 0, len(mayPassOn))
+	for _, a := range mayPassOn {
+		names = append(names, string(a))
+	}
+	return r.marshal(&names)
+}
+
+func (r Record) marshal(mayPassOn *[]string) ([]byte, error) {
 	doc := recordDoc{
+		MayPassOn:            mayPassOn,
 		Schema:               SchemaV1,
 		Record:               true,
 		RecordVersion:        r.NewerVersion,

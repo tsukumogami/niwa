@@ -159,6 +159,11 @@ type CheckPoint struct {
 	AuthorExclusion string `json:"author_exclusion"`
 	Source          string `json:"source"`
 	Refused         bool   `json:"refused,omitempty"`
+	// MayPassOn says the point's authority is in the session's live
+	// passable set (SetPassOn): it may grant it to the sessions it
+	// dispatches. It never changes the decider or the source, which stay
+	// those of a session without the right.
+	MayPassOn bool `json:"may_pass_on,omitempty"`
 }
 
 // CheckOperation is one gate operation under a point: an operation the
@@ -251,16 +256,21 @@ type CheckSession struct {
 // declared in the order the document writes them; the omitempty ones are
 // present only for the states that carry them.
 type CheckDoc struct {
-	Schema      string          `json:"schema"`
-	State       CheckState      `json:"state"`
-	Reason      string          `json:"reason,omitempty"`
-	Binding     Binding         `json:"binding,omitempty"`
-	DispatchID  string          `json:"dispatch_id,omitempty"`
-	Session     *CheckSession   `json:"session,omitempty"`
-	Parent      *CheckParent    `json:"parent,omitempty"`
-	Grant       []checkGrantDoc `json:"grant"`
-	Level       string          `json:"level,omitempty"`
-	LevelSource string          `json:"level_source,omitempty"`
+	Schema     string          `json:"schema"`
+	State      CheckState      `json:"state"`
+	Reason     string          `json:"reason,omitempty"`
+	Binding    Binding         `json:"binding,omitempty"`
+	DispatchID string          `json:"dispatch_id,omitempty"`
+	Session    *CheckSession   `json:"session,omitempty"`
+	Parent     *CheckParent    `json:"parent,omitempty"`
+	Grant      []checkGrantDoc `json:"grant"`
+	// PassOn is a bound session's live passable set (SetPassOn): what it
+	// may pass on to the sessions it dispatches without holding it. It is
+	// written only when the record carries a pass_on member or the set is
+	// not empty, so a session with no right reads as before.
+	PassOn      *[]string `json:"pass_on,omitempty"`
+	Level       string    `json:"level,omitempty"`
+	LevelSource string    `json:"level_source,omitempty"`
 	// LevelSince and LevelSinceAtOrBefore say since when a bound session's
 	// record has held its level (see sinceTime).
 	LevelSince           string `json:"level_since,omitempty"`
@@ -295,6 +305,10 @@ type CheckDoc struct {
 	// changed says the bound record carries a change member, so the plain
 	// answer says since when (Text).
 	changed bool
+
+	// passOnMember says the bound record carries a pass_on member, so
+	// SetPassOn writes the live set even when it is empty.
+	passOnMember bool
 
 	mcpText string
 	// dispatchLine is the bound record's dispatch line as show prints it
@@ -436,6 +450,7 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		d.MCPServers = &servers
 	}
 	d.changed = rec.Change != nil
+	d.passOnMember = rec.PassOn != nil
 	d.LevelSince, d.LevelSinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return e.Level != nil })
 	for _, g := range rec.Grant {
 		gd := newGrantDoc(g)
@@ -499,6 +514,29 @@ func sinceLineText(since string, atOrBefore bool) string {
 		return "since " + since + " or earlier"
 	}
 	return "since " + since
+}
+
+// SetPassOn records a bound answer's live passable set: the authorities the
+// session may pass on to the sessions it dispatches without holding them, as
+// the resolver reads them from the workspace-root copy, never the record's
+// stored pass_on member. The set is written as pass_on when the record
+// carries a pass_on member or the set is not empty, and each point whose
+// authority is in it is marked MayPassOn; its decider and source stay as they
+// were. An answer that isn't bound is left as it is.
+func (d *CheckDoc) SetPassOn(passable []Authority) {
+	if d.State != StateBound || (!d.passOnMember && len(passable) == 0) {
+		return
+	}
+	names := make([]string, 0, len(passable))
+	for _, a := range passable {
+		names = append(names, string(a))
+	}
+	d.PassOn = &names
+	for i, p := range d.Points {
+		if a, ok := PointAuthority(p.Point); ok && slices.Contains(passable, a) {
+			d.Points[i].MayPassOn = true
+		}
+	}
 }
 
 // Held lists the known authorities the document's grant holds, in grant
@@ -585,8 +623,23 @@ func (d CheckDoc) Text() string {
 	}
 	for i, p := range d.Points {
 		b.WriteString(d.pointLine(i, p))
+		b.WriteString(d.passOnLine(p))
 	}
 	return b.String()
+}
+
+// passOnLine is the plain answer's line for a point the session may pass
+// on, empty for any other: it may pass the authority on to the sessions it
+// dispatches, and, unless its grant holds it too, doesn't hold it.
+func (d CheckDoc) passOnLine(p CheckPoint) string {
+	if !p.MayPassOn {
+		return ""
+	}
+	a, _ := PointAuthority(p.Point)
+	if slices.Contains(d.Held(), a) {
+		return fmt.Sprintf("point %s: may pass %s on to the sessions it dispatches\n", p.Point, a)
+	}
+	return fmt.Sprintf("point %s: may pass %s on to the sessions it dispatches, and doesn't hold it\n", p.Point, a)
 }
 
 // pointLine is the plain answer's one line for the point at index i: its

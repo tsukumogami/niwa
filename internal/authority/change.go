@@ -632,7 +632,13 @@ func Pending(rec Record) int {
 // supplies it because the record alone can't say: once a removal has
 // scrubbed role sources from the top level, an authority a role still
 // grants is only in the policy. Anything withheld is left out of it here.
-func Notice(rec Record, now []Authority) string {
+//
+// passable is the session's live passable set after the changes, as the
+// resolver reads it from the workspace-root copy. When a pending change gave
+// or took away the pass-on right, the notice names that whole set, or says
+// it is empty; a notice with no such change has no line for it, so it reads
+// as it did before the right existed.
+func Notice(rec Record, now, passable []Authority) string {
 	pending := Pending(rec)
 	if pending == 0 {
 		return ""
@@ -648,14 +654,23 @@ func Notice(rec Record, now []Authority) string {
 		}
 	}
 	fmt.Fprintf(&b, "Authorities held now: %s\n", listOrNone(held))
-	fmt.Fprintf(&b, "Level: %s\n", rec.Level)
-	b.WriteString("Changes since the last notice:\n")
 	// The first pending change's index in History; below zero when some
 	// pending changes were dropped before they were told.
 	start := len(c.History) - pending
+	dropped := 0
 	if start < 0 {
-		fmt.Fprintf(&b, "%d earlier change(s) are no longer in the history.\n", -start)
-		start = 0
+		dropped, start = -start, 0
+	}
+	for _, e := range c.History[start:] {
+		if len(e.PassOnAdded) > 0 || len(e.PassOnRemoved) > 0 {
+			fmt.Fprintf(&b, "May pass on now, to the sessions you dispatch, without holding: %s\n", listOrNone(authorityNames(passable)))
+			break
+		}
+	}
+	fmt.Fprintf(&b, "Level: %s\n", rec.Level)
+	b.WriteString("Changes since the last notice:\n")
+	if dropped > 0 {
+		fmt.Fprintf(&b, "%d earlier change(s) are no longer in the history.\n", dropped)
 	}
 	for _, e := range c.History[start:] {
 		b.WriteString(noticeLine(e))

@@ -151,6 +151,20 @@ const SourcePassOnDispatcher Source = "pass-on:dispatcher"
 // every passed authority conditional on the lineage above it.
 const SourcePassOnLineage Source = "pass-on:lineage"
 
+// HasPassOnSource reports whether any of rec's grant entries carries a
+// pass-on source: an entry held only while a dispatcher up the lineage still
+// passes the authority on, so the record alone can't say whether it is held.
+func HasPassOnSource(rec Record) bool {
+	for _, g := range rec.Grant {
+		for _, s := range g.Sources {
+			if isPassOnSource(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // isPassOnSource reports whether s is one of the pass-on sources.
 func isPassOnSource(s Source) bool {
 	return s == SourcePassOnDispatcher || s == SourcePassOnLineage

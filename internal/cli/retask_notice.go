@@ -91,10 +91,16 @@ func takeAuthorityNotice(root, instancePath, dispatchID string, maxLen int) (not
 			return errNothingPending
 		}
 		now := authority.HeldAuthorities(rec.Grant)
+		// The passable set is the resolver's, read from the workspace-root
+		// copy the change has already written; a policy that can't be read
+		// names none, never the stored member.
+		var passable []authority.Authority
 		if policy, _, perr := loadAuthorityPolicy(root); perr == nil {
-			now = authority.HeldAuthorities(grantResolver{root: root, policy: policy}.grant(*rec))
+			resolver := grantResolver{root: root, policy: policy}
+			now = authority.HeldAuthorities(resolver.grant(*rec))
+			passable = resolver.passable(dispatchID, map[string]bool{})
 		}
-		text := authority.Notice(*rec, now)
+		text := authority.Notice(*rec, now, passable)
 		if len(text) > maxLen {
 			return errNothingPending
 		}

@@ -126,7 +126,7 @@ func TestNoticeNamesAPassOnChange(t *testing.T) {
 	if _, err := Apply(&rec, ChangeRequest{RemovePassOn: []Authority{MergePR}}, changeAt.Add(time.Minute), personAtTerminal); err != nil {
 		t.Fatal(err)
 	}
-	n := Notice(rec, nil)
+	n := Notice(rec, nil, nil)
 	for _, want := range []string{"gave the right to pass on merge-pr", "took away the right to pass on merge-pr", "Authorities held now: none"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("the notice lacks %q:\n%s", want, n)
