@@ -209,9 +209,13 @@ func TestRunCreate_RefusesAHeldLockAndWritesNothing(t *testing.T) {
 	t.Chdir(root)
 	cmd := &cobra.Command{}
 	cmd.SetContext(t.Context())
+	start := time.Now()
 	err = runCreate(cmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("runCreate err = %v, want a busy refusal", err)
+	}
+	if took := time.Since(start); took < 90*time.Millisecond {
+		t.Errorf("create refused after %v, before the lock wait ran out", took)
 	}
 	if _, statErr := os.Stat(target); statErr == nil {
 		t.Errorf("the refused create left %s behind", target)

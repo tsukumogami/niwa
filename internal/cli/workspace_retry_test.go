@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -667,5 +668,44 @@ func TestWorkspaceRetryUsage(t *testing.T) {
 				t.Errorf("standard output = %q, want it empty", out)
 			}
 		})
+	}
+}
+
+// A retry of an instance whose lock another command holds waits for the
+// lock, then refuses as busy, and the instance's state is as it was. A retry
+// that tried the lock once, or never took it, fails this.
+func TestWorkspaceRetryWaitsForAHeldLockThenRefuses(t *testing.T) {
+	folder, _, _ := madeForRetry(t, "missing")
+	instancePath := filepath.Join(folder, "acme")
+	statePath := filepath.Join(instancePath, workspace.StateDir, workspace.StateFile)
+	before, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold, err := takeInstanceLock(instancePath, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold()
+
+	start := time.Now()
+	out, _, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing")
+	took := time.Since(start)
+	if wsExitCode(err) != 1 {
+		t.Fatalf("exit = %d (%v), want 1\n%s", wsExitCode(err), err, out)
+	}
+	doc := decodeRefusal(t, []byte(out))
+	if doc.Reason != clidoc.ReasonInstanceLocked {
+		t.Errorf("reason = %s, want %s", doc.Reason, clidoc.ReasonInstanceLocked)
+	}
+	if !strings.Contains(out, "busy") {
+		t.Errorf("the refusal doesn't say the instance is busy:\n%s", out)
+	}
+	if took < instanceLockWait-instanceLockWait/10 {
+		t.Errorf("retry refused after %v, before the %v lock wait ran out", took, instanceLockWait)
+	}
+	after, err := os.ReadFile(statePath)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the refused retry changed the instance's state (%v)", err)
 	}
 }

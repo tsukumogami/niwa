@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -25,6 +26,19 @@ func assertMadeReady(t *testing.T, dir string) {
 	}
 	if st.EffectiveLifecycle() != workspace.LifecycleReady {
 		t.Errorf("%s lifecycle = %q, want ready", dir, st.EffectiveLifecycle())
+	}
+}
+
+// assertWaitedThenBusy fails unless err is the busy refusal and at least most
+// of the lock wait went by since start: a command that tried once and gave up
+// would pass the first check alone.
+func assertWaitedThenBusy(t *testing.T, err error, start time.Time) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Errorf("err = %v, want a busy refusal", err)
+	}
+	if took := time.Since(start); took < instanceLockWait-instanceLockWait/10 {
+		t.Errorf("refused after %v, before the %v lock wait ran out", took, instanceLockWait)
 	}
 }
 
@@ -55,7 +69,9 @@ func TestProvisionInstance_TakesTheInstanceLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	_, err = provisionInstance(context.Background(), root, root, 0, true, named("fb-cli+held"))
+	assertWaitedThenBusy(t, err, start)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("provision under a held lock: err = %v, want a busy refusal", err)
 	}
@@ -131,7 +147,9 @@ func TestRunInit_BootstrapCreateTakesTheInstanceLock(t *testing.T) {
 	}
 
 	holdFirst = true
+	start := time.Now()
 	err := run("heldws")
+	assertWaitedThenBusy(t, err, start)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("init under a held lock: err = %v, want a busy refusal", err)
 	}
@@ -160,8 +178,10 @@ func TestWorkspaceMake_CreateTakesTheInstanceLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	start := time.Now()
 	out, stderr, err := runMakeCapturing(t, "--repo", good, "acme", heldFolder)
 	hold()
+	assertWaitedThenBusy(t, err, start)
 	if err == nil || !strings.Contains(err.Error()+out+stderr, "busy") {
 		t.Fatalf("make under a held lock: err = %v\n%s\n%s", err, out, stderr)
 	}
