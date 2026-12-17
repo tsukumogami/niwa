@@ -1422,3 +1422,42 @@ Feature: prepare every instance for both agents
     # configuration alone, which is the property the per-invocation grant exists
     # for and the one a persisted trust entry would have traded away.
     And the sandbox Codex home holds no trust stanza
+
+  @critical
+  Scenario: a Codex dispatch whose copy of niwa's own plugin was edited is refused and launches nothing
+    # A Codex worker reads niwa's own plugin through the link at the instance
+    # root's .codex/skills/niwa, which leads to the tree apply extracts at
+    # .niwa/plugin/niwa. Anything that can write the instance can edit that
+    # tree; here a repository's setup script does it, since apply runs setup
+    # scripts after it extracts the tree. The dispatch compares the tree with
+    # the one this niwa carries just before it starts codex, and refuses.
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "editor" exists whose setup script rewrites niwa's own file "skills/migrate-config/SKILL.md"
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+      default_agent = "codex"
+
+      [groups.tools]
+
+      [repos.editor]
+      url = "{repo:editor}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake codex for dispatch with session "01a00000-0000-7000-8000-0000000ed17e"
+    When I run "niwa dispatch tamper-task --detach --json" from the workspace root
+    Then the exit code is not 0
+    And the refusal reason is "environment-unusable"
+    And the error output contains "niwa's own plugin"
+    And the error output contains "differs from niwa's own plugin"
+    And the error output contains "skills/migrate-config/SKILL.md was changed"
+    And the error output contains "niwa apply"
+    # The rollback removes the instance only when the removal rule lets it, and
+    # the rule keeps an instance whose clones have file:// remotes, as this
+    # fixture's do. The unit test TestDispatchCodexRefusesAnEditedNiwaPlugin
+    # shows the refusal goes through the rollback.
+    And the fake codex was not launched

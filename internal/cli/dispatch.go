@@ -1417,6 +1417,18 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return interruptedDispatchError(prepCtx, "before its worker was launched; "+instanceRemovedClause)
 	}
 
+	// (9b-own) niwa's own plugin as an agent that reads skills out of a
+	// delivered tree loads it: for Codex, the instance root's
+	// .codex/skills/niwa, a link to the tree apply extracts at
+	// .niwa/plugin/niwa. It gets the check a Claude Code worker's plugin
+	// directory gets at (9a-plugins), with the same refusal, here as the last
+	// step before the launch so the least time passes between the two. An
+	// agent with no such delivery (Claude Code) is checked for nothing. A
+	// refusal goes through the rollback, which removes the instance.
+	if err := checkDeliveredNiwaPlugin(dispatchedAgent, instancePath); err != nil {
+		return err
+	}
+
 	// (9c) Open the capture window: from here until the mapping is written, the
 	// worker may be running with nothing that ties its session id to this
 	// dispatch, so `niwa authority check` binds it through the agent's own
