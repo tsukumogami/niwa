@@ -146,7 +146,7 @@ func (f *verdictFixture) resync(t *testing.T, how string, st worktree.SessionLif
 		var setup workspace.SetupResult
 		var delivered []string
 		var stderr bytes.Buffer
-		written, err := applyContentToWorktree(f.root, st.WorktreePath, st.Repo, st.Purpose, st.EffectiveBranchName(), &setup, &delivered, &stderr)
+		written, err := applyContentToWorktree(f.root, st.WorktreePath, st.Repo, st.Purpose, st.EffectiveBranchName(), &setup, &delivered, nil, &stderr)
 		if err != nil {
 			t.Fatalf("instance apply refresh: %v\n%s", err, stderr.String())
 		}

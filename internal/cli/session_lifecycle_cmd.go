@@ -233,7 +233,7 @@ func runSessionCreate(cmd *cobra.Command, args []string) error {
 	// install failure is surfaced but does not unwind the worktree (it can
 	// be re-synced later).
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, cmd.ErrOrStderr())
+	written, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, nil, cmd.ErrOrStderr())
 	if err != nil {
 		// No baseline is recorded: the worktree holds part of niwa's install,
 		// and a removal keeps it until a re-sync records one.
@@ -324,7 +324,7 @@ func runSessionApply(cmd *cobra.Command, args []string) error {
 
 	var setup workspace.SetupResult
 	var delivered []string
-	written, err := applyContentToWorktree(instanceRoot, state.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, cmd.ErrOrStderr())
+	written, err := applyContentToWorktree(instanceRoot, state.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, nil, cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("niwa: error: re-syncing content into worktree %s: %w", sessionID, err)
 	}
@@ -374,7 +374,7 @@ func reportWorktreeSetup(stderr io.Writer, worktreePath string, result *workspac
 	}
 }
 
-func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch string, setup *workspace.SetupResult, delivered *[]string, stderr io.Writer) ([]string, error) {
+func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch string, setup *workspace.SetupResult, delivered *[]string, beforeHooks func() error, stderr io.Writer) ([]string, error) {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
@@ -397,7 +397,7 @@ func applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch st
 	// or setup diagnostic reaches the same place every other message from the
 	// command does -- and can be observed by a test rather than escaping to the
 	// process's own stderr.
-	opts := workspace.WorktreeApplyOptions{Stderr: stderr, Setup: setup, DeliveredSkills: delivered}
+	opts := workspace.WorktreeApplyOptions{Stderr: stderr, Setup: setup, DeliveredSkills: delivered, BeforeWorktreeHooks: beforeHooks}
 
 	// Decision 9: record the same worktree-delegation configuration the clone
 	// carries, so a worktree's settings do not drift from its clone's. The
@@ -598,10 +598,25 @@ func canonicalizeWorktreePath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return filepath.Clean(resolved)
 	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return filepath.Clean(abs)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
 	}
-	return filepath.Clean(path)
+	// A path that is gone resolves through its nearest existing ancestor,
+	// so it is spelled as the same directory was while it existed.
+	var rest []string
+	for dir := filepath.Clean(abs); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		rest = append([]string{filepath.Base(dir)}, rest...)
+		if resolved, rerr := filepath.EvalSymlinks(parent); rerr == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...)
+		}
+		dir = parent
+	}
+	return filepath.Clean(abs)
 }
 
 func runSessionDestroy(cmd *cobra.Command, args []string) error {
