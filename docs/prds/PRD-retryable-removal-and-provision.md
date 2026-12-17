@@ -146,14 +146,13 @@ removal that stops before the directory is gone leaves the record until the
 retry finishes, and a record is never removed while its directory still
 holds anything the keep rules hold.
 
-**R8. No overlap with apply.** An apply (and a create that reuses a
-directory) that starts while a removal of the same instance runs waits for
+**R8. No overlap with apply.** An apply (and a workspace retry) that starts while a removal of the same instance runs waits for
 the removal or refuses with a message that says the instance is busy
 (removal or apply in progress), because the lock doesn't say who holds it;
 the message names the removal when the marker already says removing. If it
 waits and the directory is gone when the removal ends, the apply fails with
 a message that the instance no longer exists; it doesn't recreate the
-directory. An apply or a create also refuses a marker that isn't `ready`.
+directory. An apply or a workspace retry also refuses a marker that isn't `ready`.
 No file written by a niwa command appears in the directory being removed
 after the removal has judged it; a hook or a shell that doesn't take the
 lock is outside this.
@@ -179,7 +178,10 @@ written before the first clone (the marker and the provision record are one
 file). A directory without that marker isn't listed, isn't claimed and is
 left as it is. A directory directly under the root that holds nothing but an
 empty `.niwa/`, with its instance lock free, is a half-removed leftover; a
-fully empty directory is not, because a create may be racing.
+fully empty directory is not, because a create may be racing; a stop at the
+last step, after `.niwa/` is gone, leaves such an empty directory, which is
+deliberately unlisted. `niwa destroy <name>` and `niwa cleanup <name>` find a
+half-made instance by its name and the leftover by its directory name.
 
 **R12. Refusals name the way out.** A refusal for a half-made or
 half-removed directory names what makes it safe to remove (push, `niwa
@@ -198,7 +200,9 @@ decide.
 **R14. A retry is safe to repeat.** Running removal again at any point,
 including while a stopped run's leftover is partly gone, finishes or
 refuses without error from the earlier attempt's partial state, and never
-removes anything the first attempt would have kept.
+removes anything the first attempt would have kept. An entry an
+earlier attempt had already judged and begun deleting isn't judged again, and
+nothing else is skipped.
 
 **R15. Testable in a scratch root.** Every behaviour here can be
 reproduced against a scratch workspace root, with failures injected at a
@@ -217,9 +221,11 @@ for a half-removed or half-made directory.
   from `niwa sessions`, unless it is still running or its on-reap command
   failed, in which case its mapping stays.
 - [ ] AC2 (R1). A failure injected at each removal step from the marker flip
-  on (agent entry, worktrees, clones and files, marker, directory) leaves a
-  leftover that is listed as half-removed, whether the failure left the marker
-  in place or removed it. A failure at the judgment or at a hook that refuses
+  on (agent entry, worktrees, clones and files, `.niwa/` contents, marker,
+  `.niwa/`) leaves a leftover that is listed as half-removed: with the marker in
+  place for every step before the marker goes, and as the empty-`.niwa/` leftover
+  once it has. A failure at the last step, the instance directory's own removal,
+  leaves an empty directory that is deliberately unlisted. A failure at the judgment or at a hook that refuses
   deletes nothing and leaves the instance listed as an ordinary one.
 - [ ] AC3 (R2, R11). A provision killed after the provisioning marker and
   before the `ready` write, at each provision step, leaves a directory that
@@ -232,7 +238,7 @@ for a half-removed or half-made directory.
   suggestion beyond the existing waiver line. The same holds for a
   half-removed directory that still holds an unpushed commit.
 - [ ] AC5 (R5). A half-made directory holding nothing is removed by one
-  removal.
+  removal, by name.
 - [ ] AC6 (R6). A directory with an unreadable marker, and one whose clone
   can't be read, is kept and reported as kept because a check couldn't run.
 - [ ] AC7 (R8). An apply started while a removal of the same instance runs
@@ -260,8 +266,8 @@ for a half-removed or half-made directory.
   is not removed.
 - [ ] AC14 (R11). A directory directly under the root that holds nothing but
   an empty `.niwa/`, with its instance lock free, is listed as half-removed
-  and finished by one removal; a fully empty directory is neither listed nor
-  removed.
+  and finished by one removal, found by its directory name; a fully empty
+  directory is neither listed nor removed.
 
 ## Out of Scope
 
