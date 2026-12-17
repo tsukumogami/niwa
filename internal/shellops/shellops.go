@@ -59,9 +59,14 @@ var Catalog = []Kind{
 }
 
 // The kinds a gh call or a git call could reach, for an unresolved gh or git
-// word.
+// word. Each lists every kind its recogniser can produce: a grant decides an
+// unresolved operation only when its could_be is complete. gh reaches
+// force-push through repo sync --force and the refs API, protected-push
+// through the contents and refs APIs, and posting through comments and
+// reviews.
 var (
-	ghKinds  = []Kind{PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush, RepoDelete, ForgeSettings}
+	ghKinds = []Kind{PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush,
+		ProtectedPush, ForcePush, RepoDelete, ForgeSettings, Posting}
 	gitKinds = []Kind{TagPush, ProtectedPush, ForcePush, PRClose}
 )
 

@@ -432,6 +432,18 @@ candidate mapped to `ask` or `deny`, an authority the session doesn't hold,
 or a line that could be any gated operation keeps the refusal: the command
 could then be something the session may not do.
 
+The grant only decides when `could_be` is complete: it has to name every
+operation the command could turn out to be, not just the likely ones. The
+lists are built from the recogniser's own tables where they can be. A
+GraphQL query niwa can't read (`-f query=@file`, `--input`, a variable) could
+be any mutation the recogniser knows, `updateRepository` and `updateRef`
+among them, so its `could_be` is every kind those tables name plus
+`protected-push`, and a test fails if a table entry's kind is missing from
+it. Since that list holds `forge-settings`, which only `deny` can map, such
+a query is refused whatever the session holds. A ref created through
+`git/refs` or `createRef` that niwa can't read could be a tag or a branch,
+so it lists `tag-push` and `protected-push`.
+
 A session niwa didn't dispatch gets `none` when every operation in
 `could_be` gets `none` for it, and ask otherwise.
 

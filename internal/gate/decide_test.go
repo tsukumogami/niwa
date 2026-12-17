@@ -408,8 +408,9 @@ func TestDecideBuiltInCommandRulesKeepTodaysVerdict(t *testing.T) {
 // reason naming what to write instead; a not-dispatched session is allowed
 // the first two and asked the third. An unlisted wrapper is denied to a
 // dispatched session and asked of a not-dispatched one. A session holding
-// all three is still denied the forms that could run a script, and allowed
-// the two whose every candidate its grant covers.
+// all three is still denied the forms that could run a script and the query
+// it can't read, which could be a forge-settings mutation, and allowed the
+// wrapper, whose every candidate its grant covers.
 func TestDecideUnresolvedNamesARewrite(t *testing.T) {
 	p := Floor()
 	lacking := bound(authority.Autonomous, "")
@@ -423,7 +424,7 @@ func TestDecideUnresolvedNamesARewrite(t *testing.T) {
 	}{
 		{`find . -name merge-exec.sh -exec bash {} \;`, "run the listed script by its path", VerdictNone, VerdictDeny},
 		{"echo merge-exec.sh | xargs bash", "run the listed script by its path", VerdictNone, VerdictDeny},
-		{`eval "gh api graphql -f query=@q.graphql"`, "put the query inline in -f query=", VerdictAsk, VerdictNone},
+		{`eval "gh api graphql -f query=@q.graphql"`, "put the query inline in -f query=", VerdictAsk, VerdictDeny},
 		{"mywrap gh pr merge 12", "run gh directly", VerdictAsk, VerdictNone},
 	}
 	for _, tc := range cases {
