@@ -210,7 +210,7 @@ func theErrorOutputHasOneKeptLineForTheFact(ctx context.Context, sessionID, fact
 	if err != nil {
 		return err
 	}
-	want := "niwa: kept " + name + ": hold check: " + evidence + "\n"
+	want := "niwa: kept " + name + ": held: hold check: " + evidence + "\n"
 	if !strings.Contains(s.stderr, want) {
 		return fmt.Errorf("error output lacks %q:\n%s", want, s.stderr)
 	}
