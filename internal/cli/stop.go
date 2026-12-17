@@ -69,6 +69,11 @@ session dispatched before niwa minted caller keys, by its Claude Code session
 record matched against the records its dispatch wrote. Any other caller is
 refused before anything is stopped, and the refusal names who can stop it.
 
+That includes a caller with no controlling terminal and no agent above it:
+a script, a cron job or a CI step can no longer run niwa stop unattended.
+Run it from a terminal (over ssh, with -t), or from the session that
+dispatched the worker.
+
 Stop takes the instance's lock, reads Claude Code's listing and the session's
 job state, runs "claude stop <short id>" and waits until the listing shows the
 session stopped. A session that is already stopped is a success with no stop

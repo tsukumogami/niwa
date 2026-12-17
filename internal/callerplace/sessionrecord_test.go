@@ -185,23 +185,111 @@ func TestPlaceReadsNoSessionRecord(t *testing.T) {
 
 func TestNearestAgentProcess(t *testing.T) {
 	claudeExe := "/Users/x/.local/share/claude/versions/2.1.346"
+	key := []string{"PATH", config.CallerKeyEnv}
 	for _, tc := range []struct {
 		name   string
 		tree   fakeTree
+		ppid   int
 		pid    int
 		wantOK bool
 	}{
-		{"claude above a shell", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "claude", Exe: claudeExe, Start: 800}}, 5, true},
-		{"native install by executable", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "node", Exe: claudeExe, Start: 800}}, 5, true},
-		{"no claude", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "sshd", Start: 800}}, 0, false},
-		{"reused pid", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "claude", Start: 2000}}, 0, false},
-		{"unreadable ancestor", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}}, 0, false},
+		{"claude above a shell", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "claude", Exe: claudeExe, Start: 800}}, 0, 5, true},
+		{"native install by executable", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "node", Exe: claudeExe, Start: 800}}, 0, 5, true},
+		{"no claude", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "sshd", Start: 800}}, 0, 0, false},
+		{"reused pid", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "claude", Start: 2000}}, 0, 0, false},
+		{"unreadable ancestor", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}}, 0, 0, false},
+		{"claude started with the caller key", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "claude", Start: 800, EnvNames: key}}, 0, 0, false},
+		{"shell under claude carries the caller key", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900, EnvNames: key}, 5: {PPid: 1, Argv0: "claude", Start: 800}}, 0, 0, false},
+		{"environment unreadable on the way", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900, EnvUnreadable: true}, 5: {PPid: 1, Argv0: "claude", Start: 800}}, 0, 0, false},
+		{"withheld process on the way", fakeTree{10: {PPid: 5, Argv0: "sudo", Start: 900, Withheld: true}, 5: {PPid: 1, Argv0: "claude", Start: 800}}, 0, 0, false},
+		{"parent changed during the walk", fakeTree{10: {PPid: 5, Argv0: "zsh", Start: 900}, 5: {PPid: 1, Argv0: "claude", Start: 800}}, 77, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			pid, ok := nearestAgentProcess(fakeSelf, tc.tree.with().read, "claude")
+			tree := tc.tree.with()
+			ppid := tree.ppidOf
+			if tc.ppid != 0 {
+				ppid = func() int { return tc.ppid }
+			}
+			pid, ok := nearestAgentProcess(fakeSelf, tree.read, ppid, "claude", config.CallerKeyEnv)
 			if pid != tc.pid || ok != tc.wantOK {
 				t.Fatalf("nearestAgentProcess = %d, %v; want %d, %v", pid, ok, tc.pid, tc.wantOK)
 			}
 		})
 	}
+}
+
+func TestAccountSessionsDir(t *testing.T) {
+	const acct = "/home/acct"
+	want := filepath.Join(acct, ".claude", "sessions")
+	home := func() (string, error) { return acct, nil }
+	for _, tc := range []struct {
+		name string
+		home func() (string, error)
+		env  map[string]string
+		want string
+	}{
+		{"account home, no variables", home, nil, want},
+		{"HOME agrees", home, map[string]string{"HOME": acct + "/"}, want},
+		{"CLAUDE_CONFIG_DIR names the default", home, map[string]string{"CLAUDE_CONFIG_DIR": acct + "/.claude"}, want},
+		{"HOME points elsewhere", home, map[string]string{"HOME": "/work/tree"}, ""},
+		{"CLAUDE_CONFIG_DIR points elsewhere", home, map[string]string{"CLAUDE_CONFIG_DIR": "/work/tree/x"}, ""},
+		{"CLAUDE_CONFIG_DIR relative", home, map[string]string{"CLAUDE_CONFIG_DIR": "x"}, ""},
+		{"no account home", func() (string, error) { return "", fmt.Errorf("unknown user") }, nil, ""},
+		{"relative account home", func() (string, error) { return "acct", nil }, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := func(k string) string { return tc.env[k] }
+			if got := accountSessionsDir(tc.home, getenv); got != tc.want {
+				t.Fatalf("accountSessionsDir = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A caller can't point niwa at a record it wrote by setting HOME or
+// CLAUDE_CONFIG_DIR: the sessions directory comes from the account, and a
+// variable naming anywhere else turns the record off.
+func TestClaudeSessionsDirIgnoresTheCallersEnvironment(t *testing.T) {
+	acct, err := accountHome()
+	if err != nil || acct == "" {
+		t.Skipf("the user database has no home for this account: %v", err)
+	}
+	forged := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", forged)
+	if got := claudeSessionsDir(); got != "" {
+		t.Errorf("with CLAUDE_CONFIG_DIR=%s, sessions dir = %q; want none", forged, got)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("HOME", forged)
+	if got := claudeSessionsDir(); got != "" {
+		t.Errorf("with HOME=%s, sessions dir = %q; want none", forged, got)
+	}
+	t.Setenv("HOME", acct)
+	if got, want := claudeSessionsDir(), filepath.Join(filepath.Clean(acct), ".claude", "sessions"); got != want {
+		t.Errorf("sessions dir = %q, want %q", got, want)
+	}
+}
+
+// A sessions or .claude directory that is a symlink is refused, so neither
+// can lead to a record the caller wrote elsewhere.
+func TestReadSessionRecordRefusesASymlinkedDirectory(t *testing.T) {
+	real := writeRecord(t, recordBody(recordPID, recordSID))
+	t.Run("sessions", func(t *testing.T) {
+		claude := t.TempDir()
+		if err := os.Symlink(real, filepath.Join(claude, "sessions")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := readSessionRecord(filepath.Join(claude, "sessions"), recordPID); got != "" || err == nil {
+			t.Fatalf("readSessionRecord through a symlinked sessions dir = %q, %v; want a refusal", got, err)
+		}
+	})
+	t.Run(".claude", func(t *testing.T) {
+		top := t.TempDir()
+		if err := os.Symlink(filepath.Dir(real), filepath.Join(top, ".claude")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := readSessionRecord(filepath.Join(top, ".claude", "sessions"), recordPID); got != "" || err == nil {
+			t.Fatalf("readSessionRecord through a symlinked .claude dir = %q, %v; want a refusal", got, err)
+		}
+	})
 }

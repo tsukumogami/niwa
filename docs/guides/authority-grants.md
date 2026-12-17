@@ -840,12 +840,24 @@ can't identify it. `niwa stop` and `niwa retire` still let it act on its own
 workers, matched against what its dispatch already recorded:
 
 1. niwa walks up its own ancestors, with the walk's pid-reuse checks, to the
-   nearest `claude` process. That's the session that ran the command.
+   nearest `claude` process. That's the session that ran the command. Every
+   process on the way, the `claude` process included, must have environment
+   variable names niwa can read and none named `NIWA_CALLER_KEY`: a session
+   started with a caller key passes it to everything under it, so a caller
+   that dropped the key from its own environment is still a keyed session,
+   and a keyed session is never placed by a record. niwa's parent must be
+   the same at the end of the walk as at the start.
 2. It reads Claude Code's record for that process,
-   `<config dir>/sessions/<pid>.json`. The file must be a regular file owned
-   by the user and at most 64 KiB, opened without following a symlink. A
-   `pid` field, when it has one, must name that process. Its `sessionId` is
-   the candidate.
+   `~/.claude/sessions/<pid>.json`, where `~` is the account's home as the
+   system's user database gives it. `HOME` and `CLAUDE_CONFIG_DIR` in niwa's
+   own environment are the caller's to set, so they never choose the
+   directory: when either names anywhere other than that home and its
+   `.claude`, no record is read at all. The `.claude` and `sessions`
+   directories are each opened without following a symlink and must be
+   directories the user owns. The record must be a regular file owned by the
+   user and at most 64 KiB, opened without following a symlink. A `pid`
+   field, when it has one, must name that process. Its `sessionId` is the
+   candidate.
 3. Exactly one session mapping must hold that session id. It must have
    origin `dispatch`, a dispatch id and no caller key hash. The launch record
    of that dispatch must name the same session.
@@ -856,10 +868,26 @@ subtree as any identified agent does. The attribution's evidence reads
 stays an unidentified agent. A session whose mapping holds a key hash is
 never placed this way: only its key identifies it.
 
+Some managers fall outside the match and stay unidentified:
+
+- A manager that ran `/clear` runs under a new session id that no mapping
+  holds.
+- A Claude Code that keeps its configuration outside `~/.claude` has its
+  records somewhere niwa won't look.
+- On Linux, an account the system's user database can't answer for has no
+  home niwa reads. niwa is built without cgo, so that means an account
+  outside `/etc/passwd`, such as one from LDAP.
+
+A person runs the stop or retire for these.
+
 The record is a file the same user can write, as is every store niwa keeps.
-An agent that rewrites it, or plants one for a `claude` process it starts,
-can claim any keyless dispatched session in the workspace and act on that
-session's subtree. The other commands that place their caller don't read the
+An agent that rewrites `~/.claude/sessions`, or plants a record there for a
+`claude` process it starts, can claim any keyless dispatched session in the
+workspace and act on that session's subtree. A record written anywhere else
+is never read, but the gate's protected paths (see
+[gate-policy.md](gate-policy.md)) don't cover `~/.claude/sessions` either,
+so nothing but the same-user limit below stands between an agent and that
+directory. The other commands that place their caller don't read the
 record for that reason. The match is there so a manager started before caller
 keys can stop and retire its own workers without being dispatched again. It
 isn't a boundary against a same-user process set on getting past it (see
