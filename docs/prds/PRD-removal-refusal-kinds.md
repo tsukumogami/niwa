@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   niwa's removal commands (reap, destroy and cleanup) keep an instance for
   two different reasons and report both the same way. Sometimes they found
@@ -23,7 +23,7 @@ source_issue: 686
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
