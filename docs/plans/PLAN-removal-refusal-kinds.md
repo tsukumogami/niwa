@@ -112,7 +112,7 @@ Reap's kept lines start with held or could not check, its summary reads `kept N 
 
 ### Step 4: A fork branch and a group-writable job directory stop blocking removal
 
-Fork branches are looked up in the parent with the head owner passed separately and compared to the local tip, and a finished session's job directory passes the vet when its group is the person's own and has no other member.
+Fork branches are looked up in the parent with the head owner passed separately and compared to the local tip, and a finished session's job directory passes the vet when no other account can reach it: a directory of the person's on the way from the home directory to the jobs root grants search to no one else (as `~/.claude` at mode 700 does), or its group is the person's own and has no other member.
 
 ### Step 5: Guide, wording and tests agree
 

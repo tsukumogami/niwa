@@ -275,10 +275,26 @@ keeps holding for the empty result.
 
 ### Decision 5: The job-directory vet (niwa#687)
 
-**Chosen: accept a group-write bit only for the person's own primary group,
-on a host where local files are the only source of accounts, when no one else
-is in that group; refuse everything else as today.** `checkDir` keeps its
-order (link, directory, owner). Other-write set refuses. Group-write set
+**Chosen: accept a group- or other-write bit when no other account can
+reach the directory to use it; refuse everything else as today.** The vet
+exists so niwa never removes a directory someone else could have written
+into, and a write bit only matters to an account that can get to the
+directory. Two tests say no one can, and either is enough.
+
+*A closed directory on the way.* `vetChain` already Lstats every directory
+from the home directory down to the jobs root. If one of them is owned by the
+person and grants search (the x bit) to neither group nor others, no other
+account can reach anything below it, and the write bits on the jobs root and
+the job directory are moot. Claude Code creates `~/.claude` at mode 700, so
+on the usual layout this test passes on every platform, darwin included,
+whatever the umask. A directory in the chain whose group may search counts as
+closed when its group passes `groupIsPrivate` below. The test uses only the
+modes, owners and gids the vet has already read, and `removedIsVetted`
+re-reads the closed directory's mode and owner with the rest, so a mode
+opened between the vet and the removal refuses.
+
+*A private group.* Without a closed directory on the way, `checkDir` keeps
+its order (link, directory, owner). Other-write set refuses. Group-write set
 refuses unless `jobDirVet.groupIsPrivate(gid)` is true, which needs all of:
 
 - the directory's gid is the gid of the person's own account in `/etc/passwd`,
@@ -294,9 +310,10 @@ refuses unless `jobDirVet.groupIsPrivate(gid)` is true, which needs all of:
   followed out of `/etc`), and a short read or a file with no final newline is
   unreadable.
 
-Darwin never accepts group-write, because its account data isn't in those
-files; a test asserts it, so a different file layout can't turn the relaxation
-on. The seam takes the gid from `syscall.Stat_t`, next to the uid and device
+On darwin the private-group test never passes, because its account data
+isn't in those files; a test asserts it, so a different file layout can't turn
+that relaxation on. A darwin host relies on the closed directory on the way,
+which `~/.claude` at mode 700 gives it. The seam takes the gid from `syscall.Stat_t`, next to the uid and device
 `statIDs` reads. Session liveness is still decided before the vet runs, so a
 live session in a group-writable directory keeps the instance as
 `session-running`, and the relaxation applies only to a finished session's
@@ -320,6 +337,10 @@ never changes a mode.
   this). The PRD puts mode changes out of scope. Rejected.
 - *Accept any group-write bit.* A directory shared with a group of other
   accounts is exactly what the vet is for. Rejected.
+- *The private-group test alone.* It leaves darwin, whose primary group
+  `staff` holds every local account, refusing every job directory made under
+  umask 002, even though `~/.claude` lets no one else through. Rejected in
+  favour of accepting either test.
 - *Read membership with `os/user`.* Go's `os/user` can't list a group's
   members. Rejected for the file seam, with a darwin or NSS host falling to
   could-not-check rather than to accept.

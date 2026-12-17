@@ -173,12 +173,16 @@ target repository niwa didn't search, or that can't rule one out. None of
 these passes the branch. What the scan reports today as `unverified` is
 `could-not-check`.
 
-**R7. Job directory mode.** A job directory whose group can write and whose
-group has no member other than the person (the person's own group, as a host
-with a group-writable default mode makes it) doesn't refuse the removal of a
-session's instance once the session is finished (stopped, done or gone). The
-mode bits alone don't decide: a directory writable by others, or by a group
-with another member, or owned by someone else, still refuses. niwa never
+**R7. Job directory mode.** A job directory whose group can write doesn't
+refuse the removal of a session's instance once the session is finished
+(stopped, done or gone) when no other account can write into it: either a
+directory on the way to it (the jobs root or one above it, up to the home
+directory) is the person's and lets no other account pass through it, as
+Claude Code's own `~/.claude` at mode 700 does, or its group has no member
+other than the person (the person's own group, as a host with a
+group-writable default mode makes it). The mode bits alone don't decide: a
+directory another account can reach and write, or owned by someone else,
+still refuses. niwa never
 changes a mode. A job directory the vet refuses for another reason (a
 symbolic link, a foreign owner, a group with another member) refuses as
 `held` and names the path and the way out; one the vet couldn't finish
