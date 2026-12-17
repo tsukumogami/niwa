@@ -124,6 +124,10 @@ func TestListLaunchRecordsChecksEachFile(t *testing.T) {
 
 	// A file another user owns can't be made without root, so the record
 	// stays this user's and the check is told another user is running.
+	// That makes the store another user's too, and ListLaunchRecords
+	// refuses it before any file (TestLaunchStoreIsCheckedBeforeAnyRead),
+	// so this reads the files of a store whose check has passed, as
+	// ListLaunchRecords does next.
 	// Not parallel: currentUID is package state.
 	t.Run("another owner", func(t *testing.T) {
 		root := t.TempDir()
@@ -133,7 +137,11 @@ func TestListLaunchRecordsChecksEachFile(t *testing.T) {
 		other := os.Getuid() + 1
 		currentUID = func() int { return other }
 		t.Cleanup(func() { currentUID = os.Getuid })
-		e := listedEntry(t, root, name)
+		entries, err := listCheckedStore(root)
+		if err != nil || len(entries) != 1 || entries[0].Name != name {
+			t.Fatalf("listed %+v, %v", entries, err)
+		}
+		e := entries[0]
 		if e.Err == nil || !strings.Contains(e.Err.Error(), "not owned by the current user") {
 			t.Errorf("a record another user owns listed as %+v", e)
 		}
