@@ -575,6 +575,14 @@ func reportKeptUnit(w io.Writer, k keptUnit) {
 		keptCheckLine(k.Check))
 }
 
+// keptCheckLine is "<check> check: <evidence>" for one keeping check, the
+// evidence scrubbed and bounded as every unit-sourced line is. niwa reap's
+// kept line is "niwa: kept <name>: " followed by this, and destroy's refusal
+// prints the same text for each check that keeps the instance.
+func keptCheckLine(c removal.Check) string {
+	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, 400))
+}
+
 // selectVerdictUnits is every instance of the workspace a verdict-only pass
 // judges, or only the one whose directory is named instance. Each is joined
 // with the session mapping selectReapTargets would join it with, so one the

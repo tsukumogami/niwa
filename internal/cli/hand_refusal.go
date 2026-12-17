@@ -70,13 +70,6 @@ func (r *handRefusal) empty() bool {
 	return !r.scan.HasLoss() && len(r.worktrees) == 0 && len(r.verdict.Checks) == 0
 }
 
-// keptCheckLine is "<check> check: <evidence>" for one keeping check, the
-// evidence scrubbed and bounded as every unit-sourced line is. niwa reap's
-// kept line is "niwa: kept <name>: " followed by this.
-func keptCheckLine(c removal.Check) string {
-	return fmt.Sprintf("%s check: %s", c.Name, removal.ScrubEvidence(c.Evidence, 400))
-}
-
 // scanLines is every finding of the scan, one line each, the worktrees'
 // included.
 func (r *handRefusal) scanLines() []string {

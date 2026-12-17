@@ -42,7 +42,11 @@ var printScrubFiles = []string{
 // It also accepts removal.ScrubEvidence, the forwarder to it, but code under
 // internal/worktree must use the leaf scrub package and never the removal
 // forwarder: internal/worktree must not import internal/removal.
-var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined"}
+//
+// keptCheckLine builds the "<check> check: <evidence>" text reap's kept line
+// and destroy's refusal share; it scrubs the evidence, and the check name
+// beside it is a removal.CheckName constant the rule sets.
+var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined", "keptCheckLine"}
 
 // printAllow allows the named arguments of the print calls in one function
 // of one file: each is niwa-made, so it needs no scrubbing. Entries are
@@ -56,11 +60,6 @@ type printAllow struct {
 }
 
 var printScrubAllow = []printAllow{
-	{
-		file: "pass.go", fn: "reportKeptUnit", what: "the kept line's check name",
-		args: []string{"k.Check.Name"},
-		why:  "a removal.CheckName constant the rule sets; the name and evidence beside it are scrubbed",
-	},
 	{
 		file: "reap.go", fn: "runReap", what: "the reaped and removed counts",
 		args: []string{"n", "m"},
