@@ -2462,7 +2462,7 @@ func TestCleanupPutsTheWorktreeBackWhenClaudeRmFails(t *testing.T) {
 	assertCleanupRefusalMembers(t, out)
 	assertCleanupFailedAtTheEntry(t, doc)
 	assertCleanupWorktreeBack(t, f, wt)
-	for _, want := range []string{"back in place", "claude rm " + tgtAlpha.handle, "niwa cleanup"} {
+	for _, want := range []string{"back in place", "niwa cleanup " + tgtAlpha.handle} {
 		if !strings.Contains(wr.Detail, want) || !strings.Contains(doc.Detail, want) {
 			t.Errorf("detail %q doesn't say %q", doc.Detail, want)
 		}
@@ -2526,7 +2526,7 @@ func TestCleanupPutsTheWorktreeBackAfterAClaudeRmTimeLimit(t *testing.T) {
 	wr, doc := assertCleanupRefused(t, out.String(), err, tgtAlpha.sessionID, cleanupIncomplete)
 	assertCleanupFailedAtTheEntry(t, doc)
 	assertCleanupWorktreeBack(t, f, wt)
-	for _, want := range []string{"back in place", "claude rm " + tgtAlpha.handle, "niwa cleanup"} {
+	for _, want := range []string{"back in place", "niwa cleanup " + tgtAlpha.handle} {
 		if !strings.Contains(wr.Detail, want) {
 			t.Errorf("detail %q doesn't say %q", wr.Detail, want)
 		}

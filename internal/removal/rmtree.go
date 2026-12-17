@@ -77,6 +77,10 @@ type treeWalk struct {
 	dev uint64
 	// remove is false for the read of the tree and true for its removal.
 	remove bool
+	// skip is the paths, relative to the starting directory, of nested
+	// worktrees a read leaves out (CheckWorktreeHolding). A removal never
+	// sets it.
+	skip map[string]bool
 }
 
 // changed is the stop for an open, read or removal at rel that failed.
@@ -200,6 +204,9 @@ func (w *treeWalk) walkDir(fd int, rel string, gitFile bool) error {
 		}
 		child := path.Join(rel, name)
 		if uint32(stats[i].Mode)&unix.S_IFMT == unix.S_IFDIR {
+			if !w.remove && w.skip[child] {
+				continue // a nested worktree, read and removed on its own first
+			}
 			cfd, err := w.openDir(fd, name, child, &stats[i])
 			if err != nil {
 				return err
@@ -281,14 +288,26 @@ func RemoveTreeAt(rootFd int, root, rel string) error {
 // its .git file last, then the admin directory, then worktrees/ if it is
 // empty. It runs no git.
 func RemoveWorktree(instance, workTree, adminDir string) error {
-	return worktreeAt(instance, nil, workTree, adminDir, true)
+	return worktreeAt(instance, nil, nil, workTree, adminDir, true)
 }
 
 // CheckWorktree is RemoveWorktree's read of the worktree and its admin
 // directory with nothing removed: it returns what RemoveWorktree would stop
 // on before its first removal.
 func CheckWorktree(instance, workTree, adminDir string) error {
-	return worktreeAt(instance, nil, workTree, adminDir, false)
+	return worktreeAt(instance, nil, nil, workTree, adminDir, false)
+}
+
+// CheckWorktreeHolding is CheckWorktree for a worktree whose tree holds the
+// linked worktrees whose work trees are nested, each inside workTree: the
+// read leaves each of them out, as a directory it doesn't open, so a
+// repository there doesn't stop it. It is for a caller that checks each
+// nested worktree on its own and removes it before workTree:
+// RemoveWorktree of workTree skips nothing, so a nested worktree still
+// there when it runs stops it as a repository below the top level. A path
+// in nested that isn't inside the instance is the error.
+func CheckWorktreeHolding(instance, workTree, adminDir string, nested []string) error {
+	return worktreeAt(instance, nil, nested, workTree, adminDir, false)
 }
 
 // RemoveMovedWorktree is RemoveWorktree for an instance renamed to instance
@@ -300,7 +319,7 @@ func CheckWorktree(instance, workTree, adminDir string) error {
 // else is RemoveWorktree's: the same walk from a descriptor for instance, the
 // same stops, and no git.
 func RemoveMovedWorktree(instance string, originals []string, workTree, adminDir string) error {
-	return worktreeAt(instance, originals, workTree, adminDir, true)
+	return worktreeAt(instance, originals, nil, workTree, adminDir, true)
 }
 
 // worktreeAt opens the instance and runs the worktree's removal, or only its
@@ -309,7 +328,7 @@ func RemoveMovedWorktree(instance string, originals []string, workTree, adminDir
 // O_NOFOLLOW, like every directory the walk opens: an instance or tombstone
 // swapped for a link stops the walk with nothing removed, rather than
 // sending it into the link's target.
-func worktreeAt(instance string, originals []string, workTree, adminDir string, remove bool) error {
+func worktreeAt(instance string, originals, nested []string, workTree, adminDir string, remove bool) error {
 	wtRel, err := relBelow(instance, workTree)
 	if err != nil {
 		return &WalkStop{Path: workTree, Reason: "the worktree is not inside the instance: " + workTree}
@@ -318,12 +337,23 @@ func worktreeAt(instance string, originals []string, workTree, adminDir string, 
 	if err != nil {
 		return &WalkStop{Path: adminDir, Reason: "the worktree's admin directory is not inside the instance: " + adminDir}
 	}
+	var skip map[string]bool
+	for _, n := range nested {
+		rel, err := relBelow(instance, n)
+		if err != nil {
+			return &WalkStop{Path: n, Reason: "the nested worktree is not inside the instance: " + n}
+		}
+		if skip == nil {
+			skip = map[string]bool{}
+		}
+		skip[rel] = true
+	}
 	fd, err := retryEINTR(func() (int, error) { return unix.Open(instance, dirOpenFlags, 0) })
 	if err != nil {
 		return changed(".")
 	}
 	defer unix.Close(fd)
-	return removeWorktreeAt(fd, instance, originals, wtRel, adminRel, remove)
+	return removeWorktreeAt(fd, instance, originals, skip, wtRel, adminRel, remove)
 }
 
 // relBelow is p relative to base, as text, refused when it isn't below it.
@@ -340,12 +370,13 @@ func relBelow(base, p string) (string, error) {
 // directory named relative to it. With remove false it reads and checks
 // everything and removes nothing. rootFd stays open.
 func RemoveWorktreeAt(rootFd int, root, wtRel, adminRel string, remove bool) error {
-	return removeWorktreeAt(rootFd, root, nil, wtRel, adminRel, remove)
+	return removeWorktreeAt(rootFd, root, nil, nil, wtRel, adminRel, remove)
 }
 
 // removeWorktreeAt is RemoveWorktreeAt with the paths the instance had
-// before a rename, for the .git file's match.
-func removeWorktreeAt(rootFd int, root string, originals []string, wtRel, adminRel string, remove bool) error {
+// before a rename, for the .git file's match, and, for a read only, the
+// nested worktrees the read leaves out, by their paths relative to root.
+func removeWorktreeAt(rootFd int, root string, originals []string, skip map[string]bool, wtRel, adminRel string, remove bool) error {
 	wtRel, err := cleanRel(wtRel)
 	if err != nil {
 		return &WalkStop{Path: wtRel, Reason: err.Error()}
@@ -359,6 +390,9 @@ func removeWorktreeAt(rootFd int, root string, originals []string, wtRel, adminR
 		return changed(".")
 	}
 	w := &treeWalk{root: root, dev: dev}
+	if !remove {
+		w.skip = skip
+	}
 
 	// The admin directory, opened first: a locked worktree is kept before
 	// its tree is read.

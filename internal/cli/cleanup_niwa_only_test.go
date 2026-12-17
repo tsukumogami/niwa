@@ -89,8 +89,9 @@ func TestCleanupRemovesAWorkerWhoseJobDirectoryHoldsReadOnlyFiles(t *testing.T) 
 }
 
 // When the removal still fails with the job directory writable, cleanup
-// retries no more than once and the refusal says why, with Claude Code's
-// own message, and names niwa commands as the way on, never a claude one.
+// retries no more than once and the refusal says what it did, without
+// quoting Claude Code (its message can carry what the session held), and
+// names niwa commands as the way on, never a claude one.
 func TestCleanupFailedRemovalNamesTheCauseAndNiwaCommands(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
@@ -105,8 +106,8 @@ func TestCleanupFailedRemovalNamesTheCauseAndNiwaCommands(t *testing.T) {
 	if len(f.rms) != 2 {
 		t.Errorf("Claude Code's removal ran %d times, want once and one retry after the job directory was made writable", len(f.rms))
 	}
-	if !strings.Contains(doc.Detail, "something else keeps it") {
-		t.Errorf("refusal %q doesn't carry Claude Code's message", doc.Detail)
+	if strings.Contains(doc.Detail, "something else keeps it") || !strings.Contains(doc.Detail, "after a retry") {
+		t.Errorf("refusal %q quotes Claude Code or doesn't say it was retried", doc.Detail)
 	}
 	if !strings.Contains(doc.Detail, "niwa cleanup "+tgtAlpha.handle) {
 		t.Errorf("refusal %q doesn't name niwa cleanup for %s", doc.Detail, tgtAlpha.handle)
@@ -206,9 +207,11 @@ func TestCleanupNestedWorktreeWithUnpushedWorkIsRefusedUnlessDiscarded(t *testin
 
 // Cleanup's unpushed check counts every kind of work a person would lose, not
 // only commits ahead of a remote: an uncommitted change, a stash entry, an
-// untracked file and a branch with no upstream each refuse it, here in the
-// nested worktree Claude Code made for the session, with the work named and
-// nothing removed.
+// untracked file and a branch with no upstream holding a commit no remote has
+// each refuse it, here in the nested worktree Claude Code made for the
+// session, with the work named and nothing removed. A branch with no upstream
+// whose commits are all on the default branch holds nothing to lose and isn't
+// counted. Main already refused each of these; the table keeps it so.
 func TestCleanupStrictUnpushedCheckRefusesEachKindOfWork(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -226,7 +229,11 @@ func TestCleanupStrictUnpushedCheckRefusesEachKindOfWork(t *testing.T) {
 		{"untracked file", true, func(t *testing.T, nested string) {
 			writeTestFile(t, filepath.Join(nested, "scratch.txt"), "mine\n")
 		}, "scratch.txt"},
-		{"branch with no upstream", false, func(t *testing.T, nested string) {}, "issue-5-branch"},
+		{"branch with no upstream", false, func(t *testing.T, nested string) {
+			writeTestFile(t, filepath.Join(nested, "fix.txt"), "fix\n")
+			passGit(t, nested, "add", "fix.txt")
+			passGit(t, nested, "commit", "-q", "-m", "fix")
+		}, "issue-5-branch"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,5 +254,65 @@ func TestCleanupStrictUnpushedCheckRefusesEachKindOfWork(t *testing.T) {
 			}
 			assertCleanupPath(t, nested, true)
 		})
+	}
+}
+
+// When the job directory fails the vet the owner-writable pass runs first
+// (here a link to a read-only directory outside it), cleanup changes nothing,
+// inside the job directory or through the link, runs Claude Code's removal
+// only once, and the refusal says why the directory wasn't made writable.
+func TestCleanupDoesNotRetryWhenTheJobDirectoryFailsItsVet(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	ro := readOnlyJobScratch(t, f, tgtAlpha.sessionID)
+	out := filepath.Join(canonicalTempDir(t), "elsewhere")
+	if err := os.Mkdir(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(out, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(out, 0o700) })
+	if err := os.Symlink(out, filepath.Join(f.jobs, tgtAlpha.sessionID[:8], "tmp", "link")); err != nil {
+		t.Fatal(err)
+	}
+	writableClaudeRm(f, ro)
+
+	o, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, o, err, tgtAlpha.sessionID, cleanupIncomplete)
+	if len(f.rms) != 1 {
+		t.Errorf("Claude Code's removal ran %d times, want once: no retry without a vetted job directory", len(f.rms))
+	}
+	for p, want := range map[string]os.FileMode{ro: 0o555, out: 0o500} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s mode %o, want %o kept", p, got, want)
+		}
+	}
+	if !strings.Contains(doc.Detail, "couldn't be made writable") {
+		t.Errorf("refusal %q doesn't say the job directory couldn't be made writable", doc.Detail)
+	}
+}
+
+// A removal that fails with nothing in the job directory to make writable is
+// not retried.
+func TestCleanupDoesNotRetryWhenNothingWasMadeWritable(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	removeClaudeSessionFunc = func(_ context.Context, id string) (string, error) {
+		f.rms = append(f.rms, id)
+		return "Error: something else keeps it", fmt.Errorf("claude rm %s: something else keeps it", id)
+	}
+
+	o, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	_, doc := assertCleanupRefused(t, o, err, tgtAlpha.sessionID, cleanupIncomplete)
+	if len(f.rms) != 1 {
+		t.Errorf("Claude Code's removal ran %d times, want once", len(f.rms))
+	}
+	if strings.Contains(doc.Detail, "after a retry") || !strings.Contains(doc.Detail, "wasn't retried") {
+		t.Errorf("refusal %q doesn't say the removal wasn't retried", doc.Detail)
 	}
 }

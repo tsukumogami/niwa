@@ -609,15 +609,33 @@ when that name is taken; a move never replaces anything already there. Before
 the first move it writes a journal of every pair, original and moved-aside
 path, to `.niwa/cleanup-aside.json` in the instance. A worktree cleanup leaves
 to go with the instance directory isn't moved, and with no agent entry to
-remove or no instance directory nothing moves and no journal is written.
+remove or no instance directory nothing moves and no journal is written. A
+worktree nested inside another one's tree, such as the one Claude Code makes
+for a session at `.claude/worktrees/<name>` inside a niwa worktree, gets no
+pair of its own: it moves with the worktree holding it. It is scanned for
+unpushed work like any other worktree, before anything is removed, and
+removed before the worktree holding it.
+
+When `claude rm` keeps the entry, the worktrees stay aside while cleanup tries
+once more. It vets the session's job directory again, the same vet as before
+the first call, so the directory is the session's own and the one `claude rm`
+removes. Then it adds the owner's write bit to each directory there that lacks
+it; a worker can leave a read-only Go module cache or a copied plugin cache in
+its scratch. The walk opens every directory without following a link, changes
+no file, and adds no other bit. When it changed at least one directory,
+`claude rm` runs one more time; otherwise it doesn't.
+
 However `claude rm` returns, a time limit or a cancelled run included, every
 worktree is put back and the journal removed before anything else happens:
 
 - The entry removed and every worktree back: the removal goes on as above.
 - The entry kept and every worktree back: `cleanup-incomplete` with the agent
   entry `failed` and the instance and session record `not-attempted`. The
-  `detail` says the worktrees are back in place and names `claude rm <short
-  id>`, to see why, and `niwa cleanup`, to run again.
+  `detail` says the worktrees are back in place and whether the retry ran,
+  why it didn't (nothing to make writable, the time limit, or the job
+  directory's vet or walk failing, that error scrubbed and cut to 400 bytes),
+  and names `niwa cleanup <short id>` to run again. Neither Claude Code's
+  output nor its error is quoted.
 - A worktree that can't be put back: `cleanup-incomplete`, and nothing more
   is removed. The `detail` names each such worktree's moved-aside path and its
   original path (at most eight, with a count of the rest), and the journal
