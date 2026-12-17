@@ -79,11 +79,14 @@ liftable, so no overlay merge can widen what a session can do on its own say-so.
 
 The owner of a machine runs a long-lived Claude session at an instance root that
 niwa didn't dispatch. When a new niwa or plugin release lands, the session needs
-to run `niwa apply --no-pull` and update plugins from the marketplaces the
-workspace already declares. Today each of those is a prompt the owner answers.
-With the owner's machine setting naming a correspondent role for that instance,
-the session runs exactly those command lines without asking, and still gets asked
-for anything else, including a pulling apply or adding a new marketplace.
+to re-apply the workspace without pulling new config, and to update plugins from
+the marketplaces the workspace already declares. Today each of those is a prompt
+the owner answers. With the owner's machine setting naming a correspondent role
+for that instance, the session runs the exact command lines the role lists
+without asking, and still gets asked for anything else, including a pulling
+apply or adding a new marketplace. If re-applying turns out to need more than a
+role can safely carry, the owner gives the correspondent a grant for it instead
+of answering each apply by hand.
 
 ### Release session follows up on CI
 
@@ -110,10 +113,13 @@ Before handing work to a session, or when a prompt surprises them, the owner run
 the session holds, where they came from, and the commands each one lifts, so the
 answer to "why didn't this ask?" or "why did this ask?" is on the screen.
 
-### Any session reads help
+### A dispatched worker reads help
 
-A session unsure how `niwa apply` behaves runs `niwa apply --help`, or tries a
-`--dry-run`. It gets the output without a prompt, whatever roles it holds.
+A worker a coordinator dispatched to fix a bug is unsure how `niwa apply`
+behaves, so it runs `niwa apply --help`, or tries a `--dry-run`. Today that
+stops the worker until the owner answers a prompt for a command that changes
+nothing. With this feature it gets the output straight away, whatever roles it
+holds.
 
 ## Scope Boundary
 
@@ -148,17 +154,18 @@ A session unsure how `niwa apply` behaves runs `niwa apply --help`, or tries a
   feature lets a role hold one narrow form; teaching the gate the difference is
   separate parser work.
 - Writes made from inside an interpreter, such as a script editing a settings
-  file, that the gate can't see from the command line. The gap is real and
-  belongs in its own issue.
+  file, that the gate can't see from the command line. Closing that gap is its
+  own issue.
 - Moving the existing authority-bound command rules in the tsukumogami
   workspace config over to roles. That is a follow-up change to the workspace
   config, listed by this work and not made by it.
 
 ## Open Questions
 
-- Can a role holding only `niwa apply --no-pull` forms be shown bounded, given
-  that an apply re-applies hooks and gate rules from config on disk, or does
-  `niwa apply` stay with a grant the owner can give a correspondent? The design
-  settles this.
+- Which exact re-apply command lines a role may list. The PRD records the
+  decision, and the design has to show such a role stays bounded (it re-applies
+  only config already on disk, which changes only through reviewed merges);
+  where it can't, re-applying stays behind a grant and the correspondent journey
+  uses that grant.
 
 None of these questions block the brief.
