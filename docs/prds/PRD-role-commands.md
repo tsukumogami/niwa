@@ -12,7 +12,7 @@ goals: |
   A role carries its own list of exact command lines that answer ask rules
   for any session holding it, without any forge authority. Dispatched sessions
   take roles from their launch record and an undispatched instance root session
-  from a protected machine setting. Help forms never ask, overlays can add roles
+  from a protected machine setting. --help on a gated command never asks, overlays can add roles
   only from commands the base config marks liftable, no role ever overrides a
   deny rule, and niwa authority check shows each held role and what it lifts.
 upstream: docs/briefs/BRIEF-role-commands.md
@@ -62,7 +62,7 @@ private fleet has nowhere to live except the public base config.
   undispatched session is rooted in, on that machine, and stops answering the
   same prompts. Workers dispatched into that instance, and sessions in its
   worktrees, don't inherit it.
-- No session is asked about the help form of a gated command.
+- No session is asked about `--help` on a gated command.
 - Anyone reading `niwa authority check` or a session's authority block sees the
   roles it holds, where each came from, and the commands each one lifts.
 - A role never goes past what the gate's author intended: it answers only exact
@@ -73,8 +73,8 @@ private fleet has nowhere to live except the public base config.
 
 - As the owner of a machine running an undispatched host correspondent at an
   instance root, I want to assign that instance a correspondent role in my
-  machine config, so that a correspondent session updates plugins from declared
-  marketplaces without asking me each time, and keeps doing so after a restart.
+  machine config, so that a correspondent session runs `claude plugin
+  marketplace update` without asking me each time, and keeps doing so after a restart.
 - As a coordinator dispatching a release session with a per-dispatch
   `cut-release` grant and a releaser role, I want the role to carry only the
   follow-up command lines that publish nothing on their own, so that release
@@ -108,6 +108,8 @@ private fleet has nowhere to live except the public base config.
 - **Unresolved rule**: the gate's handling of a command it can't read for
   certain, as `docs/guides/gate-policy.md` defines it under "The unresolved
   rule".
+- **Covers**: a rule covers a role entry when the rule would match the entry's
+  words as a command line.
 - **Load-time report**: the warnings and errors niwa prints on stderr when it
   loads the gate policy (in `niwa apply`, `niwa authority policy` and `niwa gate
   explain`), and that `niwa authority policy` lists.
@@ -120,16 +122,18 @@ private fleet has nowhere to live except the public base config.
 
 - **R1.** A role table may carry a `commands` list beside `authorities`. Each
   entry is a command line written as literal words separated by whitespace, and
-  is compared as that list of words.
+  is compared as that list of words. An entry holding a quote character, a
+  backslash, `$`, a glob character or a shell operator is refused at load like
+  R7.
 - **R2.** A session holding a role is allowed, without a prompt, a command whose
   argv matches one of the role's entries exactly: the same number of words, each
   word equal to the entry's word, case-sensitive. Trailing words, missing words,
   a different word and a word differing only in case all fail the match.
 - **R3.** A role entry never matches when any of these hold: the command word
   carries a path (only a bare command name matches); the command is preceded by
-  an environment assignment; the command reaches the gate through a wrapper the
-  classifier strips (such as `env`, `command`, `nice`, `timeout` or `sudo`) or
-  inside a `sh -c`, `bash -c` or `eval` string; any word is a run-time word (an
+  an environment assignment; the first word as typed is not the command word the
+  gate decides on (any wrapper, such as `env`, `command`, `nice`, `timeout` or
+  `sudo`, or a `sh -c`, `bash -c` or `eval` string); any word is a run-time word (an
   expansion such as `$X`, a glob such as `*`, or words `xargs` adds). Such a
   command is decided as if the session held no role.
 - **R4.** A role entry answers only an ask that an ask rule or an authority rule
@@ -146,9 +150,8 @@ private fleet has nowhere to live except the public base config.
 - **R8.** At config load, a role entry that no ask or authority rule covers is
   dropped with a warning in the load-time report naming the role and the
   command, since it would lift nothing.
-- **R9.** At config load, a role entry whose command word is `niwa` and whose
-  first subcommand word is `apply`, with or without flags before or after it, is
-  refused like R7, naming the role and the command. Re-applying the workspace
+- **R9.** At config load, a role entry whose command word is `niwa` and which
+  holds the word `apply` anywhere after it is refused like R7, naming the role and the command. Re-applying the workspace
   stays behind a per-dispatch grant or a person's answer.
 - **R10.** A session's role commands are resolved from the current config each
   time the gate decides, with no caching window, as role authorities are today.
@@ -166,19 +169,23 @@ private fleet has nowhere to live except the public base config.
   applies to it.
 - **R13.** The machine config (`config.toml` under niwa's config directory) can
   carry `[[instance_roles]]` entries. Each entry has `instance` (an instance
-  root path), `host` (the host it applies on) and `roles` (role names).
+  root path), `instance_created` (the creation time `niwa status` reports for
+  that instance), `host` (the machine identity `niwa authority check` prints)
+  and `roles` (role names). A missing or unreadable machine config gives no
+  machine roles. An entry missing a field, or that can't be parsed, is ignored
+  with a warning in the load-time report, and other entries still apply.
 - **R14.** A machine-assigned role applies only to a session that niwa didn't
   dispatch and that was launched at the instance's root directory, as Claude Code
   reports the launch directory, not as the session's current directory. It
   doesn't apply to a session launched in a worktree under the instance, to a
   session dispatched into the instance, or to any session when the launch
   directory can't be determined. Any number of such sessions may hold it at once.
-- **R15.** A machine assignment applies only on the host it names, compared
-  against an identity of the machine that doesn't change between restarts, and
-  only to the instance identity it was made for. An instance destroyed and
-  created again at the same path has a new identity and doesn't match until the
-  owner confirms the assignment again. The design chooses how the entry records
-  the identity and how the owner confirms it.
+- **R15.** A machine assignment applies only when its `host` equals the machine
+  identity, which stays the same across restarts and network changes, and its
+  `instance` and `instance_created` equal the instance's root path and recorded
+  creation time. An instance destroyed and created again at the same path has a
+  new creation time, so the entry doesn't match until the owner updates
+  `instance_created`. The design chooses where the machine identity comes from.
 - **R16.** A machine-assigned role grants its commands only. Its `authorities`
   are never granted to an undispatched session.
 - **R17.** A machine assignment naming a role no layer declares is ignored for
@@ -223,8 +230,8 @@ private fleet has nowhere to live except the public base config.
 - **R28.** A word counts as the help flag only when it is a literal word, comes
   before any `--` terminator, and isn't the value of a preceding flag that takes
   one. For niwa's own commands, which flags take a value comes from niwa's own
-  command definitions. For other tools, a help word that follows any flag not
-  known to take no value is decided as before.
+  command definitions. For other tools, `--help` counts only when every word
+  before it is a literal word that doesn't start with `-`.
 - **R29.** A niwa command that defines a `--dry-run` flag in its own command
   definitions is not asked when run with it. Another tool's `--dry-run` is
   decided as before.
@@ -252,16 +259,18 @@ private fleet has nowhere to live except the public base config.
 - **R35.** Role matching starts no process. The only new file read in a gate
   decision is the machine config, for an undispatched session launched at an
   instance root.
-- **R36.** `docs/guides/gate-policy.md` and `docs/guides/authority-grants.md`
-  describe role commands, the machine assignment, overlay roles,
-  `role_liftable`, help forms, why `niwa apply` is not role-liftable, and the
-  first niwa version that reads role `commands`.
+- **R36.** `docs/guides/gate-policy.md` has a section on role commands naming
+  `commands`, `role_liftable`, help forms and why `niwa apply` is not
+  role-liftable. `docs/guides/authority-grants.md` has sections naming
+  `instance_roles` and overlay roles. Both state the first niwa version that
+  reads role `commands`.
 
 ## Acceptance Criteria
 
 Unless a criterion says otherwise, the test config declares `claude` as an ask
-rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
-`merge-pr`, and a base role `upkeep` with `commands = ["claude plugin list"]`.
+rule, `niwa apply` and `niwa watch` as ask rules, `curl` as a deny rule and `gh
+pr view` as an authority rule bound to `merge-pr`, and a base role `upkeep` with
+`commands = ["claude plugin list"]`.
 
 **Matching**
 
@@ -290,6 +299,8 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
       under that config.
 - [ ] A role listing `git status` (no rule covers it) loads with a warning naming
       the role and `git status`, and the entry lifts nothing.
+- [ ] A role listing `claude "plugin" list` or `claude plugin $X` loads with that
+      entry refused and an error naming the role and the command.
 - [ ] Roles listing `niwa apply`, `niwa apply --no-pull` and `niwa --instance x
       apply` each load with that entry refused and an error naming the role and
       the command.
@@ -301,16 +312,22 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
 
 - [ ] With an `[[instance_roles]]` entry naming instance root R, this host and
       `upkeep`, an undispatched session launched at R runs `claude plugin list`
-      with no prompt. Two such sessions at once both do. An undispatched session
-      at R with no entry gets it asked.
+      with no prompt. Two such sessions at once both do, and a session restarted
+      at R still does. An undispatched session at R with no entry gets it asked.
+- [ ] With no machine config, or one that can't be parsed, no machine role
+      applies. An entry missing `roles` is ignored with a warning and a valid
+      entry beside it still applies.
+- [ ] During a gate decision for an undispatched session launched at R, the
+      only file read beyond those the same decision reads with no machine
+      config is the machine config.
 - [ ] Under the same entry, a session launched in a worktree under R, and a
       session dispatched into R, get the command asked. A session launched at R
       that changes directory into a worktree keeps the role.
 - [ ] Under the same entry, a session whose launch directory can't be determined
       gets the command asked.
-- [ ] An entry naming a different host doesn't apply. After R is destroyed and
-      created again at the same path, the entry doesn't apply until the owner
-      confirms it again.
+- [ ] An entry naming a different `host` doesn't apply. After R is destroyed and
+      created again at the same path, the entry doesn't apply; once
+      `instance_created` is set to the new creation time, it does.
 - [ ] A machine-assigned role whose `authorities` lists `cut-release` gives an
       undispatched session no `cut-release`: a command bound to `cut-release` by
       an authority rule is still asked.
@@ -325,7 +342,9 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
 - [ ] A dispatched session not holding `upkeep` that dispatches a worker with
       `--role upkeep` is refused with a message naming `upkeep`. The same
       dispatch from a session holding `upkeep` succeeds, and so does the same
-      dispatch from an undispatched session.
+      dispatch from an undispatched session. An undispatched session dispatching
+      with `--role` naming a role whose authority it isn't allowed to hand out is
+      refused as today.
 
 **Overlay**
 
@@ -333,6 +352,8 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
       role `fleet` with `commands = ["claude mcp list"]` can be named with
       `--role fleet` and in an `[[instance_roles]]` entry, and lifts the
       command.
+- [ ] Loading an overlay with an `[authority.roles]` table no longer prints the
+      warning that overlay roles have no effect.
 - [ ] An overlay `[authority.roles.upkeep]` table is ignored with a warning
       naming the overlay and `upkeep`, and `upkeep`'s commands are unchanged.
 - [ ] An overlay role entry `claude mcp list --json` or `claude MCP list` is
@@ -340,8 +361,10 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
 - [ ] A base role listing a command not in `role_liftable` keeps it.
 - [ ] An overlay setting `role_liftable` has it dropped with a warning naming
       the overlay.
-- [ ] A base `role_liftable` entry `curl example.com` is dropped with an error,
-      and an overlay role listing it lifts nothing.
+- [ ] Base `role_liftable` entries `curl example.com` and `niwa apply` are each
+      dropped with an error, and an overlay role listing either lifts nothing.
+      An overlay role listing a `role_liftable` entry `git status`, which no rule
+      covers, gets it dropped with a warning.
 - [ ] Dispatching with an overlay role whose authority sits outside the
       resolved ceiling is refused the same way as for a base role, and `niwa
       authority policy` shows the role as outside the ceiling.
@@ -351,7 +374,9 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
 - [ ] For a session with no role, under a config with no roles: `niwa apply
       --help` and `niwa apply -h` are not asked; `niwa apply --instance --help`
       is asked; `niwa apply -- --help` is asked; `claude --help` is not asked;
-      `claude -h` is asked; `claude $H` is asked; `curl --help` is denied.
+      `claude -h` is asked; `claude $H` is asked; `claude --model x --help` is
+      asked; `curl --help` is denied; `gh run rerun 1 --help` is decided as
+      without `--help`.
 - [ ] `niwa watch schedule install --dry-run` is not asked under a config that
       lists `niwa watch` as an ask rule. `claude plugin install x --dry-run` is
       asked.
@@ -369,8 +394,10 @@ rule, `curl` as a deny rule and `gh pr view` as an authority rule bound to
       `niwa authority check` gives the same verdict.
 - [ ] A test counts process starts during a gate decision for a session holding
       `upkeep` and finds none beyond those the same decision starts with no role.
-- [ ] Each of the two guides has text covering every item R36 lists, including
-      the first niwa version that reads role `commands`.
+- [ ] `docs/guides/gate-policy.md` has a role-commands section whose text names
+      `commands`, `role_liftable`, `--help` and `niwa apply`.
+      `docs/guides/authority-grants.md` names `instance_roles` and overlay roles.
+      Both name the first niwa version that reads role `commands`.
 
 ## Out of Scope
 
