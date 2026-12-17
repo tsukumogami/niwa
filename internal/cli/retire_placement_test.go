@@ -217,8 +217,8 @@ func TestRetire_AnAgentTreeWithItsVariablesGoneIsNotAPerson(t *testing.T) {
 }
 
 // Each caller that isn't a person or an identified agent over the target is
-// refused before anything is written, with a text that tells it to ask a
-// person.
+// refused before anything is written, with a text that names the niwa command
+// that retires it and who can run it.
 func TestRetire_CallersThatMayNotRetire(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -237,8 +237,13 @@ func TestRetire_CallersThatMayNotRetire(t *testing.T) {
 			if tc.place.Session != "" {
 				named = tc.place.Session
 			}
-			if doc.Reason != tc.want || !strings.Contains(doc.Detail, "ask a person") || !strings.Contains(doc.Detail, named) {
-				t.Fatalf("refusal %+v; want %s naming the evidence and telling it to ask a person", doc, tc.want)
+			if doc.Reason != tc.want || !strings.Contains(doc.Detail, "niwa retire test-ws-pass") || !strings.Contains(doc.Detail, named) {
+				t.Fatalf("refusal %+v; want %s naming the evidence and the niwa command that retires it", doc, tc.want)
+			}
+			// A manager dispatched before caller keys can't be dispatched
+			// again mid-lane, so the refusal doesn't send it there.
+			if strings.Contains(doc.Detail, "dispatch the session again") || strings.Contains(doc.Detail, "ask a person to retire") {
+				t.Errorf("refusal %q stops at asking a person or at a new dispatch", doc.Detail)
 			}
 			f.unmarked(t)
 		})
