@@ -284,7 +284,9 @@ func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	old := gateRunLookupBudget
 	gateRunLookupBudget = 300 * time.Millisecond
 	t.Cleanup(func() { gateRunLookupBudget = old })
-	c := "gh run rerun 123 && gh run rerun 456 && gh run rerun --job 77"
+	// One re-run: a second on the same line has no target, and its own
+	// refusal would decide the line before any lookup.
+	c := "gh run rerun --job 77"
 	start := time.Now()
 	doc := bash(t, inst, showSessionA, c, "bypassPermissions")
 	if d := time.Since(start); d > time.Second {

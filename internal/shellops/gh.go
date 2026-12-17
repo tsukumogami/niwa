@@ -449,18 +449,29 @@ func (c *classifier) runTarget(sc *scope, id arg, job bool, r ghReading, repo st
 	return t
 }
 
+// movesGHTarget reports whether a variable the line sets or exports can make
+// gh act on a repository or host other than the one the gate's lookup reads:
+// GH_ variables directly, GIT_ variables through the repository and remotes
+// gh resolves {owner}/{repo} from (GIT_DIR, GIT_CONFIG_* url.insteadOf), and
+// HOME and XDG_CONFIG_HOME through the config gh reads its default host from.
+func movesGHTarget(name string) bool {
+	return strings.HasPrefix(name, "GH_") || strings.HasPrefix(name, "GIT_") ||
+		name == "HOME" || name == "XDG_CONFIG_HOME"
+}
+
 // repoTarget is the repository a gh call acts on, or nil when the line
 // doesn't name it exactly: a repository that isn't one literal OWNER/REPO or
-// HOST/OWNER/REPO, a directory the walk lost without a repository, a GH_
-// variable the line sets, or a line whose commands can't be read for
-// certain. repo, when not empty, is the repository a REST path names;
+// HOST/OWNER/REPO, a directory the walk lost without a repository, a
+// variable the line sets that can move gh elsewhere (see movesGHTarget), git
+// configuration the line can't see, or a line whose commands can't be read
+// for certain. repo, when not empty, is the repository a REST path names;
 // otherwise -R/--repo is read from r.
 func (c *classifier) repoTarget(sc *scope, r ghReading, repo string) *RunTarget {
-	if sc.broken || sc.lookupUnknown {
+	if sc.broken || sc.lookupUnknown || sc.cfgUnknown {
 		return nil
 	}
 	for name := range sc.exported {
-		if strings.HasPrefix(name, "GH_") {
+		if movesGHTarget(name) {
 			return nil
 		}
 	}

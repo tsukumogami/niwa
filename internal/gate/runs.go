@@ -16,6 +16,38 @@ type RunInfo struct {
 // say: no gh, a failed or slow call, a reply that doesn't parse.
 type RunLookup func(t shellops.RunTarget) (info RunInfo, ok bool)
 
+// DecideRuns decides in, reading the workflows its re-runs and dispatches
+// name only when that could change the verdict. The line is decided twice
+// first: as it stands, every target still unresolved, and with every target
+// dropped, as if each were a CI workflow. When the two agree, or the line as
+// it stands fails or passes, no lookup can move the verdict, and in is
+// returned as it stands with its verdict. Otherwise newLookup is called once
+// and its lookup resolves the targets (see ResolveRuns). The returned Input
+// holds the operations the verdict was decided on.
+func DecideRuns(in Input, p Policy, bind func() (Binding, error), mode Mode, newLookup func() RunLookup) (Input, Verdict) {
+	v := Decide(in, p, bind, mode)
+	if v.Failure != "" || v.Verdict == VerdictNone || !hasRuns(in.Operations) {
+		return in, v
+	}
+	ci := in
+	ci.Operations = ResolveRuns(in.Operations, func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, true },
+		func(string) bool { return false })
+	if b := Decide(ci, p, bind, mode); b.Failure != "" || b.Verdict == v.Verdict {
+		return in, v
+	}
+	in.Operations = ResolveRuns(in.Operations, newLookup(), p.ShellopsOptions().IsReleaseWorkflow)
+	return in, Decide(in, p, bind, mode)
+}
+
+func hasRuns(ops []shellops.Operation) bool {
+	for _, op := range ops {
+		if op.Run != nil && op.Kind == shellops.Unresolved {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveRuns decides each re-run or dispatch that names its run or
 // workflow file from the workflow. One that isn't a release workflow is a
 // plain CI workflow, which is no gated operation, so it's dropped. A release

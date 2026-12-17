@@ -465,7 +465,7 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 		entry.Verdict, entry.Reason, entry.Failure = doc.Verdict, doc.Reason, r.failure
 		return doc, entry
 	}
-	v := gate.Decide(r.in, g.policy, g.bind, gate.PayloadMode(p.PermissionMode))
+	_, v := g.decide(r.in, gate.PayloadMode(p.PermissionMode))
 	if v.Failure != "" {
 		doc := gate.FailureDoc(v.Failure)
 		entry.Verdict, entry.Reason, entry.Failure, entry.Operations = doc.Verdict, doc.Reason, v.Failure, v.Operations
@@ -490,7 +490,7 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason}
 			entry.Failure = r.failure
 		} else {
-			v = gate.Decide(r.in, g.policy, g.bind, gate.ModeUnknown)
+			r.in, v = g.decide(r.in, gate.ModeUnknown)
 			if v.Failure != "" {
 				entry.Failure = v.Failure
 			}
@@ -623,6 +623,13 @@ var errGateSession = errors.New("gate: invalid session id")
 // [authority] table that can't load doesn't fail a session the gate judges
 // by the undispatched verdicts. A session carrying a marker is asked them
 // there too, so that table fails it, as it fails a bound session.
+// decide decides a routed input, reading the workflow of a re-run or
+// dispatch with gh only when that could change the verdict (see
+// gate.DecideRuns). It returns the operations the verdict was decided on.
+func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
+	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
+}
+
 func (g *gateContext) bind() (gate.Binding, error) {
 	if g.bound {
 		return g.binding, g.bindErr
@@ -708,8 +715,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			}
 			return gateRoute{in: in}
 		}
-		ops := gate.ResolveRuns(res.Operations, ghRunLookup(), opts.IsReleaseWorkflow)
-		in.Operations = append(append(append(in.Operations, ops...), writes...), gate.ResolveRefs(res.Refs)...)
+		// A re-run or dispatch keeps its target here; gateContext.decide
+		// reads its workflow only when that could change the verdict.
+		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
 		in.Commands = res.Commands
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input
