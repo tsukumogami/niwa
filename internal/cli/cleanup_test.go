@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -185,11 +186,13 @@ func runCleanupCommandOut(t *testing.T, args ...string) (string, error) {
 
 // cleanupGate declares a before-removal gate in root's workspace config that
 // logs one line per ask, "<step> <path> <session ids>", and refuses the step
-// refuseStep (none when empty) with a stated reason. It returns the log.
+// refuseStep (none when empty) with a stated reason. It returns the log. It
+// also forges NIWA_REMOVE_SESSIONS_ENDED=1 in niwa's environment and checks
+// the gate never saw it (forgeEnded): cleanup and destroy pass it empty.
 func cleanupGate(t *testing.T, root, refuseStep string) string {
 	t.Helper()
 	logPath := filepath.Join(t.TempDir(), "gate.log")
-	command := fmt.Sprintf(`printf '%%s %%s %%s\n' "$NIWA_REMOVE_STEP" "$NIWA_REMOVE_PATH" "$NIWA_SESSION_IDS" >> '%s'`, logPath)
+	command := forgeEnded(t) + fmt.Sprintf(`printf '%%s %%s %%s\n' "$NIWA_REMOVE_STEP" "$NIWA_REMOVE_PATH" "$NIWA_SESSION_IDS" >> '%s'`, logPath)
 	if refuseStep != "" {
 		command += fmt.Sprintf(`; if [ "$NIWA_REMOVE_STEP" = %s ]; then echo 'held by the workspace policy'; exit 3; fi`, refuseStep)
 	}
@@ -977,7 +980,7 @@ func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
 		t.Fatalf("document losses = %+v, want %+v", doc.Losses, losses)
 	}
 	for i := range losses {
-		if doc.Losses[i] != losses[i] {
+		if !reflect.DeepEqual(doc.Losses[i], losses[i]) {
 			t.Errorf("document loss %d = %+v, want %+v", i, doc.Losses[i], losses[i])
 		}
 	}
@@ -1057,7 +1060,7 @@ func TestCleanupWorktreeLossesNameTheChanges(t *testing.T) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
 	}
 	for i := range want {
-		if losses[i] != want[i] {
+		if !reflect.DeepEqual(losses[i], want[i]) {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
 	}
@@ -1107,7 +1110,7 @@ func TestCleanupRefusesADirtyLinkedWorktree(t *testing.T) {
 func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Losses: []workspace.Loss{
 		{Kind: workspace.LossUntracked, Detail: "1 untracked", Path: "wt"},
-		{Kind: workspace.LossStash, Detail: "1 stash entries"},
+		{Kind: workspace.LossStash, Detail: "1 stash entry"},
 		{Kind: workspace.LossExternalWorktree, Detail: "linked worktree outside instance", Path: "/elsewhere/wt"},
 		// A worktree path that can't be printed leaves repo out; it isn't
 		// filled with the repository's name, whose own tree may be clean.
@@ -1123,7 +1126,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 	}}}}
 	want := []clidoc.Loss{
 		{Repo: "wt", Kind: string(workspace.LossUntracked), Detail: "1 untracked"},
-		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entries"},
+		{Repo: "app", Kind: string(workspace.LossStash), Detail: "1 stash entry"},
 		{Repo: "app", Kind: string(workspace.LossExternalWorktree), Detail: "linked worktree outside instance: /elsewhere/wt"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
 		{Kind: string(workspace.LossWorkingTreeDirty), Detail: "1 modified"},
@@ -1133,7 +1136,7 @@ func TestCleanupLossesNameTheWorktree(t *testing.T) {
 		t.Fatalf("losses = %+v, want %+v", losses, want)
 	}
 	for i := range want {
-		if losses[i] != want[i] {
+		if !reflect.DeepEqual(losses[i], want[i]) {
 			t.Errorf("loss %d = %+v, want %+v", i, losses[i], want[i])
 		}
 	}

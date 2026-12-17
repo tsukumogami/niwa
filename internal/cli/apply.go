@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -370,11 +371,13 @@ func runApplyWorktreeScope(cmd *cobra.Command, scope *workspace.ApplyScope) erro
 	}
 
 	var setup workspace.SetupResult
-	written, err := applyContentToWorktree(target.InstanceRoot, target.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, cmd.ErrOrStderr())
+	var delivered []string
+	written, err := applyContentToWorktree(target.InstanceRoot, target.WorktreePath, state.Repo, state.Purpose, state.EffectiveBranchName(), &setup, &delivered, nil, cmd.ErrOrStderr())
 	if err != nil {
 		return fmt.Errorf("re-syncing content into worktree %s: %w", target.WorktreePath, err)
 	}
 	reportWorktreeSetup(cmd.ErrOrStderr(), target.WorktreePath, &setup)
+	refreshIgnoredBaseline(cmd.ErrOrStderr(), target.InstanceRoot, state.SessionID, state.WorktreePath, slices.Concat(written, delivered))
 
 	fmt.Fprintf(cmd.OutOrStdout(), "apply: converged worktree at %s\n", target.WorktreePath)
 	printWorktreeContentFiles(cmd, written)
@@ -485,11 +488,6 @@ func resolveRegistryScope(name string) (*workspace.ApplyScope, error) {
 // updateRegistry updates the global registry with the workspace config path,
 // preserving any existing SourceURL from a prior init --from registration.
 func updateRegistry(configPath, configDir, workspaceName string) error {
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("could not load global config for registry update: %w", err)
-	}
-
 	absConfigPath, err := filepath.Abs(configPath)
 	if err != nil {
 		return fmt.Errorf("could not resolve config path: %w", err)
@@ -503,18 +501,19 @@ func updateRegistry(configPath, configDir, workspaceName string) error {
 
 	// Preserve SourceURL from any existing registry entry so that convention
 	// overlay discovery (which needs the original GitHub URL) keeps working
-	// across multiple apply invocations.
-	entry := config.RegistryEntry{
-		Source: absConfigPath,
-		Root:   absRoot,
-	}
-	if existing := globalCfg.LookupWorkspace(workspaceName); existing != nil {
-		entry.SourceURL = existing.SourceURL
-	}
-
-	globalCfg.SetRegistryEntry(workspaceName, entry)
-
-	if err := config.SaveGlobalConfig(globalCfg); err != nil {
+	// across multiple apply invocations. The entry is read under the lock, so
+	// a SourceURL another command wrote meanwhile is the one kept.
+	if err := config.UpdateGlobalConfig(func(globalCfg *config.GlobalConfig) error {
+		entry := config.RegistryEntry{
+			Source: absConfigPath,
+			Root:   absRoot,
+		}
+		if existing := globalCfg.LookupWorkspace(workspaceName); existing != nil {
+			entry.SourceURL = existing.SourceURL
+		}
+		globalCfg.SetRegistryEntry(workspaceName, entry)
+		return nil
+	}); err != nil {
 		return fmt.Errorf("could not update registry: %w", err)
 	}
 

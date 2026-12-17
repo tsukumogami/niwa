@@ -451,3 +451,33 @@ func TestGate_GlobalConfigRoundTrip(t *testing.T) {
 		t.Errorf("absent key written:\n%s", out)
 	}
 }
+
+// TestGate_CommandAuthorityTableLoads: [gate.commands.authority] decodes from
+// TOML with quoted multi-word keys, loads with no warning, and takes
+// claude plugin list out of the claude ask rule.
+func TestGate_CommandAuthorityTableLoads(t *testing.T) {
+	src := exampleGate + `
+[gate.commands.authority]
+"niwa apply"         = "cut-release"
+"claude plugin list" = "cut-release"
+`
+	res := parseWorkspace(t, src)
+	if len(res.Warnings) != 0 {
+		t.Errorf("parse warnings = %v", res.Warnings)
+	}
+	p, w, err := GatePolicy(res.Config, nil, nil)
+	if err != nil || len(w) != 0 {
+		t.Fatalf("GatePolicy: %v, %v", err, w)
+	}
+	if len(p.Commands.Authority) != 2 {
+		t.Fatalf("authority rules = %+v", p.Commands.Authority)
+	}
+	_, _, m, ok := lookup(t, p, "claude plugin list --json")
+	if !ok || m.Decision != gate.Decision(authority.CutRelease) || m.Rule != "claude plugin list" {
+		t.Errorf("claude plugin list = %+v, %v", m, ok)
+	}
+	_, _, m, ok = lookup(t, p, "claude -p hi")
+	if !ok || m.Decision != gate.Ask || m.Rule != "claude" {
+		t.Errorf("claude -p = %+v, %v", m, ok)
+	}
+}

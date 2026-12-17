@@ -93,6 +93,17 @@ type Record struct {
 	// It is advisory, read leniently like the principal: a value this build
 	// can't read is unrecorded (nil), never a malformed record.
 	RootShare *RootShareDoc
+	// Change is the change member: set once niwa authority change has
+	// changed the session, nil for a record nobody changed, which is written
+	// without the member and so stays byte-identical to what dispatch wrote.
+	// The top-level members are always the safe projection Apply writes.
+	Change *Change
+	// ChangeUnreadable is read-side: the record holds a change member this
+	// build can't read. Change is then nil, so the record reads from its top
+	// level, which is never wider than the member; the member is kept as
+	// stored on a rewrite (its key is one the typed record leaves out), and
+	// the change command refuses to change such a record.
+	ChangeUnreadable bool
 	// UnknownGrant is read-side: stored entries this build can't hold, in
 	// authority name order. A record this build writes always has none.
 	UnknownGrant []RawGrantEntry
@@ -110,7 +121,31 @@ type PrincipalDoc struct {
 	Trust  string `json:"trust"`
 }
 
+// grantDoc is one grant entry as the record and the check answer write it.
+// reason and reason_source were added beside the existing keys, with no new
+// schema version: a reader that predates them reads authority and sources
+// and ignores the rest. reason_source is none, with reason empty, when no
+// reason was given (see ReasonSource).
 type grantDoc struct {
+	Authority    string   `json:"authority"`
+	Sources      []string `json:"sources"`
+	Reason       string   `json:"reason"`
+	ReasonSource string   `json:"reason_source"`
+}
+
+// newGrantDoc is g as a grant entry document.
+func newGrantDoc(g GrantEntry) grantDoc {
+	d := grantDoc{Authority: string(g.Authority), Sources: []string{}, Reason: g.Reason.ReasonText(), ReasonSource: g.Reason.SourceText()}
+	for _, s := range g.Sources {
+		d.Sources = append(d.Sources, string(s))
+	}
+	return d
+}
+
+// rawGrantDoc is an unknown_grant entry, which keeps the shape it had
+// before grant entries carried reasons: an entry this build can't hold is
+// never held, so it has no reason to report.
+type rawGrantDoc struct {
 	Authority string   `json:"authority"`
 	Sources   []string `json:"sources"`
 }
@@ -135,7 +170,7 @@ type recordDoc struct {
 	GrantCeilingSource   string        `json:"grant_ceiling_source"`
 	Roles                []string      `json:"roles"`
 	Grant                []grantDoc    `json:"grant"`
-	UnknownGrant         []grantDoc    `json:"unknown_grant"`
+	UnknownGrant         []rawGrantDoc `json:"unknown_grant"`
 	Dispatch             string        `json:"dispatch"`
 	DispatchSource       string        `json:"dispatch_source"`
 	// MCPServers is nil, and left out, only for a record that caps no
@@ -143,6 +178,9 @@ type recordDoc struct {
 	MCPServers       *[]string     `json:"mcp_servers,omitempty"`
 	MCPServersSource string        `json:"mcp_servers_source"`
 	RootShare        *RootShareDoc `json:"root_share,omitempty"`
+	// Change is the last member, so a changed record keeps every member an
+	// unchanged one has in the same place.
+	Change *Change `json:"change,omitempty"`
 }
 
 // MarshalJSON writes the one document the record file stores and `niwa
@@ -170,11 +208,12 @@ func (r Record) MarshalJSON() ([]byte, error) {
 		GrantCeilingSource:   string(r.GrantCeilingSource),
 		Roles:                []string{},
 		Grant:                []grantDoc{},
-		UnknownGrant:         []grantDoc{},
+		UnknownGrant:         []rawGrantDoc{},
 		Dispatch:             r.DispatchText(),
 		DispatchSource:       string(r.DispatchSource),
 		MCPServersSource:     string(r.MCPServersSource),
 		RootShare:            r.RootShare,
+		Change:               r.Change,
 	}
 	if !r.HoldsAllMCPServers() {
 		servers := append([]string{}, r.MCPServers...)
@@ -185,16 +224,24 @@ func (r Record) MarshalJSON() ([]byte, error) {
 	}
 	doc.Roles = append(doc.Roles, r.Roles...)
 	for _, g := range r.Grant {
-		d := grantDoc{Authority: string(g.Authority), Sources: []string{}}
-		for _, s := range g.Sources {
-			d.Sources = append(d.Sources, string(s))
-		}
-		doc.Grant = append(doc.Grant, d)
+		doc.Grant = append(doc.Grant, newGrantDoc(g))
 	}
 	for _, g := range r.UnknownGrant {
-		doc.UnknownGrant = append(doc.UnknownGrant, grantDoc{Authority: g.Authority, Sources: append([]string{}, g.Sources...)})
+		doc.UnknownGrant = append(doc.UnknownGrant, rawGrantDoc{Authority: g.Authority, Sources: append([]string{}, g.Sources...)})
 	}
-	return json.MarshalIndent(doc, "", "  ")
+	// The encoder, not json.MarshalIndent, so nothing is HTML-escaped: a
+	// rewrite merges these bytes over the stored ones, and a string escaped
+	// differently on two writes would change bytes nobody changed. No string
+	// a valid record holds today contains <, > or &, so every record written
+	// before this reads back byte-identical.
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(doc); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // MalformedRecordError is a record that can't be read: niwa fails closed on
@@ -227,6 +274,7 @@ var v1Optional = map[string]string{
 	"parent_session_source": `""`,
 	"principal":             `null`,
 	"root_share":            `null`,
+	"change":                `null`,
 }
 
 // The shapes of the advisory fields, the lineage entry's patterns repeated
@@ -429,6 +477,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	r.ParentSessionSource = lenientNameValue(m["parent_session_source"])
 	r.Principal = lenientPrincipal(m["principal"])
 	r.RootShare = lenientRootShare(m["root_share"])
+	r.Change, r.ChangeUnreadable = parseChange(m["change"])
 
 	if r.Level, err = levelField(m, "level"); err != nil {
 		return Record{}, err
@@ -474,18 +523,18 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 	}
 	r.Roles = dedupSorted(roles)
 
-	grant, err := grantField(m, "grant")
+	grant, reasons, err := grantField(m, "grant")
 	if err != nil {
 		return Record{}, err
 	}
-	stored, err := grantField(m, "unknown_grant")
+	stored, _, err := grantField(m, "unknown_grant")
 	if err != nil {
 		return Record{}, err
 	}
 	r.Grant = []GrantEntry{}
 	r.UnknownGrant = append([]RawGrantEntry{}, stored...)
 	lastRank := -1
-	for _, g := range grant {
+	for i, g := range grant {
 		a := Authority(g.Authority)
 		if !a.Known() {
 			r.UnknownGrant = append(r.UnknownGrant, g)
@@ -500,7 +549,7 @@ func parseV1(m map[string]json.RawMessage, dispatchID string) (Record, error) {
 			r.UnknownGrant = append(r.UnknownGrant, g)
 			continue
 		}
-		r.Grant = append(r.Grant, GrantEntry{Authority: a, Sources: known})
+		r.Grant = append(r.Grant, GrantEntry{Authority: a, Sources: known, Reason: reasons[i]})
 	}
 	sort.SliceStable(r.UnknownGrant, func(i, j int) bool {
 		return r.UnknownGrant[i].Authority < r.UnknownGrant[j].Authority
@@ -705,42 +754,48 @@ func sourceField(m map[string]json.RawMessage, key string, allowNone bool) (Laye
 }
 
 // grantField reads a list of grant entries, checking each name against its
-// pattern but not against this build's vocabulary.
-func grantField(m map[string]json.RawMessage, key string) ([]RawGrantEntry, error) {
+// pattern but not against this build's vocabulary, and each entry's reason,
+// in the same order, read leniently by storedReason: an entry written before
+// reasons existed reads as no reason.
+func grantField(m map[string]json.RawMessage, key string) ([]RawGrantEntry, []GrantReason, error) {
 	items, err := field(m, key, asArray)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []RawGrantEntry{}
+	reasons := []GrantReason{}
 	for _, item := range items {
 		item = bytes.TrimSpace(item)
 		if len(item) == 0 || item[0] != '{' {
-			return nil, malformed("%s entry is not an object", key)
+			return nil, nil, malformed("%s entry is not an object", key)
 		}
 		var entry map[string]json.RawMessage
 		if err := json.Unmarshal(item, &entry); err != nil {
-			return nil, malformed("%s entry is not an object", key)
+			return nil, nil, malformed("%s entry is not an object", key)
 		}
 		name, err := field(entry, "authority", asString)
 		if err != nil {
-			return nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
+			return nil, nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
 		}
 		if !ValidName(name) {
-			return nil, malformed("%s authority %s does not match the name pattern", key, quote(name))
+			return nil, nil, malformed("%s authority %s does not match the name pattern", key, quote(name))
 		}
 		sources, err := field(entry, "sources", asStrings)
 		if err != nil {
-			return nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
+			return nil, nil, malformed("%s entry: %s", key, err.(*MalformedRecordError).Reason)
 		}
 		if len(sources) == 0 {
-			return nil, malformed("%s entry %s has no sources", key, name)
+			return nil, nil, malformed("%s entry %s has no sources", key, name)
 		}
 		for _, s := range sources {
 			if !validSource(s) {
-				return nil, malformed("%s source %s does not match the source pattern", key, quote(s))
+				return nil, nil, malformed("%s source %s does not match the source pattern", key, quote(s))
 			}
 		}
 		out = append(out, RawGrantEntry{Authority: name, Sources: sources})
+		text, _ := asString(entry["reason"])
+		source, _ := asString(entry["reason_source"])
+		reasons = append(reasons, storedReason(text, source))
 	}
-	return out, nil
+	return out, reasons, nil
 }

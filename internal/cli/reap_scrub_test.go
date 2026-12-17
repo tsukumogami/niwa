@@ -43,8 +43,8 @@ func TestOnReap_WarningAndOutputAreScrubbed(t *testing.T) {
 	appendOnReapConfig(t, root, `command = "printf 'closed token=hunter2\\n'; printf 'bad Authorization: Bearer abc.def\\n' >&2; exit 1"`)
 	var buf bytes.Buffer
 	step := newOnReapStep(root, &buf)
-	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) {
-		t.Fatal("a failed run reported success")
+	if step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapFailed {
+		t.Fatal("a failed run did not report a failed run")
 	}
 	want := "niwa: on-reap for session " + reapDeadSessionID + ": closed token=[redacted]\n" +
 		"niwa: warning: on-reap for session " + reapDeadSessionID + ": exited with status 1: bad Authorization: Bearer [redacted]\n"

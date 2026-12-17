@@ -236,16 +236,21 @@ func normalizeSpillPointer(s string) string {
 	return s
 }
 
-func TestDispatchCapture_ExplicitEmptyArgumentStillErrors(t *testing.T) {
-	_, _ = workspaceForDispatch(t)
+// An explicit empty argument never opens a capture, even at a terminal: it
+// is a dispatch with no prompt text, and the worker gets niwa's lines alone.
+func TestDispatchCapture_ExplicitEmptyArgumentNeverCaptures(t *testing.T) {
+	_, launched := workspaceForDispatch(t)
+	stubCaptureTTY(t, true, true)
 	stubCapture(t, func() (string, error) {
 		t.Fatal("an explicit empty argument must not trigger a capture")
 		return "", nil
 	})
 
-	_, _, err := runDispatchArgs(t, []string{""})
-	if err == nil || !strings.Contains(err.Error(), "must not be empty") {
-		t.Fatalf("got %v, want the empty-prompt error", err)
+	if _, _, err := runDispatchArgs(t, []string{""}); err != nil {
+		t.Fatalf("an explicit empty argument was refused: %v", err)
+	}
+	if *launched != "" {
+		t.Fatalf("the launch carried task text %q, want none behind the authority block", *launched)
 	}
 }
 

@@ -107,6 +107,22 @@ func LaunchDir(root string) string {
 // a file.
 var errLaunchDispatchID = errors.New("not a dispatch id")
 
+// ErrLaunchRecordUnchecked marks a launch record file that failed the file
+// checks every read makes: reached through a symlink, not a regular file, not
+// owned by the current user with mode 0600, or not opened at all for any
+// reason but its absence (permission denied, say). Its contents were not read,
+// so a caller can say a record failed its checks without naming anything
+// inside it.
+var ErrLaunchRecordUnchecked = errors.New("launch record fails its file checks")
+
+// uncheckedError wraps a file-check failure so errors.Is finds
+// ErrLaunchRecordUnchecked while the text stays the check's own.
+type uncheckedError struct{ err error }
+
+func (e uncheckedError) Error() string        { return e.err.Error() }
+func (e uncheckedError) Unwrap() error        { return e.err }
+func (e uncheckedError) Is(target error) bool { return target == ErrLaunchRecordUnchecked }
+
 func launchRecordPath(root, dispatchID string) (string, error) {
 	if !authority.ValidDispatchID(dispatchID) {
 		return "", errLaunchDispatchID
@@ -189,30 +205,19 @@ func WriteLaunchRecord(root string, rec LaunchRecord) error {
 	return nil
 }
 
-// ReadLaunchRecord reads the record for dispatchID. It checks the schema and
-// that the record names the dispatch id its file is named for; the fuller
-// checks a resume makes before acting on a record are the resume's own.
+// ReadLaunchRecord is ReadLaunchRecordChecked under its older name: the two
+// are the same read. It once opened the file without the file checks, so a
+// record a check would refuse read as valid here; every read of a record now
+// makes them, and checks the store directory (CheckLaunchStore) first.
 func ReadLaunchRecord(root, dispatchID string) (LaunchRecord, error) {
-	path, err := launchRecordPath(root, dispatchID)
-	if err != nil {
-		return LaunchRecord{}, err
-	}
-	return readLaunchRecordFile(path, dispatchID)
-}
-
-func readLaunchRecordFile(path, dispatchID string) (LaunchRecord, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return LaunchRecord{}, err
-	}
-	defer f.Close()
-	return decodeLaunchRecord(f, dispatchID)
+	return ReadLaunchRecordChecked(root, dispatchID)
 }
 
 // CheckLaunchStore refuses a launch store that isn't a real directory owned
 // by the current user with mode 0700. A record is only as trustworthy as the
-// directory that holds it, so a reader about to act on one (a resume) checks
-// the store first; a symlink in its place counts as not a directory.
+// directory that holds it, so every read of the store (ListLaunchRecords and
+// the record reads) checks it first; a symlink in its place counts as not a
+// directory. A missing store returns an error that is fs.ErrNotExist.
 func CheckLaunchStore(root string) error {
 	dir := LaunchDir(root)
 	info, err := os.Lstat(dir)
@@ -231,9 +236,21 @@ func CheckLaunchStore(root string) error {
 // ReadLaunchRecordChecked reads the record for dispatchID the way a reader
 // about to act on it must: the file is opened without following a symlink,
 // and the open descriptor must be a regular file owned by the current user
-// with mode 0600. It makes ReadLaunchRecord's checks too.
+// with mode 0600. Then it checks the schema and that the record names the
+// dispatch id its file is named for.
 func ReadLaunchRecordChecked(root, dispatchID string) (LaunchRecord, error) {
 	f, err := openLaunchRecordChecked(root, dispatchID)
+	if err != nil {
+		return LaunchRecord{}, err
+	}
+	defer f.Close()
+	return decodeLaunchRecord(f, dispatchID)
+}
+
+// readRecordInCheckedStore is ReadLaunchRecordChecked without the store
+// check, for ListLaunchRecords, which has just made it.
+func readRecordInCheckedStore(root, dispatchID string) (LaunchRecord, error) {
+	f, err := openRecordInCheckedStore(root, dispatchID)
 	if err != nil {
 		return LaunchRecord{}, err
 	}
@@ -272,28 +289,59 @@ func ReadLaunchRecordStrict(root, dispatchID string) (LaunchRecord, error) {
 
 // openLaunchRecordChecked opens the record for dispatchID without following
 // a symlink and checks the open descriptor is a regular file owned by the
-// current user with mode 0600.
+// current user with mode 0600. The store that holds it is checked first
+// (CheckLaunchStore), since the file checks alone pass a record reached
+// through a symlinked store. O_NONBLOCK keeps the open from waiting on a
+// FIFO left in a record's place; the regular-file check then refuses it
+// before anything reads. Every failure of the open or of those checks,
+// except a missing file or a missing store, carries
+// ErrLaunchRecordUnchecked.
 func openLaunchRecordChecked(root, dispatchID string) (*os.File, error) {
+	// A malformed id is refused as one before the store is looked at.
+	if _, err := launchRecordPath(root, dispatchID); err != nil {
+		return nil, err
+	}
+	if err := CheckLaunchStore(root); errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	} else if err != nil {
+		return nil, uncheckedError{err}
+	}
+	return openRecordInCheckedStore(root, dispatchID)
+}
+
+// openRecordInCheckedStore is openLaunchRecordChecked without the store
+// check, for a caller that has just made it (ListLaunchRecords).
+func openRecordInCheckedStore(root, dispatchID string) (*os.File, error) {
 	path, err := launchRecordPath(root, dispatchID)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		// ELOOP on Linux and macOS; FreeBSD reports EMLINK.
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EMLINK) {
+			return nil, uncheckedError{fmt.Errorf("launch record is a symlink: %w", err)}
+		}
+		// A record that isn't there is not one that failed its checks.
+		// Any other refused open (EACCES on a mode 0000 file or another
+		// user's 0600 file) left a file nothing could check or read.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		return nil, uncheckedError{err}
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, err
+		return nil, uncheckedError{err}
 	}
 	if !info.Mode().IsRegular() {
 		f.Close()
-		return nil, errors.New("launch record is not a regular file")
+		return nil, uncheckedError{errors.New("launch record is not a regular file")}
 	}
 	if err := checkOwnerMode(info, 0o600); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("launch record: %w", err)
+		return nil, uncheckedError{fmt.Errorf("launch record: %w", err)}
 	}
 	return f, nil
 }
@@ -304,10 +352,15 @@ func LaunchRecordPath(root, dispatchID string) (string, error) {
 	return launchRecordPath(root, dispatchID)
 }
 
+// currentUID is the user checkOwnerMode expects to own a file. Only a test
+// replaces it: a file another user owns can't be made without root, so a
+// test makes the files its own and names another user here instead.
+var currentUID = os.Getuid
+
 // checkOwnerMode refuses info unless the current user owns it and its
 // permission bits are exactly want.
 func checkOwnerMode(info fs.FileInfo, want fs.FileMode) error {
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != currentUID() {
 		return errors.New("not owned by the current user")
 	}
 	if got := info.Mode().Perm(); got != want {
@@ -352,11 +405,30 @@ type LaunchRecordEntry struct {
 }
 
 // ListLaunchRecords lists the launch store under root, sorted by file name.
-// A store that doesn't exist lists nothing. A file that doesn't parse, or
-// whose name isn't a dispatch id, is listed with its error rather than left
-// out, so a caller can say which file it skipped. Temporary files from an
-// interrupted write are ignored.
+// A store that doesn't exist lists nothing. A store that fails
+// CheckLaunchStore (a symlink, not a directory, another owner, a mode other
+// than 0700) is an error and nothing in it is read; that error is
+// CheckLaunchStore's own and doesn't carry ErrLaunchRecordUnchecked, which
+// marks a file that failed. Each record is read as
+// ReadLaunchRecordChecked reads it. A file that fails those checks (a
+// symlink, not a regular file, another owner, a mode other than 0600, an
+// open refused for any reason but the file's absence), doesn't parse, or
+// whose name isn't a dispatch id, is listed with its error and no record
+// rather than left out, so a caller can say which file it skipped. A file
+// that fails the file checks carries ErrLaunchRecordUnchecked. Temporary
+// files from an interrupted write are ignored.
 func ListLaunchRecords(root string) ([]LaunchRecordEntry, error) {
+	if err := CheckLaunchStore(root); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return listCheckedStore(root)
+}
+
+// listCheckedStore is ListLaunchRecords after the store check: it reads
+// each file in the store with the file checks only.
+func listCheckedStore(root string) ([]LaunchRecordEntry, error) {
 	entries, err := os.ReadDir(LaunchDir(root))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -375,7 +447,7 @@ func ListLaunchRecords(root string) ([]LaunchRecordEntry, error) {
 			out = append(out, LaunchRecordEntry{Name: name, Err: errLaunchDispatchID})
 			continue
 		}
-		rec, err := readLaunchRecordFile(filepath.Join(LaunchDir(root), name), id)
+		rec, err := readRecordInCheckedStore(root, id)
 		out = append(out, LaunchRecordEntry{Name: name, Record: rec, Err: err})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

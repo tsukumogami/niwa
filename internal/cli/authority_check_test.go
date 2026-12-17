@@ -64,7 +64,9 @@ const goldenCheckBound = `{
       "authority": "merge-pr",
       "sources": [
         "dispatch"
-      ]
+      ],
+      "reason": "",
+      "reason_source": "none"
     }
   ],
   "level": "autonomous",
@@ -80,7 +82,13 @@ const goldenCheckBound = `{
       "point": "merge-pr",
       "decider": "session",
       "author_exclusion": "off",
-      "source": "workspace"
+      "source": "workspace",
+      "operations": [
+        {
+          "operation": "pr-merge",
+          "decider": "session"
+        }
+      ]
     }
   ]
 }
@@ -344,6 +352,7 @@ func TestCheckPlainText(t *testing.T) {
 	r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst, "--point", "merge-pr").mustSucceed(t)
 	boundHead := "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 		"grant: merge-pr (dispatch)\n" +
+		"reason merge-pr: not given (none)\n" +
 		"level: autonomous from workspace\n" +
 		"dispatch: allowed from root-share\n" +
 		"tool servers: none from root-share\n" +
@@ -717,6 +726,7 @@ func TestCheckNamesTheDispatcherSession(t *testing.T) {
 			r := runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 			want = "session: bound to dispatch " + showDispatchA + " (mapping)\n" +
 				"grant: merge-pr (dispatch)\n" +
+				"reason merge-pr: not given (none)\n" +
 				"level: autonomous from workspace\n" +
 				"dispatch: allowed from root-share\n" +
 				"tool servers: none from root-share\n" +
@@ -837,8 +847,10 @@ func TestCheckParentCarriesTheLinkSources(t *testing.T) {
 		{"a stripped session adds nothing beside its dispatch", showDispatchB, "",
 			lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: showDispatchB, Source: lineage.SourceObserved},
 			`{"dispatch_id":"` + showDispatchB + `","dispatch_source":"observed"}`},
-		{"a stripped session and no dispatch is no parent", "", "",
-			lineage.Link{Source: lineage.SourceStripped}, none, ``},
+		{"a stripped session and no dispatch keeps the source alone", "", "",
+			lineage.Link{Source: lineage.SourceStripped}, none, `{"session_source":"stripped"}`},
+		{"a stripped session never takes the record's ids", showDispatchB, parentSession,
+			lineage.Link{Source: lineage.SourceStripped}, none, `{"session_source":"stripped"}`},
 		{"none links are no parent", "", "", none, none, ``},
 		{"none links never take the record's ids", showDispatchB, parentSession, none, none, ``},
 	} {

@@ -23,8 +23,8 @@ func TestParseRecord_UnknownDispatchWordReadsTheRest(t *testing.T) {
 	if r.DispatchSource != LayerDispatcher {
 		t.Errorf("dispatch source %q, want the stored dispatcher", r.DispatchSource)
 	}
-	if want := "dispatch: sometimes from dispatcher (not known to this niwa, read as withheld)\n"; !strings.Contains(r.Text(), want) {
-		t.Errorf("text does not report the stored word; want %q in:\n%s", want, r.Text())
+	if want := "dispatch: sometimes from dispatcher (not known to this niwa, read as withheld)\n"; !strings.Contains(r.Text(""), want) {
+		t.Errorf("text does not report the stored word; want %q in:\n%s", want, r.Text(""))
 	}
 	out, err := r.MarshalJSON()
 	if err != nil {
@@ -34,7 +34,7 @@ func TestParseRecord_UnknownDispatchWordReadsTheRest(t *testing.T) {
 		t.Errorf("show --json does not keep the stored word:\n%s", out)
 	}
 	again, err := ParseRecord(out)
-	if err != nil || again.MayDispatch || !strings.Contains(again.Text(), "dispatch: sometimes from dispatcher") {
+	if err != nil || again.MayDispatch || !strings.Contains(again.Text(""), "dispatch: sometimes from dispatcher") {
 		t.Errorf("rewritten record reads %v, %v", again.MayDispatch, err)
 	}
 }

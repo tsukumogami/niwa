@@ -82,8 +82,19 @@ Behavior depends on where you run it from and which arguments are provided:
   Anywhere else under the workspace root (a directory that is not an
   instance, a worktree, or the root itself), destroy refuses.
 
-By default, destroy refuses to proceed if any cloned repository has
-uncommitted changes. Use --force <name> to skip this check for one instance.
+By default, destroy refuses an instance that holds work it can't prove is
+safe to lose, and removes nothing. It refuses on everything its scan of the
+repositories finds (uncommitted, unpushed and stashed work, among others) and
+on every check niwa reap makes of the same instance: a local tag, an ignored
+file the workspace marks unique, a file outside every repository, an edit an
+index flag hides, a reviewer's commit in a pull request's clone, an unreadable
+record, a hold marker. The refusal prints one "<check> check: <evidence>" line
+for each such check, the same words niwa reap prints when it keeps the
+instance, then the scan's findings and the next step for each kind of item,
+which is to push the work or run niwa release add for it. Typing the instance
+name doesn't confirm past any of it. At a terminal the refusal ends with a line
+naming --force <name>, which skips these checks for one instance and deletes
+the work.
 
 Linked worktrees inside the instance are removed before its session, one
 directory at a time without following a link and without git. Without
@@ -95,6 +106,13 @@ first one goes, stops destroy with the path named.
 
 --force never wipes the workspace: without an instance name at the workspace
 root it refuses and points at --workspace.
+
+Once the workspace root is gone, a whole-workspace destroy (--workspace, or
+destroy at the root of a workspace with no instances) removes every
+[registry.<name>] entry in the niwa config whose root is that workspace, and
+no other: the rest of the file keeps its bytes. If the config can't be
+updated, destroy warns and leaves the entry; niwa config unset registry
+<name> removes it. A destroy that keeps the root keeps its entries.
 
 Destroying an instance also removes the Claude Code background session that
 owns it (the one niwa recorded when it provisioned or dispatched into the
@@ -331,25 +349,37 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if err != nil {
 			return err
 		}
-		scan.Repos = append(scan.Repos, findings...)
-		released, releasedRels = cleanupReleased(scan)
+
+		// The removal rule's checks that reap makes of the same instance and
+		// the scan doesn't: a local tag, an ignored file the workspace marks
+		// unique, a file outside every repository, an edit an index flag
+		// hides, a review clone's own commit. The scan's findings and the
+		// rule's keeps are one refusal.
+		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, created, releases, judgedWorktreePaths(worktrees.found))
+
+		// A released item is let go by the scan or by the rule's repository
+		// check, each once.
+		released, releasedRels = handReleased(scan, verdict)
+
+		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
+			withWorktrees(findings, worktrees.listed).
+			withWaiver(fmt.Sprintf("--force destroys the instance anyway and deletes this work; from the workspace root: niwa destroy --force %s", filepath.Base(instanceDir)))
+		if !refusal.empty() {
+			// Mark the untracked files the person's own git status doesn't
+			// show, and where that can't be checked, why. It reads only,
+			// and changes nothing the scan counts.
+			marked := []workspace.InstanceScan{refusal.scan}
+			markDestroyHidden(ctx, scanEnv, marked)
+			refusal.scan = marked[0]
+			// Released items ("lets go" lines) are reported, and their
+			// removal record written, only when the destroy goes ahead: a
+			// refused destroy lets nothing go.
+			// Held work is never confirmed past by typing the instance name:
+			// the refusal names what keeps it, and the next step for each.
+			return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+		}
 		for _, r := range released {
 			fmt.Fprintln(cmd.ErrOrStderr(), cleanupReleasedLine("lets go", r))
-		}
-		if scan.HasLoss() {
-			workspace.FormatScans([]workspace.InstanceScan{scan}, cmd.ErrOrStderr(), scan.InstanceName)
-
-			if !IsStdinTTY() {
-				return fmt.Errorf("instance has unpushed work and stdin is not a terminal; aborting (resolve unpushed work, or use --force to destroy without confirmation)")
-			}
-
-			matched, err := ReadConfirmation("> ", scan.InstanceName, cmd.InOrStdin(), cmd.ErrOrStderr())
-			if err != nil {
-				return fmt.Errorf("confirmation aborted: %w", err)
-			}
-			if !matched {
-				return fmt.Errorf("confirmation did not match instance name; aborting")
-			}
 		}
 	}
 
@@ -575,6 +605,8 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
+	// Read before the root goes, removed after: see destroyedRegistryEntries.
+	entries := registryEntriesFor(workspaceRoot)
 	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Instances:         []string{},
 		BeforeRootRemoval: guard,
@@ -583,6 +615,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 	}); err != nil {
 		return err
 	}
+	entries.remove(cmd.ErrOrStderr())
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed workspace: %s\n", workspaceRoot)
 
@@ -705,13 +738,31 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 		}
 		scans[i].Repos = append(scans[i].Repos, findings...)
 	}
+	// The untracked files the person's own git status doesn't show are
+	// marked as an instance destroy marks them, and named after the listing
+	// with every place that couldn't be checked. It reads only, and changes
+	// nothing the scan counts.
+	markDestroyHidden(ctx, scanEnv, scans)
 	fmt.Fprintf(cmd.ErrOrStderr(), "This destroys %d instance(s) and the workspace at %s.\n", len(instances), workspaceRoot)
 	promptName := workspaceName
 	if confirm != "" {
 		// No prompt follows, so don't print its "Type ..." line.
 		promptName = ""
 	}
-	workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	notes := destroyHiddenNotes(scans, workspaceDeletedBy, true)
+	if len(notes) > 0 {
+		// The notes go before the prompt line, so FormatScans doesn't
+		// print it.
+		workspace.FormatScans(scans, cmd.ErrOrStderr(), "")
+		for _, note := range notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
+		if promptName != "" {
+			fmt.Fprintf(cmd.ErrOrStderr(), `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", promptName)
+		}
+	} else {
+		workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	}
 
 	if confirm == "" {
 		if !IsStdinTTY() {
@@ -784,23 +835,41 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	}
 
 	reporter := workspace.NewReporter(cmd.ErrOrStderr())
+	var keptRunning []string
 	if !destroyKeepSession {
-		removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, true)
+		keptRunning = removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, true)
 	}
 
 	// Only the locked, checked list is removed, and the root stays while
 	// anything else is in it. An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
-	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
+	// Read before the root goes, removed after: see destroyedRegistryEntries.
+	entries := registryEntriesFor(workspaceRoot)
+	err = workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Reporter:          reporter,
 		ProgressOut:       cmd.ErrOrStderr(),
 		Instances:         instances,
 		BeforeRootRemoval: guard,
 		Home:              home,
 		StoreOut:          cmd.ErrOrStderr(),
-	}); err != nil {
+	})
+	// Whether a kept session's record went with the root is known only now:
+	// a root DestroyWorkspace kept (an instance appeared, the guard refused,
+	// the removal failed) still holds the record, and a later reap runs the
+	// command for it. A root that can't be checked is read as kept: the
+	// record may still be there, and a promise of a later reap is the claim
+	// that stays true if it is.
+	rootGone := false
+	if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
+		rootGone = true
+	}
+	for _, id := range keptRunning {
+		reportKeptOnReap(reporter, id, rootGone)
+	}
+	if err != nil {
 		return err
 	}
+	entries.remove(cmd.ErrOrStderr())
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Destroyed workspace: %s\n", workspaceRoot)
 
@@ -871,4 +940,17 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 		return "", fmt.Errorf("loading workspace config: %w", err)
 	}
 	return resolveEffectiveWorkspaceName(workspaceRoot, result.Config)
+}
+
+// judgedWorktreePaths are the instance-relative paths of the worktrees the
+// destroy judges itself, for the outside check not to count them again. It
+// returns a non-nil slice on purpose, even when none were found: a nil
+// Policy.JudgedWorktrees switches the outside check back to reap's
+// whole-directory counting of .niwa/worktrees.
+func judgedWorktreePaths(found []removal.Worktree) []string {
+	out := []string{}
+	for _, w := range found {
+		out = append(out, filepath.ToSlash(w.Rel))
+	}
+	return out
 }

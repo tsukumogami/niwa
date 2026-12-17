@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -38,12 +37,6 @@ import (
 // cannot happen at all: the two live under different parents, whatever either
 // one is named.
 const niwaPluginContentDirName = "plugin"
-
-// niwaPluginManifestFile is the file inside the extracted tree carrying its
-// version. It is the same file plugin.Install compares to decide whether the
-// tree under the developer's home is current, read here for the same decision
-// about the copy inside the instance.
-const niwaPluginManifestFile = "manifest.json"
 
 // niwaPluginContentRoot is where niwa's own plugin tree is extracted for one
 // instance.
@@ -158,10 +151,14 @@ func (codexNiwaPluginProcedure) Deliver(in procedureInput) (procedureResult, err
 // ensureNiwaPluginTree makes niwa's own plugin tree available on disk inside
 // the instance and returns its root.
 //
-// It is idempotent by manifest version, the same comparison plugin.Install
-// makes under the developer's home: a tree already at the embedded version is
-// left exactly as it is, so an apply does not swap the tree under a session
-// that is reading it.
+// It is idempotent by content: a tree that already holds exactly the embedded
+// tree (plugin.EmbeddedTreeDifferences) is left as it is, so an apply does
+// not swap the tree under a session that is reading it. Anything else is
+// replaced, an older version or the same version with a file edited, added or
+// linked. The manifest version alone can't decide it: the tree sits in the
+// instance, where a dispatched worker can edit any file and leave the version
+// as it was, and a dispatch refuses a tree that differs from the embed, so
+// apply is what puts niwa's own copy back.
 //
 // A replacement is path-stable, and that is load-bearing rather than tidy. The
 // delivery into the skills directory is a symlink to this path, and a symlink
@@ -175,13 +172,14 @@ func ensureNiwaPluginTree(instanceRoot string) (string, error) {
 		return "", fmt.Errorf("no instance to materialize the niwa plugin into")
 	}
 
-	embedded, err := plugin.Embedded()
-	if err != nil {
+	// A malformed embedded manifest is a build-time fault, reported here
+	// before anything on disk changes.
+	if _, err := plugin.Embedded(); err != nil {
 		return "", err
 	}
 
 	dest := NiwaPluginTreeRoot(instanceRoot)
-	if version, ok := niwaPluginTreeVersion(dest); ok && version == embedded.Version {
+	if len(plugin.EmbeddedTreeDifferences(dest)) == 0 {
 		return dest, nil
 	}
 
@@ -206,23 +204,4 @@ func ensureNiwaPluginTree(instanceRoot string) (string, error) {
 	}
 
 	return dest, nil
-}
-
-// niwaPluginTreeVersion reads the version of an extracted niwa plugin tree.
-// Anything that stops it from answering -- no tree, no manifest, a manifest
-// that does not parse -- reports "not there", which sends the caller down the
-// extraction path. A tree that cannot be read for its version is one nothing
-// can vouch for, and re-extracting is cheap.
-func niwaPluginTreeVersion(root string) (string, bool) {
-	data, err := os.ReadFile(filepath.Join(root, niwaPluginManifestFile))
-	if err != nil {
-		return "", false
-	}
-	var m struct {
-		Version string `json:"version"`
-	}
-	if err := json.Unmarshal(data, &m); err != nil || m.Version == "" {
-		return "", false
-	}
-	return m.Version, true
 }

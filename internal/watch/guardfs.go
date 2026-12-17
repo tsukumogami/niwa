@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // guardFSInput is the subset of the Claude Code PreToolUse hook payload the
@@ -43,11 +45,14 @@ type guardFSInput struct {
 // instance is permitted (the agent must write its draft and clone-local files there);
 // a write that resolves outside the instance is not.
 //
-// Three in-instance writes are a hard deny too, in both postures and never an
+// Four in-instance writes are a hard deny too, in both postures and never an
 // operator approval (see classifyWrite): the instance's own .claude/ tree and its
 // .mcp.json, which Claude Code loads as the session's settings, hooks, skills,
 // agents, commands and MCP servers, so a write there could loosen the review's own
-// containment at its next start; a path through a symlink that can't be resolved;
+// containment at its next start; the instance's own .niwa/, whose instance.json
+// tells the removal rule which files are niwa's, so a write there could make the
+// session's work pass as niwa's and be removed with the instance; a path through a
+// symlink that can't be resolved;
 // and a file with more than one hard link. Oversized input is denied after it is
 // read to the end (see readHookInput).
 //
@@ -147,6 +152,11 @@ func GuardFSDecisionStore(stdin io.Reader, stdout, stderr io.Writer, rootOverrid
 		// A hard deny in both postures: the session's own settings are never an
 		// operator-approval question.
 		fmt.Fprintf(stderr, "niwa watch: writing the review instance's Claude Code settings (.claude/ or .mcp.json) is denied (target %q)\n", target)
+		return 2
+	case writeInstanceState:
+		// A hard deny in both postures, as for the settings: niwa's records of
+		// the instance are never the session's to change.
+		fmt.Fprintf(stderr, "niwa watch: writing the instance's niwa records (.niwa/) is denied (target %q)\n", target)
 		return 2
 	case writeUnresolvable:
 		fmt.Fprintf(stderr, "niwa watch guard-fs: cannot resolve the write target through its symlinks; denying (target %q)\n", target)
@@ -248,6 +258,10 @@ const (
 	// its .mcp.json, which Claude Code loads as the review session's project
 	// settings, hooks, skills, agents, commands and MCP servers.
 	writeInstanceSettings
+	// writeInstanceState is a write to the instance's own .niwa directory,
+	// whose instance.json holds the managed-file hashes the removal rule
+	// trusts. Only niwa writes there, from outside the session.
+	writeInstanceState
 	// writeUnresolvable is a write whose path passes through a symlink that can't
 	// be resolved (dangling, looping or unreadable), so where it lands is unknown.
 	writeUnresolvable
@@ -280,6 +294,11 @@ const (
 //     symlink) doesn't get around it. A .claude/ or .mcp.json deeper in the
 //     instance, such as the PR clone's own, isn't the session's project settings
 //     and stays writable.
+//   - The instance's own .niwa/ and anything under it, compared the same way:
+//     without regard to case, as written and resolved, so a symlink into .niwa/,
+//     a .niwa that is itself a symlink, and a case variant are all refused. A
+//     hard link to a file in it is refused by the hard-link rule below. A .niwa
+//     deeper in the instance stays writable.
 //   - A path through a symlink that can't be resolved. The tool would create the
 //     symlink's target, which may be one of the files above or outside the
 //     instance.
@@ -390,8 +409,14 @@ func classifyCleanWrite(target, root string) writeClass {
 	// moves a verdict to the stricter side.
 	for _, p := range []string{target, targetReal} {
 		for _, r := range []string{root, rootReal} {
-			if withinFold(p, r) && isInstanceSettingsPath(strings.ToLower(p), strings.ToLower(r)) {
+			if !withinFold(p, r) {
+				continue
+			}
+			if isInstanceSettingsPath(strings.ToLower(p), strings.ToLower(r)) {
 				return writeInstanceSettings
+			}
+			if isInstanceStatePath(strings.ToLower(p), strings.ToLower(r)) {
+				return writeInstanceState
 			}
 		}
 	}
@@ -400,6 +425,9 @@ func classifyCleanWrite(target, root string) writeClass {
 	}
 	if isInstanceSettingsPath(targetReal, rootReal) {
 		return writeInstanceSettings
+	}
+	if isInstanceStatePath(targetReal, rootReal) {
+		return writeInstanceState
 	}
 	if hasOtherHardLinks(targetReal) {
 		return writeHardLinked
@@ -420,6 +448,20 @@ func isInstanceSettingsPath(p, root string) bool {
 		return true
 	}
 	return len(parts) == 1 && strings.EqualFold(parts[0], ".mcp.json")
+}
+
+// isInstanceStatePath reports whether p, a path within root, is root's own
+// .niwa directory or anything under it: instance.json, whose managed-file
+// hashes the removal rule trusts, and every other record niwa keeps there.
+// The comparison ignores case. A .niwa deeper in the instance, such as a
+// clone's own, isn't the instance's.
+func isInstanceStatePath(p, root string) bool {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == "." {
+		return false
+	}
+	first := strings.Split(rel, string(os.PathSeparator))[0]
+	return strings.EqualFold(first, workspace.StateDir)
 }
 
 // withinDir reports whether p is root itself or a path beneath it.

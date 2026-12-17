@@ -15,7 +15,7 @@ type RawLayer struct {
 	Level   any // nil when the key is absent
 	Ceiling any // nil when the key is absent; a list when set
 	// Roles is the base layer's [authority.roles] table: role name to a
-	// table holding `authorities`. ValidateConfig reads it from the base
+	// table holding `authorities` and an optional `reason`. ValidateConfig reads it from the base
 	// layer only; an overlay's roles are a tombstone the config package
 	// reports, and the machine layer has none.
 	Roles any
@@ -40,6 +40,12 @@ type Policy struct {
 	OverlayCeiling, MachineCeiling *[]Authority
 	// Roles maps each declared role to its known authorities, in R3 order.
 	Roles map[string][]Authority
+	// RoleReasons maps a role to the reason it gives for each authority it
+	// grants, read live by CurrentGrant so a role's reason reaches every
+	// session dispatched under it the way the role's grant does. It is
+	// filled from the role's optional `reason` key; a role without one has
+	// no entry and gives none (see ReasonSource).
+	RoleReasons map[string]map[Authority]string
 	// RootDeclared is true when the base config has an [authority.root]
 	// table. RootLevel and RootGrant are its keys, each nil when absent; a
 	// declared grant list is non-nil even when empty.
@@ -131,7 +137,7 @@ func ValidateConfig(base, overlay, machine RawLayer) (Policy, []string, error) {
 	p.BaseCeiling = v.list(base.Ceiling, baseNames.ceiling)
 	p.OverlayCeiling = v.list(overlay.Ceiling, overlayNames.ceiling)
 	p.MachineCeiling = v.list(machine.Ceiling, machineNames.ceiling)
-	p.Roles = v.roles(base.Roles)
+	p.Roles, p.RoleReasons = v.roles(base.Roles)
 	p.RootDeclared, p.RootLevel, p.RootGrant = v.root(base.Root)
 	v.unknownKeys(base.UnknownKeys, baseNames)
 	v.unknownKeys(overlay.UnknownKeys, overlayNames)
@@ -236,15 +242,16 @@ func (v *validator) list(raw any, key string) *[]Authority {
 	return &out
 }
 
-func (v *validator) roles(raw any) map[string][]Authority {
+func (v *validator) roles(raw any) (map[string][]Authority, map[string]map[Authority]string) {
 	out := map[string][]Authority{}
+	reasons := map[string]map[Authority]string{}
 	if raw == nil {
-		return out
+		return out, reasons
 	}
 	table, ok := raw.(map[string]any)
 	if !ok {
 		v.invalid("[authority.roles]", render(raw), "a table of roles, each with an authorities list")
-		return out
+		return out, reasons
 	}
 	names := make([]string, 0, len(table))
 	for name := range table {
@@ -268,8 +275,8 @@ func (v *validator) roles(raw any) map[string][]Authority {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if k != "authorities" {
-				v.invalid(roleKey+" key", k, "authorities")
+			if k != "authorities" && k != "reason" {
+				v.invalid(roleKey+" key", k, "authorities, reason")
 			}
 		}
 		list := v.list(body["authorities"], roleKey+" authorities")
@@ -278,8 +285,35 @@ func (v *validator) roles(raw any) map[string][]Authority {
 			continue
 		}
 		out[name] = *list
+		if text := v.roleReason(body["reason"], roleKey); text != "" && len(*list) > 0 {
+			reasons[name] = make(map[Authority]string, len(*list))
+			for _, a := range *list {
+				reasons[name][a] = text
+			}
+		}
 	}
-	return out
+	if len(reasons) == 0 {
+		reasons = nil
+	}
+	return out, reasons
+}
+
+// roleReason reads a role's optional reason key: the reason the role gives
+// for every authority it grants. It is optional, so an absent key and an
+// empty string both give no reason, with no warning. A value that isn't a
+// string is an invalid value naming the key, and gives none. The text is
+// kept as written; the reason is cleaned where it is resolved
+// (ReasonInputs.For), the way every reason is.
+func (v *validator) roleReason(raw any, roleKey string) string {
+	if raw == nil {
+		return ""
+	}
+	s, ok := raw.(string)
+	if !ok {
+		v.invalid(roleKey+" reason", render(raw), "a string")
+		return ""
+	}
+	return s
 }
 
 // rootNames is how messages name the [authority.root] keys.

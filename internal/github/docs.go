@@ -8,23 +8,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
-
-// DocDirs are the directories the document source lists at a commit, in one
-// GraphQL query: the two watched directories (briefs and PRDs) and the
-// directories a later stage's document lives in, which the next-stage check
-// reads.
-var DocDirs = []string{
-	"docs/briefs",
-	"docs/prds",
-	"docs/designs",
-	"docs/designs/current",
-	"docs/plans",
-}
-
-// docDirAliases are the GraphQL aliases the listing query gives each of
-// DocDirs, in the same order.
-var docDirAliases = []string{"briefs", "prds", "designs", "designsCurrent", "plans"}
 
 // TreeEntry is one entry of a listed directory: its name, its git object type
 // ("blob", "tree", ...) and its object id.
@@ -67,8 +53,8 @@ type MergedHead struct {
 	HeadOID string
 }
 
-// graphQLResponseLimit bounds a GraphQL response body. A listing of five
-// directories and a document capped well under this both fit; a larger
+// graphQLResponseLimit bounds a GraphQL response body. A listing of the
+// directories a layout names and a document capped well under this both fit; a larger
 // response is refused rather than read.
 const graphQLResponseLimit = 4 << 20
 
@@ -128,44 +114,63 @@ func (c *APIClient) graphQL(ctx context.Context, query string, vars map[string]a
 	return nil
 }
 
-// listDocTreesQuery lists every directory of DocDirs at one commit. A
-// directory that doesn't exist at the commit comes back null.
-const listDocTreesQuery = `query($owner: String!, $name: String!, $briefs: String!, $prds: String!, $designs: String!, $designsCurrent: String!, $plans: String!) {
-  repository(owner: $owner, name: $name) {
-    briefs: object(expression: $briefs) { ...entries }
-    prds: object(expression: $prds) { ...entries }
-    designs: object(expression: $designs) { ...entries }
-    designsCurrent: object(expression: $designsCurrent) { ...entries }
-    plans: object(expression: $plans) { ...entries }
-  }
-}
-fragment entries on GitObject { ... on Tree { entries { name type oid } } }`
+// MaxDocTreeDirs bounds how many directories one ListDocTrees call lists. It
+// is the workspace config's own cap on distinct document directories, so a
+// pass can always list every directory a config that loaded names.
+const MaxDocTreeDirs = config.MaxDocumentDirs
 
-// ListDocTrees lists the entries of every directory in DocDirs at commit, in
+// listDocTreesQuery builds the query that lists n directories at one
+// commit. Each directory is the aliased field d<i> and its expression the
+// variable $d<i>, so the query text holds only indexes; the directory names
+// travel as variables. A directory that doesn't exist at the commit comes
+// back null.
+func listDocTreesQuery(n int) string {
+	var vars, fields strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&vars, ", $d%d: String!", i)
+		fmt.Fprintf(&fields, "    d%d: object(expression: $d%d) { ...entries }\n", i, i)
+	}
+	return "query($owner: String!, $name: String!" + vars.String() + ") {\n" +
+		"  repository(owner: $owner, name: $name) {\n" +
+		fields.String() +
+		"  }\n}\n" +
+		"fragment entries on GitObject { ... on Tree { entries { name type oid } } }"
+}
+
+// ListDocTrees lists the entries of every directory in dirs at commit, in
 // one forge call. The result maps each directory to its entries; a directory
-// missing at the commit maps to no entries.
-func (c *APIClient) ListDocTrees(ctx context.Context, owner, repo, commit string) (map[string][]TreeEntry, error) {
+// missing at the commit maps to no entries. dirs must hold between one and
+// MaxDocTreeDirs directories, none given twice; the caller checks their form.
+func (c *APIClient) ListDocTrees(ctx context.Context, owner, repo, commit string, dirs []string) (map[string][]TreeEntry, error) {
 	if owner == "" || repo == "" || commit == "" {
 		return nil, fmt.Errorf("github: ListDocTrees requires owner, repo and commit")
 	}
+	if len(dirs) == 0 || len(dirs) > MaxDocTreeDirs {
+		return nil, fmt.Errorf("github: ListDocTrees lists between 1 and %d directories, not %d", MaxDocTreeDirs, len(dirs))
+	}
 	vars := map[string]any{"owner": owner, "name": repo}
-	for i, dir := range DocDirs {
-		vars[docDirAliases[i]] = commit + ":" + dir
+	seen := make(map[string]bool, len(dirs))
+	for i, dir := range dirs {
+		if dir == "" || seen[dir] {
+			return nil, fmt.Errorf("github: ListDocTrees was given an empty or repeated directory")
+		}
+		seen[dir] = true
+		vars[fmt.Sprintf("d%d", i)] = commit + ":" + dir
 	}
 	var data struct {
 		Repository map[string]*struct {
 			Entries []TreeEntry `json:"entries"`
 		} `json:"repository"`
 	}
-	if err := c.graphQL(ctx, listDocTreesQuery, vars, &data); err != nil {
+	if err := c.graphQL(ctx, listDocTreesQuery(len(dirs)), vars, &data); err != nil {
 		return nil, err
 	}
 	if data.Repository == nil {
 		return nil, fmt.Errorf("github: repository %s/%s not found", owner, repo)
 	}
-	out := make(map[string][]TreeEntry, len(DocDirs))
-	for i, dir := range DocDirs {
-		if tree := data.Repository[docDirAliases[i]]; tree != nil {
+	out := make(map[string][]TreeEntry, len(dirs))
+	for i, dir := range dirs {
+		if tree := data.Repository[fmt.Sprintf("d%d", i)]; tree != nil {
 			out[dir] = tree.Entries
 		}
 	}

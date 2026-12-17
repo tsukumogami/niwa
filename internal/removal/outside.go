@@ -360,6 +360,22 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
 
+	// A non-nil list, even an empty one, marks a hand caller that judged the
+	// worktrees itself; nil is reap, which counts .niwa/worktrees whole.
+	handJudged := p.JudgedWorktrees != nil
+	judged := map[string]bool{}
+	judgedAncestor := map[string]bool{}
+	for _, w := range p.JudgedWorktrees {
+		w = path.Clean(filepath.ToSlash(w))
+		if !strings.HasPrefix(w, ".niwa/worktrees/") {
+			continue
+		}
+		judged[w] = true
+		for dir := path.Dir(w); dir != ".niwa/worktrees" && dir != "."; dir = path.Dir(dir) {
+			judgedAncestor[dir] = true
+		}
+	}
+
 	var unique []string
 	var unreadable []Check
 	err := filepath.WalkDir(u.InstancePath, func(path string, d fs.DirEntry, err error) error {
@@ -398,6 +414,19 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			return nil
 		}
 		top, inNiwa := strings.CutPrefix(slash, ".niwa/")
+		if inNiwa && isDir && handJudged {
+			// A hand caller that judges the linked worktrees itself: the
+			// worktrees directory and the directories leading to a judged
+			// one are walked, and a judged one is skipped. Anything else
+			// under it falls through and is unique. d.IsDir is false for a
+			// link, so a link named like a judged worktree is unique.
+			switch {
+			case top == "worktrees" || judgedAncestor[slash]:
+				return nil
+			case judged[slash]:
+				return filepath.SkipDir
+			}
+		}
 		switch {
 		case slash == ".niwa" && isDir:
 			return nil

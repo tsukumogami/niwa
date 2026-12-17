@@ -199,8 +199,8 @@ func TestOnReap_GetsNoTimePastThePassDeadline(t *testing.T) {
 	var out bytes.Buffer
 	step := newOnReapStep(root, &out)
 	step.deadline = time.Now().Add(-time.Second)
-	if step.run(removedSession{SessionID: passSessionID, ReapKey: "k1"}) {
-		t.Fatal("the on-reap step ran past the pass deadline")
+	if step.run(removedSession{SessionID: passSessionID, ReapKey: "k1"}) != onReapNotStarted {
+		t.Fatal("the on-reap step did not report a run it never started past the pass deadline")
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the on-reap command ran past the pass deadline")

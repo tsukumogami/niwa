@@ -17,7 +17,7 @@ type Inputs struct {
 	NewestMappedSession string // "" when the instance has no mapping, or the instance came from --parent-from
 	ParentDispatchID    string
 	ParentDispatchFrom  string // authority.ParentSourceCwd | Anchor | None
-	RootMappedDispatch  string // cwd in no instance and no --parent-from: the dispatch id of the mapping keyed by SessionVar (a lowercase UUID), or ""
+	RootMappedDispatch  string // cwd in no instance: the dispatch id of the mapping keyed by SessionVar (a lowercase UUID), or ""; with --parent-from it is read only to compare with the anchored dispatch
 	ParentEntry         *Entry // nil when absent, unreadable or a later version
 	DeclaredPrincipal   string // already validated; "" when not declared
 	// CallerKeyMatched is set by dispatch, and only when the caller ran at
@@ -123,8 +123,9 @@ func resolveParentSession(in Inputs) Link {
 	// Ahead of the --parent-from row on purpose: --parent-from chooses the
 	// parent dispatch, never the calling session, and at the root the key,
 	// not the variable, picked that session (callerCap caps by it with or
-	// without --parent-from). So the session link stays keyed while the
-	// anchored dispatch link is handed.
+	// without --parent-from). So the session link stays keyed, while the
+	// anchored dispatch link is keyed only when the anchor names that
+	// session's own dispatch (resolveParentDispatch).
 	case keyBound(in):
 		return Link{ID: id, Source: SourceKeyed}
 	case in.ParentFromSet, !in.CwdInInstance, in.NewestMappedSession == "":
@@ -141,6 +142,14 @@ func resolveParentDispatch(in Inputs) Link {
 	case in.ParentDispatchID != "" && in.ParentDispatchFrom == authority.ParentSourceCwd:
 		return Link{ID: in.ParentDispatchID, Source: SourceObserved}
 	case in.ParentDispatchID != "" && in.ParentDispatchFrom == authority.ParentSourceAnchor:
+		// An anchor is the caller's word for its parent, so it is handed,
+		// unless a caller key bound the caller and that session's own
+		// mapping names the very dispatch the anchor does: then the key has
+		// already verified the link and the anchor only repeats it. An
+		// anchor naming any other dispatch stays handed.
+		if keyBound(in) && authority.ValidDispatchID(in.RootMappedDispatch) && in.RootMappedDispatch == in.ParentDispatchID {
+			return Link{ID: in.ParentDispatchID, Source: SourceKeyed}
+		}
 		return Link{ID: in.ParentDispatchID, Source: SourceHanded}
 	case !in.CwdInInstance && !in.ParentFromSet && lowercaseUUID.MatchString(in.SessionVar) &&
 		authority.ValidDispatchID(in.RootMappedDispatch):

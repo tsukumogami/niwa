@@ -37,11 +37,13 @@ func mapNamedSession(t *testing.T, root, sid, instanceDir, name string) {
 // declareLoggingGate declares a [session.before_remove] command that appends
 // "<step> <path>" to a scratch log on each run, then prints "kept by test"
 // and exits 1 for a path ending in keepSuffix and exits 0 for any other. It
-// returns the log's path.
+// returns the log's path. It also forges NIWA_REMOVE_SESSIONS_ENDED=1 in
+// niwa's environment and checks the gate never saw it (forgeEnded): destroy
+// and destroy-workspace pass it empty.
 func declareLoggingGate(t *testing.T, root, keepSuffix string) string {
 	t.Helper()
 	log := filepath.Join(t.TempDir(), "gate.log")
-	cmd := fmt.Sprintf(`echo "$NIWA_REMOVE_STEP $NIWA_REMOVE_PATH" >> '%s'; case "$NIWA_REMOVE_PATH" in *%s) echo 'kept by test'; exit 1;; esac; exit 0`, log, keepSuffix)
+	cmd := forgeEnded(t) + fmt.Sprintf(`echo "$NIWA_REMOVE_STEP $NIWA_REMOVE_PATH" >> '%s'; case "$NIWA_REMOVE_PATH" in *%s) echo 'kept by test'; exit 1;; esac; exit 0`, log, keepSuffix)
 	appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", cmd))
 	return log
 }

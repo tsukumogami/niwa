@@ -34,6 +34,7 @@ var (
 	dispatchLevel         string
 	dispatchLevelSet      bool
 	dispatchGrants        []string
+	dispatchGrantReasons  []string
 	dispatchRoles         []string
 	dispatchParentFrom    string
 	dispatchParentFromSet bool
@@ -45,6 +46,7 @@ var (
 const (
 	dispatchLevelFlagUsage   = "authority level for this dispatch (autonomous, supervised or strict); it may only narrow the level ceiling the workspace, overlay and machine config set, and the level of the session dispatching it"
 	dispatchGrantFlagUsage   = "grant this dispatch a named authority (merge-pr, close-issue, cut-release); repeatable, and a comma list splits. Every authority must be inside the grant ceiling, or nothing launches"
+	dispatchGrantReasonUsage = "give the reason for an authority this dispatch names with --grant, as <authority>=<text>; repeatable, once per authority, and optional. Unlike --grant it doesn't split on commas: a comma stays in the text. The session sees the text as operator text in its authority block, and show and check print it, so never put a credential in it. A reason grants nothing"
 	dispatchRoleFlagUsage    = "grant this dispatch every authority a role declared in the workspace's [authority.roles] names; repeatable, and a comma list splits"
 	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
 	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
@@ -109,6 +111,9 @@ type dispatchAuthority struct {
 	// purpose is what the dispatch is for, nil when it has none: the
 	// --purpose value, or the parent entry's (lineage.ResolvePurpose).
 	purpose *lineage.Purpose
+	// reasons is the reason seam's answer for the resolved grant, one per
+	// authority (grantReasons). stampDispatchRecord writes it into the record.
+	reasons map[authority.Authority]authority.GrantReason
 }
 
 // purposeValue is the dispatch's purpose value, "" when it has none.
@@ -166,7 +171,7 @@ func checkMachineAuthority(gc *config.GlobalConfig, cfgPath string) error {
 // the usage word under --json. Whether a well-formed name is one the policy
 // knows, or a level within the ceiling, is decided later by authority.Resolve
 // and keeps failed.
-func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (authority.Request, error) {
+func parseDispatchRequest(level string, levelSet bool, grants, roles, reasonValues []string) (authority.Request, error) {
 	var req authority.Request
 	if levelSet && strings.TrimSpace(level) == "" {
 		return req, dispatchUsage(refuse("--level is empty; accepted values are %s. Leave out --level to take the level ceiling", strings.Join(authority.LevelNames(), ", ")))
@@ -192,7 +197,45 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles []string) (
 		return req, dispatchUsage(refuse("--role: %v", err))
 	}
 	req.Roles = r
+	reasons, err := parseGrantReasons(reasonValues, req.Grants)
+	if err != nil {
+		return req, dispatchUsage(err)
+	}
+	req.Reasons = reasons
 	return req, nil
+}
+
+// parseGrantReasons reads the --grant-reason values, each <authority>=<text>
+// split at the first '='. A reason pairs with a --grant on the same
+// dispatch: one naming an authority this dispatch doesn't --grant (a role's
+// authority included, since a role gives its own reason) is refused, and so
+// is a second reason for the same authority. The text is kept as typed; it is
+// cleaned where it is stored (authority.WithReasons). An empty text is no
+// reason, so no flag value ever makes a reason required.
+func parseGrantReasons(values []string, grants []authority.Authority) (map[authority.Authority]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	out := make(map[authority.Authority]string, len(values))
+	for _, v := range values {
+		name, text, ok := strings.Cut(v, "=")
+		name = strings.TrimSpace(name)
+		if !ok {
+			return nil, refuse("--grant-reason %q has no '='; write it as <authority>=<text>", authority.CleanText(v))
+		}
+		if !authority.ValidName(name) {
+			return nil, refuse("--grant-reason: %q is not an authority name; write it as <authority>=<text>", authority.CleanText(name))
+		}
+		a := authority.Authority(name)
+		if !slices.Contains(grants, a) {
+			return nil, refuse("--grant-reason %s has no --grant %s on this dispatch to pair with; a reason pairs with a --grant on the same dispatch (a role's authorities take the role's own reason)", name, name)
+		}
+		if _, dup := out[a]; dup {
+			return nil, refuse("--grant-reason %s is given twice; give one reason per authority", name)
+		}
+		out[a] = text
+	}
+	return out, nil
 }
 
 // parseMCPServerFlags reads the --mcp-server values: each a name, or a comma
@@ -251,7 +294,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 	if err != nil {
 		return nil, authorityRefusal{err}
 	}
-	req, err := parseDispatchRequest(dispatchLevel, dispatchLevelSet, dispatchGrants, dispatchRoles)
+	req, err := parseDispatchRequest(dispatchLevel, dispatchLevelSet, dispatchGrants, dispatchRoles, dispatchGrantReasons)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +345,7 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 			return nil, authorityRefusal{err}
 		}
 	}
+	auth.reasons = grantReasons(policy, req, auth.resolved.Grant)
 	// A caller whose session isn't verified holds none, and its parent
 	// session is recorded as stripped rather than as the session it named:
 	// that name is what couldn't be trusted.
@@ -343,8 +387,9 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 // The instance's newest mapping is read only when --parent-from was not
 // given, since the rules don't consult it then. The mapping keyed by the
 // variable's value is read only at the workspace root (the working directory
-// in no instance, no --parent-from) and only when the value is a lowercase
-// UUID, the only key shape the store accepts.
+// in no instance) and only when the value is a lowercase UUID, the only key
+// shape the store accepts. With --parent-from it names no parent; it is read
+// only so an anchor can be compared with a key-bound caller's own dispatch.
 //
 // The parent's lineage entry is read by whichever parent dispatch id
 // resolved: the dispatcher's record or the root mapping. An entry that is
@@ -360,22 +405,26 @@ func gatherLineageInputs(workspaceRoot, sessionVar string, cwdInstance workspace
 		DeclaredPrincipal:  declaredPrincipal,
 	}
 	switch {
-	case dispatchParentFromSet:
 	case cwdInInstance:
-		in.NewestMappedSession = newestMappedSession(workspaceRoot, cwdInstance.Instance)
+		if !dispatchParentFromSet {
+			in.NewestMappedSession = newestMappedSession(workspaceRoot, cwdInstance.Instance)
+		}
 	// workspace.ValidSessionID is the store's lowercase-UUID key shape, not
 	// the looser calling-session shape lineage.Resolve accepts for the link.
+	// With --parent-from the mapping is still read, so lineage.Resolve can
+	// tell an anchor naming a key-bound caller's own dispatch from any other.
 	case workspace.ValidSessionID(sessionVar):
 		if m, err := workspace.ReadSessionMapping(workspaceRoot, sessionVar); err == nil {
 			in.RootMappedDispatch = m.DispatchID
 		}
 	}
-	// A record's parent id is set only for the cwd and --parent-from rows,
-	// and the root mapping is read only when neither applies, so at most one
-	// of the two names the parent dispatch. lineage.Resolve checks the entry
-	// it gets is the parent link's.
+	// A record's parent id is set only for the cwd and --parent-from rows.
+	// The root mapping names the parent dispatch only when neither applies:
+	// with --parent-from the parent is the anchor's, or none when the anchor
+	// has no record. lineage.Resolve checks the entry it gets is the parent
+	// link's.
 	parentDispatch := parentID
-	if parentDispatch == "" {
+	if parentDispatch == "" && !dispatchParentFromSet {
 		parentDispatch = in.RootMappedDispatch
 	}
 	in.ParentEntry = readParentEntry(workspaceRoot, parentDispatch)
@@ -1018,10 +1067,35 @@ func changedAuthoritySettings(before, after authority.Policy) []string {
 	return out
 }
 
+// grantReasons is the reason seam: given the policy, the dispatch request
+// and the grant resolved for it, it returns the reason and the reason's
+// source for each authority the grant holds, by the precedence rule in
+// authority.ReasonInputs.For. It is the one place a reason enters a
+// dispatch record: stampDispatchRecord stores what it returns, and show
+// prints that record. The check doesn't read the record's role reasons; it
+// resolves them live from Policy.RoleReasons through the same For, so a
+// route that writes role reasons fills that field (config parsing) and a
+// route that writes dispatch reasons fills ReasonInputs.Dispatch here.
+//
+// Two routes give a reason: --grant-reason fills req.Reasons, for an
+// authority --grant names on the same dispatch, and a role's reason key fills
+// Policy.RoleReasons. Both are optional: an authority neither gives a reason
+// for gets none (authority.ReasonNone, with an empty reason), and every
+// authority is still held: a reason never widens or narrows a grant.
+func grantReasons(policy authority.Policy, req authority.Request, grant []authority.GrantEntry) map[authority.Authority]authority.GrantReason {
+	in := authority.ReasonInputs{Dispatch: req.Reasons, Roles: policy.RoleReasons}
+	out := make(map[authority.Authority]authority.GrantReason, len(grant))
+	for _, g := range grant {
+		out[g.Authority] = in.For(g)
+	}
+	return out
+}
+
 // stampDispatchRecord is the second half of step (8a): the identity fields
 // dispatch holds, on the record the re-check returned.
 func stampDispatchRecord(rec authority.Record, auth *dispatchAuthority, dispatchID, parentSessionID string) authority.Record {
 	rec.DispatchID = dispatchID
+	rec.Grant = authority.WithReasons(rec.Grant, auth.reasons)
 	rec.ParentSessionID = parentSessionID
 	rec.ParentDispatchID = auth.parentID
 	rec.ParentDispatchSource = auth.parentSrc

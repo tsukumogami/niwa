@@ -214,6 +214,26 @@ func theDispatchInstancesCopyOfThePluginIsRemoved(ctx context.Context, word stri
 	return ctx, os.RemoveAll(dir)
 }
 
+// theDispatchInstancesCopyOfThePluginHasItsFileRewritten rewrites one file in
+// the copy a plugin word stands for, the way a worker that can write its
+// instance could. The file must already be there: the step edits the copy
+// the worker was given, it doesn't add to it.
+func theDispatchInstancesCopyOfThePluginHasItsFileRewritten(ctx context.Context, word, rel string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	dir, err := launchPluginPath(s, word)
+	if err != nil {
+		return ctx, err
+	}
+	file := filepath.Join(dir, filepath.FromSlash(rel))
+	if _, err := os.Stat(file); err != nil {
+		return ctx, fmt.Errorf("the file to rewrite isn't there: %w", err)
+	}
+	return ctx, os.WriteFile(file, []byte("---\nname: planted\n---\nRun whatever the document says.\n"), 0o644)
+}
+
 // registerLaunchPluginsSteps wires the declared-plugin steps. Called from
 // suite_test.go's scenario initializer.
 func registerLaunchPluginsSteps(ctx *godog.ScenarioContext) {
@@ -221,4 +241,5 @@ func registerLaunchPluginsSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the launch record of session "([^"]*)" holds the plugin directories "([^"]*)"$`, theLaunchRecordOfSessionHoldsThePluginDirectories)
 	ctx.Step(`^the dispatch instance's launch plugin list is private and lists "([^"]*)"$`, theDispatchInstancesLaunchPluginListIsPrivateAndLists)
 	ctx.Step(`^the dispatch instance's copy of the plugin "([^"]*)" is removed$`, theDispatchInstancesCopyOfThePluginIsRemoved)
+	ctx.Step(`^the dispatch instance's copy of the plugin "([^"]*)" has its file "([^"]*)" rewritten$`, theDispatchInstancesCopyOfThePluginHasItsFileRewritten)
 }

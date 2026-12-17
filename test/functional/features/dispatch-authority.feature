@@ -26,9 +26,17 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     Then the exit code is 0
     Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     And the dispatching session is "caller-session"
+    # Neither the role nor the direct grant gives a reason. A reason is
+    # optional: the dispatch resolves, prints and records the same grant it
+    # would with no reason support at all, warns about nothing, and each
+    # entry reads reason_source none.
     When I run "niwa dispatch hello-task --detach --grant close-issue --role reviewer" from the workspace root
     Then the exit code is 0
     And the error output contains "niwa dispatch: authority level supervised from workspace; grant merge-pr (role reviewer), close-issue (dispatch)"
+    And the error output does not contain the text:
+      """
+      reason
+      """
     And the dispatch instance's authority record is private to its owner
     And the dispatch instance's authority record is:
       """
@@ -62,13 +70,17 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
             "authority": "merge-pr",
             "sources": [
               "role:reviewer"
-            ]
+            ],
+            "reason": "",
+            "reason_source": "none"
           },
           {
             "authority": "close-issue",
             "sources": [
               "dispatch"
-            ]
+            ],
+            "reason": "",
+            "reason_source": "none"
           }
         ],
         "unknown_grant": [],
@@ -289,7 +301,7 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
       | r8a    | strict     |
       | strict | autonomous |
 
-  Scenario: the record survives apply, a machine config change and another dispatch, and goes with reset
+  Scenario: the record survives apply, a machine config change and another dispatch, and comes back after reset
     Given a config repo "ws" exists with authority fixture "r8a"
     When I run niwa init from config repo "ws"
     Then the exit code is 0
@@ -308,7 +320,7 @@ Feature: niwa dispatch: resolve, refuse and record a dispatch's authority
     And the remembered authority record is byte-for-byte unchanged
     When I run "niwa reset {instance} --force" against the remembered instance
     Then the exit code is 0
-    And the remembered instance has no authority record
+    And the remembered authority record is byte-for-byte unchanged
 
   Scenario: a grant or a level changes nothing a dispatch writes into its instance
     Given a config repo "ws" exists with authority fixture "r8a"

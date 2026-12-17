@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/workspace"
 	"golang.org/x/sys/unix"
 )
 
@@ -227,6 +228,24 @@ func (s KotoStore) seedConfig() error {
 	return nil
 }
 
+// HasSeed reports whether live/ holds the config Create seeds, checked as
+// isKotoStoreSeedFile checks it. It writes nothing. A store without it was
+// staged by a niwa older than the seed, or its config.toml was changed: its
+// session's koto can't read its config, and niwa never seeds an existing
+// store after the fact, since a late seed would look like one written at
+// staging.
+func (s KotoStore) HasSeed() bool {
+	return isKotoStoreSeedFile(filepath.Join(s.Live, KotoStoreSeedName))
+}
+
+// UnseededStoreReason says why a document session whose store fails HasSeed
+// can't go on, and what clears it. Every such store was staged before
+// niwa watch decide's settings check took its current form too, so decide
+// refuses the session as store-tampered whatever its config holds.
+func (s KotoStore) UnseededStoreReason() string {
+	return "its koto store " + s.Live + " has no config seed, so it was staged by a niwa older than the seed and its session can't run koto or be decided; run niwa watch discard --source " + SourceDocuments + " to clear it"
+}
+
 // isKotoStoreSeedFile reports whether path is the config Create seeds: a
 // regular file with no other hard links, holding exactly kotoStoreSeed. The
 // final component is never followed.
@@ -335,30 +354,52 @@ func (s KotoStore) deniedPaths() []any {
 }
 
 // filesystemStanza is the sandbox's filesystem block for the store: Live is
-// the one added write path, koto's trust and identity files in it are
-// write-denied, and the developer's koto home and every store but Live are
-// read-denied.
-func (s KotoStore) filesystemStanza() map[string]any {
+// the one added write path, koto's trust and identity files in it and the
+// instance's own .niwa/ (instanceStateDenyWrite) are write-denied, and the
+// developer's koto home and every store but Live are read-denied.
+func (s KotoStore) filesystemStanza(instancePath string) map[string]any {
 	return map[string]any{
 		"allowWrite": []any{s.Live},
-		"denyWrite":  s.deniedPaths(),
+		"denyWrite":  append(s.deniedPaths(), instanceStateDenyWrite(instancePath)...),
 		"denyRead":   []any{s.KotoHome, s.StoresRoot},
 		"allowRead":  []any{s.Live},
 	}
 }
 
-// verifyFilesystemStanza checks the sandbox's filesystem block: absent for a
-// review, and exactly the store's for a document session.
-func verifyFilesystemStanza(got any, store *KotoStore) error {
-	if store == nil {
-		if got != nil {
-			return fmt.Errorf("review settings check: sandbox.filesystem is set; a review session holds no write path outside its instance")
-		}
-		return nil
+// instanceStateDenyWrite is the instance's own .niwa directory, the one
+// path inside the instance the sandbox refuses Bash: its instance.json
+// holds the managed-file hashes the removal rule trusts, so a session that
+// wrote it could make its own work pass as niwa's. The sandbox lets Bash
+// write its working directory, the instance, so only a deny carves .niwa
+// out. When the instance path goes through a symlink, the resolved
+// directory is listed too, so the deny holds whichever spelling the sandbox
+// compares. niwa writes .niwa from its own process, outside the sandbox.
+func instanceStateDenyWrite(instancePath string) []any {
+	out := []any{filepath.Join(instancePath, workspace.StateDir)}
+	if real, err := filepath.EvalSymlinks(instancePath); err == nil && real != filepath.Clean(instancePath) {
+		out = append(out, filepath.Join(real, workspace.StateDir))
+	}
+	return out
+}
+
+// reviewFilesystemStanza is a sandboxed review's filesystem block: no added
+// write or read path, only the deny on the instance's .niwa/.
+func reviewFilesystemStanza(instancePath string) map[string]any {
+	return map[string]any{"denyWrite": instanceStateDenyWrite(instancePath)}
+}
+
+// verifyFilesystemStanza checks the sandbox's filesystem block: exactly
+// reviewFilesystemStanza for a review, which holds no write path outside its
+// instance, and exactly the store's for a document session. Both deny the
+// instance's .niwa/ to Bash.
+func verifyFilesystemStanza(got any, instancePath string, store *KotoStore) error {
+	wantStanza, whose := reviewFilesystemStanza(instancePath), "a review's (only the instance's .niwa write-denied)"
+	if store != nil {
+		wantStanza, whose = store.filesystemStanza(instancePath), "the koto store's"
 	}
 	// Compare through JSON, so a document read back from disk and the one
 	// built here agree on their types.
-	want, _ := json.Marshal(store.filesystemStanza())
+	want, _ := json.Marshal(wantStanza)
 	have, err := json.Marshal(got)
 	if err != nil {
 		return fmt.Errorf("review settings check: sandbox.filesystem can't be read: %w", err)
@@ -367,7 +408,7 @@ func verifyFilesystemStanza(got any, store *KotoStore) error {
 	_ = json.Unmarshal(want, &w)
 	_ = json.Unmarshal(have, &h)
 	if !reflect.DeepEqual(w, h) {
-		return fmt.Errorf("review settings check: sandbox.filesystem isn't the koto store's (want %s, got %s)", want, have)
+		return fmt.Errorf("review settings check: sandbox.filesystem isn't %s (want %s, got %s)", whose, want, have)
 	}
 	return nil
 }

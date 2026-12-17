@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,6 +113,29 @@ func TestBuildSettingsDoc_RootContextHook(t *testing.T) {
 	}
 	if hooks, ok := doc["hooks"].(map[string]any); ok && hooks["SessionStart"] != nil {
 		t.Errorf("no context hook should be written without a niwa path")
+	}
+}
+
+// TestBuildSettingsDoc_RootContextHookEntryPinned pins the instance root's
+// SessionStart entry: one entry, its matcher, one command hook and its
+// timeout. The hook hands a dispatched session its authority block back
+// through this same entry, so the entry is registered once and the block is
+// delivered once per session start.
+func TestBuildSettingsDoc_RootContextHookEntryPinned(t *testing.T) {
+	doc, err := buildSettingsDoc(BuildSettingsConfig{RootContextNiwaPath: "/abs/niwa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := doc["hooks"].(map[string]any)
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(hooks["SessionStart"]); err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"hooks":[{"command":"out=$(if command -v niwa >/dev/null 2>&1; then niwa instance context; else '/abs/niwa' instance context; fi 2>/dev/null); case \"$out\" in \"{\"*) printf '%s\\n' \"$out\";; esac","timeout":10,"type":"command"}],"matcher":"startup|resume|clear|compact"}]` + "\n"
+	if got := b.String(); got != want {
+		t.Errorf("SessionStart entry\n%s\nwant\n%s", got, want)
 	}
 }
 

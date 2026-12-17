@@ -1125,38 +1125,38 @@ func ranFor(t *testing.T, logPath, sid string) bool {
 }
 
 // TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared: the reaper
-// selects a stored mapping (instance gone, session gone) before its target
-// loop. A resume that restores the instance and writes a new mapping for the
-// session while that loop runs must not have the on-reap command run for the
-// now-live session, nor its new mapping deleted.
+// selects a stored mapping (instance gone, session gone) and settles it
+// later, under the instance's lock. A resume that restores the instance and
+// writes a new mapping for the session in between (here, just before the
+// reap gets the lock, as a resume holding it would leave things) must not
+// have the on-reap command run for the now-live session, nor its new mapping
+// deleted.
 func TestReap_StoredMapping_ResumeBetweenSelectionAndSettle_Spared(t *testing.T) {
 	f := newStoredMappingFixture(t)
 	captureReapStderr(t)
 	var resumed workspace.SessionMapping
-	// The reap removes an instance through its tombstone, so the stand-in
-	// for the destroy removes the tombstone.
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(_ *workspace.DestroyPlan, path string) error {
-		if err := os.RemoveAll(path); err != nil {
-			return err
+	prev := tryInstanceLockFunc
+	tryInstanceLockFunc = func(instancePath, holder string) (func(), error) {
+		if instancePath == f.gone && resumed.SessionID == "" {
+			// The resume: restore the instance and write the session's new
+			// mapping, as runResume does under the instance's lock.
+			makeReapInstance(t, f.root, filepath.Base(f.gone))
+			resumed = workspace.SessionMapping{
+				SessionID:    reapDeadSessionID,
+				InstanceName: filepath.Base(f.gone),
+				InstancePath: f.gone,
+				Ephemeral:    true,
+				Origin:       workspace.MappingOriginDispatch,
+				Created:      time.Now().UTC().Add(time.Second).Truncate(time.Second),
+			}
+			if err := workspace.WriteSessionMapping(f.root, resumed); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if resumed.SessionID != "" {
-			return nil
-		}
-		// The resume: restore the instance and write the session's new
-		// mapping, as runResume does under the instance's lock.
-		makeReapInstance(t, f.root, filepath.Base(f.gone))
-		resumed = workspace.SessionMapping{
-			SessionID:    reapDeadSessionID,
-			InstanceName: filepath.Base(f.gone),
-			InstancePath: f.gone,
-			Ephemeral:    true,
-			Origin:       workspace.MappingOriginDispatch,
-			Created:      time.Now().UTC().Add(time.Second).Truncate(time.Second),
-		}
-		return workspace.WriteSessionMapping(f.root, resumed)
+		return prev(instancePath, holder)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	stubDestroyAll(t)
 
 	if _, err := reapWorkspace(f.root, f.jobsDir, time.Now()); err != nil {
 		t.Fatalf("reapWorkspace: %v", err)

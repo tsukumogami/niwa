@@ -35,7 +35,9 @@ func destroyScanInstance(t *testing.T, seed func(repo string)) (root, clone stri
 	passGit(t, src, "commit", "-q", "-m", "init")
 	passGit(t, src, "push", "-q", remote, "main")
 	clone = filepath.Join(root, "alpha", "app")
-	passGit(t, root, "clone", "-q", remote, clone)
+	passGit(t, root, "clone", "-q", "file://"+remote, clone)
+	declareRepoURL(t, root, "app", "file://"+remote)
+	fileRemoteRemovalEnv(t)
 	chdirTo(t, root)
 	setDestroyFlags(t, false, false, "")
 	return root, clone

@@ -605,6 +605,8 @@ type pipelineResult struct {
 	// niwa did not write occupies them. They are deliberately not in
 	// managedFiles: the state must stop claiming niwa owns them. Only the
 	// deletion is exempted, which is what cleanRemovedFiles reads them for.
+	// Apply also adds the instance-root settings.local.json provisioning
+	// recorded (carryProvisionedSettings), a file the pipeline never writes.
 	exemptPaths []string
 	// failed names the repositories whose clone failed in a keepGoing run,
 	// in the order their clones finished. Their repoStates entries say
@@ -713,6 +715,10 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		_ = os.RemoveAll(instanceRoot)
 		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
 	}
+	// The directory now holds the .gitignore, so it is no longer a bare claim
+	// a later create could take for a killed one's: the claim marker has done
+	// its job and goes.
+	RemoveInstanceClaimMarker(instanceRoot)
 
 	// Load init-time state from the workspace root. `niwa init` writes
 	// overlay URL, SkipGlobal, and NoOverlay to {workspaceRoot}/.niwa/instance.json
@@ -1005,6 +1011,10 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// rotations — they're the initial write of that file. See PRD
 	// Rotation AC.
 	emitRotatedFiles(existingState, result, a.Reporter.Writer())
+
+	// The instance-root settings.local.json provisioning recorded is not the
+	// pipeline's, so it is carried rather than cleaned up below.
+	carryProvisionedSettings(instanceRoot, existingState, result)
 
 	// Clean up managed files from previous state that are no longer produced.
 	a.cleanRemovedFiles(existingState, result)
@@ -3314,6 +3324,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		// worktree is non-fatal — warn, forward-carry its prior entries (it is
 		// live), and move on rather than failing the whole apply.
 		var setup SetupResult
+		var delivered []string
 		written, refreshErr := ApplyToWorktree(
 			in.cfg, in.configDir, in.instanceRoot, wtPath, group, s.Repo,
 			s.Purpose, s.EffectiveBranchName(),
@@ -3328,6 +3339,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 				Reporter:               a.Reporter,
 				Redactor:               in.redactor,
 				Setup:                  &setup,
+				DeliveredSkills:        &delivered,
 				GlobalEnvExamplePolicy: in.globalEnvExamplePolicy,
 				GlobalEnvOutput:        in.globalEnvOutput,
 				DeveloperHome:          a.DeveloperHome,
@@ -3358,6 +3370,17 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		}
 		if worktreeSetupFailed && in.setupIncomplete != nil {
 			*in.setupIncomplete = append(*in.setupIncomplete, worktreeSetupLocation(s.Repo, wtPath))
+		}
+
+		// The written paths reach the worktree's removal verdict through
+		// managed_files below. The delivered plugin skills don't (a link or a
+		// copied tree isn't hashed as a file there), so the worktree's own
+		// record is refreshed for them, and only them. A failure leaves the
+		// record as it was, which can only keep the worktree at removal.
+		if len(delivered) > 0 {
+			if err := worktree.RefreshIgnoredBaseline(context.Background(), sessionsDir, s.SessionID, wtPath, delivered, worktree.StdGitInvoker{}); err != nil {
+				a.Reporter.DeferWarn("could not update the recorded ignored files of worktree %s (repo %s): %v", wtPath, s.Repo, err)
+			}
 		}
 
 		for _, p := range written {

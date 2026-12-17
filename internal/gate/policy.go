@@ -167,6 +167,18 @@ func accepted(k shellops.Kind) string {
 type Commands struct {
 	Deny []CommandRule
 	Ask  []CommandRule
+	// Authority lists the rules a grant decides ([gate.commands.authority]):
+	// a command one certainly matches is decided by the rule's authority, as
+	// an operation mapped to it is, and is taken out of every ask rule that
+	// is the same rule or a shorter prefix of it. Deny rules still apply.
+	Authority []AuthorityRule
+}
+
+// AuthorityRule is one [gate.commands.authority] entry: a command rule and
+// the authority that decides a command matching it.
+type AuthorityRule struct {
+	Rule      CommandRule
+	Authority authority.Authority
 }
 
 // Tools is the [gate.tools] table: tool-server tool names by operation.

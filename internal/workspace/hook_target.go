@@ -91,7 +91,7 @@ func ResolveHookInstance(anchor, target string) (string, error) {
 	if anchor == "" {
 		return "", errors.New("cannot tell which directory this session was launched in")
 	}
-	canonTarget, err := canonicalize(target)
+	canonTarget, err := canonicalizeTarget(target)
 	if err != nil {
 		return "", err
 	}
@@ -111,7 +111,7 @@ func ResolveHookInstance(anchor, target string) (string, error) {
 		return instance, nil
 	}
 
-	if !isWorkspaceRoot(canonAnchor) {
+	if !IsWorkspaceRoot(canonAnchor) {
 		return "", fmt.Errorf("not inside a niwa instance: %s is neither an instance nor a workspace root", anchor)
 	}
 	instances, err := EnumerateInstances(canonAnchor)
@@ -140,7 +140,7 @@ func DiscoverHookInstance(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if isWorkspaceRoot(instance) && !IsSingleInstanceLayout(instance) {
+	if IsWorkspaceRoot(instance) && !IsSingleInstanceLayout(instance) {
 		return "", fmt.Errorf("%s is a workspace root, not an instance", instance)
 	}
 	return instance, nil
@@ -464,7 +464,7 @@ func ResolveHookScope(anchor, cwd string) (HookScope, error) {
 	instanceRoot, err := ResolveHookInstance(anchor, cwd)
 	if err != nil {
 		canonAnchor, cerr := canonicalize(anchor)
-		if cerr != nil || !isWorkspaceRoot(canonAnchor) {
+		if cerr != nil || !IsWorkspaceRoot(canonAnchor) {
 			return HookScope{}, err
 		}
 		instances, ierr := EnumerateInstances(canonAnchor)
@@ -498,4 +498,33 @@ func ResolveHookScope(anchor, cwd string) (HookScope, error) {
 		scope.WorktreesDir = filepath.Join(canonRoot, StateDir, "worktrees")
 	}
 	return scope, nil
+}
+
+// canonicalizeTarget is canonicalize for a hook's target path, which may be
+// gone by the time the hook runs (a worktree whose directory was removed
+// before its session ended): the nearest existing ancestor is resolved and
+// the missing part kept as written. The path must still lie under an
+// instance for the caller to accept it, so nothing outside one is reached by
+// the leniency.
+func canonicalizeTarget(path string) (string, error) {
+	if c, err := canonicalize(path); err == nil {
+		return c, nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolving %q: %w", path, err)
+	}
+	var rest []string
+	for dir := filepath.Clean(abs); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		rest = append([]string{filepath.Base(dir)}, rest...)
+		if resolved, rerr := filepath.EvalSymlinks(parent); rerr == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...), nil
+		}
+		dir = parent
+	}
+	return "", fmt.Errorf("canonicalizing %q: no existing ancestor", path)
 }

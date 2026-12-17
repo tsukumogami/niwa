@@ -204,6 +204,80 @@ func TestCheckCovered(t *testing.T) {
 	}
 }
 
+// TestCheckCoveredAnotherInstall: a bwrap from another tsuku home (or any
+// install other than the one the profile was written for) gets a refusal that
+// says the profile covers only the bwrap it was installed for, names both
+// paths, and doesn't tell the person to rerun setup-sandbox to fix it, since
+// the profile holds one attachment and a rerun moves it off the path it
+// covers now. An upgrade inside the same install keeps the rerun advice.
+func TestCheckCoveredAnotherInstall(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "niwa-bwrap")
+	glob := "/home/u/.tsuku/tools/bubblewrap-*/bin/bwrap"
+	content := "profile niwa-bwrap " + glob + " flags=(unconfined) {\n  userns,\n}\n"
+	if err := os.WriteFile(profile, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := "/srv/other-home/tools/bubblewrap-0.13.1/bin/bwrap"
+	err := CheckCovered(profile, other)
+	if err == nil {
+		t.Fatal("a bwrap from another tsuku home got no error")
+	}
+	if strings.Contains(err.Error(), "to update the profile for this binary") {
+		t.Errorf("the refusal sends the person to setup-sandbox as the fix: %v", err)
+	}
+	for _, want := range []string{profile, "covers only the bwrap it was installed for", glob, other, "would move the profile"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal doesn't say %q: %v", want, err)
+		}
+	}
+
+	// A distro bwrap earlier on PATH is another install too.
+	if err := CheckCovered(profile, "/usr/bin/bwrap"); err == nil || !strings.Contains(err.Error(), "covers only") {
+		t.Errorf("a /usr/bin/bwrap under a tsuku glob profile: got %v", err)
+	}
+
+	// An exact-path profile and a newer bubblewrap in the same tools
+	// directory: a rerun keeps the old version covered, so it stays the fix.
+	exact := "/home/u/.tsuku/tools/bubblewrap-0.12.0/bin/bwrap"
+	if err := os.WriteFile(profile, []byte("profile niwa-bwrap "+exact+" flags=(unconfined) {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = CheckCovered(profile, "/home/u/.tsuku/tools/bubblewrap-0.13.1/bin/bwrap")
+	if err == nil || !strings.Contains(err.Error(), "to update the profile for this binary") {
+		t.Errorf("an upgrade in the same install: got %v", err)
+	}
+}
+
+// TestChoicesLeaveOffToTheNote: the choices for another install are the safe
+// ones only; turning the sandbox off lives in OffNote, whose lines keep the
+// refusal's indent and say it's the person's decision, not a session's.
+func TestChoicesLeaveOffToTheNote(t *testing.T) {
+	u := Uncovered{
+		Profile:    "/etc/apparmor.d/niwa-bwrap",
+		Attachment: "/home/u/.tsuku/tools/bubblewrap-*/bin/bwrap",
+		Resolved:   "/srv/other/tools/bubblewrap-0.13.1/bin/bwrap",
+	}
+	choices := u.Choices()
+	if len(choices) != 2 {
+		t.Errorf("Choices() = %q, want the two safe choices", choices)
+	}
+	for _, c := range choices {
+		if strings.Contains(c, "watch_sandbox") {
+			t.Errorf("a choice offers turning the sandbox off: %q", c)
+		}
+	}
+	for _, line := range strings.Split(OffNote, "\n") {
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
+			t.Errorf("OffNote line %q doesn't carry the refusal's two-space indent", line)
+		}
+	}
+	for _, want := range []string{"not a fix", "watch_sandbox=off", "removes the no-egress protection", "the person's decision", "a session must not set it", "asks a person"} {
+		if !strings.Contains(OffNote, want) {
+			t.Errorf("OffNote doesn't say %q:\n%s", want, OffNote)
+		}
+	}
+}
+
 // TestCheckPrivate covers a glob profile whose tree stops being private after
 // setup: a later bubblewrap version that another user's group can write.
 func TestCheckPrivate(t *testing.T) {

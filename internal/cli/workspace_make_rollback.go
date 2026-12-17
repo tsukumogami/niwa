@@ -167,8 +167,15 @@ type registryUndo struct {
 // undo puts the registry back. When the file still holds exactly what the run
 // wrote, it gets its earlier bytes back, or is removed when there was no file
 // before. When something else wrote it since, only the run's entry comes out,
-// and only while its root and source are still the ones the run wrote.
+// and only while its root and source are still the ones the run wrote. The
+// comparison and the write happen under the user config lock, so a write
+// another niwa command makes meanwhile can't fall between them.
 func (u *registryUndo) undo() error {
+	release, err := config.LockGlobalConfig(u.path)
+	if err != nil {
+		return err
+	}
+	defer release()
 	cur, err := os.ReadFile(u.path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

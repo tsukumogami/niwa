@@ -17,13 +17,14 @@ const documentPluginErrorPrefix = "a staged document session needs the workflow 
 // errDocumentPluginUnavailable is a refusal to stage a document session
 // because the workflow plugin its prompt runs can't be given to it.
 type errDocumentPluginUnavailable struct {
-	plugin string
-	cause  error
+	plugin  string
+	command string
+	cause   error
 }
 
 func (e *errDocumentPluginUnavailable) Error() string {
 	return fmt.Sprintf("%s %s, which provides its /%s:%s command, but %v",
-		documentPluginErrorPrefix, quoteEntry(e.plugin), e.plugin, watch.DocumentCommand, e.cause)
+		documentPluginErrorPrefix, quoteEntry(e.plugin), e.plugin, e.command, e.cause)
 }
 
 func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
@@ -54,13 +55,14 @@ func (e *errDocumentPluginUnavailable) Unwrap() error { return e.cause }
 // it. Nothing here changes the instance's settings or what the sandbox
 // allows.
 //
-// Only this one plugin is passed. Every failure is an
-// *errDocumentPluginUnavailable naming the plugin, and the caller refuses
-// the stage before anything launches.
-func documentPluginDir(instancePath, storesRoot string) (string, error) {
-	name := watch.DocumentPlugin
+// The plugin and its command are the ones the workspace config's
+// [watch.document_session] names, through the layout. Only this one plugin
+// is passed. Every failure is an *errDocumentPluginUnavailable naming the
+// plugin, and the caller refuses the stage before anything launches.
+func documentPluginDir(layout *watch.DocumentLayout, instancePath, storesRoot string) (string, error) {
+	name, command := layout.Plugin(), layout.Command()
 	refuse := func(format string, args ...any) (string, error) {
-		return "", &errDocumentPluginUnavailable{plugin: name, cause: fmt.Errorf(format, args...)}
+		return "", &errDocumentPluginUnavailable{plugin: name, command: command, cause: fmt.Errorf(format, args...)}
 	}
 
 	lp, err := workspace.ReadLaunchPlugins(instancePath)
@@ -105,8 +107,8 @@ func documentPluginDir(instancePath, storesRoot string) (string, error) {
 	if err != nil {
 		return refuse("%v", err)
 	}
-	if !pluginHasCommand(root, watch.DocumentCommand) {
-		return refuse("its copy %s has no %s command", quoteEntry(root), watch.DocumentCommand)
+	if !pluginHasCommand(root, command) {
+		return refuse("its copy %s has no %s command", quoteEntry(root), command)
 	}
 	return root, nil
 }

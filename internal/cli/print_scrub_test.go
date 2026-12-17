@@ -42,7 +42,11 @@ var printScrubFiles = []string{
 // It also accepts removal.ScrubEvidence, the forwarder to it, but code under
 // internal/worktree must use the leaf scrub package and never the removal
 // forwarder: internal/worktree must not import internal/removal.
-var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined"}
+//
+// keptCheckLine builds the "<check> check: <evidence>" text reap's kept line
+// and destroy's refusal share; it scrubs the evidence, and the check name
+// beside it is a removal.CheckName constant the rule sets.
+var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined", "keptCheckLine"}
 
 // printAllow allows the named arguments of the print calls in one function
 // of one file: each is niwa-made, so it needs no scrubbing. Entries are
@@ -56,11 +60,6 @@ type printAllow struct {
 }
 
 var printScrubAllow = []printAllow{
-	{
-		file: "pass.go", fn: "reportKeptUnit", what: "the kept line's check name",
-		args: []string{"k.Check.Name"},
-		why:  "a removal.CheckName constant the rule sets; the name and evidence beside it are scrubbed",
-	},
 	{
 		file: "reap.go", fn: "runReap", what: "the reaped and removed counts",
 		args: []string{"n", "m"},
@@ -87,11 +86,11 @@ var printScrubAllow = []printAllow{
 		why:  "a count niwa computed",
 	},
 	{
-		file: "removal_gate.go", fn: "removalGate.ask", what: "the spare line's reason",
+		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
-		why: "check builds every reason from niwa's own words, and each part that comes from the command " +
+		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
 			"or the configuration (its last output line, its start error, the configuration error and path) " +
-			"passes scrubGateText where check builds it; scrubbing the whole reason again would reach into the quoted line",
+			"passes scrubGateText where checkEnded builds it; scrubbing the whole reason again would reach into the quoted line",
 	},
 	{
 		file: "verdicts.go", fn: "printVerdictsText", what: "the verdict label, check names, classes and notices",

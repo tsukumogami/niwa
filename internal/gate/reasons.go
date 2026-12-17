@@ -119,8 +119,8 @@ func kindName(k shellops.Kind) string {
 // notHeldReason is the check's not-held answer (authority.NotHeldText)
 // followed by the operation kind, so the check and the gate say it in the
 // same words.
-func notHeldReason(held []authority.Authority, a authority.Authority, k shellops.Kind) string {
-	return authority.NotHeldText(held, a) + " (" + kindName(k) + ")"
+func notHeldReason(held []authority.Authority, a authority.Authority, what string) string {
+	return authority.NotHeldText(held, a) + " (" + what + ")"
 }
 
 func settledReason(level string, a authority.Authority, decider string) string {
@@ -146,13 +146,22 @@ func undispatchedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is " + string(d) + " for a session niwa didn't dispatch"
 }
 
-func fixedReason(k shellops.Kind, d Decision) string {
+// FixedReason is the reason the gate gives for an operation the policy maps
+// to the fixed verdict d. niwa authority check prints it for an operation
+// the [gate] table maps to deny, so the two say it in the same words.
+func FixedReason(k shellops.Kind, d Decision) string {
 	return kindName(k) + " is mapped to " + string(d)
 }
 
 // commandReason names the matched rule. The rule text is a [gate.commands]
 // entry, never the command.
 func commandReason(m CommandMatch) string {
+	if _, isAuth := m.Decision.Authority(); isAuth {
+		if m.Possible {
+			return "command could match rule " + m.Rule + " (needs " + string(m.Decision) + ")"
+		}
+		return "command matches rule " + m.Rule + " (needs " + string(m.Decision) + ")"
+	}
 	if m.Possible {
 		return "command could match " + string(m.Decision) + " rule " + m.Rule
 	}

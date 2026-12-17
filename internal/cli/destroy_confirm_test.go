@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/removal"
 )
 
 // confirmDestroyAt answers niwa destroy's confirmation with name, as a
@@ -21,10 +23,12 @@ func confirmDestroyAt(t *testing.T, name string) {
 }
 
 // An unforced destroy at a terminal lists a worktree the walk won't remove
-// (one locked, one holding a repository) with the scan's findings, and once
-// the instance name is typed, leaves it to go with the instance directory:
-// the walk is never asked to remove it, and the destroy goes through.
-func TestDestroyWorktree_AConfirmedDestroyLeavesAWorktreeTheWalkWontRemoveToTheInstanceDirectory(t *testing.T) {
+// (one locked, one holding a repository) with the scan's findings, and
+// refuses: typing the instance name no longer lets it go to the instance
+// directory. The walk is never asked to remove the worktree and nothing is
+// removed. Under --force the worktree still goes with the instance directory
+// (TestDestroyWorktree_ForceLeavesALockedWorktreeToTheInstanceDirectory).
+func TestDestroyWorktree_ATypedInstanceNameDoesNotLetAWorktreeTheWalkWontRemoveGo(t *testing.T) {
 	cases := []struct {
 		name  string
 		plant func(t *testing.T, clone, wt string)
@@ -49,18 +53,23 @@ func TestDestroyWorktree_AConfirmedDestroyLeavesAWorktreeTheWalkWontRemoveToTheI
 			prev := worktreeRemover
 			worktreeRemover = recordingRemover{asked: &asked}
 			t.Cleanup(func() { worktreeRemover = prev })
-			if err := runDestroy(destroyCmd, []string{"alpha"}); err != nil {
-				t.Fatalf("destroy after the instance name was typed: %v\nstderr:\n%s", err, stderr.String())
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
+				t.Fatalf("destroy after the instance name was typed = %v; want it refused\nstderr:\n%s", err, stderr.String())
 			}
-			if !strings.Contains(stderr.String(), c.want) {
-				t.Fatalf("listing %q; want it to hold %q", stderr.String(), c.want)
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("refusal %q; want it to hold %q", err.Error(), c.want)
+			}
+			if !strings.Contains(err.Error(), "--force destroys the instance anyway") {
+				t.Fatalf("at a terminal the refusal doesn't name the waiver: %v", err)
 			}
 			if len(asked) != 0 {
-				t.Fatalf("the walk was asked to remove %q; want the worktree left to the instance directory", asked)
+				t.Fatalf("the walk was asked to remove %q; want nothing removed", asked)
 			}
-			if _, err := os.Lstat(filepath.Join(root, "alpha")); !os.IsNotExist(err) {
-				t.Fatalf("the instance is still there: %v", err)
+			if _, err := os.Lstat(filepath.Join(root, "alpha", "wt")); err != nil {
+				t.Fatalf("the worktree is gone: %v", err)
 			}
+			assertInstancesExist(t, root, "alpha")
 		})
 	}
 }
@@ -74,4 +83,32 @@ type recordingRemover struct {
 func (r recordingRemover) RemoveWorktree(instance, workTree, adminDir string) error {
 	*r.asked = append(*r.asked, workTree)
 	return nil
+}
+
+// declareRepoURL adds [repos.<name>] url to the workspace configuration at
+// root, so the removal rule that destroy runs next to its scan recognizes
+// the clone's remote as the repository's own, as it does for a clone apply
+// made.
+func declareRepoURL(t *testing.T, root, name, url string) {
+	t.Helper()
+	path := filepath.Join(root, ".niwa", "workspace.toml")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, []byte("\n[repos."+name+"]\nurl = \""+url+"\"\n")...)
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fileRemoteRemovalEnv makes the removal environment destroy runs the rule's
+// git calls in admit file:// remotes, as the fixtures' bare remotes are.
+func fileRemoteRemovalEnv(t *testing.T) {
+	t.Helper()
+	prev := newRemovalEnv
+	newRemovalEnv = func(r, home, pathEnv string) *removal.Env {
+		return removal.NewEnv(r, home, pathEnv, removal.WithFileRemotes())
+	}
+	t.Cleanup(func() { newRemovalEnv = prev })
 }

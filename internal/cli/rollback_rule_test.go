@@ -41,6 +41,13 @@ func fakePRClone(t *testing.T, dir string) {
 	writeTestFile(t, filepath.Join(dir, "change.go"), "package change\n")
 	passGit(t, dir, "add", "change.go")
 	passGit(t, dir, "commit", "-q", "-m", "the PR's change")
+	// The clone stands for a fetch of the pull request's head, so its commit
+	// is the head the review-head record names, as a real fetch leaves it.
+	inst := filepath.Dir(dir)
+	head := strings.TrimSpace(passGitOut(t, dir, "rev-parse", "HEAD"))
+	if err := recordReviewHead(filepath.Dir(inst), inst, head); err != nil {
+		t.Fatalf("recording the fake clone's head: %v", err)
+	}
 }
 
 func assertFileUnchanged(t *testing.T, path, want string) {
@@ -190,11 +197,16 @@ func TestWatchRollbackRule_AFailureAfterTheLaunchKeepsTheInstanceAndRecordsTheHe
 	inst := fakes.provisioned.path
 	assertFileUnchanged(t, filepath.Join(inst, "agent-notes.txt"), written)
 	assertInstanceListed(t, root, inst)
+	// The agent's notes keep the instance. pr-clone holds only the head the
+	// review-head record names, so it isn't what keeps it.
 	out := stdout.String() + stderr.String() + err.Error()
-	for _, want := range []string{"repository", watch.DefaultCloneRelDir} {
+	for _, want := range []string{"outside check", "agent-notes.txt"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rollback output does not name %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, watch.DefaultCloneRelDir) {
+		t.Errorf("rollback output names %s, which holds only the recorded PR head:\n%s", watch.DefaultCloneRelDir, out)
 	}
 	handled, herr := watch.LoadHandledSet(root)
 	if herr != nil {

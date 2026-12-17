@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -683,4 +684,72 @@ func TestApplyToWorktreeCarriesDelegationDecision(t *testing.T) {
 			}
 		}
 	})
+}
+
+// beforeHooksFixture is applyToWorktreeFixture with a worktree hook that writes
+// hook-ran.txt into the worktree.
+func beforeHooksFixture(t *testing.T) (*config.WorkspaceConfig, string, string, string) {
+	t.Helper()
+	cfg, configDir, instanceRoot, worktreePath := applyToWorktreeFixture(t)
+	hooksDir := filepath.Join(configDir, "worktree-hooks")
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf 'ran\\n' > \"$NIWA_WORKTREE_PATH/hook-ran.txt\"\n"
+	if err := os.WriteFile(filepath.Join(hooksDir, "apply.sh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, configDir, instanceRoot, worktreePath
+}
+
+// BeforeWorktreeHooks runs after niwa's install and before the first hook
+// script: the content is there when it runs, the script's marker is not.
+func TestBeforeWorktreeHooks_RunsBetweenTheInstallAndTheScripts(t *testing.T) {
+	cfg, configDir, instanceRoot, worktreePath := beforeHooksFixture(t)
+	calls := 0
+	opts := WorktreeApplyOptions{BeforeWorktreeHooks: func() error {
+		calls++
+		if _, err := os.Stat(filepath.Join(worktreePath, "CLAUDE.local.md")); err != nil {
+			t.Errorf("niwa's install wasn't finished when the callback ran: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(worktreePath, "hook-ran.txt")); !os.IsNotExist(err) {
+			t.Errorf("a hook script had run when the callback ran (stat err %v)", err)
+		}
+		return nil
+	}}
+	if _, err := ApplyToWorktree(cfg, configDir, instanceRoot, worktreePath, "apps", "app", "p", "b", opts); err != nil {
+		t.Fatalf("ApplyToWorktree: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("the callback ran %d times; want once", calls)
+	}
+	if _, err := os.Stat(filepath.Join(worktreePath, "hook-ran.txt")); err != nil {
+		t.Errorf("the hook script didn't run after the callback: %v", err)
+	}
+}
+
+// A callback that returns an error fails the apply, naming its cause, and no
+// hook script runs.
+func TestBeforeWorktreeHooks_AnErrorRunsNoScript(t *testing.T) {
+	cfg, configDir, instanceRoot, worktreePath := beforeHooksFixture(t)
+	cause := errors.New("fingerprint failed in the test")
+	opts := WorktreeApplyOptions{BeforeWorktreeHooks: func() error { return cause }}
+	_, err := ApplyToWorktree(cfg, configDir, instanceRoot, worktreePath, "apps", "app", "p", "b", opts)
+	if err == nil || !errors.Is(err, cause) {
+		t.Fatalf("ApplyToWorktree = %v; want an error wrapping the callback's", err)
+	}
+	if _, serr := os.Stat(filepath.Join(worktreePath, "hook-ran.txt")); !os.IsNotExist(serr) {
+		t.Errorf("a hook script ran after the callback failed (stat err %v)", serr)
+	}
+}
+
+// With no callback set, the hook scripts run as they always have.
+func TestBeforeWorktreeHooks_UnsetChangesNothing(t *testing.T) {
+	cfg, configDir, instanceRoot, worktreePath := beforeHooksFixture(t)
+	if _, err := ApplyToWorktree(cfg, configDir, instanceRoot, worktreePath, "apps", "app", "p", "b", WorktreeApplyOptions{}); err != nil {
+		t.Fatalf("ApplyToWorktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(worktreePath, "hook-ran.txt")); err != nil {
+		t.Errorf("the hook script didn't run: %v", err)
+	}
 }

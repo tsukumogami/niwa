@@ -49,14 +49,11 @@ func runConfigUnsetGlobal(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("removing global config clone: %w", err)
 	}
 
-	globalCfg.GlobalConfig = config.GlobalConfigSource{}
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		return fmt.Errorf("determining global config path: %w", err)
-	}
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
+	if _, err := updateGlobalConfigFile(func(c *config.GlobalConfig) error {
+		c.GlobalConfig = config.GlobalConfigSource{}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	fmt.Fprintln(cmd.OutOrStdout(), "Global config unregistered.")

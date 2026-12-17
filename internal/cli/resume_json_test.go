@@ -418,9 +418,10 @@ func TestResumeJSONLeavesRecordedEnvironmentOut(t *testing.T) {
 }
 
 // TestResumeJSONStrictReadRefusalNamesNoValue makes the launch record fail
-// the strict second read (its mode isn't 0600) and checks the invalid-record
-// document carries the detail that names the record and not the read's own
-// text, while standard error still carries that text.
+// its file checks (its mode isn't 0600), so the listing refuses it before
+// reading it, and checks the invalid-record document carries the detail that
+// names the record and not the check's own text, while standard error still
+// carries that text.
 func TestResumeJSONStrictReadRefusalNamesNoValue(t *testing.T) {
 	c := resumeGoldenCase{
 		name: "strict-read",
@@ -436,13 +437,13 @@ func TestResumeJSONStrictReadRefusalNamesNoValue(t *testing.T) {
 		t.Fatalf("resume --json exited %d, want 1; stderr %q", code, stderr)
 	}
 	if !strings.Contains(stderr, "mode is 0644") {
-		t.Errorf("standard error doesn't carry the strict read's text: %q", stderr)
+		t.Errorf("standard error doesn't carry the failed check's text: %q", stderr)
 	}
 	doc := decodeRefusal(t, []byte(stdout))
 	if doc.Reason != retaskInvalidRecord {
 		t.Errorf("reason = %q, want %q", doc.Reason, retaskInvalidRecord)
 	}
-	want := "launch record " + resumeTestDispatchID + ": it fails the checks niwa resume makes when it reads the record again before acting on it"
+	want := "launch record " + resumeTestDispatchID + ": it fails the checks niwa resume makes before reading a record"
 	if doc.Detail != want {
 		t.Errorf("detail = %q, want %q", doc.Detail, want)
 	}

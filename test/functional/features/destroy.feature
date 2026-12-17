@@ -56,6 +56,65 @@ Feature: niwa destroy contextual mode dispatch
     And the workspace "myws" does not exist
     And the response file contains the path to the parent of workspace "myws"
 
+  @critical
+  Scenario: workspace-self-destroy removes the workspace's registry entry and keeps the rest of the config
+    Given the niwa machine config is replaced with:
+      """
+      # kept by hand
+      [global.admission]
+      disk_floor_gib = 1
+
+      [registry.otherws]
+      source = "/elsewhere/otherws/.niwa/workspace.toml"
+      root = "/elsewhere/otherws"
+      """
+    And a registered workspace "myws" exists
+    And an instance "myws" of workspace "myws" exists with repos ""
+    When I run "niwa destroy --workspace --confirm myws" from workspace "myws"
+    Then the exit code is 0
+    And the workspace "myws" does not exist
+    And the registry has no workspace "myws"
+    And the niwa machine config contains the text:
+      """
+      # kept by hand
+      [global.admission]
+      disk_floor_gib = 1
+
+      [registry.otherws]
+      source = "/elsewhere/otherws/.niwa/workspace.toml"
+      root = "/elsewhere/otherws"
+      """
+    And the error output contains "Removed registry entry: myws"
+
+  Scenario: config unset registry removes a stale entry and keeps the rest of the config
+    Given the niwa machine config is replaced with:
+      """
+      # kept by hand
+      [global.admission]
+      disk_floor_gib = 1
+
+      [registry.gone]
+      source = "/nowhere/gone/.niwa/workspace.toml"
+      root = "/nowhere/gone"
+
+      [registry.otherws]
+      source = "/elsewhere/otherws/.niwa/workspace.toml"
+      root = "/elsewhere/otherws"
+      """
+    When I run "niwa config unset registry gone"
+    Then the exit code is 0
+    And the registry has no workspace "gone"
+    And the niwa machine config contains the text:
+      """
+      # kept by hand
+      [global.admission]
+      disk_floor_gib = 1
+
+      [registry.otherws]
+      source = "/elsewhere/otherws/.niwa/workspace.toml"
+      root = "/elsewhere/otherws"
+      """
+
   # --- Standard scenarios: rejection paths ---
 
   Scenario: destroy with name from inside an instance is rejected

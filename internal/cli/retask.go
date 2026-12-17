@@ -321,6 +321,13 @@ const (
 	// stands on a dialog with nobody there moving again. It runs the CLI's
 	// checks and the caller's hooks, and is never given --interrupt.
 	retaskCallerObserve = "observe"
+	// retaskCallerAuthorityChange is niwa authority change telling the
+	// session it changed. Its task is the notice the core composes from the
+	// record, and nothing else; it sets no hook and no ledger actor, and its
+	// wake's ledger entry is an ordinary retask entry, since an older niwa may
+	// refuse a kind it doesn't know. Who made the change is in the record's
+	// history.
+	retaskCallerAuthorityChange = "authority-change"
 )
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
@@ -339,6 +346,8 @@ func retaskLockCommand(kind string) string {
 		return "watch"
 	case retaskCallerObserve:
 		return "observe"
+	case retaskCallerAuthorityChange:
+		return "authority change"
 	}
 	return verbRetask
 }
@@ -483,7 +492,7 @@ type workerSnapshot struct {
 // and PreDeliver. Each hook runs under the instance's lock. A hook that
 // refuses with a *retaskHookRefusal ends the run with its reason word.
 type retaskCaller struct {
-	Kind   string // "cli", "watch" or "observe"
+	Kind   string // "cli", "watch", "observe" or "authority-change"
 	Prompt string
 	// Target is what the caller named the worker by, for messages. Empty
 	// names it by its session id.
@@ -533,7 +542,7 @@ func (c retaskCaller) lockHolder() string {
 // policy checks before the stop and the drift check after the wake: the CLI
 // and the observer, which act on a launch record's worker.
 func runsOptionChecks(kind string) bool {
-	return kind == retaskCallerCLI || kind == retaskCallerObserve
+	return kind == retaskCallerCLI || kind == retaskCallerObserve || kind == retaskCallerAuthorityChange
 }
 
 // retaskOutcome is how a retask ended.
@@ -789,7 +798,9 @@ type retaskRun struct {
 //     holds open are what the wake declines, labelled and composed into the
 //     task ahead of the caller's prompt;
 //  6. run PreWake;
-//  7. re-read the listing and the job state, and snapshot the sessions
+//  7. re-read the listing and the job state, check a launch record's
+//     environment again now the worker can't write its instance
+//     (checkRecordedEnvironmentDirs), and snapshot the sessions
 //     rooted at the instance, run PreDeliver, then append the wake's entry
 //     to the session-state ledger (retask, watch-continue or observe),
 //     refusing with concurrency when the state lock isn't taken in time;
@@ -830,6 +841,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	}
 	if res, err := r.rereadUnderLock(); err != nil {
 		return res, err
+	}
+	// (1a) niwa authority change wakes a session only to tell it of a
+	// change. When another wake has told it already, nothing is stopped.
+	if c.Kind == retaskCallerAuthorityChange && !r.noticePending() {
+		return r.refuse(retaskNoticeDelivered, "the session has been told of every change to its authority")
 	}
 
 	// (1b) A session that set a hold, or whose hold can't be read, is left
@@ -980,12 +996,38 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 			res, err = r.hookFailed(herr)
 		}
 	}
+	// (7a') A pending authority notice, taken after PreDeliver so a caller's
+	// own hook can't replace it, and before the ledger entry. Every caller's
+	// wake carries one: the CLI's, watch's and the observer's ahead of their
+	// prompt, and niwa authority change's as its whole task. noticed advances
+	// now and is rolled back below when the wake doesn't deliver, so a
+	// notice is never lost; at worst it is told twice.
+	notice, undoNotice := "", func() {}
+	if err == nil {
+		room := maxRetaskPromptBytes - len(c.Prompt) - len("\n\n")
+		n, undo, nerr := r.takeNotice(room)
+		switch {
+		case c.Kind == retaskCallerAuthorityChange && nerr != nil:
+			if errors.Is(nerr, workspace.ErrAuthorityRecordBusy) {
+				res, err = r.refuse(retaskConcurrency, "another niwa command held the authority record's lock, so the notice wasn't taken and the session wasn't woken%s", r.stoppedSuffix())
+			} else {
+				res, err = r.refuse(retaskStateUnknown, "the authority record couldn't be read or written (%v), so the notice wasn't taken and the session wasn't woken%s", nerr, r.stoppedSuffix())
+			}
+		case c.Kind == retaskCallerAuthorityChange && n == "":
+			res, err = r.refuse(retaskNoticeDelivered, "the session has been told of every change to its authority%s", r.stoppedSuffix())
+		case undo != nil:
+			notice, undoNotice = n, undo
+		}
+	}
 	if err == nil {
 		// (7b) The ledger entry, the last thing before the wake: Claude Code
 		// labels the wake's prompt like a person's typing, and the entry is
 		// how the activity read tells it apart. A wake refused before this
 		// point leaves no entry; one that can't be recorded isn't sent.
 		res, err = r.recordWake()
+		if err != nil {
+			undoNotice()
+		}
 	}
 	if err != nil {
 		if c.PostCommit != nil {
@@ -998,7 +1040,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// nothing else: nothing approves, denies or answers a call. A worker
 	// whose last turns ran in a niwa worktree is told which one, since the
 	// wake brings it back at the instance root.
-	task := composeTask(c.Prompt, r.declined, r.namesLost)
+	task := composeTask(noticeTask(c.Kind, notice, c.Prompt), r.declined, r.namesLost)
 	if wt := workerWorktree(v.InstancePath, r.transcript); wt != "" {
 		task = worktreeNote(wt) + task
 	}
@@ -1007,6 +1049,12 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 
 	// (9) Verify, remove a copy, and tell PostCommit.
 	res, err = r.settleOutcome(before, deliverErr)
+	if res.Outcome != retaskDelivered {
+		// Refused after the wake, a copy removed, or unconfirmed: the notice
+		// may not have reached the session, so it stays pending. Telling it
+		// twice is safer than losing a removal.
+		undoNotice()
+	}
 	if c.PostCommit != nil {
 		if perr := c.PostCommit(ctx, snap, res); perr != nil && err == nil {
 			return res, perr
@@ -1399,6 +1447,19 @@ func (r *retaskRun) finalReread() (map[string]bool, retaskResult, error) {
 			return fail(retaskJobEntryGone, "the job entry of session %s is gone; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
 		}
 		return fail(retaskStateUnknown, "the job state of session %s can't be used: %v%s", v.SessionID, err, r.stoppedSuffix())
+	}
+	// The launch environment was checked before the stop, while a live
+	// worker could still write its instance, and so the plugin copies in it.
+	// Now that it is stopped, check again what the wake will load.
+	if v.Record != nil {
+		if err := checkRecordedEnvironmentDirs(verbRetask, r.target, v.InstancePath, *v.Record); err != nil {
+			var wr *workerRefusal
+			if errors.As(err, &wr) {
+				wr.Detail += r.stoppedSuffix()
+			}
+			res, ferr := r.fail(err)
+			return nil, res, ferr
+		}
 	}
 	before := map[string]bool{v.SessionID: true, v.running(): true}
 	for _, x := range sessionsRootedAtInstance(rows, v.InstancePath, "") {

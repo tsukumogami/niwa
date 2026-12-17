@@ -3,6 +3,9 @@ package cli
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/plugin"
 )
 
 // A plugin copy from an instance's launch plugin list reaches a launch as a
@@ -48,7 +51,17 @@ type launchPluginCopy struct {
 	// exempt, when set, is one resolved path a copy may resolve to even
 	// inside a writable area.
 	exempt string
+	// matchEmbedded holds the copy to the plugin tree this niwa binary
+	// embeds, file for file (plugin.EmbeddedTreeDifferences). It is set for
+	// niwa's own tree, the one copy exempt lets through inside the instance:
+	// where the worker can write a copy, only what it holds can be checked,
+	// and the embed is the one reference the worker can't rewrite.
+	matchEmbedded bool
 }
+
+// maxNamedDifferences is how many of the differences from the embedded tree
+// a refusal names before it counts the rest.
+const maxNamedDifferences = 3
 
 // checkLaunchPluginCopy checks c as the copy stands now and returns the
 // directory it resolves to. A caller that launches through the listed path
@@ -63,7 +76,8 @@ type launchPluginCopy struct {
 // directory through; a copy under the instance reached through a link must
 // resolve into linkTarget when one is given; and the resolved directory must
 // be one no one else can write (checkEnvironmentDir), with a manifest naming
-// the plugin.
+// the plugin; under matchEmbedded, it must then hold exactly the tree this
+// niwa embeds.
 //
 // The error completes a sentence about the plugin; the caller says which
 // plugin and why it was being checked.
@@ -101,7 +115,20 @@ func checkLaunchPluginCopy(c launchPluginCopy) (string, error) {
 	if manifestName != c.name {
 		return "", fmt.Errorf("the manifest in its copy %s names the plugin %s", quoteEntry(resolved), quoteEntry(manifestName))
 	}
+	if c.matchEmbedded {
+		if diffs := plugin.EmbeddedTreeDifferences(resolved); len(diffs) > 0 {
+			return "", fmt.Errorf("its copy %s differs from niwa's own plugin as this niwa carries it: %s. Something changed it after apply placed it there, or a different niwa placed it; niwa apply in the instance puts niwa's own copy back", quoteEntry(resolved), namedDifferences(diffs))
+		}
+	}
 	return resolved, nil
+}
+
+// namedDifferences names the first few differences and counts the rest.
+func namedDifferences(diffs []string) string {
+	if len(diffs) <= maxNamedDifferences {
+		return strings.Join(diffs, "; ")
+	}
+	return fmt.Sprintf("%s; and %d more", strings.Join(diffs[:maxNamedDifferences], "; "), len(diffs)-maxNamedDifferences)
 }
 
 // reachedThroughLink reports whether root, a clean path under the instance,

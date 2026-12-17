@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   niwa asks the workspace's `[session.before_remove]` command before it
   removes an instance, and this workspace's command asks `koto session
@@ -35,7 +35,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

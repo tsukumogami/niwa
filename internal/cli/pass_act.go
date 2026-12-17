@@ -300,6 +300,24 @@ type unitSteps struct {
 	gate       *removalGate
 	onReap     *onReapStep
 	sessionIDs map[string][]string
+	// tellsEnded is set by reap and retire alone: their unit's liveness was
+	// read for this removal, so the gate may be told, through sessionsEnded,
+	// that every session mapped to the path has ended. Every other step
+	// leaves it false, and the gate hears an empty value.
+	tellsEnded bool
+}
+
+// sessionsEnded is the bit a reap or retire hands the gate as
+// NIWA_REMOVE_SESSIONS_ENDED. It is called only after Evaluate returned a
+// reap verdict, and reads nothing: it derives the bit from the unit's
+// liveness, as the step's own read left it, and the session ids the caller
+// hands the gate (every mapping naming the path, whatever its origin). It is
+// true only when ids is non-empty and liveness is LivenessGone, the one value
+// that says every mapped session was found gone on all three facts. A marked
+// unit let go as LivenessStopped gets false: its sessions are stopped, not
+// gone.
+func sessionsEnded(liveness removal.Liveness, ids []string) bool {
+	return len(ids) > 0 && liveness == removal.LivenessGone
 }
 
 // unitTake is what taking one unit did: whether the instance was removed,
@@ -371,6 +389,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		created = c
 		unit.Releases = release.Load(userHomeDir(), a.root, filepath.Base(t.InstancePath), created)
 	}
+	// A review instance's pull-request clone is judged against the heads
+	// niwa watch recorded for it; a record that can't be read keeps.
+	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never
@@ -512,11 +533,13 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// each unit, after the rule. A refusal prints its own spare line; for a
 	// unit on its mark the refusal is a disagreement, printed with the step.
 	gate := steps.gate
+	ids := steps.sessionIDs[t.InstancePath]
+	ended := steps.tellsEnded && sessionsEnded(unit.Liveness, ids)
 	if marked {
-		if allowed, reason := gate.check(t.InstancePath, steps.sessionIDs[t.InstancePath]); !allowed {
+		if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
 			return disagree(removal.Disagreement{Step: markStepGate, Message: reason})
 		}
-	} else if !gate.ask(t.InstancePath, steps.sessionIDs[t.InstancePath]) {
+	} else if !gate.askEnded(t.InstancePath, ids, ended) {
 		out.outcome.Kind, out.outcome.Reason = outcomeKept, "the before_remove command kept it"
 		return out
 	}

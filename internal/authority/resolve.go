@@ -121,6 +121,10 @@ type Request struct {
 	// (--mcp-server) when MCPServersSet; each must be declared.
 	MCPServers    []string
 	MCPServersSet bool
+	// Reasons maps an authority Grants names to the reason given for it on
+	// the dispatch (--grant-reason). It is optional and advisory: it decides
+	// nothing Resolve returns, and only the reason seam reads it.
+	Reasons map[Authority]string
 }
 
 // Source is where a granted authority came from: "dispatch" for --grant,
@@ -134,10 +138,12 @@ const SourceDispatch Source = "dispatch"
 func RoleSource(role string) Source { return Source("role:" + role) }
 
 // GrantEntry is one granted authority with every source it came from,
-// dispatch first and then roles by name.
+// dispatch first and then roles by name, and the one reason it carries
+// (see ReasonSource). The reason is advisory: it never changes what is held.
 type GrantEntry struct {
 	Authority Authority
 	Sources   []Source
+	Reason    GrantReason
 }
 
 // RawGrantEntry is a stored grant entry this build can't hold: an authority

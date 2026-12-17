@@ -125,7 +125,9 @@ func installWatchCharFakes(t *testing.T) *watchCharFakes {
 	prevStop := stopSessionFunc
 	prevPerm := dispatchPermissionMode
 	prevAgent := dispatchAgent
+	prevLook := lookLaunchBinary
 	t.Cleanup(func() {
+		lookLaunchBinary = prevLook
 		fetchPRHeadFunc = prevFetch
 		fetchPRContextFunc = prevContext
 		provisionInstanceFunc = prevProvision
@@ -159,7 +161,7 @@ func installWatchCharFakes(t *testing.T) *watchCharFakes {
 		// Apply lists the declared plugins' copies for every instance watch
 		// provisions; the workspace these fakes stand for declares the
 		// workflow plugin a document session needs.
-		copyPath := placeManagedDocPlugin(t, dir, docPluginName, "scope")
+		copyPath := placeManagedDocPlugin(t, dir, docPluginName, docPluginCommand)
 		writeDocLaunchPlugins(t, dir, []workspace.LaunchPlugin{{Name: docPluginName, Root: copyPath}}, nil)
 		f.provisioned = watchCharProvision{root: root, namePrefix: namePrefix, sep: sep, path: dir}
 		return provisionResult{Name: name, Path: dir}, nil
@@ -168,6 +170,9 @@ func installWatchCharFakes(t *testing.T) *watchCharFakes {
 		f.launches = append(f.launches, req)
 		return nil
 	}
+	// The launch is faked, so the stages' preflight finds claude whether or
+	// not the test host has it.
+	lookLaunchBinary = func(name string) (string, error) { return filepath.Join("/stand-in", name), nil }
 	// A miss, so neither test waits out the capture timeout or reads real job
 	// state.
 	watchCapture = func(_ agentplan.SessionRecords, _, _ string, _ time.Duration, _ func() time.Time, _ time.Duration) (string, string, error) {
