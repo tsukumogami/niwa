@@ -1873,6 +1873,27 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0)
 }
 
+// envMovesGH reports whether an env option changes the directory or the
+// environment its command runs with: -C/--chdir, -i/--ignore-environment
+// or a bare -, and -u/--unset. A short cluster holding i, C or u counts,
+// erring toward naming no repository.
+func envMovesGH(v string) bool {
+	switch {
+	case v == "-":
+		return true
+	case strings.HasPrefix(v, "--"):
+		for _, o := range []string{"--chdir", "--ignore-environment", "--unset"} {
+			if v == o || strings.HasPrefix(v, o+"=") {
+				return true
+			}
+		}
+		return false
+	case len(v) > 1 && v[0] == '-':
+		return strings.ContainsAny(v[1:], "iCu")
+	}
+	return false
+}
+
 func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, positional int, sc *scope, depth int, via string, in *stdin, forks int) {
 	for i < len(rest) {
 		if !c.step() {
@@ -1886,6 +1907,12 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		if v == "--" {
 			i++
 			break
+		}
+		if base == "env" && envMovesGH(v) {
+			// -C/--chdir runs the command in another directory, and -i
+			// or -u strips names gh and git read: the repository the
+			// gate would look up is no longer the one gh acts on.
+			sc.markGHMoved()
 		}
 		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
 			name, val, _ := strings.Cut(v, "=")

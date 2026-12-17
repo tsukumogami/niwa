@@ -17,29 +17,39 @@ type RunInfo struct {
 type RunLookup func(t shellops.RunTarget) (info RunInfo, ok bool)
 
 // DecideRuns decides in, reading the workflows its re-runs and dispatches
-// name only when that could change the verdict. The line is decided twice
-// first: as it stands, every target still unresolved, and with every target
-// dropped, as if each were a CI workflow. When the two agree, or the line as
-// it stands fails or passes, no lookup can move the verdict, and in is
-// returned as it stands with its verdict. Otherwise newLookup is called once
-// and its lookup resolves the targets (see ResolveRuns). The returned Input
-// holds the operations the verdict was decided on.
+// name only when that could change the verdict. The line is decided three
+// times first: as it stands (every target unresolved, as when every lookup
+// fails), with every target dropped as a CI workflow, and with every target
+// read as release-workflow. When the line as it stands fails, or all three
+// verdicts agree, in is returned as it stands with its verdict. Otherwise
+// newLookup is called once and its lookup resolves the targets (see
+// ResolveRuns). The returned Input holds the operations the verdict was
+// decided on.
 //
-// The skip rests on Decide being monotone in each target: dropping a target
-// (CI) never gives a more restrictive verdict than keeping it as
-// release-workflow or unresolved, so the two decisions bound every outcome
-// a lookup could give. A rule that made a dropped operation stricter than a
-// kept one would break that.
+// The skip rests on one assumption: a lookup that reads some targets as CI
+// and others as releases gives a verdict no different from all three when
+// they agree. Decide takes the most restrictive item, so each target's own
+// outcome is one of the three and the line's verdict is the strictest of
+// them.
 func DecideRuns(in Input, p Policy, bind func() (Binding, error), mode Mode, newLookup func() RunLookup) (Input, Verdict) {
 	v := Decide(in, p, bind, mode)
-	if v.Failure != "" || v.Verdict == VerdictNone || !hasRuns(in.Operations) {
+	if v.Failure != "" || !hasRuns(in.Operations) {
 		return in, v
 	}
-	ci := in
-	ci.Operations = ResolveRuns(in.Operations, func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, true },
-		func(string) bool { return false })
-	if b := Decide(ci, p, bind, mode); b.Failure != "" || b.Verdict == v.Verdict {
-		return in, v
+	// Every target read as CI, then every target read as a release: with
+	// the line as it stands (every lookup failed), these are the outcomes
+	// a lookup can give.
+	resolved := func(release bool) Verdict {
+		out := in
+		out.Operations = ResolveRuns(in.Operations, func(shellops.RunTarget) (RunInfo, bool) { return RunInfo{}, true },
+			func(string) bool { return release })
+		return Decide(out, p, bind, mode)
+	}
+	ci := resolved(false)
+	if ci.Failure == "" && ci.Verdict == v.Verdict {
+		if rel := resolved(true); rel.Failure == "" && rel.Verdict == v.Verdict {
+			return in, v
+		}
 	}
 	in.Operations = ResolveRuns(in.Operations, newLookup(), p.ShellopsOptions().IsReleaseWorkflow)
 	return in, Decide(in, p, bind, mode)
