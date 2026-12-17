@@ -259,9 +259,10 @@ func noMarkerScriptRan(ctx context.Context) error {
 	return nil
 }
 
-// theHostsGitIsOlderThan245 skips the scenario, with the reason printed, on
-// a host whose git honors GIT_NO_LAZY_FETCH: the partial-clone keep is for
-// an older git, and the unit tests cover it with a faked version.
+// theHostsGitIsOlderThan245 skips the scenario, with a fixed reason the skip
+// record prints, on a host whose git honors GIT_NO_LAZY_FETCH: the
+// partial-clone keep is for an older git, and the unit tests cover it with a
+// faked version.
 func theHostsGitIsOlderThan245(ctx context.Context) (context.Context, error) {
 	out, err := exec.Command("git", "version").Output()
 	if err != nil {
