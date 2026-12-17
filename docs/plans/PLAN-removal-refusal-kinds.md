@@ -197,7 +197,22 @@ refuses on darwin; a mode opened after the vet refuses) pass.
 
 ### Step 5: Guide, wording and tests agree
 
-The removal guide, the results guide and the existing wording tests describe and pin the three answers, the way-out lines and the forbidden strings for every command.
+**Goal**: The removal guide, the results guide and the wording tests describe and pin the three answers (removed, held, could not check), the way-out lines and the forbidden strings for every command, now that step 4 has landed the fork lookup and the closed-directory and private-group job directory vet.
+
+**Acceptance Criteria**:
+
+- [ ] `docs/guides/watch-reviews.md` and `docs/guides/ephemeral-session-instances.md` describe the job directory rule as step 4 left it: a write bit passes when a directory of the person's on the way to the jobs root is closed to group and others, or when the group is the person's private group on Linux; otherwise the refusal is held and names the path and `chmod go-w <path>` (not recursive); a vet that couldn't finish is could-not-check and says to run the command again. The old sentence "neither it nor the jobs root is writable by group or others" is gone
+- [ ] The guides say a fork branch is judged by the pull request the parent holds for `<fork-owner>:<branch>`, and that an empty result or a failed lookup is could-not-check, not a pass
+- [ ] The `watch discard` report line is built from `removal.WritableWhy` and `removal.WritableWayOut`, so one sentence is pinned by the wording tests, not two
+- [ ] Wording tests pin each answer's text and the forbidden strings for destroy, cleanup, retask, the reap pass and `watch discard`, and a test shows a live session in a group-writable job directory still keeps the instance as `session-running`
+- [ ] When the closed-directory test can't read the group files, the vet refuses as could-not-check, not held; a test pins it
+- [ ] `markedRemovals` returns its vet answer without a bare positional string that could be swapped with the keep reason
+
+**Check**: Run `go test -timeout 45m ./internal/removal ./internal/workspace ./internal/cli` and the `session-job-dir-vet.feature` scenarios, and grep the guides for the old job directory sentence to see none remains.
+
+**Dependencies**: Step 4
+
+**Files**: `docs/guides/watch-reviews.md`, `docs/guides/ephemeral-session-instances.md`, `internal/cli/watch_discard.go`, `internal/cli/pass_marked.go`, `internal/cli/cleanup_test.go`, `internal/cli/watch_discard_test.go`, `internal/removal/claude.go`
 
 ## Implementation Sequence
 
