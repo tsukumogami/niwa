@@ -556,7 +556,10 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	if err := watch.SaveStagedRecord(d.root, r2); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(jobDir, 0o775); err != nil {
+	// Writable by others, not only by the group: a group-writable job
+	// directory passes on a Linux host whose group is the person's private
+	// group, as a CI runner's is, and others can always reach this one.
+	if err := os.Chmod(jobDir, 0o777); err != nil {
 		t.Fatal(err)
 	}
 	// claude rm as niwa makes it for #2: the job-directory check first,
@@ -579,7 +582,7 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 		// The reason passes the evidence scrub, which can redact a
 		// test's temporary directory name, so only its end is matched.
 		"acme/widget#2 (handle " + r2.Handle + "): niwa's check before claude rm refused it: ",
-		"/.claude/jobs/" + r2.SessionID + " is writable by group or others (mode 775)",
+		"/.claude/jobs/" + r2.SessionID + " is writable by group or others (mode 777)",
 		"chmod go-w " + jobDir,
 		"discarded 2 of 3 staged reviews from github",
 		"left stopped, still listed in claude agents: " + r2.ShortID + " (acme/widget#2)",
@@ -594,7 +597,7 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	if strings.Contains(out, r1.ShortID+" (acme/widget#1)") {
 		t.Errorf("a removed session is listed as left stopped:\n%s", out)
 	}
-	if info, err := os.Lstat(jobDir); err != nil || info.Mode().Perm() != 0o775 {
+	if info, err := os.Lstat(jobDir); err != nil || info.Mode().Perm() != 0o777 {
 		t.Errorf("discard changed the job directory's mode: %v (%v)", info.Mode().Perm(), err)
 	}
 	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) {

@@ -108,3 +108,46 @@ func TestHandRefusalEmptyWhenNothingKeepsTheInstance(t *testing.T) {
 		t.Fatal("a refusal with findings is empty")
 	}
 }
+
+// A worktree whose status couldn't be read is a check that couldn't run, not
+// a held item: the refusal answers could-not-check, names the worktree under
+// its checks, and offers neither the way out nor the waiver. A worktree whose
+// status listed changes is held.
+func TestHandRefusalUnreadWorktreeIsCouldNotCheck(t *testing.T) {
+	scan := workspace.InstanceScan{InstanceName: "alpha"}
+	unread := []workspace.RepoScan{{Name: "app/wt", Skipped: "the worktree's status can't be read (exit 128); it goes with the instance directory"}}
+	r := newHandRefusal("alpha", scan, removal.Verdict{}).
+		withWorktrees(unread, map[string][]string{}).
+		withWaiver("--force destroys the instance anyway and deletes this work").
+		withWayOut("nothing was removed", cleanupWayOut("alpha"))
+	if got := r.answer(); got != "could-not-check" {
+		t.Errorf("answer = %q, want could-not-check", got)
+	}
+	checks := r.failedChecks()
+	if len(checks) != 1 || !strings.Contains(checks[0].Attempted, "app/wt") {
+		t.Errorf("failed checks = %+v, want one naming the worktree", checks)
+	}
+	text := r.Text(true)
+	for _, forbidden := range []string{"--force", "discard", "destroy counted:"} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("refusal text has %q:\n%s", forbidden, text)
+		}
+	}
+	if !strings.Contains(text, "a check couldn't run") {
+		t.Errorf("headline doesn't say a check couldn't run:\n%s", text)
+	}
+	e := &handRefusalError{refusal: r}
+	if e.RefusalReason() != "check-failed" || strings.Contains(e.RefusalDetail(), "discard") {
+		t.Errorf("reason %q detail %q, want check-failed with no discard", e.RefusalReason(), e.RefusalDetail())
+	}
+
+	dirty := []workspace.RepoScan{{Name: "app/wt", Skipped: "the worktree has changes: modified a.txt"}}
+	r = newHandRefusal("alpha", scan, removal.Verdict{}).
+		withWorktrees(dirty, map[string][]string{"app/wt": {"modified a.txt"}})
+	if got := r.answer(); got != "held" {
+		t.Errorf("answer for a dirty worktree = %q, want held", got)
+	}
+	if text := r.Text(false); !strings.Contains(text, "app/wt: the worktree has changes") || !strings.Contains(text, "dirty or untracked files:") {
+		t.Errorf("a dirty worktree isn't named with its next step:\n%s", text)
+	}
+}

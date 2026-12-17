@@ -132,7 +132,7 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 		entries, err := d.status(ctx, w)
 		if err != nil {
 			d.leave[w.Rel] = true
-			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "the worktree's status can't be read (" + err.Error() + "); it goes with the instance directory"}
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: worktreeStatusUnread + " (" + err.Error() + "); it goes with the instance directory"}
 			continue
 		}
 		// listed holds an entry only for a worktree whose status was read;
@@ -305,3 +305,7 @@ func prefixed(rel string, entries []string) []string {
 	}
 	return out
 }
+
+// worktreeStatusUnread opens the finding of a worktree whose status couldn't
+// be read: a check that couldn't run, where every other finding is held.
+const worktreeStatusUnread = "the worktree's status can't be read"

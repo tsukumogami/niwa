@@ -131,9 +131,9 @@ func (k LossKind) CouldNotCheck() bool {
 }
 
 // Split divides the scan's findings in two: held is what the scan found, and
-// failed is the branches it couldn't place because a check couldn't run. A
-// repository the scan skipped stays with held until the rest of the check
-// sites are classed. Each keeps the repository order and the repository's name.
+// failed is what it couldn't check: the branches it couldn't place and the
+// repositories it skipped because it couldn't read them. Each keeps the
+// repository order and the repository's name.
 func (s InstanceScan) Split() (held, failed InstanceScan) {
 	held, failed = s, s
 	held.Repos, failed.Repos = nil, nil

@@ -147,12 +147,35 @@ func (r *handRefusal) empty() bool {
 func (r *handRefusal) scanLines() []string {
 	held, _ := r.scan.Split()
 	lines := held.LossLines()
-	for _, f := range r.worktrees {
-		if f.Skipped != "" {
-			lines = append(lines, f.Name+": "+f.Skipped)
-		}
+	for _, f := range r.heldWorktrees() {
+		lines = append(lines, f.Name+": "+f.Skipped)
 	}
 	return lines
+}
+
+// heldWorktrees is the worktree findings that hold the instance: one whose
+// status listed changes, or one niwa won't remove on its own. A worktree
+// whose status couldn't be read is a check that couldn't run, reported by
+// failedChecks.
+func (r *handRefusal) heldWorktrees() []workspace.RepoScan {
+	var out []workspace.RepoScan
+	for _, f := range r.worktrees {
+		if f.Skipped != "" && !strings.HasPrefix(f.Skipped, worktreeStatusUnread) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// unreadWorktrees is the worktree findings whose status couldn't be read.
+func (r *handRefusal) unreadWorktrees() []workspace.RepoScan {
+	var out []workspace.RepoScan
+	for _, f := range r.worktrees {
+		if strings.HasPrefix(f.Skipped, worktreeStatusUnread) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // heldChecks is the rule's keeps that found an item; the ones that couldn't
@@ -174,7 +197,7 @@ func (r *handRefusal) hasHeld() bool {
 	if held.HasLoss() || len(r.heldChecks()) > 0 {
 		return true
 	}
-	return len(r.worktrees) > 0
+	return len(r.heldWorktrees()) > 0
 }
 
 // attemptedBy is what each check of the rule tried to do, for a check of it
@@ -225,6 +248,17 @@ func (r *handRefusal) failedChecks() []clidoc.FailedCheck {
 			out = append(out, clidoc.FailedCheck{Check: string(removal.CheckRepository), Attempted: attempted, Reason: clean(l.Detail, 400)})
 		}
 	}
+	for _, f := range r.unreadWorktrees() {
+		reason := f.Skipped
+		if reason == "" {
+			reason = cleanupScanErrorDetail
+		}
+		out = append(out, clidoc.FailedCheck{
+			Check:     string(removal.CheckRepository),
+			Attempted: "read the status of worktree " + clean(f.Name, 80),
+			Reason:    clean(reason, 400),
+		})
+	}
 	return out
 }
 
@@ -271,12 +305,18 @@ func (r *handRefusal) nextSteps() []string {
 		add("check:" + string(c.Name))
 	}
 	heldScan, _ := r.scan.Split()
-	for _, repo := range append(append([]workspace.RepoScan(nil), heldScan.Repos...), r.worktrees...) {
-		if repo.Skipped != "" {
-			add("loss:" + string(workspace.LossScanError))
-		}
+	for _, repo := range heldScan.Repos {
 		for _, l := range repo.Losses {
 			add("loss:" + string(l.Kind))
+		}
+	}
+	// A held worktree is one whose status listed changes; an unread one is a
+	// check that couldn't run, whose next step is the retry below.
+	for _, f := range r.heldWorktrees() {
+		if len(r.listed[f.Name]) > 0 {
+			add("loss:" + string(workspace.LossWorkingTreeDirty))
+		} else {
+			add("worktree:held")
 		}
 	}
 	if len(r.failedChecks()) > 0 {
@@ -304,11 +344,10 @@ var handNextSteps = map[string]string{
 	"loss:" + string(workspace.LossUnpushedCommits):  "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossLocalOnlyBranch):  "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossUnlanded):         "unpushed commits: " + stepPushOrRelease,
-	"loss:" + string(workspace.LossUnverified):       "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossDetachedOrphan):   "unpushed commits: " + stepPushOrRelease,
 	"loss:" + string(workspace.LossStash):            "stash: apply it and push the work, or save it with git stash show -p and drop it",
+	"worktree:held":                                  "a worktree niwa won't remove on its own: unlock it or remove it with git worktree remove, then run destroy again",
 	"loss:" + string(workspace.LossExternalWorktree): "external worktree: remove it with git worktree remove, or move it inside the instance",
-	"loss:" + string(workspace.LossScanError):        "scan error: fix what the scan couldn't read, then run destroy again",
 }
 
 // Text is the refusal as the text a person reads: a first line saying
@@ -407,6 +446,21 @@ func (r *handRefusal) JSON() []clidoc.Loss {
 		if !workspace.LossKind(l.Kind).CouldNotCheck() {
 			losses = append(losses, l)
 		}
+	}
+	// A worktree niwa won't remove on its own holds the instance, though
+	// cleanupWorktreeLosses words it as a scan-error.
+	for _, f := range r.heldWorktrees() {
+		if len(r.listed[f.Name]) > 0 {
+			continue
+		}
+		loss := clidoc.Loss{Kind: string(workspace.LossHeld), Check: string(removal.CheckRepository)}
+		if v, ok := clidoc.Clean(removal.ScrubEvidence(f.Name+": "+f.Skipped, 400)); ok {
+			loss.Evidence = v
+		}
+		if v, ok := clidoc.Clean(f.Name); ok {
+			loss.Paths = []string{v}
+		}
+		losses = append(losses, loss)
 	}
 	for _, c := range r.heldChecks() {
 		loss := clidoc.Loss{Kind: string(workspace.LossHeld)}

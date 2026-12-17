@@ -58,6 +58,13 @@ func TestCleanupUnreachableRemoteIsCouldNotCheckNotUnpushed(t *testing.T) {
 	if len(doc.Losses) != 0 {
 		t.Errorf("losses = %+v, want none: nothing was found", doc.Losses)
 	}
+	// The detail carries no way out that lets work go: the could-not-check
+	// answer's way out is running the command again.
+	for _, forbidden := range []string{"discard", "--force", "unpushed"} {
+		if strings.Contains(doc.Detail, forbidden) {
+			t.Errorf("refusal detail has %q: %s", forbidden, doc.Detail)
+		}
+	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 
 	// The text.
