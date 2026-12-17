@@ -149,7 +149,7 @@ With this, a release session holding `cut-release` runs
 
 A role can carry exact command lines beside its authorities. A dispatched
 session holding the role runs each of those lines without being asked, even
-where an `ask` rule or a `[gate.commands.authority]` rule covers it:
+where an `ask` rule covers it:
 
 ```toml
 [authority.roles.upkeep]
@@ -179,17 +179,26 @@ under `claude` is still asked:
 A role entry matches only the whole command line it names. It never matches
 through a word the shell expands, a word `xargs` adds, an alias, a shell
 function, or a line that sets `PATH`, runs `hash`, `source` or `.`, or changes
-directory before the command. In a compound line each command is decided on
+directory before the command. Any word before the command that holds `PATH`
+or `path` counts as setting it, so `read PATH`, `printf -v PATH`,
+`mapfile -t PATH`, `getopts a PATH`, `declare -n p=PATH`,
+`export {PATH,X}=...` and `unset PATH` all take the lift away; so does an
+unrelated word such as `cat mypath.txt`, which costs only a prompt. In a compound line each command is decided on
 its own and the most restrictive verdict wins, so
 `claude plugin list && curl x` is still asked (or denied) for `curl`.
 
-A role entry answers only an `ask` rule or an authority rule. A `deny` rule,
-the built-in deny rules, an operation such as `gh run rerun` or a push, and
-the unresolved rule decide exactly as they would for a session with no role.
+A role entry answers only an `ask` rule. A `deny` rule, the built-in deny
+rules, a `[gate.commands.authority]` rule, an operation such as
+`gh run rerun` or a push, and the unresolved rule decide exactly as they
+would for a session with no role.
 A session that doesn't hold the role, a session whose record can't be used,
 and a session niwa didn't dispatch get no lift. The role's commands are read
 from the current config on every call, so removing an entry takes it away
-from a running session at once.
+from a running session at once. Once `niwa authority change` withholds any
+authority from a session, the session keeps its roles but none of their
+commands: the change command can't take a role away, so withholding is how a
+person narrows a running session, and the narrowing covers role commands
+too.
 
 Name only commands that read state. A lifted command still runs whatever it
 runs: an entry that starts configured processes or loads code from the

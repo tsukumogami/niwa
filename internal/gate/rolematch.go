@@ -8,7 +8,7 @@ import (
 )
 
 // RuleRolePrefix starts the rule of a command a held role's entry let past
-// an ask or authority command rule: role:<name>.
+// an ask command rule: role:<name>.
 const RuleRolePrefix = "role:"
 
 // RoleMatch returns the first role entry the command is exactly, and

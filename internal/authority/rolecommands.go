@@ -20,8 +20,7 @@ type ResolvedRole struct {
 }
 
 // RoleCommand is one command entry of a role a session holds: the exact
-// command line, as words, that the role lets pass an ask or authority
-// command rule.
+// command line, as words, that the role lets pass an ask command rule.
 type RoleCommand struct {
 	Role   string
 	Words  []string

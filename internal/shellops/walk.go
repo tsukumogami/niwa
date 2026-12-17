@@ -1444,6 +1444,22 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 			c.ifsSet = true
 		}
 	}
+	// A declaration whose words name PATH or path (export {PATH,X}=...,
+	// readonly PATH, declare -n p=PATH) can rebind the lookup for what
+	// follows; see mentionsPath.
+	for _, a := range d.Args {
+		ws := []string{}
+		if a.Name != nil {
+			ws = append(ws, a.Name.Value)
+		}
+		if a.Value != nil {
+			v, _ := c.wordValue(a.Value, sc)
+			ws = append(ws, v)
+		}
+		if mentionsPath(ws) {
+			c.rebound = true
+		}
+	}
 	// Under -i, -a or -A a value is evaluated as arithmetic or as a
 	// compound assignment, whose subscripts run a $(...) in them.
 	evals, integer, assoc := false, false, false

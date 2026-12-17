@@ -660,7 +660,7 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		// A bound session holds its launch record's roles, each read from
 		// the policy as it stands now, so an edit to a role's commands
 		// reaches the running session on its next call.
-		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.HeldRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 	}
 	return g.binding, nil
 }
