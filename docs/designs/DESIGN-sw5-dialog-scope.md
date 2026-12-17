@@ -399,7 +399,52 @@ host does with the new rows. No arming happens in any phase.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Untrusted input.** The observer now reads output from two commands the
+workspace configures (`needs` and `mode`), and the text of a standing dialog
+or its pending calls from the session's transcript. All of it comes from the
+workspace or the instance, so none of it is trusted.
+
+- *A session forging a blocking tag in its own dialog.* Leaving a session
+  alone is the safe direction, and a tag only counts when that same session's
+  read lists the need as blocking. So the worst a forged tag can do is keep
+  its own dialog standing.
+- *A read that reports every need as blocking.* The effect is the same: the
+  session is left alone, and the line's `case` shows the owner why.
+- *Inputs that move a session.* Only three inputs can do that: an `auto` mode
+  answer, and a `non-blocking` or `untagged` case. Each comes from the
+  workspace's own configured command, the same trust the workspace already
+  gives its answer commands.
+- *Bad timestamps.* A `since` in the future reads as now. An absent or
+  unparseable `since` on `auto` is unreadable.
+- *Oversized, malformed or slow output.* Both commands run under today's
+  answer-command limits: size cap, time limit, fixed environment, their own
+  process group, run from the workspace root. Any failure reads as
+  `cant-tell` and never as an empty needs list.
+- *Text reaching the record.* Decision lines carry only closed words (`case`,
+  reason, `mode_source`) and identities that pass the existing scrubber.
+  Dialog text and answer text are never written.
+
+**Permissions.** Nothing gains a permission. Acting still needs the armed
+marker, the person-placement rule, the daily re-check, retask's own checks
+and the ledger.
+
+**Residual risk on an armed host.** A dispatched session that can write to
+`~/.niwa/` can rewrite the wake ledger or clear its limit history. The
+`ledger-missing` check disarms a host whose ledger disappears, but it
+doesn't catch a rewritten ledger. This was true before this design. Two
+things change here:
+
+- The guide's "don't arm without sandbox write restrictions" line becomes a
+  stated risk instead of a precondition. The owner said sandboxing must not
+  block session watch.
+- Whether coordinators may stay unsandboxed on an armed host goes to the
+  owner, with the recommendation to allow it and confirm the risk for each
+  host.
+
+**Dependencies and data.** There's no new dependency, and niwa names no
+external tool. The needs request carries the session identity and harness
+session id to the workspace's command, as the mode request already does.
+Only need identities and closed words reach the host's observer log.
 
 ## Consequences
 
