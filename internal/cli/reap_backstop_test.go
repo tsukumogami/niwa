@@ -1236,10 +1236,11 @@ func TestReap_KeptMappingsAreReapedOnceTheirSessionIsGone(t *testing.T) {
 // `sleep 10` races its own deadline: whichever of the sleep's exit and the
 // timer fires first decides whether the run succeeded, and on a Linux runner
 // the sleep often wins, so two runs passed and printed nothing. With 9s every
-// run that starts times out, so every session is warned about exactly once:
-// usually three runs time out at 9s, a fourth at the budget's end and the
-// fifth is skipped, though a slow runner can shift that split, which is why
-// the test checks only that every line is a timeout or a skip.
+// run that starts is killed, so every session is warned about exactly once:
+// usually three runs time out at 9s, a fourth is cut short at the budget's
+// end and the fifth is skipped, though a slow runner can shift that split,
+// which is why the test checks only that every line is a timeout, a cut or a
+// skip. Only a timeout at the full 9s counts toward the limit.
 func TestReap_StepBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("takes 30 seconds")
@@ -1264,25 +1265,28 @@ func TestReap_StepBudget(t *testing.T) {
 	if len(w) != len(sids) {
 		t.Fatalf("warnings = %d, want one per session:\n%s", len(w), stderr.String())
 	}
-	timedOut, skipped := 0, 0
+	timedOut, cut, skipped := 0, 0, 0
 	for _, line := range w {
 		switch {
 		case strings.Contains(line, "skipped"):
 			skipped++
-		case strings.Contains(line, "timed out"):
+		case strings.Contains(line, "cut short"):
+			cut++
+		case strings.Contains(line, "timed out after 9s"):
 			timedOut++
 		default:
 			t.Errorf("unexpected warning %q", line)
 		}
 	}
-	// The split between the two depends on how long each kill takes on the
-	// runner, so only what the criterion needs is checked: every line is one
-	// or the other, and at least one run was skipped for lack of budget.
-	if timedOut+skipped != len(sids) {
-		t.Errorf("timed out %d + skipped %d, want %d:\n%s", timedOut, skipped, len(sids), stderr.String())
+	// The split depends on how long each kill takes on the runner, so only
+	// what the criterion needs is checked: every line is one of the three,
+	// at least one run timed out at its own timeout, and at least one was
+	// skipped for lack of budget.
+	if timedOut+cut+skipped != len(sids) {
+		t.Errorf("timed out %d + cut %d + skipped %d, want %d:\n%s", timedOut, cut, skipped, len(sids), stderr.String())
 	}
-	if skipped == 0 {
-		t.Errorf("no run was skipped for lack of budget:\n%s", stderr.String())
+	if timedOut == 0 || skipped == 0 {
+		t.Errorf("timed out %d, skipped %d; want at least one of each:\n%s", timedOut, skipped, stderr.String())
 	}
 	for _, sid := range sids {
 		if n := strings.Count(stderr.String(), "on-reap for session "+sid+":"); n != 1 {
@@ -1293,11 +1297,11 @@ func TestReap_StepBudget(t *testing.T) {
 			t.Errorf("session %s lost its mapping after a failed run: %v", sid, err)
 			continue
 		}
-		// A run that timed out counts; one skipped for lack of budget never
-		// started, so it doesn't.
-		want := 1
-		if strings.Contains(stderr.String(), "on-reap for session "+sid+": skipped") {
-			want = 0
+		// Only a run killed at its own full timeout counts; one cut short by
+		// the budget, or skipped for lack of it, doesn't.
+		want := 0
+		if strings.Contains(stderr.String(), "on-reap for session "+sid+": timed out") {
+			want = 1
 		}
 		if m.OnReapFailures != want {
 			t.Errorf("session %s: failure count %d, want %d", sid, m.OnReapFailures, want)
@@ -1358,8 +1362,9 @@ func TestReap_TwoSecondTimeoutFiveSessions(t *testing.T) {
 }
 
 // TestReap_StepBudgetScaled is the budget rule at a scale fast enough for
-// every run: with a 3s budget and a 1s timeout, three runs time out and the
-// rest are skipped.
+// every run: with a 3s budget and a 1s timeout, three runs start and the rest
+// are skipped. The third starts with a little under 1s of budget left, so it
+// may be cut short by the budget rather than time out on its own.
 func TestReap_StepBudgetScaled(t *testing.T) {
 	prev := onReapStepBudget
 	onReapStepBudget = 3 * time.Second
@@ -1379,17 +1384,19 @@ func TestReap_StepBudgetScaled(t *testing.T) {
 		t.Errorf("took %s, want within the 3s budget plus one second", elapsed)
 	}
 	w := onReapWarnings(stderr.String())
-	timedOut, skipped := 0, 0
+	timedOut, cut, skipped := 0, 0, 0
 	for _, line := range w {
 		switch {
 		case strings.Contains(line, "timed out"):
 			timedOut++
+		case strings.Contains(line, "cut short"):
+			cut++
 		case strings.Contains(line, "skipped"):
 			skipped++
 		}
 	}
-	if len(w) != 5 || timedOut != 3 || skipped != 2 {
-		t.Errorf("warnings: %d (timed out %d, skipped %d), want 5 (3, 2):\n%s", len(w), timedOut, skipped, stderr.String())
+	if len(w) != 5 || timedOut+cut != 3 || timedOut < 2 || skipped != 2 {
+		t.Errorf("warnings: %d (timed out %d, cut %d, skipped %d), want 5 (3 started, at least 2 timed out, 2 skipped):\n%s", len(w), timedOut, cut, skipped, stderr.String())
 	}
 }
 

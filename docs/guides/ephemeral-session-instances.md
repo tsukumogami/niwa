@@ -1356,12 +1356,19 @@ next reap that finds the session gone runs the command again: `niwa reap`, and
 the reaps `niwa dispatch`, `niwa create` and `niwa watch` run first. `niwa
 destroy` itself never retries one, and `niwa destroy --workspace` removes the
 mapping store with the workspace, so a run that fails there isn't repeated.
-Only a run that started and failed (exited non-zero or timed out) counts. A
-run that never started changes nothing, the count included: one skipped
+Only a run that started and failed counts: one that exited non-zero, or
+one killed at the end of its own full configured timeout. A run that never
+started changes nothing, the count included: one skipped
 for lack of time or budget, one for a key or session id that fails the
 pattern, one for a configuration that can't be read, and one whose shell
-couldn't be started. So a dropped mapping is always one whose command ran
-and failed. After ten failed runs niwa drops the mapping
+couldn't be started. Neither does a run that started with less time left
+than its own timeout (the step's 30-second budget, the pass's end or the
+stored records' share was nearer) and was killed when that time ran out.
+niwa's clock stopped it, not the command's own timeout, so it says nothing
+about the command. It prints
+`cut short after <time>, before its own timeout, because <what ran out>; not counted as a failure; a later reap runs it again`
+and the record stays as it was. So a dropped mapping is always one whose
+command ran and failed. After ten failed runs niwa drops the mapping
 with a final warning line:
 
 ```

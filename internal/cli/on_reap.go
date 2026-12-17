@@ -181,14 +181,21 @@ const (
 	// onReapSucceeded: the command ran and exited 0, or the workspace
 	// declares no command.
 	onReapSucceeded onReapOutcome = iota
-	// onReapFailed: the command started and didn't succeed (a non-zero exit
-	// or a timeout). Only this outcome counts toward onReapFailureLimit.
+	// onReapFailed: the command started and didn't succeed: a non-zero exit,
+	// or a kill at the end of its own full configured timeout. Only this
+	// outcome counts toward onReapFailureLimit.
 	onReapFailed
 	// onReapNotStarted: the command never started, so nothing about it
 	// failed: no time was left, a value it would be given isn't a plain
 	// identifier, the configuration couldn't be read, or the shell couldn't
 	// be started. The failure count stays as it was.
 	onReapNotStarted
+	// onReapCutShort: the command started, but the time it was given was
+	// less than its configured timeout (the step's budget or the pass's
+	// deadline was nearer), and it was killed when that shorter time ran
+	// out. niwa's clock stopped it, not its own timeout, so it says nothing
+	// about the command and the failure count stays as it was.
+	onReapCutShort
 )
 
 // run runs the command for one removed session and reports how it went. A
@@ -225,26 +232,35 @@ func (s *onReapStep) run(r removedSession) onReapOutcome {
 		s.warn(r.SessionID, fmt.Sprintf("skipped: this step's %s on-reap budget is spent; a later reap runs it", onReapStepBudget))
 		return onReapNotStarted
 	}
+	// limiter names what bounds remaining, for the warning of a run that
+	// limit cuts short.
+	limiter := fmt.Sprintf("this step's %s on-reap budget ran out", onReapStepBudget)
 	if !s.deadline.IsZero() {
+		what := s.deadlineReason
+		if what == "" {
+			what = "the pass's time ran out"
+		}
 		left := time.Until(s.deadline)
 		if left <= 0 {
-			what := s.deadlineReason
-			if what == "" {
-				what = "the pass's time ran out"
-			}
 			s.warn(r.SessionID, "skipped: "+what+"; a later reap runs it")
 			return onReapNotStarted
 		}
 		if left < remaining {
 			remaining = left
+			limiter = what
 		}
 	}
 	timeout := s.cfg.TimeoutDuration()
+	// cutBy is empty when the command gets its whole configured timeout; a
+	// kill then is its own timeout and counts. Otherwise it names the limit
+	// that shortened the run, and a kill is that limit's, not the command's.
+	cutBy := ""
 	if timeout > remaining {
 		timeout = remaining
+		cutBy = limiter
 	}
 
-	outcome, reason := s.exec(command, timeout, r)
+	outcome, reason := s.exec(command, timeout, cutBy, r)
 	if outcome != onReapSucceeded {
 		s.warn(r.SessionID, reason)
 	}
@@ -264,7 +280,11 @@ func (s *onReapStep) run(r removedSession) onReapOutcome {
 // so the warning can quote its last line. cmd.WaitDelay stops Wait from
 // waiting on a pipe a grandchild still holds, including one that left the
 // group with setsid and so outlived the kill.
-func (s *onReapStep) exec(command string, timeout time.Duration, r removedSession) (onReapOutcome, string) {
+//
+// cutBy is empty when timeout is the command's whole configured timeout, and
+// otherwise names the step budget or pass deadline that shortened it: a kill
+// at a shortened timeout is onReapCutShort, not onReapFailed.
+func (s *onReapStep) exec(command string, timeout time.Duration, cutBy string, r removedSession) (onReapOutcome, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -293,6 +313,8 @@ func (s *onReapStep) exec(command string, timeout time.Duration, r removedSessio
 	switch {
 	case err == nil:
 		return onReapSucceeded, ""
+	case ctx.Err() != nil && cutBy != "":
+		return onReapCutShort, fmt.Sprintf("cut short after %s, before its own timeout, because %s; not counted as a failure; a later reap runs it again", timeout, cutBy)
 	case ctx.Err() != nil:
 		return onReapFailed, fmt.Sprintf("timed out after %s", timeout)
 	case errors.Is(err, exec.ErrWaitDelay):
@@ -398,8 +420,9 @@ func (s *onReapStep) settleMapping(m workspace.SessionMapping, outcome onReapOut
 	case onReapSucceeded:
 		s.deleteMapping(m.SessionID)
 		return
-	case onReapNotStarted:
-		// Nothing ran, so nothing failed: the warning line already promised
+	case onReapNotStarted, onReapCutShort:
+		// Nothing ran, or niwa's clock stopped it before its own timeout, so
+		// nothing about the command failed: the warning line already promised
 		// a later reap, and the record stays for it unchanged.
 		return
 	}

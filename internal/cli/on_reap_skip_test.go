@@ -151,6 +151,91 @@ func TestOrderStoredMappings(t *testing.T) {
 	}
 }
 
+// TestPass_CutShortByThePassIsNeverAFailedRun: a slow but correct command that
+// starts each pass with less time left than its own timeout, and is killed
+// when the pass's time runs out, is cut short by niwa's clock, not timed out
+// by its own. Pass after pass, past the failure limit, its count stays at zero
+// and its record stays, and each warning says it was cut short and that a
+// later reap runs it again.
+func TestPass_CutShortByThePassIsNeverAFailedRun(t *testing.T) {
+	f := newPassFixture(t)
+	started := filepath.Join(t.TempDir(), "started")
+	writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile),
+		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"touch "+started+"; exec sleep 5\"\ntimeout = \"10s\"\n")
+	const goneID = "5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a"
+	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
+	prev := passDeadline
+	// The stored records' share is a third of this, far under the command's
+	// 10s timeout, so every run starts and is cut short by the share.
+	passDeadline = 900 * time.Millisecond
+	t.Cleanup(func() { passDeadline = prev })
+
+	for pass := 1; pass <= onReapFailureLimit+1; pass++ {
+		if err := os.Remove(started); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(started); err != nil {
+			t.Fatalf("pass %d did not start the command, so it shows nothing about a cut run\n%s", pass, f.stderr.String())
+		}
+		m, err := workspace.ReadSessionMapping(f.root, goneID)
+		if err != nil {
+			t.Fatalf("after %d runs cut short by the pass's time the record is gone (%v)\n%s", pass, err, f.stderr.String())
+		}
+		if m.OnReapFailures != 0 {
+			t.Fatalf("after %d runs cut short by the pass's time the failure count is %d, want 0\n%s", pass, m.OnReapFailures, f.stderr.String())
+		}
+	}
+	out := f.stderr.String()
+	if n := strings.Count(out, "on-reap for session "+goneID+": cut short"); n != onReapFailureLimit+1 {
+		t.Errorf("%d cut-short lines, want one per pass (%d):\n%s", n, onReapFailureLimit+1, out)
+	}
+	if !strings.Contains(out, "a later reap runs it again") {
+		t.Errorf("the cut-short warning does not promise a later run:\n%s", out)
+	}
+	if strings.Contains(out, "timed out") || strings.Contains(out, "gave up") {
+		t.Errorf("a run cut short by the pass was reported as a timeout or a failure:\n%s", out)
+	}
+}
+
+// TestPass_TenFullTimeoutsStillDropTheRecord: a command killed at its own full
+// configured timeout did fail, so ten of those still drop the record.
+func TestPass_TenFullTimeoutsStillDropTheRecord(t *testing.T) {
+	f := newPassFixture(t)
+	writeTestFile(t, filepath.Join(f.root, config.ConfigDir, config.ConfigFile),
+		"[workspace]\nname = \"test-ws\"\n\n[session.on_reap]\ncommand = \"exec sleep 5\"\ntimeout = \"200ms\"\n")
+	const goneID = "4b4b4b4b-4b4b-4b4b-8b4b-4b4b4b4b4b4b"
+	mapEphemeral(t, f.root, goneID, filepath.Join(f.root, "test-ws-gone"), true)
+
+	for pass := 1; pass < onReapFailureLimit; pass++ {
+		if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		m, err := workspace.ReadSessionMapping(f.root, goneID)
+		if err != nil {
+			t.Fatalf("after %d full timeouts the record is gone (%v), want it kept until %d", pass, err, onReapFailureLimit)
+		}
+		if m.OnReapFailures != pass {
+			t.Fatalf("after %d full timeouts the count is %d\n%s", pass, m.OnReapFailures, f.stderr.String())
+		}
+	}
+	if _, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, goneID); err == nil {
+		t.Fatalf("after %d full timeouts the record is still there\n%s", onReapFailureLimit, f.stderr.String())
+	}
+	out := f.stderr.String()
+	if n := strings.Count(out, "on-reap for session "+goneID+": timed out after 200ms"); n != onReapFailureLimit {
+		t.Errorf("%d full-timeout lines, want %d:\n%s", n, onReapFailureLimit, out)
+	}
+	if strings.Contains(out, "cut short") {
+		t.Errorf("a run killed at its own full timeout was reported as cut short:\n%s", out)
+	}
+}
+
 // TestPass_TenFailedRunsStillDropTheRecord: the limit still holds for runs
 // that started and failed: the tenth drops the record.
 func TestPass_TenFailedRunsStillDropTheRecord(t *testing.T) {

@@ -199,8 +199,10 @@ Each run is bounded by its timeout (10s by default) and all of one reap's runs
 by 30 seconds together. A run that fails, times out or is skipped prints one
 "niwa: warning: on-reap for session <id>: ..." line and keeps the session's
 record, so a later reap runs the command again. Only a run that started and
-failed counts: after ten of them the record is dropped with a final warning,
-and a skip never moves it closer. reap also walks the stored session
+failed counts (a non-zero exit, or a kill at its own full timeout): after
+ten of them the record is dropped with a final warning. A skip, or a run cut
+short because the reap's time ran out before its own timeout did, never
+moves it closer. reap also walks the stored session
 records, first and on a third of its time, so a record kept by niwa destroy,
 by destroy --keep-session, or left behind by an instance deleted by hand gets
 its command once its session is gone. An unmapped instance the age backstop reclaims runs no command.
