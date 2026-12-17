@@ -272,6 +272,49 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   needed, naming each one, and takes no `--force`. Destroy the others by name,
   or run it again once nothing needs them.
 
+- **The whole root is judged first.** `niwa destroy --workspace`, and `niwa
+  destroy` at the root of a workspace with no instances, judge everything the
+  root holds before any removal:
+  - Every listed instance is judged as a destroy of that instance would judge it,
+    with its releases read. An instance whose only held work is released goes with
+    the root. One holding a released and an unreleased item refuses, and the
+    refusal names the unreleased one. Every listed instance's lock is held until
+    the root is gone.
+  - Every other real directory directly under the root, which niwa doesn't list as
+    an instance (a directory with no instance record, one whose name isn't a valid
+    instance name, or a `.niwa-holding-*` directory a crashed destroy left), is
+    judged by the same checks plus the repository scan, without an instance record
+    to read. A symlink is never followed: it goes with the root and what it
+    points at stays. A directory holding an unpushed commit, a file outside
+    every repository that niwa didn't write, or anything unreadable keeps the root.
+  - Such a directory has no lock, so destroy renames it to
+    `.niwa-holding-<name>-<suffix>` in the same directory first, with a rename that
+    never replaces an existing entry (on a name collision it picks another suffix,
+    or refuses naming the entry in the way), and judges it there. A refusal
+    renames every held directory back. When a rename back fails, the refusal
+    names both the holding name and the original name, the root stays, and the
+    exit status is the refusal's.
+  - A refusal removes nothing and names each kept instance and directory. Its next
+    steps never offer `--force` or `--discard-unpushed`: for an instance they are
+    the steps a destroy of that instance names, and for a directory they are to
+    read or copy out what it holds, remove it by hand, and run destroy again. A
+    directory that appears under the root after the judgment and before the
+    removal refuses too, naming it.
+  - `--workspace` without `--confirm` still asks for the workspace name at a
+    terminal, after the judgment, and `--force` with `--workspace` is still refused.
+
+  **Known limitations.** A directory with no record of the files niwa managed in
+  it is judged by what provisioning writes at its top level: `CLAUDE.md`,
+  `AGENTS.md`, `workspace-context.md`, `CLAUDE.overlay.md`, `CLAUDE.global.md`, the
+  group files `<group>/CLAUDE.md` and `<group>/AGENTS.md`, the destinations of
+  `[instance.files]` and the `.claude/` directory. A regular file with one of
+  those names is counted as generated. A link with such a name, or a directory
+  where a file is expected, keeps the root with the outside check, and the
+  contents of `.claude/` aren't read, so a person's own file in it goes with the
+  root. The names come from the current configuration: a file an older
+  configuration wrote under a name the current one no longer has isn't known, and
+  keeps the root until it is removed by hand.
+
 - **Unpushed work.** destroy's own unpushed-work check runs first and is
   unchanged. It covers linked worktrees inside the instance, which is where a
   session's worktree lives. destroy never passes `--discard-unpushed` or
