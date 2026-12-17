@@ -90,7 +90,7 @@ func envPATHs(t *testing.T, file string) []string {
 func runBoth(t *testing.T, root string) {
 	t.Helper()
 	var buf bytes.Buffer
-	if !newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) {
+	if newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapSucceeded {
 		t.Fatalf("on_reap run failed: %s", buf.String())
 	}
 	if allowed, reason := newRemovalGate(root, removeStepReap, &buf).check(filepath.Join(root, "gone"), nil); !allowed {
@@ -281,7 +281,7 @@ func TestConfiguredCommands_OutsideAndAbsoluteRunAsToday(t *testing.T) {
 			appendBeforeRemoveConfig(t, root, fmt.Sprintf("command = %q", tc.command(probe)))
 
 			var buf bytes.Buffer
-			if !newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) {
+			if newOnReapStep(root, &buf).run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}) != onReapSucceeded {
 				t.Fatalf("on_reap run failed: %s", buf.String())
 			}
 			if _, err := os.Stat(marker); err != nil {

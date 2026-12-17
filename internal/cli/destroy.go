@@ -819,8 +819,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	}
 
 	reporter := workspace.NewReporter(cmd.ErrOrStderr())
+	var keptRunning []string
 	if !destroyKeepSession {
-		removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, true)
+		keptRunning = removeOwningSessionsListed(ctx, reporter, workspaceRoot, instances, listSessions, true)
 	}
 
 	// Only the locked, checked list is removed, and the root stays while
@@ -828,14 +829,28 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	home, _ := os.UserHomeDir()
 	// Read before the root goes, removed after: see destroyedRegistryEntries.
 	entries := registryEntriesFor(workspaceRoot)
-	if err := workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
+	err = workspace.DestroyWorkspace(workspaceRoot, workspace.DestroyWorkspaceOpts{
 		Reporter:          reporter,
 		ProgressOut:       cmd.ErrOrStderr(),
 		Instances:         instances,
 		BeforeRootRemoval: guard,
 		Home:              home,
 		StoreOut:          cmd.ErrOrStderr(),
-	}); err != nil {
+	})
+	// Whether a kept session's record went with the root is known only now:
+	// a root DestroyWorkspace kept (an instance appeared, the guard refused,
+	// the removal failed) still holds the record, and a later reap runs the
+	// command for it. A root that can't be checked is read as kept: the
+	// record may still be there, and a promise of a later reap is the claim
+	// that stays true if it is.
+	rootGone := false
+	if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
+		rootGone = true
+	}
+	for _, id := range keptRunning {
+		reportKeptOnReap(reporter, id, rootGone)
+	}
+	if err != nil {
 		return err
 	}
 	entries.remove(cmd.ErrOrStderr())

@@ -199,6 +199,10 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			return res, err
 		}
 		reportSparedInstances(os.Stderr, unreadable)
+		// The stored mappings go first, on a share of the pass of their own,
+		// so the mapped units can't use all of it pass after pass and leave
+		// them waiting for a later reap that never has time either.
+		settleStoredMappings(ctx, workspaceRoot, jobsDir, stored)
 	}
 
 	// The rule's environment and the process listing are taken once for the
@@ -379,15 +383,10 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	a.recordUnits(res.Outcomes)
 
 	// After the mapped units, the deadline decides what starts, not how long
-	// it runs. Every stored mapping is still visited, but its on-reap run gets
-	// no time past the deadline: one with none left is kept with the usual
-	// skip warning, so every session still gets its line. The launch-record
-	// sweep and the backstop start only while time is left and take no
-	// deadline once started. Whatever is left waits for the next pass, which
-	// finds it the same way.
-	for _, m := range stored {
-		settleStoredMapping(workspaceRoot, jobsDir, m, onReap)
-	}
+	// it runs. The stored mappings were settled before the units, on their
+	// own share. The launch-record sweep and the backstop start only while
+	// time is left and take no deadline once started. Whatever is left waits
+	// for the next pass, which finds it the same way.
 	if ctx.Err() != nil {
 		return res, nil
 	}
@@ -753,4 +752,59 @@ func cloneURLListFromConfig(cfg *config.WorkspaceConfig) []string {
 	}
 	sort.Strings(urls)
 	return slices.Compact(urls)
+}
+
+// storedMappingShareDivisor sets the share of a pass the stored mappings get
+// before the mapped units: passDeadline divided by it.
+const storedMappingShareDivisor = 3
+
+// storedShareRanOut is what a stored mapping's skip line says ran out when
+// its share, rather than the whole pass, is what ended.
+const storedShareRanOut = "the share of this reap's time kept for stored session records ran out"
+
+// settleStoredMappings settles every mapping selectStoredMappingTargets
+// chose, at the start of a pass, on an on-reap step of their own whose runs
+// get no time past the earlier of the pass's deadline and a share of the
+// pass (passDeadline / storedMappingShareDivisor) from now. Running them
+// first, capped, is what keeps a pass whose mapped units use all its time
+// from skipping them every time: the mapped units get the rest of the pass,
+// on a step and budget of their own.
+//
+// They go fewest failed runs first, then oldest first. A run that starts
+// either succeeds, and its mapping goes, or fails and raises its count,
+// which moves it behind the mappings that haven't run, so the order moves
+// on from pass to pass and every mapping gets a run within a bounded number
+// of passes. A skip changes nothing, the count included, so a mapping that
+// is skipped keeps its place for the next pass.
+func settleStoredMappings(ctx context.Context, workspaceRoot, jobsDir string, stored []workspace.SessionMapping) {
+	if len(stored) == 0 {
+		return
+	}
+	orderStoredMappings(stored)
+	onReap := newOnReapStep(workspaceRoot, reapStderr)
+	passEnd, _ := ctx.Deadline()
+	onReap.deadline = passEnd
+	if share := time.Now().Add(passDeadline / storedMappingShareDivisor); passEnd.IsZero() || share.Before(passEnd) {
+		onReap.deadline = share
+		onReap.deadlineReason = storedShareRanOut
+	}
+	for _, m := range stored {
+		settleStoredMapping(workspaceRoot, jobsDir, m, onReap)
+	}
+}
+
+// orderStoredMappings sorts stored mappings for settleStoredMappings: fewest
+// failed on-reap runs first, then the oldest mapping, then by session id so
+// the order is the same every time.
+func orderStoredMappings(stored []workspace.SessionMapping) {
+	sort.SliceStable(stored, func(i, j int) bool {
+		a, b := stored[i], stored[j]
+		if a.OnReapFailures != b.OnReapFailures {
+			return a.OnReapFailures < b.OnReapFailures
+		}
+		if !a.Created.Equal(b.Created) {
+			return a.Created.Before(b.Created)
+		}
+		return a.SessionID < b.SessionID
+	})
 }
