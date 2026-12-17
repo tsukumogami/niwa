@@ -286,8 +286,9 @@ func linkRemedy(place linkPlace, rmID string) string {
 // and rmID the id claude rm is given (the listing's short id). The vet:
 //
 //   - finds the one directory whose name is the id or a leading slice of it
-//     (vetJobDirFor), and fails naming the path it looked for when there is
-//     none, and naming the jobs root when there is more than one;
+//     (vetJobDirFor); with none, and nothing where claude rm acts, it
+//     passes, since there's nothing on disk to protect, and it fails naming
+//     the jobs root when there is more than one;
 //   - checks the chain to the jobs root: below the home directory, which may
 //     itself be a link, no component may be a link, and a jobs root outside
 //     the home is checked the same way from its config directory down;

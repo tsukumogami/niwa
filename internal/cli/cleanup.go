@@ -1218,7 +1218,7 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 
 // cleanupScanErrorDetail is the detail of a scan-error loss cleanup writes for
 // a repository or worktree the scan couldn't read.
-const cleanupScanErrorDetail = "the scan couldn't confirm it holds nothing unpushed"
+const cleanupScanErrorDetail = "the scan couldn't finish, so niwa can't say what this repository holds"
 
 // cleanupLossPath is a worktree path as a loss's repo, empty when it fails
 // clidoc.Clean.

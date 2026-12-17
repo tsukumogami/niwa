@@ -657,8 +657,8 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// its tombstone path.
 	for _, w := range worktrees {
 		moved := w.Moved(t.InstancePath, tomb)
-		if _, reason := a.env.RecheckConfig(a.ctx, moved.AdminDir, moved.WorkTree); reason != "" {
-			return renameBack(failedWhy(worktreeConfigReason(w, reason)))
+		if key, reason := a.env.RecheckConfig(a.ctx, moved.AdminDir, moved.WorkTree); reason != "" {
+			return renameBack(keepWhy{Reason: worktreeConfigReason(w, reason), Answer: configAnswer(key)})
 		}
 	}
 
@@ -804,8 +804,10 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 		}
 	}
 	for _, w := range worktrees {
-		if _, reason := a.env.RecheckConfig(a.ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, failedWhy(worktreeConfigReason(w, reason))
+		if key, reason := a.env.RecheckConfig(a.ctx, w.AdminDir, w.WorkTree); reason != "" {
+			// A key that names a program is found, so held; a configuration
+			// that couldn't be read is could-not-check, as destroy answers.
+			return nil, keepWhy{Reason: worktreeConfigReason(w, reason), Answer: configAnswer(key)}
 		}
 		if diffs, unread := a.env.WorktreeChanges(a.ctx, v, snap, t.InstancePath, w); len(diffs) > 0 {
 			return nil, changeKeep(diffs, unread)

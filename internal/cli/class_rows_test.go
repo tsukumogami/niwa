@@ -201,3 +201,21 @@ func TestClassRows_WatchDiscardKeepAnswers(t *testing.T) {
 		t.Errorf("a refusal with a reason: %q", got.Answer)
 	}
 }
+
+// A keep whose every check couldn't run answers could-not-check.
+func TestClassRows_VerdictOfFailedChecksIsCouldNotCheck(t *testing.T) {
+	v := removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{{Class: removal.KeepCouldNotCheck, Evidence: "x"}}}
+	if got := verdictAnswer(v); got != clidoc.AnswerCouldNotCheck {
+		t.Errorf("a keep of failed checks: %q, want could-not-check", got)
+	}
+}
+
+// A scan-error loss is a check that couldn't run: its detail never says
+// unpushed.
+func TestClassRows_ScanErrorDetailNeverSaysUnpushed(t *testing.T) {
+	for _, bad := range []string{"unpushed", "--force", "discard"} {
+		if strings.Contains(cleanupScanErrorDetail, bad) {
+			t.Errorf("scan-error detail %q says %q", cleanupScanErrorDetail, bad)
+		}
+	}
+}

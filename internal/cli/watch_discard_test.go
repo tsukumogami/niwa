@@ -604,3 +604,22 @@ func TestWatchDiscard_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 		t.Fatalf("staged after discard %v, want [2]", got)
 	}
 }
+
+// A session that still reads as running once claude stop returned and the
+// settle bound passed is a running session found: the record keeps as held.
+func TestWatchDiscard_ASessionThatDidntStopIsHeld(t *testing.T) {
+	d := newDiscardEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
+	d.pass(t)
+	d.captureSessions(t)
+	r1 := d.recordFor(t, 1)
+	stopSessionFunc = func(context.Context, string) error { return nil }
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept record\n%s", out)
+	}
+	want := "acme/widget#1 (handle " + r1.Handle + "): held: its session didn't stop after claude stop " + r1.ShortID
+	if !strings.Contains(out, want) {
+		t.Errorf("output lacks %q\n%s", want, out)
+	}
+}
