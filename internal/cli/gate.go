@@ -611,6 +611,13 @@ func (g *gateContext) instanceName() string {
 // no path is built from it, and the gate can't place the session.
 var errGateSession = errors.New("gate: invalid session id")
 
+// decide decides a routed input, reading the workflow of a re-run or
+// dispatch with gh only when that could change the verdict (see
+// gate.DecideRuns). It returns the operations the verdict was decided on.
+func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
+	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
+}
+
 // bind binds the session at most once per call. A session id that isn't
 // valid, or a lookup that fails, is an error, which Decide turns into the
 // failure verdict (failure bind) for a call that needed the binding. A
@@ -623,13 +630,6 @@ var errGateSession = errors.New("gate: invalid session id")
 // [authority] table that can't load doesn't fail a session the gate judges
 // by the undispatched verdicts. A session carrying a marker is asked them
 // there too, so that table fails it, as it fails a bound session.
-// decide decides a routed input, reading the workflow of a re-run or
-// dispatch with gh only when that could change the verdict (see
-// gate.DecideRuns). It returns the operations the verdict was decided on.
-func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
-	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
-}
-
 func (g *gateContext) bind() (gate.Binding, error) {
 	if g.bound {
 		return g.binding, g.bindErr

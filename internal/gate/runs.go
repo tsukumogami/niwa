@@ -24,6 +24,12 @@ type RunLookup func(t shellops.RunTarget) (info RunInfo, ok bool)
 // returned as it stands with its verdict. Otherwise newLookup is called once
 // and its lookup resolves the targets (see ResolveRuns). The returned Input
 // holds the operations the verdict was decided on.
+//
+// The skip rests on Decide being monotone in each target: dropping a target
+// (CI) never gives a more restrictive verdict than keeping it as
+// release-workflow or unresolved, so the two decisions bound every outcome
+// a lookup could give. A rule that made a dropped operation stricter than a
+// kept one would break that.
 func DecideRuns(in Input, p Policy, bind func() (Binding, error), mode Mode, newLookup func() RunLookup) (Input, Verdict) {
 	v := Decide(in, p, bind, mode)
 	if v.Failure != "" || v.Verdict == VerdictNone || !hasRuns(in.Operations) {
