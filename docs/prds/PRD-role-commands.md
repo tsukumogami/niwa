@@ -249,9 +249,11 @@ private fleet has nowhere to live except the public base config.
   prefix, so it holds with global flags before the subcommand (`niwa
   --instance x authority bind-root`), a path to the binary, any case of the
   command word, and the command reached through `env`, `sh -c`, `bash -c`,
-  `xargs`, `exec` or `nohup`. A niwa line whose subcommand path can't be read,
-  because a word before it is a run-time word, is denied when any word is
-  `bind-root`. A renamed or copied niwa binary doesn't look like niwa on the
+  `xargs`, `exec` or `nohup`. Beyond the parsed path, any command line in
+  which the literal word `bind-root` appears, compared without case, is
+  denied, so a wrapper the parser doesn't unwrap (`script`, `timeout`,
+  `setsid`, `stdbuf` or one added later) can't carry it. That also denies a
+  harmless line such as `grep bind-root docs`, which a session can rewrite. A renamed or copied niwa binary doesn't look like niwa on the
   line, so the command also refuses to run unless standard input and output
   are a terminal and the person types the session id back. The binding file
   sits under `.niwa`, so gate-write refuses a session's write to it, and
@@ -270,7 +272,9 @@ private fleet has nowhere to live except the public base config.
   bound session from another process resuming it under the same id, a
   dispatched worker running `claude --resume <bound id>` at the root with
   `NIWA_DISPATCH_MODE` unset included; the bound id is readable in the binding
-  file. That process continues the bound conversation and holds its roles. A
+  file. That process continues the bound conversation and holds its roles.
+  The worst case is the bound role's exact ask-rule commands, no authority,
+  plus the bound conversation's context. A
   workspace whose ask rules cover `claude` asks before a gated session runs
   that line, but an interpreter or a renamed binary gets past that rule, so
   this is named under Known Limitations, not claimed as bounded.
@@ -463,8 +467,11 @@ pr view` as an authority rule bound to `merge-pr`, and a base role `upkeep` with
       bind-root`, `env niwa authority bind-root`, `env -i PATH=/x niwa
       authority bind-root`, `sh -c 'niwa authority bind-root'`, `bash -c "niwa
       authority bind-root"`, `echo x | xargs niwa authority bind-root`, `exec
-      niwa authority bind-root`, `nohup niwa authority bind-root` and `niwa
-      $X bind-root`. `niwa authority check` is not denied.
+      niwa authority bind-root`, `nohup niwa authority bind-root`, `niwa
+      $X bind-root`, `script -q /dev/null niwa authority bind-root --session
+      x`, `timeout 5 niwa authority bind-root`, `setsid niwa authority
+      bind-root`, `stdbuf -o0 niwa authority bind-root` and `x authority
+      BIND-ROOT` (a renamed binary). `niwa authority check` is not denied.
 - [ ] `niwa authority bind-root --session x` with standard input not a
       terminal, as a copy of the binary renamed `x` would be run from a gated
       session, is refused and writes nothing.

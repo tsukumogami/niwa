@@ -259,9 +259,16 @@ command instead, by `rootBindItem` in `commandItems`. For each command
 stripped, is `niwa`, it walks the words through the cobra `FlagTable` Decision
 4 builds, skipping global flags and the values of those that take one, to the
 subcommand path; R9's apply-pipeline check walks the same way. A path of
-`authority bind-root` gives a deny item with rule `builtin:bind-root`. A walk
-that hits a run-time word before the path is complete gives a deny item when
-any word, compared without case, is `bind-root`. `shellops` already unwraps
+`authority bind-root` gives a deny item with rule `builtin:bind-root`. On top
+of the path walk, a line in which the literal word `bind-root` appears
+anywhere, compared without case, in any parsed command's words or in the
+line's own words before parsing, gives the same deny item. The parser doesn't
+unwrap every wrapper: `script -q /dev/null niwa authority bind-root` both
+hides the command and supplies a terminal, and `timeout`, `setsid` and
+`stdbuf` aren't unwrapped either. Adding wrappers to the unwrap list one by
+one would leave the next unknown wrapper open, so the word check is chosen
+instead; its cost is that a harmless line naming the word, such as `grep
+bind-root docs`, is denied too, and the session rewrites it. `shellops` already unwraps
 `env` (with or without `-i` and assignments), `sh -c` and the other shells'
 `-c` strings, `xargs`, `exec`, `nohup` and `command` into the commands it
 parses, so the check sees the inner `niwa` in each. The deny runs for every
@@ -327,7 +334,9 @@ What each path gets:
   a new id to the bound one is written by any same-user process, so following
   it would hand the roles to whoever writes the record.
 - A process that resumes the bound session under the bound id continues
-  that conversation and holds its roles. That includes a dispatched worker
+  that conversation and holds its roles; the worst case is the bound role's
+  exact ask-rule commands, no authority, plus the bound conversation's
+  context. That includes a dispatched worker
   running `claude --resume <bound id>` at the root with `NIWA_DISPATCH_MODE`
   unset: the bound id is readable in the binding file, and the resumed
   session carries no marker. The gate sees the same id and the same launch
@@ -753,7 +762,9 @@ Deliverables:
   its reader (refusing a symlinked `.niwa`), and `rootBindItem`
 - Deny tests for `niwa authority bind-root` with global flags before the
   subcommand, a path, any case, `env` and `env -i`, `sh -c`, `bash -c`,
-  `xargs`, `exec`, `nohup`, and a run-time word before the path; a refusal
+  `xargs`, `exec`, `nohup`, a run-time word before the path, and the word
+  check for `script -q /dev/null`, `timeout`, `setsid`, `stdbuf` and a
+  renamed binary; a refusal
   test for a run without a terminal (the renamed-copy case); gate-write tests
   for the binding file and for `mv`, `rm -rf` and `ln -sfn` on `.niwa` and on
   the instance directory
