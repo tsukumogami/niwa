@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   The gate can let a session past an ask rule only through one of the three
   forge authorities, so workspace upkeep such as re-applying config or updating
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -140,7 +140,10 @@ holds.
 - Showing held roles and the commands they lift wherever a session's authority
   is reported today.
 - The case for whether a role may carry a workspace re-apply that pulls no new
-  config, or whether re-applying stays behind a per-dispatch grant.
+  config, or whether re-applying stays behind a per-dispatch grant. A role may
+  carry it only if it re-applies nothing but config already on disk, which
+  changes only through reviewed merges; otherwise the host correspondent gets a
+  grant for it.
 
 **Out of scope:**
 
@@ -159,13 +162,3 @@ holds.
 - Moving the existing authority-bound command rules in the tsukumogami
   workspace config over to roles. That is a follow-up change to the workspace
   config, listed by this work and not made by it.
-
-## Open Questions
-
-- Which exact re-apply command lines a role may list. The PRD records the
-  decision, and the design has to show such a role stays bounded (it re-applies
-  only config already on disk, which changes only through reviewed merges);
-  where it can't, re-applying stays behind a grant and the host correspondent
-  uses that grant.
-
-None of these questions block the brief.
