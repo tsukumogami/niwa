@@ -1387,3 +1387,142 @@ Feature: niwa destroy refuses what niwa reap keeps
     And I run niwa cleanup on the noted review instance from the workspace root
     Then the exit code is 0
     And the noted review instance is gone
+
+  # Gaps closed after step 3: an interactive session's unit, the ending lines
+  # at a terminal, the picker, and destroy from inside an instance.
+
+  @hand-removal
+  Scenario Outline: <verb> removes an instance whose session is interactive, was worked in an hour ago and holds nothing
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "01a70000-0000-4000-8000-0000000000c3"
+    When I run "niwa dispatch interactive-idle --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    Given the launch record of session "01a70000-0000-4000-8000-0000000000c3" has dispatch mode "interactive" and was written "1h" ago
+    When the dispatch session "01a70000-0000-4000-8000-0000000000c3" is deleted from the Agent View
+    When I <verb> the dispatch instance from the workspace root with ""
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+
+    Examples:
+      | verb     |
+      | destroy  |
+      | clean up |
+
+  @hand-removal
+  Scenario Outline: <verb> ends its refusal with one line naming <flag> at a terminal and names it nowhere without one
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1"
+    When I run "niwa dispatch ending-line --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When a lightweight tag "v1" is made in repo "tools/myapp" of the dispatch instance
+    And the dispatch session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1" is deleted from the Agent View
+    And I <verb> the dispatch instance from the workspace root under a pty
+    Then the exit code is 1
+    And the error output contains "nothing was destroyed"
+    And the last line of the error output contains "<flag>"
+    And the dispatch instance still exists
+    When I <verb> the dispatch instance from the workspace root with ""
+    Then the exit code is 1
+    And the error output contains "nothing was destroyed"
+    And the error output does not contain "<flag>"
+    And the dispatch instance still exists
+
+    Examples:
+      | verb     | flag               |
+      | destroy  | --force            |
+      | clean up | --discard-unpushed |
+
+  @hand-removal
+  Scenario: destroy with no argument at a terminal asks which of two instances, and the one holding an unpushed branch is refused with the branch named
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2"
+    When I run "niwa dispatch picker-one --detach" from the workspace root
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3"
+    When I run "niwa dispatch picker-two --detach" from the workspace root
+    Then the exit code is 0
+    When the dispatch instance is the one whose name sorts first
+    And a commit is made on branch "picked-work" in repo "tools/myapp" of the dispatch instance
+    And the dispatch session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2" is deleted from the Agent View
+    And the dispatch session "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3" is deleted from the Agent View
+    And I run "niwa destroy" under a pty with input "\r"
+    Then the exit code is 1
+    And the error output contains "Pick an instance to destroy"
+    And the error output contains "nothing was destroyed"
+    And the error output contains "branch picked-work"
+    And the error output does not contain "to confirm deletion"
+    And the dispatch instance still exists
+
+  @hand-removal
+  Scenario: destroy from inside an instance holding an unpushed branch refuses and names the branch
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4"
+    When I run "niwa dispatch inside-refusal --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When a commit is made on branch "inside-work" in repo "tools/myapp" of the dispatch instance
+    And the dispatch session "c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4" is deleted from the Agent View
+    And I destroy the dispatch instance from inside it
+    Then the exit code is 1
+    And the error output contains "nothing was destroyed"
+    And the error output contains "branch inside-work"
+    And the error output does not contain "process"
+    And the dispatch instance still exists

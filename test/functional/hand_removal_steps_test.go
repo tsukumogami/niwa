@@ -32,6 +32,10 @@ func registerHandRemovalSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a file "([^"]*)" is removed from the dispatch instance$`, aFileIsRemovedFromTheDispatchInstance)
 	ctx.Step(`^a stash is made in the noted review's pr-clone$`, aStashIsMadeInThePRClone)
 	ctx.Step(`^an untracked file is made in the noted review's pr-clone$`, anUntrackedFileIsMadeInThePRClone)
+	ctx.Step(`^I (destroy|clean up) the dispatch instance from the workspace root under a pty$`, iRemoveTheDispatchInstanceUnderAPty)
+	ctx.Step(`^I destroy the dispatch instance from inside it$`, iDestroyTheDispatchInstanceFromInsideIt)
+	ctx.Step(`^the last line of the error output contains "([^"]*)"$`, theLastLineOfTheErrorOutputContains)
+	ctx.Step(`^the dispatch instance is the one whose name sorts first$`, theDispatchInstanceIsTheFirstByName)
 }
 
 type notedCheckLineKey struct{}
@@ -276,4 +280,86 @@ func theJSONFieldIsTheNotedEvidence(ctx context.Context, path string) error {
 		return fmt.Errorf("the noted line %q has no check prefix", line)
 	}
 	return theJSONFieldIs(ctx, path, evidence)
+}
+
+// iRemoveTheDispatchInstanceUnderAPty runs niwa destroy or niwa cleanup on
+// the dispatch instance at a pseudo-terminal. Both streams come back as the
+// error output, the terminal's one surface.
+func iRemoveTheDispatchInstanceUnderAPty(ctx context.Context, verb string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded")
+	}
+	command := "niwa destroy "
+	if verb == "clean up" {
+		command = "niwa cleanup "
+	}
+	run, err := runUnderPTY(ctx, s, command+filepath.Base(s.lastDispatchInstancePath), "")
+	if err != nil {
+		return ctx, err
+	}
+	s.stdout, s.stderr, s.exitCode = run.stdout, run.stderr, run.exitCode
+	return ctx, nil
+}
+
+// iDestroyTheDispatchInstanceFromInsideIt runs niwa destroy with no argument
+// from the dispatch instance's own directory.
+func iDestroyTheDispatchInstanceFromInsideIt(ctx context.Context) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded")
+	}
+	return ctx, runNiwa(s, s.lastDispatchInstancePath, "niwa destroy")
+}
+
+// theLastLineOfTheErrorOutputContains checks the last non-empty line of the
+// error output, a terminal's carriage returns dropped.
+func theLastLineOfTheErrorOutputContains(ctx context.Context, want string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(s.stderr), "\r", ""), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if !strings.Contains(last, want) {
+		return fmt.Errorf("the last line of the error output is %q, want it to contain %q:\n%s", last, want, s.stderr)
+	}
+	return nil
+}
+
+// theDispatchInstanceIsTheFirstByName points the dispatch instance at the
+// instance whose name sorts first: the one the destroy picker lists first.
+func theDispatchInstanceIsTheFirstByName(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	matches, err := filepath.Glob(filepath.Join(s.workspaceRoot, "*", ".niwa", "instance.json"))
+	if err != nil || len(matches) == 0 {
+		return fmt.Errorf("no instances under %s (%v)", s.workspaceRoot, err)
+	}
+	best, bestName := "", ""
+	for _, m := range matches {
+		data, err := os.ReadFile(m)
+		if err != nil {
+			return err
+		}
+		var st struct {
+			InstanceName string `json:"instance_name"`
+		}
+		if err := json.Unmarshal(data, &st); err != nil || st.InstanceName == "" {
+			return fmt.Errorf("reading %s: %v", m, err)
+		}
+		if best == "" || st.InstanceName < bestName {
+			best, bestName = filepath.Dir(filepath.Dir(m)), st.InstanceName
+		}
+	}
+	s.lastDispatchInstancePath = best
+	return nil
 }
