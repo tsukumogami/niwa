@@ -345,6 +345,12 @@ func runClaimedMake(cmd *cobra.Command, sink progressSink, rb *makeRollback, glo
 	rb.addFileIfAbsent(config.SnapshotLockPath(niwaDir))
 	// KeepGoing: a repository that fails to clone is recorded as not cloned
 	// and the run goes on; any other failure still stops it.
+	// The create holds the lock of the path it builds in until it is ready.
+	releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(root, name), "workspace make")
+	if lockErr != nil {
+		return "", nil, busyInstanceError(filepath.Join(root, name), lockErr)
+	}
+	defer releaseInstance()
 	outcome, err := applier.CreateWith(ctx, result.Config, niwaDir, root, name, workspace.CreateOptions{Progress: sink, WithholdTrust: true, KeepGoing: true})
 	if err != nil {
 		return "", nil, err
