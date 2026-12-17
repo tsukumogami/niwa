@@ -192,7 +192,9 @@ type Verdict struct {
 	Reason string
 	// Rule names what produced the verdict: operation:<kind>,
 	// script:<file>, command:<prefix>, tool:<entry>, gate-write,
-	// unresolved, marker or floor. Empty for none.
+	// unresolved, marker or floor. Empty for none, unless a held grant
+	// decided a possible match: then it is that item's rule, and Reason
+	// names the grant.
 	Rule string
 	// Operations lists the distinct operation kinds, sorted.
 	Operations []shellops.Kind
@@ -236,7 +238,8 @@ type item struct {
 	// grant is set by decide when a held grant decided a possible match
 	// (an unresolved operation or a rule matched through a glob word).
 	// An allowed verdict takes its rule and reason from the first such
-	// item, so explain names the grant.
+	// item, so explain names the grant. Decide runs every decide once,
+	// before finish reads the flag.
 	grant bool
 }
 
