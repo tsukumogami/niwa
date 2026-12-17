@@ -29,10 +29,7 @@ func noUpstreamFixture(t *testing.T) (inst, repo, wt string) {
 }
 
 // noUpstreamFixtureAt is noUpstreamFixture with the linked worktree at
-// wtRel inside the instance. The removal rule keeps an instance holding a
-// .niwa/worktrees directory (its outside check names it, as niwa reap's
-// keep line does), so a test that needs an unforced destroy to go through
-// puts the worktree somewhere else.
+// wtRel inside the instance.
 func noUpstreamFixtureAt(t *testing.T, wtRel string) (inst, repo, wt string) {
 	t.Helper()
 	root := destroyTestSetup(t, []string{"alpha"})
@@ -71,7 +68,7 @@ func noUpstreamFixtureAt(t *testing.T, wtRel string) (inst, repo, wt string) {
 // with no upstream, clean, whose tip the remote's main already holds, is no
 // unpushed work, so an unforced destroy removes the instance.
 func TestRunDestroy_NoUpstreamBranchOnRemoteDestroys(t *testing.T) {
-	inst, _, wt := noUpstreamFixtureAt(t, filepath.Join("checkouts", "myrepo-abc"))
+	inst, _, wt := noUpstreamFixture(t)
 	if up := gitOutForCLITest(t, wt, "for-each-ref", "--format=%(upstream)", "refs/heads/session/abc"); up != "" {
 		t.Fatalf("fixture branch has upstream %q, want none", up)
 	}
@@ -202,7 +199,7 @@ func TestRunDestroy_RefusalMarksFilesOnlyTheUsersIgnoreHides(t *testing.T) {
 // .gitignore ignores is no work at risk, as before, so a clean no-upstream
 // worktree holding one destroys.
 func TestRunDestroy_RepositoryIgnoreIsNotCounted(t *testing.T) {
-	inst, _, wt := noUpstreamFixtureAt(t, filepath.Join("checkouts", "myrepo-abc"))
+	inst, _, wt := noUpstreamFixture(t)
 	gitDir := gitOutForCLITest(t, wt, "rev-parse", "--git-common-dir")
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(wt, gitDir)

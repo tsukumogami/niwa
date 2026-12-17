@@ -371,6 +371,9 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			marked := []workspace.InstanceScan{refusal.scan}
 			markDestroyHidden(ctx, scanEnv, marked)
 			refusal.scan = marked[0]
+			// Released items ("lets go" lines) are reported, and their
+			// removal record written, only when the destroy goes ahead: a
+			// refused destroy lets nothing go.
 			// Held work is never confirmed past by typing the instance name:
 			// the refusal names what keeps it, and the next step for each.
 			return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
@@ -925,7 +928,10 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 }
 
 // judgedWorktreePaths are the instance-relative paths of the worktrees the
-// destroy judges itself, for the outside check not to count them again.
+// destroy judges itself, for the outside check not to count them again. It
+// returns a non-nil slice on purpose, even when none were found: a nil
+// Policy.JudgedWorktrees switches the outside check back to reap's
+// whole-directory counting of .niwa/worktrees.
 func judgedWorktreePaths(found []removal.Worktree) []string {
 	out := []string{}
 	for _, w := range found {
