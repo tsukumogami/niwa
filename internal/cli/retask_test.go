@@ -21,6 +21,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -274,18 +275,42 @@ func (rf *retaskFixture) transcriptPrompts(t *testing.T, sessionID string) []str
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
+	for i := range got {
+		got[i] = wakeTaskOf(got[i])
+	}
 	return got
 }
 
-// wakeCalls returns the stub's wake calls.
+// wakeCalls returns the stub's wake calls, each with its prompt (the last
+// element) read as the task behind the authority block (wakeTaskOf). The
+// block a Claude wake carries is pinned by retask_authority_block_test.go;
+// these tests check the task, the argv and what travels with the task.
 func wakeCalls(calls [][]string) [][]string {
 	var out [][]string
 	for _, c := range calls {
 		if claudestub.HasPrefix(c, "--bg") {
+			c = slices.Clone(c)
+			if n := len(c); n > 0 {
+				c[n-1] = wakeTaskOf(c[n-1])
+			}
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// wakeTaskOf is a wake prompt without the authority block a Claude retask
+// wake puts at its head: what follows the block's blank line. The block holds
+// no blank line of its own. A prompt that doesn't start with the block is
+// returned whole.
+func wakeTaskOf(prompt string) string {
+	if !strings.HasPrefix(prompt, authority.BlockHeader+"\n") {
+		return prompt
+	}
+	if _, task, ok := strings.Cut(prompt, "\n\n"); ok {
+		return task
+	}
+	return prompt
 }
 
 func TestRetaskStubModelsCopyRule(t *testing.T) {

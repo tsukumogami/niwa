@@ -664,6 +664,13 @@ func runResume(cmd *cobra.Command, args []string) error {
 	// An agent with no hook to hand the session its authority block again
 	// gets it ahead of the prompt, rendered for the mode it relaunches with.
 	sent := authorityWakePrompt(spec, root, instancePath, rec.DispatchID, mode, prompt)
+	// A Claude session's block comes back through its resume hook here. A
+	// retask wake shortly before may have left the marker that tells that
+	// hook to stay quiet; this launch's prompt doesn't carry the block, so
+	// the marker goes.
+	if !spec.AuthorityInPrompt {
+		_ = workspace.ClearWakeAuthority(root, rec.SessionID)
+	}
 	if len(sent) > maxArgStringBytes {
 		rollback()
 		return refuse(resumeRefusal(verbResume, arg, "the prompt must fit in one argument with the authority block ahead of it"))
