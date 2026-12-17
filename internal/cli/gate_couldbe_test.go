@@ -28,6 +28,30 @@ func TestGateHookGrantUnreadableGraphQLStaysDenied(t *testing.T) {
 	}
 }
 
+// A variable push word could expand to an option, --force, --delete or
+// --mirror among them, so it stays refused with every grant held. A bare
+// git push with one is refused to a session holding nothing.
+func TestGateHookVariablePushWord(t *testing.T) {
+	gateTestEnv(t)
+	all := []authority.Authority{authority.MergePR, authority.CloseIssue, authority.CutRelease}
+	_, holder := gateWorkspace(t, authority.Autonomous, all...)
+	for _, c := range []string{
+		"git push $OPT origin feat",
+		`git push "$OPT" origin feat`,
+		"git push origin $OPT feat",
+	} {
+		for _, mode := range []string{"default", "bypassPermissions"} {
+			wantVerdict(t, c+" holding every authority under "+mode, bash(t, holder, showSessionA, c, mode),
+				gate.VerdictDeny, "unresolved", "force-push")
+		}
+	}
+	_, lacking := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{"git push $OPT", `git push "$OPT"`} {
+		wantVerdict(t, c+" holding nothing", bash(t, lacking, showSessionA, c, "bypassPermissions"),
+			gate.VerdictDeny, "unresolved", "force-push")
+	}
+}
+
 // A ref a POST to git/refs creates could be a branch as well as a tag: in a
 // workspace mapping protected-push to deny, a body the gate can't read stays
 // refused for a cut-release holder.
