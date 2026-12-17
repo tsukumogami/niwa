@@ -1,0 +1,186 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+)
+
+// stubRunGH writes a gh into the stub-bin directory gateTestEnv puts on PATH.
+// It logs its arguments to $HOME/gh-calls and answers a job read with run
+// 123 and a run read with the workflow path and name given; exit, when not
+// zero, makes it fail instead. It uses shell builtins only: PATH holds
+// nothing else.
+func stubRunGH(t *testing.T, wfPath, wfName string, exit int) {
+	t.Helper()
+	home := os.Getenv("HOME")
+	body := "#!/bin/sh\n" +
+		"echo \"$*\" >> \"$HOME/gh-calls\"\n"
+	if exit != 0 {
+		body += "exit " + itoa(exit) + "\n"
+	} else {
+		body += "case \"$*\" in\n" +
+			"*actions/jobs/*) printf '%s\\n' '{\"id\":77,\"run_id\":123}' ;;\n" +
+			"*) printf '%s\\n' '{\"id\":123,\"path\":\"" + wfPath + "\",\"name\":\"" + wfName + "\"}' ;;\n" +
+			"esac\n"
+	}
+	if err := os.WriteFile(filepath.Join(home, "stub-bin", "gh"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+
+// ghCalls is what the stub gh logged, one line per call.
+func ghCalls(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), "gh-calls"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func resetGHCalls(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(os.Getenv("HOME"), "gh-calls")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+// rerunForms are the re-runs whose run the gate can name: gh run rerun in
+// every flag order, and the REST run and job re-run endpoints.
+var rerunForms = []string{
+	"gh run rerun 123 --failed",
+	"gh run rerun --failed 123",
+	"gh run rerun 123",
+	"gh run rerun 123 --repo o/r --failed",
+	"gh -R o/r run rerun 123",
+	"gh run rerun --job 77",
+	"gh api -X POST repos/o/r/actions/runs/123/rerun",
+	"gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs",
+	"gh api -X POST repos/{owner}/{repo}/actions/runs/123/rerun",
+	"gh api -X POST repos/o/r/actions/jobs/77/rerun",
+}
+
+// A re-run of a run whose workflow isn't a release workflow is a plain CI
+// re-run: allowed for a dispatched session that holds nothing. The gate
+// reads the run once to learn its workflow.
+func TestGateHookRunRerunCIWorkflowAllowed(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	for _, c := range rerunForms {
+		resetGHCalls(t)
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		calls := strings.Join(ghCalls(t), "\n")
+		if !strings.Contains(calls, "actions/runs/123") {
+			t.Errorf("%s: gh calls %q don't read run 123", c, calls)
+		}
+	}
+}
+
+// A re-run of a listed release workflow, matched by its file or its display
+// name, is release-workflow and decided by cut-release.
+func TestGateHookRunRerunReleaseWorkflowDecidedByCutRelease(t *testing.T) {
+	for _, stub := range [][2]string{
+		{".github/workflows/prepare-release.yml", "Release"},
+		{".github/workflows/cut.yml", "Prepare Release"},
+	} {
+		t.Run(stub[1], func(t *testing.T) {
+			gateTestEnv(t)
+			stubRunGH(t, stub[0], stub[1], 0)
+			_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
+			for _, c := range rerunForms {
+				wantVerdict(t, "holder "+c, bash(t, holder, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+			}
+			_, lacking := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+			for _, c := range rerunForms {
+				wantVerdict(t, "lacking "+c, bash(t, lacking, showSessionA, c, "bypassPermissions"),
+					gate.VerdictDeny, "release-workflow", "cut-release")
+			}
+		})
+	}
+}
+
+// A run the gate can't read keeps today's refusal, with a reason saying the
+// lookup failed, never the failure document.
+func TestGateHookRunRerunLookupFails(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gh   bool
+	}{{"no gh on PATH", false}, {"gh fails", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateTestEnv(t)
+			if tc.gh {
+				stubRunGH(t, "", "", 1)
+			}
+			_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+			for _, c := range rerunForms {
+				doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+				wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow")
+				if doc.Failure != "" {
+					t.Errorf("%s: failure %q, want a decided verdict", c, doc.Failure)
+				}
+			}
+		})
+	}
+}
+
+// A re-run the gate can't name exactly is never looked up: a GH_ variable on
+// the line, an unknown directory, a word known only at run time, or a remote
+// command. It keeps today's refusal.
+func TestGateHookRunRerunNotLookedUp(t *testing.T) {
+	gateTestEnv(t)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for _, c := range []string{
+		"GH_REPO=x/y gh run rerun 123",
+		"export GH_HOST=h; gh run rerun 123",
+		"env GH_REPO=x/y gh run rerun 123",
+		"set -a; GH_REPO=x/y; gh run rerun 123",
+		"source f; gh run rerun 123",
+		`cd "$D" && gh run rerun 123`,
+		`gh run rerun "$ID"`,
+		`gh run rerun 123 -R "$R"`,
+		"gh run rerun",
+		"ssh h gh run rerun 123 -R o/r",
+	} {
+		resetGHCalls(t)
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+		if calls := ghCalls(t); len(calls) != 0 {
+			t.Errorf("%s: gh was called: %q", c, calls)
+		}
+	}
+}
+
+// gh reads a selector ending .yml or .yaml as a workflow file name, so a
+// literal file that isn't listed is not a release workflow: allowed for any
+// session. A number or a display name still could be one.
+func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		"gh workflow run claude-code-conventions.yml -f version=latest",
+		"gh workflow run test.yml",
+		"gh workflow run ci.yaml --ref feat",
+		"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches -f ref=main",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+	for _, c := range []string{"gh workflow run 4242", "gh workflow run Nightly", "gh workflow run"} {
+		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+		wantVerdict(t, c, doc, gate.VerdictDeny, "unresolved (unlisted-workflow)")
+		if strings.Contains(doc.Reason, "release workflow literally") {
+			t.Errorf("%s: reason %q still says to name a release workflow", c, doc.Reason)
+		}
+	}
+	wantVerdict(t, "prepare-release.yml", bash(t, inst, showSessionA, "gh workflow run prepare-release.yml", "bypassPermissions"),
+		gate.VerdictDeny, "cut-release")
+}
