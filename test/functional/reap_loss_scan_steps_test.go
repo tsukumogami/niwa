@@ -587,6 +587,10 @@ type verdictsDocument struct {
 			Reason string `json:"reason"`
 		} `json:"trim_kept"`
 		Over json.RawMessage `json:"over"`
+		// RemovalAnswer is removed, held or could-not-check; left out for
+		// a unit the pass didn't reach.
+		RemovalAnswer string          `json:"removal_answer"`
+		Released      json.RawMessage `json:"released"`
 	} `json:"units"`
 }
 

@@ -52,7 +52,7 @@ Feature: niwa reap trims idle build trees in units that stay
     And the build tree "scratch/" of repo "tools/myapp" in the dispatch instance is still there in full
     And the dispatch instance's contents apart from its build trees are unchanged
     And the error output contains "niwa: trimmed tools/myapp/target/ in "
-    And the error output contains "niwa: reaped 0 units, trimmed 1 build tree, kept 0;"
+    And the error output contains "niwa: reaped 0 units, trimmed 1 build tree, kept 0 (0 held, 0 could not check);"
     And a dispatch-origin mapping exists for session "71717171-7171-4717-8717-717171717171"
 
   @critical
@@ -125,4 +125,4 @@ Feature: niwa reap trims idle build trees in units that stay
     When I run niwa reap from the workspace root
     Then the exit code is 0
     And the build tree "target/" of repo "tools/myapp" in the dispatch instance is still there in full
-    And the error output contains "niwa: reaped 0 units, trimmed 0 build trees, kept 0;"
+    And the error output contains "niwa: reaped 0 units, trimmed 0 build trees, kept 0 (0 held, 0 could not check);"
