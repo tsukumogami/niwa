@@ -267,6 +267,36 @@ free, and running the command again finishes it under the same keep rules.
   files, not in those, and are rewritten to the flip and staging with the
   same keep outcomes. A diff shows the answer-kind types and their JSON
   golden files unchanged.
+- [ ] The worktree mark has two states. It's written as `pending` after the
+  worktree's last read-only check and switched to `begun` just before the
+  first delete. The retry prelude finishes only a `begun` worktree. A
+  `pending` mark on a tree still in place is cleared and the worktree goes
+  through the normal worktree verdict, and a restore of the marker clears
+  `pending` marks. Tests: a mark written, then a first delete failed, then a
+  commit or new file added in the worktree, then a retry: the worktree is
+  kept and the work named. A mark that can't be written deletes nothing.
+- [ ] The prelude's worktree finish says what it enforces in each case. A
+  `begun` tree whose `.git` file is still present is matched against its
+  admin directory and the lock checked, as today. A `begun` tree that is
+  gone, or has lost its `.git` file, is finished from the admin directory
+  the mark sits in, with the lock checked there. A missing tree is not an
+  error. Tests cover a tree stopped mid-walk with `.git` present, one with
+  only the admin directory left, and a locked admin directory, which is
+  kept.
+- [ ] One rule for stale marker temp files: every removal route sweeps them
+  under the instance lock before it judges, whatever the marker reads, and
+  `SaveState` sweeps them before it writes. Where the design's prelude
+  section says the sweep runs only under a `removing` marker, this
+  criterion governs. A test
+  plants a temp file under a `ready` marker, runs a removal, and sees it
+  swept and the instance judged without it.
+- [ ] A judgment on a `removing` marker with `.niwa/removing/` present that
+  runs no prelude (whole-workspace destroy's `judgeInstance` in
+  `destroy_root.go`, the pass's verdict-only path in `pass_act.go`, and
+  `reset_check.go`) keeps the instance without reading the staged remains,
+  as a check that couldn't run, and names `niwa destroy <name>` as the way
+  to finish. A staged fixture is run through all three callers and each
+  keeps it. The prelude lives in `internal/cli/removal_begin.go`.
 - [ ] Tests set `HOME` to a temp directory and stub the on-reap command and
   `claude rm`.
 
@@ -280,7 +310,7 @@ scratch root.
 
 **Blocked by**: the removal-answer (refusal-kinds) work in niwa, scoped in #1159; this step starts once that work's code is on main.
 
-**Files**: `internal/cli/removal_begin.go`, `internal/cli/destroy.go`, `internal/cli/cleanup.go`, `internal/cli/cleanup_aside.go`, `internal/cli/list.go`, `internal/workspace/destroy.go`, `internal/workspace/state.go`, `internal/removal/outside.go`, `internal/cli/destroy_worktrees.go`, `internal/removal/rmtree.go`
+**Files**: `internal/cli/removal_begin.go`, `internal/cli/destroy.go`, `internal/cli/cleanup.go`, `internal/cli/cleanup_aside.go`, `internal/cli/list.go`, `internal/workspace/destroy.go`, `internal/workspace/state.go`, `internal/removal/outside.go`, `internal/cli/destroy_worktrees.go`, `internal/removal/rmtree.go`, `internal/cli/destroy_root.go`, `internal/cli/reset_check.go`, `internal/cli/pass_act.go`
 
 ### Step 4: the reap pass uses the same order and stops renaming aside
 
