@@ -287,8 +287,10 @@ func (c *classifier) mentions(text string) []Kind {
 	}
 	// Operation words count anywhere in the code and in any order: code
 	// builds an argv from lists, loops and formatted strings, so no window
-	// or order rule holds. The mention only counts with a reach-out, so
-	// reading wide costs a prompt, never a pass.
+	// or order rule holds. The mention only counts with a reach-out. The
+	// kinds are what the code names, not everything it could run: code
+	// that names no operation passes, and a session holding the authority
+	// for every kind named is decided by that grant.
 	has := map[string]bool{}
 	for _, w := range low {
 		has[w] = true

@@ -183,6 +183,21 @@ func unresolvedReason(op shellops.Operation, hint bool) string {
 	return r
 }
 
+// grantReason is the reason for a possible match a held grant decided:
+// what was possible, the grant that decided it and, when the grant's point
+// asks or denies, why.
+func grantReason(possible string, held []authority.Authority, why string) string {
+	names := make([]string, len(held))
+	for i, a := range held {
+		names[i] = vocab(string(a), a.Known())
+	}
+	r := possible + "; decided by held " + strings.Join(names, ",")
+	if why != "" {
+		r += "; " + why
+	}
+	return r
+}
+
 // couldBeText lists the kinds, or says "any gated operation" for the whole
 // catalog.
 func couldBeText(ks []shellops.Kind) string {
