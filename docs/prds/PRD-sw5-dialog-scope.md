@@ -149,10 +149,11 @@ carries a blocking need's tag. Otherwise it is `untagged` or `non-blocking` by
 the same rules as R3 applied to its pending calls, and continues through the
 remaining rows whether or not the session holds blocking needs elsewhere.
 
-**R5. The case is on the record.** Every decision line for a dialog where the
-needs read is connected carries a `case` field with one of four values:
-`untagged`, `non-blocking`, `blocking`, or `unreadable` when the read
-couldn't be used (R8). A line where the needs read is absent carries no
+**R5. The case is on the record.** Where the needs read is connected, the
+rule asks it once per pass for each dialog, before any other row, so every
+decision line for that dialog, whatever row decides it, carries a `case`
+field with one of four values: `untagged`, `non-blocking`, `blocking`, or
+`unreadable` when the read couldn't be used (R8). A line where the needs read is absent carries no
 `case` field. A `held` line there is unchanged and names niwa's wait record,
 as today.
 
@@ -181,7 +182,9 @@ next pass. Its reason names what failed.
 
 - A connected `mode` command fails (`answer-failed`), runs past its time
   limit (`answer-timeout`), answers `undecided` (`answer-undecided`) or
-  answers something unreadable (`answer-unreadable`).
+  answers something unreadable, including an `auto` answer without a valid
+  `since` time (`answer-unreadable`). The time limits are today's answer
+  command limits.
 - A connected needs read fails, runs past its time limit, or returns a
   document whose version niwa doesn't know or can't parse
   (`needs-unreadable`). A failed read is never taken to mean the session
@@ -210,8 +213,8 @@ A configuration that has none of them asks the same commands in the same
 order, and gets the same decisions, as before this change.
 
 **R10. Backstop for permission prompts.** A permission prompt in an auto
-session with nobody there, still standing 10 minutes after the dialog wait
-began, reaches `act` (`would-act` while acting is off) by the same rule
+session with nobody there, still standing once the 10-minute dialog wait of
+R7 has run out, reaches `act` (`would-act` while acting is off) by the same rule
 whether or not an in-session decline exists on the host. An in-session
 decline acts at once, inside the session, so the 10-minute wait leaves it the
 first move.
@@ -223,9 +226,10 @@ is recorded as `would-act`.
 
 **R12. One rule, two places.** The re-checks an act runs just before the stop
 and just before the wake apply the same rule, in the same order, with the same
-mode and needs sources as the pass. Each refuses, with no stop or wake, when
-the mode's `since` time is later than the pass's decision or the dialog's case
-is no longer what the pass saw.
+mode and needs sources as the pass. Each refuses, with no stop or wake, and
+records `cant-tell`: with reason `mode-changed` when the mode's `since` time
+is later than the pass's decision, and with reason `case-changed` when the
+dialog's case is no longer what the pass saw.
 
 ### Non-functional
 
@@ -234,8 +238,10 @@ reader that doesn't know them reads the line as before, and `niwa observe
 summary` gives the same counts for a record with them as for the same record
 with them removed.
 
-**R14. Guide and code agree.** Every new or changed reason word and its
-decision appear in `docs/guides/session-watcher.md`, held to the code by the
+**R14. Guide and code agree.** Every new reason word (`blocking-need`,
+`needs-unreadable`, `mode-changed`, `case-changed`), every changed one
+(`answer-failed`, `answer-timeout`, `answer-undecided`, `no-authority`,
+`hold-unreadable`), and its decision appear in `docs/guides/session-watcher.md`, held to the code by the
 existing test that compares the guide's tables with the code.
 
 **R15. No new dependency between tools.** niwa's Go code and its messages
@@ -296,14 +302,28 @@ what a workspace may configure. A workspace without koto loses nothing.
   - `would-act` after minute 25.
 - [ ] In an absent workspace, an auto permission prompt with nobody there
   records `leave` with `too-soon` at 9 minutes after first seen, and
-  `would-act` at 11 minutes.
-- [ ] In each case below, an act stops and wakes nothing, and records a
-  refusal:
+  `would-act` at 11 minutes. The same holds on a host where an in-session
+  decline is installed but didn't fire for that prompt.
+- [ ] In each case below, an act stops and wakes nothing, and records
+  `cant-tell` with the reason shown:
   - the pre-stop re-check finds the mode's `since` later than the pass's
-    decision;
-  - the pre-wake re-check finds the mode's `since` later than the pass's
-    decision;
-  - the pre-wake re-check finds the dialog's case changed to `blocking`.
+    decision (`mode-changed`);
+  - the pre-wake re-check finds the same (`mode-changed`);
+  - the pre-stop re-check finds the dialog's case changed to `blocking`
+    (`case-changed`);
+  - the pre-wake re-check finds the same (`case-changed`).
+- [ ] Where the mode is connected, an `auto` mode answer with no `since`
+  records `cant-tell` with reason `answer-unreadable`.
+- [ ] Where the needs read is connected, a session whose `mode` answer is
+  interactive records `leave` with reason `interactive` and still carries a
+  `case` field from that pass's read.
+- [ ] A workspace with the needs read connected and the mode absent decides
+  question dialogs by the needs read and mode by niwa's record; one with the
+  mode connected and the needs read absent decides mode by the answer and
+  question dialogs by niwa's wait record.
+- [ ] An act refused because the host is disarmed records `leave` with
+  reason `disarmed`; a retask refusal with state word `busy` records
+  `cant-tell` with reason `busy`.
 - [ ] A workspace configuration with none of the R9 additions gets the same
   commands asked in the same order, and the same decisions, as before this
   change.
