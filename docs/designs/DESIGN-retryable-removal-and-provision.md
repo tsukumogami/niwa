@@ -209,8 +209,10 @@ atomically into a niwa-owned staging directory, `.niwa/removing/`, under a
 unique name, and deletes it from there. The no-follow walk is unchanged and
 runs on the staged path. The marker and the instance directory keep their
 names, so the instance stays listed as half-removed; only entries move. A
-retry deletes what is already in staging without judging it, and judges
-everything still in place under the keep rules as before.
+retry deletes what is already in staging without judging it, only when the
+marker says `removing`, and judges everything still in place under the keep
+rules as before. Staging is created after the reap snapshot is taken, so the
+snapshot never sees it.
 
 This loosens no keep rule. An entry moves only after its last read-only
 check passes: for a linked worktree, the read that includes the lock check
@@ -218,11 +220,16 @@ and the `.git` and admin-directory check, the same checks `removeWorktreeAt`
 refuses on. A refusal on an entry therefore happens before its move, and
 nothing refused is ever in staging. Nothing enters staging unless it passed
 the judgment of the attempt that moved it, which ran under the instance lock
-before the flip and again after it. As a second guard, the retry's deletion
-from staging uses the same no-follow walk and, for a staged worktree, the
-same lock and admin-directory check; a staged worktree that now fails it is
-left in place and reported as kept, not deleted. The move is a single
-`rename(2)`, so an
+before the flip and again after it. The retry's deletion from staging uses
+the same no-follow walk and no further check: a staged worktree can't pass
+the admin-directory check again, because its admin directory's `gitdir`
+still names the old path, and every staged entry, worktree or clone, passed
+all of its checks before it moved. A lock taken on a staged worktree after
+its move is the unlocked-writer window this design already names, since
+locking needs the owning clone's git, which is itself under removal. A staged
+worktree's admin directory lives inside its owning clone, so it goes when that
+clone is staged and deleted; git's stale worktree record in a clone that isn't
+removed is pruned as today. The move is a single `rename(2)`, so an
 entry is either in place, whole and judged, or in staging, whole and already
 judged; and an entry is half-deleted only inside staging, where it is never
 judged. An unlocked writer (a hook, a shell) that adds a file into staging is
@@ -289,8 +296,9 @@ stale marker temp files and deletes what staging holds, runs the keep rules on
 what is still in place (the rules fail toward keeping, so what is left is
 judged the same as before), and continues the deletion order.
 
-**Generated files.** The marker's temp file pattern (`.niwa/instance.json.tmp-*`)
-and the staging directory (`.niwa/removing`) are niwa's own, so
+**Generated files.** The marker's temp file pattern (`.niwa/instance.json.tmp-*`, matched by
+prefix, since the map is exact-name) and the staging directory
+(`.niwa/removing`) are niwa's own, so
 `niwaGenerated` in `internal/removal/outside.go` gains those two names. This
 adds niwa's own files to the generated set and changes no keep rule for user
 content. A kill between creating a temp file and renaming it would otherwise
@@ -408,7 +416,10 @@ carries the value in a `state` field of each instance: `half-made`,
 `half-removed` or `being-made`, omitted for `ready`. Deliberately, one more
 list state is added beyond the PRD's two: a `provisioning` directory whose
 instance lock is held is shown as `being made`, because a create runs for
-minutes and `list` would otherwise call a live create half-made. `list`
+minutes and `list` would otherwise call a live create half-made. A `removing` marker whose
+lock is held, a removal running, has no such analogue: it lists as
+half-removed throughout, deliberately, since a removal is short and the label
+is true either way. `list`
 probes with a non-blocking try-lock and releases it at once; a removal whose
 single try lands in that instant sees the lock held and spares or refuses as
 for any holder, and a retry succeeds. The claim file's pid isn't used for
