@@ -288,6 +288,63 @@ type repoPolicy struct {
 	generated func(rel string) bool
 	// proof decides which of the repository's remotes are proof remotes.
 	proof proofPolicy
+	// worktree narrows the read to one linked worktree of the repository;
+	// nil reads the whole repository, as every check of an instance does.
+	worktree *worktreeNarrowing
+}
+
+// worktreeNarrowing narrows a read of a linked worktree's own repository to
+// that worktree. The repository's common directory is shared with the clone
+// and every sibling worktree, so unnarrowed its branches, tags, stash and
+// every worktree's HEAD would be judged as this worktree's: a sibling's
+// unpushed commit or a stash made in the main clone would keep it.
+//
+// Narrowed, the read judges only the per-worktree refs (refs/worktree/,
+// refs/bisect/, refs/rewritten/) and this worktree's HEAD when it is
+// detached; every HEAD git's worktree listing names is dropped, and the
+// listing must hold an entry naming this worktree, or the read keeps. Only
+// stash entries made from the session branch keep, and while HEAD is
+// detached those made on no branch too. A directory git reports as one
+// ignored or untracked entry is asked about through generatedDir.
+type worktreeNarrowing struct {
+	// head is this worktree's HEAD when it is detached, as the worktree's own
+	// rev-parse read it; nil when HEAD is on a branch.
+	head *ref
+	// stashBranch is the session branch a stash entry's message must name
+	// for the entry to be this worktree's.
+	stashBranch string
+	// detached says HEAD is detached, so entries recorded on no branch are
+	// this worktree's too.
+	detached bool
+	// generatedDir reports whether a directory, relative to the work tree,
+	// holds only files niwa wrote and still holds what it wrote.
+	generatedDir func(rel string) bool
+}
+
+// judged reports whether the narrowed read judges ref rf: only the
+// per-worktree namespaces pass.
+func (n *worktreeNarrowing) judged(rf ref) bool {
+	for _, p := range perWorktreeRefPrefixes {
+		if strings.HasPrefix(rf.Name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownsStash reports whether a stash entry's message attributes it to this
+// worktree: made from the session branch, or on no branch while HEAD is
+// detached. The match is the one WorktreeUnchanged makes.
+func (n *worktreeNarrowing) ownsStash(msg string) bool {
+	for _, b := range []string{n.stashBranch, "(no branch)"} {
+		if b == "" || (b == "(no branch)" && !n.detached) {
+			continue
+		}
+		if strings.HasPrefix(msg, "WIP on "+b+":") || strings.HasPrefix(msg, "On "+b+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // repoResult is one repository's keeping results, in the order the rule
@@ -397,7 +454,10 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 	// judgment of refs/stash as a ref would see.
 	var stashes []string
 	var stashErr error
-	if t.Dirs.WorkTree != "" {
+	nw := rp.worktree
+	if t.Dirs.WorkTree != "" && nw != nil {
+		stashes, stashErr = listOwnStashes(ctx, e, t.Dirs, opts, nw)
+	} else if t.Dirs.WorkTree != "" {
 		stashes, stashErr = listStashes(ctx, e, t.Dirs, opts)
 	} else {
 		stashes, stashErr = listStashReflog(ctx, e, t.Dirs, opts)
@@ -428,8 +488,13 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		} else {
 			res.worktrees, res.listed = entries, true
 		}
-		for _, h := range headsOf(entries) {
-			refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h), Worktree: t.releaseWorktree(h.Path)})
+		if nw == nil {
+			for _, h := range headsOf(entries) {
+				refs = append(refs, ref{OID: h.OID, Name: t.headLabel(h), Worktree: t.releaseWorktree(h.Path)})
+			}
+		} else if headErr == nil && !listsWorktree(entries, t.Dirs.WorkTree) {
+			keepAt(&errs, "git's worktree listing has no entry for this worktree")
+			gitDirClass = ClassUnique
 		}
 		var judged []ref
 		for _, rf := range refs {
@@ -437,7 +502,29 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 				// Named as stashes above, from the stash list.
 				continue
 			}
+			if nw != nil && !nw.judged(rf) {
+				// The shared branches, tags and the stash ref are the
+				// clone's, not this worktree's.
+				continue
+			}
 			judged = append(judged, rf)
+		}
+		if nw != nil && nw.head != nil {
+			h := *nw.head
+			h.Worktree = t.releaseWorktree(t.Dirs.WorkTree)
+			// A detached HEAD that a local branch, tag or remote-tracking
+			// ref reaches loses nothing when its worktree goes: the ref
+			// keeps the commit, so no proof remote is asked. A read that
+			// fails judges the HEAD as before.
+			reached, reachErr := refsReach(ctx, e, t.Dirs, opts, h.OID)
+			switch {
+			case reachErr != nil:
+				keepAt(&errs, reachErr.Error())
+				gitDirClass = ClassUnique
+				judged = append(judged, h)
+			case !reached:
+				judged = append(judged, h)
+			}
 		}
 		ps := selectProofs(rc.remotes, t.URL, rp.proof, e.allowFile)
 		held := e.checkHeld(ctx, t, opts, judged, ps)
@@ -674,6 +761,9 @@ func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) 
 	if matchAny(rp.disposable, p, isDir) {
 		return ClassDisposable, "", at
 	}
+	if isDir && rp.worktree != nil && rp.worktree.generatedDir != nil && rp.worktree.generatedDir(strings.TrimSuffix(p, "/")) {
+		return ClassGenerated, "", at
+	}
 	if rp.generated != nil && !isDir {
 		instRel := p
 		if r := filepath.ToSlash(t.Rel); r != "." && r != "" {
@@ -758,6 +848,21 @@ func listRefs(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]ref, strin
 	}
 	refs, err := parseRefs(out)
 	return refs, warn, err
+}
+
+// refsReach reports whether any local branch, tag or remote-tracking ref
+// has the commit oid in its history.
+func refsReach(ctx context.Context, e *Env, r repoDirs, o callOpts, oid string) (bool, error) {
+	cmd, err := e.gitCommand(ctx, r, o, "for-each-ref", "--count=1", "--format=%(refname)",
+		"--contains", oid, "refs/heads/", "refs/tags/", "refs/remotes/")
+	if err != nil {
+		return false, err
+	}
+	out, err := run(cmd)
+	if err != nil {
+		return false, fmt.Errorf("checking which refs reach HEAD: %v", err)
+	}
+	return len(bytes.TrimSpace(out)) > 0, nil
 }
 
 // worktreeHead is one worktree's HEAD from git worktree list.
@@ -899,6 +1004,66 @@ func listStashes(ctx context.Context, e *Env, r repoDirs, o callOpts) ([]string,
 		return nil, fmt.Errorf("listing stashes: %v", err)
 	}
 	return parseStashes(out)
+}
+
+// listsWorktree reports whether git's worktree listing has an entry naming
+// the work tree at workTree, as text or with links resolved: git records the
+// resolved path, and the walk spells it under the instance as given.
+func listsWorktree(entries []worktreeEntry, workTree string) bool {
+	for _, en := range entries {
+		if !en.Bare && sameDir(en.Path, workTree) {
+			return true
+		}
+	}
+	return false
+}
+
+// listOwnStashes runs stash list with each entry's message and returns the
+// names of the entries the narrowing attributes to its worktree. The stash
+// is shared by every worktree of the repository, so an entry made in a
+// sibling or the main clone isn't this worktree's.
+func listOwnStashes(ctx context.Context, e *Env, r repoDirs, o callOpts, nw *worktreeNarrowing) ([]string, error) {
+	cmd, err := e.gitCommand(ctx, r, o, "stash", "list", "-z", "--format=%gd%x00%gs")
+	if err != nil {
+		return nil, err
+	}
+	out, err := run(cmd)
+	if err != nil {
+		return nil, fmt.Errorf("listing stashes: %v", err)
+	}
+	entries, err := parseStashMessages(out)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, en := range entries {
+		if nw.ownsStash(en[1]) {
+			names = append(names, en[0])
+		}
+	}
+	return names, nil
+}
+
+// parseStashMessages reads stash list -z --format=%gd%x00%gs output: each
+// entry is its stash@{<n>} name and its message, each NUL-terminated.
+func parseStashMessages(out []byte) ([][2]string, error) {
+	fields := strings.Split(string(out), "\x00")
+	if len(fields) > 0 && fields[len(fields)-1] == "" {
+		fields = fields[:len(fields)-1]
+	}
+	var entries [][2]string
+	for i := 0; i < len(fields); i++ {
+		name := strings.TrimPrefix(fields[i], "\n")
+		if name == "" && i == len(fields)-1 {
+			break
+		}
+		if !strings.HasPrefix(name, "stash@{") || !strings.HasSuffix(name, "}") || strings.ContainsAny(name, " \n\t") || i+1 >= len(fields) {
+			return nil, fmt.Errorf("stash listing has a record that does not parse: %q", name)
+		}
+		entries = append(entries, [2]string{name, fields[i+1]})
+		i++
+	}
+	return entries, nil
 }
 
 // listStashReflog lists the stashes of a repository with no work tree from
