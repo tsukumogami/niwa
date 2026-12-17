@@ -1057,13 +1057,15 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	// repo and detail included, is that same work. One with no repo or no
 	// detail (a value that failed clidoc.Clean) can't be told apart from other
 	// work of its kind, so it is never merged.
-	seen := map[clidoc.Loss]bool{}
+	type lossKey struct{ repo, kind, detail string }
+	seen := map[lossKey]bool{}
 	unique := out[:0]
 	for _, l := range out {
-		if l.Repo != "" && l.Detail != "" && seen[l] {
+		key := lossKey{l.Repo, l.Kind, l.Detail}
+		if l.Repo != "" && l.Detail != "" && seen[key] {
 			continue
 		}
-		seen[l] = true
+		seen[key] = true
 		unique = append(unique, l)
 	}
 	return unique

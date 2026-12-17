@@ -271,6 +271,15 @@ type Loss struct {
 	// and from the programs the scan asks; it passed Clean, and is left out
 	// when it didn't.
 	Detail string `json:"detail,omitempty"`
+
+	// Check, Evidence and Paths are set only on a loss of kind held: the
+	// removal rule's own check name, the text that check kept the instance
+	// with (the text niwa reap prints for the same keep), and the paths it
+	// names, relative to the instance. Each passed Clean; a value that
+	// didn't is left out.
+	Check    string   `json:"check,omitempty"`
+	Evidence string   `json:"evidence,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
 }
 
 // Released is one item a release let go: a branch or detached HEAD whose

@@ -364,11 +364,14 @@ func TestDestroyWorktree_AChangedOrLockedWorktreeJoinsTheScansFindings(t *testin
 			stderr := quietDestroyCmd()
 			setDestroyFlags(t, false, false, "")
 			err := runDestroy(destroyCmd, []string{"alpha"})
-			if err == nil || !strings.Contains(err.Error(), "stdin is not a terminal") {
-				t.Fatalf("destroy = %v; want it aborted without a terminal", err)
+			if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
+				t.Fatalf("destroy = %v; want it refused with nothing destroyed", err)
 			}
-			if !strings.Contains(stderr.String(), c.want) {
-				t.Fatalf("listing %q; want it to hold %q", stderr.String(), c.want)
+			if strings.Contains(err.Error(), "--force") {
+				t.Fatalf("a refusal with no terminal names the waiver: %v", err)
+			}
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("refusal %q (stderr %q); want it to hold %q", err.Error(), stderr.String(), c.want)
 			}
 			if _, err := os.Stat(filepath.Join(wt, "README")); err != nil {
 				t.Errorf("the worktree lost a file: %v", err)

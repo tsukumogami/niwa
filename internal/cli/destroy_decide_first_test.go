@@ -15,11 +15,20 @@ import (
 // between.
 
 // destroyGitWrapper puts a git on PATH that logs each call's arguments, one
-// line per call, and runs the real git. With plant set, the second status
+// line per call, and runs the real git. With plant set, the third status
 // the removal path runs in the worktree whose work tree ends in /<plant>
-// (the fresh status after the scan's) finds late.txt written there first. It
-// returns the log's path.
+// (the fresh status after the scan's and the removal rule's) finds late.txt
+// written there first. It returns the log's path.
 func destroyGitWrapper(t *testing.T, plant string) string {
+	t.Helper()
+	return destroyGitWrapperAt(t, plant, 3)
+}
+
+// destroyGitWrapperAt is destroyGitWrapper planting at the nth status the
+// removal path runs in the worktree: the third for a destroy of one instance
+// (the scan's, the removal rule's, then the fresh one), the second for a
+// destroy of the whole workspace, which runs no rule yet.
+func destroyGitWrapperAt(t *testing.T, plant string, nth int) string {
 	t.Helper()
 	real := realGit(t)
 	dir := canonicalTempDir(t)
@@ -44,7 +53,7 @@ if [ -n "$plant" ]; then
 			n=$(cat '%s' 2>/dev/null || echo 0)
 			n=$((n + 1))
 			echo "$n" > '%s'
-			if [ "$n" = 2 ]; then
+			if [ "$n" = %d ]; then
 				echo late > "$wt/late.txt"
 			fi
 		fi
@@ -52,7 +61,7 @@ if [ -n "$plant" ]; then
 	esac
 fi
 exec '%s' "$@"
-`, log, plant, counter, counter, real)
+`, log, plant, counter, counter, nth, real)
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}

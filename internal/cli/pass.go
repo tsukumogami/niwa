@@ -570,10 +570,9 @@ func reportKeptUnit(w io.Writer, k keptUnit) {
 			removal.ScrubEvidence(k.Reason, 400))
 		return
 	}
-	fmt.Fprintf(w, "niwa: kept %s: %s check: %s\n",
+	fmt.Fprintf(w, "niwa: kept %s: %s\n",
 		removal.ScrubEvidence(k.Name, 80),
-		k.Check.Name,
-		removal.ScrubEvidence(k.Check.Evidence, 400))
+		keptCheckLine(k.Check))
 }
 
 // selectVerdictUnits is every instance of the workspace a verdict-only pass
