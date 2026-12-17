@@ -254,7 +254,9 @@ for the scope rationale.
 The personal overlay is a separate config repo (named via
 `niwa config set global <org/repo>`) that layers on top of the team
 config. Personal values win when they shadow a team key, except for
-`team_only` keys.
+`team_only` keys. [personal-overlay.md](personal-overlay.md) covers
+creating one, its `niwa.toml` tables, when apply refreshes it, and
+`--skip-global`.
 
 ### Example: different PATs per source org
 

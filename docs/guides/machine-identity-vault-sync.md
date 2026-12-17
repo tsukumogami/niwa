@@ -45,7 +45,9 @@ each provider in the last apply. See the audit-auth section below.
 
 ## Enabling credential sync
 
-In your **personal overlay**'s `niwa.toml`, declare an anonymous
+In your **personal overlay**'s `niwa.toml` (see
+[personal-overlay.md](personal-overlay.md) for creating and registering
+one), declare an anonymous
 `[global.vault.provider]` block. That declaration is itself the
 opt-in — no separate machine-identity opt-in block is needed:
 

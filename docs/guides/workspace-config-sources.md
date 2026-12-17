@@ -353,7 +353,7 @@ alone.
 | Network unreachable during refresh | Apply continues with cached snapshot and emits a `warning:` notice. Exit code is 0. |
 | Snapshot corruption (missing marker) | Auto-heal on next apply: refetch and atomically replace. Hard error only if the refetch also fails. |
 | URL change detected on apply (legacy working tree) | Apply refuses without `--force`, naming both URLs and an inspection command (`cd .niwa && git status`). |
-| URL change detected (snapshot already in place) | Apply re-validates that the new source's `[workspace].name` matches the registered name, then atomically replaces the snapshot. |
+| URL change detected (snapshot already in place) | Apply refuses without `--force`, naming both URLs. With `--force` it checks that the `[workspace].name` matches the registered name and continues, but the snapshot still refreshes from the source in its provenance marker, not the registry. To change sources, re-run `niwa init` (see the migration section below). |
 | Same-URL upgrade (legacy working tree, URL unchanged) | Apply lazy-converts to a snapshot in place with a one-time `note:` notice. No `--force` required. |
 
 ## Migration from standalone `dot-niwa`
@@ -366,21 +366,34 @@ config into the brain repo:
    `LICENSE`, `.gitignore` (or fold useful bits into the brain
    repo's existing equivalents). Commit and push.
 2. Announce: "the workspace config now lives at
-   `org/brain-repo:.niwa` — run `niwa config set global
-   org/brain-repo` to switch."
+   `org/brain-repo:.niwa` — re-run `niwa init` with the new `--from`
+   to switch."
 3. Each consumer's switch is independent; the standalone `dot-niwa`
    repo can stay in place for graceful overlap.
 
-Each consumer:
+Each consumer re-initializes the workspace from the new source. A
+workspace's source is the `--from` it was initialized with; there's no
+command that changes it in place. (`niwa config set global` is
+unrelated: it registers your [personal overlay](personal-overlay.md).)
 
-1. Run `niwa config set global org/brain-repo` (or edit
-   `~/.config/niwa/config.toml` directly to change the registered
-   `source_url`).
-2. Run `niwa apply`. On the first run, niwa detects the URL change
-   and refuses without `--force`. Inspect `<workspace>/.niwa/` for
-   any pending edits worth preserving.
-3. Run `niwa apply --force`. niwa atomically replaces the working
-   tree with a snapshot from the new source.
+1. Push or save anything in the current instances you want to keep.
+2. From the directory that should hold the new workspace root, run
+   `niwa init <name> --from org/brain-repo:.niwa --rebind`, using the
+   same `<name>` the workspace is registered under. `init` won't use a
+   `<name>` folder that already exists, so run it from somewhere other
+   than the old root's parent (or move the old root aside first).
+   `--rebind` moves the registry entry, and its source, to the new
+   root.
+3. Run `cd <name> && niwa create` to make an instance from the new
+   source.
+4. Remove the old workspace directory once you no longer need it;
+   niwa leaves it untouched.
+
+Editing `source_url` under `[registry.<name>]` in
+`~/.config/niwa/config.toml` doesn't switch the source. Apply then
+sees the registry and the snapshot's provenance marker disagree and
+refuses, and `niwa apply --force` gets past that check but still
+refreshes the snapshot from the source recorded in the marker.
 
 The auto-discovered workspace overlay slug also changes during this
 migration: `org/dot-niwa-overlay` → `org/.niwa-overlay`. The brain-
@@ -395,10 +408,11 @@ a one-time coordination cost; subsequent applies behave normally.
 | Surface | Purpose |
 |---------|---------|
 | `niwa init <name> --from <slug>` | Register and clone a new workspace from a source slug. |
-| `niwa config set global <slug>` | Set the personal-overlay source. |
+| `niwa init <name> --from <slug> --rebind` | Re-initialize a registered workspace from a different source in a new directory, moving its registry entry there. |
+| `niwa config set global <slug>` | Set the personal-overlay source, not a workspace source. See [personal-overlay.md](personal-overlay.md). |
 | `niwa config set default-dispatch-harness <agent>` | Set which coding agent a niwa-launched session runs as, machine-wide. Writes `[global].default_dispatch_harness` in your own `~/.config/niwa/config.toml`, never inside a snapshot. `niwa config unset default-dispatch-harness` removes it. See [codex-agent.md](codex-agent.md). |
 | `niwa apply` | Fetch the latest snapshot and re-materialize. Detects URL changes and refuses without `--force`. |
-| `niwa apply --force` | Discard the on-disk `.niwa/` and re-materialize from the registered source. Required after a registered URL change. |
+| `niwa apply --force` | Proceed past the registry/on-disk URL-mismatch check. The snapshot still refreshes from the source in its provenance marker. |
 | `niwa status` | Display the resolved source slug, the cached `resolved_commit`, and `(default branch)` annotation when no ref is pinned. |
 | `niwa reset` | Re-fetch the snapshot and reconstruct instance state. Reads the provenance marker to recover the source URL. |
 
@@ -640,7 +654,7 @@ owner/repo/
 └── README.md             # not fetched
 ```
 
-The auto-discovered personal overlay (PRD R10) follows the slug
+The auto-discovered workspace overlay (PRD R10) follows the slug
 naming convention `<owner>/<repo>-overlay` regardless of where the
 team config lived in the source. For a workspace seeded from
 `dangazineu/foo`, niwa probes for `dangazineu/foo-overlay`.
@@ -748,6 +762,7 @@ that manual review is required.
 > `[global]` and `[global.vault.*]` sections); niwa clones the
 > entire repo verbatim and reads the file. The rank-1/rank-2
 > discovery model documented above is for **workspace** sources only.
+> See [personal-overlay.md](personal-overlay.md).
 
 ## niwa plugin install {#niwa-plugin-install}
 
