@@ -69,6 +69,12 @@ type LaunchRecord struct {
 	// dispatch set the mode: resume and retask then put none back and refuse
 	// any recorded value, and with one they put exactly this value back.
 	DispatchMode string `json:"dispatch_mode,omitempty"`
+	// DispatchRole is the --dispatch-role the worker was dispatched with,
+	// "director", "manager" or "worker", and "" when it had none. Resume
+	// writes it back into the session mapping it rebuilds. omitempty keeps
+	// records written without a role, and before the field existed,
+	// byte-identical.
+	DispatchRole string `json:"dispatch_role,omitempty"`
 	// Environment is the PATH and plugin directories the worker was launched
 	// with: the caller's --environment and, under [claude] leave_user_config,
 	// the declared plugins and niwa's own. It is nil when there were none.

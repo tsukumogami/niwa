@@ -213,7 +213,7 @@ func TestSessionsListsEachSessionOnce(t *testing.T) {
 	}
 
 	// Every key a row carries is a documented one.
-	rowKeys := map[string]bool{"session": true, "exists": true, "has_instance": true, "created": true}
+	rowKeys := map[string]bool{"session": true, "exists": true, "has_instance": true, "created": true, "dispatch_role": true}
 	sessionKeys := map[string]bool{
 		"dispatch_id": true, "session_id": true, "short_id": true, "session_name": true,
 		"instance_name": true, "instance_path": true, "workspace_root": true, "agent": true,

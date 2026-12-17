@@ -124,6 +124,36 @@ func Kinds() []string {
 	}
 }
 
+// The words a niwa.session.list/v1 row's dispatch_role takes: the role the
+// session was dispatched with (niwa dispatch --dispatch-role), or
+// DispatchRoleNone for a session dispatched without one, one niwa didn't
+// dispatch, and one whose session record was written before niwa recorded
+// roles. The role is read from the session record dispatch wrote and never
+// guessed from the session's name or the sessions it dispatched.
+const (
+	DispatchRoleDirector = "director"
+	DispatchRoleManager  = "manager"
+	DispatchRoleWorker   = "worker"
+	DispatchRoleNone     = "none"
+)
+
+// DispatchRoles lists every word dispatch_role takes, the page test's
+// reference.
+func DispatchRoles() []string {
+	return []string{DispatchRoleDirector, DispatchRoleManager, DispatchRoleWorker, DispatchRoleNone}
+}
+
+// ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role
+// accepts: director, manager or worker. DispatchRoleNone is not one: it is
+// what a row says when no role was given.
+func ValidDispatchRole(r string) bool {
+	switch r {
+	case DispatchRoleDirector, DispatchRoleManager, DispatchRoleWorker:
+		return true
+	}
+	return false
+}
+
 // Session is the identity of one session, the same eight fields in every
 // document that describes a session. A field niwa doesn't know is left out,
 // never guessed or sent empty. Fill it field by field from values that passed

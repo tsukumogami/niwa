@@ -132,6 +132,12 @@ type SessionMapping struct {
 	// its lineage entry records it; "" when it has none, and for a mapping
 	// written before dispatch set it. Display-only, never read by the reaper.
 	Purpose string `json:"purpose,omitempty"`
+	// DispatchRole is the role the dispatch was given with --dispatch-role,
+	// "director", "manager" or "worker"; "" when it was given none, and for a
+	// mapping written before dispatch recorded roles. Only dispatch and
+	// resume (from the launch record) write it, so nothing the session does
+	// after launch changes it. Display-only, never read by the reaper.
+	DispatchRole string `json:"dispatch_role,omitempty"`
 	// OnReapFailures counts the on-reap runs that failed, timed out or were
 	// skipped for this session after it was removed. The mapping is kept while
 	// the count is below the limit, so a later reap runs the command again;

@@ -714,7 +714,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 		// The purpose the worker was launched with, checked above with the
 		// rest of the record's environment.
 		Purpose: rec.Env[config.DispatchPurposeEnv],
-		Created: time.Now().UTC(),
+		// The role the worker was dispatched in, from the record dispatch
+		// wrote, so a resumed session keeps it.
+		DispatchRole: rec.DispatchRole,
+		Created:      time.Now().UTC(),
 	}
 	prev, prevErr := workspace.ReadSessionMapping(root, rec.SessionID)
 	if prevErr == nil {
