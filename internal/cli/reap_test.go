@@ -37,6 +37,9 @@ func makeReapInstance(t *testing.T, workspaceRoot, name string) string {
 		InstanceName:  name,
 		Root:          dir,
 		Repos:         map[string]workspace.RepoState{},
+		// niwa records every instance's creation time; a review instance's
+		// review-head record is bound to it.
+		Created: time.Now().UTC(),
 	}
 	if err := workspace.SaveState(dir, state); err != nil {
 		t.Fatal(err)

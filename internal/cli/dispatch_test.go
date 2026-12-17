@@ -272,6 +272,9 @@ func writeMinimalInstanceState(dir string) error {
 		SchemaVersion: workspace.SchemaVersion,
 		InstanceName:  filepath.Base(dir),
 		Root:          dir,
+		// Every instance niwa creates records when it was created; the
+		// review-head record a watch stage writes is bound to it.
+		Created: time.Now().UTC(),
 	})
 }
 
