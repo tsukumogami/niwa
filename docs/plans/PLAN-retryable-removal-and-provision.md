@@ -179,14 +179,18 @@ listing; run it again with the helper releasing mid-wait and see it succeed.
 
 **Files**: `internal/cli/apply.go`, `internal/cli/create.go`, `internal/cli/instance_from_hook.go`, `internal/cli/reset.go`, `internal/cli/init.go`, `internal/cli/workspace_make.go`, `internal/cli/instance_lock.go`, `internal/cli/workspace_retry.go`
 
-### Step 3: destroy and cleanup flip to removing, delete through staging, and finish on retry
+### Step 3: destroy and cleanup flip to removing, delete clones through staging, and finish on retry
 
 **Goal**: `niwa destroy` and `niwa cleanup` call a shared `beginRemoval`
 helper in `internal/cli`, after the keep judgment and the hooks that can
 refuse and before the removal record, `claude rm` and the linked-worktree
-walk. The helper writes `lifecycle: removing`, re-judges, sweeps stale marker
-temp files and returns a `restore`. Each top-level entry is renamed into
-`.niwa/removing/` and deleted from there, `DestroyPlan.Remove` deletes the
+walk. The helper writes `lifecycle: removing`, re-judges and returns a
+`restore`. On a retry, a prelude runs first under the lock, only when the
+marker reads `removing` and before any judgment: it sweeps stale marker temp
+files, deletes `.niwa/removing/`, and finishes a linked worktree an earlier
+attempt began. Each clone and plain top-level entry is renamed into
+`.niwa/removing/` and deleted from there (linked worktrees are removed in
+place), `DestroyPlan.Remove` deletes the
 rest in the fixed order with `instance.json` last, and the failed step rides
 in `RemovalStartedError`. `niwa list` shows a half-removed leftover,
 including a directory holding nothing but an empty `.niwa/` with its lock
@@ -205,27 +209,33 @@ free, and running the command again finishes it under the same keep rules.
   fully empty directory that is deliberately not listed, and a test asserts
   it is neither listed nor removed. Cleanup exits non-zero, says it is
   incomplete, and names the failed step and what remains.
-- [ ] A stop in the middle of deleting a clone (some tracked files gone, or
-  `.git` gone) followed by a retry finishes: the retry doesn't report
-  uncommitted changes or files outside every repository for the staged
-  remains, and the directory ends gone.
+- [ ] A fixture with a clone holding a real `.git` directory is stopped in
+  the middle of deleting it (some tracked files gone, or `.git` gone), then
+  retried through `niwa destroy`, `niwa cleanup` and (in step 4) the reap
+  pass; each finishes with the directory gone, and none reports uncommitted
+  changes or files outside every repository for the remains.
 - [ ] A stop injected between the rename into staging and the delete leaves
-  the entry in `.niwa/removing/`; the retry deletes it without judging it, and
-  judges the entries still in place as before. An unpushed commit in a clone
-  that is still in place is kept on that retry, named, with no force
-  suggestion beyond the existing waiver line, and nothing is moved into
-  staging for a kept instance.
-- [ ] The staging directory and the marker temp pattern are classified as
-  generated, with no change to any keep rule for user content: a file a user
-  adds next to them is still unique.
+  the entry in `.niwa/removing/`; the retry sweeps it before any judgment,
+  without judging it, then judges the entries still in place as before. An
+  unpushed commit in a clone that is still in place is kept on that retry,
+  named, with no force suggestion beyond the existing waiver line, and nothing
+  is moved into staging for a kept instance. A sweep forced to fail stops the
+  run as incomplete before any judgment, and the next retry sweeps again.
+- [ ] When the marker doesn't read `removing` (it is `ready`, or
+  `provisioning`), a `.niwa/removing/` directory is not swept and is judged
+  like any other unknown entry.
+- [ ] A fixture with a linked worktree is stopped in the middle of its walk
+  (some files gone), and another between the tree's removal and its admin
+  directory's removal; each is retried and finishes with the directory gone,
+  the second without a scan error for a prunable worktree. A worktree whose
+  admin directory is locked is kept on the retry.
+- [ ] The marker temp pattern is classified as generated, matched by prefix,
+  with no change to any keep rule for user content: a file a user adds next
+  to it is still unique.
 - [ ] A worktree locked at a seam placed between the post-flip re-read and
   that worktree's last read-only check (the lock and admin-directory read)
   survives in place and the run reports it kept, with nothing of it in
-  staging. The retry deletes a staged worktree and a staged clone with the
-  no-follow walk only, with no re-check, including when the owning clone is
-  also staged; the staged worktree's admin directory goes with its clone, and
-  git's stale worktree record in a clone that isn't removed is pruned as
-  today.
+  staging.
 - [ ] A hook refusal, a keep, and a failed flip each delete nothing and leave
   the marker `ready`; a test fails if the flip comes after the removal
   record, `claude rm` or the worktree walk on either route.
@@ -290,7 +300,8 @@ the lock exclusively) stay.
 
 - [ ] A reap with nothing changed since the re-read removes the instance: the
   flip alone raises no diff, and a stop mid-clone then a retry finishes
-  through staging on this route too. A change under `.niwa/` between the re-read and
+  through staging and the prelude on this route too (the staged clone's
+  `.git` directory never reaches the snapshot hash or the scan). A change under `.niwa/` between the re-read and
   the flip (a helper pid record, say) keeps the unit with the same reason text
   as before, restores the marker, writes no removal record and leaves the
   directory at its own name.
@@ -333,7 +344,7 @@ and returns the mappings; destroy runs the command and then the deletion after
 keeps the mapping. A guide entry describes half-made and half-removed
 directories.
 
-**Covers**: PRD AC1 (the session part), AC13 and R7.
+**Covers**: PRD AC1 (the session part) and AC13.
 
 **Acceptance Criteria**:
 
