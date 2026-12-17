@@ -256,7 +256,7 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   have destroy run it, stop the session before destroying:
 
   ```
-  on-reap runs for session 7a920b0c at a later niwa reap, once it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
+  on-reap runs for session 7a920b0c at a later niwa reap, once it is removed; to have destroy run it, stop the session first with niwa stop 7a920b0c, then destroy
   ```
 
   `niwa destroy --workspace` removes the workspace root, and the kept mapping
