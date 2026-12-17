@@ -201,8 +201,8 @@ func TestFailedCreateRollback_ADetachedCommitKeepsTheWorktree(t *testing.T) {
 	}
 }
 
-// A script that leaves an untracked file git doesn't ignore keeps the worktree
-// too, and one that fails having changed nothing removes it.
+// A script that fails having changed nothing leaves the worktree to the
+// removal rule, which lets it go.
 func TestFailedCreateRollback_AScriptThatChangedNothingIsRolledBack(t *testing.T) {
 	f := newHookVerdictFixture(t, removalUnique)
 	rollbackScript(t, f, "exit 3")

@@ -988,6 +988,11 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    executed against the worktree, with worktree context in the env.
 	//    These are the workspace's own lifecycle scripts, not an agent's, so
 	//    no agent's gate decides whether they run.
+	if opts.BeforeWorktreeHooks != nil {
+		if err := opts.BeforeWorktreeHooks(); err != nil {
+			return nil, fmt.Errorf("recording the worktree before its hook scripts run: %w", err)
+		}
+	}
 	// The hook runner streams its scripts' output through the same scrubbing
 	// choke point setup scripts use. It did not before: it piped cmd.Stdout
 	// straight to the writer with no redactor at all, on these same surfaces,
@@ -996,11 +1001,6 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// the only unscrubbed subprocess output in niwa -- was already false, at
 	// the exact call site this feature inserts beside. Routing it through here
 	// is what makes that decision true rather than preserved.
-	if opts.BeforeWorktreeHooks != nil {
-		if err := opts.BeforeWorktreeHooks(); err != nil {
-			return nil, fmt.Errorf("recording the worktree before its hook scripts run: %w", err)
-		}
-	}
 	hookRed := opts.Redactor
 	if hookRed == nil {
 		hookRed = worktreeRedactor(cfg, filepath.Join(instanceRoot, group, repo), repo, opts.GlobalEnvOutput)
