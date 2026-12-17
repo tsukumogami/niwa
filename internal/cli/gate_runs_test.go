@@ -196,6 +196,28 @@ func TestGateHookRunLookupEnvMovesRepo(t *testing.T) {
 		"env --chdir=/elsewhere/B gh workflow run publish.yml",
 		"env -i gh run rerun 123 -R o/r",
 		"env -u HOME gh run rerun 123 -R o/r",
+		// Arithmetic writes a name as surely as an assignment does; a
+		// relative HOME works too.
+		"((HOME=1)); gh run rerun 123 -R o/r",
+		"let HOME=1; gh run rerun 123 -R o/r",
+		": $((HOME=1)); gh run rerun 123 -R o/r",
+		// GNU env takes any unambiguous prefix of a long option, so any
+		// option but NAME=value names no repository.
+		"env --ch=/elsewhere/B gh workflow run publish.yml",
+		"env --ign gh run rerun 123 -R o/r",
+		"env --uns=HOME gh run rerun 123 -R o/r",
+		"env -0 gh run rerun 123 -R o/r",
+		// A wrapper that switches user changes HOME and gh's config with it,
+		// and may change the directory.
+		"sudo gh run rerun 123 -R o/r",
+		"sudo -D /elsewhere/B gh workflow run publish.yml",
+		"sudo -u other gh run rerun 123 -R o/r",
+		"doas gh run rerun 123 -R o/r",
+		"su -c 'gh run rerun 123 -R o/r' other",
+		// runuser and pkexec aren't read as wrappers, so these pass today;
+		// they hold a later model of them to the same rule.
+		"runuser -u other -- gh run rerun 123 -R o/r",
+		"pkexec gh run rerun 123 -R o/r",
 	} {
 		resetGHCalls(t)
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
@@ -229,8 +251,12 @@ func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 // release-workflow mapped to deny, an undispatched session is asked about an
 // unresolved re-run but refused a release one, so a line that is asked
 // already must still be looked up.
+// The instance holds no authority record and the session no mapping, so it
+// carries no dispatch marker: unresolved and issue-close are both asked.
 func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
-	inst := gateTableWorkspace(t, "\n[gate.operations]\nrelease-workflow = \"deny\"\n")
+	gateTestEnv(t)
+	w := newShowWorkspace(t, checkPolicy+"\n[gate.operations]\nrelease-workflow = \"deny\"\n")
+	inst := w.instance(t, "ws-1")
 	stubRunGH(t, ".github/workflows/prepare-release.yml", "Release", 0)
 	const c = "gh run rerun 123 -R o/r && gh issue close 1 -R o/r"
 	resetGHCalls(t)
