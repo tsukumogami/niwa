@@ -236,3 +236,57 @@ func TestCleanupContinuedReviewHoldingOnlyTheNewHeadIsRemoved(t *testing.T) {
 		t.Errorf("instance should be removed; Stat err = %v", err)
 	}
 }
+
+// A running session is refused and named before the hand refusal's union of
+// held items is read: an instance holding both answers with the session.
+func TestRunDestroy_RunningSessionIsRefusedBeforeTheHeldItems(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha"})
+	instance := filepath.Join(root, "alpha")
+	mapNamedSession(t, root, ownerSID, instance, "fix-thing")
+	writeTestFile(t, filepath.Join(instance, "notes.txt"), "mine\n")
+	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	installFakeClaudeSessions(t, &fake)
+	chdirTo(t, root)
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+
+	err := runDestroy(destroyCmd, []string{"alpha"})
+	if err == nil {
+		t.Fatal("destroy went ahead with a running session")
+	}
+	var he *handRefusalError
+	if errors.As(err, &he) {
+		t.Fatalf("the held items were judged before the running session:\n%v", err)
+	}
+	if out := stderr.String() + err.Error(); !strings.Contains(out, "Claude session 11111111 (fix-thing) is still running") {
+		t.Errorf("the refusal doesn't name the session:\n%s", out)
+	}
+	if strings.Contains(stderr.String(), "outside check") {
+		t.Errorf("the held items were listed beside the running session:\n%s", stderr.String())
+	}
+	assertInstancesExist(t, root, "alpha")
+}
+
+// And cleanup refuses a session the listing shows running, naming it, before
+// it reads the instance.
+func TestCleanupRunningSessionIsRefusedBeforeTheHeldItems(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	writeTestFile(t, filepath.Join(f.inst, "notes.txt"), "mine\n")
+
+	_, _, err := f.run(t, tgtAlpha.sessionID)
+	if err == nil {
+		t.Fatal("cleanup went ahead with a running session")
+	}
+	var he *handRefusalError
+	if errors.As(err, &he) {
+		t.Fatalf("the held items were judged before the running session:\n%v", err)
+	}
+	if !strings.Contains(err.Error(), tgtAlpha.sessionID) || !strings.Contains(err.Error(), "still running") {
+		t.Errorf("the refusal doesn't name the running session: %v", err)
+	}
+	if _, err := os.Stat(f.inst); err != nil {
+		t.Errorf("instance should still exist: %v", err)
+	}
+}

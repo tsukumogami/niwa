@@ -447,3 +447,49 @@ func TestRowStatesAreReadApartFromReasons(t *testing.T) {
 		t.Fatalf("the row-state section doesn't list %q", RowOK)
 	}
 }
+
+// pageRowStarting is the page's table row whose first cell is the backticked
+// word, among those that also contain with.
+func pageRowStarting(page, word, with string) (string, bool) {
+	for _, l := range strings.Split(page, "\n") {
+		if strings.HasPrefix(l, "| `"+word+"` |") && strings.Contains(l, with) {
+			return l, true
+		}
+	}
+	return "", false
+}
+
+// The held loss's check, evidence and paths are each documented in a row that
+// says they appear only on a held loss.
+func TestPageDocumentsTheHeldLossFields(t *testing.T) {
+	page := readPage(t)
+	loss := reflect.TypeOf(Loss{})
+	for _, name := range []string{"Check", "Evidence", "Paths"} {
+		f, ok := loss.FieldByName(name)
+		if !ok {
+			t.Fatalf("Loss has no field %s", name)
+		}
+		word := strings.Split(f.Tag.Get("json"), ",")[0]
+		if _, ok := pageRowStarting(page, word, "Only on a `held` loss"); !ok {
+			t.Errorf("the page has no row for `%s` saying it is only on a `held` loss", word)
+		}
+	}
+	if !strings.Contains(page, "| `held` |") {
+		t.Error("the page's loss kinds don't list `held`")
+	}
+}
+
+// The removal record's waived member is documented, with each field of a
+// waived item named in its row.
+func TestPageDocumentsTheRemovalRecordsWaivedField(t *testing.T) {
+	page := readPage(t)
+	row, ok := pageRowStarting(page, "waived", "")
+	if !ok {
+		t.Fatal("the page has no row for the removal record's `waived` member")
+	}
+	for _, word := range jsonFields(reflect.TypeOf(Waived{})) {
+		if !strings.Contains(row, "`"+word+"`") {
+			t.Errorf("the `waived` row doesn't name its `%s` field:\n%s", word, row)
+		}
+	}
+}
