@@ -849,9 +849,10 @@ func MoveSessionState(ctx context.Context, root, fromID, toID, holder string) er
 	return nil
 }
 
-// RemoveSessionState removes sessionID's state file and its lock file, for a
-// session that was reaped or destroyed. A file that is already gone is no
-// error, and a symlink in either place is removed, never followed.
+// RemoveSessionState removes sessionID's state file, its lock file and its
+// wake-authority marker (MarkWakeAuthority), for a session that was reaped
+// or destroyed. A file that is already gone is no error, and a symlink in
+// any of those places is removed, never followed.
 func RemoveSessionState(root, sessionID string) error {
 	path, err := SessionStatePath(root, sessionID)
 	if err != nil {
@@ -861,7 +862,11 @@ func RemoveSessionState(root, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{path, lockPath} {
+	markerPath, err := WakeAuthorityPath(root, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{path, lockPath, markerPath} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

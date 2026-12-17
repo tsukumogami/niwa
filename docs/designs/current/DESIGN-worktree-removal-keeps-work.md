@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   Four removals of one session worktree (destroy, the WorktreeRemove and
   SubagentStop teardowns, and the failed-WorktreeCreate rollback) guard the
@@ -47,7 +47,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 

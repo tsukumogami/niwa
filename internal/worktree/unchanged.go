@@ -433,3 +433,115 @@ func ListIgnoredFiles(ctx context.Context, worktreePath string, gitInvoker GitIn
 	sort.Strings(files)
 	return files, nil
 }
+
+// deletedFingerprint is the fingerprint FingerprintWorktree records for a
+// path git's status lists but that no longer exists, such as a tracked file
+// a script deleted.
+const deletedFingerprint = "deleted"
+
+// WorktreeFingerprint is what a worktree held at one moment: every
+// git-ignored file, as IgnoredFingerprints records them, plus every path
+// `git status` reports (modified, deleted, staged and untracked files) with
+// the same kind of content fingerprint. A path git reports that is gone is
+// recorded as "deleted". It lives in memory only: the failed-setup rollback
+// compares two of them to learn whether anything was written between them.
+type WorktreeFingerprint struct {
+	Files map[string]string
+}
+
+// FingerprintWorktree fingerprints a worktree's ignored files and its status
+// entries; see WorktreeFingerprint. Status is read NUL-separated, so a name
+// with a newline or a quote is read whole, and a rename or copy entry's
+// second path is read too. A status path that no longer exists is recorded
+// with a deleted marker rather than failing the fingerprint, so a deletion
+// is a difference and not an error. Any other read failure is an error,
+// which callers treat as "can't tell".
+func FingerprintWorktree(ctx context.Context, worktreePath string, gitInvoker GitInvoker) (WorktreeFingerprint, error) {
+	ignored, err := FingerprintIgnoredFiles(ctx, worktreePath, gitInvoker)
+	if err != nil {
+		return WorktreeFingerprint{}, err
+	}
+	files := ignored.Files
+	out, err := gitInvoker.CommandContext(ctx, "-C", worktreePath, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+	if err != nil {
+		return WorktreeFingerprint{}, fmt.Errorf("listing the status of %s: %w", worktreePath, err)
+	}
+	entries := strings.Split(string(out), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if e == "" {
+			continue
+		}
+		if len(e) < 4 || e[2] != ' ' {
+			return WorktreeFingerprint{}, fmt.Errorf("reading the status of %s: unexpected entry %q", worktreePath, e)
+		}
+		paths := []string{e[3:]}
+		if e[0] == 'R' || e[0] == 'C' || e[1] == 'R' || e[1] == 'C' {
+			// A rename or copy is followed by its source path.
+			if i+1 < len(entries) && entries[i+1] != "" {
+				i++
+				paths = append(paths, entries[i])
+			}
+		}
+		for _, p := range paths {
+			p = strings.TrimSuffix(p, "/")
+			fp, err := fingerprintFile(ctx, filepath.Join(worktreePath, filepath.FromSlash(p)))
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				fp = deletedFingerprint
+			case err != nil:
+				return WorktreeFingerprint{}, err
+			}
+			files[p] = fp
+		}
+	}
+	return WorktreeFingerprint{Files: files}, nil
+}
+
+// FingerprintDiff is how a later fingerprint differs from an earlier one,
+// each list sorted: paths the later one has and the earlier doesn't, paths
+// only the earlier one has, and paths in both with different fingerprints.
+type FingerprintDiff struct {
+	Added, Removed, Changed []string
+}
+
+// Empty reports whether the two fingerprints were the same.
+func (d FingerprintDiff) Empty() bool {
+	return len(d.Added)+len(d.Removed)+len(d.Changed) == 0
+}
+
+// First is the first differing path in sorted order, "" when there is none.
+func (d FingerprintDiff) First() string {
+	all := make([]string, 0, len(d.Added)+len(d.Removed)+len(d.Changed))
+	all = append(all, d.Added...)
+	all = append(all, d.Removed...)
+	all = append(all, d.Changed...)
+	if len(all) == 0 {
+		return ""
+	}
+	sort.Strings(all)
+	return all[0]
+}
+
+// Diff compares f, the earlier fingerprint, with now.
+func (f WorktreeFingerprint) Diff(now WorktreeFingerprint) FingerprintDiff {
+	var d FingerprintDiff
+	for p, was := range f.Files {
+		is, ok := now.Files[p]
+		switch {
+		case !ok:
+			d.Removed = append(d.Removed, p)
+		case is != was:
+			d.Changed = append(d.Changed, p)
+		}
+	}
+	for p := range now.Files {
+		if _, ok := f.Files[p]; !ok {
+			d.Added = append(d.Added, p)
+		}
+	}
+	sort.Strings(d.Added)
+	sort.Strings(d.Removed)
+	sort.Strings(d.Changed)
+	return d
+}
