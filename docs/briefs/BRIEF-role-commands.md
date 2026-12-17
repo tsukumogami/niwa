@@ -165,7 +165,7 @@ holds.
 - Which exact re-apply command lines a role may list. The PRD records the
   decision, and the design has to show such a role stays bounded (it re-applies
   only config already on disk, which changes only through reviewed merges);
-  where it can't, re-applying stays behind a grant and the correspondent journey
+  where it can't, re-applying stays behind a grant and the host correspondent
   uses that grant.
 
 None of these questions block the brief.
