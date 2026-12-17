@@ -41,7 +41,7 @@ tombstone keeps, the incomplete-cleanup report, the removal sequence in
 those places and can start now. Steps 3 to 5 change those places, so they
 start after that work has merged.
 
-Every test in the plan runs against a scratch workspace root with `HOME` (or
+PRD AC10 is met by the design itself. Every test in the plan runs against a scratch workspace root with `HOME` (or
 the lock-directory seam) set to a temp directory and the on-reap command and
 `claude rm` seams stubbed, so nothing touches real sessions or `~/.niwa`.
 
@@ -144,11 +144,13 @@ each refuse with a message that says why, and no file is written.
 
 **Acceptance Criteria**:
 
-- [ ] With the instance lock held by a test helper, an apply, a create into
-  the directory and a workspace retry each wait, then refuse with a message
+- [ ] With the instance lock held by a test helper, an apply, a create of a claimed
+  name and a workspace retry each wait, then refuse with a message
   that the instance is busy (removal or apply in progress) after the wait
   elapses, and the directory has no new file afterwards. When the marker says
   `removing`, the message names the removal.
+- [ ] A test shows the apply's wait is bounded: with the lock held for good,
+  the apply returns its refusal within the wait limit and doesn't hang.
 - [ ] If the helper releases the lock during the wait, the apply goes ahead
   and succeeds.
 - [ ] An apply and a workspace retry on a `provisioning` or `removing` marker
@@ -216,10 +218,14 @@ free, and running the command again finishes it under the same keep rules.
 - [ ] The staging directory and the marker temp pattern are classified as
   generated, with no change to any keep rule for user content: a file a user
   adds next to them is still unique.
-- [ ] A worktree locked after the judgment and before its move into staging
+- [ ] A worktree locked at a seam placed between the post-flip re-read and
+  that worktree's last read-only check (the lock and admin-directory read)
   survives in place and the run reports it kept, with nothing of it in
-  staging. A worktree already in staging that is then locked is not deleted
-  by the retry: it stays, reported as kept.
+  staging. The retry deletes a staged worktree and a staged clone with the
+  no-follow walk only, with no re-check, including when the owning clone is
+  also staged; the staged worktree's admin directory goes with its clone, and
+  git's stale worktree record in a clone that isn't removed is pruned as
+  today.
 - [ ] A hook refusal, a keep, and a failed flip each delete nothing and leave
   the marker `ready`; a test fails if the flip comes after the removal
   record, `claude rm` or the worktree walk on either route.
@@ -247,8 +253,9 @@ free, and running the command again finishes it under the same keep rules.
 - [ ] The removal record is taken back whenever nothing was removed and stays
   once the worktree walk has begun, as today. The test files of the three
   earlier keep-rule designs pass with no edits; tests that assert call order
-  or mechanics this step changes are rewritten to the flip and staging, with
-  the same keep outcomes. A diff shows the answer-kind types and their JSON
+  or mechanics this step changes live in the removal-order and reap test
+  files, not in those, and are rewritten to the flip and staging with the
+  same keep outcomes. A diff shows the answer-kind types and their JSON
   golden files unchanged.
 - [ ] Tests set `HOME` to a temp directory and stub the on-reap command and
   `claude rm`.
@@ -263,7 +270,7 @@ scratch root.
 
 **Blocked by**: the removal-answer (refusal-kinds) work in niwa, scoped in #1159; this step starts once that work's code is on main.
 
-**Files**: `internal/cli/removal_begin.go`, `internal/cli/destroy.go`, `internal/cli/cleanup.go`, `internal/cli/cleanup_aside.go`, `internal/cli/list.go`, `internal/workspace/destroy.go`, `internal/workspace/state.go`, `internal/removal/outside.go`
+**Files**: `internal/cli/removal_begin.go`, `internal/cli/destroy.go`, `internal/cli/cleanup.go`, `internal/cli/cleanup_aside.go`, `internal/cli/list.go`, `internal/workspace/destroy.go`, `internal/workspace/state.go`, `internal/removal/outside.go`, `internal/cli/destroy_worktrees.go`, `internal/removal/rmtree.go`
 
 ### Step 4: the reap pass uses the same order and stops renaming aside
 
@@ -277,7 +284,7 @@ finishes the empty-`.niwa/` leftover. The rename, `renameBack` and
 `UntombstoneInstance`, the lock function and `recoverTombstones` (which takes
 the lock exclusively) stay.
 
-**Covers**: PRD AC2 and AC8 on the reap route, with AC11 and AC12.
+**Covers**: PRD AC2, AC8 and AC14 on the reap route, with AC11 and AC12.
 
 **Acceptance Criteria**:
 
@@ -302,7 +309,8 @@ the lock exclusively) stay.
 - [ ] The reap pass gives the same keep outcomes (same reasons, same kept
   set) as before for every case the earlier keep-rule designs cover, and
   those designs' test files pass with no edits. Tests that assert rename or
-  tombstone mechanics are rewritten to the flip and the post-flip check. The
+  tombstone mechanics live in the reap test files, not in the earlier
+  designs' test files, and are rewritten to the flip and the post-flip check. The
   answer-kind types and JSON golden files are unchanged.
 - [ ] Tests set `HOME` to a temp directory and stub the on-reap command,
   `claude rm` and the tombstone seams.
