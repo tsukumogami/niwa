@@ -217,21 +217,36 @@ func TestStopAKeylessManagerStopsItsOwnWorker(t *testing.T) {
 	}
 }
 
-// An idle worker its manager stops is left as a coordinator reads a
-// finished job: its job state reads done or stopped and the listing shows no
-// process. Its instance and session record stay, since a stop isn't a
-// cleanup.
-func TestStopAKeylessManagersIdleWorkerIsLeftFinished(t *testing.T) {
+// A running worker its manager stops is left as a coordinator reads a
+// finished job: Claude Code's stop marks its job state stopped and the
+// listing shows no process. Its instance and session record stay, since a
+// stop isn't a cleanup.
+func TestStopAKeylessManagersWorkerIsLeftFinished(t *testing.T) {
 	f := stopLineageFixture(t)
 	makeCleanupInstance(t, filepath.Join(f.root, tgtAlpha.instanceName))
-	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
+	if js, err := readJobStateChecked(f.jobs, tgtAlpha.sessionID); err != nil || js.State != "working" {
+		t.Fatalf("job state before the stop = %+v, %v; want a running job", js, err)
+	}
+	// The stub stands in for claude stop, which marks the job stopped.
+	inner := stopSessionFunc
+	t.Cleanup(func() { stopSessionFunc = inner })
+	stopSessionFunc = func(ctx context.Context, short string) error {
+		if err := inner(ctx, short); err != nil {
+			return err
+		}
+		f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobStopped))
+		return nil
+	}
 	asKeylessClaude(t, lineageManagerA)
 	if out, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
-		t.Fatalf("manager A couldn't stop its own idle worker: %v\n%s", err, out)
+		t.Fatalf("manager A couldn't stop its own worker: %v\n%s", err, out)
+	}
+	if len(f.stops) != 1 {
+		t.Fatalf("claude stop ran %v; want one stop", f.stops)
 	}
 	js, err := readJobStateChecked(f.jobs, tgtAlpha.sessionID)
-	if err != nil || (js.State != "done" && js.State != "stopped") {
-		t.Fatalf("job state after the stop = %+v, %v; want done or stopped", js, err)
+	if err != nil || js.State != "stopped" {
+		t.Fatalf("job state after the stop = %+v, %v; want stopped", js, err)
 	}
 	rows, _ := listClaudeSessionsFunc(context.Background())
 	for _, r := range rows {
