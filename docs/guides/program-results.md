@@ -665,7 +665,7 @@ Each `losses` entry:
 | `stash` | Stash entries |
 | `detached` | A detached HEAD with commits no local branch holds, which fail the same check a branch gets |
 | `external-wt` | A linked worktree outside the instance. Its files survive, but the repository's record of it goes with the instance |
-| `held` | Only in a refusal from `niwa destroy`: a check of the removal rule that `niwa reap` makes too keeps the instance, for work the scan doesn't read (a local tag, an ignored file the workspace marks unique, a file outside every repository, an edit an index flag hides, a commit of a reviewer's in a pull request's clone) or for a record or hold marker. `check`, `evidence` and `paths` say which and what |
+| `held` | Only in a refusal from `niwa destroy` or `niwa cleanup`: a check of the removal rule that `niwa reap` makes too keeps the instance, for work the scan doesn't read (a local tag, an ignored file the workspace marks unique, a file outside every repository, an edit an index flag hides, a commit of a reviewer's in a pull request's clone) or for a record or hold marker. `check`, `evidence` and `paths` say which and what |
 
 `--discard-unpushed` is a yes for whatever the scan finds at the time of the
 call, not only for the losses an earlier refusal listed: work committed
@@ -1275,6 +1275,7 @@ Each removal:
 | `removed_at` | When the removal ran (RFC 3339, UTC) |
 | `instance` | The instance it removed from |
 | `released` | Every item a release let go there, in the released shape with one more field, `released_by`: `person`, `agent` or `unknown`, the kind of caller who recorded the release |
+| `waived` | Left out when there is none. Every item a forced removal let go (`niwa destroy --force` or `niwa cleanup --discard-unpushed`): `check`, the removal rule's check name (`hold`, `records`, `repository` or `outside`; the scan's findings are listed under `repository`), `evidence`, what the check saw, the text `niwa reap` prints for the same keep after `<check> check: `, and `paths`, the paths it names relative to the instance, left out when it names none. Each one was also printed as a `waived <check> check: <evidence>` line on standard error. The record is written after the last read and before the first deletion, so it is on disk even when the removal then fails |
 
 Removal records are kept for 30 days. With an instance argument the log
 holds that instance's records only.

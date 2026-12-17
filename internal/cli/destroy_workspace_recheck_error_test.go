@@ -46,6 +46,15 @@ func workspaceWorktreeInstance(t *testing.T, root, name, wt string) (string, str
 // fails. It returns the log's path.
 func breakConfigGitWrapper(t *testing.T, at, config string) string {
 	t.Helper()
+	return breakConfigGitWrapperOn(t, at, config, 2)
+}
+
+// breakConfigGitWrapperOn is breakConfigGitWrapper breaking the
+// configuration at the nth porcelain v2 status in the worktree instead of
+// the second: cleanup's removal rule reads a status there between the scan's
+// and the recheck's.
+func breakConfigGitWrapperOn(t *testing.T, at, config string, nth int) string {
+	t.Helper()
 	real := realGit(t)
 	dir := canonicalTempDir(t)
 	scratch := canonicalTempDir(t)
@@ -67,14 +76,14 @@ case "$wt" in
 		n=$(cat '%s' 2>/dev/null || echo 0)
 		n=$((n + 1))
 		echo "$n" > '%s'
-		if [ "$n" = 2 ]; then
+		if [ "$n" = %d ]; then
 			printf '[[[ not a config line\n' >> '%s'
 		fi
 	fi
 	;;
 esac
 exec '%s' "$@"
-`, log, at, counter, counter, config, real)
+`, log, at, counter, counter, nth, config, real)
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
