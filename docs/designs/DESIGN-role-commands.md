@@ -9,7 +9,8 @@ problem: |
   Binding, a source for that list in undispatched sessions (a protected
   machine assignment), overlay roles bounded by a base-only liftable list,
   and a help-form read that never asks, all without widening any deny rule or
-  giving a role a path to run `niwa apply`.
+  giving a role a path to run `niwa apply` or any niwa command that
+  runs the same pipeline.
 upstream: docs/prds/PRD-role-commands.md
 ---
 
@@ -61,7 +62,7 @@ Five technical problems follow from the PRD:
    rule. In a compound line each command is decided on its own and the most
    restrictive verdict wins (R4 to R6).
 3. **Load-time filtering.** At load, an entry that a deny rule covers, an entry
-   that is any `niwa apply` form, or an entry holding shell syntax is refused
+   that is a `niwa apply` form, or an entry holding shell syntax is refused
    with an error naming the role and the command. An entry no ask or authority
    rule covers is dropped with a warning. The rest of the policy still loads
    (R1, R7 to R9). Role commands then resolve from the current config on every
@@ -92,7 +93,8 @@ Five technical problems follow from the PRD:
 re-fetches the workspace config, the overlay and the personal global config
 from their remotes and runs `scripts/setup/*` from repo working trees that
 gate-write doesn't protect. A session could plant a setup script and run a
-lifted apply to execute it.
+lifted apply to execute it. `niwa create`, `niwa init` and `niwa reset` run the
+same pipeline, so the design refuses them too.
 
 ## Decision Drivers
 
@@ -149,7 +151,13 @@ reason naming the entry; no match falls back to today's verdict. `RoleMatch`
 lives beside `MatchCommand` but shares none of its comparison rules: the
 command word must be bare (no `/`), the word count must be equal, each word
 must be equal byte for byte, `Assigns` must be empty, `Via` must be empty, and
-no word may be non-literal. Deny matches, built-in deny matches, operation
+no word may be non-literal (a word `shellops` marks as `NonLiteral`: an
+expansion, a glob, or words `xargs` adds). The line around the command is pinned
+too: a role entry never matches when the same line defines a shell function or
+alias, assigns or exports `PATH`, runs `hash`, `source` or `.`, or changes
+directory before the command, since each of those changes what a bare command
+name runs. A "possible" match below means a `MatchCommand` match reached only
+through a glob word, which the gate already treats as unresolved. Deny matches, built-in deny matches, operation
 items from `opItem`, possible (glob) matches and unresolved items never get
 the closure, so R4 holds by construction. When the same command matches an
 authority rule the session holds and a role entry, either allows it (R5).
@@ -191,8 +199,9 @@ to the current directory, resolves (symlinks followed, as `FindInstance` does)
 to the instance root (R14). An entry matches when its `instance`, resolved the
 same way, equals that root; its `instance_created` equals the `created` time in
 the instance's `.niwa/instance.json`, compared as a time; and its `host` equals
-the machine identity: `kern.uuid` read through `sysctl` on macOS (a system
-call, no process), `/etc/machine-id` on Linux. Any other platform, or a failed
+the machine identity: the host UUID from the `gethostuuid` system call on macOS
+(the hardware platform UUID, stable across OS updates; no process),
+`/etc/machine-id` on Linux. Any other platform, or a failed
 read, gives no identity and so no match (R15). The instance file and the
 machine identity are read only after an entry's `instance` has matched, so no
 other gate call pays for them. `niwa authority check` prints the machine
@@ -206,6 +215,10 @@ entry. Matching entries give their roles' commands and never their authorities
 worktree sessions and re-created instances. Rejected.
 
 **`os.Hostname` as the host.** On macOS it changes with the network. Rejected.
+
+**`kern.uuid` through `sysctl` on macOS.** It identifies the kernel build, so
+it is shared by machines on the same release and changes on OS updates.
+Rejected.
 
 **A host id file niwa generates under `~/.niwa`.** A synced home directory
 carries it to another machine, which defeats the host check. Rejected.
@@ -234,7 +247,16 @@ The authority validator that builds `Policy.Roles` produces, for each role, its
 authorities, its filtered commands and its source layer, plus a list of load
 diagnostics (severity, layer, role, command, reason). The base raw layer gains
 `role_liftable`; the overlay raw layer gains `Roles`, and the tombstone warning
-goes. A name collision drops the overlay role whole with a warning. Coverage is
+goes. A name collision drops the overlay role whole with a warning. Entry words
+must match the allowlist `[A-Za-z0-9._,:=@/+-]+` and must not start with `~` or
+`#`; anything else is refused as shell syntax. The refused niwa commands are
+found by capability, not by name: every niwa cobra command whose run reaches
+the apply pipeline (the code that fetches workspace, overlay or personal
+config, or runs repo setup scripts) carries an annotation, and a test walks the
+tree and fails when a command that reaches the pipeline lacks it. Today that
+is `apply`, `create`, `init` and `reset`. An entry is refused when its command
+word, compared without case, is `niwa` and any later word, compared without
+case, names an annotated command. Coverage is
 tested by running `MatchCommand` on the entry's words as a literal command, so
 "covers" means exactly "the rule would match this line". Diagnostics go to the
 load-time report and never make the load fail. Dispatch, `CurrentGrant`, the
@@ -243,8 +265,11 @@ path sees an unfiltered overlay entry.
 
 #### Alternatives Considered
 
-**Filter at decision time.** Every gate call repeats the work, and explain and
-check need their own copies. Rejected.
+**Filter where each consumer reads roles.** Dispatch, the gate, `niwa
+authority check` and `niwa gate explain` would each need their own copy of the
+filter, and any one of them missing a check would see an unfiltered overlay
+entry. Both options run on every gate call, since the policy is loaded per
+call; the difference is one implementation instead of four. Rejected.
 
 **Fail the policy on a bad entry.** One bad line would make every gated call
 fail closed. Rejected.
@@ -269,10 +294,14 @@ subcommand path, its flags, which take a value, and whether it defines
 `--dry-run`. A `HelpForm` check in `commandItems` runs where an ask or
 authority match would ask. For a `niwa` command it walks the words to the
 subcommand path, honoring flags that take values, and accepts `--help`, `-h`,
-or that subcommand's `--dry-run` as a literal word before any `--`. For any
-other tool it accepts only `--help`, and only when every word before it is a
-literal word that doesn't start with `-`. Deny matches, operation items and
-unresolved items are untouched (R27).
+or that subcommand's `--dry-run` as a literal word before any `--` (the bare
+word only: `--dry-run=false` and `--help=x` don't count). For any other tool it
+accepts only `--help`, and only as the single word after the command word, as
+in `claude --help`. That is narrower than PRD R28 allows, on purpose: after a
+positional word, a launcher such as `docker run img`, `python x.py` or `make
+target` passes `--help` to the program it starts instead of reading it, so the
+command would run unasked. Deny matches, operation items and unresolved items
+are untouched (R27).
 
 #### Alternatives Considered
 
@@ -281,6 +310,10 @@ widens by a config edit. Rejected.
 
 **Trust `--help` and `-h` anywhere.** `-h` means other things for many tools,
 and a flag value of `--help` would pass. Rejected.
+
+**`--help` after any literal positional words, for other tools.** This is the
+widest reading of PRD R28, and it lets `docker run img --help` or `python
+evil.py --help` run unasked. Rejected.
 
 ### Decision 5: Protecting the machine config under `XDG_CONFIG_HOME`
 
@@ -306,7 +339,7 @@ unprotected. Rejected.
 
 ## Decision Outcome
 
-The four decisions fit together around one resolved role set. At policy load,
+The five decisions fit together around one resolved role set. At policy load,
 the authority validator merges base and overlay roles, applies the
 `role_liftable` filter and the deny, apply, syntax and coverage checks, and
 records every refusal as a diagnostic instead of failing the load. A session's
@@ -318,8 +351,10 @@ and authority matches, through an exact matcher that refuses paths,
 assignments, wrappers and run-time words, so deny rules, operation asks and
 the unresolved rule never see a role. Help and dry-run forms are recognized at
 the same point from niwa's own command tree, independent of roles, and can
-ship first. `niwa apply` never appears in a resolved role, because the load
-check refuses every entry that names it.
+ship first. No niwa command that reaches the apply pipeline appears in a
+resolved role, because the load check refuses every entry that names one. And
+the machine config that grants machine roles is protected at the path niwa
+reads it from, including under `XDG_CONFIG_HOME`.
 
 ## Solution Architecture
 
@@ -356,12 +391,15 @@ keeps its current behavior.
   `machineid_linux.go` reading `/etc/machine-id`, a stub elsewhere); and
   `MachineRoles(found, launchDir, cfg, policy)`.
 - **Binding (`internal/gate/decide.go`, `internal/cli/gate.go`).** `Binding`
-  gains `RoleCommands []RoleCommand` and `Roles []HeldRole`. `bind()` fills them
+  gains `RoleCommands []RoleCommand` and `Roles []HeldRole` (a role name and its
+  source, kept even when the role lifts nothing, for reporting). `bind()` fills them
   from `CurrentGrant` for a bound session, or from `MachineRoles` for a
   not-dispatched session with no marker.
 - **Dispatch cap (`internal/authority/check.go`).** `CapByDispatcher` refuses
   a requested role the dispatcher doesn't hold, naming it, when the dispatcher
-  is itself a dispatched session.
+  is itself a dispatched session. An undispatched dispatcher, with or without
+  machine roles, is not limited by this rule (PRD R12) and keeps today's
+  authority cap.
 - **Gate-write protection (`internal/gate/protect.go`).** `PathEnv` gains the
   resolved niwa config directory (`config.GlobalConfigDir()`, which honors
   `XDG_CONFIG_HOME`), and `newAnchors` protects it beside `~/.config/niwa`.
@@ -393,11 +431,28 @@ type RoleDiagnostic struct {
     Layer    string
     Role     string
     Command  string
-    Reason   string // "deny-covered", "niwa-apply", "shell-syntax",
-                    // "uncovered", "not-liftable", "base-role-redefined",
-                    // "role-liftable-in-overlay", "unknown-role"
+    Reason   string // see the table below
+}
+
+// internal/gate
+type FlagTable map[string]FlagSpec // keyed by subcommand path, such as "apply"
+type FlagSpec struct {
+    TakesValue map[string]bool // long and short flag names
+    DryRun     bool            // the subcommand defines --dry-run
 }
 ```
+
+| Reason | Severity |
+|--------|----------|
+| `deny-covered` | error |
+| `apply-pipeline` | error |
+| `shell-syntax` | error |
+| `uncovered` | warning |
+| `not-liftable` | warning |
+| `base-role-redefined` | warning |
+| `role-liftable-in-overlay` | warning |
+| `unknown-role` | warning |
+| `instance-roles-invalid` | warning |
 
 `Policy.Roles` keeps its current authority map for existing callers, and
 `Policy.ResolvedRoles` and `Policy.RoleDiagnostics` are added beside it.
@@ -408,10 +463,10 @@ Config shapes:
 # workspace.toml (base)
 [authority.roles.upkeep]
 authorities = []
-commands = ["claude plugin list", "claude plugin marketplace update"]
+commands = ["claude plugin list", "gh pr checks"]
 
 [gate.commands]
-role_liftable = ["claude mcp list"]
+role_liftable = ["gh run list"]
 
 # ~/.config/niwa/config.toml (machine)
 [[instance_roles]]
@@ -430,12 +485,13 @@ source, commands}` and a `machine` object with `identity` and
 1. `loadPolicyLayers` reads the base config, the overlay and the machine
    config as today. The gate command policy is merged first.
 2. The role resolver walks base roles, then overlay roles. For each entry it
-   refuses shell syntax, any `niwa ... apply ...` form and deny coverage
+   refuses shell syntax, any niwa apply-pipeline command and deny coverage
    (declared or built in) with an error; for overlay entries it then requires
    an exact `role_liftable` match; it drops entries no ask or authority rule
    covers with a warning. `role_liftable` entries get the deny and apply checks
-   too. Diagnostics are printed by `niwa apply`, `niwa authority policy` and
-   `niwa gate explain`, and listed by `niwa authority policy`.
+   too. Diagnostics are printed on stderr by `niwa apply`, `niwa authority
+   policy` and `niwa gate explain`, and `niwa authority policy` also lists them
+   in its output.
 3. On a gate call, `bind()` resolves the session. A bound session's roles come
    from its record through `CurrentGrant`, each mapped to the resolved role's
    commands with source `launch record`. A not-dispatched session with no
@@ -514,63 +570,91 @@ Deliverables:
 
 This feature widens what a session can run without a person, so its risks are
 about a session, or a config change, lifting more than the owner wrote. The
-threat is a session that wants to run a gated command unasked, or an author of
-a config change that a reviewer reads less carefully than the gate trusts it.
+threats are a session that wants to run a gated command unasked, and a config
+change that a reviewer reads less carefully than the gate trusts it.
 
 **Matching too much.** A role entry could be satisfied by a command that only
 looks like it: a path to another binary named `claude`, an environment
 assignment such as `XDG_CONFIG_HOME=/tmp/x` that changes what the command
-reads, a wrapper, a `sh -c` string, or a run-time word that expands at run
-time. `RoleMatch` refuses all of these: the command word must be bare, the
-word count and every word must be equal byte for byte, and `Assigns`, `Via`
-and non-literal words must be empty. Entries themselves can't hold quotes,
-backslashes, `$`, globs or shell operators, so an entry can't be written to
-match more than one argv. Compound lines are decided per command with the most
-restrictive verdict, so a lifted command can't carry an unlifted one along.
+reads, a wrapper, a `sh -c` string, or a word that expands at run time.
+`RoleMatch` refuses all of these: the command word must be bare, the word count
+and every word must be equal byte for byte, and `Assigns`, `Via` and
+non-literal words must be empty. What a bare name runs can also change earlier
+on the same line, so a role never matches on a line that defines a function or
+alias, sets or exports `PATH`, runs `hash`, `source` or `.`, or changes
+directory before the command. Entry words must fit the allowlist
+`[A-Za-z0-9._,:=@/+-]+`, so brace expansion, `~`, `#`, quotes and operators
+can't make the shell run an argv other than the one the owner reviewed.
+Compound lines are decided per command with the most restrictive verdict, so a
+lifted command can't carry an unlifted one along.
+
+**Help forms.** The help rule applies to every session, so it is held
+narrower than the roles. For niwa it follows niwa's own flag definitions; for
+other tools only `<tool> --help`, with nothing else on the line, is trusted.
+After a positional word a launcher passes `--help` to the program it starts
+(`docker run img --help`, `python x.py --help`), so that form still asks. The
+bare word counts: `--dry-run=false` and `--help=x` don't.
 
 **Lifting what must never be lifted.** Roles are consulted only inside the
 closures for ask and authority command matches, so a deny rule, niwa's built-in
 deny rules for release publishing, an operation ask (a `gh run rerun`, a push,
 a merge) and the unresolved rule are never answered by a role. At load, an
-entry a deny rule covers is refused, and so is every `niwa apply` form: apply
-re-fetches the workspace config, overlay and personal config from their
-remotes and runs `scripts/setup/*` from repo working trees that gate-write
-doesn't protect, so lifting it would let a session plant a setup script and
-run it on the host.
+entry a deny rule covers is refused, and so is every niwa command that reaches
+the apply pipeline (`apply`, `create`, `init`, `reset` today), found by an
+annotation a test keeps complete and compared without case, since `NIWA` runs
+the same binary on a case-insensitive file system. That pipeline re-fetches
+the workspace config, the overlay and the personal config from their remotes
+and runs `scripts/setup/*` from repo working trees that gate-write doesn't
+protect, so lifting it would let a session plant a setup script and run it.
+
+**Lifted commands that run code.** The gate itself downloads and runs nothing,
+but a lifted command is still a command: `claude plugin marketplace update`
+fetches plugin content, and `claude mcp list` starts the configured MCP
+servers. Whatever a lifted command can run, a session holding the role can
+run unasked, and from there it can reach files gate-write can't see. That is
+the owner's choice per entry, so the guides carry a vetting rule: a role or
+`role_liftable` entry should name only commands that read state and neither
+start configured processes nor load code from the working tree.
 
 **Self-assignment.** An undispatched session could try to give itself a role
-by editing the machine config, by running `niwa config set`, or by
-redirecting niwa to a config it controls. The file is gate-write protected at
-the path niwa reads, including under `XDG_CONFIG_HOME`; `niwa config set`
-refuses the key; and an environment assignment on a command can't match a
-role entry. A dispatched session never reads the machine setting, and it can
-hand a worker only roles it holds itself. The machine assignment needs three
-identifiers to match, the launch directory Claude Code reports, the
-instance's recorded creation time and the machine identity, so a copied
-config or a re-created instance gets nothing, and a session can't gain the
-role by changing directory.
+by editing the machine config, by running `niwa config set`, or by pointing
+niwa at a config it controls. The file is gate-write protected at the path
+niwa reads, including under `XDG_CONFIG_HOME`; `niwa config set` refuses the
+key; and an environment assignment on a command can't match a role entry. A
+dispatched session never reads the machine setting, and it can hand a worker
+only roles it holds itself. A `claude` a dispatched worker starts inherits
+`NIWA_DISPATCH_MODE`, so it binds as dispatched and never reaches the machine
+setting either. The three identifiers on a machine assignment, the launch
+directory, the instance's recorded creation time and the host UUID, are not
+secrets: they keep a copied config or a re-created instance from inheriting a
+role, and the control against a session is the write protection on the file.
 
-**Overlay widening.** A private overlay merge could add a role that lifts a
-command the public config never agreed to. Overlay roles can't redefine base
-roles, their entries must equal a line of the base-only `role_liftable` list,
-and their authorities stay inside the resolved ceiling.
+**Policy sources.** Role commands resolve live, so whoever can write the
+policy the gate reads can widen a role at once. The gate reads the base config
+from `<root>/.niwa/workspace.toml` and the overlay and personal config from
+clones under niwa's config directory; all are gate-write protected. Base role
+entries are bounded by review of merges to the workspace config repository,
+overlay entries also by `role_liftable`.
 
 **Injection into what a person reads.** Role names and command text appear in
 the authority block, `niwa authority check` and `niwa gate explain`. They pass
 through the block's existing sanitizer, so a line break or control character in
 a config value can't forge a new line of the block.
 
-**Residual risk.** Gate-write doesn't see writes made from inside an
-interpreter, so a session that runs a script able to edit `config.toml`
-directly could assign itself a role; that gap is tracked separately and
-affects every protected file the same way. Role commands resolve live, so a
+**Residual risk.** Three risks remain and are named in the guides. Gate-write
+doesn't see writes made from inside an interpreter, and a lifted command that
+runs code is a new way to reach that gap without a person; the vetting rule is
+the mitigation until the gap is closed separately. Live resolution means a
 merged change that widens a role takes effect at once for every session
-holding it; the bound is the review on the config repositories and, for the
-overlay, `role_liftable`. A host where `CLAUDE_PROJECT_DIR` is missing, or with
-no readable machine identity, gets no machine roles, which fails closed.
+holding it, including machine-role sessions that persist across restarts; the
+bound is merge review on the config repositories. A changed `XDG_CONFIG_HOME`
+between sessions leaves the old directory unprotected, which matters only if
+it still holds a config niwa reads. Hosts with no `CLAUDE_PROJECT_DIR` or no
+readable host UUID get no machine roles, which fails closed.
 
-No external artifact is downloaded or executed by this feature, and it reads
-no user data beyond the config files and the two identity sources above.
+The feature reads the config files above, `.niwa/instance.json` and the host
+UUID. It sends nothing off the machine, and the host UUID and creation time it
+prints in `niwa authority check` are identifiers, not secrets.
 
 ## Consequences
 
@@ -588,7 +672,10 @@ no user data beyond the config files and the two identity sources above.
 
 ### Negative
 
-- The host correspondent's main chore, `niwa apply`, still asks.
+- The host correspondent's main chore, `niwa apply`, still asks, and so do
+  `niwa create`, `niwa init` and `niwa reset`.
+- Help forms for other tools are narrower than PRD R28 allows: `claude plugin
+  --help` still asks, because only a bare `<tool> --help` is trusted.
 - PRD R35 counted the machine config as the only new file read. This design
   also reads `.niwa/instance.json` and, on Linux, `/etc/machine-id`, for an
   undispatched session launched at an instance root that an entry names.
@@ -606,6 +693,8 @@ no user data beyond the config files and the two identity sources above.
 
 - `niwa apply` stays a person's answer or a per-dispatch grant until a bounded
   apply form exists; that follow-up is named in the guides.
+- A tool can be given a wider help rule later, once its handling of `--help`
+  after positional words is known; the narrow rule is the safe default.
 - The extra reads happen only after an entry's `instance` already matches the
   session's launch root, so every other gate call reads nothing new, and no
   read starts a process.
