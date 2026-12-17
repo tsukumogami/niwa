@@ -177,7 +177,8 @@ func TestSessionsListsTheDispatchRole(t *testing.T) {
 	}
 }
 
-// The field is additive: a row's other keys keep their names, and the
+// The field is additive: the row keeps its session, exists and has_instance
+// keys (TestSessionsListsEachSessionOnce checks the full set), and the
 // session object gains nothing.
 func TestSessionsDispatchRoleIsARowKeyOnly(t *testing.T) {
 	roleSeed(t)
