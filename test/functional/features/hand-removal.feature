@@ -485,7 +485,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the https git server serves "acme/myapp.git" holding the fake forge's branches
     And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
     And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
     When I run "niwa destroy {instance}" on the worker
     Then the exit code is not 0
