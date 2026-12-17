@@ -939,7 +939,13 @@ func (a *passActor) rereadFacts(t passUnit) keepWhy {
 	for i, c := range keeps {
 		held[i] = c.Evidence
 	}
-	return heldWhy("hold check: " + strings.Join(held, "; "))
+	reason := "hold check: " + strings.Join(held, "; ")
+	// A fact that couldn't be read keeps as could-not-check; any fact found
+	// makes the keep held.
+	if found, _ := removal.ChecksHeldFailed(keeps); !found {
+		return failedWhy(reason)
+	}
+	return heldWhy(reason)
 }
 
 // sessionStep is the unit's session step: the unit's mapped Claude
