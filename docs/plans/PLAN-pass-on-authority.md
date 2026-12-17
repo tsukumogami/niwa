@@ -91,7 +91,23 @@ Walking skeleton. Step 1 runs one real case end to end: a person dispatches a co
 
 ### Step 4: show and check say what a session may pass on
 
-check --json carries pass_on and may_pass_on, show prints a May pass on line and a live held-now line for passed entries, and the change notice names the passable set.
+**Goal**: A session's pass-on right reads back the way niwa counts it. `niwa authority check` and `niwa authority show` report the live passable set (the grantResolver's `passable`, read from the workspace-root copy and bounded by the ceiling and what the dispatchers hold), never the stored `pass_on` member as written, and never show a passable authority as held. The retask notice a change sends after adding or removing the right names the passable set after the change. Held answers, deciders and gate verdicts stay those of a session without the right.
+
+**Acceptance Criteria**:
+
+- [ ] The `niwa.authority.check/v1` document gains a top-level `pass_on` array holding the live passable set (empty array when none), and each point gains `may_pass_on: true` when its authority is in that set; `held`, `decider` and `verdict` are unchanged for that point. The text output adds one line per such point saying the session may pass the authority on to the sessions it dispatches and doesn't hold it.
+- [ ] A carrier given `--pass-on merge-pr` at dispatch, checked with `niwa authority check --json --point merge-pr`, reports the point not held, decided by `person`, with `may_pass_on: true` and `pass_on: ["merge-pr"]`.
+- [ ] A right written into the instance copy only (not the workspace-root copy) reads as no right in check and show: `pass_on` is empty and no point carries `may_pass_on`.
+- [ ] `niwa authority show` prints a `May pass on:` line from the passable set, apart from the held list, and leaves it out when the set is empty; `show --json` carries the same set. An authority the session may pass on but doesn't hold never appears in the held list.
+- [ ] `show` prints the live "held now" line whenever the record has a `change` member or any grant entry with a `pass-on:` source, so a worker whose carrier lost the right reads as not holding the passed authority.
+- [ ] The retask notice that ends a change adding or removing the right names the full passable set after the change, and says so when that set is empty.
+- [ ] Existing check, show and notice output for sessions with no right is byte-identical to before.
+
+**Check**: Functional scenarios in `test/functional/features/authority-pass-on.feature`, tagged `@pass-on`, run with `make build-test` then `NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@pass-on go test -v -count=1 -run TestFeatures ./test/functional/...`: a carrier dispatched at a terminal with `--pass-on merge-pr` shows `may_pass_on` and `pass_on` in `check --json` and a `May pass on: merge-pr` line in `show`; its worker granted merge-pr shows a "held now" line that drops merge-pr once the carrier's root copy loses the right; a right in the instance copy only shows nothing. Unit tests cover the check document members, show's line and its omission, and the notice text, and `go test ./internal/cli/ ./internal/authority/` passes.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/cli/authority_check.go`, `internal/cli/authority_show.go`, `internal/cli/retask_notice.go`, `internal/cli/grant_resolve.go`, `internal/authority/change.go`, `internal/authority/recordtext.go`, `internal/cli/authority_check_test.go`, `internal/cli/authority_show_test.go`, `internal/cli/retask_notice_test.go`, `docs/guides/program-results.md`, `test/functional/features/authority-pass-on.feature`, `test/functional/authority_pass_on_steps_test.go`
 
 ### Step 5: passed authorities behave right one level further down and across two dispatchers
 
