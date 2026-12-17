@@ -15,7 +15,8 @@ goals: |
   armed host acts on later. A permission prompt still standing because no
   in-session decline happened is got moving as a backstop, and a dialog in a
   freshly dispatched interactive session is never moved while its lease runs.
-upstream: docs/briefs/BRIEF-sw5-dialog-scope.md
+absorbed:
+  - docs/briefs/BRIEF-sw5-dialog-scope.md
 ---
 
 # PRD: sw5-dialog-scope
@@ -23,6 +24,38 @@ upstream: docs/briefs/BRIEF-sw5-dialog-scope.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-sw5-dialog-scope](docs/briefs/BRIEF-sw5-dialog-scope.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The session watcher's dialog rule was written before the owner settled three
+things, and the record shows it getting each wrong. A niwa wait record
+shields every question dialog even where the workspace knows which question
+is blocking. A workspace command that can't answer, or a refusal by niwa's own
+check, reads as a reason to leave rather than "can't tell". And the
+workspace's view of a session's mode, with its dispatch lease, has no final
+say. Under all three, permission prompts become a backstop once an in-session
+decline exists.
+
+The outcome wanted: an owner reading the record on a host with acting off
+sees, for every dialog, the decision the agreed rule gives and the case
+behind it. Only a dialog for a blocking question stands in an auto session; a
+prompt nobody declined is got moving; whatever niwa can't establish reads
+"can't tell", with no attempt counted; and a dialog in a freshly dispatched
+interactive session is never moved before its lease lapses and the dialog
+wait has passed.
+
+Five journeys frame it: the owner reviewing a week of the record before
+switching a host on; a connected workspace with three auto workers standing
+on an untagged, a non-blocking and a blocking question; a workspace with no
+koto, where niwa's wait record decides as today; a connected workspace whose
+read starts failing and reads "can't tell" until it recovers; and a permission
+prompt the in-session decline missed, got moving after the dialog wait. The
+boundary holds out building and arming, the in-session decline itself, the
+design of the mode store, the lease and the blocking mark, wakes for settled
+needs, idle sessions with no dialog, parent-gone workers, person alerts, and a
+sandbox for dispatched workers.
 
 ## Problem Statement
 
