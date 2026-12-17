@@ -1,8 +1,12 @@
 ---
 schema: plan/v2
 status: Active
-execution_mode: single-pr
-split_mode_source: none
+execution_mode: multi-pr
+split_mode_source: intent
+split_rationale: |
+  Stated preference. The reviewed scoping documents land on their own,
+  ahead of the code, so the later steps build against accepted text; each
+  step then lands in its own pull request.
 tracking_level: none
 upstream: docs/designs/DESIGN-role-commands.md
 milestone: "role commands"
