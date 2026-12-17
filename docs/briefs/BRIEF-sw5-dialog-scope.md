@@ -134,8 +134,8 @@ wakes the session with every open call declined.
 - The three-way question-dialog rule in a koto-connected workspace (no
   record, non-blocking, blocking), and how niwa's own wait record decides
   when no koto is connected.
-- The "can't tell" record: which refusals and unreadable facts record
-  `cant-tell`, that none counts an attempt, and that a later pass decides
+- The "can't tell" record: which refusals and unreadable facts are recorded
+  as "can't tell", that none counts an attempt, and that a later pass decides
   again.
 - How the mode the rule reads comes from the shared mode read, including the
   dispatch lease and its effect on the patience window.
