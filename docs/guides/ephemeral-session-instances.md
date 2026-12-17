@@ -217,12 +217,13 @@ hand inside an instance has no mapping, and destroy leaves it alone.
 - **Transcript.** destroy removes the session with `claude rm <id>`, which deletes
   the Agent View entry, the session's job entry and any worktree Claude Code
   created for it, but not its transcript. The
-  conversation stays under `~/.claude/projects/`, and `claude --resume
-  <session-id>` still opens it until Claude Code's own transcript retention
-  removes it. destroy prints the command:
+  conversation stays under `~/.claude/projects/`, and `niwa resume
+  <session-id>` still brings the session back, in a restored instance, until
+  Claude Code's own transcript retention removes it. destroy prints the
+  command:
 
   ```
-  removed Claude session 7a920b0c; its transcript is kept: claude --resume <session-id>
+  removed Claude session 7a920b0c; its transcript is kept: niwa resume <session-id>
   ```
 
 - **A running session stops the destroy.** Before any prompt, destroy reads

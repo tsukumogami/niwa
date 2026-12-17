@@ -611,7 +611,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(firstLine(out, err), 400), row.ID)
 			continue
 		}
-		reporter.Log("removed Claude session %s; its transcript is kept: claude --resume %s", row.ID, m.SessionID)
+		reporter.Log("removed Claude session %s; its transcript is kept: niwa resume %s", row.ID, m.SessionID)
 		onReap.settle(m)
 	}
 	return keptRunning
