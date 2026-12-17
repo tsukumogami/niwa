@@ -13,9 +13,10 @@ import (
 
 // stubRunGH writes a gh into the stub-bin directory gateTestEnv puts on PATH.
 // It logs its arguments to $HOME/gh-calls and answers a job read with run
-// 123 and a run read with the workflow path and name given; exit, when not
-// zero, makes it fail instead. It uses shell builtins only: PATH holds
-// nothing else.
+// 123, a run read with workflow 9 at the path given under a run title of
+// its own (a workflow's run-name can be anything), and a workflow read with
+// the path and name given; exit, when not zero, makes it fail instead. It
+// uses shell builtins only: PATH holds nothing else.
 func stubRunGH(t *testing.T, wfPath, wfName string, exit int) {
 	t.Helper()
 	home := os.Getenv("HOME")
@@ -26,7 +27,8 @@ func stubRunGH(t *testing.T, wfPath, wfName string, exit int) {
 	} else {
 		body += "case \"$*\" in\n" +
 			"*actions/jobs/*) printf '%s\\n' '{\"id\":77,\"run_id\":123}' ;;\n" +
-			"*) printf '%s\\n' '{\"id\":123,\"path\":\"" + wfPath + "\",\"name\":\"" + wfName + "\"}' ;;\n" +
+			"*actions/runs/*) printf '%s\\n' '{\"id\":123,\"workflow_id\":9,\"path\":\"" + wfPath + "\",\"name\":\"bump deps\"}' ;;\n" +
+			"*) printf '%s\\n' '{\"id\":9,\"path\":\"" + wfPath + "\",\"name\":\"" + wfName + "\"}' ;;\n" +
 			"esac\n"
 	}
 	if err := os.WriteFile(filepath.Join(home, "stub-bin", "gh"), []byte(body), 0o755); err != nil {
@@ -166,6 +168,7 @@ func TestGateHookRunRerunNotLookedUp(t *testing.T) {
 func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
 	for _, c := range []string{
 		"gh workflow run claude-code-conventions.yml -f version=latest",
 		"gh workflow run test.yml",
@@ -183,6 +186,39 @@ func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 	}
 	wantVerdict(t, "prepare-release.yml", bash(t, inst, showSessionA, "gh workflow run prepare-release.yml", "bypassPermissions"),
 		gate.VerdictDeny, "cut-release")
+}
+
+// The release list matches display names too, so a workflow file the list
+// doesn't name is read from GitHub before it's let through: a file whose
+// workflow is named "Prepare Release" is a release workflow.
+func TestGateHookUnlistedWorkflowFileNamedRelease(t *testing.T) {
+	gateTestEnv(t)
+	stubRunGH(t, ".github/workflows/cut.yml", "Prepare Release", 0)
+	_, lacking := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
+	for _, c := range []string{
+		"gh workflow run cut.yml",
+		"gh workflow run cut.yml --repo o/r",
+		"gh api -X POST repos/o/r/actions/workflows/cut.yml/dispatches -f ref=main",
+	} {
+		resetGHCalls(t)
+		wantVerdict(t, "lacking "+c, bash(t, lacking, showSessionA, c, "bypassPermissions"),
+			gate.VerdictDeny, "release-workflow", "cut-release")
+		if calls := strings.Join(ghCalls(t), "\n"); !strings.Contains(calls, "actions/workflows/cut.yml") {
+			t.Errorf("%s: gh calls %q, want a read of the workflow", c, calls)
+		}
+		wantVerdict(t, "holder "+c, bash(t, holder, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
+// A workflow file the gate can't read keeps today's refusal.
+func TestGateHookUnlistedWorkflowFileLookupFails(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	for _, c := range []string{"gh workflow run test.yml", "gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches"} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"),
+			gate.VerdictDeny, "unresolved (run-lookup)", "release-workflow")
+	}
 }
 
 // A gh that never answers costs the gate its lookup budget and no more: the

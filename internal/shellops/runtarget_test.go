@@ -102,4 +102,16 @@ func TestOptionsIsReleaseWorkflow(t *testing.T) {
 			t.Errorf("IsReleaseWorkflow(%q) = %v, want %v", name, got, want)
 		}
 	}
+
+	// A list entry written as a path matches its file by base name, and a
+	// run path that names its ref matches the file it ran.
+	o = Options{ReleaseWorkflows: []string{".github/workflows/release.yml"}}
+	for _, name := range []string{"release.yml", ".github/workflows/release.yml", ".github/workflows/release.yml@refs/heads/main", "release"} {
+		if !o.IsReleaseWorkflow(name) {
+			t.Errorf("path entry: IsReleaseWorkflow(%q) = false, want true", name)
+		}
+	}
+	if got := summary(Classify("gh workflow run release.yml", o)); got != "release-workflow" {
+		t.Errorf("gh workflow run release.yml with a path entry: %q, want release-workflow", got)
+	}
 }
