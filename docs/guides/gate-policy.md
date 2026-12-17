@@ -442,7 +442,17 @@ among them, so its `could_be` is every kind those tables name plus
 it. Since that list holds `forge-settings`, which only `deny` can map, such
 a query is refused whatever the session holds. A ref created through
 `git/refs` or `createRef` that niwa can't read could be a tag or a branch,
-so it lists `tag-push` and `protected-push`.
+so it lists `tag-push` and `protected-push`. A `git push` word niwa can't
+read that could expand to an option (`git push $OPT origin feat`) could be
+`--force`, `--delete` or `--mirror`, so it lists every kind a push can be,
+`force-push` among them, and no grant covers it.
+
+One kind of list is deliberately not complete. Code passed to an
+interpreter (`python -c`, `node -e`) or run through an unlisted wrapper
+names only the operations its text mentions: code that mentions none
+passes, so a session holding the authority for every operation it mentions
+is decided by that grant. Code that builds a command niwa can't see in the
+text is outside what the gate reads, with or without a grant.
 
 A session niwa didn't dispatch gets `none` when every operation in
 `could_be` gets `none` for it, and ask otherwise.

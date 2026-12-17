@@ -63,7 +63,8 @@ var Catalog = []Kind{
 // unresolved operation only when its could_be is complete. gh reaches
 // force-push through repo sync --force and the refs API, protected-push
 // through the contents and refs APIs, and posting through comments and
-// reviews.
+// reviews. The lists an interpreter's code or an unlisted wrapper gets are
+// the exception: they name only what the text mentions (see interp.go).
 var (
 	ghKinds = []Kind{PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush,
 		ProtectedPush, ForcePush, RepoDelete, ForgeSettings, Posting}
