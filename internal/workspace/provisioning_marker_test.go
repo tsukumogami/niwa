@@ -242,3 +242,46 @@ func TestCreateWith_KilledInsideTheReadySaveListsHalfMade(t *testing.T) {
 		t.Errorf("listed = %v, state = %q; want half-made", ok, state)
 	}
 }
+
+// A rename that fails leaves the previous marker whole and no temp behind.
+func TestSaveState_FailedRenameKeepsThePreviousMarker(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first := &InstanceState{SchemaVersion: SchemaVersion, InstanceName: "one", InstanceNumber: 1, Lifecycle: LifecycleReady}
+	if err := SaveState(dir, first); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(statePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orig := renameStateFile
+	boom := errors.New("rename refused")
+	renameStateFile = func(string, string) error { return boom }
+	t.Cleanup(func() { renameStateFile = orig })
+
+	second := &InstanceState{SchemaVersion: SchemaVersion, InstanceName: "two", InstanceNumber: 2}
+	if err := SaveState(dir, second); err == nil {
+		t.Fatal("SaveState succeeded though the rename failed")
+	}
+	after, err := os.ReadFile(statePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Errorf("a failed rename changed instance.json:\nbefore: %s\nafter: %s", before, after)
+	}
+	got, err := LoadState(dir)
+	if err != nil || got.InstanceName != "one" {
+		t.Fatalf("marker after the failed rename = %+v, %v; want the old one", got, err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, StateDir))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), StateTempPrefix) {
+			t.Errorf("a failed save left the temp file %s", e.Name())
+		}
+	}
+}

@@ -217,3 +217,21 @@ func TestRunCreate_RefusesAHeldLockAndWritesNothing(t *testing.T) {
 		t.Errorf("the refused create left %s behind", target)
 	}
 }
+
+// A refusal names the removal only when the marker says removing; a lock held
+// by anything else reads as plain busy.
+func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
+	root := t.TempDir()
+	removing := seedInstance(t, root, "removing", 1)
+	setLifecycle(t, removing, workspace.LifecycleRemoving)
+	plain := seedInstance(t, root, "plain", 2)
+	lockErr := errors.New("held")
+
+	if got := busyInstanceError(removing, lockErr).Error(); !strings.Contains(got, "being removed") {
+		t.Errorf("a removing marker's refusal = %q, want it to name the removal", got)
+	}
+	got := busyInstanceError(plain, lockErr).Error()
+	if strings.Contains(got, "being removed") || !strings.Contains(got, "busy") {
+		t.Errorf("a ready instance's refusal = %q, want plain busy", got)
+	}
+}

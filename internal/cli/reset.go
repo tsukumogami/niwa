@@ -38,6 +38,11 @@ or a repository git can't safely read. Use --force to skip this check.`,
 	RunE: runReset,
 }
 
+// resetBetweenDestroyAndCreate runs after the destroy and before the create,
+// while reset holds the instance lock. A seam so a test can probe that nobody
+// else can take the lock in the gap; production does nothing.
+var resetBetweenDestroyAndCreate = func(instanceDir string) error { return nil }
+
 func runReset(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -141,6 +146,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// Destroy the instance.
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
 		workspace.WithDestroyReporter(workspace.NewReporter(cmd.ErrOrStderr()))); err != nil {
+		return err
+	}
+
+	if err := resetBetweenDestroyAndCreate(instanceDir); err != nil {
 		return err
 	}
 
