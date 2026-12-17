@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,11 +225,21 @@ func TestDestroyPreflight_ListingFailure(t *testing.T) {
 		stderr := quietDestroyCmd()
 		setDestroyFlags(t, false, false, "")
 
-		if err := runDestroy(destroyCmd, []string{"alpha"}); err == nil {
+		err := runDestroy(destroyCmd, []string{"alpha"})
+		if err == nil {
 			t.Fatal("destroy succeeded")
 		}
 		if !strings.Contains(stderr.String(), "could not list Claude Code's sessions") {
 			t.Errorf("refusal should say the listing failed:\n%s", stderr.String())
+		}
+		// A keep that holds nothing: the answer is could-not-check and the
+		// way out is running destroy again, never --force.
+		var ar *answeredRefusal
+		if !errors.As(err, &ar) || ar.answer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("error %v carries no could-not-check answer", err)
+		}
+		if strings.Contains(err.Error(), "--force") || !strings.Contains(err.Error(), "run niwa destroy again") {
+			t.Errorf("a could-not-check keep's error = %q, want the retry and no --force", err)
 		}
 		assertInstancesExist(t, root, "alpha")
 	})

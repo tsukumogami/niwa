@@ -151,3 +151,19 @@ func TestHandRefusalUnreadWorktreeIsCouldNotCheck(t *testing.T) {
 		t.Errorf("a dirty worktree isn't named with its next step:\n%s", text)
 	}
 }
+
+// A directory with no instance record that is kept only because a check
+// couldn't run says so, and its next step is the retry, not copying out work
+// it was never found to hold.
+func TestHandRefusalUnlistedCheckFailedOnlyIsCouldNotCheck(t *testing.T) {
+	scan := workspace.InstanceScan{InstanceName: "stray"}
+	v := removal.Verdict{Checks: []removal.Check{{Name: removal.CheckOutside, Class: removal.KeepCouldNotCheck, Evidence: "the walk couldn't read stray/x"}}}
+	r := newHandRefusal("stray", scan, v).asUnlisted()
+	text := r.Text(false)
+	if strings.Contains(text, "holds work") || !strings.Contains(text, "directory stray was kept because a check couldn't run") {
+		t.Errorf("headline is wrong:\n%s", text)
+	}
+	if steps := r.nextSteps(); len(steps) != 1 || steps[0] != retryStep {
+		t.Errorf("next steps = %q, want the retry alone", steps)
+	}
+}

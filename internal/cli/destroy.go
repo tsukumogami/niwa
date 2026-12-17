@@ -404,7 +404,17 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if kept := destroyPreflight(workspaceRoot, []string{instanceDir}, removeStepDestroy, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, force)
 		if !force {
-			return withAnswer(fmt.Errorf("nothing was destroyed; once nothing needs it, run niwa destroy again, or use --force to destroy it anyway"), kept[0].Answer)
+			answers := make([]string, 0, len(kept))
+			for _, k := range kept {
+				answers = append(answers, k.Answer)
+			}
+			answer := combineAnswers(answers...)
+			// A keep that holds nothing (the listing or the gate couldn't
+			// answer) is left by running the command again, never by --force.
+			if answer == clidoc.AnswerCouldNotCheck {
+				return withAnswer(fmt.Errorf("nothing was destroyed: a check couldn't run; run niwa destroy again"), answer)
+			}
+			return withAnswer(fmt.Errorf("nothing was destroyed; once nothing needs it, run niwa destroy again, or use --force to destroy it anyway"), answer)
 		}
 	}
 

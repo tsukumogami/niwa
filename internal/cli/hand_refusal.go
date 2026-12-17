@@ -127,11 +127,15 @@ func (r *handRefusal) headline() string {
 	if undone == "" {
 		undone = "nothing was destroyed"
 	}
+	if r.checkFailedOnly() {
+		what := "instance"
+		if r.unlisted {
+			what = "directory"
+		}
+		return fmt.Sprintf("%s %s was kept because a check couldn't run, so niwa can't say it holds nothing; %s", what, removal.ScrubEvidence(r.name, 80), undone)
+	}
 	if r.unlisted {
 		return fmt.Sprintf("directory %s has no instance record and holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
-	}
-	if r.checkFailedOnly() {
-		return fmt.Sprintf("instance %s was kept because a check couldn't run, so niwa can't say it holds nothing; %s", removal.ScrubEvidence(r.name, 80), undone)
 	}
 	return fmt.Sprintf("instance %s holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
 }
@@ -289,6 +293,9 @@ const retryStep = "run the command again; if a remote stays unreachable, fix or 
 // None of them is --force.
 func (r *handRefusal) nextSteps() []string {
 	if r.unlisted {
+		if r.checkFailedOnly() {
+			return []string{retryStep}
+		}
 		return []string{unlistedNextStep}
 	}
 	var out []string
