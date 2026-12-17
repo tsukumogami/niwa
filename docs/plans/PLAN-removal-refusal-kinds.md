@@ -149,7 +149,51 @@ and one where it times out gives `kept 1 (0 held, 1 could not check)`.
 
 ### Step 4: A fork branch and a group-writable job directory stop blocking removal
 
-Fork branches are looked up in the parent with the head owner passed separately and compared to the local tip, and a finished session's job directory passes the vet when no other account can reach it: a directory of the person's on the way from the home directory to the jobs root grants search to no one else (as `~/.claude` at mode 700 does), or its group is the person's own and has no other member.
+**Goal**: A branch whose pull request lives in a fork's parent is judged by
+that pull request instead of being reported unverified, and a finished
+session's job directory that no other account can reach passes the vet
+whatever its group-write bit. Steps 1 to 3 already print and count each keep
+as held or could not check, so this step changes only which answer these cases
+give.
+
+**Acceptance Criteria**:
+
+- [ ] `ListPullsByHead` takes the repository owner, repository, head owner and
+  branch separately, validates each and URL-encodes the `headOwner:branch`
+  query value, so a branch name with `&` or `#` can't alter the query
+- [ ] For a fork, `HeadPR` asks the parent for `state=all` pull requests whose
+  head is `<fork-owner>:<branch>`: an open one whose head is or contains the
+  local tip passes; a merged or closed one without the commits is held
+  (`unlanded`); an open one that doesn't contain the tip is held; an error or
+  an empty result is could-not-check, never a pass
+- [ ] A job directory with group or other write passes the vet when a
+  directory of the person's between the home directory and the jobs root
+  grants search to neither group nor others (as `~/.claude` at mode 700
+  does), on darwin and Linux alike; `removedIsVetted` re-reads that
+  directory's mode and owner, so opening it between the vet and the removal
+  refuses
+- [ ] Without such a directory, a group-writable job directory passes only
+  when `groupIsPrivate` holds (the person's own primary group, accounts read
+  only from local files, no other member); darwin never passes this test
+- [ ] A job directory another account can reach still refuses, as held, naming
+  the path and the way out; a vet that couldn't finish (timeout, unreadable
+  entry, unreadable group file) refuses as could-not-check and says to run the
+  command again; niwa never changes a mode
+- [ ] A live session in a group-writable directory still keeps the instance as
+  `session-running`
+
+**Check**: Run `go test ./internal/removal ./internal/workspace ./internal/cli`
+and see the fork lookup tests (open with the tip, open without it, merged,
+empty, error, a branch name with `&`) and the vet tests (closed ancestor at
+mode 700 with a 775 job directory passes; every chain directory open to group
+search with a shared group refuses as held; private group passes on Linux and
+refuses on darwin; a mode opened after the vet refuses) pass.
+
+**Dependencies**: Step 3
+
+**Files**: `internal/removal/claude.go`, `internal/removal/gh.go`,
+`internal/workspace/durable.go`, `internal/cli/destroy_forge.go`,
+`internal/cli/destroy_session.go`, `internal/cli/watch_discard.go`
 
 ### Step 5: Guide, wording and tests agree
 
