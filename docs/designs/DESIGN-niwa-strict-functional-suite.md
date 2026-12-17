@@ -18,7 +18,8 @@ decision: |
   and a skip record and fails on zero selected scenarios, stale entries in a
   full-suite run, undeclared skips in CI and a required exempt scenario that
   didn't run. TestFeatures and the direct dispatch test fail without the
-  binary unless the unit callers opt out per step, and NIWA_TEST_PATHS
+  binary in CI and skip with a "functional suite not run" line elsewhere;
+  the CI unit callers leave them out by name, and NIWA_TEST_PATHS
   rejoins digit-only segments so path:line works beside colon-joined lists.
 rationale: |
   Only a record inside the harness sees each scenario's outcome, so it alone
@@ -208,6 +209,16 @@ The four callers above set the variable, and because a passing package's
 output is hidden without `-v`, each also echoes the same line itself so it
 reaches the log. A developer who runs `go test -run TestSomeUnit` against the
 package selects neither test and isn't affected.
+
+**Amended 2026-12-17.** The failure applies only when `CI` or
+`GITHUB_ACTIONS` is set. Without either, both tests skip with
+`functional suite not run: NIWA_TEST_BINARY unset`, so `go test ./...` on a
+developer host without the binary isn't a red check nobody can clear there;
+the requirement belongs in CI. There is no `NIWA_TEST_SKIP_FUNCTIONAL`
+variable: the CI unit callers leave the two tests out by name with
+`go test -skip` and echo the not-run line. Every mention of the opt-out
+variable below (the component bullets, the implementation phases, the
+security note and the consequences) reads with this change.
 
 #### Alternatives Considered
 
@@ -531,8 +542,8 @@ Accepted residual risks, all low and visible in review:
   and can fail, on a developer machine that has `codex` or `claude`.
 - Skip policy lives in one table a reviewer can read, instead of in branches
   spread across step files.
-- `go test ./...` without the binary fails with an instruction instead of
-  printing `ok`.
+- `go test ./...` without the binary fails with an instruction in CI, and
+  elsewhere prints `functional suite not run` instead of a bare `ok`.
 - A single scenario can be re-run by file and line.
 
 ### Negative

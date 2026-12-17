@@ -195,18 +195,22 @@ tags include it.
 - **R9. The macOS pending is resolved.** The watch-schedule cron scenario no
   longer ends pending on macOS. Either outcome is acceptable: it skips with a
   reason and a declared macOS expectation (R8), or it runs and passes.
-- **R10. No silent empty package run.** Running the functional package with
-  `NIWA_TEST_BINARY` unset exits non-zero and prints a line containing
-  `no functional scenario ran` and saying how to run the suite. It never
-  prints `ok` for the package. The package's other test that skips on an
-  unset binary today follows the same rule or is covered by it.
+- **R10. No silent empty package run.** With `CI` set, running the
+  functional package with `NIWA_TEST_BINARY` unset exits non-zero and prints
+  a line containing `no functional scenario ran` and saying how to run the
+  suite; it never prints `ok` for the package. Without `CI`, the run prints
+  an explicit line containing `functional suite not run` and skips, never a
+  bare passing line. The package's other test that skips on an unset binary
+  today follows the same rule. (Amended 2026-12-17: a failure on every host
+  made `go test ./...` red for any developer without the binary built, a
+  check nobody can get past locally; the requirement belongs in CI.)
 - **R11. Unit runs that leave the suite out.** CI's and the Makefile's
   plain unit-test invocations, which run the whole package tree without the
   binary today (`go test -race ./...` in the Linux job, the macOS unit
   shards' package list, and `make test-authority`'s unit step), keep passing.
-  Each either leaves the functional package out of its package list or opts
-  out of R10 explicitly; an opt-out prints a line containing
-  `functional suite not run`.
+  Each either leaves the functional package out of its package list or
+  leaves the two binary tests out by name; either way it prints a line
+  containing `functional suite not run`.
 - **R12. A run that selects nothing fails.** A functional run whose paths
   and tags select zero scenarios exits non-zero and prints a line containing
   `no scenario selected`. godog itself exits zero in that case.
@@ -265,9 +269,11 @@ tags include it.
 - [ ] The Linux CI functional job and all four macOS functional shards pass
   on the pull request, and no macOS shard reports the watch-schedule cron
   scenario as pending.
-- [ ] `go test ./test/functional/` with `NIWA_TEST_BINARY` unset exits
-  non-zero and prints `no functional scenario ran`; no `ok` line is printed
-  for the package.
+- [ ] `go test ./test/functional/` with `NIWA_TEST_BINARY` unset and `CI`
+  set exits non-zero and prints `no functional scenario ran`; no `ok` line
+  is printed for the package. With neither `CI` nor `GITHUB_ACTIONS` set,
+  `go test -v ./test/functional/` prints `functional suite not run` for each
+  binary test and reports it skipped.
 - [ ] CI's Linux unit step, the macOS unit shards and `make test-authority`
   still pass, and each either doesn't list the functional package or prints
   `functional suite not run`.
@@ -319,10 +325,13 @@ tags include it.
   fixes what the exemption must do (an exact list, a printed record with
   reasons, stale-entry detection); whether it is carried by a tag filter, a
   separate job or an allow list in the harness is a technical choice.
-- **The package-run check fails rather than warns.** A loud warning with a
-  zero exit would still let `go test ./...` print `ok`, which is the false
-  signal the brief names. The callers that legitimately run the package tree
-  without the binary opt out explicitly (R11).
+- **The package-run check fails in CI and skips visibly elsewhere.** In CI a
+  zero exit would let `go test ./...` print `ok`, which is the false signal
+  the brief names, so it fails there; the CI callers that legitimately run
+  the package tree without the binary leave the two tests out by name (R11).
+  Off CI it skips with an explicit `functional suite not run` line rather
+  than failing, so a developer without the binary isn't handed a red they
+  can't clear (amended 2026-12-17).
 
 ## Known Limitations
 
