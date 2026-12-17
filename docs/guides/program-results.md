@@ -1377,6 +1377,8 @@ or format character, and a flag error with `usage`.
 | `detail` | Human text; not part of the contract |
 | `losses` | `unpushed-work`: what a cleanup or a destroy would lose, in the `losses` shape above. `cleanup-incomplete` under `--discard-unpushed`, once the removal of the worktrees and the instance directory has started: the unpushed work the scan found, which may already be gone |
 | `records` | `cleanup-incomplete`: what happened to each record, in the `records` shape above |
+| `removal_answer` | `unpushed-work` and `check-failed`: `held` when the instance holds named items, `could-not-check` when it was kept only because a check couldn't run |
+| `checks` | `unpushed-work` and `check-failed`: one entry for each check that couldn't run, with `check` (what was checked), `attempted` (what niwa tried) and `reason` (why it didn't finish). A check that couldn't run is never listed in `losses` as unpushed work |
 | `root` | `not-workspace-root`: the root of the workspace the folder is inside |
 | `session` | `session-unknown`: what niwa knows of the worker it launched, in the session object's shape: `dispatch_id`, `instance_name` and `instance_path`, each left out when it fails its check (see [niwa.dispatch/v1](#niwadispatchv1)) |
 
@@ -1868,6 +1870,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it |
+| `check-failed` | cleanup, destroy | No item is held, but a check couldn't run, so the instance was kept; the refusal's `removal_answer` is `could-not-check` and its `checks` lists each check that couldn't run. Run the command again |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |

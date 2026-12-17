@@ -123,6 +123,40 @@ func (s InstanceScan) LossLines() []string {
 	return out
 }
 
+// CouldNotCheck reports whether a loss of this kind is a check that couldn't
+// run rather than something the scan found: a branch niwa couldn't place
+// (unverified) and a part of a repository it couldn't read (scan-error).
+func (k LossKind) CouldNotCheck() bool {
+	return k == LossUnverified || k == LossScanError
+}
+
+// Split divides the scan's findings in two: held is what the scan found, and
+// failed is the branches it couldn't place because a check couldn't run. A
+// repository the scan skipped stays with held until the rest of the check
+// sites are classed. Each keeps the repository order and the repository's name.
+func (s InstanceScan) Split() (held, failed InstanceScan) {
+	held, failed = s, s
+	held.Repos, failed.Repos = nil, nil
+	for _, r := range s.Repos {
+		h, f := r, r
+		f.Skipped, f.Losses, h.Losses = "", nil, nil
+		for _, l := range r.Losses {
+			if l.Kind.CouldNotCheck() {
+				f.Losses = append(f.Losses, l)
+			} else {
+				h.Losses = append(h.Losses, l)
+			}
+		}
+		if h.HasLoss() {
+			held.Repos = append(held.Repos, h)
+		}
+		if f.HasLoss() {
+			failed.Repos = append(failed.Repos, f)
+		}
+	}
+	return held, failed
+}
+
 func lossLine(repo string, l Loss) string {
 	where := repo
 	if l.Path != "" && l.Branch == "" {

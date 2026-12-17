@@ -113,7 +113,8 @@ func (r *handRefusal) empty() bool {
 // scanLines is every finding of the scan, one line each, the worktrees'
 // included.
 func (r *handRefusal) scanLines() []string {
-	lines := r.scan.LossLines()
+	held, _ := r.scan.Split()
+	lines := held.LossLines()
 	for _, f := range r.worktrees {
 		if f.Skipped != "" {
 			lines = append(lines, f.Name+": "+f.Skipped)
@@ -121,6 +122,88 @@ func (r *handRefusal) scanLines() []string {
 	}
 	return lines
 }
+
+// heldChecks and failedChecks split the rule's keeps: an item found, and a
+// check that couldn't run.
+func (r *handRefusal) heldChecks() []removal.Check {
+	var out []removal.Check
+	for _, c := range r.verdict.Checks {
+		if c.Held() {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// hasHeld reports whether the refusal holds an item: anything the scan or a
+// check found, as opposed to a check that couldn't run.
+func (r *handRefusal) hasHeld() bool {
+	held, _ := r.scan.Split()
+	if held.HasLoss() || len(r.heldChecks()) > 0 {
+		return true
+	}
+	return len(r.worktrees) > 0
+}
+
+// attemptedBy is what each check of the rule tried to do, for a check of it
+// that couldn't run.
+var attemptedBy = map[removal.CheckName]string{
+	removal.CheckHold:       "read the hold markers",
+	removal.CheckRecords:    "read the instance's records",
+	removal.CheckRepository: "read each repository's refs, files and remotes",
+	removal.CheckOutside:    "walk the files outside every repository",
+}
+
+// failedChecks is every check that couldn't run, as a refusal's checks member
+// lists them: the rule's checks that failed, then the scan's, a repository it
+// couldn't read and a branch it couldn't place included. A value that fails
+// clidoc.Clean is replaced by a placeholder, never dropped.
+func (r *handRefusal) failedChecks() []clidoc.FailedCheck {
+	clean := func(s string, max int) string {
+		if v, ok := clidoc.Clean(removal.ScrubEvidence(s, max)); ok && v != "" {
+			return v
+		}
+		return clidoc.UnprintableCheckValue
+	}
+	var out []clidoc.FailedCheck
+	for _, c := range r.verdict.Checks {
+		if c.Held() {
+			continue
+		}
+		attempted, ok := attemptedBy[c.Name]
+		if !ok {
+			attempted = "run the " + string(c.Name) + " check"
+		}
+		out = append(out, clidoc.FailedCheck{Check: clean(string(c.Name), 80), Attempted: attempted, Reason: clean(c.Evidence, 400)})
+	}
+	_, failed := r.scan.Split()
+	for _, repo := range failed.Repos {
+		for _, l := range repo.Losses {
+			attempted := "check repository " + clean(repo.Name, 80)
+			if l.Branch != "" {
+				attempted = "compare branch " + clean(l.Branch, 80) + " in " + clean(repo.Name, 80) + " with its remote"
+			}
+			out = append(out, clidoc.FailedCheck{Check: string(removal.CheckRepository), Attempted: attempted, Reason: clean(l.Detail, 400)})
+		}
+	}
+	return out
+}
+
+// answer is the refusal's removal answer: held when it holds an item, and
+// could-not-check when it was kept only because a check couldn't run.
+func (r *handRefusal) answer() string {
+	return clidoc.Combine(r.hasHeld(), len(r.failedChecks()) > 0)
+}
+
+// checkFailedOnly reports whether the refusal holds no item and keeps the
+// instance for checks that couldn't run alone.
+func (r *handRefusal) checkFailedOnly() bool {
+	return !r.hasHeld() && len(r.failedChecks()) > 0
+}
+
+// retryStep is the next step of every refusal with a check that couldn't run.
+// It is never --force or --discard-unpushed: nothing was found to discard.
+const retryStep = "run the command again; if a remote stays unreachable, fix or remove it in the repository's git configuration"
 
 // nextSteps is the next step for each kind of item the refusal names, each
 // once, in the order the kinds first appear: held checks first, then the
@@ -140,16 +223,20 @@ func (r *handRefusal) nextSteps() []string {
 		seen[step] = true
 		out = append(out, step)
 	}
-	for _, c := range r.verdict.Checks {
+	for _, c := range r.heldChecks() {
 		add("check:" + string(c.Name))
 	}
-	for _, repo := range append(append([]workspace.RepoScan(nil), r.scan.Repos...), r.worktrees...) {
+	heldScan, _ := r.scan.Split()
+	for _, repo := range append(append([]workspace.RepoScan(nil), heldScan.Repos...), r.worktrees...) {
 		if repo.Skipped != "" {
 			add("loss:" + string(workspace.LossScanError))
 		}
 		for _, l := range repo.Losses {
 			add("loss:" + string(l.Kind))
 		}
+	}
+	if len(r.failedChecks()) > 0 {
+		out = append(out, retryStep)
 	}
 	return out
 }
@@ -187,14 +274,20 @@ var handNextSteps = map[string]string{
 // tty is true and a waiver was set, the waiver line.
 func (r *handRefusal) Text(tty bool) string {
 	var b strings.Builder
-	if r.unlisted {
+	if r.checkFailedOnly() && !r.unlisted {
+		fmt.Fprintf(&b, "instance %s was kept because a check couldn't run, so niwa can't say it holds nothing; nothing was destroyed.", removal.ScrubEvidence(r.name, 80))
+	} else if r.unlisted {
 		fmt.Fprintf(&b, "directory %s has no instance record and holds work that isn't safe to lose; nothing was destroyed.", removal.ScrubEvidence(r.name, 80))
 	} else {
 		fmt.Fprintf(&b, "instance %s holds work that isn't safe to lose; nothing was destroyed.", removal.ScrubEvidence(r.name, 80))
 	}
-	for _, c := range r.verdict.Checks {
+	for _, c := range r.heldChecks() {
 		b.WriteString("\n")
 		b.WriteString(keptCheckLine(c))
+	}
+	for _, f := range r.failedChecks() {
+		b.WriteString("\ncould not check: ")
+		b.WriteString(f.Check + " check: " + f.Attempted + ": " + f.Reason)
 	}
 	if lines := r.scanLines(); len(lines) > 0 {
 		b.WriteString("\ndestroy counted:")
@@ -218,7 +311,7 @@ func (r *handRefusal) Text(tty bool) string {
 			b.WriteString(s)
 		}
 	}
-	if tty && r.waiver != "" {
+	if tty && r.waiver != "" && r.hasHeld() {
 		b.WriteString("\n")
 		b.WriteString(r.waiver)
 	}
@@ -230,8 +323,15 @@ func (r *handRefusal) Text(tty bool) string {
 // each check that kept the instance, with its check name, its evidence and
 // its paths. A value that fails clidoc.Clean is left out.
 func (r *handRefusal) JSON() []clidoc.Loss {
-	losses := append(cleanupLosses(r.scan), cleanupWorktreeLosses(r.scan, r.worktrees, r.listed)...)
-	for _, c := range r.verdict.Checks {
+	heldScan, _ := r.scan.Split()
+	var losses []clidoc.Loss
+	for _, l := range append(cleanupLosses(heldScan), cleanupWorktreeLosses(heldScan, r.worktrees, r.listed)...) {
+		// A scan-error the worktrees' part adds is a check that couldn't run.
+		if !workspace.LossKind(l.Kind).CouldNotCheck() {
+			losses = append(losses, l)
+		}
+	}
+	for _, c := range r.heldChecks() {
 		loss := clidoc.Loss{Kind: string(workspace.LossHeld)}
 		if v, ok := clidoc.Clean(string(c.Name)); ok {
 			loss.Check = v
@@ -303,12 +403,27 @@ type handRefusalError struct {
 func (e *handRefusalError) Error() string { return e.refusal.Text(e.tty) }
 
 // RefusalReason is unpushed-work, the word cleanup's refusal of the same
-// condition uses.
-func (e *handRefusalError) RefusalReason() string { return cleanupUnpushedWork }
+// condition uses, or check-failed when nothing is held and a check couldn't
+// run.
+func (e *handRefusalError) RefusalReason() string {
+	if e.refusal.checkFailedOnly() {
+		return clidoc.ReasonCheckFailed
+	}
+	return cleanupUnpushedWork
+}
+
+// RefusalAnswer is the refusal's removal_answer, and RefusalChecks the
+// checks that couldn't run.
+func (e *handRefusalError) RefusalAnswer() string { return e.refusal.answer() }
+
+func (e *handRefusalError) RefusalChecks() []clidoc.FailedCheck { return e.refusal.failedChecks() }
 
 // RefusalDetail is the one line the document carries as its detail: the
 // losses member lists the rest.
 func (e *handRefusalError) RefusalDetail() string {
+	if e.refusal.checkFailedOnly() {
+		return fmt.Sprintf("instance %s was kept because a check couldn't run; nothing was destroyed", removal.ScrubEvidence(e.refusal.name, 80))
+	}
 	return fmt.Sprintf("instance %s holds work that isn't safe to lose; nothing was destroyed", removal.ScrubEvidence(e.refusal.name, 80))
 }
 

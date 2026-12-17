@@ -299,6 +299,11 @@ func liveDefault(cfg scanConfig, dir string, r *remoteInfo) {
 		defer cancel()
 		objects, err := cfg.fetch(ctx, dir, r.name, []string{sha})
 		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				// A killed process reports only "signal: killed"; the bound
+				// is what the person can act on.
+				err = fmt.Errorf("fetching from %s timed out after %s", r.name, cfg.networkTimeout)
+			}
 			r.refreshErr = err
 			return
 		}
@@ -459,7 +464,13 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 		}
 		v.reason = fmt.Sprintf("%s not on %s; %s", commits(unlanded), where, strings.Join(notes, "; "))
 	} else {
-		v.kind, v.reason = whyNoHome(cfg, dir, tip, branch, upstream, remotes, unlanded, where)
+		var final bool
+		v.kind, v.reason, final = whyNoHome(cfg, dir, tip, branch, upstream, remotes, unlanded, where)
+		if final {
+			// A verdict that says what couldn't be checked and gives no
+			// count has nothing a caveat would add.
+			return v
+		}
 	}
 
 	var caveats []string
@@ -570,14 +581,18 @@ func vouch(ctx context.Context, h liveHome, cfg scanConfig) vouchResult {
 	}
 }
 
-// whyNoHome explains a tip that no live remote branch holds.
-func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*remoteInfo, unlanded int, where string) (LossKind, string) {
+// whyNoHome explains a tip that no live remote branch holds. final is true
+// for a verdict that is complete as returned: a tip niwa couldn't place
+// because a remote couldn't be read, which says what couldn't be checked and
+// counts no commits.
+func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*remoteInfo, unlanded int, where string) (kind LossKind, reason string, final bool) {
 	base := fmt.Sprintf("%s not on %s", commits(unlanded), where)
 
-	var unreachable []string
+	var unreachable, unreachableNames []string
 	for _, r := range remotes {
 		if r.lsErr != nil {
 			unreachable = append(unreachable, fmt.Sprintf("couldn't reach %s: %s", r.name, oneLine(r.lsErr)))
+			unreachableNames = append(unreachableNames, r.name)
 		}
 	}
 
@@ -604,21 +619,67 @@ func whyNoHome(cfg scanConfig, dir, tip, branch, upstream string, remotes []*rem
 			if live {
 				if isAncestor(cfg, dir, sha, tip) {
 					ahead := countRange(cfg, dir, sha, tip)
-					return LossUnpushedCommits, fmt.Sprintf("%s; %s beyond %s/%s not pushed", base, commits(ahead), r.name, n) + pushedNotMatched(branch, upstream)
+					if ahead == 0 {
+						// The tip is the remote branch's own commit, so nothing is
+						// unpushed: what's missing is a default branch to compare it
+						// with, because it couldn't be read.
+						why := "the remote's default branch couldn't be read"
+						if r.refreshErr != nil {
+							why = oneLine(r.refreshErr)
+						}
+						return LossUnverified, fmt.Sprintf("couldn't compare with %s/%s: %s", r.name, n, why), true
+					}
+					return LossUnpushedCommits, fmt.Sprintf("%s; %s beyond %s/%s not pushed", base, commits(ahead), r.name, n) + pushedNotMatched(branch, upstream), false
 				}
 				if !hasCommit(cfg, dir, sha) {
-					return LossUnverified, fmt.Sprintf("%s; %s/%s has commits this clone hasn't fetched, so whether it holds these couldn't be checked", base, r.name, n)
+					why := "it has newer history this clone hasn't fetched, so what it holds couldn't be checked"
+					if r.refreshErr != nil {
+						why = oneLine(r.refreshErr) + "; it has newer history this clone hasn't fetched"
+					}
+					return LossUnverified, fmt.Sprintf("couldn't compare with %s/%s: %s", r.name, n, why), true
 				}
-				return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s has diverged from this branch", base, r.name, n) + pushedNotMatched(branch, upstream)
+				return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s has diverged from this branch", base, r.name, n) + pushedNotMatched(branch, upstream), false
 			}
-			return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s no longer exists on the remote", base, r.name, n) + pushedNotMatched(branch, upstream)
+			return LossUnpushedCommits, fmt.Sprintf("%s; %s/%s no longer exists on the remote", base, r.name, n) + pushedNotMatched(branch, upstream), false
 		}
 	}
 
 	if len(unreachable) > 0 {
-		return LossUnverified, base + "; " + strings.Join(unreachable, "; ")
+		// The remote's branches couldn't be listed. A tip a remote-tracking
+		// ref of that remote contains was on the remote when last fetched, so
+		// all that's missing is a current look: a check that couldn't run. A
+		// tip none of them contains has no known copy there, which is work at
+		// risk whether or not the remote can be reached.
+		if trackedOn(cfg, dir, tip, unreachableNames) {
+			return LossUnverified, strings.Join(unreachable, "; "), true
+		}
+		args := []string{"rev-list", "--count", tip, "--not"}
+		for _, n := range unreachableNames {
+			args = append(args, "--remotes="+n)
+		}
+		n := 0
+		if out, err := gitOutput(cfg, dir, args...); err == nil {
+			n, _ = strconv.Atoi(strings.TrimSpace(out))
+		}
+		short := tip
+		if len(short) > 7 {
+			short = short[:7]
+		}
+		return LossLocalOnlyBranch, fmt.Sprintf("%s not known to be on %s (tip %s); %s", commits(n), strings.Join(unreachableNames, " or "), short, strings.Join(unreachable, "; ")), false
 	}
-	return LossLocalOnlyBranch, base + "; no remote branch holds them"
+	return LossLocalOnlyBranch, base + "; no remote branch holds them", false
+}
+
+// trackedOn reports whether a remote-tracking ref of one of the named remotes
+// contains tip.
+func trackedOn(cfg scanConfig, dir, tip string, names []string) bool {
+	for _, name := range names {
+		out, err := gitOutput(cfg, dir, "for-each-ref", "--format=%(refname)", "--contains", tip, "refs/remotes/"+name+"/")
+		if err == nil && strings.TrimSpace(out) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // pushedNotMatched is what a finding adds for a branch a remote held, one
@@ -745,12 +806,14 @@ func countUnlanded(cfg scanConfig, dir, tip string, defaults []*remoteInfo, merg
 // countNotOn counts the commits reachable from tip and from none of the
 // default branches.
 func countNotOn(cfg scanConfig, dir, tip string, defaults []*remoteInfo) int {
-	args := []string{"rev-list", "--count", tip}
-	if len(defaults) > 0 {
-		args = append(args, "--not")
-		for _, r := range defaults {
-			args = append(args, r.defaultRef)
-		}
+	args := []string{"rev-list", "--count", tip, "--not"}
+	for _, r := range defaults {
+		args = append(args, r.defaultRef)
+	}
+	if len(defaults) == 0 {
+		// With no default branch to compare against, count against what the
+		// remotes are known to hold, never the branch's whole history.
+		args = append(args, "--remotes")
 	}
 	out, err := gitOutput(cfg, dir, args...)
 	if err != nil {

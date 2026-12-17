@@ -567,6 +567,11 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		res.status, res.index, res.workTreeRead = c.status, c.index, c.read
 	}
 
+	// Everything in errs is a read or a command that failed, never an item
+	// found: the repository check couldn't decide, and says so.
+	for i := range errs {
+		errs[i].Class = KeepCouldNotCheck
+	}
 	for _, bucket := range [][]Check{errs, refKeeps, stashKeeps, modKeeps, flagKeeps, untrackedKeeps} {
 		res.keeps = append(res.keeps, bucket...)
 	}

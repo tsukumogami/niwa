@@ -479,8 +479,13 @@ func (st *store) fetch(ctx context.Context, url string, wants []string) error {
 	if len(wants) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
-	defer cancel()
+	// A caller that gave its own deadline (the scan's, which is the one
+	// bound its network calls share) is not cut short by the constant.
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, networkTimeout)
+		defer cancel()
+	}
 	ctx, stop := st.capped(ctx)
 	cmd, err := st.storeCall(ctx, true, callOpts{config: st.e.networkConfig()},
 		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
