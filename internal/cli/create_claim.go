@@ -36,8 +36,16 @@ import (
 //
 // A live claimer's directory never passes: until its marker is written it has
 // no marker, and once written the marker names a live process. CreateWith
-// writes the .gitignore before it removes the marker, so the directory never
-// sits marker-less and empty while its claimer runs.
+// writes the instance marker (.niwa/instance.json) and the .gitignore before
+// it removes the claim marker, so a directory holding only the claim marker
+// is never one whose create got past its first write.
+//
+// The instance marker is written through a temp file in .niwa/ and renamed,
+// so a create killed in that write leaves the claim marker plus a .niwa/
+// that is empty or holds only a temp file. That shape is a dead claim too, and
+// is removed with the same proof; a .niwa/ that holds anything else, the
+// instance marker included, is a half-made instance, which `niwa list` shows
+// and `niwa destroy` judges.
 //
 // The check and the removal run under the directory's instance lock, the one
 // destroy and reap take, and the check is made again once the lock is held.
@@ -141,19 +149,40 @@ func reclaimIfDeadClaim(dir string) bool {
 	if err := os.Remove(filepath.Join(dir, workspace.InstanceClaimMarker)); err != nil {
 		return false
 	}
-	// os.Remove, never RemoveAll: a directory that gained an entry since the
-	// check stays.
+	// A killed marker write's leftovers go first, each with os.Remove, never
+	// RemoveAll: an entry that appeared since the check stays, and then so
+	// does the directory.
+	niwaDir := filepath.Join(dir, workspace.StateDir)
+	if tmps, err := os.ReadDir(niwaDir); err == nil {
+		for _, e := range tmps {
+			if strings.HasPrefix(e.Name(), workspace.StateTempPrefix) && e.Type().IsRegular() {
+				_ = os.Remove(filepath.Join(niwaDir, e.Name()))
+			}
+		}
+		_ = os.Remove(niwaDir)
+	}
 	return os.Remove(dir) == nil
 }
 
-// isDeadClaim reports whether dir holds exactly one entry, a regular claim
-// marker file, whose claimer is proven dead.
+// isDeadClaim reports whether dir holds a regular claim marker file, whose
+// claimer is proven dead, and nothing else but a .niwa/ directory that is
+// empty or holds only the temp files of a killed marker write.
 func isDeadClaim(dir string) bool {
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 {
+	if err != nil || len(entries) < 1 || len(entries) > 2 {
 		return false
 	}
-	if entries[0].Name() != workspace.InstanceClaimMarker || !entries[0].Type().IsRegular() {
+	var claim os.DirEntry
+	for _, e := range entries {
+		switch {
+		case e.Name() == workspace.InstanceClaimMarker && e.Type().IsRegular():
+			claim = e
+		case e.Name() == workspace.StateDir && e.Type().IsDir() && onlyStateTemps(filepath.Join(dir, e.Name())):
+		default:
+			return false
+		}
+	}
+	if claim == nil {
 		return false
 	}
 	m, ok := readClaimMarker(filepath.Join(dir, workspace.InstanceClaimMarker))
@@ -165,6 +194,21 @@ func isDeadClaim(dir string) bool {
 		return false
 	}
 	return claimerProvenDead(m.PID, m.StartTime)
+}
+
+// onlyStateTemps reports whether niwaDir is empty or holds only regular files
+// named like the temp files of an instance marker write.
+func onlyStateTemps(niwaDir string) bool {
+	entries, err := os.ReadDir(niwaDir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), workspace.StateTempPrefix) || !e.Type().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 // readClaimMarker reads and parses a marker file, refusing a symlink or

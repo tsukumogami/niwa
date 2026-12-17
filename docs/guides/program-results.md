@@ -610,15 +610,34 @@ when that name is taken; a move never replaces anything already there. Before
 the first move it writes a journal of every pair, original and moved-aside
 path, to `.niwa/cleanup-aside.json` in the instance. A worktree cleanup leaves
 to go with the instance directory isn't moved, and with no agent entry to
-remove or no instance directory nothing moves and no journal is written.
+remove or no instance directory nothing moves and no journal is written. A
+worktree nested inside another one's tree, such as the one Claude Code makes
+for a session at `.claude/worktrees/<name>` inside a niwa worktree, gets no
+pair of its own: it moves with the worktree holding it. It is scanned for
+unpushed work like any other worktree, before anything is removed, and
+removed before the worktree holding it.
+
+When `claude rm` keeps the entry, the worktrees stay aside while cleanup tries
+once more. It vets the session's job directory again, the same vet as before
+the first call, so the directory is the session's own and the one `claude rm`
+removes. Then it adds the owner's write bit to each directory there that lacks
+it; a worker can leave a read-only Go module cache or a copied plugin cache in
+its scratch. The walk opens every directory without following a link, changes
+no file, and adds no other bit. When it changed at least one directory,
+`claude rm` runs one more time; otherwise it doesn't.
+
 However `claude rm` returns, a time limit or a cancelled run included, every
 worktree is put back and the journal removed before anything else happens:
 
 - The entry removed and every worktree back: the removal goes on as above.
 - The entry kept and every worktree back: `cleanup-incomplete` with the agent
   entry `failed` and the instance and session record `not-attempted`. The
-  `detail` says the worktrees are back in place and names `claude rm <short
-  id>`, to see why, and `niwa cleanup`, to run again.
+  `detail` says the worktrees are back in place and whether the retry ran,
+  or why it didn't: nothing to make writable, the time limit, or the job
+  directory's vet or walk failing, including a walk that found only
+  directories their owner can't open, that error scrubbed and cut to 400
+  bytes. It names `niwa cleanup <short id>` to run again. Neither Claude
+  Code's output nor its error is quoted.
 - A worktree that can't be put back: `cleanup-incomplete`, and nothing more
   is removed. The `detail` names each such worktree's moved-aside path and its
   original path (at most eight, with a count of the rest), and the journal
@@ -1873,7 +1892,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
-| `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it |
+| `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what the session that dispatched the worker, or a person, runs to let the work go |
 | `check-failed` | cleanup, destroy | No item is held, but a check couldn't run, so the instance was kept; the refusal's `removal_answer` is `could-not-check` and its `checks` lists each check that couldn't run. Run the command again |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |
@@ -1881,11 +1900,11 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
 | `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
 | `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set, authority change | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
-| `unbound-session` | wait set, wait clear, mode set, retire, stop, instance state-path | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa instance state-path`, `CLAUDE_CODE_SESSION_ID` is unset or malformed, so niwa can't tell which session is calling; for `niwa wait clear` and `niwa mode set`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for `niwa retire` and `niwa stop`, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started |
+| `unbound-session` | wait set, wait clear, mode set, retire, stop, cleanup, instance state-path | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa instance state-path`, `CLAUDE_CODE_SESSION_ID` is unset or malformed, so niwa can't tell which session is calling; for `niwa wait clear` and `niwa mode set`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for `niwa retire`, `niwa stop` and `niwa cleanup`, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
-| `session-context` | wait clear, mode set, retire, stop | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
-| `caller-unplaced` | mode set, wait clear, retire, stop, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
+| `session-context` | wait clear, mode set, retire, stop, cleanup | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
+| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |

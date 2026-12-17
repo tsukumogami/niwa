@@ -19,6 +19,7 @@
 package shellops
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -136,6 +137,28 @@ type Operation struct {
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string
 	// Dir is the working directory the command runs in, when known.
+	Dir string
+	// Run names the run a re-run would start again, when the line names
+	// it exactly: its id, its repository or a known directory, and no
+	// gh setting the line changes. The classifier never reads it: the
+	// operation stays unresolved here, and a caller that can look the run
+	// up (the gate's route) decides it from the run's workflow.
+	Run *RunTarget
+}
+
+// RunTarget is a workflow run, or a job of one, that a re-run names, or the
+// workflow file a dispatch names.
+type RunTarget struct {
+	// ID is the run's id, or the job's when Job is set: digits only.
+	ID  string
+	Job bool
+	// Workflow is the file name (x.yml) a dispatch names, when ID is empty.
+	Workflow string
+	// Repo is OWNER/REPO, or empty for the repository gh finds from Dir.
+	Repo string
+	// Host is the GitHub host, or empty for gh's default.
+	Host string
+	// Dir is the directory gh runs in, when Repo is empty.
 	Dir string
 }
 
@@ -288,7 +311,15 @@ func Classify(cmd string, opts Options) (res Result) {
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
-	return c.result()
+	res = c.result()
+	if !bareGh(cmd) {
+		// Only a bare gh command keeps a lookup target; the walker's own
+		// reasons for dropping one stay as defence in depth.
+		for i := range res.Operations {
+			res.Operations[i].Run = nil
+		}
+	}
+	return res
 }
 
 // run is the whole classification of one piece of text or one command:
@@ -415,5 +446,10 @@ func opKey(o Operation) string {
 	b.WriteString(o.Dir)
 	b.WriteByte('|')
 	b.WriteString(strings.Join(o.Argv, "\x01"))
+	if r := o.Run; r != nil {
+		// A copy that names its run and one that doesn't are kept apart:
+		// the one that can't be looked up must still be decided.
+		fmt.Fprintf(&b, "|run:%s|%t|%s|%s|%s|%s", r.ID, r.Job, r.Workflow, r.Repo, r.Host, r.Dir)
+	}
 	return b.String()
 }

@@ -63,6 +63,22 @@ func iRunOnTheWorkerUnderAPTY(ctx context.Context, command string) (context.Cont
 	return iRunUnderPTYWithInput(ctx, fillWorkerPlaceholders(rs, command), "")
 }
 
+// iRunOnTheWorkerAtATerminal is iRunOnTheWorker with a pty as standard input,
+// for a command such as niwa cleanup that acts only for a person at a
+// terminal, whose --json document must stay alone on standard output.
+func iRunOnTheWorkerAtATerminal(ctx context.Context, command string) (context.Context, error) {
+	s, rs, err := retaskState(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	run, err := runAtATerminal(ctx, s, fillWorkerPlaceholders(rs, command))
+	if err != nil {
+		return ctx, err
+	}
+	s.stdout, s.stderr, s.exitCode = run.stdout, run.stderr, run.exitCode
+	return ctx, nil
+}
+
 // iRunOnTheWorkspaceRoot runs command from the workspace root with {root}
 // replaced by the root's real path.
 func iRunOnTheWorkspaceRoot(ctx context.Context, command string) (context.Context, error) {
@@ -541,6 +557,7 @@ func theRunMatchesTheGoldenFile(ctx context.Context, name string) error {
 func registerProgramResultsSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run "([^"]*)" on the worker$`, iRunOnTheWorker)
 	ctx.Step(`^I run "([^"]*)" on the worker under a pty$`, iRunOnTheWorkerUnderAPTY)
+	ctx.Step(`^I run "([^"]*)" on the worker at a terminal$`, iRunOnTheWorkerAtATerminal)
 	ctx.Step(`^I run "([^"]*)" on the workspace root$`, iRunOnTheWorkspaceRoot)
 	ctx.Step(`^the output is one JSON document of kind "([^"]*)"$`, theOutputIsOneJSONDocumentOfKind)
 	ctx.Step(`^the JSON field "([^"]*)" is "([^"]*)"$`, theJSONFieldIs)

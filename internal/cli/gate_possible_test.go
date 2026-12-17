@@ -19,7 +19,7 @@ func TestGateHookGrantDecidesPossibleRelease(t *testing.T) {
 	for _, c := range []string{
 		"gh run rerun 123 --failed",
 		"gh run rerun 123",
-		"gh workflow run claude-code-conventions.yml -f version=latest",
+		"gh workflow run Nightly -f version=latest",
 	} {
 		for _, mode := range []string{"default", "bypassPermissions"} {
 			doc := bash(t, holder, showSessionA, c, mode)
@@ -28,9 +28,13 @@ func TestGateHookGrantDecidesPossibleRelease(t *testing.T) {
 	}
 
 	_, other := gateWorkspace(t, authority.Autonomous, authority.MergePR)
-	for _, c := range []string{"gh run rerun 123 --failed", "gh workflow run claude-code-conventions.yml"} {
+	for c, why := range map[string]string{
+		// No gh answers here, so the run can't be looked up.
+		"gh run rerun 123 --failed": "unresolved (run-lookup); could be release-workflow",
+		"gh workflow run Nightly":   "unresolved (unlisted-workflow); could be release-workflow",
+	} {
 		wantVerdict(t, c+" without cut-release", bash(t, other, showSessionA, c, "bypassPermissions"),
-			gate.VerdictDeny, "unresolved (unlisted-workflow); could be release-workflow")
+			gate.VerdictDeny, why)
 	}
 }
 
@@ -55,8 +59,13 @@ func TestGateHookGrantDoesNotCoverDenyCandidate(t *testing.T) {
 func TestGateExplainNamesGrantForPossibleMatch(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	resetGHCalls(t)
 	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst,
 		"--command", "gh run rerun 123 --failed", "--command", "ls")
+	if calls := ghCalls(t); len(calls) != 0 {
+		t.Errorf("the grant decides the re-run, but gh was called: %q", calls)
+	}
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
@@ -71,6 +80,8 @@ func TestGateExplainNamesGrantForPossibleMatch(t *testing.T) {
 	if got.Verdict != gate.VerdictNone || got.Rule != gate.RuleUnresolved {
 		t.Errorf("rerun = %+v, want verdict none, rule %q", got, gate.RuleUnresolved)
 	}
+	// The grant decides the re-run whatever its workflow is, so the gate
+	// doesn't look it up.
 	for _, s := range []string{"unresolved (unlisted-workflow)", "decided by held cut-release"} {
 		if !strings.Contains(got.Reason, s) {
 			t.Errorf("rerun reason %q lacks %q", got.Reason, s)

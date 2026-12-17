@@ -174,6 +174,33 @@ func TestPassTrim_TrimsNothingWhileApplyHoldsItsLock(t *testing.T) {
 	wantTreeKept(t, f, res, target, "a niwa apply holds the workspace's apply lock")
 }
 
+// The trim holds its unit's instance lock while it tries the apply lock
+// (that try never waits: see the test above). A root apply waiting on that lock is the
+// other half of the lock order, and neither side may block on the other.
+func TestPassTrim_TriesTheApplyLockWhileHoldingTheInstanceLock(t *testing.T) {
+	f, target := newTrimFixture(t)
+	prev := tryApplyLockFunc
+	var tried, instanceHeld bool
+	tryApplyLockFunc = func(root string) (func(), error) {
+		tried = true
+		if rel, err := tryInstanceLock(f.inst, "probe"); err == nil {
+			rel()
+		} else {
+			instanceHeld = errors.Is(err, workspace.ErrLockHeld)
+		}
+		return nil, workspace.ErrLockHeld
+	}
+	t.Cleanup(func() { tryApplyLockFunc = prev })
+	res := runActingPass(t, f)
+	if !tried {
+		t.Fatal("the trim never tried the apply lock")
+	}
+	if !instanceHeld {
+		t.Error("the trim tried the apply lock without holding the instance lock")
+	}
+	wantTreeKept(t, f, res, target, "a niwa apply holds the workspace's apply lock")
+}
+
 func TestPassTrim_KeepsATreeAProcessUses(t *testing.T) {
 	f, target := newTrimFixture(t)
 	prev := listProcessesFunc

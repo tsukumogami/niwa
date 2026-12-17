@@ -549,6 +549,10 @@ var reasonsThatKeepNothing = map[string]bool{
 	ReasonConfigUnreadable: true,
 	ReasonConfigSyntax:     true,
 	ReasonConfigInvalid:    true,
+	// Who the caller is, decided before the instance is looked at.
+	ReasonUnboundSession: true,
+	ReasonSessionContext: true,
+	ReasonCallerUnplaced: true,
 	// Reasons of commands that don't remove an instance but list cleanup
 	// among their commands for the session checks.
 	"held-for-person": true,

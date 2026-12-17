@@ -99,34 +99,94 @@ func destroyScanWalk(env *removal.Env) workspace.RepositoryWalkFunc {
 // as a finding with the path named, to join the scan's; a worktree the walk
 // won't remove, or whose status can't be read, then goes with the instance
 // directory. Something that changed under the walk refuses the destroy.
+//
+// A worktree can hold another found worktree inside its tree, as a niwa
+// worktree holds the one Claude Code makes for its session under
+// .claude/worktrees. The worktrees are read deepest first, so each nested
+// one is judged before the one holding it. A nested worktree niwa will
+// remove itself is left out of its holder's read (CheckWorktreeHolding) and
+// of its holder's status (git lists it there as one untracked directory),
+// since it is read on its own and removed before its holder; one left to go
+// with the instance directory is not, so its holder is left too. Findings
+// come back in the walk's order.
 func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, error) {
-	var findings []workspace.RepoScan
-	for _, w := range d.found {
+	byIndex := make([]*workspace.RepoScan, len(d.found))
+	for i := len(d.found) - 1; i >= 0; i-- {
+		w := d.found[i]
 		if _, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
 			return nil, fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, reason)
 		}
-		if err := removal.CheckWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
+		nested := d.nestedRemoved(w)
+		var paths []string
+		for _, n := range nested {
+			paths = append(paths, n.WorkTree)
+		}
+		if err := removal.CheckWorktreeHolding(d.instance, w.WorkTree, w.AdminDir, paths); err != nil {
 			if removal.WalkChanged(err) {
 				return nil, fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, err)
 			}
 			d.leave[w.Rel] = true
-			findings = append(findings, workspace.RepoScan{Name: w.Rel, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"})
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
 			continue
 		}
-		entries, err := d.env.WorktreeStatus(ctx, w)
+		entries, err := d.status(ctx, w)
 		if err != nil {
 			d.leave[w.Rel] = true
-			findings = append(findings, workspace.RepoScan{Name: w.Rel, Skipped: "the worktree's status can't be read (" + err.Error() + "); it goes with the instance directory"})
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "the worktree's status can't be read (" + err.Error() + "); it goes with the instance directory"}
 			continue
 		}
 		// listed holds an entry only for a worktree whose status was read;
 		// cleanup's losses tell a dirty worktree from an unreadable one by it.
 		d.listed[w.Rel] = entries
 		if len(entries) > 0 {
-			findings = append(findings, workspace.RepoScan{Name: w.Rel, Skipped: "the worktree has changes: " + strings.Join(entries, ", ")})
+			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "the worktree has changes: " + strings.Join(entries, ", ")}
+		}
+	}
+	var findings []workspace.RepoScan
+	for _, f := range byIndex {
+		if f != nil {
+			findings = append(findings, *f)
 		}
 	}
 	return findings, nil
+}
+
+// nestedRemoved is every found worktree inside w's tree that niwa removes
+// itself, before w: none of them left to go with the instance directory.
+func (d *destroyWorktrees) nestedRemoved(w removal.Worktree) []removal.Worktree {
+	var out []removal.Worktree
+	for _, n := range d.found {
+		if n.Rel == w.Rel || d.leave[n.Rel] || !strings.HasPrefix(n.Rel, w.Rel+"/") {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// status is w's git status entries, less the one untracked-directory entry
+// git writes for each nested worktree niwa removes itself before w
+// (nestedRemoved): that worktree's own status is read on its own.
+func (d *destroyWorktrees) status(ctx context.Context, w removal.Worktree) ([]string, error) {
+	entries, err := d.env.WorktreeStatus(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	nested := d.nestedRemoved(w)
+	if len(nested) == 0 {
+		return entries, nil
+	}
+	drop := map[string]bool{}
+	for _, n := range nested {
+		drop["untracked "+strings.TrimPrefix(n.Rel, w.Rel+"/")+"/"] = true
+	}
+	kept := entries[:0]
+	for _, e := range entries {
+		if !drop[e] {
+			kept = append(kept, e)
+		}
+	}
+	return kept, nil
 }
 
 // remove removes each worktree through the no-follow walk, before the
@@ -161,7 +221,7 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 		if _, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
 			return destroyWorktreeStop(w, reason)
 		}
-		entries, err := d.env.WorktreeStatus(ctx, w)
+		entries, err := d.status(ctx, w)
 		if err != nil {
 			return destroyWorktreeStop(w, err.Error())
 		}
@@ -179,14 +239,14 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 // directory, with a line on out naming it.
 func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 	if d.force {
-		for _, w := range d.found {
+		for _, w := range deepestFirst(d.found) {
 			if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
 				fmt.Fprintf(out, "worktree %s goes with the instance directory: %s\n", w.Rel, err)
 			}
 		}
 		return nil
 	}
-	for _, w := range d.toRemove() {
+	for _, w := range deepestFirst(d.toRemove()) {
 		if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
 			return destroyWorktreeStop(w, err.Error())
 		}
@@ -203,6 +263,15 @@ func (d *destroyWorktrees) toRemove() []removal.Worktree {
 			out = append(out, w)
 		}
 	}
+	return out
+}
+
+// deepestFirst is ws, in the walk's path order, reversed: a worktree nested
+// inside another one's tree comes before it, so it is removed first and the
+// one holding it then holds no repository.
+func deepestFirst(ws []removal.Worktree) []removal.Worktree {
+	out := slices.Clone(ws)
+	slices.Reverse(out)
 	return out
 }
 

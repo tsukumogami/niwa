@@ -213,6 +213,14 @@ func defaultRunBootstrap(ctx context.Context, cmd *cobra.Command, workspaceRoot,
 		// setting is resolved here rather than at Step 4: before the scaffold
 		// exists there is no [workspace] table to read it from.
 		applier.StrictSecrets = strictSecretsFor(cmd, strictSecretsInit, result.Config)
+		// The create holds the lock of the path it builds in until it is
+		// ready. There is no marker to read and no directory to find: the
+		// create makes both.
+		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(wsRoot, instName), "init")
+		if lockErr != nil {
+			return "", busyInstanceError(filepath.Join(wsRoot, instName), lockErr)
+		}
+		defer releaseInstance()
 		return applier.Create(ctx, result.Config, configDir, wsRoot, instName)
 	}
 

@@ -220,9 +220,10 @@ func TestGate_OverlayListEntriesCannotWiden(t *testing.T) {
 		// merge-pr script run.
 		{"script gh", "[gate.scripts]\nmerge-pr = [\"gh\"]\n", "gh api -X DELETE repos/o/r",
 			[]shellops.Kind{shellops.RepoDelete}, `overlay [gate.scripts] merge-pr entry "gh"`},
-		// Listing ci.yml would make an unresolved workflow run cut-release.
-		{"workflow ci.yml", "[gate.release]\nworkflows = [\"ci.yml\"]\n", "gh workflow run ci.yml",
-			[]shellops.Kind{shellops.Unresolved}, `overlay [gate.release] workflows entry "ci.yml"`},
+		// Listing a display name would make an unresolved workflow run
+		// cut-release.
+		{"workflow Nightly", "[gate.release]\nworkflows = [\"Nightly\"]\n", "gh workflow run Nightly",
+			[]shellops.Kind{shellops.Unresolved}, `overlay [gate.release] workflows entry "Nightly"`},
 		// Listing a tag's name as a protected branch would make its push
 		// protected-push, which the table allows, instead of a ref the gate
 		// resolves to tag-push.

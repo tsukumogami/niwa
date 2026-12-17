@@ -47,7 +47,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "branch feature"
     And the error output contains "pushed but not matched by content"
@@ -58,7 +58,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 8" on the worker
     Then the exit code is 1
     And the error output contains "release-not-merged"
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the worker's instance directory and session record exist
 
@@ -67,14 +67,14 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the output contains "released branch feature"
     And the fake forge saw a read of pull request 7 and 2 compare calls
 
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "branch unreleased"
     And the error output contains "would let go branch feature"
     And the worker's instance directory and session record exist
 
     When branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
-    And I run "niwa cleanup {instance} --json" on the worker
+    And I run "niwa cleanup {instance} --json" on the worker at a terminal
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.cleanup/v1"
     And the JSON field "released.0.name" is "feature"
@@ -266,7 +266,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release log" on the worker
     Then the exit code is 0
     And the output contains "no removal let released work go"
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "branch feature"
     And the error output does not contain "would let go"
@@ -325,7 +325,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the error output contains "forge-error"
     And the error output contains "https://github.com/acme/myapp/pull/12"
     And the error output contains "nothing was recorded"
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output does not contain "would let go"
 
@@ -349,7 +349,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the error output contains "not-found"
 
     When branch "unreleased" of repo "tools/myapp" in the dispatch instance is deleted, with "feature" checked out
-    And I run "niwa cleanup {instance} --json" on the worker
+    And I run "niwa cleanup {instance} --json" on the worker at a terminal
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.cleanup/v1"
     And the JSON field "released.0.name" is "feature"
@@ -415,7 +415,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And I run "niwa release list {instance}" on the worker
     Then the exit code is 0
     And the output contains "https://github.com/acme/myapp/pull/7  checked  doesn't apply"
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "branch feature"
     And the error output does not contain "would let go"
@@ -438,7 +438,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I run "niwa release list {instance}" on the worker
     Then the exit code is 0
     And the output contains "holds no release"
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "branch feature"
     And the error output does not contain "would let go"
@@ -561,7 +561,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the worker's instance directory and session record exist
 
@@ -585,7 +585,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
 
     # The release names myapp-wt only: myapp-wt2, detached at the same
     # commit, still keeps the instance until it is released too.
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "myapp-wt2"
     And the worker's instance directory and session record exist
@@ -595,11 +595,11 @@ Feature: a released squash-merged branch lets cleanup remove its instance
 
     Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to "removal-record"
     And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to "exit 1"
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 1
     And the error output contains "removal-record-unwritten"
     And the worker's instance directory and session record exist
-    When I run "niwa cleanup {instance} --json" on the worker
+    When I run "niwa cleanup {instance} --json" on the worker at a terminal
     Then the exit code is 1
     And the output is one "niwa.refusal/v1" document whose "reason" is "removal-record-unwritten"
     And the output is one "niwa.refusal/v1" document whose "command" is "cleanup"
@@ -610,7 +610,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
 
     Given I set env "NIWA_TEST_REMOVAL_PLANT_AT" to ""
     And I set env "NIWA_TEST_REMOVAL_PLANT_CMD" to ""
-    When I run "niwa cleanup {instance}" on the worker
+    When I run "niwa cleanup {instance}" on the worker under a pty
     Then the exit code is 0
     And the worker's instance directory and session record are gone
     When I run "niwa release log" on the worker

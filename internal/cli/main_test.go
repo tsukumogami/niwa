@@ -7,6 +7,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
@@ -216,6 +217,11 @@ func runWithAgentStubs(m *testing.M) int {
 	// for it: dispatch would check its version and a session start would
 	// write to its store. A test that wants koto stubs lookKoto and runKoto.
 	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
+
+	// A test that holds an instance's lock and expects the refusal shouldn't
+	// wait the production 20 seconds for it; one that tests the wait sets its
+	// own bound.
+	instanceLockWait = 300 * time.Millisecond
 
 	code := livegate.Main(m)
 
