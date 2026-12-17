@@ -173,7 +173,30 @@ func ScanInstance(instanceDir string, opts ...ScanOption) (InstanceScan, error) 
 		}}
 		return scan, nil
 	}
-	scan.InstanceName = state.InstanceName
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(instanceDir)
+	}
+	return scanTree(instanceDir, state.InstanceName, cfg)
+}
+
+// ScanDirectory is ScanInstance for a directory with no instance record: an
+// unlisted directory under a workspace root. It reads no state file, so it
+// never lists the directory as an orphan instance, and goes straight to the
+// repositories in it. name is what the scan calls the directory; it has no
+// releases unless WithReleases gives some.
+func ScanDirectory(dir, name string, opts ...ScanOption) (InstanceScan, error) {
+	cfg := newScanConfig(opts)
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(dir)
+	}
+	return scanTree(dir, name, cfg)
+}
+
+// scanTree is the scan of instanceDir once the caller has its name and its
+// configuration.
+func scanTree(instanceDir, name string, cfg scanConfig) (InstanceScan, error) {
+	var err error
+	scan := InstanceScan{InstanceDir: instanceDir, InstanceName: name}
 
 	// With a walk, it runs before any git call and names every repository
 	// the scan reads, submodules and nested repositories each on their own;
