@@ -246,7 +246,7 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   the instance anyway; the running session is still left in place:
 
   ```
-  kept Claude session 7a920b0c: it is still running; once it stops (claude stop 7a920b0c), remove it with claude rm 7a920b0c
+  kept Claude session 7a920b0c: it is still running; stop it with niwa stop 7a920b0c, then remove it with niwa cleanup 7a920b0c
   ```
 
   The workspace's on-reap command never runs for a session that is still
@@ -334,7 +334,7 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   warns, leaves the session, and still removes the instance:
 
   ```
-  warning: could not remove Claude session 7a920b0c: <claude's message>; remove it with claude rm 7a920b0c
+  warning: could not remove Claude session 7a920b0c: <claude's message>; niwa cleanup 7a920b0c retries the removal
   ```
 
 - **Keeping it.** `niwa destroy --keep-session` removes no session and leaves it
