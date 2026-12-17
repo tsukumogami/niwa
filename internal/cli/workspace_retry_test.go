@@ -165,6 +165,10 @@ func TestWorkspaceRetryClonesTheFailedRepository(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(instancePath, "repos", "missing", "README")); err != nil {
 		t.Errorf("the retried clone has no README: %v", err)
 	}
+	// The retry took the instance lock once and released it: a second take
+	// inside it would have been refused as its own holder, and a missed
+	// release would leave it held.
+	assertLockFree(t, instancePath)
 }
 
 // A directory the retry didn't create survives a failed retry. The

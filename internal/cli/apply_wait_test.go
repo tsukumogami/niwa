@@ -285,3 +285,80 @@ func TestBusyInstanceError_NamesARemovalOnlyWhenTheMarkerSaysSo(t *testing.T) {
 		t.Errorf("a ready instance's refusal = %q, want plain busy", got)
 	}
 }
+
+// A root apply takes the workspace apply lock before it takes any instance's
+// lock: while the apply waits on a held instance lock, the apply lock is
+// already held, so the pass's trim (which holds an instance lock and only
+// tries the apply lock) can't take it. Releasing the instance lock lets the
+// apply finish and release both.
+func TestRunApply_TakesTheApplyLockBeforeTheInstanceLock(t *testing.T) {
+	shortLockWait(t, 5*time.Second)
+	root, inst := setupRootScopeFixture(t)
+	hold, err := takeInstanceLock(inst, "removal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			hold()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() { done <- runApplyAtRoot(t, root, withCascade) }()
+
+	sawHeld := false
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		release, tryErr := tryApplyLockFunc(root)
+		if tryErr == nil {
+			release()
+			continue
+		}
+		sawHeld = errors.Is(tryErr, workspace.ErrLockHeld)
+		break
+	}
+	if !sawHeld {
+		t.Error("the apply lock was never held while the apply waited on the instance lock")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the apply finished while the instance lock was held: %v", err)
+	default:
+	}
+
+	hold()
+	released = true
+	if err := <-done; err != nil {
+		t.Fatalf("apply after the instance lock freed: %v", err)
+	}
+	release, err := tryApplyLockFunc(root)
+	if err != nil {
+		t.Fatalf("the apply kept the apply lock after finishing: %v", err)
+	}
+	release()
+}
+
+// A workspace retry on a half-made or half-removed instance names `niwa
+// destroy` as the way out and offers no force flag.
+func TestWorkspaceRetryRefusalNamesDestroyAndNoForce(t *testing.T) {
+	for _, lifecycle := range []string{workspace.LifecycleProvisioning, workspace.LifecycleRemoving} {
+		t.Run(lifecycle, func(t *testing.T) {
+			folder, _, _ := madeForRetry(t, "missing")
+			instancePath := filepath.Join(folder, "acme")
+			setLifecycle(t, instancePath, lifecycle)
+			out, _, err := runRetryCapturing(t, "--json", "--workspace", folder, "acme", "missing")
+			if wsExitCode(err) != 1 {
+				t.Fatalf("exit = %d (%v), want 1\n%s", wsExitCode(err), err, out)
+			}
+			if !strings.Contains(out, "niwa destroy") {
+				t.Errorf("the refusal doesn't name niwa destroy:\n%s", out)
+			}
+			for _, bad := range []string{"--force", "--discard"} {
+				if strings.Contains(out, bad) {
+					t.Errorf("the refusal offers %s:\n%s", bad, out)
+				}
+			}
+		})
+	}
+}
