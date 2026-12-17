@@ -182,7 +182,7 @@ as a failure for any call that could be gated (below).
 | `pr-close` | `gh pr close`, a `gh api` write setting `state=closed` on a pull request, the close mutations, and deleting a remote branch (`git push --delete`, a `:<branch>` refspec, a `gh api` DELETE on `.../git/refs/heads/...`) | `close-issue` | allow |
 | `issue-close` | `gh issue close`, `gh issue transfer`, a `gh api` write setting `state=closed` on an issue, the close and transfer mutations | `close-issue` | ask |
 | `release-create` | `gh release create`, `gh release edit --draft=false`, a `gh api` POST to `.../releases` or a PATCH there setting `draft=false` | `cut-release` | ask |
-| `release-workflow` | `gh workflow run` naming a listed release workflow, a `gh api` POST to that workflow's `dispatches` endpoint | `cut-release` | ask |
+| `release-workflow` | `gh workflow run` naming a listed release workflow, a `gh api` POST to that workflow's `dispatches` endpoint, a re-run of one of its runs (see [Re-runs](#re-runs)) | `cut-release` | ask |
 | `tag-push` | any push of a tag: a `refs/tags/` refspec, `--tags`, `--follow-tags`, `--mirror`, `push.followTags`, a bare name the repository holds as a tag, a `gh api` write creating a tag ref | `cut-release` | allow |
 | `protected-push` | a push naming a `[gate.branches] protected` branch as its destination | `allow` | allow |
 | `force-push` | `--force`, `-f`, `--force-with-lease` or a `+` refspec | `ask` | ask |
@@ -406,8 +406,9 @@ command an `ask` rule holds, map it to an authority (see
 
 Some commands can't be read for certain: `"$GH" pr merge 12`, a `gh`
 extension, `git push origin "$TAG"`, a bare-name push whose name the
-repository holds as neither a branch nor a tag, a `gh workflow run` naming an
-unlisted or numeric workflow, a wrapper no table lists, a line bash and zsh
+repository holds as neither a branch nor a tag, a `gh workflow run` naming a
+workflow by number or display name, a re-run whose run niwa couldn't look up
+(see [Re-runs](#re-runs)), a wrapper no table lists, a line bash and zsh
 can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
 the classifier's work limits, could be anything.
@@ -426,8 +427,8 @@ even when the verdict is `none`:
 unresolved (unlisted-workflow); could be release-workflow; decided by held cut-release
 ```
 
-So a session holding `cut-release` can run `gh run rerun <id>`, which could
-be a release workflow, and a session without it is refused as before. A
+So a session holding `cut-release` can run `gh workflow run 4242`, which
+could be a release workflow, and a session without it is refused as before. A
 candidate mapped to `ask` or `deny`, an authority the session doesn't hold,
 or a line that could be any gated operation keeps the refusal: the command
 could then be something the session may not do.
@@ -456,6 +457,55 @@ text is outside what the gate reads, with or without a grant.
 
 A session niwa didn't dispatch gets `none` when every operation in
 `could_be` gets `none` for it, and ask otherwise.
+
+### Re-runs
+
+A workflow file name ends in `.yml` or `.yaml`, and gh reads a word with
+that ending as a file, never as a display name. So `gh workflow run
+test.yml`, or a POST to `actions/workflows/test.yml/dispatches`, names a
+workflow that isn't on the release list, and the gate lets it through for
+any session. A listed file is `release-workflow`. A number or a display name
+could be any workflow, so it stays unresolved.
+
+A re-run names a run, not a workflow, and only GitHub knows which workflow a
+run belongs to. When the line names the run exactly, `niwa gate hook` asks:
+it reads the run with one `gh api` GET (`repos/<owner>/<repo>/actions/runs/<id>`)
+and decides from the run's workflow file and name. The forms it reads are:
+
+- `gh run rerun <id>`, with or without `--failed` or `--debug`
+- `gh run rerun --job <id>`, where it reads the job first to find its run
+- a `gh api` POST to `repos/<owner>/<repo>/actions/runs/<id>/rerun` or
+  `.../rerun-failed-jobs`
+- a `gh api` POST to `repos/<owner>/<repo>/actions/jobs/<id>/rerun`
+
+A run of a workflow that isn't a release workflow is a plain CI re-run, and
+any session may start it. A run of a listed release workflow is
+`release-workflow`, decided by `cut-release` like a dispatch of it. Nobody's
+ownership of the pull request is checked.
+
+The line names the run exactly when the id is literal digits and the
+repository is known: a literal `-R`/`--repo` (`OWNER/REPO` or
+`HOST/OWNER/REPO`), a literal owner and repository in the REST path (with a
+literal `--hostname` if there is one), or, with neither, the repository of
+the directory gh would run in, as the gate tracks it through `cd`. A REST
+path's `{owner}/{repo}` is that directory's repository too. A line that sets a `GH_` variable,
+sources a file, or uses a variable for the id, the repository or the
+directory isn't looked up, nor is a full `https://` endpoint. Those keep the
+`unlisted-workflow` reason.
+
+The lookup runs the `gh` on `PATH`, with gh's prompts and update notice
+turned off. Every lookup of one call shares a 1-second budget and at most
+four `gh` calls; past it, gh's process group is killed. A lookup that fails,
+whether gh is missing, isn't logged in, can't reach GitHub, answers with an
+error or runs out of time, keeps the re-run unresolved with its own reason:
+
+```text
+unresolved (run-lookup); could be release-workflow; re-run once gh can read the run from GitHub
+```
+
+That is the same refusal a re-run got before the lookup existed, so a
+session holding `cut-release` is still decided by it. `niwa gate explain`
+looks runs up the same way.
 
 ## When niwa can't decide
 
