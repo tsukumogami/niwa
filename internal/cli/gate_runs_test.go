@@ -182,6 +182,20 @@ func TestGateHookRunLookupEnvMovesRepo(t *testing.T) {
 		"export HOME=/elsewhere; gh run rerun 123 -R o/r",
 		"XDG_CONFIG_HOME=/elsewhere gh run rerun 123 -R o/r",
 		"XDG_CONFIG_HOME=/elsewhere gh api -X POST repos/o/r/actions/runs/123/rerun",
+		// A plain assignment to an inherited name reaches gh too: HOME is
+		// always exported, and so may be any GIT_, GH_ or XDG_ name.
+		"HOME=/elsewhere; gh workflow run publish.yml",
+		"HOME=/elsewhere; gh run rerun 123 -R o/r",
+		"declare HOME=/elsewhere; gh workflow run publish.yml",
+		"for HOME in /elsewhere; do gh run rerun 123 -R o/r; done",
+		"GH_REPO=x/y; gh run rerun 123",
+		"GIT_DIR=/elsewhere/B/.git; gh workflow run publish.yml",
+		"XDG_CONFIG_HOME=/elsewhere; gh run rerun 123 -R o/r",
+		// env can move the directory or strip the environment.
+		"env -C /elsewhere/B gh workflow run publish.yml",
+		"env --chdir=/elsewhere/B gh workflow run publish.yml",
+		"env -i gh run rerun 123 -R o/r",
+		"env -u HOME gh run rerun 123 -R o/r",
 	} {
 		resetGHCalls(t)
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
@@ -208,6 +222,21 @@ func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 	wantVerdict(t, c, bash(t, holder, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	if calls := ghCalls(t); len(calls) == 0 {
 		t.Errorf("holder: gh wasn't called")
+	}
+}
+
+// The skip holds only when no lookup could move the verdict either way. With
+// release-workflow mapped to deny, an undispatched session is asked about an
+// unresolved re-run but refused a release one, so a line that is asked
+// already must still be looked up.
+func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
+	inst := gateTableWorkspace(t, "\n[gate.operations]\nrelease-workflow = \"deny\"\n")
+	stubRunGH(t, ".github/workflows/prepare-release.yml", "Release", 0)
+	const c = "gh run rerun 123 -R o/r && gh issue close 1 -R o/r"
+	resetGHCalls(t)
+	wantVerdict(t, c, bash(t, inst, showSessionB, c, "default"), gate.VerdictDeny, "release-workflow is mapped to deny")
+	if calls := ghCalls(t); len(calls) == 0 {
+		t.Errorf("gh wasn't called")
 	}
 }
 
@@ -285,7 +314,9 @@ func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	gateRunLookupBudget = 300 * time.Millisecond
 	t.Cleanup(func() { gateRunLookupBudget = old })
 	// One re-run: a second on the same line has no target, and its own
-	// refusal would decide the line before any lookup.
+	// refusal would decide the line before any lookup. So this no longer
+	// shows the budget shared by several lookups on one line, only the
+	// deadline on one.
 	c := "gh run rerun --job 77"
 	start := time.Now()
 	doc := bash(t, inst, showSessionA, c, "bypassPermissions")

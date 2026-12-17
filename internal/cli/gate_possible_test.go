@@ -59,8 +59,13 @@ func TestGateHookGrantDoesNotCoverDenyCandidate(t *testing.T) {
 func TestGateExplainNamesGrantForPossibleMatch(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	resetGHCalls(t)
 	r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", inst,
 		"--command", "gh run rerun 123 --failed", "--command", "ls")
+	if calls := ghCalls(t); len(calls) != 0 {
+		t.Errorf("the grant decides the re-run, but gh was called: %q", calls)
+	}
 	if r.code != 0 {
 		t.Fatalf("exit %d: %s", r.code, r.stderr)
 	}
