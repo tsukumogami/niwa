@@ -201,7 +201,21 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 	// route into reconcileFailedHookCreate and destroy a worktree whose only
 	// fault is a failing setup script.
 	var setup workspace.SetupResult
-	if _, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, cmd.ErrOrStderr()); err != nil {
+	// The boundary: what the worktree holds once niwa has installed into it
+	// and before the first workspace hook script runs. A rollback compares
+	// the worktree with it to find what a failing script wrote.
+	var boundary *worktree.WorktreeFingerprint
+	recordBoundary := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), worktreeVerdictDeadline)
+		defer cancel()
+		fp, err := fingerprintWorktree(ctx, worktreePath, worktree.StdGitInvoker{})
+		if err != nil {
+			return err
+		}
+		boundary = &fp
+		return nil
+	}
+	if _, err := applyContentToWorktree(instanceRoot, worktreePath, repo, purpose, branch, &setup, nil, recordBoundary, cmd.ErrOrStderr()); err != nil {
 		// Reconcile rather than strand (design Decision 8). CreateSession is
 		// already atomic — every failure after `git worktree add` cleans up after
 		// itself — but content install is not, so without this the tool call fails
@@ -214,7 +228,7 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 		// tells. A human is standing at the terminal, the worktree is a real place
 		// they asked for, and re-syncing it is a genuine repair. An agent never
 		// enters the directory on this path and will not come back to it.
-		return reconcileFailedHookCreate(cmd.ErrOrStderr(), instanceRoot, sessionID, err)
+		return reconcileFailedHookCreate(cmd.ErrOrStderr(), instanceRoot, sessionID, err, boundary)
 	}
 
 	// A setup failure is reported and the worktree is kept. The agent lands in
@@ -230,41 +244,85 @@ func runFromHookCreate(cmd *cobra.Command, payload hookPayload) error {
 	return nil
 }
 
+// fingerprintWorktree is worktree.FingerprintWorktree, a variable so a test
+// can make the boundary or rollback fingerprint fail.
+var fingerprintWorktree = worktree.FingerprintWorktree
+
 // reconcileFailedHookCreate undoes a partially-created delegated worktree after
 // the create path failed past `git worktree add`, and returns the error the
-// hook exits with.
+// hook exits with. It removes the worktree only when nothing but niwa has
+// written there, and keeps it, with the reason on stderr and in the error,
+// otherwise.
 //
-// It runs the SAME guarded teardown the WorktreeRemove path runs —
-// DestroySession with force=false — so the feature has one reconciliation
-// mechanism rather than two. In the normal case that is a full rollback: the
-// record moves to a terminal state, the worktree is removed, and the session
-// branch is deleted (it was created at HEAD with no commits, so the guarded
-// delete succeeds).
+// boundary is what the worktree held once niwa had installed into it, before
+// the first workspace hook script ran; nil when the failure came before that
+// point (in niwa's own install, or in the callback that takes the boundary).
+// The rollback fingerprints the worktree first, and then:
 //
-// The dirty guard stays armed even though a failed create is almost never
-// dirty. Every file niwa writes into a worktree is git-excluded, and the agent
-// never enters the directory on this path, so the one way real work can be
-// present is a workspace-authored worktree apply script that touched tracked
-// files before a later step failed. That is exactly the case Decision 3 says to
-// retain, so it is retained and logged rather than forced.
+//   - With a boundary, any difference is something a hook script wrote,
+//     deleted or edited, and the worktree is kept whatever ignored_files
+//     says, with a "setup output" kept line naming the first path.
+//   - Otherwise, or when nothing differs, the removal rule judges the
+//     worktree (worktreeVerdict) with a baseline: the boundary's files, or,
+//     with no boundary, the rollback-time fingerprint, since no script ran
+//     and only niwa has written there. A keep stays on disk.
+//   - A fingerprint that can't be taken keeps the worktree too: without it
+//     nothing shows the worktree holds only niwa's files.
 //
-// The returned error always names the original cause; the reconciliation
-// outcome is appended so the developer reading the failed tool call knows
-// whether anything was left behind.
-func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string, cause error) error {
+// A worktree the rule lets go is removed through the swept remover with
+// DestroySession unforced, so its `git status` guard still keeps a niwa file
+// git doesn't ignore yet (a failure before niwa recorded its git excludes),
+// and a session branch with commits survives.
+//
+// The returned error always names the original cause; the outcome is
+// appended as "(the worktree was kept: <reason>)" or "(the partially created
+// worktree was rolled back)" so the developer reading the failed tool call
+// knows whether anything was left behind.
+func reconcileFailedHookCreate(stderr io.Writer, instanceRoot, sessionID string, cause error, boundary *worktree.WorktreeFingerprint) error {
 	base := fmt.Errorf("niwa: error: installing content into worktree %s: %w", sessionID, cause)
 
-	state, err := worktree.DestroySession(
-		context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
-		worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}},
+	state, err := worktree.ReadSessionLifecycleState(filepathJoinSessions(instanceRoot), sessionID)
+	if err != nil {
+		fmt.Fprintf(stderr,
+			"niwa: warning: rolling back session %s after a failed create: %v\n", sessionID, err)
+		return fmt.Errorf("%w (rollback incomplete: %v)", base, err)
+	}
+	name := worktreeKeptName(instanceRoot, state.WorktreePath)
+	kept := func(reason string) error {
+		reportKeptUnit(stderr, keptUnit{Name: name, Reason: reason})
+		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeVerdictDeadline)
+	now, err := fingerprintWorktree(ctx, state.WorktreePath, worktree.StdGitInvoker{})
+	cancel()
+	if err != nil {
+		return kept("the worktree's files can't be read to tell what setup wrote: " + err.Error())
+	}
+	baseline := now.Files
+	if boundary != nil {
+		if d := boundary.Diff(now); !d.Empty() {
+			return kept("setup output: " + d.First())
+		}
+		baseline = boundary.Files
+	}
+
+	swept, done, reason := worktreeVerdict(stderr, instanceRoot, state, baseline, worktreeVerdictDeadline)
+	if swept == nil {
+		// worktreeVerdict has printed the kept line.
+		return fmt.Errorf("%w (the worktree was kept: %s)", base, removal.ScrubEvidence(reason, 400))
+	}
+	state, err = worktree.DestroySession(
+		context.Background(), instanceRoot, sessionID, false /* force */, swept, swept,
 	)
+	done()
 	if err != nil {
 		if errors.Is(err, worktree.ErrWorktreeDirty) {
 			fmt.Fprintf(stderr,
 				"niwa: notice: worktree for session %s has uncommitted changes; "+
 					"retaining it (not deleted). Reclaim it with `niwa worktree destroy %s --force` once reviewed.\n",
 				sessionID, sessionID)
-			return fmt.Errorf("%w (worktree retained: it has uncommitted changes)", base)
+			return fmt.Errorf("%w (the worktree was kept: it has uncommitted changes)", base)
 		}
 		fmt.Fprintf(stderr,
 			"niwa: warning: rolling back session %s after a failed create: %v\n", sessionID, err)

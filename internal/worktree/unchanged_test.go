@@ -244,3 +244,115 @@ func TestRefreshIgnoredBaseline_CreatesTheMapWhenThereIsNone(t *testing.T) {
 		t.Errorf("record = %v; want only a.local.md", got)
 	}
 }
+
+// committedWorktree is a git repository with one committed file, tracked.txt,
+// ignoring *.local*.
+func committedWorktree(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "t@example.invalid"},
+		{"config", "user.name", "t"},
+		{"config", "commit.gpgsign", "false"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	writeRel(t, wt, ".git/info/exclude", "*.local*\n")
+	writeRel(t, wt, "tracked.txt", "tracked\n")
+	writeRel(t, wt, "other.txt", "other\n")
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-q", "-m", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", wt}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return wt
+}
+
+// A tracked file deleted after a fingerprint is a difference, not an error:
+// the path is recorded with a deleted marker and Diff lists it as added
+// against a clean boundary.
+func TestFingerprintWorktree_ADeletedTrackedFileIsRecorded(t *testing.T) {
+	wt := committedWorktree(t)
+	ctx := context.Background()
+	writeRel(t, wt, "niwa.local.md", "niwa\n")
+	boundary, err := FingerprintWorktree(ctx, wt, StdGitInvoker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := boundary.Files["tracked.txt"]; ok {
+		t.Errorf("a clean tracked file is in the fingerprint: %v", boundary.Files)
+	}
+	if _, ok := boundary.Files["niwa.local.md"]; !ok {
+		t.Errorf("the ignored file is missing from the fingerprint: %v", boundary.Files)
+	}
+	if d := boundary.Diff(boundary); !d.Empty() {
+		t.Errorf("a fingerprint differs from itself: %+v", d)
+	}
+
+	if err := os.Remove(filepath.Join(wt, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	now, err := FingerprintWorktree(ctx, wt, StdGitInvoker{})
+	if err != nil {
+		t.Fatalf("a deleted tracked file failed the fingerprint: %v", err)
+	}
+	if got := now.Files["tracked.txt"]; got != "deleted" {
+		t.Errorf("tracked.txt recorded as %q; want the deleted marker", got)
+	}
+	d := boundary.Diff(now)
+	if len(d.Added) != 1 || d.Added[0] != "tracked.txt" || d.First() != "tracked.txt" {
+		t.Errorf("Diff = %+v; want tracked.txt added", d)
+	}
+}
+
+// Diff names added, removed and changed paths, sorted, and the status entries
+// of modified, untracked and renamed files are fingerprinted with their
+// content.
+func TestFingerprintWorktree_DiffNamesWhatChanged(t *testing.T) {
+	wt := committedWorktree(t)
+	ctx := context.Background()
+	writeRel(t, wt, "a.local.md", "a\n")
+	writeRel(t, wt, "b.local.md", "b\n")
+	writeRel(t, wt, "untracked.txt", "one\n")
+	before, err := FingerprintWorktree(ctx, wt, StdGitInvoker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRel(t, wt, "a.local.md", "a edited\n")
+	if err := os.Remove(filepath.Join(wt, "b.local.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeRel(t, wt, "untracked.txt", "two\n")
+	writeRel(t, wt, "tracked.txt", "modified\n")
+	if out, err := exec.Command("git", "-C", wt, "mv", "other.txt", "renamed with space.txt").CombinedOutput(); err != nil {
+		t.Fatalf("git mv: %v\n%s", err, out)
+	}
+	after, err := FingerprintWorktree(ctx, wt, StdGitInvoker{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := before.Diff(after)
+	eq := func(name string, got, want []string) {
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%s = %q; want %q", name, got, want)
+		}
+	}
+	eq("Added", d.Added, []string{"other.txt", "renamed with space.txt", "tracked.txt"})
+	eq("Removed", d.Removed, []string{"b.local.md"})
+	eq("Changed", d.Changed, []string{"a.local.md", "untracked.txt"})
+	if d.First() != "a.local.md" {
+		t.Errorf("First = %q; want a.local.md", d.First())
+	}
+	if after.Files["other.txt"] != "deleted" {
+		t.Errorf("the rename's source is recorded as %q; want deleted", after.Files["other.txt"])
+	}
+}

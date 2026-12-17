@@ -386,7 +386,7 @@ func TestReconcileFailedHookCreate_CleanRollsBack(t *testing.T) {
 
 	var stderr bytes.Buffer
 	cause := errors.New("promoted key \"GH_TOKEN\" not found in resolved env vars")
-	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause)
+	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause, nil)
 
 	if err == nil {
 		t.Fatal("reconcileFailedHookCreate must return an error so the hook exits non-zero")
@@ -442,7 +442,7 @@ func TestReconcileFailedHookCreate_DirtyRetains(t *testing.T) {
 
 	var stderr bytes.Buffer
 	cause := errors.New("content install blew up")
-	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause)
+	err := reconcileFailedHookCreate(&stderr, f.root, created.SessionID, cause, nil)
 
 	if err == nil {
 		t.Fatal("reconcileFailedHookCreate must return an error so the hook exits non-zero")
@@ -456,8 +456,8 @@ func TestReconcileFailedHookCreate_DirtyRetains(t *testing.T) {
 	if !strings.Contains(stderr.String(), "retaining it") {
 		t.Errorf("expected a retain notice on stderr, got:\n%s", stderr.String())
 	}
-	if !strings.Contains(err.Error(), "retained") {
-		t.Errorf("error %q should say the worktree was retained", err)
+	if want := "(the worktree was kept: it has uncommitted changes)"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("error %q should end %q", err, want)
 	}
 }
 

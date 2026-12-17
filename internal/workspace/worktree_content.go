@@ -639,6 +639,13 @@ func FindRepoGroup(instanceRoot, repoName string) (string, error) {
 // WorktreeApplyOptions carries the inputs ApplyToWorktree needs that are not
 // derivable from the worktree path alone.
 type WorktreeApplyOptions struct {
+	// BeforeWorktreeHooks, when non-nil, is called once niwa has finished
+	// installing into the worktree (git excludes recorded) and before the
+	// first workspace worktree-hook script runs. An error it returns fails
+	// the apply there, and no script runs. The WorktreeCreate hook uses it
+	// to fingerprint the worktree, so a rollback after a failing script can
+	// tell what the script wrote from what niwa installed.
+	BeforeWorktreeHooks func() error
 	// Exempt, when non-nil, receives the paths this apply refused to write
 	// because the worktree checkout commits its own file at one of niwa's
 	// names. The instance apply path passes one so its managed-file cleanup
@@ -989,6 +996,11 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	// the only unscrubbed subprocess output in niwa -- was already false, at
 	// the exact call site this feature inserts beside. Routing it through here
 	// is what makes that decision true rather than preserved.
+	if opts.BeforeWorktreeHooks != nil {
+		if err := opts.BeforeWorktreeHooks(); err != nil {
+			return nil, fmt.Errorf("recording the worktree before its hook scripts run: %w", err)
+		}
+	}
 	hookRed := opts.Redactor
 	if hookRed == nil {
 		hookRed = worktreeRedactor(cfg, filepath.Join(instanceRoot, group, repo), repo, opts.GlobalEnvOutput)

@@ -19,31 +19,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
-// The callers of worktree.DestroySession other than the hook worktree
-// sweep, and the contract each keeps.
-//
-// The failed-hook reconcile (reconcileFailedHookCreate) still keeps the old
-// contract: it passes worktree.StdGitInvoker and a remover that runs git
-// worktree remove --force through it with its result discarded, and its
-// dirty check stays a plain git status --porcelain.
-//
-// The two destroy functions and the hook teardown don't.
-// destroySessionWorktrees, a non-forced destroyOneWorktree and
-// teardownHookSession ask the removal rule about the worktree first and
-// pass the removal.SweptWorktree it returns as both the git invoker and the
-// remover: no git worktree remove runs, a remove the swept remover refuses
-// leaves the record active (a destroy returns it to the person; the hook
-// logs it and still exits 0), and the dirty check reaches git through the
-// swept invoker's filtered environment. teardownHookSession keeps one old
-// contract call for a record that can't be read or is already terminal,
-// which DestroySession answers with no git call. A forced destroyOneWorktree skips the rule and keeps the old
-// contract, with the discarding remover or GoneWorktreeRemover.
-//
-// Every repository and git wrapper here is under t.TempDir(); nothing
-// touches this checkout's own configuration.
-
 // destroyCallerSites are the calls, by file and enclosing function, with
-// how many times each calls DestroySession.
+// how many times each calls DestroySession. Every non-forced caller asks the
+// removal rule first and passes the removal.SweptWorktree it returns as both
+// the git invoker and the remover; the two calls that skip the rule (a forced
+// destroyOneWorktree, and teardownHookSession's answer for a record that can't
+// be read or is already terminal) keep worktree.StdGitInvoker and a remover
+// that discards a failed git worktree remove or knows a worktree is gone.
+// Every repository and git wrapper in this file is under t.TempDir().
 var destroyCallerSites = map[string]map[string]int{
 	"session_from_hook_cmd.go":    {"reconcileFailedHookCreate": 1, "teardownHookSession": 2},
 	"session_lifecycle_cmd.go":    {"destroyOneWorktree": 2},
@@ -137,12 +120,12 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 					return true
 				}
 				switch name {
-				case "destroySessionWorktrees":
+				case "destroySessionWorktrees", "reconcileFailedHookCreate":
 					if !isIdent(call.Args[4], "swept") || !isIdent(call.Args[5], "swept") {
-						t.Errorf("%s: destroySessionWorktrees does not pass the swept worktree as git invoker and remover", pos)
+						t.Errorf("%s: %s does not pass the swept worktree as git invoker and remover", pos, name)
 					}
 					if !isIdent(call.Args[3], "false") {
-						t.Errorf("%s: destroySessionWorktrees passes force %s; want false", pos, exprName(call.Args[3]))
+						t.Errorf("%s: %s passes force %s; want false", pos, name, exprName(call.Args[3]))
 					}
 				case "teardownHookSession":
 					if isIdent(call.Args[4], "swept") {
@@ -265,131 +248,10 @@ func newCallerCmd() (*cobra.Command, *bytes.Buffer, *bytes.Buffer) {
 	return cmd, &out, &errb
 }
 
-// destroyCaller runs one of the hook callers against the session st and
-// checks what it reports when git worktree remove failed.
-type destroyCaller struct {
-	name  string
-	run   func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (stdout, stderr string, err error)
-	check func(t *testing.T, st worktree.SessionLifecycleState, stdout, stderr string, err error)
-}
-
 var errCallerCause = errors.New("content install failed in the test")
 
-var destroyCallers = []destroyCaller{
-	{
-		name: "reconcileFailedHookCreate",
-		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
-			var stderr bytes.Buffer
-			err := reconcileFailedHookCreate(&stderr, f.root, st.SessionID, errCallerCause)
-			return "", stderr.String(), err
-		},
-		check: func(t *testing.T, st worktree.SessionLifecycleState, stdout, stderr string, err error) {
-			if err == nil || !errors.Is(err, errCallerCause) {
-				t.Fatalf("reconcileFailedHookCreate = %v; want the cause wrapped", err)
-			}
-			if !strings.Contains(err.Error(), "rolled back") || strings.Contains(err.Error(), "rollback incomplete") {
-				t.Errorf("reconcileFailedHookCreate = %q; a failed git worktree remove is discarded, so it still says rolled back", err)
-			}
-		},
-	},
-}
-
-func findCaller(t *testing.T, name string) destroyCaller {
-	t.Helper()
-	for _, c := range destroyCallers {
-		if c.name == name {
-			return c
-		}
-	}
-	t.Fatalf("no caller %s", name)
-	return destroyCaller{}
-}
-
-// runCallerAfterFailedRemove makes a hook worktree, puts the failing git on
-// PATH and runs the caller, returning the session, the git call log and the
-// caller's output.
-func runCallerAfterFailedRemove(t *testing.T, c destroyCaller) (worktree.SessionLifecycleState, []string, string, string, error) {
-	t.Helper()
-	f := newCreateFlowFixture(t)
-	resetSessionCreateFlags(t)
-	t.Cleanup(func() { resetSessionCreateFlags(t) })
-	st := createViaHook(t, f, "caller-"+strings.ToLower(c.name))
-	log := failingWorktreeRemoveGit(t)
-	stdout, stderr, err := c.run(t, f, st)
-
-	got, readErr := worktree.ReadSessionLifecycleState(f.sessionsDir, st.SessionID)
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	if got.Status != worktree.SessionStatusEnded {
-		t.Errorf("%s left the record %q after a discarded git worktree remove; want ended", c.name, got.Status)
-	}
-	return st, readCallLog(t, log), stdout, stderr, err
-}
-
-// assertDiscardedRemoveBeforeBranchDelete checks the log holds today's git
-// worktree remove --force of the worktree before git branch -d.
-func assertDiscardedRemoveBeforeBranchDelete(t *testing.T, name string, st worktree.SessionLifecycleState, lines []string) {
-	t.Helper()
-	removeAt, branchAt := -1, -1
-	for i, line := range lines {
-		if removeAt < 0 && strings.Contains(line, "worktree remove --force") && strings.HasSuffix(line, st.WorktreePath) {
-			removeAt = i
-		}
-		if branchAt < 0 && strings.Contains(line, " branch -d ") {
-			branchAt = i
-		}
-	}
-	if removeAt < 0 || branchAt < 0 || removeAt > branchAt {
-		t.Errorf("%s's git calls %q; want git worktree remove --force %s before git branch -d", name, lines, st.WorktreePath)
-	}
-}
-
-func testCallerDiscardsAFailedWorktreeRemove(t *testing.T, name string) {
-	c := findCaller(t, name)
-	st, lines, stdout, stderr, err := runCallerAfterFailedRemove(t, c)
-	c.check(t, st, stdout, stderr, err)
-	assertDiscardedRemoveBeforeBranchDelete(t, name, st, lines)
-}
-
-// A guard: each caller discards a failed git worktree remove today and keeps
-// doing so through its remover.
-func TestReconcileFailedHookCreate_DiscardsAFailedWorktreeRemove(t *testing.T) {
-	testCallerDiscardsAFailedWorktreeRemove(t, "reconcileFailedHookCreate")
-}
-
-// A guard: the failed-hook reconcile's dirty check stays git status
-// --porcelain with no added flags.
-func TestDestroySessionCallers_StatusStaysPlainPorcelain(t *testing.T) {
-	for _, c := range destroyCallers {
-		t.Run(c.name, func(t *testing.T) {
-			st, lines, _, _, _ := runCallerAfterFailedRemove(t, c)
-			want := "-C " + st.WorktreePath + " status --porcelain"
-			statuses := 0
-			for _, line := range lines {
-				isStatus := false
-				for _, field := range strings.Fields(line) {
-					if field == "status" {
-						isStatus = true
-					}
-				}
-				if !isStatus {
-					continue
-				}
-				statuses++
-				if line != want {
-					t.Errorf("%s ran git %q; want git %q", c.name, line, want)
-				}
-			}
-			if statuses == 0 {
-				t.Errorf("%s ran no git status; want git %q\ncalls: %q", c.name, want, lines)
-			}
-		})
-	}
-}
-
-// sweptCaller runs one of the two destroy functions without --force
-// against the session st.
+// sweptCaller runs one of the two destroy functions without --force, the hook
+// teardown, or the failed-create rollback against the session st.
 type sweptCaller struct {
 	name string
 	run  func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (stdout, stderr string, err error)
@@ -428,6 +290,24 @@ var sweptCallers = []sweptCaller{
 		},
 	},
 	{
+		// The rollback always returns an error, the original cause with the
+		// outcome appended: a rollback that removed the worktree reads as the
+		// destroy functions' success line, and any other outcome is the
+		// error itself.
+		name: "reconcileFailedHookCreate",
+		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
+			var stderr bytes.Buffer
+			err := reconcileFailedHookCreate(&stderr, f.root, st.SessionID, errCallerCause, nil)
+			if err == nil || !errors.Is(err, errCallerCause) {
+				t.Fatalf("reconcileFailedHookCreate = %v; want the cause wrapped", err)
+			}
+			if strings.HasSuffix(err.Error(), "(the partially created worktree was rolled back)") {
+				return "session: destroyed " + st.SessionID, stderr.String(), nil
+			}
+			return "", stderr.String(), err
+		},
+	},
+	{
 		name: "destroySessionWorktrees",
 		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
 			cmd, out, errb := newCallerCmd()
@@ -441,7 +321,8 @@ var sweptCallers = []sweptCaller{
 // value, a bar and its arguments, fails git worktree remove without running
 // it, and runs the real git for everything else. With moveRef set, a plain
 // status --porcelain (the dirty check, which runs after the verdict and
-// before the delete) first makes refs/worktree/moved in the worktree.
+// before the delete, and not the NUL-separated status the rollback's
+// fingerprint reads) first makes refs/worktree/moved in the worktree.
 func sweptGit(t *testing.T, worktreePath string, moveRef bool) string {
 	t.Helper()
 	real := realGit(t)
@@ -451,11 +332,13 @@ func sweptGit(t *testing.T, worktreePath string, moveRef bool) string {
 	if moveRef {
 		move = fmt.Sprintf(`plain=""
 v2=""
+z=""
 for a in "$@"; do
 	[ "$a" = "--porcelain" ] && plain=1
 	[ "$a" = "--porcelain=v2" ] && v2=1
+	[ "$a" = "-z" ] && z=1
 done
-if [ -n "$plain" ] && [ -z "$v2" ]; then
+if [ -n "$plain" ] && [ -z "$v2" ] && [ -z "$z" ]; then
 	env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE '%s' -C '%s' update-ref refs/worktree/moved HEAD
 fi
 `, real, worktreePath)
@@ -553,11 +436,14 @@ func TestDestroySessionCallers_SweptRemoveRefusal(t *testing.T) {
 	}
 }
 
-// A guard: the destroy functions' and the hook teardown's dirty check is git status --porcelain
+// A guard: the destroy functions', the hook teardown's and the rollback's dirty check is git status --porcelain
 // through the swept invoker's filtered environment, with no --ignored; the
 // one other status is the verdict's own.
 func TestDestroySessionCallers_SweptStatusStaysPorcelain(t *testing.T) {
 	const verdictStatus = "status --porcelain=v2 -z --ignored=matching"
+	// The rollback's fingerprint reads status NUL-separated, and is not the
+	// dirty check.
+	const fingerprintStatus = "status --porcelain -z --untracked-files=all"
 	for _, c := range sweptCallers {
 		t.Run(c.name, func(t *testing.T) {
 			_, _, lines, _, stderr, err := runSweptCaller(t, c, false)
@@ -574,7 +460,7 @@ func TestDestroySessionCallers_SweptStatusStaysPorcelain(t *testing.T) {
 						isStatus = true
 					}
 				}
-				if !isStatus || strings.Contains(args, verdictStatus) {
+				if !isStatus || strings.Contains(args, verdictStatus) || strings.Contains(args, fingerprintStatus) {
 					continue
 				}
 				dirty++
