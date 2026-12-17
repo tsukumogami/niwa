@@ -171,7 +171,7 @@ func runWatchDiscard(cmd *cobra.Command, _ []string) error {
 		removed++
 	}
 	fmt.Fprintf(out, "niwa watch: discarded %d of %d %s from %s\n", removed, len(rows), discardNoun(src.Name, true), src.Name)
-	d.report(src.Name)
+	d.report()
 	if kept > 0 {
 		return fmt.Errorf("niwa watch discard: %d %s were kept; each is named above with the reason", kept, discardNoun(src.Name, true))
 	}
@@ -425,7 +425,7 @@ func (d *discarder) removeSession(rec watch.StagedRecord) string {
 // report prints, after discard's summary, the sessions it left stopped and
 // the one command that clears group and other write from every job
 // directory niwa's check refused for it.
-func (d *discarder) report(source string) {
+func (d *discarder) report() {
 	if len(d.leftStopped) > 0 {
 		fmt.Fprintf(d.out, "niwa watch: left stopped, still listed in claude agents: %s\n", strings.Join(d.leftStopped, ", "))
 	}
@@ -434,8 +434,7 @@ func (d *discarder) report(source string) {
 		for i, p := range d.writable {
 			paths[i] = removal.ShellWord(removal.StripControls(removal.StripBidi(p)))
 		}
-		fmt.Fprintf(d.out, "niwa watch: %s "+
-			"If nobody else has written to them, run chmod go-w %s (not recursive) and run niwa watch discard --source %s again\n",
-			removal.WritableWhy, strings.Join(paths, " "), source)
+		fmt.Fprintf(d.out, "niwa watch: %s %s\n",
+			removal.WritableWhy, removal.WritableWayOut(strings.Join(paths, " ")))
 	}
 }

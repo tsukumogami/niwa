@@ -656,6 +656,29 @@ func TestCleanupReadsTheSessionsStateFirst(t *testing.T) {
 	}
 }
 
+// A running session whose job directory is writable by group keeps the
+// instance as session-running: the job directory's mode is no reason to
+// answer anything else, and nothing about it is asked or changed.
+func TestCleanupLiveSessionInAGroupWritableJobDirectoryIsSessionRunning(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	f.rows = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	jobDir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8])
+	if err := os.Chmod(jobDir, 0o775); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr, _ := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupSessionRunning)
+	if strings.Contains(wr.Detail, "chmod") || strings.Contains(wr.Detail, "writable by group") {
+		t.Errorf("the refusal talks about the job directory's mode: %q", wr.Detail)
+	}
+	assertCleanupKeptAll(t, f, tgtAlpha)
+	if info, serr := os.Lstat(jobDir); serr != nil || info.Mode().Perm() != 0o775 {
+		t.Errorf("the job directory's mode changed: %v (%v)", info, serr)
+	}
+}
+
 // A running session's refusal suggests a stop that names the workspace root
 // when cleanup was given --workspace, quoted for a shell, and one without it
 // otherwise.

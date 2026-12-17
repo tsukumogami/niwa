@@ -165,6 +165,26 @@ func TestVetJobDirUnreadableGroupIsCouldNotCheck(t *testing.T) {
 	}
 }
 
+// A directory on the way that grants its group search is closed only for a
+// private group. When the group files can't be read, the vet can't say it
+// isn't closed, so a write bit below it is could-not-check, not held.
+func TestVetJobDirUnreadableGroupOnTheWayIsCouldNotCheck(t *testing.T) {
+	f := newVetFixture(t)
+	chmodAll(t, 0o710, filepath.Join(f.home, ".claude"))
+	chmodAll(t, 0o777, f.jobs, f.jobDir)
+	err := vetWith(func(uint32) (bool, error) { return false, os.ErrPermission }).run(context.Background(), f.jobs, f.home, f.id, f.id)
+	ve := vetErr(t, err)
+	if VetClass(err) != KeepCouldNotCheck {
+		t.Fatalf("class %v, want could-not-check (%s)", VetClass(err), ve.Reason)
+	}
+	if VetWritablePath(err) != "" || strings.Contains(ve.Remedy, "chmod") {
+		t.Errorf("an unreadable group named a chmod: %q", ve.Remedy)
+	}
+	if !strings.Contains(ve.Remedy, "Run this again") {
+		t.Errorf("remedy %q doesn't say to run it again", ve.Remedy)
+	}
+}
+
 // A vet that runs out of time or can't read an entry is could-not-check; one
 // that finds a link, a foreign owner or an open directory is held.
 func TestVetClass(t *testing.T) {

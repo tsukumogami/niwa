@@ -990,6 +990,10 @@ Bash gets past it.
   the session record names is inside the instance. The check is textual,
   apart from resolving links at the record path itself, and follows no link
   below the instance root; no git runs at a path that fails it.
+  A branch of a fork is judged by the pull request the parent repository
+  holds for `<fork-owner>:<branch>`, since that is where a fork's pull
+  requests live. An empty result, or a lookup that failed, is could-not-check,
+  not a pass: the branch may never have been proposed.
   Destroy's pull-request lookups take their token from `GITHUB_TOKEN`, then
   `GH_TOKEN`, and run `gh auth token` only when neither is set. That `gh` is
   the first match on the filtered `PATH`, run by its absolute path with
@@ -2002,12 +2006,17 @@ dropped.
 
 Retask removes a copy only after the same check every niwa removal makes of a
 Claude Code job: the jobs directory and the copy's job directory must be
-yours, real directories, and not writable by group or others, so niwa never
-recursively removes a directory someone else could have written into. On a
-host whose umask is 002 they are writable by group, and retask leaves the
-copy. niwa doesn't change the mode itself; every refusal for group or other
-write names the fix, `chmod go-w` on that one directory (not recursive),
-for you to run once you know nobody else has written there.
+yours and real directories, so niwa never recursively removes a directory
+someone else could have written into. A write bit for group or others passes
+when a directory of yours on the way to the jobs directory is closed to
+everyone else (mode 700, or 710 with your own private group), or, on Linux,
+when the directory's group is your private group. On a host whose umask is 002
+with nothing above the jobs closed, they are writable by group, and retask
+leaves the copy. niwa doesn't change the mode itself; every refusal for group
+or other write is held and names the fix, `chmod go-w` on that one directory
+(not recursive), for you to run once you know nobody else has written there.
+A check that couldn't finish, such as a group file it couldn't read, is
+could-not-check: it names no `chmod` and says to run the command again.
 That check is niwa's: `claude rm` itself removes such a job, so the
 `claude stop` and `claude rm` lines the `copy-left` error prints work as
 they are.

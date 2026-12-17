@@ -271,32 +271,42 @@ func unitLaunchRecord(workspaceRoot, instancePath string) (removal.LaunchRecordS
 	return st, nil
 }
 
+// markedVetRefusal is a failed job-directory vet on a marked unit: the
+// disagreement to record against the mark, and the removal answer the vet
+// gave (held, or could not check).
+type markedVetRefusal struct {
+	Disagreement removal.Disagreement
+	Answer       string
+}
+
 // markedRemovals is a marked unit's session step: the unit's mapped Claude
 // sessions the pass's listing holds, which the reap will pass to claude rm,
 // each with its job directory vetted. It returns the sessions, or a keep
-// reason, or, when the vet fails, the disagreement to record against the
-// mark.
-func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, string, *removal.Disagreement, string) {
+// reason, or, when the vet fails, the refusal to record against the mark.
+func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, string, *markedVetRefusal) {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return nil, "the session store can't be read, so its sessions can't be told: " + err.Error(), nil, ""
+		return nil, "the session store can't be read, so its sessions can't be told: " + err.Error(), nil
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return nil, "", nil, ""
+		return nil, "", nil
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return nil, "Claude Code's sessions could not be listed: " + err.Error(), nil, ""
+		return nil, "Claude Code's sessions could not be listed: " + err.Error(), nil
 	}
 	remove, refused := listedRemovals(owners, rows)
 	if len(refused) > 0 {
-		return nil, refused[0], nil, ""
+		return nil, refused[0], nil
 	}
 	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return nil, "", &removal.Disagreement{Step: markStepVet, Message: err.Error() + vetRemedy(err)}, vetAnswer(err)
+		return nil, "", &markedVetRefusal{
+			Disagreement: removal.Disagreement{Step: markStepVet, Message: err.Error() + vetRemedy(err)},
+			Answer:       vetAnswer(err),
+		}
 	}
-	return remove, "", nil, ""
+	return remove, "", nil
 }
 
 // Steps a disagreement with a mark names.

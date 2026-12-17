@@ -587,9 +587,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// stopped sessions are the ones the reap removes, each vetted now.
 	var chosen []claudeSessionRow
 	if marked {
-		rows, reason, d, vetAns := a.markedRemovals(t)
-		if d != nil {
-			return disagreeAs(vetAns, *d)
+		rows, reason, vet := a.markedRemovals(t)
+		if vet != nil {
+			return disagreeAs(vet.Answer, vet.Disagreement)
 		}
 		if reason != "" {
 			return keep(reason)

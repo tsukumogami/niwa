@@ -481,6 +481,10 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	// on to accept a write bit; removedIsVetted reads each one again.
 	var guards []guard
 	closedOnTheWay := false
+	// unknownClosed is the first directory on the way whose group files
+	// couldn't be read. With none closed above it, a write bit below can't be
+	// called held: the directory might have been the closed one.
+	var unknownClosed error
 	for _, p := range vetChain(jobsRoot, home) {
 		info, err := v.lstat(p)
 		if err != nil {
@@ -494,10 +498,27 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 		}
 		// The first closed directory is enough: no other account can reach
 		// anything below it, so the write bits further down are moot.
-		if !closedOnTheWay && v.closed(info) {
-			closedOnTheWay = true
-			guards = append(guards, guard{path: p, vetted: info, closed: true})
+		if !closedOnTheWay {
+			closed, cerr := v.closed(info)
+			if cerr != nil && unknownClosed == nil {
+				unknownClosed = vetUnreadable(p, "whether %s is closed to other accounts can't be read: %s", p, errText(cerr))
+			}
+			if closed {
+				closedOnTheWay = true
+				guards = append(guards, guard{path: p, vetted: info, closed: true})
+			}
 		}
+	}
+	if closedOnTheWay {
+		unknownClosed = nil
+	}
+	// held turns a write-bit refusal into could-not-check while a directory
+	// on the way might have closed it.
+	held := func(err error) error {
+		if unknownClosed != nil && VetWritablePath(err) != "" {
+			return unknownClosed
+		}
+		return err
 	}
 	rootInfo, err := v.lstat(jobsRoot)
 	if err != nil {
@@ -505,7 +526,7 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	}
 	rootDev, rootRelaxed, err := v.checkDir(jobsRoot, rootInfo, closedOnTheWay)
 	if err != nil {
-		return err
+		return held(err)
 	}
 	if rootRelaxed {
 		guards = append(guards, guard{path: jobsRoot, vetted: rootInfo})
@@ -530,7 +551,7 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	}
 	dev, relaxed, err := v.checkDir(jobDir, info, closedOnTheWay)
 	if err != nil {
-		return err
+		return held(err)
 	}
 	if relaxed {
 		guards = append(guards, guard{path: jobDir, vetted: info})
@@ -544,7 +565,7 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	}
 	defer root.Close()
 	if err := v.walk(ctx, root, jobDir, jobDir, info, rootDev, relaxed); err != nil {
-		return err
+		return held(err)
 	}
 	return v.removedIsVetted(jobsRoot, rmID, jobDir, info, guards)
 }
@@ -599,7 +620,11 @@ func (v jobDirVet) removedIsVetted(jobsRoot, rmID, jobDir string, vetted os.File
 			return vetFail(g.path, "%s changed after the vet checked it", g.path)
 		}
 		if g.closed {
-			if !v.closed(now) {
+			still, cerr := v.closed(now)
+			if cerr != nil {
+				return vetUnreadable(g.path, "whether %s is still closed to other accounts can't be read: %s", g.path, errText(cerr))
+			}
+			if !still {
 				return vetFail(g.path, "%s changed after the vet checked it: other accounts can reach it now", g.path)
 			}
 			continue
@@ -630,28 +655,32 @@ type guard struct {
 // closed reports whether no account but the person's own can reach anything
 // below info: a directory the person owns that grants search to neither
 // others nor, unless the group is the person's own private group, its group.
-// A group whose answer can't be read doesn't close it.
-func (v jobDirVet) closed(info os.FileInfo) bool {
+// An error is a group whose id or members couldn't be read, so whether the
+// directory is closed is unknown; it is never read as open.
+func (v jobDirVet) closed(info os.FileInfo) (bool, error) {
 	if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
-		return false
+		return false, nil
 	}
 	uid, _, ok := v.ids(info)
 	if !ok || uid != v.uid {
-		return false
+		return false, nil
 	}
 	perm := info.Mode().Perm()
 	if perm&0o001 != 0 {
-		return false
+		return false, nil
 	}
 	if perm&0o010 == 0 {
-		return true
+		return true, nil
 	}
 	gid, ok := v.gid(info)
 	if !ok {
-		return false
+		return false, errors.New("its group can't be read")
 	}
 	private, err := v.groupIsPrivate(gid)
-	return err == nil && private
+	if err != nil {
+		return false, err
+	}
+	return private, nil
 }
 
 // writeOK reports whether the write bits of the directory at p, owned by the
