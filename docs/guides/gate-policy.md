@@ -487,7 +487,10 @@ ownership of the pull request is checked.
 This is only as good as the list. A release workflow the list names by
 neither its file nor its display name is read as CI and let through, where
 before the lookup any unlisted workflow was refused. List every workflow
-that can publish a release.
+that can publish a release, by its file: GitHub answers with the workflow as
+the default branch has it, while `gh workflow run <file> --ref <branch>`
+runs the file as that branch has it, so a display name can differ there and
+a file name can't.
 
 A workflow given by number or display name (`gh workflow run 4242`,
 `gh workflow run Nightly`) isn't looked up: it stays unresolved, so only a
