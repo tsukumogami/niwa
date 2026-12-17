@@ -2009,7 +2009,7 @@ Claude Code job: the jobs directory and the copy's job directory must be
 yours and real directories, so niwa never recursively removes a directory
 someone else could have written into. A write bit for group or others passes
 when a directory of yours on the way to the jobs directory is closed to
-everyone else (mode 700, or 710 with your own private group), or, on Linux,
+everyone else (mode 700, or, on Linux, 710 with your own private group), or, on Linux,
 when the directory's group is your private group. On a host whose umask is 002
 with nothing above the jobs closed, they are writable by group, and retask
 leaves the copy. niwa doesn't change the mode itself; every refusal for group

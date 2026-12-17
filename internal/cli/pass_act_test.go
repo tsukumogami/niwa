@@ -89,10 +89,9 @@ func TestPassAct_ReReadKeepsAFileWrittenAfterTheRule(t *testing.T) {
 	late := filepath.Join(f.clone, "late.txt")
 	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf(`command = "echo late > '%s'"`, late))
 	keptAtActing(t, f, "changed during the pass: tools/app/late.txt")
-	// A change during the pass holds no item the rule found: the keep is
-	// could-not-check, and the next pass judges the change.
-	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: changed during the pass") {
-		t.Errorf("the keep isn't answered could not check:\n%s", f.stderr.String())
+	// A file found during the pass is an item found: the keep is held.
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: held: changed during the pass") {
+		t.Errorf("the keep isn't answered held:\n%s", f.stderr.String())
 	}
 	if _, err := os.Stat(late); err != nil {
 		t.Fatalf("the late file is gone: %v", err)

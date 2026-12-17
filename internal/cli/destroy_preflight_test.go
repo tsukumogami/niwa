@@ -232,6 +232,9 @@ func TestDestroyPreflight_ListingFailure(t *testing.T) {
 		if !strings.Contains(stderr.String(), "could not list Claude Code's sessions") {
 			t.Errorf("refusal should say the listing failed:\n%s", stderr.String())
 		}
+		if strings.Contains(stderr.String(), "alpha is still needed") || !strings.Contains(stderr.String(), "alpha was kept because a check couldn't run") {
+			t.Errorf("the kept line should say a check couldn't run, not that alpha is needed:\n%s", stderr.String())
+		}
 		// A keep that holds nothing: the answer is could-not-check and the
 		// way out is running destroy again, never --force.
 		var ar *answeredRefusal

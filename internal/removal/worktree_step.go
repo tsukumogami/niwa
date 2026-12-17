@@ -109,27 +109,31 @@ func (e *Env) WorktreeStatus(ctx context.Context, w Worktree) ([]string, error) 
 // difference from the re-read's snapshot snap, and every status entry,
 // each naming the worktree; a read that fails is a difference too. It is
 // empty when the worktree is as the re-read saw it and its status reports
-// nothing.
-func (e *Env) WorktreeChanges(ctx context.Context, v Verdict, snap Snapshot, instancePath string, w Worktree) []string {
+// nothing. unread names the differences that are reads that failed rather
+// than something found.
+func (e *Env) WorktreeChanges(ctx context.Context, v Verdict, snap Snapshot, instancePath string, w Worktree) (diffs, unread []string) {
+	fail := func(out []string, d string) ([]string, []string) {
+		return append(out, d), []string{d}
+	}
 	before, ok := snap.repos[w.Rel]
 	if !ok {
-		return []string{w.Rel + ": the re-read has no record of it"}
+		return fail(nil, w.Rel+": the re-read has no record of it")
 	}
 	if e == nil {
-		return []string{w.Rel + ": git can't be run for this pass"}
+		return fail(nil, w.Rel+": git can't be run for this pass")
 	}
 	r := repoDirs{GitDir: w.AdminDir, WorkTree: w.WorkTree}
 	rc, err := e.recheckConfig(ctx, r)
 	if err != nil {
-		return []string{w.Rel + ": " + err.Error()}
+		return fail(nil, w.Rel+": "+err.Error())
 	}
 	opts := callOpts{excludesUnset: rc.excludesUnset}
 	refs, warn, err := listRefs(ctx, e, r, opts)
 	switch {
 	case err != nil:
-		return []string{w.Rel + ": " + err.Error()}
+		return fail(nil, w.Rel+": "+err.Error())
 	case warn != "":
-		return []string{w.Rel + ": the ref listing reported a problem: " + warn}
+		return fail(nil, w.Rel+": the ref listing reported a problem: "+warn)
 	}
 	fresh := map[string]string{}
 	for _, rf := range refs {
@@ -139,14 +143,14 @@ func (e *Env) WorktreeChanges(ctx context.Context, v Verdict, snap Snapshot, ins
 	lab := newSnapshotLabeler(v, instancePath, instancePath)
 	wts, err := e.readWorktrees(ctx, r, opts, lab)
 	if err != nil {
-		return append(out, w.Rel+": "+err.Error())
+		return fail(out, w.Rel+": "+err.Error())
 	}
 	if was, now := before.worktrees[w.Rel], wts[w.Rel]; was != now || now == "" {
 		out = append(out, "worktree "+w.Rel+" in "+w.Rel)
 	}
 	status, err := e.WorktreeStatus(ctx, w)
 	if err != nil {
-		return append(out, w.Rel+": "+err.Error())
+		return fail(out, w.Rel+": "+err.Error())
 	}
-	return append(out, pathDiffs(w.Rel, nil, status)...)
+	return append(out, pathDiffs(w.Rel, nil, status)...), nil
 }

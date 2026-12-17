@@ -125,6 +125,10 @@ func reportDestroyKept(w io.Writer, kept []destroyKept, force bool) {
 		name := sanitizeRemovalGateText(filepath.Base(k.Instance), 80)
 		if force {
 			fmt.Fprintf(w, "niwa: --force overrides what still needs %s:\n", name)
+		} else if k.Answer == clidoc.AnswerCouldNotCheck {
+			// Nothing was found: a check couldn't run, so the kept line
+			// says that rather than that the instance is needed.
+			fmt.Fprintf(w, "niwa: %s was kept because a check couldn't run:\n", name)
 		} else {
 			fmt.Fprintf(w, "niwa: %s is still needed:\n", name)
 		}

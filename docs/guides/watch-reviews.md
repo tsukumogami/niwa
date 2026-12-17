@@ -544,8 +544,8 @@ Before `claude rm` runs, niwa checks the session's job directory the way
 every niwa removal of a Claude Code job does: the jobs directory and the job
 directory must be yours and real directories. A write bit for group or others
 on either one passes when a directory of yours on the way to the jobs
-directory is closed to everyone else (mode 700, or 710 with your own private
-group), or, on Linux, when the directory's group is your private group, one
+directory is closed to everyone else (mode 700, or, on Linux, 710 with your own
+private group), or, on Linux, when the directory's group is your private group, one
 with no other member. Otherwise the check refuses it. A Claude Code daemon
 running under umask 0002 creates job directories with mode 775, so on a host
 where nothing above them is closed, the check refuses them. Discard then

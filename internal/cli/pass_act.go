@@ -573,9 +573,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// changes the snapshot of the records under .niwa, which the tombstone
 	// check compares.
 	helpers := a.unitHelpers(t.InstancePath)
-	reread, diffs := a.reread(t, v, marked, helpers)
+	reread, diffs, unread := a.reread(t, v, marked, helpers)
 	if len(diffs) > 0 {
-		return fail(changedReason(diffs))
+		return keepFor(changeKeep(diffs, unread))
 	}
 
 	// The sessions' facts again: a mode or wait record set, or a person's
@@ -646,8 +646,8 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		return keepFor(k)
 	}
 
-	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
-		return renameBack(failedWhy(changedReason(diffs)))
+	if diffs, unread := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
+		return renameBack(changeKeep(diffs, unread))
 	}
 
 	// The last git call: each worktree's repository configuration, read at
@@ -804,8 +804,8 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 		if _, reason := a.env.RecheckConfig(a.ctx, w.AdminDir, w.WorkTree); reason != "" {
 			return nil, failedWhy(worktreeConfigReason(w, reason))
 		}
-		if diffs := a.env.WorktreeChanges(a.ctx, v, snap, t.InstancePath, w); len(diffs) > 0 {
-			return nil, failedWhy(changedReason(diffs))
+		if diffs, unread := a.env.WorktreeChanges(a.ctx, v, snap, t.InstancePath, w); len(diffs) > 0 {
+			return nil, changeKeep(diffs, unread)
 		}
 		if err := removal.CheckWorktree(t.InstancePath, w.WorkTree, w.AdminDir); err != nil {
 			return nil, heldWhy("worktree " + w.Rel + " would not be removed: " + err.Error())
@@ -852,12 +852,20 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // still read stopped, and its mark must still be valid. A process in the
 // fresh listing that one of helpers matches by pid and start time is the
 // unit's own helper and isn't a difference.
-func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string) {
-	var diffs []string
+func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string, []string) {
+	var diffs, unread []string
+	// unreadLive notes a liveness that reached no conclusion: a read that
+	// failed, not a session found running.
+	unreadLive := func(l removal.Liveness, d string) {
+		if l == removal.LivenessUnreadable || l == removal.LivenessUnknown {
+			unread = append(unread, d)
+		}
+	}
 	switch {
 	case t.backstop:
 		if l, reason := guardLiveness(a.jobsDir, t.InstancePath, time.Now()); l != removal.LivenessGone {
 			diffs = append(diffs, "session: "+reason)
+			unreadLive(l, "session: "+reason)
 		}
 	case marked:
 		if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessStopped {
@@ -865,10 +873,12 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 				reason = "it is no longer read as stopped"
 			}
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
+			unreadLive(l, "session "+t.SessionID+": "+reason)
 		}
 		sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 		if !read {
 			diffs = append(diffs, "its sessions' facts could not be read")
+			unread = append(unread, "its sessions' facts could not be read")
 		} else if st := a.readUnitMark(t, sessions); st.Kind != removal.MarkValid {
 			reason := st.Reason
 			if reason == "" {
@@ -882,12 +892,33 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 				reason = "it is no longer read as gone"
 			}
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
+			unreadLive(l, "session "+t.SessionID+": "+reason)
 		}
 	}
 	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)...)
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
-	return snap, diffs
+	unread = append(unread, snap.Failed()...)
+	for _, r := range v.Repos {
+		unread = append(unread, removal.RuleUnfinished(r.Rel))
+	}
+	return snap, diffs, unread
+}
+
+// changeKeep is the keep for differences found during the pass: held when
+// any of them is something found (a session, a process, a ref, a path),
+// could-not-check when every one is a read that failed.
+func changeKeep(diffs, unread []string) keepWhy {
+	failed := make(map[string]bool, len(unread))
+	for _, d := range unread {
+		failed[d] = true
+	}
+	for _, d := range diffs {
+		if !failed[d] {
+			return heldWhy(changedReason(diffs))
+		}
+	}
+	return failedWhy(changedReason(diffs))
 }
 
 // rereadFacts reads the unit's sessions' facts again before removal and
@@ -989,14 +1020,14 @@ func instanceForms(instancePath string) []string {
 // the finding the rename makes in a worktree listing is accepted for them
 // alone. helpers are the unit's registered helpers as the re-read read
 // them: one still alive in the tombstone isn't a difference.
-func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) []string {
-	diffs := a.newProcesses(forms, tomb, helpers)
+func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) (diffs, unread []string) {
+	diffs = a.newProcesses(forms, tomb, helpers)
 	checked := make([]string, 0, len(worktrees))
 	for _, w := range worktrees {
 		checked = append(checked, w.Rel)
 	}
 	after := a.env.TakeMovedSnapshot(a.ctx, v, instancePath, tomb, checked)
-	return append(diffs, removal.CompareSnapshots(before, after, nil)...)
+	return append(diffs, removal.CompareSnapshots(before, after, nil)...), after.Failed()
 }
 
 // newProcesses takes a fresh process listing and names every process in at
