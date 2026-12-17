@@ -15,6 +15,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -85,13 +87,25 @@ more than one session is refused. The workspace is the one the working
 directory is in, or the one --workspace names by its root path or its
 registry name.
 
+A person at a terminal may clean up any session. A dispatched session may
+clean up only a session in its own dispatch subtree: itself, one it
+dispatched, or one dispatched through those (its own session is refused
+while it runs, like any running session). A session dispatched before
+caller keys is matched by its Claude Code session record, as niwa stop
+matches it. Any other caller, a script or cron job with no terminal
+included, is refused before anything else is checked, and the refusal names
+the cleanup a person runs.
+
 Every check runs before anything is removed. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
 read, an instance another session uses or might, an instance a live process
 is using, and an instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it. An instance holding work
-that isn't pushed is refused with the work listed; --discard-unpushed removes
-it anyway, for whatever the scan finds at the time of the call. After the
+that isn't pushed is refused with the work listed, and the refusal names
+niwa cleanup --discard-unpushed <target> as what the session that
+dispatched it, or a person, runs to let the work go;
+--discard-unpushed removes it anyway, for whatever the scan finds at the time
+of the call. After the
 scan the linked worktrees are read again (their configuration and a fresh
 status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
@@ -361,10 +375,25 @@ type cleanupPlan struct {
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
 
+// cleanupWayOut is the way out of the unpushed-work refusal of target. The
+// session that dispatched the worker decides what happens to its work, as a
+// person may, so it names --discard-unpushed as what either runs, in a form a
+// dispatched session can run or hand on as it is. Cleanup's caller check
+// already limits a session to its own dispatch subtree.
+func cleanupWayOut(target string) string {
+	return fmt.Sprintf("to let this work go, the session that dispatched it, or a person, runs niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
+}
+
+// cleanupPlace places the caller of niwa cleanup against the workspace at
+// root, as stopPlace does for niwa stop. A variable so a test can place its
+// caller.
+var cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
 // cleanupSession cleans up the session c, which target named. The checks of
 // the session's records (its ids, its derived and stored instance paths and
-// its agent) and the look at the instance directory on disk run first,
-// before the instance's lock is taken. Under the lock it then reads the
+// its agent), the caller's placement against the session's dispatch lineage
+// and the look at the instance directory on disk run first, before the
+// instance's lock is taken. Under the lock it then reads the
 // session's state and the other sessions that name the instance, before
 // cleanupInstance asks the gate and removes anything. wsSet says cleanup was
 // given --workspace, so the stop command a running session's refusal suggests
@@ -404,6 +433,12 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 	spec, ok := dispatchLaunchSpec(ag)
 	if !ok {
 		return refuse(retaskAgentUnsupported, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
+	}
+	// The caller acts only within its own dispatch subtree. The check runs
+	// before the lock and before worktrees a previous run left aside are put
+	// back, so a caller it refuses changes nothing.
+	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
+		return cleanupResult{}, err
 	}
 	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
@@ -664,7 +699,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
 			withWorktrees(findings, worktrees.listed).
 			withReleased(released).
-			withWaiver(fmt.Sprintf("--%s removes the instance anyway and deletes this work; from the workspace root: niwa cleanup --%s %s", cleanupDiscardUnpushedFlag, cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80)))
+			withWayOut("nothing was removed", cleanupWayOut(target))
 		if !refusal.empty() {
 			if !p.discard {
 				return cleanupResult{}, &handRefusalError{refusal: refusal, tty: IsStdinTTY()}

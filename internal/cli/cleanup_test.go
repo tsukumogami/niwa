@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -68,11 +69,13 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	}
 
 	savedHome, savedList, savedRm := userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc
-	savedLock, savedProcs, savedVet := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc
+	savedLock, savedProcs, savedVet, savedPlace := tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace
 	t.Cleanup(func() {
 		userHomeDir, listClaudeSessionsFunc, removeClaudeSessionFunc = savedHome, savedList, savedRm
-		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc = savedLock, savedProcs, savedVet
+		tryInstanceLockFunc, listProcessesFunc, cleanupVetFunc, cleanupPlace = savedLock, savedProcs, savedVet, savedPlace
 	})
+	// A person at a terminal unless a test places the caller otherwise.
+	cleanupPlace = func(string) attribution.Attribution { return testPerson }
 	userHomeDir = func() string { return home }
 	listClaudeSessionsFunc = func(context.Context) ([]claudeSessionRow, error) {
 		if f.listErr != nil {
@@ -985,8 +988,8 @@ func TestCleanupUnpushedWorkRefusalListsTheWork(t *testing.T) {
 			t.Errorf("refusal text lacks %q:\n%s", want, err.Error())
 		}
 	}
-	if strings.Contains(err.Error(), cleanupVerbDiscarded) || strings.Contains(err.Error(), "--"+cleanupDiscardUnpushedFlag) {
-		t.Errorf("refusal text says the work was discarded, or names the waiver without a terminal:\n%s", err.Error())
+	if strings.Contains(err.Error(), cleanupVerbDiscarded) {
+		t.Errorf("refusal text says the work was discarded:\n%s", err.Error())
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 
