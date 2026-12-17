@@ -609,3 +609,26 @@ func TestTheAnswerCheckReportsAMissingRow(t *testing.T) {
 		t.Error("usage keeps no instance but has an answer")
 	}
 }
+
+// The session listing's dispatch_role row names every word the field takes,
+// and no other.
+func TestPageListsEveryDispatchRole(t *testing.T) {
+	var row string
+	for _, l := range pageSection(t, readPage(t), "## Kinds") {
+		if strings.HasPrefix(l, "| `dispatch_role` |") {
+			row = l
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("%s has no dispatch_role row", pagePath)
+	}
+	// The code spans in the value cell: every odd piece of a split on
+	// backticks.
+	parts := strings.Split(strings.TrimPrefix(row, "| `dispatch_role` |"), "`")
+	var words []string
+	for i := 1; i < len(parts); i += 2 {
+		words = append(words, parts[i])
+	}
+	compareSets(t, "dispatch role", DispatchRoles(), words)
+}

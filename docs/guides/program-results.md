@@ -748,6 +748,7 @@ Each `sessions` row:
 | `exists` | Whether the session exists: `yes`, `no` or `unknown` |
 | `has_instance` | Whether the instance is still on disk. A session whose instance is gone is still listed, since resume can bring it back |
 | `created` | When the session record was written, RFC 3339 |
+| `dispatch_role` | The role the session was dispatched in: `director`, `manager`, `worker` or `none`. Always present |
 | `mode` | Only on a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1) |
 | `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
 
@@ -781,6 +782,16 @@ is gone or can't be read has no `current_name`. The text listing shows it in a
 CURRENT NAME column after NAME, only when some session's current name differs
 from its `session_name`; a row whose name hasn't changed, or that has no
 `current_name`, shows a dash there.
+
+`dispatch_role` is the role `niwa dispatch --dispatch-role` was given, read
+from the session record dispatch wrote: `director`, `manager` or `worker`.
+`none` means the session was dispatched without the flag, niwa didn't
+dispatch it (a `niwa watch` review or a session the SessionStart hook gave an
+instance), its session record was written before niwa recorded roles, or the
+record holds a value that isn't one of the three. The role is never guessed
+from the session's name, its `current_name` or the sessions it dispatched,
+and nothing changes it after launch: a rename leaves it as it is, and `niwa
+resume` keeps the one in the launch record. The text listing doesn't show it.
 
 ### niwa.workspace.check/v1
 
