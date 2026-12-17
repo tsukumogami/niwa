@@ -134,11 +134,15 @@ func TestListStateLabel(t *testing.T) {
 	}
 }
 
-// niwa destroy treats a half-made instance like any other: a clone holding a
-// commit no remote has is kept, and the refusal leaves the directory whole.
-func TestRunDestroy_HalfMadeInstanceKeepsUnpushedWork(t *testing.T) {
+// unpushedRefusal makes an instance with the given lifecycle whose clone holds
+// a commit no remote has, runs niwa destroy on it by name, and returns the
+// refusal. The instance and the commit are left whole.
+func unpushedRefusal(t *testing.T, lifecycle string) string {
+	t.Helper()
 	inst, repo, _ := noUpstreamFixture(t)
-	setLifecycle(t, inst, workspace.LifecycleProvisioning)
+	if lifecycle != "" {
+		setLifecycle(t, inst, lifecycle)
+	}
 	if err := os.WriteFile(filepath.Join(repo, "work.txt"), []byte("local only\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +153,28 @@ func TestRunDestroy_HalfMadeInstanceKeepsUnpushedWork(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
 		t.Fatalf("want an unpushed-work refusal; got %v\nstderr: %s", err, stderr)
 	}
+	if _, statErr := os.Stat(filepath.Join(inst, workspace.StateDir, "instance.json")); statErr != nil {
+		t.Errorf("the refused destroy took the marker: %v", statErr)
+	}
 	if _, statErr := os.Stat(filepath.Join(repo, "work.txt")); statErr != nil {
 		t.Errorf("the unpushed work is gone: %v", statErr)
+	}
+	return err.Error() + "\n" + stderr
+}
+
+// niwa destroy <name> finds a half-made directory and treats it like any other
+// instance: a clone holding a commit no remote has keeps the directory, the
+// refusal names the repository and the unpushed commit, and it is the very
+// refusal a ready instance gets.
+func TestRunDestroy_HalfMadeInstanceKeepsUnpushedWork(t *testing.T) {
+	half := unpushedRefusal(t, workspace.LifecycleProvisioning)
+	for _, want := range []string{"myrepo: branch main: 1 commit not on origin/main", "1 commit beyond origin/main not pushed", "niwa release add"} {
+		if !strings.Contains(half, want) {
+			t.Errorf("the refusal doesn't say %q:\n%s", want, half)
+		}
+	}
+	if ready := unpushedRefusal(t, ""); ready != half {
+		t.Errorf("a half-made instance's refusal differs from a ready one's:\nhalf-made:\n%s\nready:\n%s", half, ready)
 	}
 }
 

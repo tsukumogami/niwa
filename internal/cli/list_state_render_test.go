@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -103,5 +105,23 @@ func TestRunList_RendersCreateStates(t *testing.T) {
 		if _, ok := byName["legacy"][k]; !ok {
 			t.Errorf("completed create's JSON has key %q that an existing instance lacks", k)
 		}
+	}
+}
+
+// A directory with clones and no marker is not an instance: niwa list shows
+// nothing for it, in text or JSON.
+func TestRunList_OmitsADirectoryWithNoMarker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := setupDispatchWorkspace(t)
+	seedInstance(t, root, "real", 1)
+	if err := os.MkdirAll(filepath.Join(root, "markerless", "app", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if text := renderList(t, root, false); strings.Contains(text, "markerless") || !strings.Contains(text, "real") {
+		t.Errorf("text list = %q, want real and not markerless", text)
+	}
+	if js := renderList(t, root, true); strings.Contains(js, "markerless") || !strings.Contains(js, `"real"`) {
+		t.Errorf("JSON list = %q, want real and not markerless", js)
 	}
 }
