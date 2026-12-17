@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The gate decides each command with a Binding that knows only a session's
   authorities, so a role is invisible to it, and the only way past an ask rule
@@ -11,14 +11,36 @@ problem: |
   and a help-form read that never asks, all without widening any deny rule or
   giving a role a path to run `niwa apply` or any niwa command that
   runs the same pipeline.
+decision: |
+  At policy load niwa resolves a session's roles, from its launch record or,
+  for an undispatched root session, from an [[instance_roles]] entry in the
+  protected machine config matched on launch directory, instance creation
+  time and host id, into one filtered set of exact command lines on the
+  Binding. Overlay roles may only add new names and lift only what the base
+  role_liftable list allows; entries a deny rule covers, entries with shell
+  syntax, and niwa commands that reach the apply pipeline are refused at load
+  with a diagnostic. The gate checks the set with an exact, byte-equal match
+  only inside ask and authority matches, and a separate help-form rule lets
+  niwa help and dry-run forms, and a bare `<tool> --help`, run without asking.
+rationale: |
+  Checking inside the existing command-match closures leaves deny rules,
+  operation asks and the unresolved rule untouched by construction, which a
+  pseudo-authority or a hook pre-pass couldn't promise. One resolved set
+  serves dispatch, the gate, check and explain, so no consumer sees an
+  unfiltered entry. The machine identifiers keep a copied config or a
+  re-created instance from inheriting a role, while the real control is
+  gate-write protection on the config path niwa actually reads. The help rule
+  is narrower than the PRD allows because a launcher passes a trailing
+  `--help` to the program it starts.
 upstream: docs/prds/PRD-role-commands.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: role commands
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
