@@ -770,8 +770,8 @@ is malformed refuses the dispatch rather than recording an empty parent.
 ## Placing the caller
 
 Some niwa commands record who did something, or let only a person do it:
-`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire` and
-`niwa observe arm`. Each places its caller with the walk and the caller key
+`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire`,
+`niwa stop` and `niwa observe arm`. Each places its caller with the walk and the caller key
 from [Who is calling](#who-is-calling), plus one more fact: whether the
 process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
 on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
@@ -782,6 +782,7 @@ walk and the key directly, as above.
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
+| identified agent, by session record | `niwa retire` and `niwa stop` only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -805,9 +806,10 @@ What each placement may do:
   subtree refuses with `session-context`, and releasing what a person asked
   for refuses with `person-set`.
 - An unidentified agent acts on nothing and is refused with
-  `unbound-session`. That covers a session dispatched before caller keys
-  existed, an interactive chat at the workspace root and a Codex worker after
-  a resume. Dispatching the session again gives it a key.
+  `unbound-session`. That covers an interactive chat at the workspace root
+  and a Codex worker after a resume, and, outside `niwa retire` and
+  `niwa stop`, a session dispatched before caller keys existed. Dispatching
+  the session again gives it a key.
 - An unknown caller acts on nothing and is refused with `caller-unplaced`.
 
 `niwa wait set` is the exception: adding a hold is the safe direction, so it
@@ -830,6 +832,38 @@ runs into:
 **A person's own script over ssh.** A person who runs one of these commands
 from their own script over ssh can add `-t` to that ssh command so the script
 has a terminal.
+
+### Sessions dispatched before caller keys
+
+A manager dispatched before niwa minted caller keys carries none, so the key
+can't identify it. `niwa stop` and `niwa retire` still let it act on its own
+workers, matched against what its dispatch already recorded:
+
+1. niwa walks up its own ancestors, with the walk's pid-reuse checks, to the
+   nearest `claude` process. That's the session that ran the command.
+2. It reads Claude Code's record for that process,
+   `<config dir>/sessions/<pid>.json`. The file must be a regular file owned
+   by the user and at most 64 KiB, opened without following a symlink. A
+   `pid` field, when it has one, must name that process. Its `sessionId` is
+   the candidate.
+3. Exactly one session mapping must hold that session id. It must have
+   origin `dispatch`, a dispatch id and no caller key hash. The launch record
+   of that dispatch must name the same session.
+
+When all three hold, the caller is that session and acts on its dispatch
+subtree as any identified agent does. The attribution's evidence reads
+`Claude Code session record of process <pid>`. When any fails, the caller
+stays an unidentified agent. A session whose mapping holds a key hash is
+never placed this way: only its key identifies it.
+
+The record is a file the same user can write, as is every store niwa keeps.
+An agent that rewrites it, or plants one for a `claude` process it starts,
+can claim any keyless dispatched session in the workspace and act on that
+session's subtree. The other commands that place their caller don't read the
+record for that reason. The match is there so a manager started before caller
+keys can stop and retire its own workers without being dispatched again. It
+isn't a boundary against a same-user process set on getting past it (see
+[What placement leaves open](#what-placement-leaves-open)).
 
 ### What placement leaves open
 
@@ -872,9 +906,13 @@ The rest are open by the same user too:
   to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to) is
   the defence, and it sits outside niwa. Running a modified niwa is the same
   class.
-- **Commands that check no caller**: `niwa stop`, `niwa retask` and
-  `niwa resume` don't place their caller, so any session can stop, wake or
-  resume any other it can name.
+- **Commands that check no caller**: `niwa retask` and `niwa resume` don't
+  place their caller, so any session can wake or resume any other it can
+  name.
+- **A Claude Code session record**: `niwa retire` and `niwa stop` place a
+  session dispatched before caller keys through the record Claude Code keeps
+  for its process, which the same user can write. See [Sessions dispatched
+  before caller keys](#sessions-dispatched-before-caller-keys).
 
 The [resumed-turn hook](program-results.md#the-resumed-turn-hook), which
 records every resume so the turn it carries reads as unattributed rather

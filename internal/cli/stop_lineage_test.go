@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,6 +31,10 @@ const (
 
 // lineageManagerBKey is manager B's caller key, as dispatch would mint it.
 var lineageManagerBKey = strings.Repeat("cd", 32)
+
+// lineageClaudePID is the pid of the claude process the tests put above a
+// keyless caller.
+const lineageClaudePID = 4211
 
 // seedLineageManager writes a manager's mapping and launch record. With no
 // keyHash they have the shape niwa dispatch wrote before caller keys: origin
@@ -78,12 +85,36 @@ func seedLineageWorker(t *testing.T, root string, s tgtSession, parentSession, p
 	}
 }
 
+// asKeylessClaude places this test process as niwa sees a command an agent
+// ran in a Claude Code session with no caller key: CLAUDECODE set in its own
+// environment, under a claude process whose session record names session.
+// An empty session writes no record.
+func asKeylessClaude(t *testing.T, session string) {
+	t.Helper()
+	withoutAgentVariables(t)
+	t.Setenv("CLAUDECODE", "1")
+	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: fmt.Sprintf("process %d is claude", lineageClaudePID)}
+	}))
+	dir := filepath.Join(t.TempDir(), "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if session != "" {
+		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"bg"}`, lineageClaudePID, session)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", lineageClaudePID)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(callerplace.StubSessionRecord(lineageClaudePID, dir))
+}
+
 // asKeylessManager makes the retire fixture's worker a session a manager
 // dispatched before caller keys existed: the manager's mapping and launch
 // record carry no key hash, the lineage entry links them by an observed
-// parent, and the caller runs under the manager's claude process with
-// CLAUDECODE set and no caller key.
-func (f retireFixture) asKeylessManager(t *testing.T) {
+// parent, and the caller runs under a claude process whose session record
+// names recordSession.
+func (f retireFixture) asKeylessManager(t *testing.T, recordSession string) {
 	t.Helper()
 	seedLineageManager(t, f.root, retireCoordSession, retireCoordDispatch, "")
 	if err := workspace.CreateLineageEntry(f.root, lineage.Entry{
@@ -99,12 +130,8 @@ func (f retireFixture) asKeylessManager(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	withoutAgentVariables(t)
-	t.Setenv("CLAUDECODE", "1")
-	t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
-		return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "ancestor 4211 is claude"}
-	}))
-	retirePlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+	asKeylessClaude(t, recordSession)
+	retirePlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 }
 
 // A manager dispatched before caller keys retires its own stopped worker:
@@ -112,7 +139,7 @@ func (f retireFixture) asKeylessManager(t *testing.T) {
 // refusing it as a session it can't identify.
 func TestRetire_AManagerDispatchedBeforeCallerKeysRetiresItsWorker(t *testing.T) {
 	f := newRetireFixture(t, true)
-	f.asKeylessManager(t)
+	f.asKeylessManager(t, retireCoordSession)
 	out, _, err := f.run(t, "--json", "test-ws-pass")
 	if err != nil {
 		t.Fatalf("a manager dispatched before caller keys couldn't retire its own worker: %v\n%s", err, out)
@@ -124,18 +151,44 @@ func TestRetire_AManagerDispatchedBeforeCallerKeysRetiresItsWorker(t *testing.T)
 	if !doc.Removed || doc.Attribution == nil || doc.Attribution.Session != retireCoordSession {
 		t.Fatalf("document %+v; want the worker removed and the manager %s as the caller", doc, retireCoordSession)
 	}
+	if want := fmt.Sprintf("%s%d", callerplace.EvidenceSessionRecordPrefix, lineageClaudePID); doc.Attribution.Evidence != want {
+		t.Errorf("evidence %q, want %q", doc.Attribution.Evidence, want)
+	}
+}
+
+// Another keyless manager is placed as itself, and its worker's sibling
+// isn't its to retire.
+func TestRetire_AKeylessManagerCantRetireAnotherManagersWorker(t *testing.T) {
+	f := newRetireFixture(t, true)
+	f.asKeylessManager(t, lineageManagerB)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, "")
+	doc, _ := f.refusal(t, "test-ws-pass")
+	if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, lineageManagerB) {
+		t.Fatalf("refusal %+v; want session-context naming manager %s", doc, lineageManagerB)
+	}
+	f.unmarked(t)
+}
+
+// stopLineageFixture is the stop fixture with tgtAlpha a live, busy worker
+// manager A dispatched before caller keys, and the caller placed for real.
+func stopLineageFixture(t *testing.T) *stopFixture {
+	t.Helper()
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedLineageWorker(t, f.root, tgtAlpha, lineageManagerA, lineageManagerADispatch, linksource.Observed)
+	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	return f
 }
 
 // A manager's caller key places it, and niwa stop refuses a worker another
 // manager dispatched, with nothing stopped.
 func TestStopRefusesASiblingManagersWorker(t *testing.T) {
-	f := newStopFixture(t)
-	tgtSeed(t, f.root, tgtAlpha)
-	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
-	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
-	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	f := stopLineageFixture(t)
 	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
-	seedLineageWorker(t, f.root, tgtAlpha, lineageManagerA, lineageManagerADispatch, linksource.Keyed)
 	withoutAgentVariables(t)
 	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
 
@@ -144,7 +197,128 @@ func TestStopRefusesASiblingManagersWorker(t *testing.T) {
 		t.Fatalf("manager B stopped manager A's worker; want a refusal (output %s)", out)
 	}
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, lineageManagerB) || !strings.Contains(wr.Detail, "niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't name the calling session %s and the stop a person runs", wr.Detail, lineageManagerB)
+	}
+}
+
+// A manager dispatched before caller keys stops its own worker, placed by
+// its Claude Code session record against its old-format mapping and launch
+// record.
+func TestStopAKeylessManagerStopsItsOwnWorker(t *testing.T) {
+	f := stopLineageFixture(t)
+	asKeylessClaude(t, lineageManagerA)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("manager A couldn't stop its own worker: %v\n%s", err, out)
+	}
+	if len(f.stops) != 1 {
+		t.Fatalf("claude stop ran %v; want one stop", f.stops)
+	}
+}
+
+// An idle worker its manager stops is left as a coordinator reads a
+// finished job: its job state reads done or stopped and the listing shows no
+// process. Its instance and session record stay, since a stop isn't a
+// cleanup.
+func TestStopAKeylessManagersIdleWorkerIsLeftFinished(t *testing.T) {
+	f := stopLineageFixture(t)
+	makeCleanupInstance(t, filepath.Join(f.root, tgtAlpha.instanceName))
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobIdle))
+	asKeylessClaude(t, lineageManagerA)
+	if out, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("manager A couldn't stop its own idle worker: %v\n%s", err, out)
+	}
+	js, err := readJobStateChecked(f.jobs, tgtAlpha.sessionID)
+	if err != nil || (js.State != "done" && js.State != "stopped") {
+		t.Fatalf("job state after the stop = %+v, %v; want done or stopped", js, err)
+	}
+	rows, _ := listClaudeSessionsFunc(context.Background())
+	for _, r := range rows {
+		if r.SessionID == tgtAlpha.sessionID && r.running() {
+			t.Fatalf("listing row %+v still shows a process", r)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.root, tgtAlpha.instanceName)); err != nil {
+		t.Errorf("the worker's instance is gone after a stop: %v", err)
+	}
+	if _, err := workspace.ReadSessionMapping(f.root, tgtAlpha.sessionID); err != nil {
+		t.Errorf("the worker's session record is gone after a stop: %v", err)
+	}
+}
+
+// A keyless manager whose record names it is placed as itself, so a worker
+// another manager dispatched is refused.
+func TestStopAKeylessManagerIsRefusedAnotherManagersWorker(t *testing.T) {
+	f := stopLineageFixture(t)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, "")
+	asKeylessClaude(t, lineageManagerB)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
 	if !strings.Contains(wr.Detail, lineageManagerB) {
-		t.Errorf("refusal %q doesn't name the calling session %s", wr.Detail, lineageManagerB)
+		t.Errorf("refusal %q doesn't name manager %s", wr.Detail, lineageManagerB)
+	}
+}
+
+// A record can't claim a session that carries a caller key: the caller stays
+// an agent niwa can't identify, and the refusal names the stop a person
+// runs.
+func TestStopARecordNamingAKeyedSessionPlacesNobody(t *testing.T) {
+	f := stopLineageFixture(t)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	seedLineageWorker(t, f.root, tgtBeta, lineageManagerB, lineageManagerBDispatch, linksource.Keyed)
+	asKeylessClaude(t, lineageManagerB)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonUnboundSession)
+	if !strings.Contains(wr.Detail, "a person runs niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't name the stop a person runs", wr.Detail)
+	}
+}
+
+// Each caller niwa can't place as a person or as a session with a subtree is
+// refused before any stop, and the refusal names the stop a person runs.
+func TestStopRefusesCallersThatMayNotStop(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		place attribution.Attribution
+		want  string
+	}{
+		{"unknown", attribution.Attribution{Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal}, clidoc.ReasonCallerUnplaced},
+		{"unidentified agent", attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}, clidoc.ReasonUnboundSession},
+		{"unmatched key", attribution.Attribution{Kind: attribution.Agent, Evidence: callerplace.EvidenceUnmatchedKey}, clidoc.ReasonUnboundSession},
+		{"identified agent with no subtree", attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerB, Evidence: callerplace.EvidenceCallerKey}, clidoc.ReasonSessionContext},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := stopLineageFixture(t)
+			stopPlace = func(string) attribution.Attribution { return tc.place }
+			out, err := f.run(t, "--json", tgtAlpha.sessionID)
+			wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, tc.want)
+			if !strings.Contains(wr.Detail, "a person, runs niwa stop") && !strings.Contains(wr.Detail, "a person runs niwa stop") {
+				t.Errorf("refusal %q names no stop a person runs", wr.Detail)
+			}
+			if strings.Contains(wr.Detail, "claude ") {
+				t.Errorf("refusal %q names a claude command", wr.Detail)
+			}
+		})
+	}
+}
+
+// An identified manager stops a worker it dispatched.
+func TestStopAKeyedManagerStopsItsSubtree(t *testing.T) {
+	f := stopLineageFixture(t)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	tgtSeed(t, f.root, tgtBeta)
+	seedLineageWorker(t, f.root, tgtBeta, lineageManagerB, lineageManagerBDispatch, linksource.Keyed)
+	f.job(t, tgtBeta.sessionID, stopJob(tgtBeta.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtBeta)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtBeta)}
+	withoutAgentVariables(t)
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+	out, err := f.run(t, "--json", tgtBeta.sessionID)
+	if err != nil {
+		t.Fatalf("manager B couldn't stop its own worker: %v\n%s", err, out)
+	}
+	if len(f.stops) != 1 {
+		t.Fatalf("claude stop ran %v; want one stop", f.stops)
 	}
 }

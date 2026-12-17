@@ -40,7 +40,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
     And pull request 8 is open with branch "feature" of repo "tools/myapp" in the dispatch instance as its head
     And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa cleanup {instance}" on the worker
@@ -121,7 +121,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
     And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
     And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa retire {instance}" on the worker under a pty
@@ -181,7 +181,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the https git server serves "acme/myapp.git" holding the fake forge's branches
     And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
     And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
     Then the exit code is 0
@@ -231,7 +231,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And pull request 9 is merged into branch "release" with branch "feature" of repo "tools/myapp" in the dispatch instance as its head
     And pull request 10 is merged into main with main as its head
     And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 8" on the worker
@@ -300,7 +300,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And pull request 8 is open with branch "feature" of repo "tools/myapp" in the dispatch instance as its head
     And the fake forge answers a read of pull request 12 with status 500
     And a commit is made on branch "unreleased" in repo "tools/myapp" of the dispatch instance
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 11" on the worker
@@ -386,7 +386,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
     And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
     And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa release list {instance}" on the worker
@@ -483,7 +483,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
     And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
     And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
     When I run "niwa release add {instance} --repo tools/myapp --branch feature --pr 7" on the worker
     Then the exit code is 0
@@ -546,7 +546,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And repo "tools/myapp" of the dispatch instance has its origin at source repo "myapp"
     And branch "feature" of repo "tools/myapp" in the dispatch instance is pushed and squash-merged as pull request 7
     And branch "feature" of repo "tools/myapp" in the dispatch instance is left only on the detached HEADs of worktrees "myapp-wt" and "myapp-wt2"
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa cleanup {instance}" on the worker
@@ -642,7 +642,7 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the https git server serves "acme/myapp.git" holding the fake forge's branches
     And repo "tools/myapp" of the dispatch instance has remote "proof" at "https://{server}/acme/myapp.git"
     And the workspace configuration lists the proof remote prefix "https://{server}/acme/"
-    And I run "niwa stop {instance}" on the worker
+    And I run "niwa stop {instance}" on the worker under a pty
     Then the exit code is 0
 
     When I run "niwa worktree destroy {worktree-id} --force" in the worker's instance, naming the gone worktree

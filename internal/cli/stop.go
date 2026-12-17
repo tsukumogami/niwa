@@ -13,6 +13,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -60,6 +62,13 @@ exactly and never by prefix. A target that names more than one session is
 refused. The workspace is the one the working directory is in, or the one
 --workspace names by its root path or its registry name.
 
+A person at a terminal may stop any session. A dispatched session may stop
+only a session in its own dispatch subtree: itself, the sessions it
+dispatched, and theirs. niwa identifies it by its caller key, or, for a
+session dispatched before niwa minted caller keys, by its Claude Code session
+record matched against the records its dispatch wrote. Any other caller is
+refused before anything is stopped, and the refusal names who can stop it.
+
 Stop takes the instance's lock, reads Claude Code's listing and the session's
 job state, runs "claude stop <short id>" and waits until the listing shows the
 session stopped. A session that is already stopped is a success with no stop
@@ -87,6 +96,37 @@ type stopDoc struct {
 	Session    clidoc.Session `json:"session"`
 	PriorState string         `json:"prior_state"`
 	StopIssued bool           `json:"stop_issued"`
+}
+
+// stopPlace places the caller of niwa stop against the workspace at root. A
+// variable so a test can place its caller.
+var stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
+// stopCallerRefusal is the refusal for a caller, placed as place, that may
+// not stop c, or nil when it may. A person may stop any session. An
+// identified agent may stop a session in its own dispatch subtree, itself
+// included. An agent niwa can't identify and a caller niwa can't place stop
+// nothing. Each refusal names who can run the stop instead.
+func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attribution) error {
+	refuse := func(state, format string, args ...any) error {
+		return workerRefuse(verbStop, target, state, format, args...)
+	}
+	switch {
+	case place.IsPerson():
+		return nil
+	case place.Kind == attribution.Unknown:
+		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it stops nothing; a person runs niwa stop %s; nothing was stopped", place.Evidence, target)
+	case !place.Identified():
+		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't identify (%s): it carries no caller key, and no record niwa dispatch wrote names its Claude Code session; a person runs niwa stop %s; nothing was stopped", place.Evidence, target)
+	}
+	subtree, err := callerplace.Subtree(c.WorkspaceRoot, place.Session)
+	if err != nil {
+		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: %v; nothing was stopped", place.Session, err)
+	}
+	if !subtree[c.SessionID] {
+		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa stop %s; nothing was stopped", place.Session, target)
+	}
+	return nil
 }
 
 // stopOutcome is what a stop did.
@@ -145,6 +185,9 @@ func stopCommand(ctx context.Context, out io.Writer, jsonOut bool, args []string
 	}
 	c, err := resolveSessionTarget(root, verbStop, target)
 	if err != nil {
+		return err
+	}
+	if err := stopCallerRefusal(c, target, stopPlace(c.WorkspaceRoot)); err != nil {
 		return err
 	}
 	res, err := stopSession(ctx, c, target)
