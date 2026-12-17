@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +89,11 @@ func TestPassAct_ReReadKeepsAFileWrittenAfterTheRule(t *testing.T) {
 	late := filepath.Join(f.clone, "late.txt")
 	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf(`command = "echo late > '%s'"`, late))
 	keptAtActing(t, f, "changed during the pass: tools/app/late.txt")
+	// A change during the pass holds no item the rule found: the keep is
+	// could-not-check, and the next pass judges the change.
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: changed during the pass") {
+		t.Errorf("the keep isn't answered could not check:\n%s", f.stderr.String())
+	}
 	if _, err := os.Stat(late); err != nil {
 		t.Fatalf("the late file is gone: %v", err)
 	}
@@ -648,5 +655,30 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 		if strings.Contains(line, "warning") || strings.Contains(line, "changed during the pass") || strings.Contains(line, "tombstone") {
 			t.Fatalf("a pass reported %q", line)
 		}
+	}
+}
+
+// A tombstone lock another pass holds keeps the unit as could-not-check, not
+// held: nothing in the instance was found, and the next pass tries again.
+func TestPassAct_ATombstoneLockKeepIsCouldNotCheck(t *testing.T) {
+	f := newPassFixture(t)
+	lockTestHome(t)
+	prev := tryTombstoneLockFunc
+	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
+		if shared {
+			return nil, errors.New("another pass holds the lock")
+		}
+		return prev(root, shared)
+	}
+	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Kept) != 1 || res.Kept[0].Class != clidoc.AnswerCouldNotCheck {
+		t.Fatalf("kept %+v; want one unit kept as could-not-check\nstderr:\n%s", res.Kept, f.stderr.String())
+	}
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: ") {
+		t.Errorf("no could-not-check kept line:\n%s", f.stderr.String())
 	}
 }

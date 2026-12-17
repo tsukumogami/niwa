@@ -92,10 +92,16 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 	if errors.As(err, &an) {
 		doc.RemovalAnswer = an.RefusalAnswer()
 		doc.Checks = an.RefusalChecks()
-	} else if answer, decided := clidoc.AnswerOfReason(reason); decided && removalCommand(command) {
+	} else if answer, decided := clidoc.AnswerOfReason(reason); removalCommand(command) {
 		// A refusal that keeps the instance for one of the reasons the table
-		// maps says so in the same member.
-		doc.RemovalAnswer = answer
+		// maps says so in the same member. A reason whose answer the caller
+		// supplies, left unanswered, is a state niwa couldn't read.
+		switch {
+		case decided:
+			doc.RemovalAnswer = answer
+		case answer == clidoc.AnswerByCaller:
+			doc.RemovalAnswer = clidoc.AnswerCouldNotCheck
+		}
 	}
 	var rt refusalRooter
 	if errors.As(err, &rt) {

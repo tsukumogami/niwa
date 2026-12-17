@@ -529,7 +529,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		out.kept = []keptUnit{{Name: unit.Name, Reason: reason, Class: answer}}
 		return out
 	}
-	keep := func(reason string) unitTake { return keepAs(clidoc.AnswerHeld, reason) }
+	keepFor := func(k keepWhy) unitTake { return keepAs(k.Answer, k.Reason) }
+	// fail keeps the unit for a step that couldn't finish: a read that
+	// changed or failed, a lock, a rename or a removal. No item is held.
+	fail := func(reason string) unitTake { return keepAs(clidoc.AnswerCouldNotCheck, reason) }
 	// disagree keeps a marked unit for a step that refused the reap, with
 	// the instance at its own path, and records the refusal against the
 	// mark, which stays valid.
@@ -572,14 +575,14 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	helpers := a.unitHelpers(t.InstancePath)
 	reread, diffs := a.reread(t, v, marked, helpers)
 	if len(diffs) > 0 {
-		return keep(changedReason(diffs))
+		return fail(changedReason(diffs))
 	}
 
 	// The sessions' facts again: a mode or wait record set, or a person's
 	// turn, since the rule read them (while the gate ran, say) keeps the
 	// unit, as does a read that doesn't finish.
-	if reason := a.rereadFacts(t); reason != "" {
-		return keep(reason)
+	if why := a.rereadFacts(t); why.Reason != "" {
+		return keepFor(why)
 	}
 
 	// The sessions: a mapped Claude session Claude Code still lists, stopped
@@ -587,23 +590,23 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// stopped sessions are the ones the reap removes, each vetted now.
 	var chosen []claudeSessionRow
 	if marked {
-		rows, reason, vet := a.markedRemovals(t)
+		rows, why, vet := a.markedRemovals(t)
 		if vet != nil {
 			return disagreeAs(vet.Answer, vet.Disagreement)
 		}
-		if reason != "" {
-			return keep(reason)
+		if why.Reason != "" {
+			return keepFor(why)
 		}
 		chosen = rows
-	} else if reason := a.sessionStep(t); reason != "" {
-		return keep(reason)
+	} else if why := a.sessionStep(t); why.Reason != "" {
+		return keepFor(why)
 	}
 
 	// The worktrees inside the instance, read on its own path with nothing
 	// removed. They are removed inside the tombstone, after every read.
-	worktrees, reason := a.checkWorktrees(t, v, reread)
-	if reason != "" {
-		return keep(reason)
+	worktrees, why := a.checkWorktrees(t, v, reread)
+	if why.Reason != "" {
+		return keepFor(why)
 	}
 
 	// The destroy, checked and resolved on the instance's own path: its
@@ -615,7 +618,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	plan, err := workspace.PrepareDestroy(a.root, t.InstancePath,
 		workspace.WithDestroyReporter(workspace.NewWarningReporter(warnings)))
 	if err != nil {
-		return keep("the destroy was refused: " + err.Error())
+		return fail("the destroy was refused: " + err.Error())
 	}
 
 	// The tombstone lock, held shared from the rename until the removal or
@@ -625,26 +628,26 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	testhook.RemovalAtTombstoneLock(t.InstancePath)
 	releaseTomb, err := tryTombstoneLockFunc(a.root, true)
 	if err != nil {
-		return keep(tombstoneLockReason(err))
+		return fail(tombstoneLockReason(err))
 	}
 	tomb, err := workspace.TombstoneInstance(a.root, filepath.Base(t.InstancePath))
 	if err != nil {
 		releaseTomb()
-		return keep("renaming it to its tombstone failed: " + err.Error())
+		return fail("renaming it to its tombstone failed: " + err.Error())
 	}
 
 	// renameBack keeps the unit after the rename: the tombstone goes back
 	// under the instance's name and the lock is released.
-	renameBack := func(reason string) unitTake {
+	renameBack := func(k keepWhy) unitTake {
 		if _, err := workspace.UntombstoneInstance(a.root, tomb); err != nil {
-			reason += "; renaming it back failed, so it is left at " + filepath.Base(tomb) + ": " + err.Error()
+			k.Reason += "; renaming it back failed, so it is left at " + filepath.Base(tomb) + ": " + err.Error()
 		}
 		releaseTomb()
-		return keep(reason)
+		return keepFor(k)
 	}
 
 	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
-		return renameBack(changedReason(diffs))
+		return renameBack(failedWhy(changedReason(diffs)))
 	}
 
 	// The last git call: each worktree's repository configuration, read at
@@ -652,7 +655,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	for _, w := range worktrees {
 		moved := w.Moved(t.InstancePath, tomb)
 		if _, reason := a.env.RecheckConfig(a.ctx, moved.AdminDir, moved.WorkTree); reason != "" {
-			return renameBack(worktreeConfigReason(w, reason))
+			return renameBack(failedWhy(worktreeConfigReason(w, reason)))
 		}
 	}
 
@@ -661,10 +664,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// ones the session step chose.
 	lastCheck := a.lastSessionCheck
 	if marked {
-		lastCheck = func(t passUnit) string { return a.lastMarkedSessionCheck(t, chosen) }
+		lastCheck = func(t passUnit) keepWhy { return a.lastMarkedSessionCheck(t, chosen) }
 	}
-	if reason := lastCheck(t); reason != "" {
-		return renameBack(reason)
+	if why := lastCheck(t); why.Reason != "" {
+		return renameBack(why)
 	}
 
 	// The removal record of the released items, written after the last
@@ -686,7 +689,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 			Released:      v.Released,
 		}, tomb)
 		if err != nil {
-			return renameBack(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error())
+			return renameBack(failedWhy(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error()))
 		}
 		recordName = name
 	}
@@ -710,7 +713,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		moved := w.Moved(t.InstancePath, tomb)
 		walked = true
 		if err := removeMovedWorktreeFunc(tomb, forms, moved.WorkTree, moved.AdminDir); err != nil {
-			return renameBack(takeBack("worktree " + w.Rel + " was not removed: " + err.Error()))
+			return renameBack(failedWhy(takeBack("worktree " + w.Rel + " was not removed: " + err.Error())))
 		}
 	}
 
@@ -727,7 +730,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// removal record (see takeBack).
 	if marked {
 		if d := a.removeMarkedSessions(chosen); d != nil {
-			r := renameBack(takeBack(disagreementReason(*d)))
+			r := renameBack(failedWhy(takeBack(disagreementReason(*d))))
 			r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, *d)
 			return r
 		}
@@ -751,7 +754,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 			}
 		}
 		releaseTomb()
-		return keep(reason)
+		return fail(reason)
 	}
 	releaseTomb()
 
@@ -790,7 +793,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 // refs against the re-read's snapshot and a git status that must report no
 // entry, then the no-follow walk's dry run, which must find nothing it would
 // stop at. It returns the worktrees, or the reason the unit keeps.
-func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.Snapshot) ([]removal.Worktree, string) {
+func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.Snapshot) ([]removal.Worktree, keepWhy) {
 	var worktrees []removal.Worktree
 	for _, r := range v.Repos {
 		if w, ok := r.Worktree(); ok {
@@ -799,16 +802,16 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 	}
 	for _, w := range worktrees {
 		if _, reason := a.env.RecheckConfig(a.ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, worktreeConfigReason(w, reason)
+			return nil, failedWhy(worktreeConfigReason(w, reason))
 		}
 		if diffs := a.env.WorktreeChanges(a.ctx, v, snap, t.InstancePath, w); len(diffs) > 0 {
-			return nil, changedReason(diffs)
+			return nil, failedWhy(changedReason(diffs))
 		}
 		if err := removal.CheckWorktree(t.InstancePath, w.WorkTree, w.AdminDir); err != nil {
-			return nil, "worktree " + w.Rel + " would not be removed: " + err.Error()
+			return nil, heldWhy("worktree " + w.Rel + " would not be removed: " + err.Error())
 		}
 	}
-	return worktrees, ""
+	return worktrees, keepWhy{}
 }
 
 // lastSessionCheck is the last full read before the pass's first removal:
@@ -818,20 +821,20 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 // with no mapped Claude session asks for no listing. A session mapped after
 // this read is harmless: claudeOwners keeps only mappings at the unit's
 // original path, and nothing maps a session to a tombstone.
-func (a *passActor) lastSessionCheck(t passUnit) string {
+func (a *passActor) lastSessionCheck(t passUnit) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return "the session store can't be read again before the first removal: " + err.Error()
+		return failedWhy("the session store can't be read again before the first removal: " + err.Error())
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {
-		return "Claude Code's sessions could not be listed again before the first removal: " + err.Error()
+		return failedWhy("Claude Code's sessions could not be listed again before the first removal: " + err.Error())
 	}
-	return listedSessionReason(owners, rows)
+	return heldWhy(listedSessionReason(owners, rows))
 }
 
 // worktreeConfigReason is the keep reason for a configuration read that
@@ -890,20 +893,20 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 // rereadFacts reads the unit's sessions' facts again before removal and
 // returns why they keep it now, or "" when they don't. The rule let the unit
 // go on the facts it read, so any keep here is a fact set since.
-func (a *passActor) rereadFacts(t passUnit) string {
+func (a *passActor) rereadFacts(t passUnit) keepWhy {
 	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 	if !read {
-		return "its sessions' facts could not be read"
+		return failedWhy("its sessions' facts could not be read")
 	}
 	keeps := removal.SessionKeeps(sessions, a.now)
 	if len(keeps) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	held := make([]string, len(keeps))
 	for i, c := range keeps {
 		held[i] = c.Evidence
 	}
-	return "hold check: " + strings.Join(held, "; ")
+	return heldWhy("hold check: " + strings.Join(held, "; "))
 }
 
 // sessionStep is the unit's session step: the unit's mapped Claude
@@ -913,20 +916,20 @@ func (a *passActor) rereadFacts(t passUnit) string {
 // session Claude Code lists still exists, stopped or running, and the reap
 // takes an instance only once its session is deleted; it never removes a
 // session itself. A unit with no mapped Claude session asks for no listing.
-func (a *passActor) sessionStep(t passUnit) string {
+func (a *passActor) sessionStep(t passUnit) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return "the session store can't be read, so whether its sessions still exist is unknown: " + err.Error()
+		return failedWhy("the session store can't be read, so whether its sessions still exist is unknown: " + err.Error())
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return "Claude Code's sessions could not be listed: " + err.Error()
+		return failedWhy("Claude Code's sessions could not be listed: " + err.Error())
 	}
-	return listedSessionReason(owners, rows)
+	return heldWhy(listedSessionReason(owners, rows))
 }
 
 // listedSessionReason is the keep reason for the first of owners that rows,

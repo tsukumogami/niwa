@@ -68,7 +68,7 @@ var reasonAnswers = []ReasonAnswer{
 	{"concurrency", AnswerCouldNotCheck},
 	{"cleanup-incomplete", AnswerCouldNotCheck},
 	{ReasonRemovalRecordUnwritten, AnswerCouldNotCheck},
-	{"state-unknown", AnswerCouldNotCheck},
+	{"state-unknown", AnswerByCaller},
 	{"removal-gate", AnswerByCaller},
 }
 
