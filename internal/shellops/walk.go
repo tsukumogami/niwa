@@ -94,6 +94,11 @@ type classifier struct {
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
 	declAssoc bool // assign is reading a declare -A argument
+	// rebound: the walk has passed something that can change what a bare
+	// command name runs (a function or alias definition, a PATH write, a
+	// hash, source or directory change), so every later Command is marked
+	// Rebound.
+	rebound bool
 	// xtrace: the line turns set -x on; heldPS4 the PS4 values assigned
 	// before it did (see setXtrace).
 	xtrace  bool
@@ -138,7 +143,7 @@ func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
 		Commands: dedupe(c.cmds, func(x Command) string {
-			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via
+			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Rebound)
 		}),
 		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
@@ -673,8 +678,15 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		bf, berr := parse(text, syntax.LangBash)
 		switch {
 		case zerr == nil && berr == nil:
+			// Each reading runs the line from the same start, so a
+			// rebinding the zsh reading passed doesn't mark the bash
+			// reading's earlier commands; after both, either's counts.
+			before := c.rebound
 			walk(zf, true, c.copy(sc))
+			afterZsh := c.rebound
+			c.rebound = before
 			walk(bf, false, sc)
+			c.rebound = c.rebound || afterZsh
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -863,6 +875,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.walkStmts(it.Stmts, sc, depth, via)
 		}
 	case *syntax.FuncDecl:
+		c.rebound = true
 		if cmd.Name != nil {
 			c.funcNames[cmd.Name.Value] = true
 		}
@@ -1648,6 +1661,9 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	name := a.Name.Value
 	if name == "IFS" {
 		c.ifsSet = true
+	}
+	if name == "PATH" || name == "path" {
+		c.rebound = true
 	}
 	// An element, a keyed hash ([k]=v ...) or declare -A can rebind a
 	// command name through one of zsh's names, and so can a plain list to

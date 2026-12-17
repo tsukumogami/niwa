@@ -309,6 +309,8 @@ type CheckDoc struct {
 	// principal is the bound record's principal, which the authority block
 	// names. It isn't part of the document. Only CheckBound sets it.
 	principal *PrincipalDoc
+	// roles are the role names the bound record holds (HeldRoles).
+	roles []string
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
@@ -430,6 +432,10 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		mcpText:              MCPServersText(rec),
 		dispatchLine:         rec.DispatchLine(),
 		principal:            rec.Principal,
+		roles:                append([]string{}, rec.Roles...),
+	}
+	if rec.Change != nil {
+		d.roles = append([]string{}, rec.Change.Roles...)
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
@@ -509,6 +515,13 @@ func (d CheckDoc) Held() []Authority {
 		names[i] = g.Authority
 	}
 	return knownHeldNames(names)
+}
+
+// HeldRoles returns the role names a bound answer's launch record holds,
+// read from the change member when niwa authority change changed the
+// record, as CurrentGrant reads them. Any other answer holds none.
+func (d CheckDoc) HeldRoles() []string {
+	return append([]string{}, d.roles...)
 }
 
 // MarshalJSON writes the document indented, as `niwa authority show --json`

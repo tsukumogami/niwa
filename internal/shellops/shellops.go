@@ -178,6 +178,12 @@ type Command struct {
 	Assigns []string
 	Dir     string
 	Via     string
+	// Rebound is set when something earlier on the line can change what
+	// the command's bare name runs: a function or alias definition, a
+	// write to PATH, or a hash, source, . or directory change. A caller
+	// that trusts a command by its exact words (a role entry) must not
+	// trust a rebound one.
+	Rebound bool
 }
 
 // WriteTarget is a literal path a command writes, removes or renames: a

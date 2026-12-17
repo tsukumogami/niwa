@@ -656,6 +656,12 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		doc = authority.CheckNotDispatched(authority.ReasonNoMapping, nil)
 	}
 	g.binding = gate.BindingFromCheck(doc, g.marker)
+	if doc.State == authority.StateBound && g.auth != nil && g.auth.err == nil {
+		// A bound session holds its launch record's roles, each read from
+		// the policy as it stands now, so an edit to a role's commands
+		// reaches the running session on its next call.
+		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.HeldRoles(), authority.SourceLaunchRecord)
+	}
 	return g.binding, nil
 }
 
