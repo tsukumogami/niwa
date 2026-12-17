@@ -323,9 +323,14 @@ func runApply(cmd *cobra.Command, args []string) error {
 	// a warning rather than failing the run: a failure exit then always means
 	// an instance that still exists did not converge.
 	var applyErrors []instanceError
+	cascading := scope.Mode == workspace.ApplyAll && scope.WorkspaceRoot != ""
 	for _, instanceRoot := range scope.Instances {
-		if applyErr := applier.Apply(cmd.Context(), cfg, configDir, instanceRoot); applyErr != nil {
-			if instanceRemoved(instanceRoot) {
+		skipped, applyErr := applyInstanceGuarded(cmd, applier, cfg, configDir, instanceRoot, cascading)
+		if skipped {
+			continue
+		}
+		if applyErr != nil {
+			if instanceRemoved(instanceRoot) && !errors.Is(applyErr, errInstanceGone) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: skipped %s: the instance was removed during apply\n", instanceRoot)
 				continue
 			}
@@ -352,6 +357,73 @@ func runApply(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// errInstanceGone is what applyInstanceGuarded returns for an instance whose
+// directory is gone by the time its apply gets the lock. instanceRemoved does
+// not turn it into a skipped instance: a single-instance apply fails on it, and
+// only a cascading apply skips the instance, as for any removal mid-run.
+var errInstanceGone = errors.New("the instance no longer exists")
+
+// applyInstanceGuarded applies to one instance under its instance lock. The
+// lock is the command's own, taken here, never inside Applier: Applier is also
+// reached by commands that already hold it.
+//
+// It waits a short while for the lock (a removal or another apply holds it),
+// then reads the instance's marker under the lock and applies only a ready
+// instance:
+//
+//   - a lock that isn't free in time refuses with a message that the instance is
+//     busy (it names a removal only when the marker already says removing); in
+//     a cascade a busy instance whose marker says removing is skipped with a
+//     warning, since its removal is the reason, and any other busy instance
+//     fails the run;
+//   - a marker that isn't ready (provisioning or removing) refuses and names
+//     `niwa destroy` as the way to finish it, with no flag to apply anyway; in a
+//     cascade the instance is skipped with a warning and the rest still apply;
+//   - a directory that is gone fails the apply without recreating it; in a
+//     cascade it is skipped with the warning an instance removed mid-run gets.
+//
+// Nothing is written to the directory on any of the refusals. skipped reports
+// the cases where the instance is passed over with its warning printed.
+//
+// Lock order: a root apply already holds the workspace's apply lock, and takes
+// each instance's lock under it. The removal pass's trim holds an instance's lock and
+// only tries the apply lock, without waiting (see tryApplyLockFunc), so neither
+// side can wait on the other for good.
+func applyInstanceGuarded(cmd *cobra.Command, applier *workspace.Applier, cfg *config.WorkspaceConfig, configDir, instanceRoot string, cascading bool) (skipped bool, err error) {
+	errOut := cmd.ErrOrStderr()
+	release, lockErr := takeInstanceLockWait(instanceRoot, "apply")
+	if lockErr != nil {
+		if cascading {
+			if st, err := workspace.LoadState(instanceRoot); err == nil && st.EffectiveLifecycle() == workspace.LifecycleRemoving {
+				fmt.Fprintf(errOut, "warning: skipped %s: it is being removed\n", instanceRoot)
+				return true, nil
+			}
+		}
+		return false, busyInstanceError(instanceRoot, lockErr)
+	}
+	defer release()
+
+	state, loadErr := workspace.LoadState(instanceRoot)
+	switch {
+	case errors.Is(loadErr, fs.ErrNotExist):
+		if cascading {
+			fmt.Fprintf(errOut, "warning: skipped %s: the instance was removed during apply\n", instanceRoot)
+			return true, nil
+		}
+		return false, fmt.Errorf("instance %s: %w; nothing was applied", filepath.Base(instanceRoot), errInstanceGone)
+	case loadErr == nil && !state.IsReady():
+		notReady := notReadyInstanceError(instanceRoot, state)
+		if cascading {
+			fmt.Fprintf(errOut, "warning: skipped %s: %v\n", instanceRoot, notReady)
+			return true, nil
+		}
+		return false, notReady
+	}
+	// A marker that can't be read goes on to Apply, which reports it as it
+	// always has.
+	return false, applier.Apply(cmd.Context(), cfg, configDir, instanceRoot)
 }
 
 // runApplyWorktreeScope converges a single worktree (the ApplyWorktree scope):

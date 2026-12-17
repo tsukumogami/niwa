@@ -16,6 +16,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// stateTempPrefix starts the name of the temp file the instance marker is
+// written through before it is renamed over instance.json
+// (workspace.StateTempPrefix; this package can't import workspace, so the
+// two are kept equal by hand and by a test in internal/cli). A temp file a kill left behind is niwa's own, so it never holds an
+// instance on "files outside every repository".
+const stateTempPrefix = "instance.json.tmp-"
+
+// niwaGeneratedName reports whether name, an entry directly under an
+// instance's .niwa directory, is one niwa itself writes.
+func niwaGeneratedName(name string) bool {
+	return niwaGenerated[name] || strings.HasPrefix(name, stateTempPrefix)
+}
+
 // niwaGenerated are the entries niwa itself writes directly under an
 // instance's .niwa directory: its state and records, the plugin and
 // marketplace trees it links there, its locks and spill files, the retire
@@ -460,7 +473,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		case inNiwa:
 			name, _, _ := strings.Cut(top, "/")
 			class := ClassUnique
-			if niwaGenerated[name] || dispatchCapture(name) {
+			if niwaGeneratedName(name) || dispatchCapture(name) {
 				class = ClassGenerated
 			}
 			if class == ClassUnique {

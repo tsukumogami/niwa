@@ -680,7 +680,7 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // hook path and "+" for a user-supplied dispatch slug. It is wired into
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, func(configName string) (string, error) {
+	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, error) {
 		// An empty prefix gets a numbered name, claimed so two overlapping
 		// provisions can't both take it (issue #1030); Create populates the
 		// claimed directory, and removes it if it fails.
@@ -694,14 +694,14 @@ func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, 
 // already checked that name is one path component and that nothing occupies
 // it; Create refuses an existing directory either way.
 func realProvisionInstanceNamed(ctx context.Context, workspaceRoot, name string) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, func(string) (string, error) {
+	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, error) {
 		return name, nil
 	})
 }
 
 // provisionInstance is the body both provisioners share. instanceName turns
 // the effective workspace name into the name of the instance to create.
-func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, instanceName func(configName string) (string, error)) (provisionResult, error) {
+func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (string, error)) (provisionResult, error) {
 	configPath, configDir, err := config.Discover(cwd)
 	if err != nil {
 		return provisionResult{}, fmt.Errorf("discovering workspace config from %q: %w", cwd, err)
@@ -791,6 +791,17 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 	// cfg is the reconciled config loaded above, so nothing further is needed
 	// to make the setting reach them.
 	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
+	// The create holds the instance's lock until the instance is ready (see
+	// runCreate), unless the caller already holds it: resume takes the lock
+	// before it restores a missing instance, and the lock isn't reentrant.
+	// The name is already claimed or checked free by the caller.
+	if takeLock {
+		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(workspaceRoot, name), "create")
+		if lockErr != nil {
+			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
+		}
+		defer releaseInstance()
+	}
 	instancePath, err := applier.Create(ctx, cfg, configDir, workspaceRoot, name)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict

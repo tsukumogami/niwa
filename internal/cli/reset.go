@@ -61,6 +61,16 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// Determine the workspace root (parent of instance directories).
 	workspaceRoot := filepath.Dir(instanceDir)
 
+	// Reset holds the instance's lock once, from before it judges the
+	// instance until the new one is ready: it destroys and then creates under
+	// the one hold, neither taking the lock again (that would block on this
+	// hold), so no apply can start between the two.
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "reset")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
+
 	if !resetForce {
 		ctx := cmd.Context()
 		if ctx == nil {

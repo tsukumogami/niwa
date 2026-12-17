@@ -263,10 +263,21 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// The create holds the instance's lock from the claim until the instance
+	// is ready, so nothing else acts on the directory while it is built, and
+	// `niwa list` can tell a create that is running from one that was killed.
+	// A removal of an earlier instance of this name may still hold the lock,
+	// so the take waits a short while before it refuses.
+	instanceDir := filepath.Join(workspaceRoot, instanceName)
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "create")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
+
 	// A --name instance is not claimed: refuse one whose directory already
 	// exists. A claimed numbered directory exists because this create just
 	// made it.
-	instanceDir := filepath.Join(workspaceRoot, instanceName)
 	if !claimed {
 		if _, err := os.Stat(instanceDir); err == nil {
 			return fmt.Errorf("instance directory already exists: %s", instanceDir)
