@@ -75,7 +75,10 @@ func TestCreateWith_MarkerPrecedesClaimDrop(t *testing.T) {
 		switch step {
 		case createStepMarker:
 			sawMarkerWithClaim = hasMarker
-			_ = claimErr
+			// The marker goes in before .gitignore is written.
+			if _, err := os.Stat(filepath.Join(instanceRoot, ".gitignore")); err == nil {
+				t.Errorf(".gitignore already exists when the marker is written")
+			}
 		case createStepClaimDropped:
 			sawNoClaimWithMarker = hasMarker && errors.Is(claimErr, os.ErrNotExist)
 		}

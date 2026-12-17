@@ -104,14 +104,60 @@ func TestRunApply_RefusesAfterTheWaitAndWritesNothing(t *testing.T) {
 	}
 	defer hold()
 	before, _ := os.ReadFile(filepath.Join(inst, ".niwa", "instance.json"))
+	listing := dirListing(t, inst)
 
+	start := time.Now()
 	err = runApplyAtRoot(t, root, withCascade)
+	took := time.Since(start)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("err = %v, want a busy refusal", err)
+	}
+	// Waited out the wait, and gave up within it rather than hanging.
+	if took < 90*time.Millisecond || took > 10*time.Second {
+		t.Errorf("apply refused after %v, want about the 100ms wait", took)
 	}
 	after, _ := os.ReadFile(filepath.Join(inst, ".niwa", "instance.json"))
 	if string(before) != string(after) {
 		t.Errorf("the refused apply changed the marker")
+	}
+	if got := dirListing(t, inst); got != listing {
+		t.Errorf("the refused apply changed the directory:\nbefore: %s\nafter: %s", listing, got)
+	}
+}
+
+// dirListing is every path under dir, sorted, as one string.
+func dirListing(t *testing.T, dir string) string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		paths = append(paths, p)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(paths, "\n")
+}
+
+// With the marker saying removing and the lock held, an apply waits and then
+// refuses with a message that names the removal.
+func TestRunApply_RefusalNamesTheRemovalWhenTheMarkerSaysSo(t *testing.T) {
+	shortLockWait(t, 100*time.Millisecond)
+	_, inst := setupRootScopeFixture(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	setLifecycle(t, inst, workspace.LifecycleRemoving)
+	hold, err := takeInstanceLock(inst, "removal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold()
+
+	_, err = runApplyIn(t, inst, nil, withNoScopeFlag)
+	if err == nil || !strings.Contains(err.Error(), "being removed") {
+		t.Fatalf("err = %v, want a refusal naming the removal", err)
 	}
 }
 

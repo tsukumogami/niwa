@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
 // resetLockFixture is a reset-able instance: a clean clone, a config the
@@ -33,6 +37,15 @@ func TestReset_HoldsTheLockBetweenDestroyAndCreate(t *testing.T) {
 	t.Cleanup(func() { resetBetweenDestroyAndCreate = prev })
 	resetBetweenDestroyAndCreate = func(dir string) error {
 		probed = true
+		// An apply started now waits for the lock the whole wait, then is
+		// refused: it does not get in between.
+		start := time.Now()
+		if release, err := takeInstanceLockWait(dir, "apply"); err == nil {
+			release()
+			t.Errorf("an apply got the lock between the reset's destroy and its create")
+		} else if took := time.Since(start); took < 90*time.Millisecond {
+			t.Errorf("the apply gave up after %v instead of waiting", took)
+		}
 		if _, err := os.Stat(dir); err == nil {
 			t.Errorf("the instance still exists at the seam: it is not between destroy and create")
 		}
@@ -88,4 +101,58 @@ func TestReset_WaitsForAHeldLockThenRefuses(t *testing.T) {
 	if string(before) != string(after) {
 		t.Errorf("the refused reset changed the marker")
 	}
+}
+
+// A reset that runs through its create, under the one hold, succeeds: it
+// doesn't take the lock a second time (which its own hold would refuse), the
+// new instance is ready, and the lock is free afterwards.
+func TestReset_RunsThroughItsCreateUnderOneHold(t *testing.T) {
+	isolateProvisioning(t)
+	root := fallbackWorkspace(t, false)
+	if err := os.MkdirAll(filepath.Join(root, ".niwa", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "fb-cli+reset"
+	inst := filepath.Join(root, name)
+	if _, err := provisionInstance(context.Background(), root, root, 0, true, func(string) (string, error) { return name, nil }); err != nil {
+		t.Fatal(err)
+	}
+	chdirTo(t, root)
+	prevForce := resetForce
+	resetForce = true
+	t.Cleanup(func() { resetForce = prevForce })
+
+	var ran bool
+	prev := resetBetweenDestroyAndCreate
+	t.Cleanup(func() { resetBetweenDestroyAndCreate = prev })
+	resetBetweenDestroyAndCreate = func(dir string) error {
+		ran = true
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("the instance still exists between destroy and create")
+		}
+		return nil
+	}
+
+	err, stderr := runResetCheckNamed(t, name)
+	if err != nil {
+		t.Fatalf("reset: %v\nstderr:\n%s", err, stderr)
+	}
+	if !ran {
+		t.Fatal("the reset never reached its create")
+	}
+	assertMadeReady(t, inst)
+	assertLockFree(t, inst)
+}
+
+// runResetCheckNamed runs niwa reset of the named instance and returns its
+// error and stderr.
+func runResetCheckNamed(t *testing.T, name string) (error, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetContext(context.Background())
+	err := runReset(cmd, []string{name})
+	return err, stderr.String()
 }
