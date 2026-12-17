@@ -567,11 +567,11 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1" is deleted from the Agent View
     And I clean up the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was removed"
     And the error output contains "tag v1"
     And the error output contains "repository check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output contains "niwa cleanup --discard-unpushed"
     And the dispatch instance still exists
     And the dispatch instance's contents are unchanged
     When I note the "repository" check line of the error output
@@ -612,11 +612,11 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "d2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2" is deleted from the Agent View
     And I clean up the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was removed"
     And the error output contains ".env"
     And the error output contains "repository check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output contains "niwa cleanup --discard-unpushed"
     And the dispatch instance still exists
     And the dispatch instance's contents are unchanged
     When I note the "repository" check line of the error output
@@ -653,11 +653,11 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "d3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3" is deleted from the Agent View
     And I clean up the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was removed"
     And the error output contains "notes.txt"
     And the error output contains "outside check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output contains "niwa cleanup --discard-unpushed"
     And the dispatch instance still exists
     And the dispatch instance's contents are unchanged
     When I note the "outside" check line of the error output
@@ -695,11 +695,11 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4" is deleted from the Agent View
     And I clean up the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was removed"
     And the error output contains ".gitkeep"
     And the error output contains "repository check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output contains "niwa cleanup --discard-unpushed"
     And the dispatch instance still exists
     And the dispatch instance's contents are unchanged
     When I note the "repository" check line of the error output
@@ -737,11 +737,11 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "d5d5d5d5-d5d5-4d5d-8d5d-d5d5d5d5d5d5" is deleted from the Agent View
     And I <verb> the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains ".gitkeep"
     And the error output contains "repository check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output <discard> "--discard-unpushed"
     And the dispatch instance still exists
     And the dispatch instance's contents are unchanged
     When I note the "repository" check line of the error output
@@ -751,9 +751,9 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the error output has the noted check line in a kept-unit line
 
     Examples:
-      | verb     |
-      | destroy  |
-      | clean up |
+      | verb     | done      | discard          |
+      | destroy  | destroyed | does not contain |
+      | clean up | removed   | contains         |
 
   @hand-removal
   Scenario: cleanup prints a line for the repository check and a line for the outside check
@@ -788,7 +788,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the error output contains "notes.txt"
     And the error output has a line "" for each of "repository,outside"
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output contains "niwa cleanup --discard-unpushed"
     And the dispatch instance still exists
     And the dispatch instance's contents are unchanged
 
@@ -986,10 +986,10 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "e3e3e3e3-e3e3-4e3e-8e3e-e3e3e3e3e3e3" is deleted from the Agent View
     And I <verb> the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains "hold check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output <discard> "--discard-unpushed"
     And the dispatch instance still exists
     When I note the "hold" check line of the error output
     And I run niwa reap from the workspace root
@@ -998,9 +998,9 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the error output has the noted check line in a kept-unit line
 
     Examples:
-      | verb     |
-      | destroy  |
-      | clean up |
+      | verb     | done      | discard          |
+      | destroy  | destroyed | does not contain |
+      | clean up | removed   | contains         |
 
   @hand-removal
   Scenario Outline: <verb> refuses an instance whose pids path can't be read and reap keeps it with the same records check
@@ -1030,10 +1030,10 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the dispatch session "e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4" is deleted from the Agent View
     And I <verb> the dispatch instance from the workspace root with ""
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains "records check: "
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output <discard> "--discard-unpushed"
     And the dispatch instance still exists
     When I note the "records" check line of the error output
     And I run niwa reap from the workspace root
@@ -1043,9 +1043,9 @@ Feature: niwa destroy refuses what niwa reap keeps
     When the file ".niwa/pids" in the dispatch instance is made readable again
 
     Examples:
-      | verb     |
-      | destroy  |
-      | clean up |
+      | verb     | done      | discard          |
+      | destroy  | destroyed | does not contain |
+      | clean up | removed   | contains         |
 
   @hand-removal
   Scenario Outline: <verb> refuses when the workspace's removal settings are invalid and reap removes nothing
@@ -1114,16 +1114,16 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 1
     And the error output contains "tools/myapp"
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output <discard> "--discard-unpushed"
     And the dispatch instance still exists
     When I run niwa reap from the workspace root
     Then the dispatch instance still exists
     When the directory "tools/myapp/.git" in the dispatch instance is made readable again
 
     Examples:
-      | verb     |
-      | destroy  |
-      | clean up |
+      | verb     | discard          |
+      | destroy  | does not contain |
+      | clean up | contains         |
 
   @hand-removal @waiver
   Scenario: destroy --force removes an instance holding a tag and notes.txt, prints a waived line for each and records both
@@ -1224,17 +1224,17 @@ Feature: niwa destroy refuses what niwa reap keeps
     When the reviewer commits in the noted review's pr-clone
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains "repository check: "
     And the error output contains "commits after the recorded pull-request head"
     And the error output does not contain "--force"
-    And the error output does not contain "--discard-unpushed"
+    And the error output <discard> "--discard-unpushed"
     And the noted review instance still exists
 
     Examples:
-      | verb    | command |
-      | destroy | destroy |
-      | cleanup | cleanup |
+      | verb    | command | done      | discard          |
+      | destroy | destroy | destroyed | does not contain |
+      | cleanup | cleanup | removed   | contains         |
 
   @hand-removal
   Scenario Outline: <verb> refuses a review clone holding a stash
@@ -1267,14 +1267,14 @@ Feature: niwa destroy refuses what niwa reap keeps
     When a stash is made in the noted review's pr-clone
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains "pr-clone"
     And the noted review instance still exists
 
     Examples:
-      | verb    | command |
-      | destroy | destroy |
-      | cleanup | cleanup |
+      | verb    | command | done      |
+      | destroy | destroy | destroyed |
+      | cleanup | cleanup | removed   |
 
   @hand-removal
   Scenario Outline: <verb> refuses a review clone holding an untracked file
@@ -1307,14 +1307,14 @@ Feature: niwa destroy refuses what niwa reap keeps
     When an untracked file is made in the noted review's pr-clone
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains "review-notes.txt"
     And the noted review instance still exists
 
     Examples:
-      | verb    | command |
-      | destroy | destroy |
-      | cleanup | cleanup |
+      | verb    | command | done      |
+      | destroy | destroy | destroyed |
+      | cleanup | cleanup | removed   |
 
   @hand-removal
   Scenario Outline: <verb> refuses a review clone whose review-head record is deleted
@@ -1347,14 +1347,14 @@ Feature: niwa destroy refuses what niwa reap keeps
     When the noted review's review-head record is deleted
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
-    And the error output contains "nothing was destroyed"
+    And the error output contains "nothing was <done>"
     And the error output contains "pr-clone"
     And the noted review instance still exists
 
     Examples:
-      | verb    | command |
-      | destroy | destroy |
-      | cleanup | cleanup |
+      | verb    | command | done      |
+      | destroy | destroy | destroyed |
+      | cleanup | cleanup | removed   |
 
   @hand-removal
   Scenario: cleanup removes a review clone holding only the pull request's head
@@ -1456,7 +1456,41 @@ Feature: niwa destroy refuses what niwa reap keeps
     Examples:
       | verb     | flag               |
       | destroy  | --force            |
-      | clean up | --discard-unpushed |
+
+  # A dispatched session reads cleanup's refusal with no terminal, so the way
+  # out is named as a command the dispatching session or a person runs, and
+  # named the same way at one.
+  @hand-removal
+  Scenario: cleanup ends its refusal with the line naming --discard-unpushed as what its dispatcher or a person runs
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2"
+    When I run "niwa dispatch ending-line-cleanup --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When a lightweight tag "v1" is made in repo "tools/myapp" of the dispatch instance
+    And the dispatch session "c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2" is deleted from the Agent View
+    And I clean up the dispatch instance from the workspace root under a pty
+    Then the exit code is 1
+    And the error output contains "nothing was removed"
+    And the last line of the error output contains "niwa cleanup --discard-unpushed"
+    And the last line of the error output contains "the session that dispatched it, or a person"
+    And the dispatch instance still exists
 
   @hand-removal
   Scenario: destroy with no argument at a terminal asks which of two instances, and the one holding an unpushed branch is refused with the branch named

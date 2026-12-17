@@ -46,6 +46,16 @@ type handRefusal struct {
 	// Empty prints none.
 	waiver string
 
+	// wayOut is the line naming the way out of the refusal, printed
+	// whether or not a terminal is attached and carried in the document's
+	// detail, since a dispatched session reading the refusal has to run it
+	// or hand it on. Set, it is printed in the waiver's place.
+	wayOut string
+
+	// undone ends the first line: what the refusal left as it was. Empty
+	// reads "nothing was destroyed".
+	undone string
+
 	// unlisted marks the refusal of a directory under the workspace root
 	// that has no instance record (judged by a whole-workspace destroy). Its
 	// header says so, and its one next step is a person's own: read or copy
@@ -102,6 +112,25 @@ func (r *handRefusal) withReleased(released []clidoc.Released) *handRefusal {
 func (r *handRefusal) withWaiver(line string) *handRefusal {
 	r.waiver = line
 	return r
+}
+
+// withWayOut sets what the refusal left as it was, for its first line and
+// its document's detail, and the line naming the way out.
+func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
+	r.undone, r.wayOut = undone, line
+	return r
+}
+
+// headline is the refusal's first sentence, without a final period.
+func (r *handRefusal) headline() string {
+	undone := r.undone
+	if undone == "" {
+		undone = "nothing was destroyed"
+	}
+	if r.unlisted {
+		return fmt.Sprintf("directory %s has no instance record and holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
+	}
+	return fmt.Sprintf("instance %s holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
 }
 
 // empty reports whether nothing keeps the instance: the scan found nothing
@@ -183,15 +212,12 @@ var handNextSteps = map[string]string{
 // Text is the refusal as the text a person reads: a first line saying
 // nothing was destroyed, a line for each check that kept the instance, the
 // scan's findings indented under "destroy counted:", the notes on untracked
-// files the person's own git status doesn't show, the next steps, and, when
-// tty is true and a waiver was set, the waiver line.
+// files the person's own git status doesn't show, the next steps, and the
+// way out when one was set, or else, when tty is true and a waiver was set,
+// the waiver line.
 func (r *handRefusal) Text(tty bool) string {
 	var b strings.Builder
-	if r.unlisted {
-		fmt.Fprintf(&b, "directory %s has no instance record and holds work that isn't safe to lose; nothing was destroyed.", removal.ScrubEvidence(r.name, 80))
-	} else {
-		fmt.Fprintf(&b, "instance %s holds work that isn't safe to lose; nothing was destroyed.", removal.ScrubEvidence(r.name, 80))
-	}
+	b.WriteString(r.headline() + ".")
 	for _, c := range r.verdict.Checks {
 		b.WriteString("\n")
 		b.WriteString(keptCheckLine(c))
@@ -218,7 +244,11 @@ func (r *handRefusal) Text(tty bool) string {
 			b.WriteString(s)
 		}
 	}
-	if tty && r.waiver != "" {
+	switch {
+	case r.wayOut != "":
+		b.WriteString("\n")
+		b.WriteString(r.wayOut)
+	case tty && r.waiver != "":
 		b.WriteString("\n")
 		b.WriteString(r.waiver)
 	}
@@ -306,10 +336,14 @@ func (e *handRefusalError) Error() string { return e.refusal.Text(e.tty) }
 // condition uses.
 func (e *handRefusalError) RefusalReason() string { return cleanupUnpushedWork }
 
-// RefusalDetail is the one line the document carries as its detail: the
-// losses member lists the rest.
+// RefusalDetail is the one line the document carries as its detail, with
+// the way out when one was set: the losses member lists the
+// rest.
 func (e *handRefusalError) RefusalDetail() string {
-	return fmt.Sprintf("instance %s holds work that isn't safe to lose; nothing was destroyed", removal.ScrubEvidence(e.refusal.name, 80))
+	if e.refusal.wayOut != "" {
+		return e.refusal.headline() + "; " + e.refusal.wayOut
+	}
+	return e.refusal.headline()
 }
 
 func (e *handRefusalError) RefusalLosses() []clidoc.Loss { return e.refusal.JSON() }

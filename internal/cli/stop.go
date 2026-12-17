@@ -108,28 +108,36 @@ type stopDoc struct {
 var stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // stopCallerRefusal is the refusal for a caller, placed as place, that may
-// not stop c, or nil when it may. A person may stop any session. An
-// identified agent may stop a session in its own dispatch subtree, itself
-// included. An agent niwa can't identify and a caller niwa can't place stop
-// nothing. Each refusal names who can run the stop instead.
+// not stop c, or nil when it may (lineageCallerRefusal).
 func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attribution) error {
+	return lineageCallerRefusal(verbStop, "stops", "nothing was stopped", c, target, place)
+}
+
+// lineageCallerRefusal is the refusal of verb on c for a caller placed as
+// place, or nil when the caller may run it. A person may act on any session.
+// An identified agent may act on a session in its own dispatch subtree,
+// itself included. An agent niwa can't identify and a caller niwa can't place
+// act on nothing. acts says what verb does to a session ("stops"), undone
+// what a refusal left as it was ("nothing was stopped"). Each refusal names
+// who can run niwa <verb> <target> instead, and never a claude command.
+func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
 	refuse := func(state, format string, args ...any) error {
-		return workerRefuse(verbStop, target, state, format, args...)
+		return workerRefuse(verb, target, state, format, args...)
 	}
 	switch {
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it stops nothing; a person runs niwa stop %s; nothing was stopped", place.Evidence, target)
+		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; a person runs niwa %s %s; %s", place.Evidence, acts, verb, target, undone)
 	case !place.Identified():
-		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't identify (%s): it carries no caller key, and no record niwa dispatch wrote names its Claude Code session; a person runs niwa stop %s; nothing was stopped", place.Evidence, target)
+		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't identify (%s): it carries no caller key, and no record niwa dispatch wrote names its Claude Code session; a person runs niwa %s %s; %s", place.Evidence, verb, target, undone)
 	}
 	subtree, err := callerplace.Subtree(c.WorkspaceRoot, place.Session)
 	if err != nil {
-		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: %v; nothing was stopped", place.Session, err)
+		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: %v; %s", place.Session, err, undone)
 	}
 	if !subtree[c.SessionID] {
-		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa stop %s; nothing was stopped", place.Session, target)
+		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa %s %s; %s", place.Session, verb, target, undone)
 	}
 	return nil
 }

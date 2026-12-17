@@ -48,9 +48,12 @@ import (
 // is built without cgo) gets no record placement either.
 //
 // The walk to the claude process also reads the variable names each process
-// on the way started with. A session started with a caller key carries it
-// down to every process under it, so a caller that dropped the key from its
-// own environment is still seen as keyed, and the fallback doesn't apply.
+// on the way started with, and refuses one that carries a caller key. That
+// check is best-effort: in a background session the key reaches each
+// command through the settings document's environment and need not be in
+// any ancestor's, so a caller that unsets it can pass the walk. The guard is
+// recordSession's: a mapping that holds a caller key hash never matches a
+// record, so a keyed session is placed by its key or not at all.
 //
 // Trust limit: that record is a file the caller's own user can write, as is
 // every record niwa itself keeps. An agent that rewrites ~/.claude/sessions,
@@ -282,7 +285,9 @@ func openOwnedDir(dirfd int, path string) (int, error) {
 // pid-reuse checks, to the first one running binary. Every process on the
 // way, that one included, must have environment names the walk can read and
 // none named keyEnv: a process started with the caller key means the caller
-// runs in a keyed session, which a record never places. Any ancestor that
+// runs in a keyed session. That is a best-effort early stop; recordSession's
+// refusal of a mapping with a key hash is what keeps a record from placing a
+// keyed session (see the package comment). Any ancestor that
 // can't be read, or that may be a reused pid, ends it with none found, and so
 // does a parent of self that changed while the walk ran (ppid).
 func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func() int, binary, keyEnv string) (int, bool) {
