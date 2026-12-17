@@ -81,6 +81,8 @@ Values in `unset` never reach a command line; they're only removed.
 
 - [Ephemeral session instances](ephemeral-session-instances.md#the-reap-key-and-the-on-reap-command)
   for `NIWA_REAP_KEY` and the `[session.on_reap]` command, whose own `env` list
-  takes the same refusals.
+  takes the same refusals. A credential a removal command needs goes in that
+  table's `secrets` list instead, which takes only declared workspace secrets
+  and never rides a command line.
 - [Dispatch lineage](dispatch-lineage.md) for the `OTEL_RESOURCE_ATTRIBUTES`
   value that shares the settings `env` object.

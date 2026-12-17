@@ -1301,6 +1301,7 @@ anything else.
 command = "my-close-tool --key \"$NIWA_REAP_KEY\" --session \"$NIWA_SESSION_ID\""
 timeout = "10s"          # per run; the default
 env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
+secrets = ["MY_TOOL_ACCESS_KEY"]  # declared workspace secrets, resolved by niwa
 ```
 
 niwa runs `command` under `sh -c` from the workspace root (the removed
@@ -1315,11 +1316,15 @@ instance may already be gone), in its own process group, with stdin at
   path: a record of where the instance was, not a directory to work in. A
   reap runs the command after the instance is removed, so the path names its
   former location;
-- each name in `env` that is set in niwa's environment.
+- each name in `env` that is set in niwa's environment;
+- each name in `secrets` that resolves (see "Secrets for the removal commands"
+  below).
 
 The `env` list reaches only the command, never a command line, so a name may
 also appear in [`[session.dispatch_env]`](session-env-passthrough.md). It gets
-the same load-time refusals as those lists. A `timeout` that doesn't parse or
+the same load-time refusals as those lists, a credential-shaped name (one
+ending `_KEY` or `_TOKEN`, say, or starting `AWS_`) among them: a credential
+the command needs goes in `secrets` instead. A `timeout` that doesn't parse or
 isn't positive is refused at load.
 
 The command's standard output, and the warning lines below, go where the
@@ -1432,6 +1437,7 @@ anything about the engine.
 command = "my-check-tool needed \"$NIWA_REMOVE_PATH\""
 timeout = "10s"          # per run; the default
 env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
+secrets = ["MY_TOOL_ACCESS_KEY"]  # declared workspace secrets, resolved by niwa
 ```
 
 niwa runs `command` under `sh -c` from the workspace root, in its own process
@@ -1462,11 +1468,18 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   value before any name from `env`, so the same name in niwa's own environment
   never reaches the command, and `env` can't list it. A command that reads it
   should treat anything other than exactly `1` as "not known to have ended";
-- each name in `env` that is set in niwa's environment.
+- each name in `env` that is set in niwa's environment;
+- each name in `secrets` that resolves (see "Secrets for the removal commands"
+  below).
 
 `env` gets the same load-time refusals as the other session lists (a name
-starting `NIWA_` among them), and a `timeout` that doesn't parse or isn't
-positive is refused at load.
+starting `NIWA_` or a credential-shaped name among them), and a `timeout`
+that doesn't parse or isn't positive is refused at load.
+
+A secret that doesn't resolve never changes the answer by itself: the command
+runs without it, and what it exits with decides, as always. A command that
+can't answer without its credential should exit non-zero, which keeps the
+path.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
@@ -1515,6 +1528,88 @@ after its own checks of the session's state and before the process listing,
 the unpushed-work scan and any removal. A refusal there refuses the cleanup
 with `removal-gate` and the gate's reason, and nothing is removed;
 `--discard-unpushed` doesn't override it.
+
+## Secrets for the removal commands
+
+A removal command that writes to a store, closing a session's record in a
+remote session store, say, may need that store's credential. The reap runs
+outside any agent session, so the command can't take it from an instance's
+settings, and `env` refuses credential-shaped names because those lists are
+meant for plain settings. `secrets` is the narrow way through, on both
+`[session.on_reap]` and `[session.before_remove]`:
+
+```toml
+[env.secrets.optional]
+MY_TOOL_ACCESS_KEY = "Access key for the session store the removal commands write to."
+
+[session.on_reap]
+command = "my-close-tool --key \"$NIWA_REAP_KEY\""
+secrets = ["MY_TOOL_ACCESS_KEY"]
+```
+
+**What a name must be.** Each name must already be declared as a secret in
+the same `.niwa/workspace.toml`, as a key of `[env.secrets]` or
+`[claude.env.secrets]` or of one of their `required`, `recommended` or
+`optional` tables. A declaration with only a description, as above, is
+enough: the value can come from any layer that supplies workspace secrets. A
+name that isn't declared is refused at load:
+
+```
+session.on_reap.secrets: "MY_TOOL_ACCESS_KEY" is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
+```
+
+So the list can't pull an arbitrary variable out of the host, and a reader of
+the workspace config sees every secret a removal command gets. A name can't
+appear in the same table's `env` too, names starting `NIWA_` or `CLAUDE_` stay
+reserved, and `PATH`, `HOME` and the names niwa sets itself are refused. The
+credential-shape refusal `env` applies does not apply here.
+
+**Where the values come from.** The same layers `niwa apply` reads for an
+instance, in the same order: the workspace config resolved against its own
+`[vault]`, the workspace overlay's `[env.secrets]` from its local clone
+(the workspace config wins per key, and the clone isn't synced), and the
+personal config's `[global]` and `[workspaces.<name>]` secrets, which win per
+key unless `[vault].team_only` locks the key. A value in `[claude.env.secrets]`
+wins over one in `[env.secrets]`, as it does in an instance's settings.
+Provider credentials come from the same places apply takes them, and a
+provider that can't be reached falls back to the value apply last stored, as
+apply does. Each layer is cut down to the listed names before anything is
+resolved, so no provider is asked for any other key, and a layer that holds
+none of them opens no provider. The host-local env layer and per-repo tables
+aren't read: a removal command runs for the workspace, not for one repo.
+
+**Where the values go.** Only into the command's process environment. niwa
+never puts one on a command line or in a file it writes, and writes nothing
+to its store of last-resolved values on this path. Every line of the
+command's output niwa prints, the stderr line a warning quotes and the reason
+`before_remove` reports have each resolved value replaced with `***` before
+anything else is done to them, so a command that prints its credential, or
+fails with it in an error, doesn't get it into niwa's output.
+
+**Once per step, bounded.** niwa resolves the list the first time a step runs
+the command and reuses the values for the step's other runs, so a reap of
+many sessions asks each provider once. Resolution never prompts: the vault
+tools niwa drives run with no terminal. It may take at most half of the time
+the step has left, and never more than 5 seconds; that time comes out of the
+step's budget, not out of the command's own `timeout`. A provider that hasn't
+answered by then is abandoned.
+
+**A name that doesn't resolve.** The command still runs, without it, and the
+step prints one line naming the keys and why, never a value:
+
+```
+niwa: warning: on-reap: no value for MY_TOOL_ACCESS_KEY from the workspace's secrets (resolving took longer than 5s and was abandoned); the command runs without them
+```
+
+The command then decides as it always does: an on-reap run that fails for the
+missing credential counts as a failed run, and a `before_remove` command that
+exits non-zero keeps the path.
+
+**Limits.** The values are workspace secrets handed to a command the workspace
+configuration installs, with that command's trust. niwa keeps them out of its
+own output and files; what the command does with them is the command's
+business, so a command that writes its environment to a file or sends it
+somewhere has leaked it. List only the secrets the command needs.
 
 ## The commands' `PATH`
 

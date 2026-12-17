@@ -1055,6 +1055,9 @@ func validate(cfg *WorkspaceConfig) error {
 	if err := validateSessionDeclaration(cfg.Session); err != nil {
 		return err
 	}
+	if err := ValidateHookSecrets(cfg); err != nil {
+		return err
+	}
 	if err := validateAutoCompactWindowNames(cfg); err != nil {
 		return err
 	}
