@@ -300,8 +300,13 @@ type Refusal struct {
 	Detail  string            `json:"detail"`
 	Losses  []Loss            `json:"losses,omitempty"`
 	Records []RecordOutcome   `json:"records,omitempty"`
-	Root    string            `json:"root,omitempty"`
-	Session *Session          `json:"session,omitempty"`
+
+	// RemovalAnswer and Checks are set on a refusal that keeps an instance:
+	// the answer (held or could-not-check) and the checks that couldn't run.
+	RemovalAnswer string        `json:"removal_answer,omitempty"`
+	Checks        []FailedCheck `json:"checks,omitempty"`
+	Root          string        `json:"root,omitempty"`
+	Session       *Session      `json:"session,omitempty"`
 }
 
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's

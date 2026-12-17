@@ -87,6 +87,44 @@ type Check struct {
 	Evidence string
 	Review   time.Time
 	Due      bool
+	// Class says whether the keep is something found or a check that
+	// couldn't run. The site that makes the keep sets it; A caller reads an
+	// unset class as held (Held), so a keep nobody classified still keeps.
+	Class KeepClass
+}
+
+// KeepClass is what kind of keep a Check is.
+type KeepClass uint8
+
+const (
+	// KeepUnset is the zero value: a site that left its class out. It is a
+	// bug, and TestEveryCheckSiteSetsItsClass fails on it; it is read as held
+	// only so a keep nobody classified still keeps the instance.
+	KeepUnset KeepClass = iota
+	// KeepHeld is an item found: a marker, a live session, a commit no
+	// remote has, a file. Every site that finds something says so with it.
+	KeepHeld
+	// KeepCouldNotCheck is a check that couldn't run: an unreadable path, a
+	// remote that couldn't be reached, a git command that failed.
+	KeepCouldNotCheck
+)
+
+// Held reports whether the keep is an item found: any class but
+// KeepCouldNotCheck, so a keep nobody classified is read as held and still
+// keeps.
+func (c Check) Held() bool { return c.Class != KeepCouldNotCheck }
+
+// ChecksHeldFailed says what a list of keeping checks holds: held when any
+// check found an item, failed when any check couldn't run. Both can be true.
+func ChecksHeldFailed(checks []Check) (held, failed bool) {
+	for _, c := range checks {
+		if c.Held() {
+			held = true
+		} else {
+			failed = true
+		}
+	}
+	return held, failed
 }
 
 // Verdict is the rule's answer for one unit: the decision, every keeping
@@ -428,22 +466,22 @@ func checkLiveness(_ context.Context, u Unit, p Policy, _ *evalState) []Check {
 	case LivenessGone:
 	case LivenessStopped:
 		if !u.Marked {
-			return []Check{{Evidence: EvidenceStoppedUnmarked}}
+			return []Check{{Class: KeepHeld, Evidence: EvidenceStoppedUnmarked}}
 		}
 	case LivenessLive:
 		// A unit read live for a reason other than its own session -- a
 		// worker rooted in the instance, or an agent's store niwa can't
 		// find -- keeps with that reason, so the kept line says why.
 		if u.LivenessReason != "" {
-			return []Check{{Evidence: u.LivenessReason}}
+			return []Check{{Class: KeepHeld, Evidence: u.LivenessReason}}
 		}
-		return []Check{{Evidence: "its session is still there"}}
+		return []Check{{Class: KeepHeld, Evidence: "its session is still there"}}
 	default:
 		reason := u.LivenessReason
 		if reason == "" {
 			reason = "its session's liveness could not be read"
 		}
-		return []Check{{Evidence: reason}}
+		return []Check{{Class: KeepCouldNotCheck, Evidence: reason}}
 	}
 	// The tree reading the session watcher gets from ReadLiveness, so the two
 	// can't word a live process differently. The session is gone or stopped

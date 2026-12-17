@@ -425,7 +425,7 @@ func TestBackstop_RetainedInstance_Spared(t *testing.T) {
 	// own and an instance that accumulates silently is the other half of this
 	// failure. The removal rule's hold check keeps it, and the pass prints
 	// the kept line with the marker's own words.
-	want := "niwa: kept " + dispInstOld + ": hold check: held by .niwa/dispatch-retain: " + reason
+	want := "niwa: kept " + dispInstOld + ": held: hold check: held by .niwa/dispatch-retain: " + reason
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("no kept line %q:\n%s", want, out.String())
 	}

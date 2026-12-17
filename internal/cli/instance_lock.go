@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -153,8 +154,8 @@ func takeInstanceLock(instancePath, command string) (func(), error) {
 // name and the reason, which carries the holder line read from the lock file,
 // both pass removal.ScrubEvidence first.
 func reportInstanceLockKept(w io.Writer, instancePath string, err error) {
-	fmt.Fprintf(w, "niwa: kept %s: %s\n",
-		removal.ScrubEvidence(filepath.Base(instancePath), 80),
+	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+		removal.ScrubEvidence(filepath.Base(instancePath), 80), removal.ScrubEvidence(keptWord(clidoc.AnswerCouldNotCheck), 20),
 		removal.ScrubEvidence(instanceLockReason(err), 200))
 }
 

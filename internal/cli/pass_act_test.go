@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +89,10 @@ func TestPassAct_ReReadKeepsAFileWrittenAfterTheRule(t *testing.T) {
 	late := filepath.Join(f.clone, "late.txt")
 	appendBeforeRemoveConfig(t, f.root, fmt.Sprintf(`command = "echo late > '%s'"`, late))
 	keptAtActing(t, f, "changed during the pass: tools/app/late.txt")
+	// A file found during the pass is an item found: the keep is held.
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: held: changed during the pass") {
+		t.Errorf("the keep isn't answered held:\n%s", f.stderr.String())
+	}
 	if _, err := os.Stat(late); err != nil {
 		t.Fatalf("the late file is gone: %v", err)
 	}
@@ -317,7 +323,7 @@ func TestPassAct_SymlinkedLockFilesKeepTheUnit(t *testing.T) {
 		if res.Reaped != 0 || len(*removed) != 0 || !exists(f.inst) {
 			t.Fatalf("reaped %d; want the unit kept on its lock\nstderr:\n%s", res.Reaped, f.stderr.String())
 		}
-		if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not take its instance lock") {
+		if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: could not take its instance lock") {
 			t.Fatalf("no kept line for the lock:\n%s", f.stderr.String())
 		}
 		check(t, target)
@@ -490,10 +496,10 @@ func TestPassAct_BackstopGoesThroughTheRule(t *testing.T) {
 	if n != 1 || len(*removed) != 1 || (*removed)[0] != clean || exists(clean) {
 		t.Fatalf("reaped %d, removed %v; want only the clean candidate removed\nstderr:\n%s", n, *removed, out)
 	}
-	if !exists(unpushed) || !strings.Contains(out, "niwa: kept test-ws+-0000bb01: repository check: ") || !strings.Contains(out, "branch never-pushed") {
+	if !exists(unpushed) || !strings.Contains(out, "niwa: kept test-ws+-0000bb01: held: repository check: ") || !strings.Contains(out, "branch never-pushed") {
 		t.Fatalf("want the unpushed candidate kept with its repository check:\n%s", out)
 	}
-	if !exists(held) || !strings.Contains(out, "niwa: kept test-ws+-0000bb02: hold check: held by .niwa/dispatch-retain: "+reason) {
+	if !exists(held) || !strings.Contains(out, "niwa: kept test-ws+-0000bb02: held: hold check: held by .niwa/dispatch-retain: "+reason) {
 		t.Fatalf("want the retained candidate kept by the hold check with its reason:\n%s", out)
 	}
 	assertNoTombstone(t, f.root)
@@ -648,5 +654,59 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 		if strings.Contains(line, "warning") || strings.Contains(line, "changed during the pass") || strings.Contains(line, "tombstone") {
 			t.Fatalf("a pass reported %q", line)
 		}
+	}
+}
+
+// A tombstone lock another pass holds keeps the unit as could-not-check, not
+// held: nothing in the instance was found, and the next pass tries again.
+func TestPassAct_ATombstoneLockKeepIsCouldNotCheck(t *testing.T) {
+	f := newPassFixture(t)
+	lockTestHome(t)
+	prev := tryTombstoneLockFunc
+	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
+		if shared {
+			return nil, errors.New("another pass holds the lock")
+		}
+		return prev(root, shared)
+	}
+	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Kept) != 1 || res.Kept[0].Class != clidoc.AnswerCouldNotCheck {
+		t.Fatalf("kept %+v; want one unit kept as could-not-check\nstderr:\n%s", res.Kept, f.stderr.String())
+	}
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: ") {
+		t.Errorf("no could-not-check kept line:\n%s", f.stderr.String())
+	}
+}
+
+// A configuration key that names a program, set on a linked worktree's
+// repository after the re-read, is found: the unit keeps as held, the same
+// answer destroy gives it.
+func TestPassAct_AProgramKeySetDuringThePassIsHeld(t *testing.T) {
+	f := newPassFixture(t)
+	lockTestHome(t)
+	passGit(t, f.clone, "checkout", "-q", "-B", "main", "origin/main")
+	passGit(t, f.clone, "worktree", "add", "-q", filepath.Join(f.inst, "wt"), "-b", "wt-branch", "main")
+	passGit(t, f.clone, "push", "-q", "origin", "wt-branch")
+	prev := tryTombstoneLockFunc
+	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
+		if shared {
+			passGit(t, f.clone, "config", "core.fsmonitor", "/usr/bin/false")
+		}
+		return prev(root, shared)
+	}
+	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reaped != 0 || len(res.Kept) != 1 || res.Kept[0].Class != clidoc.AnswerHeld {
+		t.Fatalf("reaped %d, kept %+v; want one unit kept as held\nstderr:\n%s", res.Reaped, res.Kept, f.stderr.String())
+	}
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: held: ") {
+		t.Errorf("no held kept line:\n%s", f.stderr.String())
 	}
 }

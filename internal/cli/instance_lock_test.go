@@ -1238,7 +1238,7 @@ func TestReap_StoredMapping_LockHeld_Spared(t *testing.T) {
 		if after := readMapping(t, f.root, reapDeadSessionID); !sameSessionMapping(after, rewritten) {
 			t.Errorf("the rewritten mapping changed: got %+v, want %+v", after, rewritten)
 		}
-		if !strings.Contains(stderr.String(), "niwa: kept test-ws-gone: its session record changed") {
+		if !strings.Contains(stderr.String(), "niwa: kept test-ws-gone: held: its session record changed") {
 			t.Errorf("no kept line for the changed mapping:\n%s", stderr.String())
 		}
 	})

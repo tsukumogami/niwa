@@ -494,6 +494,122 @@ func TestPageDocumentsTheRemovalRecordsWaivedField(t *testing.T) {
 	}
 }
 
+// answerSection is the page's table of the answer each reason that keeps
+// an instance stands for.
+const answerSection = "## Removal answers by reason"
+
+// pageAnswerText is how the page words an answer: the caller-supplied one
+// lists both.
+func pageAnswerText(answer string) string {
+	if answer == AnswerByCaller {
+		return "`" + AnswerHeld + "` or `" + AnswerCouldNotCheck + "`"
+	}
+	return "`" + answer + "`"
+}
+
+// Every reason the code's table maps to an answer is a row of the page's
+// answer table with the same answer, and the page has no other.
+func TestPageListsEveryReasonAnswer(t *testing.T) {
+	lines := pageSection(t, readPage(t), answerSection)
+	var pkg []string
+	for _, r := range ReasonAnswers() {
+		pkg = append(pkg, r.Reason)
+	}
+	compareSets(t, "reason answer", pkg, tableWords(lines))
+	onPage := pageRowMeanings(lines)
+	for _, r := range ReasonAnswers() {
+		if row, ok := onPage[r.Reason]; ok && strings.TrimSpace(row) != pageAnswerText(r.Answer) {
+			t.Errorf("reason %q answers %s in internal/clidoc but %s on %s", r.Reason, pageAnswerText(r.Answer), strings.TrimSpace(row), pagePath)
+		}
+	}
+}
+
+// reasonsThatKeepNothing are the reasons of the commands that remove an
+// instance (cleanup and destroy) that don't keep one: adding a reason to the
+// page's cleanup or destroy rows without an answer or a place here fails
+// TestEveryKeepingReasonHasAnAnswer.
+var reasonsThatKeepNothing = map[string]bool{
+	"usage":             true,
+	ReasonFailed:        true,
+	"agent-unsupported": true,
+	"workspace-unknown": true,
+	"unknown-target":    true,
+	"ambiguous-target":  true,
+	ReasonNotDispatched: true,
+	"invalid-record":    true,
+	"instance-gone":     true,
+	"instance-occupied": true,
+	"transcript-gone":   true,
+	"job-entry-gone":    true,
+	// A folder or workspace the command couldn't start in.
+	ReasonFolderMissing:    true,
+	ReasonMidRefresh:       true,
+	ReasonNotWorkspaceRoot: true,
+	ReasonNotInWorkspace:   true,
+	ReasonConfigUnreadable: true,
+	ReasonConfigSyntax:     true,
+	ReasonConfigInvalid:    true,
+	// Who the caller is, decided before the instance is looked at.
+	ReasonUnboundSession: true,
+	ReasonSessionContext: true,
+	ReasonCallerUnplaced: true,
+	// Reasons of commands that don't remove an instance but list cleanup
+	// among their commands for the session checks.
+	"held-for-person": true,
+}
+
+// Every reason the page gives to cleanup or destroy has an answer in the
+// code's table, or is named as keeping nothing: a reason added for either
+// command can't skip the decision.
+func TestEveryKeepingReasonHasAnAnswer(t *testing.T) {
+	for _, l := range pageSection(t, readPage(t), reasonSection) {
+		m := pageRowWord.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		cells := strings.Split(strings.Trim(strings.TrimSpace(l), "|"), "|")
+		if len(cells) < 3 {
+			continue
+		}
+		cmds := cells[1]
+		if !strings.Contains(cmds, "cleanup") && !strings.Contains(cmds, "destroy") && !strings.Contains(cmds, "every command") {
+			continue
+		}
+		word := m[1]
+		if _, ok := AnswerOfReason(word); ok {
+			continue
+		}
+		if a, _ := AnswerOfReason(word); a == AnswerByCaller {
+			continue
+		}
+		if !reasonsThatKeepNothing[word] {
+			t.Errorf("reason %q is given to cleanup or destroy on %s but has no answer in internal/clidoc's reason table; add it there and to the %q table, or to reasonsThatKeepNothing", word, pagePath, answerSection)
+		}
+	}
+}
+
+// A reason removed from the code's table, or a row removed from the page,
+// is reported.
+func TestTheAnswerCheckReportsAMissingRow(t *testing.T) {
+	msgs := setDifferences("reason answer", []string{"unpushed-work", "check-failed"}, []string{"unpushed-work"})
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "check-failed") {
+		t.Errorf("a row missing from the page was reported as %v", msgs)
+	}
+	msgs = setDifferences("reason answer", []string{"unpushed-work"}, []string{"unpushed-work", "check-failed"})
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "check-failed") {
+		t.Errorf("a word missing from the code was reported as %v", msgs)
+	}
+	if a, decided := AnswerOfReason("unpushed-work"); a != AnswerHeld || !decided {
+		t.Errorf("unpushed-work answers %q (decided %v), want held", a, decided)
+	}
+	if a, decided := AnswerOfReason("removal-gate"); a != AnswerByCaller || decided {
+		t.Errorf("removal-gate answers %q (decided %v), want the caller's", a, decided)
+	}
+	if _, decided := AnswerOfReason("usage"); decided {
+		t.Error("usage keeps no instance but has an answer")
+	}
+}
+
 // The session listing's dispatch_role row names every word the field takes,
 // and no other.
 func TestPageListsEveryDispatchRole(t *testing.T) {

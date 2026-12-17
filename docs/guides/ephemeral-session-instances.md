@@ -246,7 +246,7 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   the instance anyway; the running session is still left in place:
 
   ```
-  kept Claude session 7a920b0c: it is still running; once it stops (claude stop 7a920b0c), remove it with claude rm 7a920b0c
+  kept Claude session 7a920b0c: it is still running; stop it with niwa stop 7a920b0c, then remove it with niwa cleanup 7a920b0c
   ```
 
   The workspace's on-reap command never runs for a session that is still
@@ -256,7 +256,7 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   have destroy run it, stop the session before destroying:
 
   ```
-  on-reap runs for session 7a920b0c at a later niwa reap, once it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
+  on-reap runs for session 7a920b0c at a later niwa reap, once it is removed; to have destroy run it, stop the session first with niwa stop 7a920b0c, then destroy
   ```
 
   `niwa destroy --workspace` removes the workspace root, and the kept mapping
@@ -334,7 +334,7 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   warns, leaves the session, and still removes the instance:
 
   ```
-  warning: could not remove Claude session 7a920b0c: <claude's message>; remove it with claude rm 7a920b0c
+  warning: could not remove Claude session 7a920b0c: <claude's message>; niwa cleanup 7a920b0c retries the removal
   ```
 
 - **Keeping it.** `niwa destroy --keep-session` removes no session and leaves it
@@ -467,7 +467,7 @@ keeps the unit for any of these:
   within the 2-minute claim window by a second human-labelled turn, niwa
   can't tell which one the resume carried (`ambiguous-claim`), and the same
   holds when the session's state file can't be read and a human-labelled
-  turn is in reach. The unit is then kept with the undated line `held by session <id>: its unattributed turn
+  turn is in reach. The unit is then kept with the undated line `session <id>: its unattributed turn
   can't be read`, due at once. An unattributed turn
   niwa can't read for any other reason keeps nothing, as a person's
   activity it can't read keeps nothing.
@@ -479,10 +479,10 @@ Each keep prints as its own line, after whatever check kept the unit first,
 one per session in session-id order:
 
 ```
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
+niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
 ```
 
 An unattributed turn also voids a removal mark as a person's turn does:
@@ -500,7 +500,7 @@ check carries `"due": true` (see
 [program-results.md](program-results.md)):
 
 ```
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
 ```
 
 Only a hold check from a session's facts has a look-again date or can be
@@ -645,14 +645,22 @@ Each tree prints one line on standard error:
 
 ```
 niwa: trimmed tools/app/target/ in test-ws-7
-niwa: kept build tree tools/app/dist/ in test-ws-7: process 4242 is using it
+niwa: kept build tree tools/app/dist/ in test-ws-7: held: process 4242 is using it
 ```
 
 and `niwa reap`'s count line carries the number trimmed:
 
 ```
-niwa: reaped 0 units, trimmed 1 build tree, kept 1; 1 stopped unit not retired, 812 MiB; 0 kept-set entries due; 0 units not reached (niwa list)
+niwa: reaped 0 units, trimmed 1 build tree, kept 1 (1 held, 0 could not check); 1 stopped unit not retired, 812 MiB; 0 kept-set entries due; 0 units not reached (niwa list)
 ```
+
+Every kept line starts with the unit's answer after its name: `held` when
+something in the instance keeps it, or `could not check` when a check couldn't
+run (a before_remove command that timed out, couldn't start or had an
+unreadable setting, or a lock that couldn't be taken). A unit with both reads
+as held. The count line splits the kept units the same way, as `kept N (H held,
+C could not check)`, and counts each unit once, including one the before_remove
+command kept.
 
 `niwa reap --verdict-only` shows each tree the trim would remove on a
 `trim:` line, and each it would keep on a `build tree kept:` line with why;
@@ -983,6 +991,10 @@ Bash gets past it.
   the session record names is inside the instance. The check is textual,
   apart from resolving links at the record path itself, and follows no link
   below the instance root; no git runs at a path that fails it.
+  A branch of a fork is judged by the pull request the parent repository
+  holds for `<fork-owner>:<branch>`, since that is where a fork's pull
+  requests live. An empty result, or a lookup that failed, is could-not-check,
+  not a pass: the branch may never have been proposed.
   Destroy's pull-request lookups take their token from `GITHUB_TOKEN`, then
   `GH_TOKEN`, and run `gh auth token` only when neither is set. That `gh` is
   the first match on the filtered `PATH`, run by its absolute path with
@@ -1550,8 +1562,8 @@ as they were, including the on-reap failure count, so the next reap asks again.
 niwa prints one line on the step's standard error:
 
 ```
-niwa: kept <instance>: reason from before_remove: "<last line the command printed>"
-niwa: kept <instance>: before_remove timed out after 10s
+niwa: kept <instance>: held: reason from before_remove: "<last line the command printed>"
+niwa: kept <instance>: could not check: before_remove timed out after 10s
 ```
 
 The command's own output is never printed. niwa keeps the end of both its
@@ -2009,12 +2021,17 @@ dropped.
 
 Retask removes a copy only after the same check every niwa removal makes of a
 Claude Code job: the jobs directory and the copy's job directory must be
-yours, real directories, and not writable by group or others, so niwa never
-recursively removes a directory someone else could have written into. On a
-host whose umask is 002 they are writable by group, and retask leaves the
-copy. niwa doesn't change the mode itself; every refusal for group or other
-write names the fix, `chmod go-w` on that one directory (not recursive),
-for you to run once you know nobody else has written there.
+yours and real directories, so niwa never recursively removes a directory
+someone else could have written into. A write bit for group or others passes
+when a directory of yours on the way to the jobs directory is closed to
+everyone else (mode 700, or, on Linux, 710 with your own private group), or, on Linux,
+when the directory's group is your private group. On a host whose umask is 002
+with nothing above the jobs closed, they are writable by group, and retask
+leaves the copy. niwa doesn't change the mode itself; every refusal for group
+or other write is held and names the fix, `chmod go-w` on that one directory
+(not recursive), for you to run once you know nobody else has written there.
+A check that couldn't finish, such as a group file it couldn't read, is
+could-not-check: it names no `chmod` and says to run the command again.
 That check is niwa's: `claude rm` itself removes such a job, so the
 `claude stop` and `claude rm` lines the `copy-left` error prints work as
 they are.

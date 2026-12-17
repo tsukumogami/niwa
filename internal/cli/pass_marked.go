@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -58,7 +59,10 @@ type unitOutcome struct {
 	Kind         string
 	Keep         *removal.Check
 	Reason       string
-	Checks       []removal.Check
+	// ReasonClass is the answer Reason gives, held or could-not-check;
+	// empty when no step's refusal kept the unit.
+	ReasonClass string
+	Checks      []removal.Check
 	// Disagreement is the refusal recorded against the unit's mark by this
 	// pass, when a step after the rule refused a reap on the mark.
 	Disagreement *removal.Disagreement
@@ -268,32 +272,42 @@ func unitLaunchRecord(workspaceRoot, instancePath string) (removal.LaunchRecordS
 	return st, nil
 }
 
+// markedVetRefusal is a failed job-directory vet on a marked unit: the
+// disagreement to record against the mark, and the removal answer the vet
+// gave (held, or could not check).
+type markedVetRefusal struct {
+	Disagreement removal.Disagreement
+	Answer       string
+}
+
 // markedRemovals is a marked unit's session step: the unit's mapped Claude
 // sessions the pass's listing holds, which the reap will pass to claude rm,
 // each with its job directory vetted. It returns the sessions, or a keep
-// reason, or, when the vet fails, the disagreement to record against the
-// mark.
-func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, string, *removal.Disagreement) {
+// reason, or, when the vet fails, the refusal to record against the mark.
+func (a *passActor) markedRemovals(t passUnit) ([]claudeSessionRow, keepWhy, *markedVetRefusal) {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return nil, "the session store can't be read, so its sessions can't be told: " + err.Error(), nil
+		return nil, failedWhy("the session store can't be read, so its sessions can't be told: " + err.Error()), nil
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return nil, "", nil
+		return nil, keepWhy{}, nil
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return nil, "Claude Code's sessions could not be listed: " + err.Error(), nil
+		return nil, failedWhy("Claude Code's sessions could not be listed: " + err.Error()), nil
 	}
 	remove, refused := listedRemovals(owners, rows)
 	if len(refused) > 0 {
-		return nil, refused[0], nil
+		return nil, heldWhy(refused[0]), nil
 	}
 	if err := vetBeforeRemoval(a.ctx, a.claude, remove); err != nil {
-		return nil, "", &removal.Disagreement{Step: markStepVet, Message: err.Error() + vetRemedy(err)}
+		return nil, keepWhy{}, &markedVetRefusal{
+			Disagreement: removal.Disagreement{Step: markStepVet, Message: err.Error() + vetRemedy(err)},
+			Answer:       vetAnswer(err),
+		}
 	}
-	return remove, "", nil
+	return remove, keepWhy{}, nil
 }
 
 // Steps a disagreement with a mark names.
@@ -309,18 +323,18 @@ const (
 // sessions the session step chose to remove, listed under the same id and
 // still stopped. Anything else, or a store or listing that can't be read,
 // keeps the unit.
-func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow) string {
+func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return "the session store can't be read again before the first removal: " + err.Error()
+		return failedWhy("the session store can't be read again before the first removal: " + err.Error())
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {
-		return "Claude Code's sessions could not be listed again before the first removal: " + err.Error()
+		return failedWhy("Claude Code's sessions could not be listed again before the first removal: " + err.Error())
 	}
 	want := make(map[string]string, len(chosen))
 	for _, s := range chosen {
@@ -328,14 +342,14 @@ func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow
 	}
 	now, refused := listedRemovals(owners, rows)
 	if len(refused) > 0 {
-		return refused[0]
+		return heldWhy(refused[0])
 	}
 	for _, s := range now {
 		if id, ok := want[s.SessionID]; !ok || id != s.ID {
-			return fmt.Sprintf("Claude session %s appeared in the listing during the pass", s.ID)
+			return heldWhy(fmt.Sprintf("Claude session %s appeared in the listing during the pass", s.ID))
 		}
 	}
-	return ""
+	return keepWhy{}
 }
 
 // removeMarkedSessions runs one claude rm for each of chosen, in order. Each
@@ -445,4 +459,24 @@ func reapOneUnit(ctx context.Context, workspaceRoot, instancePath, step string, 
 	res.Removed = take.reaped
 	res.Outcome = take.outcome
 	return res, nil
+}
+
+// keepWhy is why a step of the reap keeps the unit, with the answer the keep
+// gives: held for an item the step found (a listed session, a hold, a
+// worktree niwa won't remove), could-not-check for a read or a step that
+// couldn't finish. The zero value keeps nothing.
+type keepWhy struct {
+	Reason string
+	Answer string
+}
+
+func heldWhy(reason string) keepWhy {
+	if reason == "" {
+		return keepWhy{}
+	}
+	return keepWhy{Reason: reason, Answer: clidoc.AnswerHeld}
+}
+
+func failedWhy(reason string) keepWhy {
+	return keepWhy{Reason: reason, Answer: clidoc.AnswerCouldNotCheck}
 }

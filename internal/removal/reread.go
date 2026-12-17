@@ -448,6 +448,12 @@ func sortedCopy(in []string) []string {
 	return out
 }
 
+// RuleUnfinished is the difference RuleDifferences gives for a repository
+// whose reads the rule didn't finish.
+func RuleUnfinished(rel string) string {
+	return rel + ": the rule's reads of it didn't finish"
+}
+
 // RuleDifferences compares the re-read s with what the rule read for v and
 // returns every difference, each naming the repository and the path or key
 // that differs. A read the rule didn't finish, a read the re-read couldn't
@@ -461,7 +467,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 			continue // a failed read, already named
 		}
 		if !r.read {
-			out = append(out, r.Rel+": the rule's reads of it didn't finish")
+			out = append(out, RuleUnfinished(r.Rel))
 			continue
 		}
 		if st.program != "" {

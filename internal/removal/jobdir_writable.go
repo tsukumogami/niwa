@@ -45,6 +45,11 @@ func OwnerWritableJobDir(ctx context.Context, jobsRoot, home, id, rmID string) (
 	if err != nil {
 		return 0, err
 	}
+	if vetted.path == "" {
+		// The vet passed a session with no job directory: there is nothing
+		// to make writable.
+		return 0, nil
+	}
 	fd, st, err := openVetted(vetted)
 	if err != nil {
 		return 0, err

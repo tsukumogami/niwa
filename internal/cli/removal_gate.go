@@ -91,6 +91,11 @@ type removalGate struct {
 	// secrets holds the listed secrets once the first ask resolved them.
 	secrets stepSecrets
 
+	// lastCouldNotCheck says the last refusal check or exec gave was the gate
+	// failing to answer (time, setting or start) rather than the command
+	// refusing.
+	lastCouldNotCheck bool
+
 	started time.Time
 	// deadline, when set, is the end of the pass the gate asks within; no
 	// run gets time past it, whatever is left of the gate's own budget.
@@ -143,10 +148,12 @@ func (g *removalGate) check(path string, sessionIDs []string) (allowed bool, rea
 // their own liveness read (sessionsEnded); every other step goes through
 // check, which passes false.
 func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (allowed bool, reason string) {
+	g.lastCouldNotCheck = false
 	if !g.active() {
 		return true, ""
 	}
 	if g.cfgErr != nil {
+		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("could not read [session.before_remove] from %s: %s",
 			scrubGateText(workspaceConfigPath(g.workspaceRoot), 400), scrubGateText(g.cfgErr.Error(), 400))
 	}
@@ -156,11 +163,13 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 	}
 	remaining := g.budget - time.Since(g.started)
 	if remaining <= 0 {
+		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("this step's %s before_remove time ran out before it could ask", g.budget)
 	}
 	if !g.deadline.IsZero() {
 		left := time.Until(g.deadline)
 		if left <= 0 {
+			g.lastCouldNotCheck = true
 			return false, "the pass's time ran out before before_remove could ask"
 		}
 		if left < remaining {
@@ -178,6 +187,7 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 			remaining = min(remaining, time.Until(g.deadline))
 		}
 		if remaining <= 0 {
+			g.lastCouldNotCheck = true
 			return false, "this step's before_remove time ran out while its secrets were resolved"
 		}
 	}
@@ -227,6 +237,7 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 	case err == nil:
 		return true, ""
 	case run.TimedOut:
+		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("before_remove timed out after %s", timeout)
 	case exitedZeroHoldingPipe(err):
 		// The shell exited 0 and something it started kept a pipe open. The
@@ -241,6 +252,7 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 		}
 		return false, fmt.Sprintf("before_remove exited with status %d", exitErr.ExitCode())
 	default:
+		g.lastCouldNotCheck = true
 		msg := err.Error()
 		if redact != nil {
 			msg = redact(msg)

@@ -334,6 +334,7 @@ func TestPassMarked_AGateRefusalHoldsThenTheNextPassReaps(t *testing.T) {
 func TestPassMarked_AFailingVetIsADisagreement(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	dir := filepath.Join(f.jobsDir, passSessionID[:8])
+	openChainAbove(t, dir)
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +445,7 @@ func TestPassMarked_ASessionKeepHoldsAMarkedUnit(t *testing.T) {
 	}
 	f.kept(t, res, "hold check: held by session "+passSessionID+": mode interactive, set by person")
 	out := f.stderr.String()
-	if n := strings.Count(out, "niwa: kept test-ws-pass: hold check: held by session "); n != 2 {
+	if n := strings.Count(out, "niwa: kept test-ws-pass: held: hold check: held by session "); n != 2 {
 		t.Fatalf("%d hold lines; want one per hold, two:\n%s", n, out)
 	}
 	if !strings.Contains(out, "hold check: held by session "+passSessionID+": waiting on a person: \"needs the release token\"") {
@@ -536,7 +537,7 @@ func TestMarkedUnitKeptByModeSet(t *testing.T) {
 func TestMarkedUnitKeptByModeUnreadable(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	withSessionMode(t, removal.SessionMode{Unreadable: true})
-	assertModeKeep(t, f, "held by session "+passSessionID+": its mode record can't be read")
+	assertModeKeep(t, f, "session "+passSessionID+": its mode record can't be read")
 }
 
 // A session hold on a marked unit reads the same in `niwa reap --verdict-only

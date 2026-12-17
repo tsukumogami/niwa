@@ -540,7 +540,10 @@ func TestHeldRehashesTheObjectsTheAncestryWalkReads(t *testing.T) {
 	}
 	t.Cleanup(func() { afterStoreLayout = nil })
 	v := Evaluate(context.Background(), h.unit(), h.policy(t))
-	keepWith(t, v, "commits the clone URL does not show", "branch feature")
+	c := keepWith(t, v, "couldn't be checked against the clone URL", "branch feature")
+	if c.Held() {
+		t.Errorf("keep %+v; a store read that failed is could-not-check", c)
+	}
 	keepWith(t, v, "does not hash to its id")
 }
 

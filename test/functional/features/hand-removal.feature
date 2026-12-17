@@ -1114,16 +1114,18 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 1
     And the error output contains "tools/myapp"
     And the error output does not contain "--force"
-    And the error output <discard> "--discard-unpushed"
+    And the error output contains "could not check"
+    And the error output does not contain "--discard-unpushed"
+    And the error output does not contain "unpushed"
     And the dispatch instance still exists
     When I run niwa reap from the workspace root
     Then the dispatch instance still exists
     When the directory "tools/myapp/.git" in the dispatch instance is made readable again
 
     Examples:
-      | verb     | discard          |
-      | destroy  | does not contain |
-      | clean up | contains         |
+      | verb     |
+      | destroy  |
+      | clean up |
 
   @hand-removal @waiver
   Scenario: destroy --force removes an instance holding a tag and notes.txt, prints a waived line for each and records both

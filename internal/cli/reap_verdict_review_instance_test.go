@@ -35,7 +35,7 @@ func TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved(t *testing.T
 		t.Fatalf("verdict-only reap of %s: %v\n%s", name, err, errOut)
 	}
 	const wantText = "test-ws+watch-acme-widget-7-0a1b2c3d: keep\n" +
-		"  liveness check: no session mapping names it, so there is no session whose liveness could be read\n" +
+		"  liveness check: no session mapping names it, so it isn't a unit the reap judges\n" +
 		"  repository check: pr-clone: clone URL unreachable: no clone URL for this repository\n" +
 		"    pr-clone\n" +
 		"  outside check: files outside every repository: agent-notes.txt, watch-review-draft.md\n" +

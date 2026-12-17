@@ -162,6 +162,8 @@ type cleanupDoc struct {
 	Records  []clidoc.RecordOutcome `json:"records"`
 	Losses   []clidoc.Loss          `json:"losses,omitempty"`
 	Released []clidoc.Released      `json:"released,omitempty"`
+	// RemovalAnswer is removed: the document is the success one.
+	RemovalAnswer string `json:"removal_answer"`
 }
 
 // cleanupResult is what a cleanup did: every record's outcome, the unpushed
@@ -267,6 +269,8 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 			Records:  res.Records,
 			Losses:   res.Losses,
 			Released: res.Released,
+
+			RemovalAnswer: clidoc.AnswerRemoved,
 		})
 	}
 	outcome := map[string]string{}
@@ -448,9 +452,10 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
 		return cleanupResult{}, err
 	}
-	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
+	onDisk, why, onDiskAnswer := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
-		return refuse(retaskStateUnknown, "%s", why)
+		_, refusal := refuse(retaskStateUnknown, "%s", why)
+		return cleanupResult{}, withAnswer(refusal, onDiskAnswer)
 	}
 
 	// The lock is keyed by the derived instance path, under the home
@@ -600,7 +605,14 @@ func cleanupSharedCheck(c sessionCandidate, target string) ([]string, error) {
 				}
 			}
 		}
-		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict != sessionIsGone {
+		if verdict, _ := sessionState(m.Agent, m.SessionID, jobsDir, m.InstancePath, now); verdict == sessionIsUnreadable {
+			// Nothing was found: the other session's state couldn't be read.
+			other := "another session"
+			if workspace.ValidSessionID(m.SessionID) {
+				other = "session " + m.SessionID
+			}
+			return nil, workerRefuse(verbCleanup, target, retaskStateUnknown, "niwa can't read the state of %s, so it can't tell whether it also uses instance %s", other, c.InstanceName)
+		} else if verdict != sessionIsGone {
 			// The other record's session id is quoted only when it passes
 			// the check; otherwise both texts say "another session".
 			other := "another session"
@@ -651,7 +663,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// cleanup is a destroy of one instance.
 	gate := newRemovalGate(root, removeStepDestroy, errOut)
 	if allowed, reason := gate.check(dir, p.sessionIDs); !allowed {
-		return refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes))
+		res, err := refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes))
+		return res, withAnswer(err, gateAnswerOf(gate))
 	}
 
 	var (
@@ -690,11 +703,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			workspace.WithGitCommand(env.ScanCommand),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
-			return refuse(retaskStateUnknown, "the unpushed-work scan of instance %s couldn't finish", c.InstanceName)
+			return refuse(retaskStateUnknown, "the scan of instance %s couldn't finish", c.InstanceName)
 		}
 		findings, err := worktrees.scan(ctx)
 		if err != nil {
-			return refuse(retaskStateUnknown, "the unpushed-work scan of the worktrees in instance %s couldn't finish", c.InstanceName)
+			return refuse(retaskStateUnknown, "the scan of the worktrees in instance %s couldn't finish", c.InstanceName)
 		}
 		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
 
@@ -719,7 +732,14 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		// the first removal of any kind, then a second listing, so a process
 		// that started in the instance during the scan keeps everything.
 		if err := worktrees.recheck(ctx); err != nil {
-			return refuse(retaskStateUnknown, "a worktree in instance %s changed, or couldn't be read again, after the unpushed-work scan; nothing was removed", c.InstanceName)
+			// A change found since the scan is held; a read that failed is
+			// could-not-check, and says only that it couldn't be read again.
+			if refusalAnswerOf(err) == clidoc.AnswerHeld {
+				_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s changed after the scan; nothing was removed", c.InstanceName)
+				return cleanupResult{}, withAnswer(refusal, clidoc.AnswerHeld)
+			}
+			_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s couldn't be read again after the scan; nothing was removed", c.InstanceName)
+			return cleanupResult{}, withAnswer(refusal, clidoc.AnswerCouldNotCheck)
 		}
 		if err := listingRefusal(env); err != nil {
 			return cleanupResult{}, err
@@ -734,7 +754,10 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.removeEntry {
 		row := claudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
 		if err := cleanupVetFunc(ctx, cc, []claudeSessionRow{row}); err != nil {
-			return refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
+			// A vet that couldn't finish is state-unknown; one that found
+			// something is held, whatever word the reason carries.
+			_, refusal := refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
+			return cleanupResult{}, withAnswer(refusal, vetAnswer(err))
 		}
 	}
 
@@ -1030,23 +1053,35 @@ func cleanupKeptRecords() []clidoc.RecordOutcome {
 // cleanupInstanceOnDisk reports whether the instance directory at dir is
 // there. A missing directory is not an error: there is nothing left of it to
 // remove. A path that is a link, isn't a directory, can't be read or isn't a
-// niwa instance returns why, and cleanup refuses it.
-func cleanupInstanceOnDisk(dir string) (bool, string) {
+// niwa instance returns why, and cleanup refuses it. The answer says what the
+// refusal is: could-not-check for a path that can't be read, held for a link, a
+// file or a workspace root found where the instance should be, and empty when
+// nothing was found at all (the path holds no instance state), which keeps
+// nothing.
+func cleanupInstanceOnDisk(dir string) (bool, string, string) {
 	info, err := os.Lstat(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return false, ""
+		return false, "", ""
 	case err != nil:
-		return false, fmt.Sprintf("instance path %s can't be read", dir)
+		return false, fmt.Sprintf("instance path %s can't be read", dir), clidoc.AnswerCouldNotCheck
 	case info.Mode()&fs.ModeSymlink != 0:
-		return false, fmt.Sprintf("instance path %s is a symbolic link, not an instance directory", dir)
+		return false, fmt.Sprintf("instance path %s is a symbolic link, not an instance directory", dir), clidoc.AnswerHeld
 	case !info.IsDir():
-		return false, fmt.Sprintf("instance path %s isn't a directory", dir)
+		return false, fmt.Sprintf("instance path %s isn't a directory", dir), clidoc.AnswerHeld
 	}
 	if err := workspace.ValidateInstanceDir(dir); err != nil {
-		return false, fmt.Sprintf("%s isn't a niwa instance directory", dir)
+		answer := clidoc.AnswerCouldNotCheck
+		if _, statErr := os.Stat(filepath.Join(dir, workspace.StateDir, workspace.StateFile)); errors.Is(statErr, fs.ErrNotExist) {
+			answer = ""
+		} else if statErr == nil {
+			// instance.json is there, so the refusal is the workspace root's
+			// own configuration beside it: something found.
+			answer = clidoc.AnswerHeld
+		}
+		return false, fmt.Sprintf("%s isn't a niwa instance directory", dir), answer
 	}
-	return true, ""
+	return true, "", ""
 }
 
 // cleanupStoredPath is a path a record stores, with its parent made
@@ -1216,7 +1251,7 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 
 // cleanupScanErrorDetail is the detail of a scan-error loss cleanup writes for
 // a repository or worktree the scan couldn't read.
-const cleanupScanErrorDetail = "the scan couldn't confirm it holds nothing unpushed"
+const cleanupScanErrorDetail = "the scan couldn't finish, so niwa can't say what this repository holds"
 
 // cleanupLossPath is a worktree path as a loss's repo, empty when it fails
 // clidoc.Clean.

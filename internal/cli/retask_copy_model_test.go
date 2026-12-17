@@ -381,7 +381,10 @@ func TestRetaskCopyLeftNamesNiwasCheck(t *testing.T) {
 	retaskWakeFunc = func(ctx context.Context, bin string, args []string, d string, env []string, stderr io.Writer) error {
 		err := prevWake(ctx, bin, args, d, env, stderr)
 		if err == nil {
-			err = os.Chmod(dir, 0o775)
+			// The jobs root is $CLAUDE_CONFIG_DIR/jobs, behind a link.
+			cfgJobs := filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "jobs")
+			openChainAbove(t, filepath.Join(cfgJobs, "c0de0001"))
+			err = os.Chmod(dir, 0o777)
 		}
 		return err
 	}

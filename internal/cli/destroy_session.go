@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -475,6 +476,15 @@ func vetRemedy(err error) string {
 		return ". " + removal.StripControls(removal.StripBidi(r))
 	}
 	return ""
+}
+
+// vetAnswer is the removal answer a failed job-directory vet gives: held when
+// the vet found something, could-not-check when it couldn't finish.
+func vetAnswer(err error) string {
+	if removal.VetClass(err) == removal.KeepCouldNotCheck {
+		return clidoc.AnswerCouldNotCheck
+	}
+	return clidoc.AnswerHeld
 }
 
 // destroyVetRefusal is the error destroy stops with when a job directory

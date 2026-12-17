@@ -137,6 +137,9 @@ func sessionKeeps(u Unit, p Policy) []Check {
 			continue
 		}
 		held := "held by session " + s.ID + ": "
+		// A fact that can't be read found nothing, so its keep doesn't
+		// say "held by".
+		unread := "session " + s.ID + ": "
 		if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
 			keeps = append(keeps, datedKeep(held+"mode interactive, "+modeSetter(m), m.SetAt, KeepReview, p.Now))
 		}
@@ -150,13 +153,13 @@ func sessionKeeps(u Unit, p Policy) []Check {
 			keeps = append(keeps, datedKeep(held+"an unattributed turn at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
 		}
 		if s.UnattributedUnreadable {
-			keeps = append(keeps, undatedKeep(held+"its unattributed turn can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its unattributed turn can't be read"))
 		}
 		if s.Mode.Unreadable {
-			keeps = append(keeps, undatedKeep(held+"its mode record can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its mode record can't be read"))
 		}
 		if s.Wait.Unreadable {
-			keeps = append(keeps, undatedKeep(held+"its wait record can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its wait record can't be read"))
 		}
 	}
 	return keeps
@@ -190,7 +193,7 @@ func activityKeeps(a, now time.Time) bool {
 // undatedKeep is a keep whose fact couldn't be read: there is no date to look
 // again, so it is due at once.
 func undatedKeep(evidence string) Check {
-	return Check{Evidence: evidence + "; no date to look again, due", Due: true}
+	return Check{Class: KeepCouldNotCheck, Evidence: evidence + "; no date to look again, due", Due: true}
 }
 
 // datedKeep is a keep whose fact was recorded at set, looked at again span
@@ -199,7 +202,7 @@ func undatedKeep(evidence string) Check {
 // once, as is every keep when now is zero. The evidence says the same in
 // words.
 func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time) Check {
-	c := Check{Evidence: evidence}
+	c := Check{Class: KeepHeld, Evidence: evidence}
 	if set.IsZero() || now.IsZero() || set.After(now.Add(futureSlack)) {
 		c.Due = true
 		c.Evidence += "; no date to look again, due"

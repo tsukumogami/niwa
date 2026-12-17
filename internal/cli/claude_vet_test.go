@@ -304,6 +304,7 @@ func TestTheVetFindsTheJobDirectoryByTheFullSessionID(t *testing.T) {
 	if err := os.Mkdir(full, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	openChainAbove(t, full)
 	if err := os.Chmod(full, 0o757); err != nil {
 		t.Fatal(err)
 	}
@@ -614,6 +615,7 @@ func setKeepSession(t *testing.T, keep bool) {
 
 func TestDestroyVet_AFailingJobDirectoryStopsDestroyEvenUnderForce(t *testing.T) {
 	root, jobDir, fake := destroyVetSetup(t, true, false, "")
+	openChainAbove(t, jobDir)
 	if err := os.Chmod(jobDir, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -636,11 +638,12 @@ func TestDestroyVet_AFailingJobDirectoryStopsDestroyEvenUnderForce(t *testing.T)
 // recursive. destroy changes no mode itself.
 func TestDestroyVet_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	root, jobDir, fake := destroyVetSetup(t, false, false, "")
-	if err := os.Chmod(jobDir, 0o775); err != nil {
+	openChainAbove(t, jobDir)
+	if err := os.Chmod(jobDir, 0o777); err != nil {
 		t.Fatal(err)
 	}
 	err := runDestroy(destroyCmd, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "writable by group or others (mode 775)") {
+	if err == nil || !strings.Contains(err.Error(), "writable by group or others (mode 777)") {
 		t.Fatalf("err = %v; want destroy stopped on the job directory's mode", err)
 	}
 	if want := "chmod go-w " + jobDir + " (not recursive) and run this again"; !strings.Contains(err.Error(), want) {
@@ -649,7 +652,7 @@ func TestDestroyVet_AGroupWritableJobDirectoryNamesTheFix(t *testing.T) {
 	if len(fake.removed) != 0 {
 		t.Fatalf("claude rm ran: %q", fake.removed)
 	}
-	if info, serr := os.Lstat(jobDir); serr != nil || info.Mode().Perm() != 0o775 {
+	if info, serr := os.Lstat(jobDir); serr != nil || info.Mode().Perm() != 0o777 {
 		t.Errorf("destroy changed the job directory's mode: %v (%v)", info.Mode().Perm(), serr)
 	}
 	assertInstancesExist(t, root, "alpha", "beta")
@@ -834,4 +837,16 @@ func TestDestroyVet_ANamedPipeStopsDestroy(t *testing.T) {
 		t.Fatalf("claude rm ran: %q", fake.removed)
 	}
 	assertInstancesExist(t, root, "alpha")
+}
+
+// openChainAbove opens the two directories above a job directory (the config
+// directory and the jobs root) to search, so no closed directory excuses a
+// write bit on the job directory and the vet judges its mode.
+func openChainAbove(t *testing.T, jobDir string) {
+	t.Helper()
+	for _, d := range []string{filepath.Dir(jobDir), filepath.Dir(filepath.Dir(jobDir))} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

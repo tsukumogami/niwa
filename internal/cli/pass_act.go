@@ -352,8 +352,10 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if !a.lockHeld {
 		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 		if err != nil {
-			reportInstanceLockKept(reapStderr, t.InstancePath, err)
+			// The pass prints the line with its other kept lines, from
+			// out.kept, so the count includes the unit.
 			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
+			out.kept = []keptUnit{{Name: name, Reason: instanceLockReason(err), Class: clidoc.AnswerCouldNotCheck}}
 			if a.verdictOnly {
 				out.judged = &unitVerdict{Name: name}
 			}
@@ -395,6 +397,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	// niwa watch recorded for it; a record that can't be read keeps.
 	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
+	case t.never != "" && t.neverHeld:
+		// Found, not unread: the instance has no ephemeral session mapping.
+		unit.Liveness, unit.LivenessReason = removal.LivenessLive, t.never
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never
 	case t.backstop:
@@ -494,10 +499,13 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 // (keptByRule) both report through it, so they print the same lines.
 func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 	first, _ := v.First()
-	kept := []keptUnit{{Name: name, Check: first}}
+	// Every line of a unit starts with the unit's answer, so the lines and
+	// reap's count agree on it.
+	class := verdictAnswer(v)
+	kept := []keptUnit{{Name: name, Check: first, Class: class}}
 	for i, c := range v.Checks {
 		if i > 0 && c.Name == removal.CheckHold {
-			kept = append(kept, keptUnit{Name: name, Check: c})
+			kept = append(kept, keptUnit{Name: name, Check: c, Class: class})
 		}
 	}
 	return kept
@@ -517,18 +525,31 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // takes the record back, so the log shows no removal that didn't happen.
 func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
-	keep := func(reason string) unitTake {
-		out.outcome.Kind, out.outcome.Reason = outcomeKept, reason
-		out.kept = []keptUnit{{Name: unit.Name, Reason: reason}}
+	// keepAs keeps the unit for an acting step's refusal, with the answer
+	// the step gives: held, or could-not-check for a check that couldn't run.
+	keepAs := func(answer, reason string) unitTake {
+		out.outcome.Kind, out.outcome.Reason, out.outcome.ReasonClass = outcomeKept, reason, answer
+		out.kept = []keptUnit{{Name: unit.Name, Reason: reason, Class: answer}}
 		return out
 	}
+	keepFor := func(k keepWhy) unitTake { return keepAs(k.Answer, k.Reason) }
+	// fail keeps the unit for a step that couldn't finish: a read that
+	// changed or failed, a lock, a rename or a removal. No item is held.
+	fail := func(reason string) unitTake { return keepAs(clidoc.AnswerCouldNotCheck, reason) }
 	// disagree keeps a marked unit for a step that refused the reap, with
 	// the instance at its own path, and records the refusal against the
 	// mark, which stays valid.
-	disagree := func(d removal.Disagreement) unitTake {
-		r := keep(disagreementReason(d))
+	disagreeAs := func(answer string, d removal.Disagreement) unitTake {
+		r := keepAs(answer, disagreementReason(d))
 		r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, d)
 		return r
+	}
+	disagree := func(d removal.Disagreement) unitTake {
+		answer := clidoc.AnswerHeld
+		if d.Step == markStepGate {
+			answer = gateAnswerOf(steps.gate)
+		}
+		return disagreeAs(answer, d)
 	}
 
 	// The gate: the workspace's pre-removal command gets the last word on
@@ -541,9 +562,11 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
 			return disagree(removal.Disagreement{Step: markStepGate, Message: reason})
 		}
-	} else if !gate.askEnded(t.InstancePath, ids, ended) {
-		out.outcome.Kind, out.outcome.Reason = outcomeKept, "the before_remove command kept it"
-		return out
+	} else if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
+		// The refusal's own line is printed with the pass's other kept
+		// lines, from out.kept, so the line, the count and the unit record
+		// give one answer.
+		return keepAs(gateAnswerOf(gate), reason)
 	}
 
 	// The re-read. The unit's registered helpers are read again first and
@@ -553,16 +576,16 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// changes the snapshot of the records under .niwa, which the tombstone
 	// check compares.
 	helpers := a.unitHelpers(t.InstancePath)
-	reread, diffs := a.reread(t, v, marked, helpers)
+	reread, diffs, unread := a.reread(t, v, marked, helpers)
 	if len(diffs) > 0 {
-		return keep(changedReason(diffs))
+		return keepFor(changeKeep(diffs, unread))
 	}
 
 	// The sessions' facts again: a mode or wait record set, or a person's
 	// turn, since the rule read them (while the gate ran, say) keeps the
 	// unit, as does a read that doesn't finish.
-	if reason := a.rereadFacts(t); reason != "" {
-		return keep(reason)
+	if why := a.rereadFacts(t); why.Reason != "" {
+		return keepFor(why)
 	}
 
 	// The sessions: a mapped Claude session Claude Code still lists, stopped
@@ -570,23 +593,23 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// stopped sessions are the ones the reap removes, each vetted now.
 	var chosen []claudeSessionRow
 	if marked {
-		rows, reason, d := a.markedRemovals(t)
-		if d != nil {
-			return disagree(*d)
+		rows, why, vet := a.markedRemovals(t)
+		if vet != nil {
+			return disagreeAs(vet.Answer, vet.Disagreement)
 		}
-		if reason != "" {
-			return keep(reason)
+		if why.Reason != "" {
+			return keepFor(why)
 		}
 		chosen = rows
-	} else if reason := a.sessionStep(t); reason != "" {
-		return keep(reason)
+	} else if why := a.sessionStep(t); why.Reason != "" {
+		return keepFor(why)
 	}
 
 	// The worktrees inside the instance, read on its own path with nothing
 	// removed. They are removed inside the tombstone, after every read.
-	worktrees, reason := a.checkWorktrees(t, v, reread)
-	if reason != "" {
-		return keep(reason)
+	worktrees, why := a.checkWorktrees(t, v, reread)
+	if why.Reason != "" {
+		return keepFor(why)
 	}
 
 	// The destroy, checked and resolved on the instance's own path: its
@@ -598,7 +621,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	plan, err := workspace.PrepareDestroy(a.root, t.InstancePath,
 		workspace.WithDestroyReporter(workspace.NewWarningReporter(warnings)))
 	if err != nil {
-		return keep("the destroy was refused: " + err.Error())
+		return fail("the destroy was refused: " + err.Error())
 	}
 
 	// The tombstone lock, held shared from the rename until the removal or
@@ -608,34 +631,34 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	testhook.RemovalAtTombstoneLock(t.InstancePath)
 	releaseTomb, err := tryTombstoneLockFunc(a.root, true)
 	if err != nil {
-		return keep(tombstoneLockReason(err))
+		return fail(tombstoneLockReason(err))
 	}
 	tomb, err := workspace.TombstoneInstance(a.root, filepath.Base(t.InstancePath))
 	if err != nil {
 		releaseTomb()
-		return keep("renaming it to its tombstone failed: " + err.Error())
+		return fail("renaming it to its tombstone failed: " + err.Error())
 	}
 
 	// renameBack keeps the unit after the rename: the tombstone goes back
 	// under the instance's name and the lock is released.
-	renameBack := func(reason string) unitTake {
+	renameBack := func(k keepWhy) unitTake {
 		if _, err := workspace.UntombstoneInstance(a.root, tomb); err != nil {
-			reason += "; renaming it back failed, so it is left at " + filepath.Base(tomb) + ": " + err.Error()
+			k.Reason += "; renaming it back failed, so it is left at " + filepath.Base(tomb) + ": " + err.Error()
 		}
 		releaseTomb()
-		return keep(reason)
+		return keepFor(k)
 	}
 
-	if diffs := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
-		return renameBack(changedReason(diffs))
+	if diffs, unread := a.tombstoneCheck(v, reread, forms, t.InstancePath, tomb, worktrees, helpers); len(diffs) > 0 {
+		return renameBack(changeKeep(diffs, unread))
 	}
 
 	// The last git call: each worktree's repository configuration, read at
 	// its tombstone path.
 	for _, w := range worktrees {
 		moved := w.Moved(t.InstancePath, tomb)
-		if _, reason := a.env.RecheckConfig(a.ctx, moved.AdminDir, moved.WorkTree); reason != "" {
-			return renameBack(worktreeConfigReason(w, reason))
+		if key, reason := a.env.RecheckConfig(a.ctx, moved.AdminDir, moved.WorkTree); reason != "" {
+			return renameBack(keepWhy{Reason: worktreeConfigReason(w, reason), Answer: configAnswer(key)})
 		}
 	}
 
@@ -644,10 +667,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// ones the session step chose.
 	lastCheck := a.lastSessionCheck
 	if marked {
-		lastCheck = func(t passUnit) string { return a.lastMarkedSessionCheck(t, chosen) }
+		lastCheck = func(t passUnit) keepWhy { return a.lastMarkedSessionCheck(t, chosen) }
 	}
-	if reason := lastCheck(t); reason != "" {
-		return renameBack(reason)
+	if why := lastCheck(t); why.Reason != "" {
+		return renameBack(why)
 	}
 
 	// The removal record of the released items, written after the last
@@ -669,7 +692,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 			Released:      v.Released,
 		}, tomb)
 		if err != nil {
-			return renameBack(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error())
+			return renameBack(failedWhy(removalRecordUnwritten + ": the removal record of the released items couldn't be written, so the instance was kept: " + err.Error()))
 		}
 		recordName = name
 	}
@@ -693,7 +716,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		moved := w.Moved(t.InstancePath, tomb)
 		walked = true
 		if err := removeMovedWorktreeFunc(tomb, forms, moved.WorkTree, moved.AdminDir); err != nil {
-			return renameBack(takeBack("worktree " + w.Rel + " was not removed: " + err.Error()))
+			return renameBack(failedWhy(takeBack("worktree " + w.Rel + " was not removed: " + err.Error())))
 		}
 	}
 
@@ -710,7 +733,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// removal record (see takeBack).
 	if marked {
 		if d := a.removeMarkedSessions(chosen); d != nil {
-			r := renameBack(takeBack(disagreementReason(*d)))
+			r := renameBack(failedWhy(takeBack(disagreementReason(*d))))
 			r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, *d)
 			return r
 		}
@@ -734,7 +757,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 			}
 		}
 		releaseTomb()
-		return keep(reason)
+		return fail(reason)
 	}
 	releaseTomb()
 
@@ -773,7 +796,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 // refs against the re-read's snapshot and a git status that must report no
 // entry, then the no-follow walk's dry run, which must find nothing it would
 // stop at. It returns the worktrees, or the reason the unit keeps.
-func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.Snapshot) ([]removal.Worktree, string) {
+func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.Snapshot) ([]removal.Worktree, keepWhy) {
 	var worktrees []removal.Worktree
 	for _, r := range v.Repos {
 		if w, ok := r.Worktree(); ok {
@@ -781,17 +804,25 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 		}
 	}
 	for _, w := range worktrees {
-		if _, reason := a.env.RecheckConfig(a.ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, worktreeConfigReason(w, reason)
+		if key, reason := a.env.RecheckConfig(a.ctx, w.AdminDir, w.WorkTree); reason != "" {
+			// A key that names a program is found, so held; a configuration
+			// that couldn't be read is could-not-check, as destroy answers.
+			return nil, keepWhy{Reason: worktreeConfigReason(w, reason), Answer: configAnswer(key)}
 		}
-		if diffs := a.env.WorktreeChanges(a.ctx, v, snap, t.InstancePath, w); len(diffs) > 0 {
-			return nil, changedReason(diffs)
+		if diffs, unread := a.env.WorktreeChanges(a.ctx, v, snap, t.InstancePath, w); len(diffs) > 0 {
+			return nil, changeKeep(diffs, unread)
 		}
 		if err := removal.CheckWorktree(t.InstancePath, w.WorkTree, w.AdminDir); err != nil {
-			return nil, "worktree " + w.Rel + " would not be removed: " + err.Error()
+			reason := "worktree " + w.Rel + " would not be removed: " + err.Error()
+			// The walk stops on what it found (a repository, a lock, another
+			// filesystem) as held; an open or read that failed found nothing.
+			if removal.WalkChanged(err) {
+				return nil, failedWhy(reason)
+			}
+			return nil, heldWhy(reason)
 		}
 	}
-	return worktrees, ""
+	return worktrees, keepWhy{}
 }
 
 // lastSessionCheck is the last full read before the pass's first removal:
@@ -801,20 +832,20 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 // with no mapped Claude session asks for no listing. A session mapped after
 // this read is harmless: claudeOwners keeps only mappings at the unit's
 // original path, and nothing maps a session to a tombstone.
-func (a *passActor) lastSessionCheck(t passUnit) string {
+func (a *passActor) lastSessionCheck(t passUnit) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return "the session store can't be read again before the first removal: " + err.Error()
+		return failedWhy("the session store can't be read again before the first removal: " + err.Error())
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	rows, err := listClaudeSessionsFunc(withClaudeCalls(a.ctx, a.claude))
 	if err != nil {
-		return "Claude Code's sessions could not be listed again before the first removal: " + err.Error()
+		return failedWhy("Claude Code's sessions could not be listed again before the first removal: " + err.Error())
 	}
-	return listedSessionReason(owners, rows)
+	return heldWhy(listedSessionReason(owners, rows))
 }
 
 // worktreeConfigReason is the keep reason for a configuration read that
@@ -832,12 +863,20 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // still read stopped, and its mark must still be valid. A process in the
 // fresh listing that one of helpers matches by pid and start time is the
 // unit's own helper and isn't a difference.
-func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string) {
-	var diffs []string
+func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers []removal.PidRecord) (removal.Snapshot, []string, []string) {
+	var diffs, unread []string
+	// unreadLive notes a liveness that reached no conclusion: a read that
+	// failed, not a session found running.
+	unreadLive := func(l removal.Liveness, d string) {
+		if l == removal.LivenessUnreadable || l == removal.LivenessUnknown {
+			unread = append(unread, d)
+		}
+	}
 	switch {
 	case t.backstop:
 		if l, reason := guardLiveness(a.jobsDir, t.InstancePath, time.Now()); l != removal.LivenessGone {
 			diffs = append(diffs, "session: "+reason)
+			unreadLive(l, "session: "+reason)
 		}
 	case marked:
 		if l, reason := stoppedLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessStopped {
@@ -845,16 +884,23 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 				reason = "it is no longer read as stopped"
 			}
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
+			unreadLive(l, "session "+t.SessionID+": "+reason)
 		}
 		sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 		if !read {
 			diffs = append(diffs, "its sessions' facts could not be read")
+			unread = append(unread, "its sessions' facts could not be read")
 		} else if st := a.readUnitMark(t, sessions); st.Kind != removal.MarkValid {
 			reason := st.Reason
 			if reason == "" {
 				reason = "it is gone"
 			}
 			diffs = append(diffs, "mark: "+reason)
+			// A mark that couldn't be read or matched is a read that failed,
+			// not a mark found to be gone or voided.
+			if strings.HasPrefix(reason, "mark could not be read") || strings.HasPrefix(reason, "mark could not be matched") {
+				unread = append(unread, "mark: "+reason)
+			}
 		}
 	default:
 		if l, reason := rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
@@ -862,31 +908,60 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 				reason = "it is no longer read as gone"
 			}
 			diffs = append(diffs, "session "+t.SessionID+": "+reason)
+			unreadLive(l, "session "+t.SessionID+": "+reason)
 		}
 	}
-	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)...)
+	procs, procsUnread := a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)
+	diffs = append(diffs, procs...)
+	unread = append(unread, procsUnread...)
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
-	return snap, diffs
+	unread = append(unread, snap.Failed()...)
+	for _, r := range v.Repos {
+		unread = append(unread, removal.RuleUnfinished(r.Rel))
+	}
+	return snap, diffs, unread
+}
+
+// changeKeep is the keep for differences found during the pass: held when
+// any of them is something found (a session, a process, a ref, a path),
+// could-not-check when every one is a read that failed.
+func changeKeep(diffs, unread []string) keepWhy {
+	failed := make(map[string]bool, len(unread))
+	for _, d := range unread {
+		failed[d] = true
+	}
+	for _, d := range diffs {
+		if !failed[d] {
+			return heldWhy(changedReason(diffs))
+		}
+	}
+	return failedWhy(changedReason(diffs))
 }
 
 // rereadFacts reads the unit's sessions' facts again before removal and
 // returns why they keep it now, or "" when they don't. The rule let the unit
 // go on the facts it read, so any keep here is a fact set since.
-func (a *passActor) rereadFacts(t passUnit) string {
+func (a *passActor) rereadFacts(t passUnit) keepWhy {
 	sessions, read := unitSessionFactsFunc(a.ctx, a.root, t.InstancePath, a.jobsDir, a.now)
 	if !read {
-		return "its sessions' facts could not be read"
+		return failedWhy("its sessions' facts could not be read")
 	}
 	keeps := removal.SessionKeeps(sessions, a.now)
 	if len(keeps) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	held := make([]string, len(keeps))
 	for i, c := range keeps {
 		held[i] = c.Evidence
 	}
-	return "hold check: " + strings.Join(held, "; ")
+	reason := "hold check: " + strings.Join(held, "; ")
+	// A fact that couldn't be read keeps as could-not-check; any fact found
+	// makes the keep held.
+	if found, _ := removal.ChecksHeldFailed(keeps); !found {
+		return failedWhy(reason)
+	}
+	return heldWhy(reason)
 }
 
 // sessionStep is the unit's session step: the unit's mapped Claude
@@ -896,20 +971,20 @@ func (a *passActor) rereadFacts(t passUnit) string {
 // session Claude Code lists still exists, stopped or running, and the reap
 // takes an instance only once its session is deleted; it never removes a
 // session itself. A unit with no mapped Claude session asks for no listing.
-func (a *passActor) sessionStep(t passUnit) string {
+func (a *passActor) sessionStep(t passUnit) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
-		return "the session store can't be read, so whether its sessions still exist is unknown: " + err.Error()
+		return failedWhy("the session store can't be read, so whether its sessions still exist is unknown: " + err.Error())
 	}
 	owners := claudeOwners(mappings, []string{t.InstancePath})
 	if len(owners) == 0 {
-		return ""
+		return keepWhy{}
 	}
 	rows, err := a.claudeListing()
 	if err != nil {
-		return "Claude Code's sessions could not be listed: " + err.Error()
+		return failedWhy("Claude Code's sessions could not be listed: " + err.Error())
 	}
-	return listedSessionReason(owners, rows)
+	return heldWhy(listedSessionReason(owners, rows))
 }
 
 // listedSessionReason is the keep reason for the first of owners that rows,
@@ -969,25 +1044,27 @@ func instanceForms(instancePath string) []string {
 // the finding the rename makes in a worktree listing is accepted for them
 // alone. helpers are the unit's registered helpers as the re-read read
 // them: one still alive in the tombstone isn't a difference.
-func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) []string {
-	diffs := a.newProcesses(forms, tomb, helpers)
+func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) (diffs, unread []string) {
+	diffs, unread = a.newProcesses(forms, tomb, helpers)
 	checked := make([]string, 0, len(worktrees))
 	for _, w := range worktrees {
 		checked = append(checked, w.Rel)
 	}
 	after := a.env.TakeMovedSnapshot(a.ctx, v, instancePath, tomb, checked)
-	return append(diffs, removal.CompareSnapshots(before, after, nil)...)
+	return append(diffs, removal.CompareSnapshots(before, after, nil)...), append(unread, after.Failed()...)
 }
 
 // newProcesses takes a fresh process listing and names every process in at
 // that the pass's first listing didn't find in the instance, in any of
 // instanceForms, leaving out each one helpers matches by pid and start
-// time. A listing that fails is a difference.
-func (a *passActor) newProcesses(instanceForms []string, at string, helpers []removal.PidRecord) []string {
+// time. A listing that fails is a difference, and unread names it, since
+// it found nothing.
+func (a *passActor) newProcesses(instanceForms []string, at string, helpers []removal.PidRecord) (diffs, unread []string) {
 	fresh := listProcessesFunc(a.ctx, a.env).WithoutHelpers(helpers)
 	procs, err := removal.NewWithin(a.policy.Processes, instanceForms, fresh, at)
 	if err != nil {
-		return []string{"process listing: " + err.Error()}
+		d := "process listing: " + err.Error()
+		return []string{d}, []string{d}
 	}
 	var out []string
 	for _, p := range procs {
@@ -997,7 +1074,7 @@ func (a *passActor) newProcesses(instanceForms []string, at string, helpers []re
 		}
 		out = append(out, fmt.Sprintf("process %d (working directory %s)", p.PID, where))
 	}
-	return out
+	return out, nil
 }
 
 // unitHelpers reads the registered helpers of the instance at instancePath:
@@ -1063,9 +1140,9 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 	for _, tomb := range tombs {
 		base := filepath.Base(tomb)
 		keep := func(reason string) {
-			k := keptUnit{Name: base, Reason: reason}
+			k := keptUnit{Name: base, Reason: reason, Class: clidoc.AnswerHeld}
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 		if _, ok := workspace.ParseTombstoneName(base); !ok {
 			keep("a leftover tombstone whose name doesn't name an instance; left where it is")
@@ -1087,7 +1164,10 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 				keep("a tombstone an interrupted pass left, whose instance name is taken again; left where it is")
 				continue
 			}
-			keep("a tombstone an interrupted pass left could not be renamed back: " + err.Error())
+			// The rename failed: nothing was found, the step couldn't finish.
+			k := keptUnit{Name: base, Reason: "a tombstone an interrupted pass left could not be renamed back: " + err.Error(), Class: clidoc.AnswerCouldNotCheck}
+			res.Kept = append(res.Kept, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 }

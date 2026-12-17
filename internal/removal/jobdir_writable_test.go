@@ -197,3 +197,16 @@ func TestOwnerWritableOpensOnlyTheVettedInode(t *testing.T) {
 		t.Fatal("a directory swapped in after the vet was opened; want it refused")
 	}
 }
+
+// A session with no job directory passes the vet, and there is nothing to
+// make writable: no error and nothing changed.
+func TestOwnerWritableJobDirDoesNothingForAMissingJobDirectory(t *testing.T) {
+	f := newVetFixture(t)
+	if err := os.RemoveAll(f.jobDir); err != nil {
+		t.Fatal(err)
+	}
+	n, err := OwnerWritableJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
+	if err != nil || n != 0 {
+		t.Fatalf("OwnerWritableJobDir on a missing job directory: changed %d, err %v; want 0, nil", n, err)
+	}
+}

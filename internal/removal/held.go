@@ -160,6 +160,18 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	// commits are in no proof remote's history now: the usual shape of a
 	// branch a squash merge landed after later commits rewrote the same
 	// lines. It is named again with the release route, as cleanup names it.
+	if len(out.errs) > 0 {
+		// A read that failed leaves these refs unproven, not shown to be
+		// unpushed: a remote that couldn't be reached or a fetch or merge
+		// that couldn't run may well hold them. Name them as unchecked.
+		var names []string
+		for _, rf := range pending {
+			names = append(names, refLabel(rf.Name))
+		}
+		names = append(names, unheldTags...)
+		out.errs = append(out.errs, "couldn't be checked against the clone URL: "+nameSome(names))
+		return out
+	}
 	var labels, pushed []string
 	for _, rf := range pending {
 		b, isBranch := strings.CutPrefix(rf.Name, "refs/heads/")
@@ -479,8 +491,13 @@ func (st *store) fetch(ctx context.Context, url string, wants []string) error {
 	if len(wants) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
-	defer cancel()
+	// A caller that gave its own deadline (the scan's, which is the one
+	// bound its network calls share) is not cut short by the constant.
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, networkTimeout)
+		defer cancel()
+	}
 	ctx, stop := st.capped(ctx)
 	cmd, err := st.storeCall(ctx, true, callOpts{config: st.e.networkConfig()},
 		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",

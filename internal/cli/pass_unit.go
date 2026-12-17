@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -172,6 +173,9 @@ func buildUnitRecord(o unitOutcome, prev *removal.UnitRecord, stopped time.Time,
 		if o.Kind == outcomeKept && o.Keep == nil && o.Reason != "" {
 			// The rule let the unit go and an acting step kept it.
 			r.KeptReason = removal.ScrubEvidence(o.Reason, unitEvidenceMax)
+			if o.ReasonClass == clidoc.AnswerCouldNotCheck {
+				r.KeptReasonClass = removal.UnitClassCouldNotCheck
+			}
 		}
 	}
 	if o.Disagreement != nil {
@@ -273,9 +277,13 @@ var unitStoppedStates = map[string]bool{
 // The kept-set's due count belongs to later work: the kept set doesn't exist
 // yet, so it stays 0.
 type passCounts struct {
-	Reaped  int
-	Kept    int
-	Trimmed int
+	Reaped int
+	// Kept counts the distinct units kept, and Held and CouldNotCheck split
+	// them by the unit's answer: held wins when a unit has both.
+	Kept          int
+	Held          int
+	CouldNotCheck int
+	Trimmed       int
 	// Stopped counts the stopped units nobody retired, and StoppedBytes
 	// adds up their sizes, from their unit records. A retired unit the rule
 	// keeps is left out; the listing shows it.
@@ -293,11 +301,20 @@ type passCounts struct {
 // from res.
 func countPass(workspaceRoot string, res passResult) passCounts {
 	c := passCounts{Reaped: res.Reaped, Trimmed: res.Trimmed}
-	kept := map[string]bool{}
+	kept := map[string]string{}
 	for _, k := range res.Kept {
-		kept[k.Name] = true
+		if kept[k.Name] != clidoc.AnswerHeld {
+			kept[k.Name] = k.answer()
+		}
 	}
 	c.Kept = len(kept)
+	for _, a := range kept {
+		if a == clidoc.AnswerCouldNotCheck {
+			c.CouldNotCheck++
+		} else {
+			c.Held++
+		}
+	}
 	for _, o := range res.Outcomes {
 		if o.notReached() {
 			c.NotReached++
@@ -349,9 +366,10 @@ func (c passCounts) dispatchLine() string {
 // counts, then the dispatch line's counts. The trimmed count is the build
 // trees the trim removed from units that stay.
 func (c passCounts) reapLine() string {
-	return fmt.Sprintf("niwa: reaped %d %s, trimmed %d %s, kept %d; %s",
+	return fmt.Sprintf("niwa: reaped %d %s, trimmed %d %s, kept %d (%d held, %d could not check); %s",
 		c.Reaped, plural(c.Reaped, "unit", "units"),
-		c.Trimmed, plural(c.Trimmed, "build tree", "build trees"), c.Kept, c.tail())
+		c.Trimmed, plural(c.Trimmed, "build tree", "build trees"),
+		c.Kept, c.Held, c.CouldNotCheck, c.tail())
 }
 
 func plural(n int, one, many string) string {

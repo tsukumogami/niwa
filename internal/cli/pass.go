@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -66,8 +67,12 @@ type passScope struct {
 // on-reap command for.
 type passUnit struct {
 	reapTarget
-	never    string
-	backstop bool
+	never string
+	// neverHeld is true when never names something found about the instance
+	// (no ephemeral session mapping: a developer's instance the reap leaves
+	// alone), and false when it names a read that failed (the jobs root).
+	neverHeld bool
+	backstop  bool
 }
 
 // keptUnit is a unit the pass kept: by the rule, with the check that decided
@@ -77,6 +82,30 @@ type keptUnit struct {
 	Name   string
 	Check  removal.Check
 	Reason string
+	// Class is the unit's removal answer, held or could-not-check, set where
+	// the keep is made. Empty reads as held for a refusal's Reason, and as
+	// the check's own class for a Check.
+	Class string
+}
+
+// answer is the removal answer the kept unit gives: held, or could-not-check
+// when what kept it was a check that couldn't run.
+func (k keptUnit) answer() string {
+	switch {
+	case k.Class != "":
+		return k.Class
+	case k.Reason == "" && !k.Check.Held():
+		return clidoc.AnswerCouldNotCheck
+	}
+	return clidoc.AnswerHeld
+}
+
+// keptWord is the word a kept line starts with after the name.
+func keptWord(answer string) string {
+	if answer == clidoc.AnswerCouldNotCheck {
+		return "could not check"
+	}
+	return "held"
 }
 
 // passResult is what a pass did.
@@ -360,7 +389,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 	if !verdictOnly {
@@ -467,7 +496,7 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 	return nil
@@ -509,10 +538,10 @@ func keepAllOnJobsRoot(workspaceRoot string, jobsErr error) (passResult, error) 
 		}
 		k := keptUnit{
 			Name:  reapTargetName(u.reapTarget),
-			Check: removal.Check{Name: removal.CheckLiveness, Evidence: jobsRootReason(jobsErr)},
+			Check: removal.Check{Name: removal.CheckLiveness, Class: removal.KeepCouldNotCheck, Evidence: jobsRootReason(jobsErr)},
 		}
 		res.Kept = append(res.Kept, k)
-		reportKeptUnit(reapStderr, k)
+		reportReapKept(reapStderr, k)
 	}
 	return res, nil
 }
@@ -574,6 +603,22 @@ func reportKeptUnit(w io.Writer, k keptUnit) {
 		keptCheckLine(k.Check))
 }
 
+// reportReapKept is reportKeptUnit for niwa reap's own kept lines: the name
+// is followed by the unit's answer, held or could not check, then the
+// evidence or reason. The count line splits the kept units by the same
+// answer.
+func reportReapKept(w io.Writer, k keptUnit) {
+	if k.Reason != "" {
+		fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+			removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
+			removal.ScrubEvidence(k.Reason, 400))
+		return
+	}
+	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+		removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
+		keptCheckLine(k.Check))
+}
+
 // keptCheckLine is "<check> check: <evidence>" for one keeping check, the
 // evidence scrubbed and bounded as every unit-sourced line is. niwa reap's
 // kept line is "niwa: kept <name>: " followed by this, and destroy's refusal
@@ -612,10 +657,10 @@ func selectVerdictUnits(workspaceRoot, instance string) ([]passUnit, error) {
 		u := passUnit{reapTarget: reapTarget{InstancePath: rec.Path}}
 		switch {
 		case !mapped:
-			u.never = "no session mapping names it, so there is no session whose liveness could be read"
+			u.never, u.neverHeld = "no session mapping names it, so it isn't a unit the reap judges", true
 		case !rec.Ephemeral || !mapping.Ephemeral:
 			u.Mapping = mapping
-			u.never = "it isn't an ephemeral instance, and the mapped reap removes only those"
+			u.never, u.neverHeld = "it isn't an ephemeral instance, and the mapped reap removes only those", true
 		default:
 			u.reapTarget = reapTarget{
 				SessionID:    mapping.SessionID,

@@ -211,7 +211,7 @@ func TestPassJobsRoot_KeepsEveryUnitWhenTheHomeDirectoryCantBeResolved(t *testin
 				t.Fatalf("reaped %d, destroyed %v; a home directory that can't be resolved removes nothing", n, *f.destroyed)
 			}
 			out := f.stderr.String()
-			if !strings.Contains(out, "niwa: kept test-ws-pass: liveness check:") || !strings.Contains(out, "home directory can't be resolved") {
+			if !strings.Contains(out, "niwa: kept test-ws-pass: could not check: liveness check:") || !strings.Contains(out, "home directory can't be resolved") {
 				t.Errorf("reap output %q; want a kept line naming the home directory", out)
 			}
 			if strings.Contains(text+out, token) {
@@ -246,7 +246,7 @@ func TestPassJobsRoot_KeepsEveryUnitOnARelativeOrUncleanConfigDir(t *testing.T) 
 				t.Fatalf("destroyed %v; a jobs root that can't be resolved removes nothing", *f.destroyed)
 			}
 			out := f.stderr.String()
-			if !strings.Contains(out, "niwa: kept test-ws-pass: liveness check:") || !strings.Contains(out, removal.ConfigDirVar) {
+			if !strings.Contains(out, "niwa: kept test-ws-pass: could not check: liveness check:") || !strings.Contains(out, removal.ConfigDirVar) {
 				t.Errorf("reap output %q; want a kept line naming %s", out, removal.ConfigDirVar)
 			}
 			if _, err := workspace.ReadSessionMapping(f.root, passSessionID); err != nil {

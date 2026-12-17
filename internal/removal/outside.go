@@ -245,7 +245,7 @@ func (m *managedRead) refuse(rel string, err error) {
 			return
 		}
 	}
-	m.failures = append(m.failures, Check{Paths: []string{rel}, Evidence: fmt.Sprintf("unreadable: managed file %q: %s", rel, err.Error())})
+	m.failures = append(m.failures, Check{Paths: []string{rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: managed file %q: %s", rel, err.Error())})
 }
 
 // instanceStateRecord is the instance's state file under .niwa.
@@ -309,7 +309,7 @@ func (s *evalState) readManaged(instance string) *managedRead {
 	}
 	if err != nil {
 		rel := niwaDirName + "/" + instanceStateRecord
-		m.failures = append(m.failures, Check{Paths: []string{rel}, Evidence: "unreadable: " + rel + ": " + errText(err)})
+		m.failures = append(m.failures, Check{Paths: []string{rel}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + rel + ": " + errText(err)})
 		return m
 	}
 	out := m.files
@@ -343,7 +343,7 @@ func (s *evalState) readManaged(instance string) *managedRead {
 			// A generated file the agent deleted loses nothing.
 			continue
 		case err != nil:
-			m.failures = append(m.failures, Check{Paths: []string{rel}, Evidence: "unreadable: managed file " + err.Error()})
+			m.failures = append(m.failures, Check{Paths: []string{rel}, Class: KeepCouldNotCheck, Evidence: "unreadable: managed file " + err.Error()})
 			continue
 		}
 		// The hash is read later, from a descriptor for base, not through
@@ -415,7 +415,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			// the repository check's walk saw: it may have turned
 			// unreadable between the two.
 			s.classes.add(slash, ClassUnique, "")
-			unreadable = append(unreadable, Check{Paths: []string{slash}, Evidence: fmt.Sprintf("unreadable: %s: %s", slash, errText(err))})
+			unreadable = append(unreadable, Check{Paths: []string{slash}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", slash, errText(err))})
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -541,7 +541,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	})
 	var keeps []Check
 	if err != nil {
-		keeps = append(keeps, Check{Evidence: fmt.Sprintf("the walk outside the repositories stopped: %v", err)})
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk outside the repositories stopped: %v", err)})
 	}
 	keeps = append(keeps, unreadable...)
 	// A managed-files record the rule couldn't read keeps the unit here,
@@ -553,7 +553,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		keeps = append(keeps, c)
 	}
 	if len(unique) > 0 {
-		keeps = append(keeps, Check{Paths: unique, Evidence: "files outside every repository: " + nameSome(unique)})
+		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "files outside every repository: " + nameSome(unique)})
 	}
 	return append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
 }
@@ -593,10 +593,10 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return []Check{{Paths: []string{jobPrefix}, Evidence: "the job directory could not be read: " + errText(err)}}
+		return []Check{{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: "the job directory could not be read: " + errText(err)}}
 	case !info.IsDir():
 		s.classes.add(jobPrefix, ClassUnique, "")
-		return []Check{{Paths: []string{jobPrefix}, Evidence: "the job directory is not a directory"}}
+		return []Check{{Paths: []string{jobPrefix}, Class: KeepHeld, Evidence: "the job directory is not a directory"}}
 	}
 	// Job scratch is disposable only in a unit with no handoff brief, and
 	// only while the workspace configuration says so. Until the records
@@ -669,14 +669,14 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	})
 	var keeps []Check
 	if walkErr != nil {
-		keeps = append(keeps, Check{Paths: []string{jobPrefix}, Evidence: fmt.Sprintf("the job directory walk stopped: %v", walkErr)})
+		keeps = append(keeps, Check{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the job directory walk stopped: %v", walkErr)})
 	}
 	for _, msg := range unreadable {
 		name, _, _ := strings.Cut(msg, ": ")
-		keeps = append(keeps, Check{Paths: []string{name}, Evidence: "unreadable: " + msg})
+		keeps = append(keeps, Check{Paths: []string{name}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + msg})
 	}
 	if len(unique) > 0 {
-		keeps = append(keeps, Check{Paths: unique, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})
+		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})
 	}
 	return keeps
 }

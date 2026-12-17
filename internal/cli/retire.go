@@ -252,7 +252,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err := retireCallerRefusal(root, name, place, onInstance); err != nil {
 		return retireResult{}, err
 	}
-	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
+	onDisk, why, _ := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
 		return refuse(retaskStateUnknown, "%s", why)
 	}

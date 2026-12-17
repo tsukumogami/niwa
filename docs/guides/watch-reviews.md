@@ -542,18 +542,25 @@ is kept and reported too.
 
 Before `claude rm` runs, niwa checks the session's job directory the way
 every niwa removal of a Claude Code job does: the jobs directory and the job
-directory must be yours, real directories, and not writable by group or
-others. A Claude Code daemon running under umask 0002 creates job
-directories with mode 775, and the check refuses them. Discard then keeps
-the review, says the refusal is niwa's check, not `claude rm`'s, and after
-its summary lists every session it left stopped (still listed in
-`claude agents`) and one `chmod go-w` command naming each refused directory:
+directory must be yours and real directories. A write bit for group or others
+on either one passes when a directory of yours on the way to the jobs
+directory is closed to everyone else (mode 700, or, on Linux, 710 with your own
+private group), or, on Linux, when the directory's group is your private group, one
+with no other member. Otherwise the check refuses it. A Claude Code daemon
+running under umask 0002 creates job directories with mode 775, so on a host
+where nothing above them is closed, the check refuses them. Discard then
+keeps the review as held, says the refusal is niwa's check, not `claude rm`'s,
+and after its summary lists every session it left stopped (still listed in
+`claude agents`) and one `chmod go-w` command naming each refused directory.
+A check that couldn't finish (a group file it couldn't read, a directory that
+changed, a time limit) is could-not-check, names no `chmod`, and says to run
+the command again:
 
 ```
 niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12): niwa's check before claude rm refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)
 niwa watch: discarded 1 of 2 staged reviews from github
 niwa watch: left stopped, still listed in claude agents: <short id> (acme/api#12)
-niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, and a Claude Code daemon running under umask 0002 creates them that way. If nobody else has written to them, run chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run niwa watch discard --source github again
+niwa watch: niwa removes a Claude Code job directory only when no other account can write into it, and a Claude Code daemon running under umask 0002 creates them writable by its group. If nobody else has written to it, remove that write with chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run this again.
 ```
 
 niwa never changes the mode itself: the check exists so niwa never

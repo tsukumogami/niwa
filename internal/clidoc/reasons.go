@@ -4,6 +4,10 @@ package clidoc
 // Its refusal's detail carries the message.
 const ReasonFailed = "failed"
 
+// ReasonCheckFailed is the reason of a refusal that keeps an instance because
+// a check couldn't run and holds no item.
+const ReasonCheckFailed = "check-failed"
+
 // ReasonUsage is the reason for a wrong command line; its meaning in reasons
 // below lists the cases.
 const ReasonUsage = "usage"
@@ -198,6 +202,7 @@ var reasons = []Reason{
 	{"instance-in-use", "A live process is still using the instance."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as what the session that dispatched the worker, or a person, runs to let the work go."},
+	{ReasonCheckFailed, "No item is held, but a check couldn't run, so the instance was kept; the refusal's removal_answer is could-not-check and its checks lists each check that couldn't run. Run the command again."},
 	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.

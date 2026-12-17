@@ -29,6 +29,15 @@ type refusalExtras interface {
 	RefusalRecords() []clidoc.RecordOutcome
 }
 
+// refusalAnswerer is an error that adds the removal_answer and checks members
+// to its niwa.refusal/v1 document: a refusal that keeps an instance says
+// whether it holds items or only has checks that couldn't run.
+type refusalAnswerer interface {
+	error
+	RefusalAnswer() string
+	RefusalChecks() []clidoc.FailedCheck
+}
+
 // refusalRooter is an error that adds the root member to its niwa.refusal/v1
 // document: workspace check's not-workspace-root refusal names the root of
 // the workspace the folder is inside. An error that doesn't implement it, or
@@ -78,6 +87,21 @@ func emitRefusalIfJSON(jsonOut bool, w io.Writer, command string, request map[st
 	if errors.As(err, &ex) {
 		doc.Losses = ex.RefusalLosses()
 		doc.Records = ex.RefusalRecords()
+	}
+	var an refusalAnswerer
+	if errors.As(err, &an) {
+		doc.RemovalAnswer = an.RefusalAnswer()
+		doc.Checks = an.RefusalChecks()
+	} else if answer, decided := clidoc.AnswerOfReason(reason); removalCommand(command) {
+		// A refusal that keeps the instance for one of the reasons the table
+		// maps says so in the same member. A reason whose answer the caller
+		// supplies, left unanswered, is a state niwa couldn't read.
+		switch {
+		case decided:
+			doc.RemovalAnswer = answer
+		case answer == clidoc.AnswerByCaller:
+			doc.RemovalAnswer = clidoc.AnswerCouldNotCheck
+		}
 	}
 	var rt refusalRooter
 	if errors.As(err, &rt) {
