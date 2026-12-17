@@ -200,9 +200,9 @@ type Unit struct {
 	// beyond it, a reviewer's own, keeps. The ancestry is read in the rule's
 	// own object store, never in the clone. None changes nothing.
 	ReviewHeads []ReviewHead
-	// ReviewHeadsErr is why the caller couldn't read the instance's
-	// review-head record, which keeps the unit; empty when it read one or
-	// found none.
+	// ReviewHeadsErr, when set, is the evidence that keeps the unit: the
+	// caller couldn't read the instance's review-head record, and says why.
+	// Empty when it read one or found none.
 	ReviewHeadsErr string
 	// Helpers are the unit's registered helpers, as ReadPidRecords read
 	// them: pid records the ledger vouches for as written by niwa helper.

@@ -79,7 +79,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		}
 	}
 	if u.ReviewHeadsErr != "" {
-		keeps = append(keeps, Check{Evidence: "the review-head record can't be read: " + u.ReviewHeadsErr})
+		keeps = append(keeps, Check{Evidence: u.ReviewHeadsErr})
 	}
 	var repos []opened
 	for _, r := range f.repos {

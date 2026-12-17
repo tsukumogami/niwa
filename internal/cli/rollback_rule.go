@@ -203,7 +203,7 @@ func loadReviewHeads(workspaceRoot, instancePath string) ([]removal.ReviewHead, 
 	}
 	created, err := removal.InstanceCreated(instancePath)
 	if err != nil {
-		return nil, "the instance's creation time can't be read: " + err.Error()
+		return nil, reviewhead.ErrUnreadable.Error() + ": the instance's creation time can't be read: " + err.Error()
 	}
 	heads, err := reviewhead.Load(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created)
 	if err != nil {
