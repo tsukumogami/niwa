@@ -59,6 +59,12 @@ read, when it holds no usable name, and for a Codex session. The text listing
 shows it in a CURRENT NAME column only when some session's current name
 differs from its dispatch name.
 
+Each --json row carries dispatch_role, the role niwa dispatch --dispatch-role
+was given: director, manager or worker, read from the session record dispatch
+wrote. It is none for a session dispatched without one, one niwa didn't
+dispatch and a record written before niwa recorded roles, and is never guessed
+from the session's name or its children. The text listing doesn't show it.
+
 A session that set a hold with niwa wait set is marked held in the text
 listing, in a HELD column that shows only when some session holds. Its --json
 session object carries held_for_person, with the reason and when it was set,
@@ -122,6 +128,10 @@ type sessionListRow struct {
 	Exists      string         `json:"exists"`
 	HasInstance bool           `json:"has_instance"`
 	Created     string         `json:"created,omitempty"`
+	// DispatchRole is the role the session was dispatched in, one of
+	// clidoc.DispatchRoles(), on every row: none when dispatch recorded no
+	// role (sessionDispatchRole).
+	DispatchRole string `json:"dispatch_role"`
 	// Mode and Activity are a dispatched session's, the values niwa sessions
 	// <target> --json reports for it. Every other row has neither.
 	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
@@ -230,8 +240,9 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			continue
 		}
 		row := sessionListRow{
-			Session: sessionIdentity(c),
-			Exists:  sessionExists(*c.Mapping, now),
+			Session:      sessionIdentity(c),
+			Exists:       sessionExists(*c.Mapping, now),
+			DispatchRole: sessionDispatchRole(*c.Mapping),
 		}
 		row.Session.CurrentName = sessionCurrentName(*c.Mapping)
 		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
