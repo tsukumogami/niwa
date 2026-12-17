@@ -368,10 +368,11 @@ at the root — that name carries niwa's plugin there — and apply says so, nam
 both trees; its per-repository delivery is unaffected.
 
 niwa's own plugin reaches the root as a link to the tree apply extracts at
-`.niwa/plugin/niwa`, which the worker can write. Before a Codex dispatch starts
-`codex`, it checks that the link is apply's and that the tree matches the one
-the running niwa carries, and refuses the launch with `environment-unusable`
-when either isn't so. A session you start yourself, `codex resume` included,
+`.niwa/plugin/niwa`, or as a copy of that tree where apply can't make a link;
+the worker can write either. Before a Codex dispatch starts `codex`, it checks
+that the link or the copy is apply's and that the tree matches the one the
+running niwa carries, and refuses the launch with `environment-unusable` when
+either isn't so. A session you start yourself, `codex resume` included,
 gets no such check. [The launch environment guide](launch-environment.md#niwas-own-plugin-and-a-codex-worker)
 has the details and the limits.
 
