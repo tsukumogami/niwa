@@ -116,8 +116,8 @@ func TestCreateWith_FailedCreateLeavesNothing(t *testing.T) {
 	if err == nil {
 		t.Fatal("CreateWith succeeded")
 	}
-	if _, statErr := os.Stat(filepath.Join(h.workspaceRoot, h.instanceName, StateDir)); statErr == nil {
-		t.Errorf("a failed create left its .niwa directory behind")
+	if _, statErr := os.Lstat(filepath.Join(h.workspaceRoot, h.instanceName)); statErr == nil {
+		t.Errorf("a failed create left its instance directory behind")
 	}
 }
 
