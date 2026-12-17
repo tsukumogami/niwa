@@ -191,7 +191,7 @@ func TestGateHookUnlistedWorkflowFileAllowed(t *testing.T) {
 // failure.
 func TestGateHookRunRerunLookupBudget(t *testing.T) {
 	gateTestEnv(t)
-	_, inst := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
+	_, inst := gateWorkspace(t, authority.Autonomous)
 	body := "#!/bin/sh\n( while :; do :; done ) &\nwhile :; do :; done\n"
 	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), "stub-bin", "gh"), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
