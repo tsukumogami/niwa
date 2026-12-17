@@ -429,9 +429,15 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
   already read each linked worktree's configuration and a fresh status,
   so they pass every worktree they found; the outside check then walks
   `.niwa/worktrees` and skips only those paths, so a stray file beside
-  them still keeps. Nil, as reap passes it, keeps reap's behaviour of
-  counting `.niwa/worktrees` whole; a hand caller passes a non-nil slice
-  even when it found no worktree.
+  them still keeps. A hand caller passes a non-nil slice even when it
+  found no worktree. Reap passes one too, built per unit from
+  `removal.FindWorktrees` on the unit's instance, so reap and a hand
+  removal give one answer on an instance holding a clean linked worktree.
+  The rule's walk finds each linked worktree as a repository, so the
+  repository check still reads its status and branches; the slice only
+  stops the outside check from counting the worktree directories again. Nil
+  counts `.niwa/worktrees` whole and is left only to a caller that judges
+  no worktree itself.
 - **`handRefusal`** (`internal/cli/hand_refusal.go`, new). Built from a
   `workspace.ScanResult` and a `removal.Verdict`; methods `Text(tty bool)`
   and `JSON()`; next-step lines from a table keyed by check name and loss
@@ -440,7 +446,9 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
   (`destroy.go`), `runDestroyWorkspace` and `runDestroyEmptyWorkspace`
   (`destroy.go`), `niwa watch discard` (`watch_discard.go`), the review
   rollbacks (`watch.go`), and reap's unit builder (`pass.go`) load
-  releases and review heads into the `Unit`.
+  releases and review heads into the `Unit`. Destroy, cleanup and reap's
+  pass each set `JudgedWorktrees` on their policy; the pass sets it per
+  unit, on its own copy.
 
 - **Removal record** (`internal/cli/pass_act.go`,
   `writeInstanceRemovalRecord`). Gains a `waived` list of
@@ -466,7 +474,7 @@ ReviewHeads []ReviewHead
 
 // Policy gains
 ProvisionedNames []string
-JudgedWorktrees  []string // nil: reap's whole-directory reading
+JudgedWorktrees  []string // nil: count .niwa/worktrees whole
 
 // internal/workspace
 func UnlistedDirs(root string) ([]string, error)

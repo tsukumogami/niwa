@@ -203,3 +203,71 @@ func TestReviewHeadRefusesAForgedObjectUnderTheHeadsID(t *testing.T) {
 	}
 	t.Logf("checks: %+v", v.Checks)
 }
+
+// reviewCloneAt is reviewClone at rel, below the instance's top level.
+func reviewCloneAt(t *testing.T, f fixture, rel string) string {
+	t.Helper()
+	dir := filepath.Join(f.instance, rel)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, f.instance, "init", "-q", dir)
+	gitRun(t, dir, "fetch", "-q", "--depth", "1", f.remoteURL, "main")
+	gitRun(t, dir, "checkout", "-q", "--detach", "FETCH_HEAD")
+	return strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
+}
+
+func keptEvidence(v Verdict) string {
+	var b strings.Builder
+	for _, c := range v.Checks {
+		b.WriteString(c.Evidence + "\n")
+	}
+	return b.String()
+}
+
+// A recorded head covers the top-level pr-clone only. A clone at
+// sub/pr-clone is an ordinary repository: the record for "pr-clone" doesn't
+// vouch for it, and with no clone URL it keeps, named by its path.
+func TestReviewHeadDoesNotVouchForACloneBelowTheTopLevel(t *testing.T) {
+	f := newFixture(t)
+	head := reviewCloneAt(t, f, filepath.Join("sub", "pr-clone"))
+	v := Evaluate(context.Background(), reviewUnit(f, head), f.policy(t))
+	if v.Kind != Keep || !strings.Contains(keptEvidence(v), "sub/pr-clone") {
+		t.Fatalf("verdict %s %+v; want a keep naming sub/pr-clone", v.Kind, v.Checks)
+	}
+}
+
+// A review clone whose configuration names a program keeps, even with its
+// head the recorded one.
+func TestReviewHeadKeepsACloneWhoseConfigurationNamesAProgram(t *testing.T) {
+	f := newFixture(t)
+	head := reviewClone(t, f)
+	gitRun(t, filepath.Join(f.instance, "pr-clone"), "config", "core.fsmonitor", "/bin/true")
+	v := Evaluate(context.Background(), reviewUnit(f, head), f.policy(t))
+	if v.Kind != Keep || !strings.Contains(keptEvidence(v), "fsmonitor") {
+		t.Fatalf("verdict %s %+v; want a keep naming pr-clone's fsmonitor setting", v.Kind, v.Checks)
+	}
+}
+
+// A bare repository at the review clone's path keeps when it holds anything
+// past the recorded head, and when no head is recorded. (One holding only the
+// recorded head is removed today, as a work-tree clone holding only it is.)
+func TestReviewHeadKeepsABareRepositoryAtTheClonesPath(t *testing.T) {
+	f := newFixture(t)
+	src := t.TempDir()
+	writeFile(t, filepath.Join(src, "pr.txt"), "pr head\n")
+	gitRun(t, src, "init", "-q", "--initial-branch=main")
+	gitRun(t, src, "add", "pr.txt")
+	gitRun(t, src, "commit", "-q", "-m", "pr head")
+	head := strings.TrimSpace(gitOut(t, src, "rev-parse", "HEAD"))
+	commitFile(t, src, "mine.txt", "mine\n", "reviewer commit")
+	gitRun(t, f.instance, "clone", "-q", "--bare", src, "pr-clone")
+	gitRun(t, filepath.Join(f.instance, "pr-clone"), "remote", "remove", "origin")
+
+	for name, u := range map[string]Unit{"recorded head": reviewUnit(f, head), "no recorded head": f.unit()} {
+		v := Evaluate(context.Background(), u, f.policy(t))
+		if v.Kind != Keep || !strings.Contains(keptEvidence(v), "pr-clone") {
+			t.Fatalf("%s: verdict %s %+v; want a keep naming the bare pr-clone", name, v.Kind, v.Checks)
+		}
+	}
+}

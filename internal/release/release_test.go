@@ -611,3 +611,24 @@ func TestWithdrawLeavesAFileNotNiwasOwnUntouched(t *testing.T) {
 		})
 	}
 }
+
+// A record may list waived items alone, and reads back what it wrote.
+func TestRemovalRecordHoldsWaivedItems(t *testing.T) {
+	home, root := t.TempDir(), "/ws"
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	want := []Waived{
+		{Check: "repository", Evidence: "app: local tags: tag v1", Paths: []string{"app"}},
+		{Check: "outside", Evidence: "files outside every repository: notes.txt"},
+	}
+	if _, err := WriteRemoval(home, root, Removal{Instance: "inst", RemovedAt: now, Waived: want}); err != nil {
+		t.Fatalf("a record of waived items alone: %v", err)
+	}
+	recs, err := Removals(home, root, now, "")
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("records %+v, %v; want one", recs, err)
+	}
+	got := recs[0].Waived
+	if len(got) != 2 || got[0].Check != "repository" || got[0].Paths[0] != "app" || got[1].Evidence != want[1].Evidence || len(got[1].Paths) != 0 {
+		t.Errorf("waived = %+v, want %+v", got, want)
+	}
+}

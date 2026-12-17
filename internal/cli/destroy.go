@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -249,6 +250,97 @@ func destroyCommand(cmd *cobra.Command, args []string) error {
 	return fmt.Errorf("internal error: unhandled cwd class %s", class.Class)
 }
 
+// destroyForceScanDeadline bounds a forced destroy's whole scan: the
+// repositories' reads, the linked worktrees' and what the removal rule's
+// verdict reads. It starts from the pass's budget for one unit. A variable so
+// a test can shorten it.
+var destroyForceScanDeadline = passDeadline
+
+// forcedScanCheck is the check name a forced destroy waives a scan that
+// couldn't finish under: the scan isn't one of the removal rule's checks, so
+// it has a name of its own beside theirs.
+const forcedScanCheck = "scan"
+
+// destroyScanResult is what a destroy's scan of one instance found.
+type destroyScanResult struct {
+	scan     workspace.InstanceScan
+	findings []workspace.RepoScan
+	// judging is the set of linked worktrees the scan judged; nil when the
+	// scan didn't finish in time to hand it back.
+	judging *destroyWorktrees
+	err     error
+}
+
+// runDestroyScan scans the instance at instanceDir for unpushed work and
+// reads its linked worktrees. Unforced, it runs on the caller's ctx and the
+// worktrees are the ones destroy will remove. Forced, it builds its own set
+// of worktrees to judge and runs everything under ctx's deadline: every git
+// call the scan makes is started on ctx, whatever the scan passes, and a scan
+// still running at the deadline is given up on, with its error saying so.
+func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, instanceDir string, worktrees *destroyWorktrees, releases release.Set, force bool) destroyScanResult {
+	run := func() destroyScanResult {
+		res := destroyScanResult{judging: worktrees}
+		gitCmd := workspace.GitCommandFunc(scanEnv.ScanCommand)
+		fetch := workspace.RemoteFetchFunc(scanEnv.ScanFetch)
+		walkOf := func(w workspace.RepositoryWalkFunc) workspace.RepositoryWalkFunc { return w }
+		if force {
+			// A forced destroy's own worktrees read nothing; a second set,
+			// read as an unforced destroy reads them, is what the scan judges.
+			res.judging = newDestroyWorktrees(ctx, workspaceRoot, instanceDir, false)
+			gitCmd = func(_ context.Context, dir string, env []string, args ...string) (*exec.Cmd, error) {
+				return scanEnv.ScanCommand(ctx, dir, env, args...)
+			}
+			fetch = func(_ context.Context, dir, remote string, ids []string) (string, error) {
+				return scanEnv.ScanFetch(ctx, dir, remote, ids)
+			}
+			walkOf = func(w workspace.RepositoryWalkFunc) workspace.RepositoryWalkFunc {
+				return func(_ context.Context, dir string) []workspace.WalkedRepository { return w(ctx, dir) }
+			}
+		}
+		scan, err := workspace.ScanInstance(instanceDir,
+			workspace.WithReleases(releases),
+			workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
+			// Each linked worktree is read once, through its repository's
+			// worktree list, as cleanup reads it: read again as a repository
+			// of its own, a detached HEAD a release lets go would still be
+			// listed as unpushed work under the worktree's own name.
+			workspace.WithRepositoryWalk(walkOf(cleanupScanWalk(destroyScanWalk(scanEnv), res.judging.found))),
+			workspace.WithGitCommand(gitCmd),
+			workspace.WithRemoteFetch(fetch))
+		res.scan = scan
+		if err != nil {
+			res.err = fmt.Errorf("scanning instance for unpushed work: %w", err)
+			return res
+		}
+		res.findings, res.err = res.judging.scan(ctx)
+		if res.err == nil && force && ctx.Err() != nil {
+			// A call the deadline killed reads as a repository the scan
+			// couldn't read, not as an error: the scan as a whole still
+			// didn't finish.
+			res.err = fmt.Errorf("the scan hit its deadline of %s", destroyForceScanDeadline)
+		}
+		return res
+	}
+	if !force {
+		return run()
+	}
+	done := make(chan destroyScanResult, 1)
+	go func() { done <- run() }()
+	select {
+	case res := <-done:
+		return res
+	case <-ctx.Done():
+		// Whatever the scan is waiting on, it doesn't hold the destroy.
+		// Its worktrees are closed once it returns.
+		go func() {
+			if res := <-done; res.judging != nil && res.judging != worktrees {
+				res.judging.close()
+			}
+		}()
+		return destroyScanResult{err: fmt.Errorf("the scan hit its deadline of %s: %w", destroyForceScanDeadline, ctx.Err())}
+	}
+}
+
 // runDestroyInstance destroys a single instance directory. Used for:
 //   - destroy from inside an instance (writes landing path = workspace root)
 //   - destroy by name from workspace root (no landing path written)
@@ -300,15 +392,17 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	worktrees := newDestroyWorktrees(ctx, workspaceRoot, instanceDir, force)
 	defer worktrees.close()
 
-	// What the instance's releases let go, for the removal record written
-	// right before the directory is removed. A forced destroy reads
-	// nothing, so it lets go of nothing by a release either.
+	// What the instance's releases let go and what a forced destroy waives,
+	// for the removal record written right before the directory is removed.
+	// A forced destroy runs the same scan and verdict, so what --force lets
+	// go is listed and recorded, but it refuses on none of it.
 	var (
 		created      time.Time
 		released     []clidoc.Released
 		releasedRels []release.Release
+		waived       []release.Waived
 	)
-	if !force {
+	{
 		// The scan starts git only through the removal pass's command
 		// builder, from its own removal environment: the filtered PATH, the
 		// fixed environment and overrides, and the configuration check again
@@ -324,6 +418,15 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		// repository is read with its own status.
 		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 		defer scanEnv.Close()
+		// A forced destroy runs the whole scan under one deadline: a git
+		// call that hangs (a held lock, a stuck filesystem, a remote that
+		// never answers) must not keep --force from removing the instance.
+		scanCtx := ctx
+		if force {
+			var cancel context.CancelFunc
+			scanCtx, cancel = context.WithTimeout(ctx, destroyForceScanDeadline)
+			defer cancel()
+		}
 		// The instance's releases, read once under the lock and bound to
 		// the creation time its state records. One that can't be read is
 		// no release, so the scan lists what it finds.
@@ -332,51 +435,65 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			created = c
 			releases = release.Load(userHomeDir(), workspaceRoot, filepath.Base(instanceDir), created)
 		}
-		scan, err := workspace.ScanInstance(instanceDir,
-			workspace.WithReleases(releases),
-			workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
-			// Each linked worktree is read once, through its repository's
-			// worktree list, as cleanup reads it: read again as a repository
-			// of its own, a detached HEAD a release lets go would still be
-			// listed as unpushed work under the worktree's own name.
-			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(scanEnv), worktrees.found)),
-			workspace.WithGitCommand(scanEnv.ScanCommand),
-			workspace.WithRemoteFetch(scanEnv.ScanFetch))
-		if err != nil {
-			return fmt.Errorf("scanning instance for unpushed work: %w", err)
+		res := runDestroyScan(scanCtx, scanEnv, workspaceRoot, instanceDir, worktrees, releases, force)
+		judging := res.judging
+		if judging != nil && judging != worktrees {
+			defer judging.close()
 		}
-		findings, err := worktrees.scan(ctx)
-		if err != nil {
-			return err
+		scan, findings, scanErr := res.scan, res.findings, res.err
+		if scanErr != nil && !force {
+			return scanErr
 		}
+		if scanErr != nil {
+			// --force removes what it can't read too. It can't list it, so
+			// it waives the scan itself, and the rule's own keeps with it.
+			fmt.Fprintf(cmd.ErrOrStderr(), "niwa: warning: the scan of instance %s couldn't finish, so --force removes it without listing what it lets go\n",
+				removal.ScrubEvidence(filepath.Base(instanceDir), 80))
+			var judged []string
+			if judging != nil {
+				judged = judgedWorktreePaths(judging.found)
+			}
+			// The rule gets its own budget: the scan's deadline may be spent.
+			verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, created, releases, judged)
+			released, releasedRels = handReleased(workspace.InstanceScan{}, verdict)
+			waived = newHandRefusal(filepath.Base(instanceDir), workspace.InstanceScan{}, verdict).waived()
+			waived = append(waived, release.Waived{
+				Check:    forcedScanCheck,
+				Evidence: removal.ScrubEvidence(scanErr.Error(), 400),
+			})
+		} else {
+			// The removal rule's checks that reap makes of the same instance
+			// and the scan doesn't: a local tag, an ignored file the
+			// workspace marks unique, a file outside every repository, an
+			// edit an index flag hides, a review clone's own commit. The
+			// scan's findings and the rule's keeps are one refusal.
+			verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, created, releases, judgedWorktreePaths(judging.found))
 
-		// The removal rule's checks that reap makes of the same instance and
-		// the scan doesn't: a local tag, an ignored file the workspace marks
-		// unique, a file outside every repository, an edit an index flag
-		// hides, a review clone's own commit. The scan's findings and the
-		// rule's keeps are one refusal.
-		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, created, releases, judgedWorktreePaths(worktrees.found))
+			// A released item is let go by the scan or by the rule's
+			// repository check, each once.
+			released, releasedRels = handReleased(scan, verdict)
 
-		// A released item is let go by the scan or by the rule's repository
-		// check, each once.
-		released, releasedRels = handReleased(scan, verdict)
-
-		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
-			withWorktrees(findings, worktrees.listed).
-			withWaiver(fmt.Sprintf("--force destroys the instance anyway and deletes this work; from the workspace root: niwa destroy --force %s", filepath.Base(instanceDir)))
-		if !refusal.empty() {
-			// Mark the untracked files the person's own git status doesn't
-			// show, and where that can't be checked, why. It reads only,
-			// and changes nothing the scan counts.
-			marked := []workspace.InstanceScan{refusal.scan}
-			markDestroyHidden(ctx, scanEnv, marked)
-			refusal.scan = marked[0]
-			// Released items ("lets go" lines) are reported, and their
-			// removal record written, only when the destroy goes ahead: a
-			// refused destroy lets nothing go.
-			// Held work is never confirmed past by typing the instance name:
-			// the refusal names what keeps it, and the next step for each.
-			return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+			refusal := newHandRefusal(scan.InstanceName, scan, verdict).
+				withWorktrees(findings, judging.listed).
+				withWaiver(fmt.Sprintf("--force destroys the instance anyway and deletes this work; from the workspace root: niwa destroy --force %s", filepath.Base(instanceDir)))
+			if !refusal.empty() {
+				if force {
+					waived = refusal.waived()
+				} else {
+					// Mark the untracked files the person's own git status
+					// doesn't show, and where that can't be checked, why. It
+					// reads only, and changes nothing the scan counts.
+					marked := []workspace.InstanceScan{refusal.scan}
+					markDestroyHidden(ctx, scanEnv, marked)
+					refusal.scan = marked[0]
+					// Released items ("lets go" lines) are reported, and their
+					// removal record written, only when the destroy goes
+					// ahead: a refused destroy lets nothing go. Held work is
+					// never confirmed past by typing the instance name: the
+					// refusal names what keeps it, and the next step for each.
+					return &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
+				}
+			}
 		}
 		for _, r := range released {
 			fmt.Fprintln(cmd.ErrOrStderr(), cleanupReleasedLine("lets go", r))
@@ -409,15 +526,16 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// failed before it began. Otherwise it stays, since released work may
 	// already be gone.
 	var record string
-	if len(releasedRels) > 0 {
-		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels)
+	if len(releasedRels) > 0 || len(waived) > 0 {
+		name, err := writeInstanceRemovalRecord(workspaceRoot, instanceDir, created, releasedRels, waived)
 		if err != nil {
 			return &releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(instanceDir), Word: removalRecordUnwritten,
-				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the instance was kept with nothing removed: %v", err),
+				Detail: fmt.Sprintf("the removal record of the released and waived items couldn't be written, so the instance was kept with nothing removed: %v", err),
 			}
 		}
 		record = name
+		printWaived(cmd.ErrOrStderr(), waived)
 	}
 	worktreesDue := len(worktrees.toRemove()) > 0
 

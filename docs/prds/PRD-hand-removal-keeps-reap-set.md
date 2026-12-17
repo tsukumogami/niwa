@@ -443,7 +443,10 @@ Releases, sessions and the rest:
 
 - Removing a worktree, by command, by the session-end hook or as the
   rollback of a failed setup; that is separate work in flight, and this
-  feature doesn't change worktree removal.
+  feature doesn't change worktree removal. It does change how reap judges
+  an instance that holds linked worktrees: reap counts each one as a
+  repository, as destroy and cleanup do, so an instance whose only extra
+  content is a clean linked worktree is removed rather than kept.
 - How a release by proof is checked and recorded, and releasing anything
   but a branch or detached HEAD (a tag, a file).
 - Splitting a refusal into "held" and "couldn't check", and how reap

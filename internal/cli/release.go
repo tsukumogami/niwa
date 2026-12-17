@@ -213,6 +213,7 @@ type releaseLogRemoval struct {
 	RemovedAt string           `json:"removed_at"`
 	Instance  string           `json:"instance"`
 	Released  []releaseLogItem `json:"released"`
+	Waived    []clidoc.Waived  `json:"waived,omitempty"`
 }
 
 // releaseLogDoc is the niwa.release.log/v1 document, newest removal first.
@@ -918,6 +919,20 @@ func releaseLogDocument(recs []release.Removal) releaseLogDoc {
 				continue
 			}
 			rec.Released = append(rec.Released, releaseLogItem{Released: entry, ReleasedBy: cleanOrEmpty(rel.ReleasedBy.Kind)})
+		}
+		for _, w := range r.Waived {
+			check, ok1 := clidoc.Clean(w.Check)
+			evidence, ok2 := clidoc.Clean(w.Evidence)
+			if !ok1 || !ok2 {
+				continue
+			}
+			entry := clidoc.Waived{Check: check, Evidence: evidence}
+			for _, p := range w.Paths {
+				if v, ok := clidoc.Clean(p); ok {
+					entry.Paths = append(entry.Paths, v)
+				}
+			}
+			rec.Waived = append(rec.Waived, entry)
 		}
 		doc.Removals = append(doc.Removals, rec)
 	}

@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ type handRefusal struct {
 	worktrees []workspace.RepoScan
 	listed    map[string][]string
 
+	// letGo is a line for each released item the removal would have let go,
+	// printed so the person sees a release isn't what keeps the instance.
+	letGo []string
+
 	// waiver is the line that names the waiver, printed only at a terminal.
 	// Empty prints none.
 	waiver string
@@ -51,6 +56,15 @@ func newHandRefusal(name string, scan workspace.InstanceScan, v removal.Verdict)
 // withWorktrees adds the worktrees' part of an unforced destroy's scan.
 func (r *handRefusal) withWorktrees(findings []workspace.RepoScan, listed map[string][]string) *handRefusal {
 	r.worktrees, r.listed = findings, listed
+	return r
+}
+
+// withReleased adds a line for each released item that is not what keeps
+// the instance, in the words of the "would let go" line.
+func (r *handRefusal) withReleased(released []clidoc.Released) *handRefusal {
+	for _, d := range released {
+		r.letGo = append(r.letGo, cleanupReleasedLine("would let go", d))
+	}
 	return r
 }
 
@@ -156,6 +170,10 @@ func (r *handRefusal) Text(tty bool) string {
 			b.WriteString(note)
 		}
 	}
+	for _, line := range r.letGo {
+		b.WriteString("\n")
+		b.WriteString(line)
+	}
 	if steps := r.nextSteps(); len(steps) > 0 {
 		b.WriteString("\nnext steps:")
 		for _, s := range steps {
@@ -192,6 +210,49 @@ func (r *handRefusal) JSON() []clidoc.Loss {
 		losses = append(losses, loss)
 	}
 	return losses
+}
+
+// waived is every item the refusal names, as the entries a forced removal
+// records and prints: one for each check that kept the instance, under its
+// check name, then one for each finding of the scan, under the repository
+// check, with the repository it was found in as its path. The evidence is
+// scrubbed and bounded as the refusal's lines are, so a printed line and the
+// record say the same.
+func (r *handRefusal) waived() []release.Waived {
+	var out []release.Waived
+	for _, c := range r.verdict.Checks {
+		w := release.Waived{Check: string(c.Name), Evidence: removal.ScrubEvidence(c.Evidence, 400)}
+		for _, p := range c.Paths {
+			if v, ok := clidoc.Clean(p); ok {
+				w.Paths = append(w.Paths, v)
+			}
+		}
+		out = append(out, w)
+	}
+	for _, repo := range append(append([]workspace.RepoScan(nil), r.scan.Repos...), r.worktrees...) {
+		var lines []string
+		if repo.Skipped != "" {
+			lines = append(lines, repo.Name+": "+repo.Skipped)
+		}
+		lines = append(lines, workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: repo.Name, Losses: repo.Losses}}}.LossLines()...)
+		for _, line := range lines {
+			w := release.Waived{Check: string(removal.CheckRepository), Evidence: removal.ScrubEvidence(line, 400)}
+			if v, ok := clidoc.Clean(repo.Name); ok {
+				w.Paths = []string{v}
+			}
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// printWaived prints one line for each item a forced removal let go,
+// "waived <check> check: <evidence>", the words of the kept line with the
+// check's name after "waived".
+func printWaived(w io.Writer, items []release.Waived) {
+	for _, it := range items {
+		fmt.Fprintf(w, "waived %s\n", keptCheckLine(removal.Check{Name: removal.CheckName(it.Check), Evidence: it.Evidence}))
+	}
 }
 
 // handRefusalError is the error a hand removal returns for a refusal. Its

@@ -140,14 +140,16 @@ func writeRemovalRecord(root string, r release.Removal, path string) (string, er
 
 // writeInstanceRemovalRecord is the record write cleanup and destroy make
 // for the instance at dir before their first removal: the record of
-// released, stamped with the time of the write, through writeRemovalRecord.
-func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release) (string, error) {
+// released and waived, stamped with the time of the write, through
+// writeRemovalRecord.
+func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release, waived []release.Waived) (string, error) {
 	return writeRemovalRecord(root, release.Removal{
 		Instance:      filepath.Base(dir),
 		Created:       created,
 		WorkspaceRoot: root,
 		RemovedAt:     time.Now(),
 		Released:      released,
+		Waived:        waived,
 	}, dir)
 }
 
