@@ -37,17 +37,23 @@ own:
 - **Two inputs, each opt-in on its own.** A workspace may configure a needs
   read (a `needs` command under `[session.answers]`) and may set
   `final_say = true` on the `mode` table. Each replaces niwa's own record for
-  its input only; a workspace with neither behaves exactly as today. niwa's
-  Go code and messages never name koto.
+  its input only. A workspace with neither keeps today's inputs, but the
+  doubt rows below change for every workspace (see Decision 4). niwa's Go
+  code and messages never name koto.
 - **Three question cases from the needs read.** The read lists the session's
   open needs, each with identity, kind, blocking true or false, and a dialog
   tag (the exact text `[need <identity>]`). niwa looks for each tag as an
   exact substring of the dialog's text: no listed tag found is `untagged`
   (moves), only non-blocking tags is `non-blocking` (moves), any blocking tag
-  is `blocking` (stands, reason `blocking-need`). A permission prompt is
-  `blocking` only when one of its pending calls carries a blocking tag. Every
+  is `blocking` (stands, reason `blocking-need`). On a permission prompt only
+  the pending calls to the question tool are matched; the text of any other
+  pending call (a shell command, a file edit) is never read for tags. Every
   decision line where the read is connected carries `case`, with
   `unreadable` when the read couldn't be used.
+- **The act moves what the record says it would.** A session holding a niwa
+  wait record and standing on a `non-blocking` or `untagged` question dialog
+  records `would-act`, so retask's hold check has to admit it on an armed
+  host rather than refuse it as held for a person (Decision 5).
 - **Mode final say.** Where `final_say` is set, the `mode` answer is the mode
   in both directions, asked before the `interactive` row. The request carries
   niwa's recorded mode, who set it, when, and the dispatch lease's end. An
@@ -78,14 +84,17 @@ effect on the session that raised it names that need, and a question tool call
 (or any call waiting on a person for a named need) doesn't end that wait. The
 mode, its dispatch lease (900 seconds for a session dispatched interactive),
 hand-set precedence and an agent's own switch to auto are the mode source's
-rules. Both are dependencies, not parts of this design.
+rules. Both are dependencies, not parts of this design. The blocking mark and
+its read are tracked in koto#1013.
 
 ## Decision Drivers
 
 - **Doubt never moves a session.** Every input that can't be established
   yields `cant-tell`, never a path to `act`.
-- **No change without opt-in.** A workspace that configures neither input
-  sees identical decisions, command calls and order.
+- **New inputs only by opt-in.** A workspace that configures neither input
+  gets no new command calls and no new rows. The one change it does see is
+  deliberate: answer failures and authority refusals record `cant-tell`
+  instead of `leave` (Decision 4).
 - **Tool independence.** niwa defines the documents it reads; a workspace
   adapter fits them. niwa doesn't link to, shell out to by name, or mention
   koto.
@@ -126,8 +135,13 @@ time. `Decide` gets a new row, `blocking-need`, which takes the place of
 `held` when the needs fact is present. The `interactive` row reads the
 effective mode. The act's pre-stop and pre-wake hooks call the same gatherer
 and the same `Decide`, so the pass and the act can't read different inputs.
-Unreadable inputs reach the existing unreadable-facts rows first and record
-`cant-tell`.
+An unreadable mode reaches the existing unreadable-facts rows first and
+records `cant-tell`. An unreadable needs read is checked later, at the row
+where `blocking-need` sits, after `interactive`: a session that reads
+interactive is left as `interactive` even while the needs read is broken, and
+only a session that would otherwise go on to `blocking-need` records
+`cant-tell` with `needs-unreadable`. The needs read is skipped altogether
+when the mode already reads interactive.
 
 #### Alternatives Considered
 
@@ -151,21 +165,43 @@ dialog on screen to the need it asks.
 Key assumptions:
 
 - The observer can read the dialog's text: a question dialog's question, and
-  the input text of each pending call on a permission prompt. The classifier
-  already reads the transcript tail these come from.
+  the input of each pending question-tool call on a permission prompt. The
+  classifier already reads the transcript tail these come from.
 
 #### Chosen: niwa reads a needs list and matches tags itself
 
-The `needs` command prints one JSON document. niwa reads `v` (only `1` is
-known) and `needs`, an array of `{identity, need_kind, blocking, dialog_tag}`.
-Every other key is ignored. That is the shape the blocking-mark work's read
-prints, so a workspace using it can name that command directly, and niwa's
-code still only knows its own documented shape. niwa looks for each entry's
-`dialog_tag` as an exact substring of the dialog text. Any blocking tag found
-makes the case `blocking`; only non-blocking tags makes it `non-blocking`;
-nothing found, including an empty list, makes it `untagged`. A document that
-fails to parse, has an unknown `v`, or has a malformed entry is unreadable,
-never an empty list.
+The `needs` command gets its request the way every `[session.answers]`
+command does, as one JSON document on standard input, carrying the same
+`session_id` (the harness session id) and `dispatch_id` the other questions
+carry, with `question` set to `needs`. It prints one JSON
+document. niwa reads `v` (only `1` is known), `session`, and `needs`, an
+array of `{identity, need_kind, blocking, dialog_tag}`. Every other key is
+ignored.
+
+That is the shape the blocking-mark work's read prints, but that read takes
+its session as an argument, not on standard input, so a workspace needs a
+small wrapper as its `needs` command. The wrapper reads `session_id` from the
+request and runs `koto wait show --harness-session <session_id> --format v1`.
+The guide gives the wrapper as a worked example; niwa's code still knows only
+its own documented shape.
+
+niwa checks the document before it uses it:
+
+- `session` must name the session asked about; a document for another
+  session reads as unreadable.
+- Each entry's `dialog_tag` must be exactly `[need <identity>]` for that
+  entry's own `identity`. An empty tag, or one naming another identity, makes
+  the document unreadable. It is never matched.
+- A document that fails to parse, has an unknown `v`, or has a malformed
+  entry is unreadable, never an empty list.
+
+niwa then looks for each entry's `dialog_tag` as an exact substring of the
+dialog text. On a question dialog that is the question. On a permission
+prompt it is only the input of pending calls to the question tool. The input
+of any other pending call is text the agent writes freely (a shell command, a
+file's contents), so it is never matched. Any blocking tag found makes the
+case `blocking`; only non-blocking tags makes it `non-blocking`; nothing
+found, including an empty list, makes it `untagged`.
 
 #### Alternatives Considered
 
@@ -189,9 +225,12 @@ Key assumptions:
 
 #### Chosen: A second start time, `auto_since`
 
-The unstick store keeps `auto_since` per session: the mode answer's `since`
-where `final_say` is set, or the time niwa's own mode record last changed to
-auto. The `too-soon` row measures from the later of `first_seen` and
+The unstick store keeps `auto_since` per session. Where `final_say` is set it
+is the mode answer's `since`. Where niwa's own record decides, it comes from
+the record the mode was read from: the session state's `mode.set_at` when
+that mode is set and reads auto (a person's or the agent's change through
+`niwa mode`), and otherwise the launch record's dispatch time, since a mode
+taken from the launch record never changes after launch. The `too-soon` row measures from the later of `first_seen` and
 `auto_since`. A `since` in the future reads as now. The act stores the `since`
 its decision used, and each hook refuses with `mode-changed` when the fresh
 answer's `since` is later.
@@ -213,14 +252,27 @@ record `leave`, and retask's unreadable hold record reads as `held`.
 
 #### Chosen: Edit the rows in `decisionReasons`
 
-Those four words move to `cant-tell`, and retask's unreadable hold record gets
-its own word, `hold-unreadable`, also `cant-tell`. Four new words are added:
+Those four words move to `cant-tell`, and retask's unreadable hold record
+takes the observer's existing word for an unreadable wait record,
+`hold-unreadable`, which is already `cant-tell`. Four new words are added:
 `needs-unreadable`, `mode-changed` and `case-changed` (all `cant-tell`) and
 `blocking-need` (`leave`). `refusalDecision` already takes both the pass's and
 the act's decision from these rows, so one edit changes both. `disarmed`
 stays `leave`. Attempts are counted only when a wake is delivered, and a
 refusal never reaches the store writes a stop makes. So nothing about
 attempts or kept state changes.
+
+This change reaches every workspace, whether or not it configures either new
+input, and it's deliberate. A workspace whose answer commands fail, time out
+or answer undecided today records `leave` for those sessions; after this
+change it records `cant-tell` for them. The decision itself doesn't change:
+both leave the session standing, count no attempt and ask again next pass.
+What changes is the record, the summary's counts by decision, and an alert
+route filtering on `leave`. The same holds for `no-authority`. On an armed
+host, a session whose authority gives the unstick point to its dispatcher or
+to a person is refused by the act's authority check on every pass, so it
+records `cant-tell` on every pass, not `leave`. Its line names
+`no-authority`, so a reader can tell it apart from a broken command.
 
 The parent-gone path's `question_owner` answers use the same failure words.
 Its lines record only and send nothing. It moves with the table, and the
@@ -234,25 +286,86 @@ guide says so.
   three words to keep a recording-only path's answer unchanged. The record
   is more honest with them at `cant-tell` too.
 
+### Decision 5: How the three-way rule meets retask's hold check
+
+Resolved inline.
+
+With the needs read connected, a session that holds a niwa wait record
+(`niwa wait set`) and stands on a `non-blocking` or `untagged` question dialog
+records `would-act`. On an armed host that `act` would go through retask, and
+retask's hold check (`checkHold` in `internal/cli/retask_hold.go`) refuses any
+session with a readable hold as `held-for-person`. The one exception is
+`AdmitHeldPrompt`, which the observer sets only for permission prompts
+(`internal/cli/observe_unstick.go`). It admits the hold only when no open call
+is a question-tool call. So the act would refuse exactly the dialogs the
+record says it would move, and the record would overstate what an armed host
+does.
+
+Key assumptions:
+
+- The hold record's purpose under the blocking-mark work is the same as the
+  wait it mirrors: to keep a person's question standing. A question that the
+  needs read says isn't blocking isn't what the hold protects.
+
+#### Chosen: Admit a held session for a dialog that isn't a blocking need
+
+`retaskCaller.AdmitHeldPrompt` (a bool) becomes `AdmitHeld`, a function the
+caller supplies. retask calls it with the open calls it read before the stop
+and again after it. A nil function keeps today's refusal for every readable
+hold, so `niwa retask` from the command line and `niwa watch` are unchanged.
+
+The observer passes one function for both classes:
+
+- On a permission prompt with no needs read configured, it is today's rule:
+  admit when no open call is a question-tool call.
+- With the needs read configured, on a permission prompt or a question
+  dialog, it reads the needs again (the same read the hook's `check` already
+  made for `case-changed`). It admits when every open question-tool call
+  matches as `non-blocking` or `untagged`. It refuses when any matches
+  `blocking`. When the read is unreadable, or the open calls can't be read,
+  it refuses with `hold-unreadable`.
+- On a question dialog with no needs read configured, it is nil. Without the
+  read, niwa's wait record is the only thing that marks a question as wanted,
+  so the hold still refuses, as it does today, and the pass records `held`
+  before it ever asks.
+
+An unreadable hold record still refuses whatever the function says. Its
+reason becomes `hold-unreadable` (`cant-tell`), as Decision 4 sets.
+
+#### Alternatives Considered
+
+- **Let the record say `held` whenever a wait record exists.** That keeps
+  retask as it is, but it brings back the shield the three-way rule exists to
+  remove. The record and the act would agree only by giving up the rule.
+- **Clear the session's hold before the act.** niwa would be writing to a
+  record the session owns, and a hold set for a different, blocking question
+  would be lost.
+
 ## Decision Outcome
 
-The four choices fit together as one change to the observer's inputs and
-table. Nothing is added around them. Both workspace inputs become facts that
+The five choices fit together as one change to the observer's inputs and
+table, plus the one retask change that lets an armed act do what the record
+says. Both workspace inputs become facts that
 are read before the table runs, which is what lets them move sessions as well
 as hold them back. The needs read is data, and niwa matches it itself, so
 each line's `case` shows exactly what niwa saw. The dialog wait gains a
 second start time, so a lease is never followed by an immediate move. Every
 doubt, whether from a workspace command or from niwa's own checks, goes
 through the existing unreadable-facts and refusal rows to `cant-tell`. A
-workspace that configures neither input reads exactly the facts it reads
-today, so its decisions and command calls are unchanged.
+workspace that configures neither input reads the same facts and makes the
+same command calls as today. The only difference it sees is that answer
+failures and `no-authority` record `cant-tell` where they recorded `leave`.
 
-Acting is untouched. The armed marker, its person-placement rule, the daily
-re-check and the ledger check all stay as they are. When the owner later arms
-a host whose record has passed `niwa observe summary`'s accuracy check, the
-same table decides, and `act` lines become stops and wakes through retask as
-they do today. A permission prompt that an in-session decline missed is one
-of those `act` lines, reached after the same 10-minute wait.
+Acting stays off, and the conditions for switching it on don't change: the
+armed marker, its person-placement rule, the daily re-check and the ledger
+check all stay as they are. What an armed host does changes in one place.
+retask's hold check admits a held session whose open question is not a
+blocking need (Decision 5), so a would-act line for such a session becomes a
+stop and wake rather than a `held-for-person` refusal. When the owner arms a
+host whose record has passed `niwa observe summary`'s accuracy check, the
+same table decides and `act` lines become stops and wakes through retask. A
+permission prompt that an in-session decline missed is one of those `act`
+lines, reached after the same 10-minute wait.
 
 ### Owner question: coordinators without a sandbox on an armed host
 
@@ -279,28 +392,33 @@ depend on the answer: either way, arming stays the owner's step.
 
 ### Overview
 
-Three places in `internal/observe` change, plus one in `internal/cli`:
+Three places in `internal/observe` change, plus two in `internal/cli`:
 
 - the fact gatherer, which feeds `Decide` the effective mode and the needs
   fact;
 - `Decide` and its reason table, which take the new row and the changed rows;
 - the unstick store, which keeps `auto_since`;
 - the workspace-answers contract in `internal/cli/answers.go`, which gains the
-  `needs` command, `final_say`, and the new request and answer fields.
+  `needs` command, `final_say`, and the new request and answer fields;
+- retask's hold check in `internal/cli/retask_hold.go` and `retask.go`, which
+  admits a held session through a caller-supplied function.
 
-The act path reuses all four through the hooks it already has.
+The act path reuses the first four through the hooks it already has.
 
 ### Components
 
 - **Needs reader** (`internal/cli/answers.go`, new `needs` table). Runs the
   configured command with today's fixed environment and per-command time
-  limit, passing the session identity and harness session id in the request.
-  It parses the v1 document into `observe.Needs`. Any failure becomes
+  limit, sending the request on standard input as the other answer commands
+  get theirs. It parses the v1 document into `observe.Needs`. It checks that
+  `session` names the session asked about and that every `dialog_tag` is
+  `[need <identity>]` for its own entry. Any failure becomes
   `Needs{Unreadable: true, Why: needs-unreadable}`.
 - **Tag matcher** (`internal/observe/needs.go`, new). A pure function from
-  dialog text (or a prompt's pending-call texts) and `Needs` to a case:
-  `untagged`, `non-blocking` or `blocking`. Exact substring match, with no
-  normalization.
+  dialog text and `Needs` to a case: `untagged`, `non-blocking` or
+  `blocking`. The dialog text is a question dialog's question, or the inputs
+  of a prompt's pending question-tool calls and no other call's. Exact
+  substring match, with no normalization.
 - **Mode source** (`internal/cli/answers.go`, `mode` table). With
   `final_say = true`, it is asked in the fact gatherer rather than in the
   post-decision gate. The request adds `starting_value` (`mode`, `set_by`,
@@ -311,9 +429,10 @@ The act path reuses all four through the hooks it already has.
   needs reader and the mode source when they're configured, and fills
   `Facts.Needs`, `Facts.Mode` and `Facts.AutoSince`.
 - **Decision table** (`internal/observe/decide.go`).
-  - The unreadable-facts rows gain `needs-unreadable`.
-  - Where `Facts.Needs` is present, the `held` row becomes `blocking-need`,
-    which applies when the case is `blocking`.
+  - Where `Facts.Needs` is present, the `held` row becomes two rows after
+    `interactive`: `needs-unreadable` (`cant-tell`) when the read couldn't be
+    used, then `blocking-need` (`leave`) when the case is `blocking`. An
+    interactive session never reaches either.
   - `too-soon` measures from `max(FirstSeen, AutoSince)`.
   - `decisionReasons` gains the new words and moves the changed ones to
     `cant-tell`.
@@ -324,7 +443,15 @@ The act path reuses all four through the hooks it already has.
   refusals: `mode-changed` when the fresh `since` is later than the stored
   one, and `case-changed` when the fresh case differs from the decided one.
   Each check fetches the needs read once, alongside the facts it already
-  re-reads.
+  re-reads. The caller sets `AdmitHeld` (below) for both dialog classes.
+- **Retask hold admission** (`internal/cli/retask.go`, `retask_hold.go`).
+  `retaskCaller.AdmitHeldPrompt bool` becomes
+  `AdmitHeld func(open []sources.PendingCall) bool`. `checkHoldUnder` calls
+  it with the open calls it reads before the stop and after it, in place of
+  `heldPromptAdmissible`. A nil function refuses every readable hold, as the
+  command line and `niwa watch` do today. The observer's function applies
+  Decision 5's three cases. An unreadable hold record refuses with
+  `hold-unreadable` before the function is consulted.
 - **Decision line** (`internal/observe/render.go`). Adds `case` when the needs
   fact is present, and `mode_source` (`niwa` or `workspace`) when
   `final_say` is set. Both fields are additive.
@@ -340,9 +467,14 @@ command = "<workspace command>"
 final_say = true
 ```
 
+The `needs` command reads the request on standard input. A workspace using
+the blocking-mark read points it at a wrapper that takes `session_id` from the
+request and runs `koto wait show --harness-session <session_id> --format v1`.
+That read prints:
+
 ```json
-{"v": 1, "needs": [{"identity": "n-12", "need_kind": "question",
-  "blocking": true, "dialog_tag": "[need n-12]"}]}
+{"v": 1, "session": "<session>", "needs": [{"identity": "n-12",
+  "need_kind": "question", "blocking": true, "dialog_tag": "[need n-12]"}]}
 ```
 
 The mode request adds the following object, and an `auto` answer adds `"since":
@@ -363,8 +495,9 @@ Each pass, for a session on a dialog:
 3. The tag matcher sets the case.
 4. `Decide` walks the table.
 5. The decision line is written with `case` and `mode_source`.
-6. On an armed host an `act` starts retask, whose pre-stop and pre-wake hooks
-   repeat steps 2-4 and refuse on `mode-changed` or `case-changed`.
+6. On an armed host an `act` starts retask. Its pre-stop and pre-wake hooks
+   repeat steps 2-4 and refuse on `mode-changed` or `case-changed`. Its hold
+   check admits a held session through the observer's `AdmitHeld`.
 
 On an unarmed host step 6 never runs.
 
@@ -375,7 +508,11 @@ On an unarmed host step 6 never runs.
 Move `answer-failed`, `answer-timeout`, `answer-undecided` and `no-authority`
 to `cant-tell`. Add `hold-unreadable` for retask's unreadable hold record.
 Regenerate the guide table and update the doc comments that call these
-`leave`. This phase stands alone and changes only the record.
+`leave`. This phase stands alone. It changes the record for every workspace,
+opted in or not: sessions behind a failing answer command, or refused by the
+authority check, record `cant-tell` where they recorded `leave`. The decision
+to leave them standing doesn't change. The guide and the release notes say
+so.
 
 ### Phase 2: Mode final say and `auto_since`
 
@@ -386,12 +523,24 @@ timeline and both override directions.
 
 ### Phase 3: Needs read and the three cases
 
-Add the `needs` table, the v1 parser, the tag matcher, the `blocking-need` row,
-`needs-unreadable`, `case` on the line, and the `case-changed` hook refusal.
-Tests cover each case, mixed tags, empty lists, unknown versions, and a
-permission prompt with a tagged pending call.
+Add the `needs` table, the v1 parser with its session and tag checks, the tag
+matcher, the `needs-unreadable` and `blocking-need` rows, `case` on the line,
+and the `case-changed` hook refusal. Tests cover:
 
-### Phase 4: Guide and acting text
+- each case, mixed tags, and empty lists;
+- unknown versions, a mismatched `session`, and empty or wrong tags;
+- a permission prompt with a tagged question-tool call;
+- a blocking tag in a shell call's input, which is ignored;
+- an interactive session with a broken read, which records `interactive`.
+
+### Phase 4: Retask hold admission
+
+Replace `AdmitHeldPrompt` with `AdmitHeld`, and have the observer pass
+Decision 5's function. Tests cover a held session on an untagged, a
+non-blocking and a blocking question dialog, with the read connected and
+without it, and keep today's prompt cases passing unchanged.
+
+### Phase 5: Guide and acting text
 
 Document the new tables and fields in `docs/guides/session-watcher.md`.
 Rewrite the "Don't arm a host…" line as a stated risk, and state what an armed
@@ -404,10 +553,19 @@ workspace configures (`needs` and `mode`), and the text of a standing dialog
 or its pending calls from the session's transcript. All of it comes from the
 workspace or the instance, so none of it is trusted.
 
-- *A session forging a blocking tag in its own dialog.* Leaving a session
-  alone is the safe direction, and a tag only counts when that same session's
-  read lists the need as blocking. So the worst a forged tag can do is keep
-  its own dialog standing.
+- *A session forging a blocking tag to keep a dialog standing.* A tag only
+  counts when the same session's read lists that need as blocking, when the
+  tag is exactly `[need <identity>]` for it, and when it appears in a
+  question dialog's question or a pending question-tool call. Text the agent
+  writes into any other call (a shell command's arguments, a file it edits)
+  is never matched. So an agent can't keep a permission prompt for its own
+  command standing by writing a tag into that command, and the backstop
+  still reaches such prompts. The most a tag can do is keep standing a
+  question that the session's own wait marks as blocking, which is what the
+  rule intends.
+- *A read for the wrong session.* A document whose `session` doesn't name the
+  session asked about is unreadable, so one session's needs never decide
+  another's dialog.
 - *A read that reports every need as blocking.* The effect is the same: the
   session is left alone, and the line's `case` shows the owner why.
 - *Inputs that move a session.* Only three inputs can do that: an `auto` mode
@@ -426,7 +584,10 @@ workspace or the instance, so none of it is trusted.
 
 **Permissions.** Nothing gains a permission. Acting still needs the armed
 marker, the person-placement rule, the daily re-check, retask's own checks
-and the ledger.
+and the ledger. retask's hold check admits more on an armed host: a held
+session whose open question isn't a blocking need. It admits only through
+the observer's function, which refuses on any doubt. The command line and
+`niwa watch` pass none, so they still refuse every readable hold.
 
 **Residual risk on an armed host.** A dispatched session that can write to
 `~/.niwa/` can rewrite the wake ledger or clear its limit history. The
@@ -456,7 +617,10 @@ Only need identities and closed words reach the host's observer log.
   `cant-tell` rather than hidden behind a reason that reads as settled.
 - A person who dispatches interactive and comes back within the lease, plus
   10 minutes, finds their dialog where they left it.
-- Workspaces that configure nothing see no change.
+- Workspaces that configure nothing get no new command calls or rows.
+- On an armed host, what the record says would move is what the act moves:
+  retask no longer refuses a held session over a question the session
+  doesn't mark as blocking.
 
 ### Negative
 
@@ -467,6 +631,11 @@ Only need identities and closed words reach the host's observer log.
 - `cant-tell` lines are more frequent while a workspace command is unhealthy,
   and a session behind one is left standing for as long as it stays broken.
 - The parent-gone path's answer failures also become `cant-tell`.
+- Every workspace's record changes: answer failures and `no-authority` read
+  `cant-tell`. A session whose authority gives the unstick point to its
+  dispatcher or a person reads `cant-tell` on every pass of an armed host.
+- A held session can now be stopped and woken on an armed host. That's
+  correct only as long as the session tags its blocking questions.
 
 ### Mitigations
 
@@ -477,3 +646,7 @@ Only need identities and closed words reach the host's observer log.
 - `cant-tell` reasons name the failing input, and the existing alert route can
   report a session that stays standing.
 - The guide names the parent-gone change, which affects only the record.
+- The guide and release notes name the record change for every workspace,
+  and the line's reason word tells `no-authority` apart from a broken command.
+- Arming stays the owner's per-host step after the accuracy check, so the
+  tagging habit is seen in a week of `case` lines before any act depends on it.
