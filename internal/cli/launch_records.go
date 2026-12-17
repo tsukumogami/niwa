@@ -110,10 +110,10 @@ func validInstanceName(name string) bool {
 }
 
 // dispatchPlace places niwa dispatch's caller for the launch record, so the
-// dispatch mode records who chose it as a later change records its setter.
-// It only records: dispatch's own rules read the walk and the caller key
-// directly and don't change with it. A variable so tests can fix the
-// placement.
+// dispatch mode records who chose it as a later change records its setter,
+// and for --pass-on, which only a person may give. Beyond that, dispatch's
+// own rules read the walk and the caller key directly and don't change with
+// it. A variable so tests can fix the placement.
 var dispatchPlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
 
 // evidenceUnrecordablePlacement is the evidence dispatch records when its

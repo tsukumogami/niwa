@@ -353,6 +353,12 @@ type ShareBound struct {
 // ChangeBounds are the limits CheckBounds holds a change to. Changer is nil
 // for a person, who is bounded by the ceilings and the target's dispatcher
 // only.
+//
+// RightDispatcher bounds a pass-on right the change gives: what the target's
+// dispatcher holds itself, or the root share for a session no other session
+// dispatched. It is read from the dispatcher's held set, never from what the
+// dispatcher only passes on, so the right stays one hop. Only a person gives
+// the right, so the changer's share never bounds it.
 type ChangeBounds struct {
 	Ceiling            []Authority
 	CeilingSource      Layer
@@ -360,6 +366,7 @@ type ChangeBounds struct {
 	LevelCeilingSource Layer
 	Changer            *ShareBound
 	Dispatcher         ShareBound
+	RightDispatcher    ShareBound
 }
 
 // BoundError refuses a change that reaches past one of its bounds. Bound is
@@ -372,19 +379,25 @@ type BoundError struct {
 
 func (e *BoundError) Error() string { return e.Detail }
 
-// CheckBounds refuses the additions and the level move a change would make
-// when they reach past a bound, checking the ceiling first, then the
-// changer's share, then the target's dispatcher's, and reporting the first
-// bound that fails with every offender against it. Only additions and a
-// level wider than the one the session holds are bounded: a removal, and a
-// move to a narrower level, never are. added and move are Delta's.
-func CheckBounds(added []Authority, move *LevelMove, b ChangeBounds) error {
+// CheckBounds refuses the additions, the pass-on right and the level move a
+// change would make when they reach past a bound, checking the ceiling
+// first, then the changer's share, then the target's dispatcher's, and
+// reporting the first bound that fails with every offender against it. Only
+// additions, a right given and a level wider than the one the session holds
+// are bounded: a removal, a right taken away and a move to a narrower level
+// never are. added and move are Delta's, rightAdded PassOnDelta's added.
+//
+// An addition is held to the ceiling, the changer's share and
+// b.Dispatcher; a right given to the ceiling and b.RightDispatcher. A
+// refusal's detail says which of the two each offender is, so a request
+// giving both names the one that failed.
+func CheckBounds(added []Authority, move *LevelMove, rightAdded []Authority, b ChangeBounds) error {
 	var wider *Level
 	if move != nil && move.To < move.From {
 		to := move.To
 		wider = &to
 	}
-	if len(added) == 0 && wider == nil {
+	if len(added) == 0 && wider == nil && len(rightAdded) == 0 {
 		return nil
 	}
 	var lines []string
@@ -396,10 +409,15 @@ func CheckBounds(added []Authority, move *LevelMove, b ChangeBounds) error {
 	if wider != nil && *wider < b.LevelCeiling {
 		lines = append(lines, fmt.Sprintf("level %s is wider than the level ceiling (%s, from %s)", *wider, b.LevelCeiling, b.LevelCeilingSource))
 	}
+	for _, a := range rightAdded {
+		if !containsAuthority(b.Ceiling, a) {
+			lines = append(lines, fmt.Sprintf("the right to pass on %s is outside the grant ceiling (%s, from %s)", a, authorityListOrNone(b.Ceiling), b.CeilingSource))
+		}
+	}
 	if len(lines) > 0 {
 		return &BoundError{Bound: BoundCeiling, Detail: strings.Join(lines, "; ")}
 	}
-	share := func(bound string, s ShareBound) error {
+	share := func(s ShareBound) []string {
 		var lines []string
 		for _, a := range added {
 			if !containsAuthority(s.Held, a) {
@@ -409,17 +427,23 @@ func CheckBounds(added []Authority, move *LevelMove, b ChangeBounds) error {
 		if wider != nil && *wider < s.Level {
 			lines = append(lines, fmt.Sprintf("level %s is wider than %s's level (%s)", *wider, s.Who, s.Level))
 		}
-		if len(lines) > 0 {
-			return &BoundError{Bound: bound, Detail: strings.Join(lines, "; ")}
-		}
-		return nil
+		return lines
 	}
 	if b.Changer != nil {
-		if err := share(BoundChanger, *b.Changer); err != nil {
-			return err
+		if lines := share(*b.Changer); len(lines) > 0 {
+			return &BoundError{Bound: BoundChanger, Detail: strings.Join(lines, "; ")}
 		}
 	}
-	return share(BoundDispatcher, b.Dispatcher)
+	lines = share(b.Dispatcher)
+	for _, a := range rightAdded {
+		if !containsAuthority(b.RightDispatcher.Held, a) {
+			lines = append(lines, fmt.Sprintf("the right to pass on %s is past what %s holds (%s)", a, b.RightDispatcher.Who, authorityListOrNone(b.RightDispatcher.Held)))
+		}
+	}
+	if len(lines) > 0 {
+		return &BoundError{Bound: BoundDispatcher, Detail: strings.Join(lines, "; ")}
+	}
+	return nil
 }
 
 // authorityListOrNone is list comma-joined, or "none" when it is empty.

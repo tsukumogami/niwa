@@ -27,6 +27,23 @@ func registerAuthorityPassOnSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the pass-on right "([^"]*)" is written into the first dispatch's instance copy only$`, thePassOnRightIsWrittenIntoTheInstanceCopyOnly)
 	ctx.Step(`^the first dispatch's root copy loses its pass-on right$`, theFirstDispatchsRootCopyLosesItsPassOnRight)
 	ctx.Step(`^the last dispatch's lineage entry can't be read$`, theLastDispatchsLineageEntryCantBeRead)
+	ctx.Step(`^I run the dispatch "([^"]*)" at a terminal$`, iRunTheDispatchAtATerminal)
+}
+
+// iRunTheDispatchAtATerminal runs a dispatch from the workspace root at a
+// terminal, where niwa places its caller as a person, the one caller that
+// may give the pass-on right, and notes the instance it created.
+func iRunTheDispatchAtATerminal(ctx context.Context, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	ctx, err := runAtATerminalTypingTheCode(ctx, command, "", nil)
+	if err != nil {
+		return ctx, err
+	}
+	recordDispatchInstance(s, command)
+	return ctx, nil
 }
 
 // passOnCheckDoc is the part of a niwa.authority.check/v1 document the

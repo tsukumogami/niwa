@@ -1324,6 +1324,18 @@ answered before any bound. A refusal writes nothing and wakes nothing. A
 bounded request when the workspace's configuration can't be read refuses
 with `config-unreadable`.
 
+`--add-pass-on` gives the pass-on right, and only a person gives it: a session
+asking refuses with `person-only`, after `self-change` and `not-dispatcher`.
+The right is held to the grant ceiling (`past-ceiling`) and to what the
+target's dispatcher holds, never what it only passes on, or the root share for
+a session with none (`past-dispatcher`). `niwa dispatch --pass-on` places its
+caller the same way: a session asking refuses with `person-only`, a caller
+niwa can't place with `caller-unplaced`, a right outside the ceiling with the
+outside-the-grant-ceiling refusal, and one the dispatcher (or the root share)
+doesn't hold with `past-dispatcher`, all before anything is created.
+`--remove-pass-on` keeps the removal rule: a person, or the target's direct
+dispatcher.
+
 The change is written to the workspace root's copy of the
 session's authority record first and the instance's copy second, under the
 record's lock; another writer holding that lock for more than five seconds
@@ -1864,13 +1876,14 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
 | `session-context` | wait clear, mode set, retire | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
-| `caller-unplaced` | mode set, wait clear, retire, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
+| `caller-unplaced` | mode set, wait clear, retire, authority change, dispatch | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change` and `niwa dispatch --pass-on`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |
 | `past-ceiling` | authority change | `niwa authority change` was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed |
 | `past-changer` | authority change | A dispatcher session asked `niwa authority change` to add an authority it doesn't hold, or to move its child to a level wider than its own; the detail names each, and nothing changed |
-| `past-dispatcher` | authority change | `niwa authority change` was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; the detail names the dispatcher's session, and nothing changed |
+| `past-dispatcher` | authority change, dispatch | `niwa authority change` was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; or `niwa dispatch --pass-on` or `niwa authority change --add-pass-on` was asked to give a pass-on right the dispatcher (or the root share) doesn't hold; the detail names the dispatcher's session, and nothing changed or launched |
+| `person-only` | authority change, dispatch | A session asked to give the pass-on right, which only a person at a terminal gives; nothing was written or launched |
 | `person-turn-required` | none | No command gives it now. An earlier `niwa mode set` gave it for a switch to `interactive` inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse |
 | `person-set` | mode set, wait clear | An agent tried to release what a person asked for: to switch a session to `auto` off an `interactive` mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it |
 | `detach-required` | dispatch | `--json` was given without `--detach`; dispatch created nothing |

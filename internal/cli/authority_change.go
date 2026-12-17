@@ -82,14 +82,21 @@ session. A dispatched session its caller key identifies may change only the
 sessions it dispatched itself: changing itself is refused with self-change,
 and any other session (a grandchild, a sibling's child, a session a person
 started) with not-dispatcher, read from the target's record at the workspace
-root. Any other caller is refused with caller-unplaced.
+root. Any other caller is refused with caller-unplaced. Only a person gives
+the pass-on right: a session running --add-pass-on is refused with
+person-only, after self-change and not-dispatcher. --remove-pass-on keeps
+the removal rule, so a session may take the right away from a session it
+dispatched.
 
 An addition, or a move to a wider level, is held to three bounds, checked in
 this order: the workspace's grant and level ceilings (past-ceiling), what a
 dispatcher making the change holds and its level (past-changer), and what the
 target's dispatcher holds and its level, or the root share for a session no
-other session dispatched (past-dispatcher). A removal and a move to a
-narrower level are never bounded. A request that changes nothing is
+other session dispatched (past-dispatcher). A pass-on right given is held
+to the grant ceiling (past-ceiling) and to what the target's dispatcher
+holds itself, never what it only passes on, or the root share
+(past-dispatcher). A removal, a right taken away and a move to a narrower
+level are never bounded. A request that changes nothing is
 answered "no change" before any bound is read. A refusal writes nothing and
 wakes nothing.
 
@@ -355,6 +362,14 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		if err := changer.checkTarget(c.SessionID, *rec); err != nil {
 			return err
 		}
+		// Only a person gives the pass-on right. A session asking is
+		// refused after the caller checks above and before any bound, and
+		// before the no-change test, so a request for a right the target
+		// already carries is refused the same way.
+		if changer != nil && len(req.AddPassOn) > 0 {
+			return waitRefuse(authorityChangeCommand, clidoc.ReasonPersonOnly,
+				"a session asked to give the pass-on right, which only a person at a terminal gives, so nothing changed")
+		}
 		r := req
 		if perr == nil {
 			r.Held = authority.HeldAuthorities(grants.grant(*rec))
@@ -364,12 +379,12 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		if len(added) == 0 && len(removed) == 0 && move == nil && len(passAdded) == 0 && len(passRemoved) == 0 {
 			return authority.ErrNoChange
 		}
-		if len(added) > 0 || (move != nil && move.To < move.From) {
+		if len(added) > 0 || (move != nil && move.To < move.From) || len(passAdded) > 0 {
 			if perr != nil {
 				return waitRefuse(authorityChangeCommand, clidoc.ReasonConfigUnreadable,
-					"the workspace's authority policy can't be read (%v), so an addition or a wider level can't be held to its ceiling; nothing changed", perr)
+					"the workspace's authority policy can't be read (%v), so an addition, a pass-on right or a wider level can't be held to its ceiling; nothing changed", perr)
 			}
-			if err := authority.CheckBounds(added, move, changeBounds(grants, changer, *rec)); err != nil {
+			if err := authority.CheckBounds(added, move, passAdded, changeBounds(grants, changer, *rec)); err != nil {
 				return boundRefusal(err)
 			}
 		}
@@ -511,15 +526,19 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 // changeBounds are the limits a change to rec is held to: the ceilings in
 // force now, the changer's own share when a session makes it, and the
 // target's dispatcher's share, or the root share for a session no other
-// session dispatched.
+// session dispatched. A pass-on right given is held to the same
+// dispatcher's share: dispatcherShare reads what the dispatcher holds
+// itself, never what it only passes on, so the right stays one hop.
 func changeBounds(grants grantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
 	e := authority.EffectivePolicy(grants.policy)
+	dispatcher := grants.dispatcherShare(rec)
 	b := authority.ChangeBounds{
 		Ceiling:            e.GrantCeiling,
 		CeilingSource:      e.GrantCeilingSource,
 		LevelCeiling:       e.LevelCeiling,
 		LevelCeilingSource: e.LevelCeilingSource,
-		Dispatcher:         grants.dispatcherShare(rec),
+		Dispatcher:         dispatcher,
+		RightDispatcher:    dispatcher,
 	}
 	if changer != nil {
 		share := grants.changerShare(changer.sessionID, changer.dispatchID)

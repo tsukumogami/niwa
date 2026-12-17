@@ -133,3 +133,92 @@ func TestNoticeNamesAPassOnChange(t *testing.T) {
 		}
 	}
 }
+
+// rightBounds is a person's bounds for a change: a ceiling of merge-pr and
+// close-issue, a target's dispatcher holding merge-pr, and no changer.
+func rightBounds() ChangeBounds {
+	merge := []Authority{MergePR}
+	return ChangeBounds{
+		Ceiling: []Authority{MergePR, CloseIssue}, CeilingSource: LayerWorkspace,
+		LevelCeiling: Autonomous, LevelCeilingSource: LayerBuiltIn,
+		Dispatcher:      ShareBound{Held: merge, Level: Autonomous, Who: "the dispatcher"},
+		RightDispatcher: ShareBound{Held: merge, Level: Autonomous, Who: "the dispatcher"},
+	}
+}
+
+// A right given is held to the ceiling and then to RightDispatcher, each
+// refusal naming the right; one inside both passes.
+func TestCheckBounds_HoldsAGivenRightToTheCeilingAndTheDispatcher(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		right  []Authority
+		bound  string
+		detail string
+	}{
+		{"inside both", []Authority{MergePR}, "", ""},
+		{"outside the ceiling", []Authority{CutRelease}, BoundCeiling, "the right to pass on cut-release is outside the grant ceiling (merge-pr, close-issue, from workspace)"},
+		{"past the dispatcher", []Authority{CloseIssue}, BoundDispatcher, "the right to pass on close-issue is past what the dispatcher holds (merge-pr)"},
+		{"the ceiling first", []Authority{CloseIssue, CutRelease}, BoundCeiling, "cut-release"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckBounds(nil, nil, tc.right, rightBounds())
+			var be *BoundError
+			switch {
+			case tc.bound == "":
+				if err != nil {
+					t.Errorf("err = %v, want none", err)
+				}
+			case !errors.As(err, &be) || be.Bound != tc.bound:
+				t.Errorf("err = %v, want bound %s", err, tc.bound)
+			case !strings.Contains(be.Detail, tc.detail):
+				t.Errorf("detail = %q, want it to hold %q", be.Detail, tc.detail)
+			}
+		})
+	}
+}
+
+// The right is bounded by RightDispatcher alone: a dispatcher that may pass
+// an authority on, which a caller would put in Dispatcher, doesn't let the
+// right through, and the changer's share never bounds it.
+func TestCheckBounds_TheRightReadsRightDispatcherOnly(t *testing.T) {
+	b := rightBounds()
+	b.Dispatcher.Held = []Authority{MergePR, CloseIssue}
+	b.RightDispatcher.Held = []Authority{}
+	var be *BoundError
+	if err := CheckBounds(nil, nil, []Authority{MergePR}, b); !errors.As(err, &be) || be.Bound != BoundDispatcher {
+		t.Errorf("err = %v, want the dispatcher bound", err)
+	}
+	b = rightBounds()
+	b.Changer = &ShareBound{Held: []Authority{}, Level: Strict, Who: "the changer"}
+	if err := CheckBounds(nil, nil, []Authority{MergePR}, b); err != nil {
+		t.Errorf("the changer's share bounded a right: %v", err)
+	}
+}
+
+// A grant addition and a right given in one change are each held to their
+// own bound, and the refusal names the one that failed.
+func TestCheckBounds_AGrantAndARightTogether(t *testing.T) {
+	b := rightBounds()
+	b.Dispatcher.Held = []Authority{MergePR, CloseIssue}
+	var be *BoundError
+	err := CheckBounds([]Authority{CloseIssue}, nil, []Authority{CloseIssue}, b)
+	if !errors.As(err, &be) || be.Bound != BoundDispatcher {
+		t.Fatalf("err = %v, want the dispatcher bound", err)
+	}
+	if !strings.Contains(be.Detail, "the right to pass on close-issue") || strings.Contains(be.Detail, "authority close-issue") {
+		t.Errorf("detail = %q, want only the right named", be.Detail)
+	}
+
+	b = rightBounds()
+	err = CheckBounds([]Authority{CloseIssue}, nil, []Authority{MergePR}, b)
+	if !errors.As(err, &be) || be.Bound != BoundDispatcher {
+		t.Fatalf("err = %v, want the dispatcher bound", err)
+	}
+	if !strings.Contains(be.Detail, "authority close-issue is past") || strings.Contains(be.Detail, "the right to pass on") {
+		t.Errorf("detail = %q, want only the grant named", be.Detail)
+	}
+
+	if err := CheckBounds([]Authority{MergePR}, nil, []Authority{MergePR}, rightBounds()); err != nil {
+		t.Errorf("a grant and a right inside their bounds: %v", err)
+	}
+}
