@@ -16,6 +16,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
@@ -33,6 +35,18 @@ import (
 // lastMessageMaxText bounds the text the read returns. A longer message keeps
 // its end, where a worker's report usually closes, and says it was cut.
 const lastMessageMaxText = 64 << 10
+
+// Seams the read goes through. The suite replaces them in TestMain.
+var (
+	// sessionsPlace places the caller of niwa sessions --last-message
+	// against the workspace at root.
+	sessionsPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	// lastMessageAccountHome is the home directory the transcript is read
+	// under.
+	lastMessageAccountHome = func() (string, error) { return userHomeDir(), nil }
+	// lastMessageOwner is the uid the transcript must be owned by.
+	lastMessageOwner = os.Getuid
+)
 
 // errNoMessage is a transcript the read found no main-chain assistant text
 // in.
@@ -215,7 +229,8 @@ func lastMessageCommand(out io.Writer, jsonOut bool, c sessionCandidate, target 
 	if c.InstancePath == "" {
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoTranscript, "its session record names no instance, so niwa can't find its transcript")
 	}
-	msg, err := readLastMessage(sessionattach.TranscriptPath(userHomeDir(), c.InstancePath, c.SessionID))
+	home, _ := lastMessageAccountHome()
+	msg, err := readLastMessage(sessionattach.TranscriptPath(home, c.InstancePath, c.SessionID))
 	switch {
 	case errors.Is(err, errNoMessage):
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoMessage, "its transcript holds no message from the session in the last %d MiB", activity.MaxRead>>20)

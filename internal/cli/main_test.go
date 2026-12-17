@@ -91,6 +91,12 @@ func TestMain(m *testing.M) {
 	// it, read when the hook runs; a test about where it comes from sets
 	// resumedHookHomeDir itself.
 	resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil }
+	// niwa sessions --last-message is placed and homed the same way: the
+	// suite's caller is a person, and its home is the sandbox's. A test
+	// about lineage or about the home sets sessionsPlace or
+	// lastMessageAccountHome itself.
+	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
+	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
 	if os.Getenv(callerBindingHelperEnv) == "" {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
