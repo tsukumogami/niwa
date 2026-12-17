@@ -98,6 +98,8 @@ func TestParseHoldingName(t *testing.T) {
 	}{
 		{".niwa-holding-loose-0123abcd", "loose", true},
 		{".niwa-holding-a-b-0123abcd", "a-b", true},
+		{".niwa-holding-.scratch-0123abcd", ".scratch", true},
+		{".niwa-holding-..-0123abcd", "", false},
 		{".niwa-holding--0123abcd", "", false},
 		{".niwa-holding-loose-0123ABCD", "", false},
 		{".niwa-holding-loose-123abcd", "", false},
@@ -200,7 +202,9 @@ func TestHoldRefusesALinkAndADotName(t *testing.T) {
 		t.Fatal(err)
 	}
 	mkdir(t, filepath.Join(root, ".niwa"))
-	for _, name := range []string{"link", ".niwa", "..", "a/b", ""} {
+	mkdir(t, filepath.Join(root, ".claude"))
+	mkdir(t, filepath.Join(root, ".niwa-launch"))
+	for _, name := range []string{"link", ".niwa", ".claude", ".niwa-launch", ".niwa-tombstone-x-0123abcd", ".", "..", "a/b", ""} {
 		if _, err := HoldUnlisted(root, name); err == nil {
 			t.Errorf("HoldUnlisted(%q) held it", name)
 		}
@@ -315,5 +319,44 @@ func TestWithReleasesForGivesEachInstanceItsOwnSet(t *testing.T) {
 	}
 	if !reflect.DeepEqual(asked, []string{"alpha", "beta"}) {
 		t.Errorf("releases read for %q", asked)
+	}
+}
+
+// A dot-named directory a person keeps at the root is unlisted like any other;
+// only niwa's and the root's own names are left out, and a dot name holds and
+// restores like the rest.
+func TestUnlistedDirsListsADotDirectoryButNotNiwasOwn(t *testing.T) {
+	root := t.TempDir()
+	put(t, filepath.Join(root, ".niwa", "workspace.toml"), "")
+	mkdir(t, filepath.Join(root, ".claude"))
+	mkdir(t, filepath.Join(root, ".niwa-launch"))
+	mkdir(t, filepath.Join(root, ".niwa-lineage"))
+	mkdir(t, filepath.Join(root, ".niwa-lineage-authority"))
+	mkdir(t, filepath.Join(root, ".niwa-tombstone-a-0123abcd"))
+	put(t, filepath.Join(root, ".scratch", "x"), "x")
+	put(t, filepath.Join(root, ".notes", "x"), "x")
+	put(t, filepath.Join(root, ".envrc"), "file")
+
+	got, err := UnlistedDirs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".notes", ".scratch"}; !reflect.DeepEqual(baseNames(got), want) {
+		t.Errorf("UnlistedDirs = %v; want %v", baseNames(got), want)
+	}
+
+	held, err := HoldUnlisted(root, ".scratch")
+	if err != nil {
+		t.Fatalf("HoldUnlisted(.scratch): %v", err)
+	}
+	if name, ok := ParseHoldingName(filepath.Base(held)); !ok || name != ".scratch" {
+		t.Errorf("ParseHoldingName(%q) = %q, %v", filepath.Base(held), name, ok)
+	}
+	back, err := RestoreHeld(root, held)
+	if err != nil || back != filepath.Join(root, ".scratch") {
+		t.Errorf("RestoreHeld = %q, %v", back, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".scratch", "x")); err != nil {
+		t.Errorf("the directory isn't back under its own name: %v", err)
 	}
 }

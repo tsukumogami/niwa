@@ -536,3 +536,58 @@ func TestDestroyRoot_UnderWorkspaceReleasesLetAnInstanceGo(t *testing.T) {
 		assertInstancesExist(t, root, "alpha")
 	})
 }
+
+func TestDestroyRoot_AnUnpushedCommitInADotDirectoryRefuses(t *testing.T) {
+	lockTestHome(t)
+	root := destroyTestSetup(t, []string{"alpha"})
+	clone := unlistedClone(t, root, ".scratch")
+	commitUnpushed(t, clone)
+
+	err, stderr := runWorkspaceDestroy(t, root)
+	if err == nil {
+		t.Fatalf("destroy --workspace removed a dot directory holding an unpushed commit\n%s", stderr)
+	}
+	for _, want := range []string{"directory .scratch", "1 commit"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal doesn't name %q:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), workspace.HoldingPrefix) {
+		t.Errorf("the refusal names a holding name:\n%v", err)
+	}
+	assertRefusedIntact(t, root, ".scratch", "alpha")
+	if _, err := os.Stat(filepath.Join(clone, "work.txt")); err != nil {
+		t.Errorf("the directory's files changed: %v", err)
+	}
+}
+
+func TestDestroyRoot_ACleanPushedDotDirectoryGoesWithTheRoot(t *testing.T) {
+	lockTestHome(t)
+	root := destroyTestSetup(t, []string{"alpha"})
+	unlistedClone(t, root, ".scratch")
+	provisioningOutput(t, filepath.Join(root, ".scratch"))
+
+	if err, stderr := runWorkspaceDestroy(t, root); err != nil {
+		t.Fatalf("destroy --workspace: %v\n%s", err, stderr)
+	}
+	if exists(root) {
+		t.Error("the root survived")
+	}
+}
+
+func TestDestroyRoot_AnEmptyRootWithAnUnpushedDotDirectoryRefuses(t *testing.T) {
+	lockTestHome(t)
+	root := destroyTestSetup(t, nil)
+	clone := unlistedClone(t, root, ".scratch")
+	commitUnpushed(t, clone)
+	chdirTo(t, root)
+	t.Cleanup(func() { _ = os.Chdir(filepath.Dir(root)) })
+	setDestroyFlags(t, false, false, "")
+	quietDestroyCmd()
+
+	err := runDestroy(destroyCmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "directory .scratch") || !strings.Contains(err.Error(), "1 commit") {
+		t.Fatalf("destroy at the empty root = %v; want a refusal naming the directory and the commit", err)
+	}
+	assertRefusedIntact(t, root, ".scratch")
+}

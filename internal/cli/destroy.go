@@ -74,9 +74,10 @@ Behavior depends on where you run it from and which arguments are provided:
     niwa destroy --workspace
                             destroys every instance and the workspace itself.
                             It first judges every instance and every
-                            directory niwa doesn't list, refuses if any holds
-                            work, and only then asks you to type the
-                            workspace name.
+                            directory niwa doesn't list (a dot-named one
+                            too; only .niwa, .claude and .niwa-* are niwa's
+                            own), refuses if any holds work, and only then
+                            asks you to type the workspace name.
     niwa destroy --workspace --confirm <workspace-name>
                             the same, without the prompt: the name is checked
                             against the workspace's own name instead.

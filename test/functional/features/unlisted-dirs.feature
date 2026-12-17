@@ -51,6 +51,22 @@ Feature: a whole-workspace destroy judges the directories niwa doesn't list
     And no entry under workspace root "team" has a holding name
 
   @critical
+  Scenario: a dot-named directory holding an unpushed commit keeps the whole workspace
+    When I run "niwa create" from directory "." under workspace "team"
+    Then the exit code is 0
+    When a clone of repo "myapp" is made at ".scratch/myapp" under workspace root "team"
+    And a commit nothing else holds is made in the clone at ".scratch/myapp" under workspace root "team"
+    And I run "niwa destroy --workspace --confirm team" from directory "." under workspace "team"
+    Then the exit code is 1
+    And the error output contains "directory .scratch has no instance record"
+    And the error output contains "nothing was destroyed"
+    And the error output does not contain ".niwa-holding-"
+    And the file "team/tools/myapp" exists under workspace root "team"
+    And the file ".scratch/myapp/work.txt" exists under workspace root "team"
+    And the workspace root "team" has a workspace.toml
+    And no entry under workspace root "team" has a holding name
+
+  @critical
   Scenario: a clean pushed clone with provisioning output goes with the workspace
     When I run "niwa create" from directory "." under workspace "team"
     Then the exit code is 0

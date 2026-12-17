@@ -287,6 +287,11 @@ hand inside an instance has no mapping, and destroy leaves it alone.
     to read. A symlink is never followed: it goes with the root and what it
     points at stays. A directory holding an unpushed commit, a file outside
     every repository that niwa didn't write, or anything unreadable keeps the root.
+    A name starting with a dot counts like any other, so a `.scratch` or `.notes`
+    at the root is judged and named. Only niwa's and the root's own names are
+    left out: `.niwa`, `.claude` and every `.niwa-` name that isn't a holding name
+    (tombstones and the launch and lineage stores). Regular files directly under
+    the root aren't judged and go with it.
   - Such a directory has no lock, so destroy renames it to
     `.niwa-holding-<name>-<suffix>` in the same directory first, with a rename that
     never replaces an existing entry (on a name collision it picks another suffix,

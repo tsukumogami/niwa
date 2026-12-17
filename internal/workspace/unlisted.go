@@ -80,9 +80,11 @@ func ParseHoldingName(base string) (name string, ok bool) {
 // EnumerateInstances refuses, and a holding directory a crashed destroy left
 // behind, which keeps its holding name.
 //
-// A name starting with "." is the root's own state (.niwa, .claude) and is
-// left out, as is every ".niwa-" name other than a holding one: tombstones are
-// the removal passes' own.
+// A name starting with "." is judged like any other, so a person's .scratch or
+// .notes at the root is listed. Only what niwa or the root keeps there is left
+// out: .niwa, .claude (the root's own Claude Code configuration), and every
+// ".niwa-" name other than a holding one (tombstones, the launch and lineage
+// stores and the like are niwa's own).
 func UnlistedDirs(root string) ([]string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -102,7 +104,7 @@ func UnlistedDirs(root string) ([]string, error) {
 		if !e.IsDir() || isListed[name] {
 			continue
 		}
-		if strings.HasPrefix(name, ".") && !strings.HasPrefix(name, HoldingPrefix) {
+		if isRootOwnName(name) {
 			continue
 		}
 		out = append(out, filepath.Join(root, name))
@@ -111,13 +113,23 @@ func UnlistedDirs(root string) ([]string, error) {
 	return out, nil
 }
 
+// isRootOwnName reports whether name, directly under a workspace root, is
+// niwa's or the root's own state: .niwa, .claude, or a ".niwa-" name other than
+// a holding name (which stays judged).
+func isRootOwnName(name string) bool {
+	if name == StateDir || name == rootClaudeDir {
+		return true
+	}
+	return strings.HasPrefix(name, StateDir+"-") && !strings.HasPrefix(name, HoldingPrefix)
+}
+
 // HoldUnlisted renames the directory name, a real directory directly under root, to
 // a fresh holding name in the same directory and returns the holding path. The
 // rename never replaces what is already at the holding name: an entry there
 // makes the hold pick another name, and when every name it tries is taken it
 // refuses naming the entry it found, with the directory where it was.
 func HoldUnlisted(root, name string) (string, error) {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || strings.HasPrefix(name, ".") {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || isRootOwnName(name) {
 		return "", fmt.Errorf("%q is not a directory niwa holds", name)
 	}
 	dir := filepath.Join(root, name)
