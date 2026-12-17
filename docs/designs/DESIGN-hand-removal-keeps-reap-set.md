@@ -446,7 +446,9 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
   (`destroy.go`), `runDestroyWorkspace` and `runDestroyEmptyWorkspace`
   (`destroy.go`), `niwa watch discard` (`watch_discard.go`), the review
   rollbacks (`watch.go`), and reap's unit builder (`pass.go`) load
-  releases and review heads into the `Unit`.
+  releases and review heads into the `Unit`. Destroy, cleanup and reap's
+  pass each set `JudgedWorktrees` on their policy; the pass sets it per
+  unit, on its own copy.
 
 - **Removal record** (`internal/cli/pass_act.go`,
   `writeInstanceRemovalRecord`). Gains a `waived` list of
