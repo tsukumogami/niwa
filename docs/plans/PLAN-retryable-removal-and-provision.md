@@ -114,8 +114,8 @@ never holds an instance.
   keeps the directory and names the commit as it does for any instance; with
   nothing held, one `niwa destroy <name>` removes it. These assert the
   behaviour of the refusal path as it stands and none of the new answer
-  kinds' wording. The existing hand-removal, worktree and release-by-proof
-  tests pass with no edits to those test files.
+  kinds' wording. The test files of the three earlier keep-rule designs
+  (hand removal, worktree removal, release by proof) pass with no edits.
 - [ ] The tests set `HOME` (or the lock-directory seam) to a temp directory
   and stub the on-reap command and `claude rm`; a test run leaves `~/.niwa`
   untouched.
@@ -216,6 +216,10 @@ free, and running the command again finishes it under the same keep rules.
 - [ ] The staging directory and the marker temp pattern are classified as
   generated, with no change to any keep rule for user content: a file a user
   adds next to them is still unique.
+- [ ] A worktree locked after the judgment and before its move into staging
+  survives in place and the run reports it kept, with nothing of it in
+  staging. A worktree already in staging that is then locked is not deleted
+  by the retry: it stays, reported as kept.
 - [ ] A hook refusal, a keep, and a failed flip each delete nothing and leave
   the marker `ready`; a test fails if the flip comes after the removal
   record, `claude rm` or the worktree walk on either route.
@@ -241,9 +245,11 @@ free, and running the command again finishes it under the same keep rules.
   `.niwa/` or `instance.json` keeps the directory the same way, and a symlink
   elsewhere in the instance is removed as a link and never followed.
 - [ ] The removal record is taken back whenever nothing was removed and stays
-  once the worktree walk has begun, as today; the existing keep-rule tests
-  pass with no edits to those test files, and a diff shows the answer-kind
-  types and their JSON golden files unchanged.
+  once the worktree walk has begun, as today. The test files of the three
+  earlier keep-rule designs pass with no edits; tests that assert call order
+  or mechanics this step changes are rewritten to the flip and staging, with
+  the same keep outcomes. A diff shows the answer-kind types and their JSON
+  golden files unchanged.
 - [ ] Tests set `HOME` to a temp directory and stub the on-reap command and
   `claude rm`.
 
@@ -293,8 +299,11 @@ the lock exclusively) stay.
   unchanged.
 - [ ] A directory holding only an empty `.niwa/`, with its lock free, is
   finished by the pass; a fully empty one is left alone.
-- [ ] The existing reap-pass keep-rule tests pass with no edits to those test
-  files, and the answer-kind types and JSON golden files are unchanged.
+- [ ] The reap pass gives the same keep outcomes (same reasons, same kept
+  set) as before for every case the earlier keep-rule designs cover, and
+  those designs' test files pass with no edits. Tests that assert rename or
+  tombstone mechanics are rewritten to the flip and the post-flip check. The
+  answer-kind types and JSON golden files are unchanged.
 - [ ] Tests set `HOME` to a temp directory and stub the on-reap command,
   `claude rm` and the tombstone seams.
 
