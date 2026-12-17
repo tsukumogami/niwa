@@ -325,6 +325,38 @@ niwa workspace. Record `claude --version` with the result.
    (`stand-1`) in a session you're prepared to stop with its prompt
    unanswered.
 
+## Independent repeat
+
+On 2026-12-17 a reviewer who took no part in the spike repeated run 2 from
+this note alone, on a Linux reference-fleet host with Claude Code 2.1.351 and
+niwa 0.58.3 (the spike used 0.58.0). Run 2 was picked because it covers the
+most probes in one session: a decline, a hook ask, a grant with wait and
+retry, and the session rule's reuse. The rig files and task came from the
+appendix as written, in a fresh `mktemp -d` rig, and the session was launched
+with step 4's dispatched command plus `--interactive`.
+
+The observed result matched every item in step 5's expected result. The first
+`grant-1` and its retry each raised `PermissionRequest`, and `grant-2` and the
+later repeat of `grant-1` went from `PreToolUse` to `PostToolUse` with none.
+The `idle_prompt` Notification also arrived 60 seconds after the final stop,
+as Findings says.
+
+Four instructions needed a guess:
+
+- **Recording `claude --version`.** The repeating session was itself a
+  dispatched session under `bypassPermissions`, where the workspace gate turns
+  `claude` into a deny, as "The niwa-absent shape" describes. The version came
+  from the `version` field of the worker's transcript instead.
+- **Step 3, "in another shell".** The stand-in owner ran as a background
+  process of the repeating session. It still wrote the grant file once the
+  hook recorded the request.
+- **Step 5, "when the session has replied".** The note doesn't say where to
+  see a detached worker's reply. The repeat waited for two `Stop` lines in
+  `events.jsonl`, then read the reply from the worker's transcript, whose path
+  is the `transcript_path` field of the `SessionStart` line.
+- **Step 6, "once the session is removed".** The note names no command for
+  removing the session. The worker was stopped with `niwa stop`.
+
 ## Appendix: the rig
 
 `plugin/.claude-plugin/plugin.json`:
