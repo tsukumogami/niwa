@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   The session watcher records a decision for every dispatched session standing
   on a dialog, but its rule predates three decisions the owner made: koto's
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-sw5-dialog-scope.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
