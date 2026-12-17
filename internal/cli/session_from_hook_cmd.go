@@ -368,9 +368,14 @@ func runFromHookRemove(cmd *cobra.Command, payload hookPayload) error {
 //     with no symbolic link below the instance root. A record that fails
 //     keeps every lock where it is, with a warning, and DestroySession then
 //     refuses the record or the still-attached worktree.
-//  2. Destroy without force. The dirty guard stays armed, and an unmerged
+//  2. For an active record, settle a worktree directory confirmed gone (the
+//     record ends, no git call), then ask the removal rule about the worktree
+//     (worktreeVerdict). A kept worktree stays with its record active and a
+//     kept line on stderr. The removal itself goes through the swept
+//     worktree, so what the rule read is read again right before the delete.
+//  3. Destroy without force. The dirty guard stays armed, and an unmerged
 //     branch survives (`git branch -d`).
-//  3. A dirty rejection means real uncommitted work: log and retain rather
+//  4. A dirty rejection means real uncommitted work: log and retain rather
 //     than force-delete. The developer reclaims it with `niwa worktree
 //     destroy --force`; the session record persists, so this is a surfaced
 //     orphan, not a silent one.
@@ -381,8 +386,31 @@ func teardownHookSession(stderr io.Writer, instanceRoot, sessionID, event string
 		releaseHookAttachLock(stderr, instanceRoot, sessionID, state)
 	}
 
-	_, err := worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
-		worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}})
+	var err error
+	if readErr == nil && state.Status == worktree.SessionStatusActive {
+		// The removal rule judges the worktree before anything is deleted,
+		// as `niwa worktree destroy` does. A kept worktree stays on disk
+		// with its record active and a kept line on stderr; the hook still
+		// succeeds, so a teardown never blocks the agent.
+		if verr := worktree.ValidateRecordFields(instanceRoot, state.WorktreePath, state.EffectiveBranchName()); verr != nil {
+			fmt.Fprintf(stderr, "niwa: warning: reconciling session %s on %s: %v\n", sessionID, event, verr)
+			return
+		}
+		if handleGoneActive(stderr, instanceRoot, state) != goneNotGone {
+			return
+		}
+		swept, done, _ := worktreeVerdict(stderr, instanceRoot, state, recordedFingerprints(state), worktreeVerdictDeadline)
+		if swept == nil {
+			return
+		}
+		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, swept, swept)
+		done()
+	} else {
+		// A record that can't be read or is already terminal: DestroySession
+		// answers it with no git call.
+		_, err = worktree.DestroySession(context.Background(), instanceRoot, sessionID, false /* force */, worktree.StdGitInvoker{},
+			worktree.DiscardingGitWorktreeRemover{Ctx: context.Background(), Git: worktree.StdGitInvoker{}})
+	}
 	if err == nil {
 		return
 	}
@@ -494,6 +522,12 @@ func runFromHookSubagentStop(cmd *cobra.Command, payload hookPayload) error {
 
 	state, ok := findAgentWorktreeSession(instanceRoot, payload.Cwd, "agent-"+payload.AgentID)
 	if !ok {
+		return nil
+	}
+	// A worktree directory that is confirmed gone has nothing left to
+	// check for changes: its record is ended here, before the unchanged
+	// check, which would only fail on the missing directory.
+	if handleGoneActive(stderr, instanceRoot, state) != goneNotGone {
 		return nil
 	}
 	unchanged, reason, err := worktree.WorktreeUnchanged(context.Background(), state, worktree.StdGitInvoker{})

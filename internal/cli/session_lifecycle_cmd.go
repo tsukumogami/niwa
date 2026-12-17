@@ -598,10 +598,25 @@ func canonicalizeWorktreePath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		return filepath.Clean(resolved)
 	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return filepath.Clean(abs)
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
 	}
-	return filepath.Clean(path)
+	// A path that is gone resolves through its nearest existing ancestor,
+	// so it is spelled as the same directory was while it existed.
+	var rest []string
+	for dir := filepath.Clean(abs); ; {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		rest = append([]string{filepath.Base(dir)}, rest...)
+		if resolved, rerr := filepath.EvalSymlinks(parent); rerr == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...)
+		}
+		dir = parent
+	}
+	return filepath.Clean(abs)
 }
 
 func runSessionDestroy(cmd *cobra.Command, args []string) error {

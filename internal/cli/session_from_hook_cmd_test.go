@@ -249,9 +249,17 @@ func TestFromHookRemove_DirtyWorktreeRetained(t *testing.T) {
 	if state.Status == worktree.SessionStatusEnded {
 		t.Errorf("session marked ended despite dirty-retain; status=%q", state.Status)
 	}
-	// A retain notice should have been logged.
-	if !strings.Contains(errOut, "retaining it") {
-		t.Errorf("expected a retain notice on stderr, got:\n%s", errOut)
+	// The removal rule keeps it before DestroySession runs, with its kept
+	// line naming the file.
+	wantPrefix := "niwa: kept .niwa/worktrees/" + filepath.Base(created.WorktreePath) + ": repository check: "
+	var kept string
+	for _, l := range strings.Split(errOut, "\n") {
+		if strings.HasPrefix(l, wantPrefix) {
+			kept = l
+		}
+	}
+	if kept == "" || !strings.Contains(kept, "uncommitted.txt") {
+		t.Errorf("expected a kept line starting %q naming uncommitted.txt, got:\n%s", wantPrefix, errOut)
 	}
 }
 

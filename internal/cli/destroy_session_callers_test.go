@@ -22,19 +22,21 @@ import (
 // The callers of worktree.DestroySession other than the hook worktree
 // sweep, and the contract each keeps.
 //
-// The failed-hook reconcile (reconcileFailedHookCreate) and the hook
-// teardown (teardownHookSession) still keep the old contract: they pass
-// worktree.StdGitInvoker and a remover that runs git worktree remove --force
-// through it with its result discarded, and their dirty check stays a plain
-// git status --porcelain.
+// The failed-hook reconcile (reconcileFailedHookCreate) still keeps the old
+// contract: it passes worktree.StdGitInvoker and a remover that runs git
+// worktree remove --force through it with its result discarded, and its
+// dirty check stays a plain git status --porcelain.
 //
-// The two destroy functions don't. destroySessionWorktrees and a
-// non-forced destroyOneWorktree ask the removal rule about the worktree
-// first and pass the removal.SweptWorktree it returns as both the git
-// invoker and the remover: no git worktree remove runs, a remove the swept
-// remover refuses comes back to the person with the record left active,
-// and the dirty check reaches git through the swept invoker's filtered
-// environment. A forced destroyOneWorktree skips the rule and keeps the old
+// The two destroy functions and the hook teardown don't.
+// destroySessionWorktrees, a non-forced destroyOneWorktree and
+// teardownHookSession ask the removal rule about the worktree first and
+// pass the removal.SweptWorktree it returns as both the git invoker and the
+// remover: no git worktree remove runs, a remove the swept remover refuses
+// leaves the record active (a destroy returns it to the person; the hook
+// logs it and still exits 0), and the dirty check reaches git through the
+// swept invoker's filtered environment. teardownHookSession keeps one old
+// contract call for a record that can't be read or is already terminal,
+// which DestroySession answers with no git call. A forced destroyOneWorktree skips the rule and keeps the old
 // contract, with the discarding remover or GoneWorktreeRemover.
 //
 // Every repository and git wrapper here is under t.TempDir(); nothing
@@ -43,7 +45,7 @@ import (
 // destroyCallerSites are the calls, by file and enclosing function, with
 // how many times each calls DestroySession.
 var destroyCallerSites = map[string]map[string]int{
-	"session_from_hook_cmd.go":    {"reconcileFailedHookCreate": 1, "teardownHookSession": 1},
+	"session_from_hook_cmd.go":    {"reconcileFailedHookCreate": 1, "teardownHookSession": 2},
 	"session_lifecycle_cmd.go":    {"destroyOneWorktree": 2},
 	"worktree_destroy_resolve.go": {"destroySessionWorktrees": 1},
 }
@@ -142,6 +144,19 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 					if !isIdent(call.Args[3], "false") {
 						t.Errorf("%s: destroySessionWorktrees passes force %s; want false", pos, exprName(call.Args[3]))
 					}
+				case "teardownHookSession":
+					if isIdent(call.Args[4], "swept") {
+						swept++
+						if !isIdent(call.Args[5], "swept") {
+							t.Errorf("%s: teardownHookSession's swept call does not pass the swept worktree as its remover", pos)
+						}
+						if !isIdent(call.Args[3], "false") {
+							t.Errorf("%s: teardownHookSession's swept call passes force %s; want false", pos, exprName(call.Args[3]))
+						}
+						return true
+					}
+					forced++
+					checkOldContract(t, pos, name, call)
 				case "destroyOneWorktree":
 					if isIdent(call.Args[4], "swept") {
 						swept++
@@ -182,8 +197,8 @@ func TestDestroySessionCallers_PassTheirRemovers(t *testing.T) {
 				t.Errorf("%s: %s calls worktree.DestroySession %d times, want %d", file, name, found[name], want)
 			}
 		}
-		if file == "session_lifecycle_cmd.go" && (swept != 1 || forced != 1) {
-			t.Errorf("destroyOneWorktree has %d swept and %d forced calls; want one of each", swept, forced)
+		if (file == "session_lifecycle_cmd.go" || file == "session_from_hook_cmd.go") && (swept != 1 || forced != 1) {
+			t.Errorf("%s has %d swept and %d old-contract calls; want one of each", file, swept, forced)
 		}
 	}
 }
@@ -277,19 +292,6 @@ var destroyCallers = []destroyCaller{
 			}
 		},
 	},
-	{
-		name: "teardownHookSession",
-		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
-			var stderr bytes.Buffer
-			teardownHookSession(&stderr, f.root, st.SessionID, hookEventWorktreeRemove)
-			return "", stderr.String(), nil
-		},
-		check: func(t *testing.T, st worktree.SessionLifecycleState, stdout, stderr string, err error) {
-			if strings.Contains(stderr, "warning") {
-				t.Errorf("teardownHookSession warned after a failed git worktree remove, which it discards:\n%s", stderr)
-			}
-		},
-	},
 }
 
 func findCaller(t *testing.T, name string) destroyCaller {
@@ -356,13 +358,8 @@ func TestReconcileFailedHookCreate_DiscardsAFailedWorktreeRemove(t *testing.T) {
 	testCallerDiscardsAFailedWorktreeRemove(t, "reconcileFailedHookCreate")
 }
 
-// A guard, as above.
-func TestTeardownHookSession_DiscardsAFailedWorktreeRemove(t *testing.T) {
-	testCallerDiscardsAFailedWorktreeRemove(t, "teardownHookSession")
-}
-
-// A guard: the hook callers' dirty check stays git status --porcelain with
-// no added flags.
+// A guard: the failed-hook reconcile's dirty check stays git status
+// --porcelain with no added flags.
 func TestDestroySessionCallers_StatusStaysPlainPorcelain(t *testing.T) {
 	for _, c := range destroyCallers {
 		t.Run(c.name, func(t *testing.T) {
@@ -406,6 +403,28 @@ var sweptCallers = []sweptCaller{
 			cmd, out, errb := newCallerCmd()
 			err := destroyOneWorktree(cmd, f.root, st.SessionID)
 			return out.String(), errb.String(), err
+		},
+	},
+	{
+		// The hook teardown never fails and prints no "destroyed" line, so
+		// its result is read back from the record and the warning it logs
+		// for a refused remove: a refusal comes back as an error, and an
+		// ended record as the destroy functions' success line.
+		name: "teardownHookSession",
+		run: func(t *testing.T, f *createFlowFixture, st worktree.SessionLifecycleState) (string, string, error) {
+			var stderr bytes.Buffer
+			teardownHookSession(&stderr, f.root, st.SessionID, hookEventWorktreeRemove)
+			got, rerr := worktree.ReadSessionLifecycleState(f.sessionsDir, st.SessionID)
+			if rerr != nil {
+				t.Fatal(rerr)
+			}
+			if strings.Contains(stderr.String(), "warning: reconciling session") {
+				return "", stderr.String(), errors.New(stderr.String())
+			}
+			if got.Status == worktree.SessionStatusEnded {
+				return "session: destroyed " + st.SessionID, stderr.String(), nil
+			}
+			return "", stderr.String(), errors.New("the record stayed " + string(got.Status))
 		},
 	},
 	{
@@ -476,8 +495,8 @@ func runSweptCaller(t *testing.T, c sweptCaller, moveRef bool) (*createFlowFixtu
 	return f, st, readCallLog(t, log), stdout, stderr, err
 }
 
-// A guard: a non-forced destroy removes the worktree with no git worktree
-// remove call, through the swept remover.
+// A guard: a non-forced destroy, and the hook teardown, remove the worktree
+// with no git worktree remove call, through the swept remover.
 func TestDestroySessionCallers_SweptPathRunsNoWorktreeRemove(t *testing.T) {
 	for _, c := range sweptCallers {
 		t.Run(c.name, func(t *testing.T) {
@@ -534,7 +553,7 @@ func TestDestroySessionCallers_SweptRemoveRefusal(t *testing.T) {
 	}
 }
 
-// A guard: the two destroy functions' dirty check is git status --porcelain
+// A guard: the destroy functions' and the hook teardown's dirty check is git status --porcelain
 // through the swept invoker's filtered environment, with no --ignored; the
 // one other status is the verdict's own.
 func TestDestroySessionCallers_SweptStatusStaysPorcelain(t *testing.T) {

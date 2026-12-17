@@ -181,3 +181,57 @@ func TestEvaluateWorktree_ExpansionDoesNotFollowLinksAndStopsOnAnExpiredContext(
 		t.Errorf("expansion under an expired context judged the directory generated")
 	}
 }
+
+// detachedWorktreeFixture is the empty worktree with a bare remote holding main,
+// the clone URL the policy names, and the worktree's HEAD detached at a new
+// commit. The environment admits file remotes, so the held-ref proof runs.
+func detachedWorktreeFixture(t *testing.T) (wtFixture, Policy, *Env) {
+	t.Helper()
+	f := emptyWorktreeFixture(t)
+	bare := filepath.Join(filepath.Dir(f.instance), "app.git")
+	gitRun(t, f.clone, "init", "-q", "--bare", "-b", "main", bare)
+	gitRun(t, f.clone, "remote", "add", "origin", "file://"+bare)
+	gitRun(t, f.clone, "push", "-q", "origin", "main")
+	gitRun(t, f.wt, "checkout", "-q", "--detach")
+	writeFile(t, filepath.Join(f.wt, "detached.txt"), "work\n")
+	gitRun(t, f.wt, "add", "detached.txt")
+	gitRun(t, f.wt, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "detached work")
+	e := NewEnv(filepath.Dir(f.instance), t.TempDir(), os.Getenv("PATH"), WithFileRemotes())
+	t.Cleanup(e.Close)
+	p := Policy{CloneURL: func(string) (string, bool) { return "file://" + bare, true }}
+	return f, p, e
+}
+
+func evalDetached(t *testing.T, f wtFixture, p Policy, e *Env) (*SweptWorktree, Verdict) {
+	t.Helper()
+	return e.EvaluateWorktree(context.Background(), WorktreeQuery{Instance: f.instance, WorkTree: f.wt, Branch: "wt-branch"}, p)
+}
+
+func TestEvaluateWorktree_ADetachedCommitNoRefReachesKeeps(t *testing.T) {
+	f, p, e := detachedWorktreeFixture(t)
+	s, v := evalDetached(t, f, p, e)
+	wantKeep(t, s, v, "HEAD")
+}
+
+func TestEvaluateWorktree_ADetachedCommitARefReachesGoesWithoutTheProof(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mark func(t *testing.T, f wtFixture, oid string)
+	}{
+		{"local branch", func(t *testing.T, f wtFixture, oid string) { gitRun(t, f.clone, "branch", "keeps-it", oid) }},
+		{"tag", func(t *testing.T, f wtFixture, oid string) { gitRun(t, f.clone, "tag", "keeps-it", oid) }},
+		{"remote-tracking ref", func(t *testing.T, f wtFixture, oid string) {
+			gitRun(t, f.clone, "update-ref", "refs/remotes/origin/keeps-it", oid)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, e := detachedWorktreeFixture(t)
+			tc.mark(t, f, strings.TrimSpace(gitRun(t, f.wt, "rev-parse", "HEAD")))
+			// With no clone URL a judged HEAD would keep with "no clone URL
+			// for this repository"; a HEAD a ref reaches is never judged, so
+			// no proof remote is needed.
+			s, v := evalDetached(t, f, Policy{}, e)
+			wantReap(t, s, v)
+		})
+	}
+}
