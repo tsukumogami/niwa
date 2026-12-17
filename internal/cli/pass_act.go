@@ -389,6 +389,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		created = c
 		unit.Releases = release.Load(userHomeDir(), a.root, filepath.Base(t.InstancePath), created)
 	}
+	// A review instance's pull-request clone is judged against the heads
+	// niwa watch recorded for it; a record that can't be read keeps.
+	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never

@@ -56,9 +56,10 @@ func (d *destroyWorktrees) close() {
 // instance, the pull-request clone at watch.DefaultCloneRelDir, which niwa
 // fetched from someone else's pull request with no remote, so every commit
 // in it reads as unpushed. Any other instance has none, so a repository
-// named pr-clone there is scanned like the rest. niwa destroy's scan and
-// the removal rule niwa watch discard consults both read it, so the two
-// commands a person runs to remove a review can't disagree about it.
+// named pr-clone there is scanned like the rest. Only niwa destroy's scan
+// reads it, so its forge checks never read the pull request's commits as
+// unlanded; the removal rule judges the clone against the review-head
+// record instead (loadReviewHeads), and never skips it.
 func reviewNotWork(instanceDir string) []string {
 	if workspace.IsReviewInstance(instanceDir) {
 		return []string{watch.DefaultCloneRelDir}

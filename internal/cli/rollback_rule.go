@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -34,14 +37,6 @@ type rollbackUnit struct {
 	// judges with the instance. Empty judges the instance alone and reads no
 	// jobs root.
 	SessionID string
-	// NotWork, when set, is the repositories the rule reads as holding none
-	// of the person's work (removal.Policy.NotWork). A command a person runs
-	// to remove the instance sets it, as niwa destroy leaves out the same
-	// clone, and so does the rollback of a review launch Claude Code refused,
-	// which never produced a session. Any other failed stage's rollback keeps
-	// judging a review's pull-request clone, so the instance stays for
-	// inspection.
-	NotWork []string
 }
 
 // keptByRule asks the removal rule about u before its caller destroys the
@@ -118,19 +113,25 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 	defer env.Close()
 	policy := removalPolicy(cfg, env)
 	policy.JobsRoot = jobsDir
-	policy.NotWork = u.NotWork
 	policy.Now = now
 	policy.Processes = listProcessesFunc(ctx, env)
 	policy.Processes.Attribute([]string{u.InstancePath}, nil)
 
-	verdict := removal.Evaluate(ctx, removal.Unit{
+	unit := removal.Unit{
 		Name:           name,
 		InstancePath:   u.InstancePath,
 		Liveness:       u.Liveness,
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
 		Sessions:       sessions,
-	}, policy)
+	}
+	// A review instance's pull-request clone is judged against the heads
+	// niwa watch recorded for it, never skipped: the pull request's own
+	// commits don't keep the instance and a reviewer's commit does. A
+	// review with no record keeps on its clone, the refused and setup-failed
+	// launch rollbacks included.
+	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(workspaceRoot, u.InstancePath)
+	verdict := removal.Evaluate(ctx, unit, policy)
 	if verdict.Kind == removal.Reap {
 		return false
 	}
@@ -189,4 +190,49 @@ func withKeptInstance(err error) error {
 		return err
 	}
 	return keptInstanceError{err}
+}
+
+// loadReviewHeads reads the review-head record of the instance at
+// instancePath from niwa's host store, bound to the creation time its state
+// records, for the removal rule's Unit. An instance that isn't a review
+// instance has none. A review instance whose record, or creation time,
+// can't be read gets the reason back, which keeps it.
+func loadReviewHeads(workspaceRoot, instancePath string) ([]removal.ReviewHead, string) {
+	if !workspace.IsReviewInstance(instancePath) {
+		return nil, ""
+	}
+	created, err := removal.InstanceCreated(instancePath)
+	if err != nil {
+		return nil, reviewhead.ErrUnreadable.Error() + ": the instance's creation time can't be read: " + err.Error()
+	}
+	heads, err := reviewhead.Load(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created)
+	if err != nil {
+		return nil, err.Error()
+	}
+	out := make([]removal.ReviewHead, 0, len(heads))
+	for _, h := range heads {
+		out = append(out, removal.ReviewHead{Repo: h.Repo, Commit: h.Commit})
+	}
+	return out, ""
+}
+
+// recordReviewHeadFunc is the seam over recordReviewHead, so a test can make
+// the write fail.
+var recordReviewHeadFunc = recordReviewHead
+
+// recordReviewHead adds sha, the pull-request head niwa watch is about to
+// fetch into the review instance at instancePath, to the instance's
+// review-head record, bound to the creation time its state records. Every
+// head already recorded stays. Its error stops the stage or continuation
+// before the fetch.
+func recordReviewHead(workspaceRoot, instancePath, sha string) error {
+	created, err := removal.InstanceCreated(instancePath)
+	if err != nil {
+		return fmt.Errorf("recording the PR head for the removal rule: the instance's creation time can't be read: %w", err)
+	}
+	h := reviewhead.Head{Repo: watch.DefaultCloneRelDir, Commit: sha}
+	if err := reviewhead.Add(userHomeDir(), workspaceRoot, filepath.Base(instancePath), created, h); err != nil {
+		return fmt.Errorf("recording the PR head for the removal rule: %w", err)
+	}
+	return nil
 }

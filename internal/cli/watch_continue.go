@@ -380,6 +380,12 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", wc.pr.Owner, wc.pr.Repo)
 	}
+	// The new head goes into the review-head record before the fetch, so the
+	// clone never holds a commit the record doesn't cover; a failed write
+	// stops the continuation with nothing fetched.
+	if err := recordReviewHeadFunc(wc.root, wc.inst, wc.head.SHA); err != nil {
+		return err
+	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)
 	}
