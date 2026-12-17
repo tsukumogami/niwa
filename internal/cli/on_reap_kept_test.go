@@ -15,12 +15,12 @@ import (
 
 // TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns: destroy keeps a
 // session that is still running and never runs the on-reap command for it.
-// When the workspace declares one, destroy says when it will run (the first
-// reap after the session is removed) and which order runs it during the
+// When the workspace declares one, destroy says when it will run (a later
+// reap, once the session is removed) and which order runs it during the
 // destroy (stop the session, then destroy). With no command declared there is
 // nothing to say.
 func TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns(t *testing.T) {
-	const note = "on-reap runs for session 11111111 at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
+	const note = "on-reap runs for session 11111111 at a later niwa reap, once it is removed; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
 	for _, declared := range []bool{true, false} {
 		t.Run(fmt.Sprintf("declared=%v", declared), func(t *testing.T) {
 			root := destroyTestSetup(t, []string{"alpha"})
@@ -76,9 +76,12 @@ func TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns(t *testing.T) {
 }
 
 // TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy: niwa destroy
-// --workspace removes the workspace root after its session step, and the
-// kept mapping and the on-reap configuration with it, so no later reap runs
-// the command. The note says it won't run instead of promising a reap.
+// --workspace means to remove the workspace root after its session step, and
+// the kept mapping and the on-reap configuration with it. Whether the root
+// goes is known only after that removal, so the session step says nothing
+// about the command and hands back the kept session's id; the caller then
+// says it won't run when the root went, and promises a later reap when the
+// root was kept.
 func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
 	root := destroyTestSetup(t, []string{"alpha"})
 	instance := filepath.Join(root, "alpha")
@@ -87,14 +90,26 @@ func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
 	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}})
 
 	var out bytes.Buffer
-	removeOwningSessionsListed(context.Background(), workspace.NewReporterWithTTY(&out, false), root, []string{instance}, listClaudeSessionsFunc, true)
-
-	got := out.String()
-	const want = "on-reap will not run for session 11111111: its record goes with the workspace root; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
-	if !strings.Contains(got, want) {
-		t.Errorf("workspace destroy kept a running session and did not say the on-reap command won't run:\ngot:\n%s\nwant a line holding:\n%s", got, want)
+	reporter := workspace.NewReporterWithTTY(&out, false)
+	kept := removeOwningSessionsListed(context.Background(), reporter, root, []string{instance}, listClaudeSessionsFunc, true)
+	if len(kept) != 1 || kept[0] != "11111111" {
+		t.Fatalf("kept running sessions = %v, want [11111111]", kept)
 	}
-	if strings.Contains(got, "at the first niwa reap") {
-		t.Errorf("workspace destroy promised a reap that can't happen once the root is gone:\n%s", got)
+	if got := out.String(); strings.Contains(got, "on-reap") {
+		t.Errorf("the session step spoke of the on-reap command before the root's removal ran:\n%s", got)
+	}
+
+	out.Reset()
+	reportKeptOnReap(reporter, "11111111", true)
+	const gone = "on-reap will not run for session 11111111: its record went with the workspace root; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
+	if got := out.String(); !strings.Contains(got, gone) {
+		t.Errorf("a removed root:\ngot:\n%s\nwant a line holding:\n%s", got, gone)
+	}
+
+	out.Reset()
+	reportKeptOnReap(reporter, "11111111", false)
+	const later = "on-reap runs for session 11111111 at a later niwa reap, once it is removed"
+	if got := out.String(); !strings.Contains(got, later) || strings.Contains(got, "will not run") {
+		t.Errorf("a kept root:\ngot:\n%s\nwant a line holding:\n%s", got, later)
 	}
 }
