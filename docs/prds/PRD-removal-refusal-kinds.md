@@ -211,8 +211,10 @@ and how many couldn't be checked.
 instance's removal carries a member named `removal_answer` with one of `removed`,
 `held` or `could-not-check`. For destroy and cleanup that is the success
 document and the refusal document. For reap it is each unit of the verdicts
-document, and the unit object `niwa list --json` prints for the same
-instance, which carry the same value for the same instance. A `held` refusal
+document (where `removed` means the rule would let it go) and the unit object
+`niwa list --json` prints for the same instance, which carry the same value
+for the same instance. In a unit object the member sits beside the existing
+over-question `answer`, which keeps its meaning. A `held` refusal
 lists its items as `losses`, as now. A `could-not-check` refusal lists a
 `checks` array whose entries each have `check` (the check's name), `attempted`
 (what niwa tried) and `reason` (why it failed), and its `losses` has no entry
