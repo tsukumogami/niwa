@@ -502,15 +502,21 @@ session holding `cut-release` runs it.
 Only a line that is one bare `gh` command is looked up. That means:
 
 - the line is that one command, with no other command before or after it,
-  no pipe, no `&&` or `;`, no subshell, no `!` and no `&`;
+  no pipe, no `&&` or `;`, no subshell, no `!`, no `&` and no comment;
 - its first word is `gh` as typed, with no prefix assignment
   (`HOME=/x gh ...`), no wrapper (`env`, `sudo`, `exec`, `arch` and the
   rest) and no backslash;
-- every word is a literal: plain text with no glob, `~`, brace expansion or
-  `$`, or text in single quotes or in double quotes with nothing expanded;
-- any redirect is a plain one to a literal file or fd, such as
-  `> out.txt 2>&1`, never one naming a variable (`{NAME}>`) and never a
-  here-document.
+- every word is one literal, either plain text with no glob, `~`, `$` or
+  brace, or wholly single-quoted, or wholly double-quoted with nothing
+  expanded; a word mixing quoted and unquoted parts (`o/'r'`) isn't one,
+  since zsh brace-expands across quotes;
+- the only braces allowed are a whole `{owner}`, `{repo}` or `{branch}`
+  segment of a `gh api` path, which gh fills in itself;
+- a redirect either duplicates an fd (`2>&1`, `>&2`) or goes to
+  `/dev/null`. Any other redirect opens its file before gh starts, so
+  `> .git/HEAD` in a repository nested inside another could send git to
+  the outer one; `> out.txt` is refused too. A redirect naming a variable
+  (`{NAME}>`) and a here-document are refused.
 
 A bare `gh` command runs in the directory the hook payload names, with the
 session's own environment, and that's what the lookup reads. Anything around
