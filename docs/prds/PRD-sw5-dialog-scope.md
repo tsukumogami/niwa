@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   The session watcher records a decision for every dispatched session standing
   on a dialog, but its rule predates three decisions the owner made: koto's
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-sw5-dialog-scope](docs/briefs/BRIEF-sw5-dialog-scope.md); carried in Absorbed Brief.
 
