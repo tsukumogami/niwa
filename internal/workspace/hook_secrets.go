@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
+
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/fallbacknotice"
 	"github.com/tsukumogami/niwa/internal/secret"
@@ -141,13 +143,16 @@ func (h *HookSecrets) Resolved() int {
 // can't be reached falls back to the last value apply stored.
 //
 // Before anything is resolved, each layer is cut down to the listed names, so
-// no provider is asked for any other key and a layer with none of them builds
-// no provider at all. Nothing is written: the store of last-resolved values
+// no provider is asked for any other key (what a provider fetches to answer,
+// such as a whole Infisical folder, is its own) and a layer with none of them
+// builds no provider at all. Only the personal secrets tables are read, never
+// its [env.vars] or env files. Nothing is written: the store of last-resolved values
 // is read, never flushed.
 //
 // Resolution runs under one time bound. Providers run with no terminal (the
-// vault CLIs niwa drives get the null device and a new session), so nothing
-// can prompt; a provider that stalls anyway is abandoned when the bound ends,
+// vault CLIs niwa drives get the null device and a new session), so they
+// can't prompt on one; a dialog outside niwa, such as a keyring unlock, or a
+// provider that stalls for any other reason is abandoned when the bound ends,
 // and the names it hadn't supplied are reported missing. This never fails:
 // whatever went wrong is in Missing and Problem, and the command runs with
 // what did resolve.
@@ -171,9 +176,12 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 		values  map[string]secret.Value
 		problem error
 	}
+	// The redactor every resolved value registers with, so a provider
+	// error that quotes a fragment of one is scrubbed before it's reported.
+	redactor := secret.NewRedactor()
 	done := make(chan result, 1)
 	go func() {
-		values, err := resolveHookSecretLayers(ctx, req, names)
+		values, err := resolveHookSecretLayers(ctx, req, names, redactor)
 		done <- result{values, err}
 	}()
 
@@ -199,23 +207,14 @@ func ResolveHookSecrets(ctx context.Context, req HookSecretsRequest) *HookSecret
 		}
 	}
 	if problem != nil {
-		out.Problem = out.Redact(redactWith(ctx, problem.Error()))
+		out.Problem = out.Redact(redactor.Scrub(problem.Error()))
 	}
 	return out
 }
 
-// redactWith scrubs text with the redactor ctx carries, when it has one.
-func redactWith(ctx context.Context, text string) string {
-	if r := secret.RedactorFrom(ctx); r != nil {
-		return r.Scrub(text)
-	}
-	return text
-}
-
 // resolveHookSecretLayers is ResolveHookSecrets's work, without the time
 // bound. It returns whatever resolved, and the first problem it met.
-func resolveHookSecretLayers(ctx context.Context, req HookSecretsRequest, names []string) (map[string]secret.Value, error) {
-	redactor := secret.NewRedactor()
+func resolveHookSecretLayers(ctx context.Context, req HookSecretsRequest, names []string, redactor *secret.Redactor) (map[string]secret.Value, error) {
 	ctx = secret.WithRedactor(ctx, redactor)
 	ctx = vault.WithRunState(ctx)
 	storeDir, _ := store.Dir()
@@ -238,7 +237,9 @@ func resolveHookSecretLayers(ctx context.Context, req HookSecretsRequest, names 
 		case err == nil:
 			parsed, perr := config.ParseGlobalConfigOverride(data)
 			if perr != nil {
-				problems = append(problems, fmt.Errorf("the personal config could not be read: %w", perr))
+				// A TOML error can quote the text it stopped at, which may be
+				// a value; report only where it is.
+				problems = append(problems, personalParseProblem(perr))
 			} else {
 				personal = pruneGlobalOverride(parsed, want)
 			}
@@ -517,7 +518,9 @@ func layerNeedsVault(tables ...config.EnvVarsTable) bool {
 }
 
 // withOverlaySecrets is cfg with each overlay value added where cfg's
-// [env.secrets] has no value of its own: the workspace config wins per key.
+// [env.secrets] doesn't have the key: the workspace config wins per key,
+// even when its own value is empty or didn't resolve, as MergeWorkspaceOverlay
+// has it for apply.
 func withOverlaySecrets(cfg *config.WorkspaceConfig, overlay map[string]config.MaybeSecret) *config.WorkspaceConfig {
 	out := *cfg
 	values := make(map[string]config.MaybeSecret, len(cfg.Env.Secrets.Values)+len(overlay))
@@ -525,11 +528,22 @@ func withOverlaySecrets(cfg *config.WorkspaceConfig, overlay map[string]config.M
 		values[k] = v
 	}
 	for k, v := range overlay {
-		if cur, ok := values[k]; ok && !cur.IsUnresolved() && !cur.Secret.IsEmpty() {
+		if _, ok := values[k]; ok {
 			continue
 		}
 		values[k] = v
 	}
 	out.Env.Secrets.Values = values
 	return &out
+}
+
+// personalParseProblem reports a personal config that didn't parse by line
+// only. The parser's message can quote a token from the file, so none of it
+// is passed on.
+func personalParseProblem(err error) error {
+	var perr toml.ParseError
+	if errors.As(err, &perr) && perr.Position.Line > 0 {
+		return fmt.Errorf("the personal config could not be parsed (line %d)", perr.Position.Line)
+	}
+	return errors.New("the personal config could not be loaded")
 }

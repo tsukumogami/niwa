@@ -272,3 +272,49 @@ func TestHookSecretsRedact(t *testing.T) {
 		t.Errorf("Redact left one line of a multi-line value: %q", got)
 	}
 }
+
+// TestResolveHookSecretsPersonalParseErrorQuotesNothing: a personal config
+// that doesn't parse is reported by line only, never by the text the parser
+// stopped at, which may be a value.
+func TestResolveHookSecretsPersonalParseErrorQuotesNothing(t *testing.T) {
+	isolateHookEnv(t)
+	cfg := parseHookConfig(t, `
+[env.secrets.optional]
+STORE_ACCESS_KEY = "the store's access key"
+`)
+	gDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(gDir, GlobalConfigOverrideFile), []byte(`
+[global.env.secrets]
+STORE_ACCESS_KEY = fake-unquoted-value-9d2e
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := ResolveHookSecrets(context.Background(), HookSecretsRequest{
+		Names: []string{"STORE_ACCESS_KEY"}, Config: cfg, GlobalConfigDir: gDir,
+		Registry: vault.NewRegistry(), SkipCredentialSync: true,
+	})
+	if strings.Contains(h.Problem, "9d2e") || strings.Contains(h.Problem, "fake-unquoted") {
+		t.Errorf("the problem quotes the personal config's text: %q", h.Problem)
+	}
+	if !strings.Contains(h.Problem, "the personal config could not be parsed (line 3)") {
+		t.Errorf("the problem doesn't give the line: %q", h.Problem)
+	}
+}
+
+// TestWithOverlaySecretsBaseKeyWins: the overlay fills only a key the
+// workspace config doesn't have, even when the workspace's own value is
+// empty, as apply's MergeWorkspaceOverlay does.
+func TestWithOverlaySecretsBaseKeyWins(t *testing.T) {
+	cfg := &config.WorkspaceConfig{}
+	cfg.Env.Secrets.Values = map[string]config.MaybeSecret{"EMPTY_IN_BASE": {}}
+	got := withOverlaySecrets(cfg, map[string]config.MaybeSecret{
+		"EMPTY_IN_BASE":   {Plain: "overlay"},
+		"ONLY_IN_OVERLAY": {Plain: "overlay"},
+	})
+	if v := got.Env.Secrets.Values["EMPTY_IN_BASE"]; v.Plain != "" {
+		t.Errorf("the overlay replaced a key the workspace config has: %q", v.Plain)
+	}
+	if v := got.Env.Secrets.Values["ONLY_IN_OVERLAY"]; v.Plain != "overlay" {
+		t.Errorf("the overlay didn't fill a key the workspace config lacks")
+	}
+}

@@ -24,6 +24,7 @@ const (
 	hookAccessValue = "fake-access-value-4f1c9a"
 	hookSecretValue = "fake-secret-value-77b2e0"
 	hookOtherValue  = "fake-other-value-c3d8a1"
+	hookMultiValue  = "fake-multi-first-line-1a2b\nfake-multi-second-line-3c4d"
 )
 
 // hookStubFactory opens providers that answer from a fixed map of fake
@@ -48,6 +49,7 @@ func (p hookStubProvider) Resolve(_ context.Context, ref vault.Ref) (secret.Valu
 		"store-access": hookAccessValue,
 		"store-secret": hookSecretValue,
 		"other":        hookOtherValue,
+		"multi":        hookMultiValue,
 	}[ref.Key]
 	if !ok {
 		return secret.Value{}, vault.VersionToken{}, vault.ErrKeyNotFound
@@ -259,5 +261,37 @@ secrets = ["STORE_ACCESS_KEY"]`)
 	gate.ask(filepath.Join(root, "test-ws-1"), nil)
 	if asked <= 0 || asked > 200*time.Millisecond {
 		t.Errorf("resolution was given %s of a 400ms budget, want at most half", asked)
+	}
+}
+
+// TestOnReap_MultiLineSecretNeverInOutput: a value spanning lines, printed
+// whole on standard output and standard error by a failing command, has each
+// of its lines replaced, though niwa prints and quotes the output a line at
+// a time.
+func TestOnReap_MultiLineSecretNeverInOutput(t *testing.T) {
+	useHookStubVault(t)
+	root := setupHookWorkspace(t, true)
+	f, err := os.OpenFile(workspaceConfigPath(root), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprint(f, "\n[vault.providers.team]\nkind = \"hookstub\"\n\n[env.secrets]\nSTORE_PEM = \"vault://team/multi\"\n")
+	f.Close()
+	appendOnReapConfig(t, root, `command = "printf 'out %s\\n' \"$STORE_PEM\"; printf 'err %s\\n' \"$STORE_PEM\" >&2; exit 4"
+secrets = ["STORE_PEM"]`)
+
+	var buf bytes.Buffer
+	step := newOnReapStep(root, &buf)
+	if got := step.run(removedSession{SessionID: reapDeadSessionID, ReapKey: reapDeadSessionID}); got != onReapFailed {
+		t.Fatalf("outcome = %v, want failed: %s", got, buf.String())
+	}
+	out := buf.String()
+	for _, part := range []string{"fake-multi-first-line-1a2b", "fake-multi-second-line-3c4d"} {
+		if strings.Contains(out, part) {
+			t.Errorf("a line of a multi-line secret reached niwa's output:\n%s", out)
+		}
+	}
+	if !strings.Contains(out, "out ***") {
+		t.Errorf("the redacted stdout line is missing:\n%s", out)
 	}
 }

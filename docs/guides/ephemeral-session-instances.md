@@ -1569,13 +1569,18 @@ instance, in the same order: the workspace config resolved against its own
 `[vault]`, the workspace overlay's `[env.secrets]` from its local clone
 (the workspace config wins per key, and the clone isn't synced), and the
 personal config's `[global]` and `[workspaces.<name>]` secrets, which win per
-key unless `[vault].team_only` locks the key. A value in `[claude.env.secrets]`
+key unless `[vault].team_only` locks the key. Only the secrets tables are
+read: a personal value has to sit in `[env.secrets]` or `[claude.env.secrets]`
+of one of those tables, and personal `[env.vars]` and env files don't supply
+a listed name. A value in `[claude.env.secrets]`
 wins over one in `[env.secrets]`, as it does in an instance's settings.
 Provider credentials come from the same places apply takes them, and a
 provider that can't be reached falls back to the value apply last stored, as
 apply does. Each layer is cut down to the listed names before anything is
-resolved, so no provider is asked for any other key, and a layer that holds
-none of them opens no provider. The host-local env layer and per-repo tables
+resolved, so niwa asks a provider only for the listed keys, and a layer
+that holds none of them opens no provider. What a provider fetches to answer
+is its own: Infisical, for one, exports the whole folder a key sits in and
+niwa keeps only the listed key from it. The host-local env layer and per-repo tables
 aren't read: a removal command runs for the workspace, not for one repo.
 
 **Where the values go.** Only into the command's process environment. niwa
@@ -1588,8 +1593,11 @@ fails with it in an error, doesn't get it into niwa's output.
 
 **Once per step, bounded.** niwa resolves the list the first time a step runs
 the command and reuses the values for the step's other runs, so a reap of
-many sessions asks each provider once. Resolution never prompts: the vault
-tools niwa drives run with no terminal. It may take at most half of the time
+many sessions asks each provider once. niwa reads no terminal while it
+resolves, and the vault tools it drives run with none, so they can't prompt
+there. A dialog outside niwa's control, such as an operating system keyring
+asking to unlock, can still appear; nothing waits on it past the bound
+below. It may take at most half of the time
 the step has left, and never more than 5 seconds; that time comes out of the
 step's budget, not out of the command's own `timeout`. A provider that hasn't
 answered by then is abandoned.
