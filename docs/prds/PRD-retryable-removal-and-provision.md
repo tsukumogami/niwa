@@ -90,20 +90,26 @@ it is safe to delete, and the only way out they are shown is to force.
 
 ### Functional
 
-**R1. Half-removed is a listed state.** After a removal stops partway, the
-leftover appears in `niwa list` as half-removed, whether or not the marker
-survived. It is never absent from the list and never shown as a healthy
-instance.
+**R1. Half-removed is a listed state.** After a removal stops partway at
+any step after removal began, the leftover appears in `niwa list` as
+half-removed, whether or not the marker survived. It is never absent from
+the list and never shown as a healthy instance. Removal begins when the
+marker is flipped to its removing state, which is the first destructive act:
+it follows the keep-rule judgment and the hooks that can refuse, and it
+precedes the agent entry's removal and the worktrees. A stop before that
+point deletes nothing, so the instance stays an ordinary listed one.
 
 **Removal steps.** The injection points used below are the removal's steps
-in order: keep-rule judgment, removal hooks, worktrees, clones and files,
-marker, session-record settlement. Provision steps: directory made,
-provision record written, each clone, generated files, marker.
+in order: keep-rule judgment, removal hooks, marker flip, worktrees and
+agent entry, clones and files, marker, on-reap command, session-record
+deletion. Provision steps: directory made, provisioning marker written, each
+clone, generated files, `ready` write.
 
 **R2. Half-made is a listed state.** A provision that stopped before
 finishing leaves a directory that `niwa list` shows as half-made. A
 directory is half-made only when niwa can tell it from a directory it
-doesn't own (R11).
+doesn't own (R11). A provision that is still running isn't half-made:
+`niwa list` shows it as being made.
 
 **R3. Retry by running removal again.** Running `niwa cleanup` or `niwa
 destroy` (and the reap pass) on a half-removed or half-made directory
@@ -124,28 +130,41 @@ commit, by the same rule and in the same words as for any instance. A
 half-made directory that holds nothing goes.
 
 **R6. A half-made or half-removed directory is judged, never assumed
-empty.** A directory whose marker is missing or unreadable is judged by the
-same checks as a listed instance, and a check niwa can't run keeps it
-(answer kind: kept because a check couldn't run).
+empty.** A directory whose marker is unreadable, or whose clone can't be
+read, is kept by the existing handling of an instance whose state can't be
+read, and is reported as kept because a check couldn't run, with a message
+that names what can't be read and the way out (copy out what is needed and
+remove the directory by hand). A directory with no marker at all isn't
+listed and isn't claimed (R11).
 
 **R7. The session record goes with the directory.** After a removal
-finishes, the session no longer appears in `niwa sessions`. A removal that
-stops before the directory is gone leaves the record until the retry
-finishes, and a record is never removed while its directory still holds
-anything the keep rules hold.
+finishes, the on-reap command has run and the session's mapping is deleted,
+in that order, after the directory is gone, on every route. The session no
+longer appears in `niwa sessions`, except a session that is still running or
+whose on-reap command failed, which keeps its mapping for a later reap. A
+removal that stops before the directory is gone leaves the record until the
+retry finishes, and a record is never removed while its directory still
+holds anything the keep rules hold.
 
 **R8. No overlap with apply.** An apply (and a create that reuses a
 directory) that starts while a removal of the same instance runs waits for
-the removal or refuses with a message that names the removal as the reason.
-If it waits and the directory is gone when the removal ends, the apply
-fails with a message that the instance no longer exists; it doesn't
-recreate the directory. No file appears in the directory being removed
-after the removal has judged it.
+the removal or refuses with a message that says the instance is busy
+(removal or apply in progress), because the lock doesn't say who holds it;
+the message names the removal when the marker already says removing. If it
+waits and the directory is gone when the removal ends, the apply fails with
+a message that the instance no longer exists; it doesn't recreate the
+directory. An apply or a create also refuses a marker that isn't `ready`.
+No file written by a niwa command appears in the directory being removed
+after the removal has judged it; a hook or a shell that doesn't take the
+lock is outside this.
 
-**R9. One removal order.** Every removal route uses the same order of
-steps and the same marker handling, so the same stop leaves the same
-leftover on the reap pass, `niwa cleanup` and `niwa destroy`. The same
-leftover means the same state label in `niwa list` and the same set of
+**R9. One removal order.** Every removal route uses the same order for the
+steps this feature adds or moves (the marker flip, the deletion inside the
+directory with the marker last, the on-reap command and the mapping
+deletion), so the same stop leaves the same leftover on the reap pass,
+`niwa cleanup` and `niwa destroy`. The existing relative order of the agent
+entry's removal and the linked worktrees on each route is unchanged. The
+same leftover means the same state label in `niwa list` and the same set of
 items kept on a retry.
 
 **R10. The design settles the marker question.** The design
@@ -155,15 +174,19 @@ reap pass already does), and why, including what each choice leaves behind
 after a stop at every step.
 
 **R11. Ownership of half-made directories.** niwa lists as half-made only a
-directory it can show it started provisioning, by a record written before
-the first clone. A directory without that record is judged by the existing
-rule for directories niwa doesn't list and is not claimed.
+directory it can show it started provisioning, by a provisioning marker
+written before the first clone (the marker and the provision record are one
+file). A directory without that marker isn't listed, isn't claimed and is
+left as it is. A directory directly under the root that holds nothing but an
+empty `.niwa/`, with its instance lock free, is a half-removed leftover; a
+fully empty directory is not, because a create may be racing.
 
 **R12. Refusals name the way out.** A refusal for a half-made or
 half-removed directory names what makes it safe to remove (push, `niwa
-release add`, copy the work out). It never offers a force flag as the
-expected next step, and the owner is never asked whether to force or what
-may be deleted.
+release add`, copy the work out). It adds no force suggestion beyond the waiver line existing refusals
+already print (the `--force` and `--discard-unpushed` lines earlier designs
+require), and never states a waiver as the expected next step. The owner is
+never asked whether to force or what may be deleted.
 
 ### Non-functional
 
@@ -179,7 +202,9 @@ removes anything the first attempt would have kept.
 
 **R15. Testable in a scratch root.** Every behaviour here can be
 reproduced against a scratch workspace root, with failures injected at a
-named step, without touching a real instance or session.
+named step, without touching a real instance or session. Tests point `HOME`
+(or the lock directory seam) at a temp directory and stub the on-reap command
+and the `claude rm` seams, so nothing reaches real sessions or `~/.niwa`.
 
 **R16. No new force path.** No new flag or configuration key waives a keep
 for a half-removed or half-made directory.
@@ -189,45 +214,54 @@ for a half-removed or half-made directory.
 - [ ] AC1 (R1, R4, R3, R7). With a removal made to fail partway, `niwa
   cleanup` reports itself incomplete; `niwa list` shows the leftover as
   half-removed; running the command again finishes it; the session is gone
-  from `niwa sessions`.
-- [ ] AC2 (R1). A failure injected at each removal step after the
-  judgment leaves a leftover that is listed as half-removed, whether the
-  failure left the marker in place or removed it.
-- [ ] AC3 (R2, R11). A provision killed after the provision record and
-  before the marker, at each provision step, leaves a directory that `niwa
-  list` shows as half-made; a directory with clones and no provision record
-  (a kill before the record, or a directory niwa didn't start) is not shown
-  as half-made and is judged as an unlisted directory.
+  from `niwa sessions`, unless it is still running or its on-reap command
+  failed, in which case its mapping stays.
+- [ ] AC2 (R1). A failure injected at each removal step from the marker flip
+  on (agent entry, worktrees, clones and files, marker, directory) leaves a
+  leftover that is listed as half-removed, whether the failure left the marker
+  in place or removed it. A failure at the judgment or at a hook that refuses
+  deletes nothing and leaves the instance listed as an ordinary one.
+- [ ] AC3 (R2, R11). A provision killed after the provisioning marker and
+  before the `ready` write, at each provision step, leaves a directory that
+  `niwa list` shows as half-made; a directory with clones and no marker (a
+  kill before the marker, or a directory niwa didn't start) is not shown as
+  half-made and is left as it is.
 - [ ] AC4 (R5, R12). With an unpushed commit added to a clone of a
   half-made directory, removal keeps it and names the commit and a way out
-  (push, `niwa release add`, copy out), and the output doesn't suggest
-  forcing. The same holds for a half-removed directory that still holds an
-  unpushed commit.
+  (push, `niwa release add`, copy out), and the output adds no force
+  suggestion beyond the existing waiver line. The same holds for a
+  half-removed directory that still holds an unpushed commit.
 - [ ] AC5 (R5). A half-made directory holding nothing is removed by one
   removal.
 - [ ] AC6 (R6). A directory with an unreadable marker, and one whose clone
   can't be read, is kept and reported as kept because a check couldn't run.
 - [ ] AC7 (R8). An apply started while a removal of the same instance runs
-  either waits until it ends or refuses with a message naming the removal;
-  afterwards no file created by the apply exists in the removed directory,
-  and a waiting apply that finds the directory gone fails without
-  recreating it.
+  either waits until it ends or refuses with a message that the instance is
+  busy (removal or apply in progress); afterwards no file created by the
+  apply exists in the removed directory, and a waiting apply that finds the
+  directory gone fails without recreating it. An apply or a create on a
+  half-made or half-removed marker refuses and writes nothing.
 - [ ] AC8 (R9). A failure injected at the same step on the reap pass and on
   `niwa cleanup` leaves a leftover that `niwa list` shows identically and
   that either route finishes.
-- [ ] AC9 (R3, R14). Running removal twice after a stopped run gives the
-  same result as running it once, and the second run never removes anything
-  the keep rules hold.
+- [ ] AC9 (R3, R14). After a stopped run, running removal twice ends in the
+  same state as running it once (directory gone, mapping gone), and with a
+  held item present both runs keep it and the held item is never removed.
 - [ ] AC10 (R10). The design states whether the marker goes last or the
   directory is renamed aside first, with the reason and the leftover each
   option leaves at each step.
 - [ ] AC11 (R4). No new answer kind, wording or JSON shape for the three
-  kinds is introduced by this feature.
+  kinds is introduced by this feature: a diff shows the answer-kind types and
+  their JSON golden files unchanged.
 - [ ] AC12 (R13). The existing tests for hand removal, worktree removal and
-  release by proof pass unchanged.
+  release by proof pass, and a diff shows no edits to those test files.
 - [ ] AC13 (R7). After a stopped removal, before the retry, the session
   record is still listed; a record whose directory still holds a kept item
   is not removed.
+- [ ] AC14 (R11). A directory directly under the root that holds nothing but
+  an empty `.niwa/`, with its instance lock free, is listed as half-removed
+  and finished by one removal; a fully empty directory is neither listed nor
+  removed.
 
 ## Out of Scope
 
@@ -241,9 +275,12 @@ for a half-removed or half-made directory.
 
 ## Known Limitations
 
-- A directory killed before the provision record was written can't be told
-  from a directory niwa doesn't own, so it is judged as an unlisted
-  directory and not shown as half-made.
+- A directory killed before the provisioning marker was written can't be told
+  from a directory niwa doesn't own, so it isn't listed and not shown as
+  half-made. An unreadable marker can't be flipped, so removal keeps it
+  and the way out is to copy out and remove by hand.
+- An older niwa reads a half-made or half-removed marker as a normal
+  instance and ignores the new field; the schema version isn't raised.
 - Waiting for a removal can make an apply slower; refusing is the fallback
   when waiting is not safe.
 

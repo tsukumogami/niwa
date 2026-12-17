@@ -65,8 +65,9 @@ gives, if any, is to force it.
 
 ## User Outcome
 
-A developer whose removal failed partway runs the command again and it
-finishes, under the same rule as the first attempt. Between the two runs,
+A developer whose removal failed partway, at any step after removal began,
+runs the command again and it finishes, under the same rule as the first
+attempt. Between the two runs,
 `niwa list` shows the leftover as half-removed, not as a healthy instance and
 not as nothing. Once the second run completes, the directory is gone and its
 session no longer appears in `niwa sessions`.
@@ -85,9 +86,10 @@ waits for it or refuses, and no file appears in the directory being removed.
 
 ### A removal fails after taking part of an instance down
 
-A developer runs `niwa cleanup` and a step fails partway, such as a hook that
-errors or a directory that can't be deleted. The command reports itself
-incomplete. The developer runs `niwa list` and sees the instance marked as
+A developer runs `niwa cleanup` and a step fails partway, such as a worktree
+or a directory that can't be deleted. The command reports itself
+incomplete. (A hook that refuses stops the removal before it deletes anything,
+so the instance stays an ordinary listed one.) The developer runs `niwa list` and sees the instance marked as
 half-removed. They fix whatever failed and run the command again; it picks up
 the leftover, applies the same keep rules as before, finishes, and the session
 is gone from `niwa sessions`.
