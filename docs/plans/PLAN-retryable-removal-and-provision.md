@@ -216,7 +216,7 @@ Names and paths are inside the scratch root.
 
 **Dependencies**: Step 2
 
-**Blocked by**: the removal-answer (refusal-kinds) pull request in niwa, which has no number yet.
+**Blocked by**: the removal-answer (refusal-kinds) work in niwa, scoped in #1159; this step starts once that work's code is on main.
 
 **Files**: `internal/cli/removal_begin.go`, `internal/cli/destroy.go`, `internal/cli/cleanup.go`, `internal/cli/cleanup_aside.go`, `internal/cli/list.go`, `internal/workspace/destroy.go`, `internal/workspace/state.go`
 
