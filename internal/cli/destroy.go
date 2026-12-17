@@ -73,9 +73,11 @@ Behavior depends on where you run it from and which arguments are provided:
                             (≥2 instances)  shows an interactive picker.
     niwa destroy --workspace
                             destroys every instance and the workspace itself.
-                            It scans every instance for non-pushed work and
-                            lists any it finds, then always asks you to type
-                            the workspace name.
+                            It first judges every instance and every
+                            directory niwa doesn't list (a dot-named one
+                            too; only .niwa, .claude and .niwa-* are niwa's
+                            own), refuses if any holds work, and only then
+                            asks you to type the workspace name.
     niwa destroy --workspace --confirm <workspace-name>
                             the same, without the prompt: the name is checked
                             against the workspace's own name instead.
@@ -107,6 +109,25 @@ first one goes, stops destroy with the path named.
 
 --force never wipes the workspace: without an instance name at the workspace
 root it refuses and points at --workspace.
+
+--workspace judges the whole root before it removes anything. Every instance is
+judged as a destroy of that instance would judge it, with its releases read: an
+instance holding only released work goes with the root, and one holding a
+released and an unreleased item refuses naming the unreleased one. Every other
+directory directly under the root, one niwa doesn't list as an instance, is
+judged the same way and counted as work when it holds a repository's unpushed
+or uncommitted work or a file niwa didn't write. A symlink under the root is
+never followed. While it is judged, such a directory is renamed to
+.niwa-holding-<name>-<suffix> in the same place, and is renamed back when the
+destroy refuses. When any instance or directory holds work or can't be read,
+--workspace removes nothing, puts every directory back under its own name and
+names each one it kept, with no --force and no --discard-unpushed to skip the
+check: read or copy out what a directory holds, remove it by hand, and run
+niwa destroy again. A directory that appears under the root after the judgment
+and before the removal refuses too. Files a provisioning writes at the top of a
+directory with no record of what niwa managed there (CLAUDE.md, AGENTS.md,
+workspace-context.md and the like) aren't counted as work, but only as regular
+files: a link or a directory with one of those names is.
 
 Once the workspace root is gone, a whole-workspace destroy (--workspace, or
 destroy at the root of a workspace with no instances) removes every
@@ -704,17 +725,56 @@ func runDestroyPick(cmd *cobra.Command, workspaceRoot string, instances []string
 }
 
 // runDestroyEmptyWorkspace deletes the workspace root when no instances
-// exist. No --force required (empty case has no work to lose). Writes
-// a landing path equal to the workspace's parent so the shell wrapper
+// exist. No --force required: an empty root has no instance's work to lose.
+// A directory under it that niwa doesn't list is judged first, under a holding
+// name, as a whole-workspace destroy judges it; one that holds work, or can't
+// be read, keeps the root and is named, and every directory is renamed back.
+// Writes a landing path equal to the workspace's parent so the shell wrapper
 // drops the user out of the deleted directory.
-func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
+func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr error) {
 	parent := filepath.Dir(workspaceRoot)
 
 	// The workspace was empty when it was enumerated. An instance restored
 	// or provisioned since keeps it: DestroyWorkspace removes no instance it
-	// isn't given, and the guard keeps the root while one is in it.
+	// isn't given, and the guard keeps the root while one is in it. The guard
+	// also takes the lock of each directory the root holds, under its own
+	// name, before it is renamed to a holding name.
 	guard, releaseGuard := newUnlistedInstanceGuard(workspaceRoot, nil)
 	defer releaseGuard()
+	if err := guard(); err != nil {
+		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy again once it is done", err)
+	}
+
+	judgment := newRootJudgment(workspaceRoot)
+	defer func() {
+		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
+			return
+		}
+		if rerr := judgment.restore(cmd.ErrOrStderr()); rerr != nil {
+			retErr = joinRestoreError(retErr, rerr)
+		}
+	}()
+	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("nothing was destroyed: %w", err)
+	}
+	if len(unlisted) > 0 {
+		cc := newClaudeCalls(workspaceRoot)
+		defer cc.close()
+		ctx := withClaudeCalls(context.Background(), cc)
+		scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
+		defer scanEnv.Close()
+		if err := judgment.holdUnlisted(ctx, scanEnv, unlisted); err != nil {
+			return err
+		}
+		if err := judgment.refusal(); err != nil {
+			return err
+		}
+	}
+	if afterDestroyJudgment != nil {
+		afterDestroyJudgment(workspaceRoot)
+	}
+	guard = judgment.appearedCheck(guard)
 	if err := guard(); err != nil {
 		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy again once it is done", err)
 	}
@@ -747,15 +807,19 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 }
 
 // runDestroyWorkspace handles `niwa destroy --workspace`: refuse a confirm
-// that doesn't match the workspace name before doing anything else, scan every
-// instance for non-pushed work and list any it finds, then require the
-// workspace name, typed at a prompt or passed as confirm, whether or not the
-// scan found anything. Only then destroy every instance and the workspace
-// root, landing the shell at the workspace parent. The scan and the order
-// are an unforced single-instance destroy's, on every instance: the walk and
-// the configuration check before the scan's first git call, and after the
+// that doesn't match the workspace name before doing anything else, judge
+// every listed instance as an unforced destroy of it does (releases read) and
+// every directory under the root that niwa doesn't list (each renamed to a
+// holding name first), and refuse, naming each kept instance or directory and
+// removing nothing, when any keeps or can't be read. Only when all are clean
+// does it require the workspace name, typed at a prompt or passed as confirm.
+// Then it destroys every instance and the workspace root, landing the shell at
+// the workspace parent. The scan and the order are an unforced
+// single-instance destroy's, on every instance: the walk and the
+// configuration check before the scan's first git call, and after the
 // confirmation and the vet, every worktree's re-check and fresh status
 // before the first worktree removal, then the worktrees, then the sessions.
+// A refusal or a failure restores every held directory to its own name.
 //
 // The confirmation is unconditional because this is the one command that
 // removes every other session's instance too; a clean scan says nothing about
@@ -765,7 +829,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) error {
 // The confirmation fires BEFORE anything is removed and before
 // writeLandingPath. On a mismatch or EOF the workspace stays intact AND no
 // landing path is written, so the shell stays where it was.
-func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) error {
+func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (retErr error) {
 	workspaceName, err := loadWorkspaceName(workspaceRoot)
 	if err != nil {
 		return fmt.Errorf("resolving workspace name for confirmation: %w", err)
@@ -812,88 +876,109 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 		return fmt.Errorf("nothing was destroyed; %d instance(s) are still needed (destroy the others by name, or run niwa destroy --workspace again once nothing needs them)", len(kept))
 	}
 
-	// Scan for non-pushed work, so whoever confirms sees what would be lost.
-	// The scan is an unforced single-instance destroy's, on every instance:
-	// before its first git call in an instance it runs the removal walk and
-	// the configuration check on every repository the walk finds, a flagged
-	// one getting no further git call and being listed as loss naming the
-	// key, and it starts git only through the removal pass's command builder
-	// from its own removal environment, which the parallel scan's workers
-	// share (its lazily filled parts are under its lock).
+	// Directories the root holds that niwa doesn't list have no lock yet: the
+	// guard takes each one's, under its own name, before it is renamed to a
+	// holding name, and keeps them until the root is gone. It also refuses an
+	// instance that appeared since the listing above.
+	guard, releaseGuard := newUnlistedInstanceGuard(workspaceRoot, instances)
+	defer releaseGuard()
+	if err := guard(); err != nil {
+		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy --workspace again once it is done", err)
+	}
+	judgment := newRootJudgment(workspaceRoot)
+	// Registered after the locks' release, so it runs first: a held directory
+	// goes back to its own name while its lock is still held. Not when the root
+	// is gone.
+	defer func() {
+		if _, statErr := os.Lstat(workspaceRoot); os.IsNotExist(statErr) {
+			return
+		}
+		if rerr := judgment.restore(cmd.ErrOrStderr()); rerr != nil {
+			retErr = joinRestoreError(retErr, rerr)
+		}
+	}()
+
+	// Judge every instance as an unforced destroy of it does, and every
+	// unlisted directory after them. The scan starts git only through the
+	// removal pass's command builder from its own removal environment, which
+	// the parallel scan's workers share (its lazily filled parts are under its
+	// lock); before its first git call in an instance it runs the removal walk
+	// and the configuration check on every repository the walk finds, a
+	// flagged one getting no further git call and being listed as loss naming
+	// the key.
 	scanEnv := newRemovalEnv(workspaceRoot, userHomeDir(), os.Getenv("PATH"))
 	defer scanEnv.Close()
-	scans, scanErr := workspace.ScanInstancesParallel(workspaceRoot, instances, 0,
-		workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
-		workspace.WithRepositoryWalk(destroyScanWalk(scanEnv)),
-		workspace.WithGitCommand(scanEnv.ScanCommand),
-		workspace.WithRemoteFetch(scanEnv.ScanFetch))
-	if scanErr != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: scan reported errors: %v\n", scanErr)
-		// Continue — individual repo errors are surfaced in scans[*].Skipped
-		// and the confirmation below still fires.
-	}
 
-	// Each instance's linked worktrees, found by niwa's walk, are read the
-	// way an unforced single-instance destroy reads them, one instance after
-	// another once the parallel scan is done, and listed with that
-	// instance's findings. Something that changed under the walk refuses the
-	// whole destroy.
-	if len(scans) != len(instances) {
-		return fmt.Errorf("nothing was destroyed: the scan returned %d result(s) for %d instance(s)", len(scans), len(instances))
-	}
+	// Each instance's linked worktrees are found before the scan, so its walk
+	// reads each through its repository and not a second time as a repository
+	// of its own.
 	worktrees := make([]*destroyWorktrees, 0, len(instances))
 	defer func() {
 		for _, w := range worktrees {
 			w.close()
 		}
 	}()
-	for i, inst := range instances {
+	found := make(map[string][]removal.Worktree, len(instances))
+	created := make(map[string]time.Time, len(instances))
+	relSets := make(map[string]release.Set, len(instances))
+	for _, inst := range instances {
 		w := newDestroyWorktrees(ctx, workspaceRoot, inst, false)
 		worktrees = append(worktrees, w)
-		findings, err := w.scan(ctx)
+		found[inst] = w.found
+		// The instance's releases, read once under the lock and bound to the
+		// creation time its state records. One that can't be read is no
+		// release, so the scan lists what it finds.
+		if c, err := removal.InstanceCreated(inst); err == nil {
+			created[inst] = c
+			relSets[inst] = release.Load(userHomeDir(), workspaceRoot, filepath.Base(inst), c)
+		}
+	}
+	walk := func(ctx context.Context, dir string) []workspace.WalkedRepository {
+		return cleanupScanWalk(destroyScanWalk(scanEnv), found[dir])(ctx, dir)
+	}
+	scans, scanErr := workspace.ScanInstancesParallel(workspaceRoot, instances, 0,
+		append(destroyScanOptions(ctx, scanEnv, walk),
+			workspace.WithReleasesFor(func(dir string) release.Set { return relSets[dir] }))...)
+	if scanErr != nil {
+		return fmt.Errorf("nothing was destroyed: scanning for unpushed work: %w", scanErr)
+	}
+	if len(scans) != len(instances) {
+		return fmt.Errorf("nothing was destroyed: the scan returned %d result(s) for %d instance(s)", len(scans), len(instances))
+	}
+	// Each instance's worktrees are read the way an unforced single-instance
+	// destroy reads them, one instance after another once the parallel scan is
+	// done. Something that changed under the walk refuses the whole destroy.
+	for i, inst := range instances {
+		findings, err := worktrees[i].scan(ctx)
 		if err != nil {
 			return err
 		}
-		scans[i].Repos = append(scans[i].Repos, findings...)
+		judgment.judgeInstance(ctx, scanEnv, inst, scans[i], worktrees[i], findings, created[inst], relSets[inst])
 	}
-	// The untracked files the person's own git status doesn't show are
-	// marked as an instance destroy marks them, and named after the listing
-	// with every place that couldn't be checked. It reads only, and changes
-	// nothing the scan counts.
-	markDestroyHidden(ctx, scanEnv, scans)
+
+	// Then every directory niwa doesn't list, under a holding name.
+	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
+	if err != nil {
+		return fmt.Errorf("nothing was destroyed: %w", err)
+	}
+	if err := judgment.holdUnlisted(ctx, scanEnv, unlisted); err != nil {
+		return err
+	}
+	if err := judgment.refusal(); err != nil {
+		return err
+	}
+
 	fmt.Fprintf(cmd.ErrOrStderr(), "This destroys %d instance(s) and the workspace at %s.\n", len(instances), workspaceRoot)
-	promptName := workspaceName
-	if confirm != "" {
-		// No prompt follows, so don't print its "Type ..." line.
-		promptName = ""
-	}
-	notes := destroyHiddenNotes(scans, workspaceDeletedBy, true)
-	if len(notes) > 0 {
-		// The notes go before the prompt line, so FormatScans doesn't
-		// print it.
-		workspace.FormatScans(scans, cmd.ErrOrStderr(), "")
-		for _, note := range notes {
-			fmt.Fprintln(cmd.ErrOrStderr(), note)
-		}
-		if promptName != "" {
-			fmt.Fprintf(cmd.ErrOrStderr(), `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", promptName)
-		}
-	} else {
-		workspace.FormatScans(scans, cmd.ErrOrStderr(), promptName)
+	workspace.FormatScans(scans, cmd.ErrOrStderr(), "")
+	for _, line := range judgment.letGo {
+		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
 
 	if confirm == "" {
 		if !IsStdinTTY() {
 			return fmt.Errorf("--workspace needs the workspace name and stdin is not a terminal; aborting (pass --confirm %s to confirm without a prompt)", workspaceName)
 		}
-		anyLoss := false
-		for _, s := range scans {
-			anyLoss = anyLoss || s.HasLoss()
-		}
-		if !anyLoss {
-			// FormatScans prints the prompt line only when it lists losses.
-			fmt.Fprintf(cmd.ErrOrStderr(), `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", workspaceName)
-		}
+		fmt.Fprintf(cmd.ErrOrStderr(), `Type "%s" to confirm deletion (or Ctrl-C to abort):`+"\n", workspaceName)
 		matched, err := ReadConfirmation("> ", workspaceName, os.Stdin, cmd.ErrOrStderr())
 		if err != nil {
 			return fmt.Errorf("confirmation aborted: %w", err)
@@ -901,6 +986,9 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 		if !matched {
 			return fmt.Errorf("confirmation did not match workspace name; aborting")
 		}
+	}
+	if afterDestroyJudgment != nil {
+		afterDestroyJudgment(workspaceRoot)
 	}
 
 	parent := filepath.Dir(workspaceRoot)
@@ -917,10 +1005,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	// and the prompt. An instance restored or provisioned since (a resume
 	// bringing back a destroyed one, say) is under none of them, was never
 	// checked, and may have a worker in it. So the workspace is read again
-	// here, still under the held locks, and any instance outside that list
-	// refuses all of it before a session or a directory goes.
-	guard, releaseGuard := newUnlistedInstanceGuard(workspaceRoot, instances)
-	defer releaseGuard()
+	// here, still under the held locks, and any instance outside that list, or
+	// a directory the judgment didn't hold, refuses all of it before a session
+	// or a directory goes.
+	guard = judgment.appearedCheck(guard)
 	if err := guard(); err != nil {
 		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy --workspace again once it is done", err)
 	}
@@ -945,6 +1033,13 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 		if err := w.recheck(ctx); err != nil {
 			return err
 		}
+	}
+	// The removal record of the released items is written after the last read
+	// and before the first removal, so no released work goes unrecorded; a
+	// write that fails keeps the workspace. The record stays if the removal
+	// then fails part way, since released work may already be gone.
+	if err := judgment.writeRecords(); err != nil {
+		return err
 	}
 	for _, w := range worktrees {
 		if err := w.removeChecked(cmd.ErrOrStderr()); err != nil {
@@ -999,6 +1094,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) erro
 	}
 	return nil
 }
+
+// afterDestroyJudgment, when set, runs once a whole-workspace destroy has
+// judged and confirmed and before it removes anything. A variable so a test can
+// change the root, or take a lock, between the two.
+var afterDestroyJudgment func(workspaceRoot string)
 
 // newUnlistedInstanceGuard returns a check that refuses while workspaceRoot
 // holds anything a whole-workspace destroy must not remove along with the

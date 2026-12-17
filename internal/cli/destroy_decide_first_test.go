@@ -26,8 +26,8 @@ func destroyGitWrapper(t *testing.T, plant string) string {
 
 // destroyGitWrapperAt is destroyGitWrapper planting at the nth status the
 // removal path runs in the worktree: the third for a destroy of one instance
-// (the scan's, the removal rule's, then the fresh one), the second for a
-// destroy of the whole workspace, which runs no rule yet.
+// (the scan's, the removal rule's, then the fresh one), which a destroy of the
+// whole workspace reads in each instance the same way.
 func destroyGitWrapperAt(t *testing.T, plant string, nth int) string {
 	t.Helper()
 	real := realGit(t)

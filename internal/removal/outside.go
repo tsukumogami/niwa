@@ -251,6 +251,11 @@ type managedFile struct {
 type managedRead struct {
 	files    map[string]managedFile
 	failures []Check
+	// recorded is set when the instance has a state file at all, whether or
+	// not it parsed or listed anything. An instance without one has no record
+	// of what niwa wrote in it (an unlisted directory), and the outside check
+	// reads Policy.ProvisionedNames instead.
+	recorded bool
 }
 
 // managedFiles reads managed_files once per evaluation, so the repository
@@ -284,6 +289,7 @@ func (s *evalState) readManaged(instance string) *managedRead {
 	if !present {
 		return m
 	}
+	m.recorded = true
 	var b []byte
 	if err == nil {
 		b, err = s.niwa.read(instanceStateRecord, maxStateBytes)
@@ -359,6 +365,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
+	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
 	// A non-nil list, even an empty one, marks a hand caller that judged the
 	// worktrees itself; nil is reap, which counts .niwa/worktrees whole.
@@ -470,6 +477,29 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			s.classes.add(dirPath(slash), ClassGenerated, "")
 			return filepath.SkipDir
 		}
+		// A directory with no managed-files record: the names the workspace
+		// configuration has provisioning write. A regular file counts, and
+		// so does a real directory where provisioning writes one. A link
+		// (d.IsDir is false for it, and it isn't regular), or a directory
+		// where provisioning writes a file, is not provisioning output and
+		// is unique, named, whatever it holds.
+		if provDirs[slash] && isDir {
+			s.classes.add(dirPath(slash), ClassGenerated, "")
+			return filepath.SkipDir
+		}
+		if provFiles[slash] && !isDir && d.Type().IsRegular() {
+			s.classes.add(slash, ClassGenerated, "")
+			return nil
+		}
+		if provFiles[slash] || provDirs[slash] {
+			unique = append(unique, slash)
+			if isDir {
+				s.classes.add(dirPath(slash), ClassUnique, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(slash, ClassUnique, "")
+			return nil
+		}
 		if slash == ".gitignore" && !isDir && patternsOnly(path) {
 			s.classes.add(slash, ClassGenerated, "")
 			return nil
@@ -513,6 +543,25 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		keeps = append(keeps, Check{Paths: unique, Evidence: "files outside every repository: " + nameSome(unique)})
 	}
 	return append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
+}
+
+// provisionedSets splits Policy.ProvisionedNames into the files and the
+// directories (names ending in "/") provisioning writes. Both are empty when
+// the instance has a managed-files record: the record says what niwa wrote,
+// and the names are read only where there is none.
+func provisionedSets(names []string, noRecord bool) (files, dirs map[string]bool) {
+	files, dirs = map[string]bool{}, map[string]bool{}
+	if !noRecord {
+		return files, dirs
+	}
+	for _, n := range names {
+		if d, ok := strings.CutSuffix(n, "/"); ok {
+			dirs[path.Clean(d)] = true
+		} else if n != "" {
+			files[path.Clean(n)] = true
+		}
+	}
+	return files, dirs
 }
 
 // checkJobDir classes everything in the unit's job directory: Claude Code's
