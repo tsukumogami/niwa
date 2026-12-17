@@ -245,8 +245,8 @@ for a half-removed or half-made directory.
   either waits until it ends or refuses with a message that the instance is
   busy (removal or apply in progress); afterwards no file created by the
   apply exists in the removed directory, and a waiting apply that finds the
-  directory gone fails without recreating it. An apply or a create on a
-  half-made or half-removed marker refuses and writes nothing.
+  directory gone fails without recreating it. An apply or a workspace
+  retry on a half-made or half-removed marker refuses and writes nothing.
 - [ ] AC8 (R9). A failure injected at the same step on the reap pass and on
   `niwa cleanup` leaves a leftover that `niwa list` shows identically and
   that either route finishes.
