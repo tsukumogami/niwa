@@ -18,6 +18,8 @@ func registerHandRemovalSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the error output has the noted check line in a kept-unit line$`, theErrorOutputHasTheNotedLineInAKeptLine)
 	ctx.Step(`^I run niwa destroy on the noted review instance from the workspace root$`, iDestroyTheNotedReviewInstance)
 	ctx.Step(`^the directory "([^"]*)" of the worker's instance is removed$`, theWorkersDirectoryIsRemoved)
+	ctx.Step(`^a clean session worktree "([^"]*)" of repo "([^"]*)" is made in the dispatch instance$`, aCleanSessionWorktreeIsMade)
+	ctx.Step(`^a file "([^"]*)" is removed from the dispatch instance$`, aFileIsRemovedFromTheDispatchInstance)
 	ctx.Step(`^a stash is made in the noted review's pr-clone$`, aStashIsMadeInThePRClone)
 	ctx.Step(`^an untracked file is made in the noted review's pr-clone$`, anUntrackedFileIsMadeInThePRClone)
 }
@@ -90,6 +92,34 @@ func theWorkersDirectoryIsRemoved(ctx context.Context, rel string) error {
 		return err
 	}
 	return os.RemoveAll(filepath.Join(rs.instancePath, filepath.FromSlash(rel)))
+}
+
+// aCleanSessionWorktreeIsMade adds a linked worktree of the repo at
+// .niwa/worktrees/<name> in the dispatch instance, on a new branch at the
+// clone's HEAD, which holds nothing the clone's origin lacks.
+func aCleanSessionWorktreeIsMade(ctx context.Context, name, repo string) error {
+	p, err := instancePathFor(ctx, repo)
+	if err != nil {
+		return err
+	}
+	inst, err := instancePathFor(ctx, ".")
+	if err != nil {
+		return err
+	}
+	wt := filepath.Join(inst, ".niwa", "worktrees", name)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		return err
+	}
+	_, err = gitIn(p, "worktree", "add", "-q", "-b", "session-"+name, wt)
+	return err
+}
+
+func aFileIsRemovedFromTheDispatchInstance(ctx context.Context, rel string) error {
+	p, err := instancePathFor(ctx, rel)
+	if err != nil {
+		return err
+	}
+	return os.Remove(p)
 }
 
 func anUntrackedFileIsMadeInThePRClone(ctx context.Context) error {

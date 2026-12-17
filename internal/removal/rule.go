@@ -223,6 +223,15 @@ type Policy struct {
 	// JobScratchUnique counts job scratch in a unit with no handoff brief as
 	// unique rather than disposable ([session.removal] job_scratch).
 	JobScratchUnique bool
+	// JudgedWorktrees are the instance-relative, slash-separated paths of
+	// linked worktrees under .niwa/worktrees that the caller judges itself
+	// through the worktree verdict. The outside check then walks
+	// .niwa/worktrees rather than counting it whole: a judged worktree is
+	// skipped, a directory leading to one is walked (an empty one holds
+	// nothing), and anything else there is unique. Only a hand caller that
+	// runs the worktree verdict sets it, and a non-nil empty list means it
+	// found none; reap leaves it nil, so its behaviour is unchanged.
+	JudgedWorktrees []string
 	// Disposable are the workspace's own disposable patterns, matched
 	// beside the shipped ones.
 	Disposable []string

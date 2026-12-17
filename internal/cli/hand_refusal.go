@@ -238,11 +238,12 @@ func (e *handRefusalError) RefusalRecords() []clidoc.RecordOutcome { return nil 
 // runs in, with an unreadable configuration kept as a keep (ConfigError).
 // created is the instance's creation time when it could be read; releases
 // are the ones loaded under it.
-func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set) removal.Verdict {
+func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string) removal.Verdict {
 	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
 	policy := removalPolicy(cfg, env)
 	policy.ConfigError = cfgErr
 	policy.Now = time.Now()
+	policy.JudgedWorktrees = judged
 
 	unit := removal.Unit{
 		Name:         filepath.Base(instanceDir),

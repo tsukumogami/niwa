@@ -355,7 +355,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		// unique, a file outside every repository, an edit an index flag
 		// hides, a review clone's own commit. The scan's findings and the
 		// rule's keeps are one refusal.
-		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, created, releases)
+		verdict := handVerdict(ctx, scanEnv, workspaceRoot, instanceDir, created, releases, judgedWorktreePaths(worktrees.found))
 
 		// A released item is let go by the scan or by the rule's repository
 		// check, each once.
@@ -922,4 +922,14 @@ func loadWorkspaceName(workspaceRoot string) (string, error) {
 		return "", fmt.Errorf("loading workspace config: %w", err)
 	}
 	return resolveEffectiveWorkspaceName(workspaceRoot, result.Config)
+}
+
+// judgedWorktreePaths are the instance-relative paths of the worktrees the
+// destroy judges itself, for the outside check not to count them again.
+func judgedWorktreePaths(found []removal.Worktree) []string {
+	out := []string{}
+	for _, w := range found {
+		out = append(out, filepath.ToSlash(w.Rel))
+	}
+	return out
 }

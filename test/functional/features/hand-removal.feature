@@ -499,3 +499,38 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the error output contains "lets go"
     And the error output does not contain "branch feature:"
     And the worker's instance directory is gone
+
+  @hand-removal
+  Scenario: a clean session worktree doesn't keep an instance, and a stray file beside it does
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c2"
+    When I run "niwa dispatch worktree-work --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When a clean session worktree "wt-one" of repo "tools/myapp" is made in the dispatch instance
+    And a file ".niwa/worktrees/stray.txt" is written in the dispatch instance with content "x"
+    And the dispatch session "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c2" is deleted from the Agent View
+    And I destroy the dispatch instance from the workspace root with ""
+    Then the exit code is 1
+    And the error output contains "outside check: files outside every repository: .niwa/worktrees/stray.txt"
+    And the dispatch instance still exists
+    When a file ".niwa/worktrees/stray.txt" is removed from the dispatch instance
+    And I destroy the dispatch instance from the workspace root with ""
+    Then the exit code is 0
+    And the dispatch instance no longer exists

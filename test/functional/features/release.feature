@@ -666,7 +666,6 @@ Feature: a released squash-merged branch lets cleanup remove its instance
     And the worker's instance directory and session record exist
     When I run "niwa release add {instance} --repo tools/myapp --detached myapp-wt --pr 7" on the worker
     Then the exit code is 0
-    And the directory ".niwa/worktrees" of the worker's instance is removed
     When I run "niwa destroy {instance}" on the worker
     Then the exit code is 0
     And the error output contains "lets go"
