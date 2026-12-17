@@ -17,7 +17,7 @@ import (
 
 // claudeCommandWords matches a Claude Code command a message could send a
 // reader to run.
-var claudeCommandWords = regexp.MustCompile(`claude (rm|stop|attach|logs|agents)\b`)
+var claudeCommandWords = regexp.MustCompile(`claude (rm|stop|attach|logs|agents|--resume)\b`)
 
 // readOnlyJobScratch puts a read-only directory holding a file under the
 // session's job directory, as a Go module cache a worker filled in its tmp

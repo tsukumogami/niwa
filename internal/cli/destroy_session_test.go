@@ -82,7 +82,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 			wantList:    true,
 			wantRemoved: []string{"11111111"},
 			wantMapping: false,
-			wantOut:     []string{"removed Claude session 11111111; its transcript is kept: claude --resume " + ownerSID},
+			wantOut:     []string{"removed Claude session 11111111; its transcript is kept: niwa resume " + ownerSID},
 		},
 		{
 			name:        "session with a live pid is kept",
