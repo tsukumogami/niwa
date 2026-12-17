@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Accepted
+status: Done
 problem: |
   A niwa refusal doesn't say whether it found work or couldn't check. A failed
   fetch of the default branch reads as unpushed work and points at --force,
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Accepted
+Done
 
 This brief frames how niwa's removal commands report a keep. The downstream
 PRD owns the requirements: the wording, exit codes and the shape of the JSON

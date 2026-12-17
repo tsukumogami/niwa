@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Planned
+status: Current
 problem: |
   niwa's keep rules decide well which instances stay, but the answer they give
   doesn't say why. A keeping check carries only a name and a line of
@@ -33,7 +33,7 @@ upstream: docs/prds/PRD-removal-refusal-kinds.md
 
 ## Status
 
-Planned
+Current
 
 ## Context and Problem Statement
 
