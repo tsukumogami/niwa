@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -194,8 +195,36 @@ var hookLaunchStore = func(workspaceRoot, sessionID, dispatchID string) (held, u
 // go on. A panic before anything has named the session dispatched gives no
 // block. No panic fails the hook, and nothing but the check's own answer
 // ever renders a bound block.
-func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHookPayload) (block string) {
+//
+// A resume that follows a retask wake which carried the block in its prompt
+// gets nothing: the wake left a fresh marker (see wakeAuthorityWindow), which
+// this resume consumes, so a Claude Code build that fires the hook on the
+// wake hands the session the block once, not twice. A clear or compact never
+// reads the marker.
+func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHookPayload) string {
 	if !authorityRedeliverySources[payload.Source] || !workspace.ValidSessionID(payload.SessionID) {
+		return ""
+	}
+	if payload.Source == "resume" && workspace.TakeWakeAuthority(workspaceRoot, payload.SessionID, time.Now(), wakeAuthorityWindow) {
+		return ""
+	}
+	return sessionAuthorityBlock(workspaceRoot, instanceRoot, payload.SessionID)
+}
+
+// wakeAuthorityWindow is how long after a retask wake carried the block a
+// resume hook still takes the wake's marker as its own. The hook runs as the
+// woken session starts, seconds after the wake; past the window the marker
+// is stale, and the resume gets the block from the hook. It is short so a
+// later resume that isn't the wake's (a person's own claude --resume) loses
+// nothing.
+const wakeAuthorityWindow = 2 * time.Minute
+
+// sessionAuthorityBlock is the authority block for the session sessionID in
+// the instance at instanceRoot, as the instance-root hook hands it back and
+// a Claude Code retask wake puts it ahead of its task: "" for a session
+// that isn't dispatched. The rules are hookAuthorityBlock's.
+func sessionAuthorityBlock(workspaceRoot, instanceRoot, sessionID string) (block string) {
+	if !workspace.ValidSessionID(sessionID) {
 		return ""
 	}
 	dispatched := false
@@ -210,9 +239,9 @@ func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHook
 	// The mapping comes first and sets the flag before the store is read,
 	// so the recovery above hands a mapped session the can't-read block
 	// whatever the store read does.
-	dispatchID, mapped := hookMappedDispatch(workspaceRoot, instanceRoot, payload.SessionID)
+	dispatchID, mapped := hookMappedDispatch(workspaceRoot, instanceRoot, sessionID)
 	dispatched = mapped
-	held, unreadable := hookLaunchStore(workspaceRoot, payload.SessionID, dispatchID)
+	held, unreadable := hookLaunchStore(workspaceRoot, sessionID, dispatchID)
 	if !dispatched && !held {
 		return ""
 	}
@@ -220,12 +249,12 @@ func hookAuthorityBlock(workspaceRoot, instanceRoot string, payload instanceHook
 	if unreadable {
 		return unreadableAuthorityBlock
 	}
-	doc, err := resolveHookAuthority(payload.SessionID, instanceRoot)
+	doc, err := resolveHookAuthority(sessionID, instanceRoot)
 	if err != nil {
 		return unreadableAuthorityBlock
 	}
 	if doc.State == authority.StateNotDispatched {
 		return ""
 	}
-	return authority.RenderBlock(doc, doc.PermissionMode)
+	return authority.RenderBlock(doc, authority.AnswerPermissionMode(doc))
 }

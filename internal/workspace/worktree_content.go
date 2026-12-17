@@ -639,6 +639,13 @@ func FindRepoGroup(instanceRoot, repoName string) (string, error) {
 // WorktreeApplyOptions carries the inputs ApplyToWorktree needs that are not
 // derivable from the worktree path alone.
 type WorktreeApplyOptions struct {
+	// BeforeWorktreeHooks, when non-nil, is called once niwa has finished
+	// installing into the worktree (git excludes recorded) and before the
+	// first workspace worktree-hook script runs. An error it returns fails
+	// the apply there, and no script runs. The WorktreeCreate hook uses it
+	// to fingerprint the worktree, so a rollback after a failing script can
+	// tell what the script wrote from what niwa installed.
+	BeforeWorktreeHooks func() error
 	// Exempt, when non-nil, receives the paths this apply refused to write
 	// because the worktree checkout commits its own file at one of niwa's
 	// names. The instance apply path passes one so its managed-file cleanup
@@ -711,6 +718,14 @@ type WorktreeApplyOptions struct {
 	// change that makes any of this fatal puts that teardown back in reach
 	// immediately; see niwa#285.
 	Setup *SetupResult
+	// DeliveredSkills, when non-nil, receives every plugin-skill path step 1b
+	// delivered into the worktree: a link to the plugin tree, or a copied
+	// tree where links aren't available. It is an output sink like Setup.
+	// These paths are not in the returned written list, whose consumers hash
+	// each path as a regular file into managed_files; a re-sync caller passes
+	// them to worktree.RefreshIgnoredBaseline so the worktree's record knows
+	// a re-delivered skill as niwa's.
+	DeliveredSkills *[]string
 	// Reporter, when non-nil, is where setup-script output is announced and
 	// streamed. It takes precedence over Stderr: a caller that supplies one
 	// gets it, a caller that supplies only Stderr gets a Reporter wrapping
@@ -845,6 +860,9 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 		}
 		skillReports = append(skillReports, skills.Warnings...)
 		contentExcludes = append(contentExcludes, skills.Excludes...)
+		if opts.DeliveredSkills != nil {
+			*opts.DeliveredSkills = append(*opts.DeliveredSkills, skills.Delivered...)
+		}
 	}
 	reportWorktreeWarnings(opts.Stderr, worktreePath, skillReports)
 
@@ -970,6 +988,11 @@ func ApplyToWorktree(cfg *config.WorkspaceConfig, configDir, instanceRoot, workt
 	//    executed against the worktree, with worktree context in the env.
 	//    These are the workspace's own lifecycle scripts, not an agent's, so
 	//    no agent's gate decides whether they run.
+	if opts.BeforeWorktreeHooks != nil {
+		if err := opts.BeforeWorktreeHooks(); err != nil {
+			return nil, fmt.Errorf("recording the worktree before its hook scripts run: %w", err)
+		}
+	}
 	// The hook runner streams its scripts' output through the same scrubbing
 	// choke point setup scripts use. It did not before: it piped cmd.Stdout
 	// straight to the writer with no redactor at all, on these same surfaces,

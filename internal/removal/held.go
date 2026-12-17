@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,22 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	var out heldOutcome
 	if len(refs) == 0 {
 		return out
+	}
+	// A review instance's clone: the commits a recorded pull-request head
+	// contains hold, read in the rule's own store. What is left is judged
+	// by the proof remotes the clone has, and keeps on its own when it has
+	// none, naming each ref and its commit rather than the missing clone URL.
+	var reviewErrs []string
+	if len(t.reviewHeads) > 0 {
+		refs, reviewErrs = e.reviewHeld(ctx, t, o, refs)
+		if len(refs) == 0 {
+			return out
+		}
+		if len(ps.remotes) == 0 {
+			out.errs = reviewErrs
+			out.keeps = reviewKeeps(refs)
+			return out
+		}
 	}
 	if len(ps.remotes) == 0 {
 		if len(ps.notes) == 0 {
@@ -127,7 +144,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		return out
 	}
 
-	out.errs = append(append(out.errs, unreachable...), storeErrs...)
+	out.errs = append(append(append(out.errs, reviewErrs...), unreachable...), storeErrs...)
 	out.keeps = append(out.keeps, ps.notes...)
 	if len(answers) == 0 {
 		// Nothing answered, so nothing can be said about which commits a
@@ -816,4 +833,114 @@ func (st *store) mergedByContent(ctx context.Context, d, c string) (bool, error)
 		return false, fmt.Errorf("reading the default branch's tree: %v", err)
 	}
 	return strings.TrimSpace(string(out)) == tree, nil
+}
+
+// reviewHeld splits refs into those a recorded pull-request head holds and
+// the rest, which it returns with why any read couldn't run. A branch or
+// HEAD is held when, in a fresh scratch store, its commit is a recorded
+// head or an ancestor of one; even a ref at a recorded head's id is read
+// there, never trusted on its id, since the clone's object store can hold
+// a forged object under that id. The store gets the clone's commits as a pack
+// that index-pack hashes from their content, so the walk runs on objects
+// whose ids are their content, with replace objects off and none of the
+// clone's shallow or graft files in effect: nothing the session under
+// review wrote into the clone can make its commit read as the pull
+// request's. A head the clone doesn't hold, or whose history the store
+// can't walk (a parent a shallow fetch left out), holds nothing. Tags are
+// never held here: a tag is judged as any repository's is.
+func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []ref) (still []ref, errs []string) {
+	heads := t.reviewHeads
+	var walk []string
+	for _, rf := range refs {
+		if strings.HasPrefix(rf.Name, "refs/tags/") {
+			still = append(still, rf)
+			continue
+		}
+		still = append(still, rf)
+		if !slices.Contains(walk, rf.OID) {
+			walk = append(walk, rf.OID)
+		}
+	}
+	if len(walk) == 0 {
+		return still, nil
+	}
+	var have []string
+	for _, h := range heads {
+		if e.unitHasCommit(ctx, t, o, h) {
+			have = append(have, h)
+		}
+	}
+	if len(have) == 0 {
+		return still, []string{"the recorded pull-request head is not a commit in this clone"}
+	}
+	st, err := e.newStore()
+	if err != nil {
+		return still, []string{"scratch store unusable: " + err.Error()}
+	}
+	defer st.remove()
+	if err := e.packInto(ctx, st, t, o, append(append([]string(nil), walk...), have...), nil); err != nil {
+		return still, []string{"the clone's commits could not be read into the rule's store: " + err.Error()}
+	}
+	types, err := st.objectTypes(ctx, append(append([]string(nil), have...), walk...))
+	if err != nil {
+		return still, []string{"scratch store unusable: " + err.Error()}
+	}
+	var tips []string
+	for _, h := range have {
+		if types[h] == "commit" {
+			tips = append(tips, h)
+		}
+	}
+	if len(tips) == 0 {
+		return still, []string{"the recorded pull-request head is not a commit in the rule's store"}
+	}
+	held := map[string]bool{}
+	for _, c := range walk {
+		if types[c] != "commit" {
+			continue
+		}
+		// The store holds a commit under a head's id only when its content
+		// hashes to it: the head itself, held with no walk, which a head
+		// whose parents a shallow fetch left out couldn't give.
+		if slices.Contains(tips, c) {
+			held[c] = true
+			continue
+		}
+		ok, err := st.isAncestorOfSome(ctx, c, tips)
+		if err != nil {
+			errs = append(errs, "the recorded pull-request head's history can't be walked in the rule's store (a shallow fetch leaves out its parents): "+err.Error())
+			continue
+		}
+		held[c] = ok
+	}
+	var left []ref
+	for _, rf := range still {
+		if !strings.HasPrefix(rf.Name, "refs/tags/") && held[rf.OID] {
+			continue
+		}
+		left = append(left, rf)
+	}
+	return left, errs
+}
+
+// reviewKeeps names what a review clone with no proof remote holds beyond
+// its recorded pull-request heads: each branch or HEAD with its commit, and
+// each local tag.
+func reviewKeeps(refs []ref) []string {
+	var labels, tags []string
+	for _, rf := range refs {
+		if name, ok := strings.CutPrefix(rf.Name, "refs/tags/"); ok {
+			tags = append(tags, "tag "+name)
+			continue
+		}
+		labels = append(labels, refLabel(rf.Name)+" at "+rf.OID)
+	}
+	var out []string
+	if len(labels) > 0 {
+		out = append(out, "commits after the recorded pull-request head: "+nameSome(labels))
+	}
+	if len(tags) > 0 {
+		out = append(out, "local tags no proof remote lists at the same object: "+nameSome(tags))
+	}
+	return out
 }

@@ -203,11 +203,76 @@ type Uncovered struct {
 	Resolved string
 }
 
-// Error says which profile covers what, which binary niwa would run, and the
-// command that fixes it.
+// SameInstall reports whether the resolved bwrap belongs to the install the
+// profile was written for: a newer bubblewrap version in the same tsuku tools
+// directory as an exact-path profile, whose version glob would still cover
+// the path the profile covers now. Only then does rerunning FixCommand keep
+// everything the profile covers today. Anything else (a bwrap from another
+// tsuku home, a distro bwrap earlier on PATH) is another install: the profile
+// holds one attachment, so a rerun would move it there and the bwrap it
+// covers now would lose the sandbox.
+func (u Uncovered) SameInstall() bool {
+	glob, ok := tsukuGlob(u.Resolved)
+	if !ok || strings.Contains(u.Attachment, "*") {
+		return false
+	}
+	return Covers(glob, u.Attachment)
+}
+
+// Error says which profile covers what and which binary niwa would run. For
+// a bwrap in the same install it names the command that updates the profile;
+// for another install it says the profile covers only the bwrap it was
+// installed for and that rerunning that command would move it.
 func (u Uncovered) Error() string {
-	return fmt.Sprintf("the AppArmor profile %s covers %s, but niwa resolved bwrap to %s, which it doesn't cover; run '%s' to update the profile for this binary",
-		u.Profile, u.Attachment, u.Resolved, FixCommand)
+	if u.SameInstall() {
+		return fmt.Sprintf("the AppArmor profile %s covers %s, but niwa resolved bwrap to %s, which it doesn't cover; run '%s' to update the profile for this binary",
+			u.Profile, u.Attachment, u.Resolved, FixCommand)
+	}
+	return fmt.Sprintf("the AppArmor profile %s covers only the bwrap it was installed for, %s, and niwa resolved bwrap to %s, which it doesn't cover; the profile holds one attachment, so '%s' run from here would move the profile to this bwrap and %s would lose the sandbox",
+		u.Profile, u.Attachment, u.Resolved, FixCommand, u.Attachment)
+}
+
+// Choices lists what the person can do about a bwrap from another install,
+// one line each, for a refusal to print after Error. It names the tsuku home
+// the profile covers when the attachment is in tsuku's layout. Turning the
+// sandbox off isn't among them: a refusal prints OffNote after the choices.
+func (u Uncovered) Choices() []string {
+	useCovered := "run a niwa whose PATH finds a bwrap matching " + u.Attachment + " first"
+	if home, ok := tsukuHome(u.Attachment); ok {
+		useCovered = "run the niwa installed under " + home + ", or any niwa whose PATH finds a bwrap matching " + u.Attachment + " first"
+	}
+	return []string{
+		useCovered,
+		fmt.Sprintf("run '%s' from here to move the profile to %s: a privileged change that trusts that path instead, after which %s is no longer covered", FixCommand, u.Resolved, u.Attachment),
+	}
+}
+
+// OffNote is what every sandbox refusal says about watch_sandbox=off, after
+// its choices and apart from them. Agent sessions read these refusals too,
+// and a peer bullet reads as a fix to take; the note keeps the setting
+// visible to the person while saying it isn't a fix, it drops the no-egress
+// protection, and a session must not set it to get past the refusal. Each
+// line carries the refusal's two-space indent, and the note never starts a
+// refusal: scheduled passes and the failure notice keep only the first line.
+const OffNote = "  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.\n" +
+	"  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead."
+
+// tsukuHome returns the tsuku home an attachment in tsuku's layout belongs
+// to: the parent of its tools directory, for an exact path or a version glob.
+func tsukuHome(attachment string) (string, bool) {
+	if filepath.Base(attachment) != "bwrap" {
+		return "", false
+	}
+	bin := filepath.Dir(attachment)
+	version := filepath.Dir(bin)
+	tools := filepath.Dir(version)
+	if filepath.Base(bin) != "bin" || filepath.Base(tools) != "tools" {
+		return "", false
+	}
+	if v := filepath.Base(version); v != "bubblewrap-*" && !tsukuVersionedDir.MatchString(v) {
+		return "", false
+	}
+	return filepath.Dir(tools), true
 }
 
 // Loosened describes an installed glob profile whose directories no longer

@@ -23,13 +23,30 @@ var snapshotLockNow = time.Now
 // lock and the leaf rule every holder follows.
 func AcquireSnapshotLock(configDir string) (func(), error) {
 	path := SnapshotLockPath(configDir)
-	deadline := snapshotLockNow().Add(snapshotLockTimeout)
+	return acquireFileLock(path, snapshotLockNow().Add(snapshotLockTimeout),
+		func() error {
+			if err := testfault.Maybe(snapshotLockWaitMark); err != nil {
+				return fmt.Errorf("waiting for the config lock %s: %w", path, err)
+			}
+			return nil
+		},
+		func() error { return snapshotLockTimeoutError(configDir) })
+}
+
+// acquireFileLock takes an exclusive flock on the lock file at path, polling
+// until deadline, and returns the release. Each time it finds the lock held
+// it calls onWait, whose error stops the wait; once the deadline has passed it
+// returns timedOut's error. It never goes on unlocked. The file is opened by
+// openSnapshotLock, so a symlink, a non-regular file or another user's file
+// is refused, and it is never removed. The snapshot lock and the user config
+// lock both take their locks through it.
+func acquireFileLock(path string, deadline time.Time, onWait, timedOut func() error) (func(), error) {
 	for {
 		f, err := openSnapshotLock(path)
 		if err != nil {
 			return nil, err
 		}
-		locked, err := waitForSnapshotLock(f, path, configDir, deadline)
+		locked, err := waitForFileLock(f, path, deadline, onWait, timedOut)
 		if err != nil {
 			_ = f.Close()
 			return nil, err
@@ -48,10 +65,10 @@ func AcquireSnapshotLock(configDir string) (func(), error) {
 	}
 }
 
-// waitForSnapshotLock polls a non-blocking exclusive flock on f until it
-// succeeds or the deadline passes. On success it reports whether f is still
-// the file at path; false means the caller locked a replaced inode.
-func waitForSnapshotLock(f *os.File, path, configDir string, deadline time.Time) (bool, error) {
+// waitForFileLock polls a non-blocking exclusive flock on f until it succeeds
+// or the deadline passes. On success it reports whether f is still the file at
+// path; false means the caller locked a replaced inode.
+func waitForFileLock(f *os.File, path string, deadline time.Time, onWait, timedOut func() error) (bool, error) {
 	for {
 		lockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if lockErr == nil {
@@ -61,10 +78,10 @@ func waitForSnapshotLock(f *os.File, path, configDir string, deadline time.Time)
 			return false, fmt.Errorf("locking %s: %w", path, lockErr)
 		}
 		if snapshotLockNow().After(deadline) {
-			return false, snapshotLockTimeoutError(configDir)
+			return false, timedOut()
 		}
-		if err := testfault.Maybe(snapshotLockWaitMark); err != nil {
-			return false, fmt.Errorf("waiting for the config lock %s: %w", path, err)
+		if err := onWait(); err != nil {
+			return false, err
 		}
 		time.Sleep(snapshotLockPoll)
 	}

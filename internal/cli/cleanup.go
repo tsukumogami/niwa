@@ -15,6 +15,8 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -85,13 +87,25 @@ more than one session is refused. The workspace is the one the working
 directory is in, or the one --workspace names by its root path or its
 registry name.
 
+A person at a terminal may clean up any session. A dispatched session may
+clean up only a session in its own dispatch subtree: itself, one it
+dispatched, or one dispatched through those (its own session is refused
+while it runs, like any running session). A session dispatched before
+caller keys is matched by its Claude Code session record, as niwa stop
+matches it. Any other caller, a script or cron job with no terminal
+included, is refused before anything else is checked, and the refusal names
+the cleanup a person runs.
+
 Every check runs before anything is removed. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
 read, an instance another session uses or might, an instance a live process
 is using, and an instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it. An instance holding work
-that isn't pushed is refused with the work listed; --discard-unpushed removes
-it anyway, for whatever the scan finds at the time of the call. After the
+that isn't pushed is refused with the work listed, and the refusal names
+niwa cleanup --discard-unpushed <target> as what the session that
+dispatched it, or a person, runs to let the work go;
+--discard-unpushed removes it anyway, for whatever the scan finds at the time
+of the call. After the
 scan the linked worktrees are read again (their configuration and a fresh
 status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
@@ -114,8 +128,15 @@ instance. So right before claude rm, cleanup writes a journal of the moves
 (.niwa/cleanup-aside.json in the instance), moves each linked worktree it will
 remove aside to <name>.cleanup-aside (or -2 to -99, never replacing anything)
 in the same directory, runs claude rm, and puts every worktree back however
-claude rm returned. When claude rm keeps the entry anyway, the worktrees are
-back in place and nothing is removed; run claude rm <short id> to see why. A
+claude rm returned. A worktree nested in another one's tree, as the one Claude
+Code makes for a session under .claude/worktrees in a niwa worktree, moves with
+it; nested worktrees are scanned for unpushed work like any other and removed
+before the worktree holding them. When claude rm keeps the entry, cleanup vets
+the session's job directory again, makes each of its directories writable by
+its owner (a worker can leave a read-only module or plugin cache there),
+following no link and changing nothing else, and runs claude rm once more if
+that changed anything. When the entry is still kept, the worktrees are back in
+place, nothing is removed, and the refusal says whether it was retried. A
 worktree that can't be put back stops the cleanup with both its paths named.
 A later niwa cleanup of the same session first puts back any worktree a
 previous run left moved aside, before any check, and refuses with nothing
@@ -361,10 +382,25 @@ type cleanupPlan struct {
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
 
+// cleanupWayOut is the way out of the unpushed-work refusal of target. The
+// session that dispatched the worker decides what happens to its work, as a
+// person may, so it names --discard-unpushed as what either runs, in a form a
+// dispatched session can run or hand on as it is. Cleanup's caller check
+// already limits a session to its own dispatch subtree.
+func cleanupWayOut(target string) string {
+	return fmt.Sprintf("to let this work go, the session that dispatched it, or a person, runs niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
+}
+
+// cleanupPlace places the caller of niwa cleanup against the workspace at
+// root, as stopPlace does for niwa stop. A variable so a test can place its
+// caller.
+var cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+
 // cleanupSession cleans up the session c, which target named. The checks of
 // the session's records (its ids, its derived and stored instance paths and
-// its agent) and the look at the instance directory on disk run first,
-// before the instance's lock is taken. Under the lock it then reads the
+// its agent), the caller's placement against the session's dispatch lineage
+// and the look at the instance directory on disk run first, before the
+// instance's lock is taken. Under the lock it then reads the
 // session's state and the other sessions that name the instance, before
 // cleanupInstance asks the gate and removes anything. wsSet says cleanup was
 // given --workspace, so the stop command a running session's refusal suggests
@@ -404,6 +440,12 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 	spec, ok := dispatchLaunchSpec(ag)
 	if !ok {
 		return refuse(retaskAgentUnsupported, "niwa launches no background worker for the %s agent, so it has no state of that agent's to read", ag)
+	}
+	// The caller acts only within its own dispatch subtree. The check runs
+	// before the lock and before worktrees a previous run left aside are put
+	// back, so a caller it refuses changes nothing.
+	if err := lineageCallerRefusal(verbCleanup, "cleans up", "nothing was removed", c, target, cleanupPlace(c.WorkspaceRoot)); err != nil {
+		return cleanupResult{}, err
 	}
 	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
@@ -617,6 +659,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		losses       []clidoc.Loss
 		released     []clidoc.Released
 		releasedRels []release.Release
+		waived       []release.Waived
 		created      time.Time
 	)
 	home := userHomeDir()
@@ -653,19 +696,22 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			return refuse(retaskStateUnknown, "the unpushed-work scan of the worktrees in instance %s couldn't finish", c.InstanceName)
 		}
 		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
-		released, releasedRels = cleanupReleased(scan)
-		if len(losses) > 0 && !p.discard {
-			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
-			err := cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
-			// A released item isn't what keeps the instance; the refusal
-			// names it so the person sees that.
-			var cr *cleanupRefusal
-			if errors.As(err, &cr) {
-				for _, r := range released {
-					cr.Detail += "\n" + cleanupReleasedLine("would let go", r)
-				}
+
+		// The removal rule's checks that reap makes of the same instance
+		// and the scan doesn't, judged with the worktrees cleanup judges
+		// itself left out of the outside check's count. The scan's findings
+		// and the rule's keeps are one refusal, as destroy's are.
+		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found))
+		released, releasedRels = handReleased(scan, verdict)
+		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
+			withWorktrees(findings, worktrees.listed).
+			withReleased(released).
+			withWayOut("nothing was removed", cleanupWayOut(target))
+		if !refusal.empty() {
+			if !p.discard {
+				return cleanupResult{}, &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
 			}
-			return cleanupResult{}, err
+			waived = refusal.waived()
 		}
 
 		// The worktrees' recheck, split from their removal so it runs before
@@ -746,15 +792,16 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// to go and the directory's removal failed before it began. Otherwise
 	// it stays, since released work may already be gone.
 	var record string
-	if p.onDisk && len(releasedRels) > 0 {
-		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels)
+	if p.onDisk && (len(releasedRels) > 0 || len(waived) > 0) {
+		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived)
 		if err != nil {
 			instance.Outcome = cleanupFailed
-			instance.Reason = "the removal record of the released items couldn't be written, so the instance was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released items couldn't be written: %v", c.InstanceName, err)
+			instance.Reason = "the removal record of the released and waived items couldn't be written, so the instance was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		record = name
+		printWaived(errOut, waived)
 	}
 	if p.removeEntry {
 		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, records); err != nil {
@@ -830,6 +877,20 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 	}
 
 	_, rmErr := removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
+	// A worker can leave read-only directories in its job directory (a Go
+	// module cache, a copied plugin cache), and claude rm then can't delete
+	// it. The job directory is vetted again as this session's own, its
+	// directories are made writable by their owner, and claude rm runs once
+	// more, with the worktrees still aside. Nothing changed means nothing to
+	// retry.
+	var made int
+	var writableErr error
+	if rmErr != nil && ctx.Err() == nil {
+		made, writableErr = cleanupOwnerWritable(ctx, c.SessionID, c.ShortID)
+		if writableErr == nil && made > 0 {
+			_, rmErr = removeClaudeSessionFunc(withRemovalSession(ctx, c.SessionID), c.ShortID)
+		}
+	}
 	notBack, journalErr := aside.restore()
 	if rmErr == nil {
 		entry.Outcome = cleanupRemoved
@@ -852,15 +913,64 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		}
 		return refuse(reason)
 	case rmErr != nil:
-		reason := fmt.Sprintf("claude rm %s didn't remove the session's entry, so nothing else was removed", c.ShortID)
+		reason := fmt.Sprintf("Claude Code's removal of session %s kept its entry, so nothing else was removed", c.ShortID)
 		if aside != nil && len(aside.pairs) > 0 {
 			reason += "; the worktrees it was run around are back in place"
 		}
-		reason += fmt.Sprintf(". Run claude rm %s to see why, then niwa cleanup again", c.ShortID)
+		if ctx.Err() != nil {
+			reason += ". It didn't finish in the time cleanup allows, so it wasn't retried"
+		} else {
+			reason += ". " + cleanupRmCause(made, writableErr)
+		}
+		reason += fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
 		entry.Outcome, entry.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", entry.Name, reason))
 	}
 	return nil
+}
+
+// cleanupOwnerWritable makes session id's job directory writable by its
+// owner after claude rm, given rmID, kept its entry, and returns how many
+// directories it changed. An error after some directories changed still
+// means no retry: the walk stopped on something it couldn't vouch for.
+func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
+	cc := claudeCallsFrom(ctx)
+	if cc == nil {
+		return 0, errors.New("the jobs root isn't known")
+	}
+	if cc.jobsErr != nil {
+		return 0, cc.jobsErr
+	}
+	ctx, cancel := context.WithTimeout(ctx, claudeVetTimeout)
+	defer cancel()
+	return removal.OwnerWritableJobDir(ctx, cc.jobsRoot, cc.home, id, rmID)
+}
+
+// maxCleanupRmCauseBytes bounds the owner-writable pass's error a cleanup
+// refusal quotes.
+const maxCleanupRmCauseBytes = 400
+
+// cleanupRmCause is what a refusal says about a claude rm that kept the
+// entry: whether the owner-writable pass failed, changed directories (and so
+// claude rm was retried once), or found nothing to change. Neither Claude Code's output nor its error is quoted, since
+// either can carry what the session held; only niwa's own pass error is,
+// scrubbed and bounded.
+func cleanupRmCause(made int, writableErr error) string {
+	switch {
+	case writableErr != nil:
+		return "Its job directory couldn't be made writable by its owner: " + removal.ScrubEvidence(writableErr.Error(), maxCleanupRmCauseBytes)
+	case made > 0:
+		return fmt.Sprintf("It kept it after a retry, once %s in the job directory were made writable by their owner", cleanupDirectories(made))
+	}
+	return "No directory in its job directory needed its owner's write bit, so it wasn't retried"
+}
+
+// cleanupDirectories counts n directories.
+func cleanupDirectories(n int) string {
+	if n == 1 {
+		return "1 directory"
+	}
+	return fmt.Sprintf("%d directories", n)
 }
 
 // cleanupUntouchedRecords is the records of a cleanup-incomplete refusal that
@@ -1057,13 +1167,15 @@ func cleanupLosses(scan workspace.InstanceScan) []clidoc.Loss {
 	// repo and detail included, is that same work. One with no repo or no
 	// detail (a value that failed clidoc.Clean) can't be told apart from other
 	// work of its kind, so it is never merged.
-	seen := map[clidoc.Loss]bool{}
+	type lossKey struct{ repo, kind, detail string }
+	seen := map[lossKey]bool{}
 	unique := out[:0]
 	for _, l := range out {
-		if l.Repo != "" && l.Detail != "" && seen[l] {
+		key := lossKey{l.Repo, l.Kind, l.Detail}
+		if l.Repo != "" && l.Detail != "" && seen[key] {
 			continue
 		}
-		seen[l] = true
+		seen[key] = true
 		unique = append(unique, l)
 	}
 	return unique

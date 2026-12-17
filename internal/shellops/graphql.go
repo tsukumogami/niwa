@@ -36,6 +36,25 @@ var gqlConditional = map[string]Kind{
 	"createref":         TagPush,
 }
 
+// gqlRefKinds is what a createRef whose name the classifier can't read
+// could be: a tag, or a branch, a protected one among them.
+var gqlRefKinds = []Kind{TagPush, ProtectedPush}
+
+// gqlInputKinds is what a query the classifier can't read could be: any
+// mutation the tables above name, and a branch createRef or updateRef moves.
+// It is built from the tables so an entry added there is covered here: a
+// grant decides an unresolved operation only when this list is complete.
+func gqlInputKinds() []Kind {
+	set := map[Kind]bool{ProtectedPush: true}
+	for _, k := range gqlMutations {
+		set[k] = true
+	}
+	for _, k := range gqlConditional {
+		set[k] = true
+	}
+	return sortedKinds(set)
+}
+
 // gqlToken is one GraphQL token: a name, a punctuator, or a string value.
 type gqlToken struct {
 	text string
@@ -98,7 +117,7 @@ func gqlLex(q string) []gqlToken {
 // catalog names. The query must be literal text in a query field; a query
 // read from a file, standard input or --input is unresolved.
 func (c *classifier) ghGraphQL(fields []apiField, fieldsKnown bool, argvW []string, sc *scope, via string) {
-	inputKinds := []Kind{PRMerge, PRClose, IssueClose}
+	inputKinds := gqlInputKinds()
 	var query *apiField
 	for i := range fields {
 		if fields[i].key == "query" {
@@ -172,8 +191,11 @@ func (c *classifier) ghGraphQL(fields []apiField, fieldsKnown bool, argvW []stri
 				if strings.HasPrefix(v.text, "refs/tags/") {
 					c.addOp(Operation{Kind: k, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
 				}
+				if b, ok := strings.CutPrefix(v.text, "refs/heads/"); ok && c.prot[b] {
+					c.addOp(Operation{Kind: ProtectedPush, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
+				}
 			default:
-				c.unresolved(ReasonGraphQLInput, []Kind{k}, argvW, sc, via)
+				c.unresolved(ReasonGraphQLInput, gqlRefKinds, argvW, sc, via)
 			}
 		}
 	}

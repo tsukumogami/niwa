@@ -682,6 +682,26 @@ func TestResumeRefusals(t *testing.T) {
 			want: "mode",
 		},
 		{
+			// The listing reads neither record, so resume can't tell which
+			// one the argument names; it names both rather than saying no
+			// record names it.
+			name: "two records that fail their file checks",
+			arg:  "rs+no-such-instance",
+			setup: func(t *testing.T, f *resumeFixture) {
+				second := f.record()
+				second.DispatchID = "7b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+				second.InstanceName = "rs+other-0123abcd"
+				for _, rec := range []workspace.LaunchRecord{f.record(), second} {
+					f.writeRecord(t, rec)
+					p := filepath.Join(workspace.LaunchDir(f.root), rec.DispatchID+".json")
+					if err := os.Chmod(p, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+			want: "2 launch records fail them",
+		},
+		{
 			name: "record that is a symlink",
 			arg:  resumeTestInstance,
 			setup: func(t *testing.T, f *resumeFixture) {

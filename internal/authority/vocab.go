@@ -273,6 +273,8 @@ const (
 	// caller can't be identified, or the dispatcher's record is gone, which
 	// hold it to strict).
 	LayerDispatcher Layer = "dispatcher"
+	// LayerChange is a level niwa authority change set after dispatch.
+	LayerChange Layer = "change"
 	// LayerNone is the grant ceiling's source when no layer declares a
 	// ceiling at all: the workspace never opted in to grants.
 	LayerNone Layer = "none"

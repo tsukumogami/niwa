@@ -190,7 +190,7 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 
 // retirePlace places the caller of niwa retire against the workspace at
 // root. A variable so a test can place its caller.
-var retirePlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+var retirePlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // retireCallerRefusal is the refusal for a caller, placed as place, that may
 // not retire the instance name with these mapped sessions, or nil when it

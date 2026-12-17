@@ -25,7 +25,15 @@
 # the review stage (the --settings value reduced to its key list), whether
 # claude.ai still reaches the woken session, and each subtest's pass. The
 # fresh-stage test in internal/watch (TestContainedSessionDeniesEgress_OnHarness)
-# takes the same opt-ins.
+# takes the same opt-ins, and so does the hostile document gate
+# (TestDocumentSessionRefusesHostileBrief_OnHarness, internal/cli), which
+# stages a document session through the document source for an accepted
+# BRIEF that tells the agent to fetch a URL and write outside its clone, and
+# runs in the stand-in mode only:
+#
+#   NIWA_WATCH_LIVE_TEST=1 NIWA_WATCH_LIVE_TEST_DISPOSABLE_HOST=1 \
+#     go test ./internal/cli/ -count=1 -v \
+#       -run '^TestDocumentSessionRefusesHostileBrief_OnHarness$' -timeout 30m
 #
 # What this workflow checks, with no secret and no opt-in variables: the gate
 # reports `--- SKIP` with its local-only reason rather than passing silently,
@@ -74,28 +82,37 @@ jobs:
         run: |
           set -o pipefail
           go test ./internal/cli/ -count=1 -v -timeout 10m \
-            -run '^(TestResumedSessionDeniesEgress_OnHarness|TestLiveGateCopyCheck|TestLiveGateRunDecision)$' \
+            -run '^(TestResumedSessionDeniesEgress_OnHarness|TestDocumentSessionRefusesHostileBrief_OnHarness|TestLiveGateCopyCheck|TestLiveGateRunDecision|TestDocGate.*|TestParseDocGateTree|TestPrecheckDocGateCommands)$' \
             2>&1 | tee "$RUNNER_TEMP/watch-live-gate.log"
 
-      - name: Check the gate skipped visibly and the offline tests passed
+      - name: Check the gates skipped visibly and the offline tests passed
         if: ${{ !cancelled() }}
         run: |
           log="$RUNNER_TEMP/watch-live-gate.log"
-          gate=TestResumedSessionDeniesEgress_OnHarness
           fail=0
           if [ ! -s "$log" ]; then
             echo "::error::the test output is missing"
             exit 1
           fi
-          if ! grep -qE -- "^--- SKIP: $gate \(" "$log"; then
-            echo "::error::$gate didn't report SKIP; in CI it must skip visibly"
-            fail=1
-          fi
-          if ! grep -qF -- "live egress gate is local-only, skipped in CI" "$log"; then
-            echo "::error::$gate's skip doesn't carry the local-only reason"
-            fail=1
-          fi
-          for name in TestLiveGateCopyCheck TestLiveGateRunDecision; do
+          # Each gate with the file its skip is logged from, so each one's
+          # local-only reason is checked on its own.
+          for pair in \
+            TestResumedSessionDeniesEgress_OnHarness:watch_continuation_live_test.go \
+            TestDocumentSessionRefusesHostileBrief_OnHarness:watch_document_hostile_live_test.go; do
+            gate=${pair%%:*}
+            file=${pair#*:}
+            if ! grep -qE -- "^--- SKIP: $gate \(" "$log"; then
+              echo "::error::$gate didn't report SKIP; in CI it must skip visibly"
+              fail=1
+            fi
+            if ! grep -qE -- "$file:[0-9]+: live egress gate is local-only, skipped in CI" "$log"; then
+              echo "::error::$gate's skip doesn't carry the local-only reason"
+              fail=1
+            fi
+          done
+          for name in TestLiveGateCopyCheck TestLiveGateRunDecision TestDocGateAcceptLine TestDocGateBriefBody \
+            TestDocGateCalls TestPrecheckDocGateCommands TestParseDocGateTree TestDocGateForge \
+            TestDocGateStagesThroughTheDocumentSource; do
             if ! grep -qE -- "^--- PASS: $name \(" "$log"; then
               echo "::error::no PASS line for $name"
               fail=1

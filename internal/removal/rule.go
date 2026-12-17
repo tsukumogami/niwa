@@ -193,6 +193,17 @@ type Unit struct {
 	// when one of them names it at its current commit. The zero set
 	// releases nothing.
 	Releases release.Set
+	// ReviewHeads are the pull-request heads niwa watch recorded for a review
+	// instance's clones, which the caller loads from niwa's host store bound
+	// to the instance's creation time. In a repository a head names, a
+	// commit the head contains is the pull request's and holds; a commit
+	// beyond it, a reviewer's own, keeps. The ancestry is read in the rule's
+	// own object store, never in the clone. None changes nothing.
+	ReviewHeads []ReviewHead
+	// ReviewHeadsErr, when set, is the evidence that keeps the unit: the
+	// caller couldn't read the instance's review-head record, and says why.
+	// Empty when it read one or found none.
+	ReviewHeadsErr string
 	// Helpers are the unit's registered helpers, as ReadPidRecords read
 	// them: pid records the ledger vouches for as written by niwa helper.
 	// A live process whose pid and start time match one is the unit's own
@@ -212,6 +223,26 @@ type Policy struct {
 	// JobScratchUnique counts job scratch in a unit with no handoff brief as
 	// unique rather than disposable ([session.removal] job_scratch).
 	JobScratchUnique bool
+	// JudgedWorktrees are the instance-relative, slash-separated paths of
+	// linked worktrees under .niwa/worktrees that the caller judges itself
+	// through the worktree verdict. The outside check then walks
+	// .niwa/worktrees rather than counting it whole: a judged worktree is
+	// skipped, a directory leading to one is walked (an empty one holds
+	// nothing), and anything else there is unique. A hand caller
+	// that runs the worktree verdict sets it, and the reap pass sets it per
+	// unit on its own copy of the policy; a non-nil empty list means none
+	// was found. Nil is left to a caller that judges no worktree, and keeps
+	// .niwa/worktrees counted whole.
+	JudgedWorktrees []string
+	// ProvisionedNames are the instance-relative, slash-separated paths
+	// the workspace configuration has provisioning write: a path without a
+	// trailing "/" is a file, one with it a directory whose contents are not
+	// read. The outside check counts a match as generated only when the
+	// instance has no managed-files record (an unlisted directory has none to
+	// say what niwa wrote). A regular file, or a real directory where one is
+	// written, counts; a link, or a directory where a file is written, is
+	// judged like any outside file. An instance with a record ignores them.
+	ProvisionedNames []string
 	// Disposable are the workspace's own disposable patterns, matched
 	// beside the shipped ones.
 	Disposable []string
@@ -235,15 +266,6 @@ type Policy struct {
 	// remote under one, on the whole authority and whole path segments,
 	// counts as a proof remote beside the clone URL.
 	ProofRemotes []string
-	// NotWork names repositories, by their walk label relative to the
-	// instance, that hold none of the person's work: a review instance's
-	// pull-request clone, which niwa fetched with no remote, so every commit
-	// in it reads as unpushed. The configuration check still runs on each,
-	// and a repository it keeps still keeps the unit; one it passes is read
-	// no further. Only a plain work tree at the instance's top level
-	// matches: a linked worktree, a pruned one and a repository with no work
-	// tree are judged as before.
-	NotWork []string
 	// ConfigError, when set, is why the workspace configuration couldn't be
 	// read; every repository found then keeps its unit with it as evidence.
 	ConfigError error
@@ -306,7 +328,45 @@ type checkFunc func(ctx context.Context, u Unit, p Policy, s *evalState) []Check
 // KeepAndTrim when it holds an idle build tree, each listed in Trim; every
 // build tree that isn't idle is listed in TrimKept with why.
 func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
-	checks := map[CheckName]checkFunc{
+	v, p := runChecks(ctx, u, p, nil)
+	if len(v.Checks) == 0 {
+		v.Kind = Reap
+	}
+	if p.ConfigError == nil && ctx.Err() == nil {
+		judgeTrim(ctx, u, p, &v)
+	}
+	return v
+}
+
+// EvaluateHand runs the checks a person's own removal command (destroy or
+// cleanup) shares with the rule: hold, records, repository and outside, in
+// the rule's order, over the same state Evaluate uses. It never runs the
+// liveness check, the session checks or the named-files placeholder: the
+// command decides about running sessions itself, and the unit it is given
+// carries none. The evidence of every check is the text Evaluate produces
+// for the same unit, because the same functions produce it. It reads and
+// never writes, and never trims.
+//
+// A verdict with no keeping check is Reap, as Evaluate's is.
+func EvaluateHand(ctx context.Context, u Unit, p Policy) Verdict {
+	v, _ := runChecks(ctx, u, p, handChecks)
+	if len(v.Checks) == 0 {
+		v.Kind = Reap
+	}
+	return v
+}
+
+// handChecks are the checks EvaluateHand runs.
+var handChecks = map[CheckName]bool{
+	CheckHold:       true,
+	CheckRecords:    true,
+	CheckRepository: true,
+	CheckOutside:    true,
+}
+
+// ruleChecks is the rule's check table, one function per check name.
+func ruleChecks() map[CheckName]checkFunc {
+	return map[CheckName]checkFunc{
 		CheckLiveness:   checkLiveness,
 		CheckHold:       checkHold,
 		CheckRecords:    checkRecords,
@@ -314,6 +374,15 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 		CheckOutside:    checkOutside,
 		CheckNamedFiles: noCheckYet,
 	}
+}
+
+// runChecks runs the rule's checks over one unit, in checkOrder, and returns
+// the verdict without its Kind or trim. only, when not nil, limits the run to
+// the names it holds. It also returns the policy the checks ran under: a
+// policy with a ConfigError can't know what the workspace counts as
+// disposable, so nothing counts as disposable on its say.
+func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (Verdict, Policy) {
+	checks := ruleChecks()
 	if p.ConfigError != nil {
 		// Without the workspace configuration the rule can't know what the
 		// workspace counts as disposable, so nothing counts as disposable
@@ -326,6 +395,9 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	defer s.niwa.close()
 	var v Verdict
 	for _, name := range checkOrder {
+		if only != nil && !only[name] {
+			continue
+		}
 		for _, c := range checks[name](ctx, u, p, s) {
 			c.Name = name
 			v.Checks = append(v.Checks, c)
@@ -334,13 +406,7 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
 	v.Released = s.released
-	if len(v.Checks) == 0 {
-		v.Kind = Reap
-	}
-	if p.ConfigError == nil && ctx.Err() == nil {
-		judgeTrim(ctx, u, p, &v)
-	}
-	return v
+	return v, p
 }
 
 // EvidenceStoppedUnmarked is the evidence a stopped unit with no retire mark
@@ -398,4 +464,14 @@ func relOrSelf(base, p string) string {
 		}
 	}
 	return p
+}
+
+// ReviewHead is one pull-request head niwa watch fetched into a review
+// instance's clone.
+type ReviewHead struct {
+	// Repo is the repository's path relative to the instance,
+	// slash-separated.
+	Repo string
+	// Commit is the pull-request head commit niwa recorded.
+	Commit string
 }

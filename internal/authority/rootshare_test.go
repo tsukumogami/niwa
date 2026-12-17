@@ -112,7 +112,7 @@ func TestRootRecord(t *testing.T) {
 	if !reflect.DeepEqual(back.Grant, rec.Grant) || !reflect.DeepEqual(back.RootShare, rec.RootShare) || back.LevelSource != LayerRootShare {
 		t.Errorf("round trip: %+v", back)
 	}
-	text := back.Text()
+	text := back.Text("")
 	for _, line := range []string{
 		"level: supervised from root-share\n",
 		"grant: close-issue (root-share workspace)\n",
@@ -147,7 +147,7 @@ func TestRootRecord_Default(t *testing.T) {
 	if !reflect.DeepEqual(back.RootShare, rec.RootShare) {
 		t.Errorf("round trip root share %+v, want %+v", back.RootShare, rec.RootShare)
 	}
-	if text := back.Text(); !strings.Contains(text, "root share: watch-default root share applied by watch (level strict, grant none)\n") {
+	if text := back.Text(""); !strings.Contains(text, "root share: watch-default root share applied by watch (level strict, grant none)\n") {
 		t.Errorf("text:\n%s", text)
 	}
 }

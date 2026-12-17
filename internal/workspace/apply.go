@@ -707,13 +707,43 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		return CreateOutcome{}, fmt.Errorf("creating instance directory: %w", err)
 	}
 
+	// The marker comes first, before anything else is written: a create
+	// killed from here on leaves a directory `niwa list` shows as half-made
+	// and `niwa destroy` can name, where a marker written last would leave
+	// clones nothing lists. It goes in before the claim marker is dropped
+	// below, because a kill between the two would otherwise leave a directory
+	// holding a .gitignore and nothing a later create reclaims. The marker is
+	// atomic, so a kill before its rename leaves only the claim marker (and
+	// perhaps an empty .niwa/ or a temp file in it), which a later create
+	// reclaims. The caller holds the instance lock for the whole create.
+	if err := MarkProvisioning(instanceRoot, now); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, fmt.Errorf("recording the instance as being made: %w", err)
+	}
+	if err := createStepHook(createStepMarker); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
+	}
+
 	// Ensure the instance root's .gitignore covers *.local* and the
 	// generated-configuration names that cannot carry the infix
 	// because they have to sit where their agent reads them; running
 	// create twice on the same instance is a no-op after the first run.
 	if err := EnsureInstanceGitignore(instanceRoot, agentplan.InstanceExcludePatterns()...); err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("preparing instance .gitignore: %w", err)
+	}
+	if err := createStepHook(createStepGitignore); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
+	}
+	// The directory now holds the marker and the .gitignore, so it is no
+	// longer a bare claim a later create could take for a killed one's: the
+	// claim marker has done its job and goes.
+	RemoveInstanceClaimMarker(instanceRoot)
+	if err := createStepHook(createStepClaimDropped); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
 	}
 
 	// Load init-time state from the workspace root. `niwa init` writes
@@ -731,7 +761,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	fetcher, _ := a.GitHubClient.(FetchClient)
 	configConverted, teamConfigRank, err := EnsureConfigSnapshotWithStatus(ctx, configDir, config.TeamConfigMarkerSet(), fetcher, a.Reporter)
 	if err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("refreshing team config: %w", err)
 	}
 
@@ -742,7 +772,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 	// instanceNumberFromName below without being recomputed.
 	configName, err := EffectiveConfigName(initState, cfg)
 	if err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, fmt.Errorf("resolving effective workspace name: %w", err)
 	}
 
@@ -774,7 +804,7 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		reviewEnv:            a.ReviewInstance,
 	})
 	if err != nil {
-		_ = os.RemoveAll(instanceRoot)
+		discardFailedCreate(instanceRoot, err)
 		return CreateOutcome{}, err
 	}
 
@@ -860,9 +890,19 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		ClaudePermissions:   result.claudePermissions,
 		ApprovedMCPServers:  result.approvedMCPServers,
 		DefaultWorktreeRepo: result.worktreeDefault,
+		// The last write of a create: everything it makes is on disk, and the
+		// instance is ready.
+		Lifecycle: LifecycleReady,
 	}
 
+	if err := createStepHook(createStepBeforeReady); err != nil {
+		discardFailedCreate(instanceRoot, err)
+		return CreateOutcome{}, err
+	}
 	if err := a.saveInstanceState(instanceRoot, state); err != nil {
+		if errors.Is(err, errSimulatedKill) {
+			return CreateOutcome{}, err
+		}
 		a.undoClaudeTrust(trust.undos)
 		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
 	}
@@ -2135,6 +2175,12 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 				if opts.progress != nil {
 					opts.progress.RepoFinished(r.name, OutcomeCloned, "", "")
 				}
+				if opts.command == "create" {
+					if hookErr := createStepHook(createStepClone); hookErr != nil {
+						cloneErr = hookErr
+						cancel()
+					}
+				}
 			}
 			a.Reporter.Status(fmt.Sprintf("cloning repos... (%d/%d done)", done+1, total))
 		}
@@ -3320,6 +3366,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		// worktree is non-fatal — warn, forward-carry its prior entries (it is
 		// live), and move on rather than failing the whole apply.
 		var setup SetupResult
+		var delivered []string
 		written, refreshErr := ApplyToWorktree(
 			in.cfg, in.configDir, in.instanceRoot, wtPath, group, s.Repo,
 			s.Purpose, s.EffectiveBranchName(),
@@ -3334,6 +3381,7 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 				Reporter:               a.Reporter,
 				Redactor:               in.redactor,
 				Setup:                  &setup,
+				DeliveredSkills:        &delivered,
 				GlobalEnvExamplePolicy: in.globalEnvExamplePolicy,
 				GlobalEnvOutput:        in.globalEnvOutput,
 				DeveloperHome:          a.DeveloperHome,
@@ -3364,6 +3412,17 @@ func (a *Applier) refreshWorktreeEnvs(in worktreeRefreshInputs) ([]ManagedFile, 
 		}
 		if worktreeSetupFailed && in.setupIncomplete != nil {
 			*in.setupIncomplete = append(*in.setupIncomplete, worktreeSetupLocation(s.Repo, wtPath))
+		}
+
+		// The written paths reach the worktree's removal verdict through
+		// managed_files below. The delivered plugin skills don't (a link or a
+		// copied tree isn't hashed as a file there), so the worktree's own
+		// record is refreshed for them, and only them. A failure leaves the
+		// record as it was, which can only keep the worktree at removal.
+		if len(delivered) > 0 {
+			if err := worktree.RefreshIgnoredBaseline(context.Background(), sessionsDir, s.SessionID, wtPath, delivered, worktree.StdGitInvoker{}); err != nil {
+				a.Reporter.DeferWarn("could not update the recorded ignored files of worktree %s (repo %s): %v", wtPath, s.Repo, err)
+			}
 		}
 
 		for _, p := range written {

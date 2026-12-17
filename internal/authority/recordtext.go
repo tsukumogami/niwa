@@ -3,7 +3,9 @@ package authority
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // noRecordDoc fixes the key order of the no-record document: the schema and
@@ -83,7 +85,13 @@ func GrantListText(grant []GrantEntry) string {
 // goes on its own "not recognised by this niwa" line, so a reader can't
 // mistake it for something held. A record stored in a later schema version
 // holds nothing, and says so on its first line.
-func (r Record) Text() string {
+//
+// For a changed record, held is a "held now" line printed before the
+// history, giving what the session holds under the policy as it stands
+// (CurrentGrant's answer, rendered by the caller): the record alone can't
+// say, since a removal scrubs role sources from its grant. An empty held
+// leaves the line out.
+func (r Record) Text(held string) string {
 	var b strings.Builder
 	if r.NewerVersion != "" {
 		fmt.Fprintf(&b, "dispatch record: newer version %s; grant none\n", r.NewerVersion)
@@ -149,7 +157,75 @@ func (r Record) Text() string {
 		}
 		fmt.Fprintf(&b, "root share: %s root share applied by %s (level %s, grant %s)\n", rs.Source, rs.AppliedBy, rs.Level, grant)
 	}
+	b.WriteString(r.ChangeText(held))
 	return b.String()
+}
+
+// ChangeText is the part of `niwa authority show` that only a changed record
+// has, empty for a record nobody changed: the roles the session holds, what
+// a change withheld, and the history, oldest first, one line per change
+// naming when, who and what changed, with the dropped count when any entry
+// was trimmed and the count of changes the session hasn't been told of.
+// Every value came through ParseRecord's checks, and a reason is quoted.
+func (r Record) ChangeText(held string) string {
+	if r.ChangeUnreadable {
+		return "changes: the record's change member can't be read by this niwa\n"
+	}
+	c := r.Change
+	if c == nil {
+		return ""
+	}
+	var b strings.Builder
+	if held != "" {
+		fmt.Fprintf(&b, "held now: %s\n", held)
+	}
+	fmt.Fprintf(&b, "roles held: %s\n", listOrNone(c.Roles))
+	withheld := make([]string, len(c.Withheld))
+	for i, a := range c.Withheld {
+		withheld[i] = string(a)
+	}
+	fmt.Fprintf(&b, "withheld: %s\n", listOrNone(withheld))
+	if d := c.Dispatched; d != nil {
+		fmt.Fprintf(&b, "as dispatched: level %s from %s, roles %s, grant %s\n", d.Level, d.LevelSource, listOrNone(d.Roles), GrantListText(d.Grant))
+	}
+	b.WriteString("changes, oldest first:\n")
+	if c.Dropped > 0 {
+		fmt.Fprintf(&b, "  %d earlier change(s) dropped from the history\n", c.Dropped)
+	}
+	for _, e := range c.History {
+		b.WriteString("  " + historyLine(e) + "\n")
+	}
+	if n := Pending(r); n > 0 {
+		fmt.Fprintf(&b, "changes the session hasn't been told of: %d\n", n)
+	}
+	return b.String()
+}
+
+// historyLine is one history entry as show prints it: when, who, how the
+// changer was placed, and what changed.
+func historyLine(e HistoryEntry) string {
+	if e.Unreadable {
+		return "a change this niwa can't read"
+	}
+	who := "a person"
+	if e.By.Kind == ActorSession {
+		who = fmt.Sprintf("session %s (dispatch %s)", e.By.SessionID, e.By.DispatchID)
+	}
+	var parts []string
+	if len(e.Added) > 0 {
+		parts = append(parts, "added "+joinAuthorities(e.Added))
+	}
+	if len(e.Removed) > 0 {
+		parts = append(parts, "removed "+joinAuthorities(e.Removed))
+	}
+	if e.Level != nil {
+		parts = append(parts, fmt.Sprintf("level %s -> %s", e.Level.From, e.Level.To))
+	}
+	line := fmt.Sprintf("%s by %s via %s: %s", e.At.UTC().Format(time.RFC3339), who, e.By.Via, strings.Join(parts, "; "))
+	if e.Reason != "" {
+		line += "; reason " + strconv.Quote(e.Reason)
+	}
+	return line
 }
 
 // DispatchText is the record's dispatch word as stored: allowed or

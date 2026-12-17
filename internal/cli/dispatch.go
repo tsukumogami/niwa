@@ -62,6 +62,7 @@ func init() {
 	// an empty entry, is authority.ParseNameList's alone.
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchLevel, &dispatchLevelSet}, "level", dispatchLevelFlagUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchGrants, "grant", nil, dispatchGrantFlagUsage)
+	dispatchCmd.Flags().StringArrayVar(&dispatchGrantReasons, "grant-reason", nil, dispatchGrantReasonUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)
@@ -895,6 +896,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// store, so what this dispatch was granted still resolves once its
 	// instance is gone, and caps what its children hold then. A failure
 	// refuses the dispatch like the record's, and the rollback removes both.
+	// Both writes go through the rewrite helper's merge-and-write path, over
+	// an empty object; every write after launch, such as niwa authority
+	// change's, is workspace.RewriteAuthorityRecord's, which writes this
+	// copy first and the instance's second.
 	if err := workspace.WriteAuthorityCopy(workspaceRoot, authRecord); err != nil {
 		return fmt.Errorf("niwa: error: writing the copy of the dispatch's authority record: %w", err)
 	}
@@ -1410,6 +1415,18 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	if dispatchInterrupted(prepCtx) {
 		return interruptedDispatchError(prepCtx, "before its worker was launched; "+instanceRemovedClause)
+	}
+
+	// (9b-own) niwa's own plugin as an agent that reads skills out of a
+	// delivered tree loads it: for Codex, the instance root's
+	// .codex/skills/niwa, a link to the tree apply extracts at
+	// .niwa/plugin/niwa. It gets the check a Claude Code worker's plugin
+	// directory gets at (9a-plugins), with the same refusal, here as the last
+	// step before the launch so the least time passes between the two. An
+	// agent with no such delivery (Claude Code) is checked for nothing. A
+	// refusal goes through the rollback, which removes the instance.
+	if err := checkDeliveredNiwaPlugin(dispatchedAgent, instancePath); err != nil {
+		return err
 	}
 
 	// (9c) Open the capture window: from here until the mapping is written, the

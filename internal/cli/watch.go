@@ -223,8 +223,19 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 		return reviewPlan{sandbox: false}, nil
 	}
 	if err := sandboxCapabilityCheck(ctx); err != nil {
+		// A bwrap from another install than the profile's (a second tsuku
+		// home, say) isn't fixed by running setup-sandbox once: that would
+		// move the one-attachment profile off the bwrap it covers now. Give
+		// the real choices instead of the one-time-setup hint. Either way,
+		// turning the sandbox off comes after the choices, as OffNote, not
+		// as one of them.
+		var uncovered sandboxbin.Uncovered
+		if errors.As(err, &uncovered) && !uncovered.SameInstall() {
+			return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
+				"  your choices:\n    - %s\n%s", err, strings.Join(uncovered.Choices(), "\n    - "), sandboxbin.OffNote)
+		}
 		return reviewPlan{}, fmt.Errorf("refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: %w\n"+
-			"  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)", err)
+			"  run `niwa setup-sandbox` once to enable it\n%s", err, sandboxbin.OffNote)
 	}
 	return reviewPlan{sandbox: true}, nil
 }
@@ -846,8 +857,8 @@ func (st *passStaging) settle(out io.Writer, res *watchPassResult) {
 // For reviews it decides again with the bound set to every polled PR (Decide
 // reads a bound of zero or less as its default of three, so the bound is never
 // below one), and records each Fresh plan as new and each Continue plan as an
-// update. For documents it records each Fresh plan as new, at the BRIEF's
-// commit. An entry its source no longer returns is dropped; a source whose
+// update. For documents it records each Fresh plan as new, at the accepted
+// document's commit. An entry its source no longer returns is dropped; a source whose
 // poll or decision failed this pass (reviewOK or docsOK false) returned
 // nothing to compare against, so its entries are kept as they were. It writes
 // the file back and prints the paused line.
@@ -1586,7 +1597,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	return teardownStagedRecord(out, root, handle, rec, reason, nil)
+	return teardownStagedRecord(out, root, handle, rec, reason)
 }
 
 // recordSessionIDs is the session ids the pre-removal command is told about
@@ -1602,14 +1613,13 @@ func recordSessionIDs(rec watch.StagedRecord) []string {
 // allowed it: the removal rule, the instance's destroy and the record's
 // deletion. niwa watch discard asks the pre-removal command itself, before it
 // touches the Claude Code session, and then calls this, so the command runs
-// once per record. Its result is discardStagedRecord's. notWork is passed to
-// the removal rule as rollbackUnit.NotWork.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, notWork []string) bool {
+// once per record. Its result is discardStagedRecord's.
+func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string) bool {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, NotWork: notWork}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -1746,21 +1756,19 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 	// it; the destroy also withdraws the Claude trust grant its state records.
 	// The rule is told no session is live there: whatever the agent did, the
 	// stage failed and leaves no record to continue it, and the rule's process
-	// listing still keeps an instance a live process works in. When the rule
-	// keeps the instance (a pr-clone holding the PR's commit, say), it stays,
-	// its trust grants are withdrawn as the destroy would have withdrawn them,
-	// and the PR is recorded handled at this head, so no later pass stages the
-	// same head into a new instance beside it. A refused launch is the
-	// exception: it never produced a session, so nothing in the instance is
-	// a session's work, and the rule leaves out the review's pull-request
-	// clone as niwa destroy and discard do (reviewNotWork). The instance is
-	// removed unless the rule keeps it on something else: a clone the
-	// configuration check flags, another repository's work, files outside
-	// every repository. The head stays unrecorded and the caller records the
-	// refusal for a later pass to retry; a kept instance goes back to the
-	// caller on the error so it can be named. A launch the host's setup
-	// stopped never produced a session either, so its rollback is the same,
-	// but nothing is recorded for it and nothing backs it off.
+	// listing still keeps an instance a live process works in. The rule judges
+	// the review's pull-request clone against the review-head record written
+	// before the fetch: a clone holding only the pull request's commits doesn't
+	// keep the instance, a commit made on top of them does, and a clone with
+	// no record keeps. When the rule keeps the instance, it stays, its trust
+	// grants are withdrawn as the destroy would have withdrawn them, and the PR
+	// is recorded handled at this head, so no later pass stages the same head
+	// into a new instance beside it. A refused launch never produced a
+	// session: its head stays unrecorded and the caller records the refusal
+	// for a later pass to retry; a kept instance goes back to the caller on
+	// the error so it can be named. A launch the host's setup stopped never
+	// produced a session either, so its rollback is the same, but nothing is
+	// recorded for it and nothing backs it off.
 	success := false
 	defer func() {
 		if success {
@@ -1772,9 +1780,6 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		var setup *launchSetupFailedError
 		isSetup := errors.As(retErr, &setup)
 		u := rollbackUnit{InstancePath: instancePath, Liveness: removal.LivenessGone}
-		if isRefused || isSetup {
-			u.NotWork = reviewNotWork(instancePath)
-		}
 		if !keptByRule(stderr, root, u) {
 			_ = destroyInstanceFunc(instancePath)
 			return
@@ -1808,6 +1813,13 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 
+	// Record the PR head in the review-head record before anything of the
+	// PR's is fetched, so the removal rule can tell the pull request's
+	// commits in the clone from a reviewer's. A failed write stops the stage
+	// with no fetch.
+	if err := recordReviewHeadFunc(root, instancePath, head.SHA); err != nil {
+		return err
+	}
 	// Fetch the PR head as inert data (hardened) into the clone subdir.
 	cloneDir := filepath.Join(instancePath, watch.DefaultCloneRelDir)
 	if err := fetchPRHeadFunc(ctx, cloneURL, head.SHA, cloneDir, token); err != nil {
@@ -2319,7 +2331,7 @@ func checkSandboxCapability(ctx context.Context) error {
 			// on PATH) is the common cause on a hardened host: say exactly
 			// that rather than the generic refusal.
 			if uncovered := sandboxbin.CheckCovered(apparmorProfilePath, bwrap); uncovered != nil {
-				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until then it cannot enforce no-egress", err, uncovered)
+				return fmt.Errorf("the OS sandbox cannot create a network namespace on this host (%v): %w; until niwa runs a bwrap the profile covers, it cannot enforce no-egress", err, uncovered)
 			}
 			return fmt.Errorf("the OS sandbox cannot create a network namespace on this host with %s (%v); it cannot enforce no-egress", bwrap, err)
 		}

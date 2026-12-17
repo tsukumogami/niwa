@@ -947,6 +947,20 @@ func Parse(data []byte) (*ParseResult, error) {
 		if k := key.String(); strings.HasPrefix(k, "session.answers.") || k == "session.answers" {
 			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing, reason_gone and question_owner, each with command, timeout, path and env", k)
 		}
+		// The same for the document source's layout: a misspelt watched
+		// or directories would quietly leave a kind unwatched or unread.
+		if k := key.String(); strings.HasPrefix(k, "watch.document_session.") {
+			return nil, fmt.Errorf("unknown key %s: [watch.document_session] takes plugin and command", k)
+		}
+		if k := key.String(); strings.HasPrefix(k, "watch.document_kinds.") {
+			return nil, fmt.Errorf("unknown key %s: [[watch.document_kinds]] takes prefix, directories and watched", k)
+		}
+	}
+	// The document source's layout reaches a prompt, the forge's listing
+	// and a launch's plugin directory, so every value is checked against
+	// its fixed form here, before anything reads it.
+	if err := ValidateDocumentWatch(cfg.Watch); err != nil {
+		return nil, err
 	}
 	for _, key := range undecoded {
 		warnings = append(warnings, fmt.Sprintf("unknown config field: %s", key))
@@ -1039,6 +1053,9 @@ func validate(cfg *WorkspaceConfig) error {
 	}
 
 	if err := validateSessionDeclaration(cfg.Session); err != nil {
+		return err
+	}
+	if err := ValidateHookSecrets(cfg); err != nil {
 		return err
 	}
 	if err := validateAutoCompactWindowNames(cfg); err != nil {

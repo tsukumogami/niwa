@@ -167,7 +167,7 @@ only the Bash tool's directory.)
 | `ephemeral` | Always `true` for a provisioned instance. The load-bearing marker that gates teardown and reaping. |
 | `label` | Optional human-friendly alias derived later from the session topic. Metadata only — never used to rename the on-disk instance. |
 | `dispatch_id` | Set by `niwa dispatch`: the dispatch's own id. It is also the session's reap key (see [The reap key and the on-reap command](#the-reap-key-and-the-on-reap-command)). |
-| `on_reap_failures` | How many on-reap runs failed for this session after it was removed. Absent until one fails; a mapping written before the field existed reads as zero. |
+| `on_reap_failures` | How many on-reap runs started and failed for this session after it was removed. A run that never started (skipped for lack of time, say) doesn't count. Absent until one fails; a mapping written before the field existed reads as zero. |
 
 `session_id` flows from untrusted hook stdin straight into a path component and
 command arguments, so it is validated against the UUID format before any path is
@@ -251,22 +251,74 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   The workspace's on-reap command never runs for a session that is still
   running, so destroy doesn't run it for a kept one. When the workspace declares
   a command, destroy says when it will run: the session's mapping is kept, and
-  the first reap after the session is removed runs it (see "Kept mappings"
-  below). To have destroy run it, stop the session before destroying:
+  a reap after the session is removed runs it (see "Kept mappings" below). To
+  have destroy run it, stop the session before destroying:
 
   ```
-  on-reap runs for session 7a920b0c at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
+  on-reap runs for session 7a920b0c at a later niwa reap, once it is removed; to have destroy run it, stop the session first (claude stop 7a920b0c), then destroy
   ```
 
   `niwa destroy --workspace` removes the workspace root, and the kept mapping
   and the configuration with it, so no later reap can run the command. A
   session it keeps (one that started running after its check) gets
-  `on-reap will not run for session <id>: its record goes with the workspace root`
-  in place of the reap promise, with the same stop-first advice.
+  `on-reap will not run for session <id>: its record went with the workspace root`
+  in place of the reap promise, with the same stop-first advice. That line is
+  printed only once the root is gone: when destroy keeps the root (an instance
+  appeared, or the removal failed), the record stays and the session gets the
+  later-reap line instead. The held failure counts under
+  `~/.niwa/w-<key>/on-reap-failures/` go with the root too.
 
   `niwa destroy --workspace` refuses as a whole when any instance is still
   needed, naming each one, and takes no `--force`. Destroy the others by name,
   or run it again once nothing needs them.
+
+- **The whole root is judged first.** `niwa destroy --workspace`, and `niwa
+  destroy` at the root of a workspace with no instances, judge everything the
+  root holds before any removal:
+  - Every listed instance is judged as a destroy of that instance would judge it,
+    with its releases read. An instance whose only held work is released goes with
+    the root. One holding a released and an unreleased item refuses, and the
+    refusal names the unreleased one. Every listed instance's lock is held until
+    the root is gone.
+  - Every other real directory directly under the root, which niwa doesn't list as
+    an instance (a directory with no instance record, one whose name isn't a valid
+    instance name, or a `.niwa-holding-*` directory a crashed destroy left), is
+    judged by the same checks plus the repository scan, without an instance record
+    to read. A symlink is never followed: it goes with the root and what it
+    points at stays. A directory holding an unpushed commit, a file outside
+    every repository that niwa didn't write, or anything unreadable keeps the root.
+    A name starting with a dot counts like any other, so a `.scratch` or `.notes`
+    at the root is judged and named. Only niwa's and the root's own names are
+    left out: `.niwa`, `.claude` and every `.niwa-` name that isn't a holding name
+    (tombstones and the launch and lineage stores). Regular files directly under
+    the root aren't judged and go with it.
+  - Such a directory has no lock, so destroy renames it to
+    `.niwa-holding-<name>-<suffix>` in the same directory first, with a rename that
+    never replaces an existing entry (on a name collision it picks another suffix,
+    or refuses naming the entry in the way), and judges it there. A refusal
+    renames every held directory back. When a rename back fails, the refusal
+    names both the holding name and the original name, the root stays, and the
+    exit status is the refusal's.
+  - A refusal removes nothing and names each kept instance and directory. Its next
+    steps never offer `--force` or `--discard-unpushed`: for an instance they are
+    the steps a destroy of that instance names, and for a directory they are to
+    read or copy out what it holds, remove it by hand, and run destroy again. A
+    directory that appears under the root after the judgment and before the
+    removal refuses too, naming it.
+  - `--workspace` without `--confirm` still asks for the workspace name at a
+    terminal, after the judgment, and `--force` with `--workspace` is still refused.
+
+  **Known limitations.** A directory with no record of the files niwa managed in
+  it is judged by what provisioning writes at its top level: `CLAUDE.md`,
+  `AGENTS.md`, `workspace-context.md`, `CLAUDE.overlay.md`, `CLAUDE.global.md`, the
+  group files `<group>/CLAUDE.md` and `<group>/AGENTS.md`, the destinations of
+  `[instance.files]` and the `.claude/` directory. A regular file with one of
+  those names is counted as generated. A link with such a name, or a directory
+  where a file is expected, keeps the root with the outside check, and the
+  contents of `.claude/` aren't read, so a person's own file in it goes with the
+  root. The names come from the current configuration: a file an older
+  configuration wrote under a name the current one no longer has isn't known, and
+  keeps the root until it is removed by hand.
 
 - **Unpushed work.** destroy's own unpushed-work check runs first and is
   unchanged. It covers linked worktrees inside the instance, which is where a
@@ -818,7 +870,11 @@ Bash gets past it.
   decisions read both, through the session-facts document: an agent that can
   write its own file can turn itself from interactive to auto, or claim a
   person's turn as niwa's so the person's activity no longer holds the
-  watcher back. Deny it by name even where a rule covers the root's other
+  watcher back. It also holds the marker a Claude retask wake leaves for the
+  next resume ([A retask wake and the
+  hook](authority-grants.md#a-retask-wake-and-the-hook)): an agent that
+  writes its own marker within two minutes of a resume keeps that resume's
+  authority block out of its context. Deny it by name even where a rule covers the root's other
   entries, since the directory sits beside the instances rather than inside
   `.niwa/`.
 - **`~/.gitconfig` and `~/.config/git/config`.** niwa reads the person's
@@ -1293,6 +1349,7 @@ anything else.
 command = "my-close-tool --key \"$NIWA_REAP_KEY\" --session \"$NIWA_SESSION_ID\""
 timeout = "10s"          # per run; the default
 env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
+secrets = ["MY_TOOL_ACCESS_KEY"]  # declared workspace secrets, resolved by niwa
 ```
 
 niwa runs `command` under `sh -c` from the workspace root (the removed
@@ -1307,11 +1364,15 @@ instance may already be gone), in its own process group, with stdin at
   path: a record of where the instance was, not a directory to work in. A
   reap runs the command after the instance is removed, so the path names its
   former location;
-- each name in `env` that is set in niwa's environment.
+- each name in `env` that is set in niwa's environment;
+- each name in `secrets` that resolves (see "Secrets for the removal commands"
+  below).
 
 The `env` list reaches only the command, never a command line, so a name may
 also appear in [`[session.dispatch_env]`](session-env-passthrough.md). It gets
-the same load-time refusals as those lists. A `timeout` that doesn't parse or
+the same load-time refusals as those lists, a credential-shaped name (one
+ending `_KEY` or `_TOKEN`, say, or starting `AWS_`) among them: a credential
+the command needs goes in `secrets` instead. A `timeout` that doesn't parse or
 isn't positive is refused at load.
 
 The command's standard output, and the warning lines below, go where the
@@ -1330,7 +1391,14 @@ It has the trust level of a hook the workspace configuration installs.
 **Bounds.** Each run gets its timeout, and on timeout the whole process group is
 killed; a run never waits on a pipe a leftover grandchild still holds, so it ends
 within its timeout plus a second. All the runs of one niwa step share a
-30-second budget, and a run the budget can't start is skipped.
+30-second budget, and a run the budget can't start is skipped. A reap pass
+settles its stored mappings (see "Kept mappings") first, before the instances
+on disk, on a step of their own: their runs get no time past a third of the
+pass's 30 seconds, nor past the pass's end, and the instances' runs get the
+rest. A stored mapping skipped there says
+`skipped: the share of this reap's time kept for stored session records ran out; a later reap runs it`.
+They go fewest failed runs first, then oldest first, so a mapping that keeps
+failing doesn't hold the others back.
 
 **Failure is never fatal.** A run that fails, times out or is skipped prints one
 line, with the reason truncated and stripped of control characters, and the
@@ -1345,8 +1413,26 @@ next reap that finds the session gone runs the command again: `niwa reap`, and
 the reaps `niwa dispatch`, `niwa create` and `niwa watch` run first. `niwa
 destroy` itself never retries one, and `niwa destroy --workspace` removes the
 mapping store with the workspace, so a run that fails there isn't repeated.
-After ten failed runs niwa drops the mapping
-with a final warning line. The count lives on the mapping. When niwa can't write
+Only a run that started and failed counts: one that exited non-zero, or
+one killed at the end of its own full configured timeout. A run that never
+started changes nothing, the count included: one skipped
+for lack of time or budget, one for a key or session id that fails the
+pattern, one for a configuration that can't be read, and one whose shell
+couldn't be started. Neither does a run that started with less time left
+than its own timeout (the step's 30-second budget, the pass's end or the
+stored records' share was nearer) and was killed when that time ran out.
+niwa's clock stopped it, not the command's own timeout, so it says nothing
+about the command. It prints
+`cut short after <time>, before its own timeout, because <what ran out>; not counted as a failure; a later reap runs it again`
+and the record stays as it was. So a dropped mapping is always one whose
+command ran and failed. After ten failed runs niwa drops the mapping
+with a final warning line:
+
+```
+niwa: warning: on-reap for session <id>: gave up after 10 failed runs; its command ran each time and never succeeded; dropped its session record
+```
+
+The count lives on the mapping. When niwa can't write
 the mapping back (the workspace's `.niwa/sessions` is read-only, full or not
 writable by you), it prints a second warning line and holds the count in
 `~/.niwa/w-<key>/on-reap-failures/<session id>` instead, so the ten runs are
@@ -1357,8 +1443,7 @@ succeeds takes the count back and removes the held file, and so does the on-reap
 step's removal of the mapping. A held count belongs to the mapping it was held
 for: a fresh mapping written later under the same session id, as `niwa resume`
 writes one, starts from its own count and never reads an old one. A mapping whose stored key fails the pattern gets no
-command run and one warning line, and counts as a failed run, as does a run
-skipped for lack of budget. A `niwa watch` review session normally has no
+command run and one warning line, and is kept with its count as it was. A `niwa watch` review session normally has no
 mapping, so when its discard's run fails there is nothing to keep: the warning
 line is printed and the command isn't run again for that review.
 
@@ -1381,9 +1466,9 @@ a failed dispatch's rollback. None of those removes a session niwa knows by id.
 **Configuration.** niwa reads `[session.on_reap]` from
 `.niwa/workspace.toml` when it removes a session. A workspace with no
 configuration file at all declares no command: nothing runs and the mapping is
-dropped as before. A file that exists but can't be read or parsed counts as a
-failed run for every session that step removes, with the warning line, so the
-mappings are kept until the file is fixed (or ten reaps go by).
+dropped as before. A file that exists but can't be read or parsed runs no
+command for any session that step removes, with the warning line; the
+mappings are kept with their counts as they were until the file is fixed.
 
 ## The pre-removal command
 
@@ -1400,6 +1485,7 @@ anything about the engine.
 command = "my-check-tool needed \"$NIWA_REMOVE_PATH\""
 timeout = "10s"          # per run; the default
 env = ["MY_TOOL_HOME"]   # names copied from niwa's environment, when set
+secrets = ["MY_TOOL_ACCESS_KEY"]  # declared workspace secrets, resolved by niwa
 ```
 
 niwa runs `command` under `sh -c` from the workspace root, in its own process
@@ -1430,11 +1516,18 @@ group, with stdin at `/dev/null` and this environment and nothing else:
   value before any name from `env`, so the same name in niwa's own environment
   never reaches the command, and `env` can't list it. A command that reads it
   should treat anything other than exactly `1` as "not known to have ended";
-- each name in `env` that is set in niwa's environment.
+- each name in `env` that is set in niwa's environment;
+- each name in `secrets` that resolves (see "Secrets for the removal commands"
+  below).
 
 `env` gets the same load-time refusals as the other session lists (a name
-starting `NIWA_` among them), and a `timeout` that doesn't parse or isn't
-positive is refused at load.
+starting `NIWA_` or a credential-shaped name among them), and a `timeout`
+that doesn't parse or isn't positive is refused at load.
+
+A secret that doesn't resolve never changes the answer by itself: the command
+runs without it, and what it exits with decides, as always. A command that
+can't answer without its credential should exit non-zero, which keeps the
+path.
 
 **Exit 0 removes; anything else keeps.** Any other exit, a run past its
 timeout, a command that can't start, or a configuration file that can't be read
@@ -1483,6 +1576,96 @@ after its own checks of the session's state and before the process listing,
 the unpushed-work scan and any removal. A refusal there refuses the cleanup
 with `removal-gate` and the gate's reason, and nothing is removed;
 `--discard-unpushed` doesn't override it.
+
+## Secrets for the removal commands
+
+A removal command that writes to a store, closing a session's record in a
+remote session store, say, may need that store's credential. The reap runs
+outside any agent session, so the command can't take it from an instance's
+settings, and `env` refuses credential-shaped names because those lists are
+meant for plain settings. `secrets` is the narrow way through, on both
+`[session.on_reap]` and `[session.before_remove]`:
+
+```toml
+[env.secrets.optional]
+MY_TOOL_ACCESS_KEY = "Access key for the session store the removal commands write to."
+
+[session.on_reap]
+command = "my-close-tool --key \"$NIWA_REAP_KEY\""
+secrets = ["MY_TOOL_ACCESS_KEY"]
+```
+
+**What a name must be.** Each name must already be declared as a secret in
+the same `.niwa/workspace.toml`, as a key of `[env.secrets]` or
+`[claude.env.secrets]` or of one of their `required`, `recommended` or
+`optional` tables. A declaration with only a description, as above, is
+enough: the value can come from any layer that supplies workspace secrets. A
+name that isn't declared is refused at load:
+
+```
+session.on_reap.secrets: "MY_TOOL_ACCESS_KEY" is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets
+```
+
+So the list can't pull an arbitrary variable out of the host, and a reader of
+the workspace config sees every secret a removal command gets. A name can't
+appear in the same table's `env` too, names starting `NIWA_` or `CLAUDE_` stay
+reserved, and `PATH`, `HOME` and the names niwa sets itself are refused. The
+credential-shape refusal `env` applies does not apply here.
+
+**Where the values come from.** The same layers `niwa apply` reads for an
+instance, in the same order: the workspace config resolved against its own
+`[vault]`, the workspace overlay's `[env.secrets]` from its local clone
+(the workspace config wins per key, and the clone isn't synced), and the
+personal config's `[global]` and `[workspaces.<name>]` secrets, which win per
+key unless `[vault].team_only` locks the key. Only the secrets tables are
+read: a personal value has to sit in `[env.secrets]` or `[claude.env.secrets]`
+of one of those tables, and personal `[env.vars]` and env files don't supply
+a listed name. A value in `[claude.env.secrets]`
+wins over one in `[env.secrets]`, as it does in an instance's settings.
+Provider credentials come from the same places apply takes them, and a
+provider that can't be reached falls back to the value apply last stored, as
+apply does. Each layer is cut down to the listed names before anything is
+resolved, so niwa asks a provider only for the listed keys, and a layer
+that holds none of them opens no provider. What a provider fetches to answer
+is its own: Infisical, for one, exports the whole folder a key sits in and
+niwa keeps only the listed key from it. The host-local env layer and per-repo tables
+aren't read: a removal command runs for the workspace, not for one repo.
+
+**Where the values go.** Only into the command's process environment. niwa
+never puts one on a command line or in a file it writes, and writes nothing
+to its store of last-resolved values on this path. Every line of the
+command's output niwa prints, the stderr line a warning quotes and the reason
+`before_remove` reports have each resolved value replaced with `***` before
+anything else is done to them, so a command that prints its credential, or
+fails with it in an error, doesn't get it into niwa's output.
+
+**Once per step, bounded.** niwa resolves the list the first time a step runs
+the command and reuses the values for the step's other runs, so a reap of
+many sessions asks each provider once. niwa reads no terminal while it
+resolves, and the vault tools it drives run with none, so they can't prompt
+there. A dialog outside niwa's control, such as an operating system keyring
+asking to unlock, can still appear; nothing waits on it past the bound
+below. It may take at most half of the time
+the step has left, and never more than 5 seconds; that time comes out of the
+step's budget, not out of the command's own `timeout`. A provider that hasn't
+answered by then is abandoned.
+
+**A name that doesn't resolve.** The command still runs, without it, and the
+step prints one line naming the keys and why, never a value:
+
+```
+niwa: warning: on-reap: no value for MY_TOOL_ACCESS_KEY from the workspace's secrets (resolving took longer than 5s and was abandoned); the command runs without them
+```
+
+The command then decides as it always does: an on-reap run that fails for the
+missing credential counts as a failed run, and a `before_remove` command that
+exits non-zero keeps the path.
+
+**Limits.** The values are workspace secrets handed to a command the workspace
+configuration installs, with that command's trust. niwa keeps them out of its
+own output and files; what the command does with them is the command's
+business, so a command that writes its environment to a file or sends it
+somewhere has leaked it. List only the secrets the command needs.
 
 ## The commands' `PATH`
 
@@ -1567,6 +1750,26 @@ with `[claude] trust_instances` on gets the trust entry back. Each repository
 is cloned at its current remote state: resume prints the commit each one came
 back at, and work that was never pushed from the destroyed instance isn't
 restored. An instance that is still there is used as it is.
+
+The session's authority record went with the destroyed instance, but the
+copy dispatch keeps at the workspace root didn't. Resume writes the record
+back from that copy, byte for byte, right after the instance is restored and
+before the notice step below: the authorities it holds, every `niwa
+authority change` and its history, and a notice still pending all come back.
+`niwa reset` does the same for the instance it recreates. A dispatch with no
+root copy gets no record and no warning; a copy that can't be used restores
+nothing, prints one warning naming the dispatch, and the session runs
+without a record (see [The record](authority-grants.md#the-record)).
+
+When the session's authority record holds a change it hasn't been told of
+(see [Changing a running session's
+authority](authority-grants.md#changing-a-running-sessions-authority)),
+resume puts one notice of every pending change ahead of the prompt, or sends
+the notice as the prompt when none was given, and marks the changes told in both copies of the record. A launch
+that doesn't happen, or a re-key that makes resume remove the job it just
+launched, marks them untold again, so the next wake carries the notice. A
+record that can't be read or written costs the notice, not the resume: it
+warns, and the notice stays pending.
 
 It writes the session mapping, with the original dispatch id, before it
 launches anything, then runs `claude --bg --resume <session id>` from the
@@ -2073,9 +2276,9 @@ so a script can act on them.
 
 | State | Meaning | Next step |
 |-------|---------|-----------|
-| `unknown-target` | No launch record matches the target exactly. | Check the target against `niwa list`. |
+| `unknown-target` | No launch record matches the target exactly, and every record in the store passed its file checks. | Check the target against `niwa list`. |
 | `ambiguous-target` | More than one record matches; the error lists their dispatch ids. | Use the dispatch id or the instance name. |
-| `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. | Inspect the record under `.niwa-launch/`. |
+| `invalid-record` | The launch record or the session mapping fails a check, or holds an id niwa won't pass to a command. It's also the answer when no record that passes its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) matches and the store holds records that fail them: niwa reads none of those, so it can't tell whether one is the target, and names them. | Inspect the record under `.niwa-launch/`. |
 | `instance-gone` | The instance directory is gone. Retask never restores one. | `niwa resume <target> <prompt>`. |
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |

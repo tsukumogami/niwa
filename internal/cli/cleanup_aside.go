@@ -134,10 +134,16 @@ func asideNumber(base, name string) (int, bool) {
 // planAside picks the moved-aside path of every worktree in worktrees, inside
 // instance: the first of <name>.cleanup-aside, then -2 to -99, that nothing is
 // at and no other pair takes. Running out of names is an error, and nothing
-// moves.
+// moves. A worktree inside another one's tree in worktrees gets no pair of
+// its own: moving the one holding it moves it too, so its path is gone for
+// the length of the call all the same, and putting that one back brings it
+// back.
 func planAside(instance string, worktrees []removal.Worktree) (*asideSet, error) {
 	s := &asideSet{instance: instance, journal: asideJournalPath(instance)}
 	for _, w := range worktrees {
+		if asideHeldBy(w, worktrees) {
+			continue
+		}
 		original := filepath.Clean(w.WorkTree)
 		aside, ok := s.freeName(original, 0)
 		if !ok {
@@ -146,6 +152,19 @@ func planAside(instance string, worktrees []removal.Worktree) (*asideSet, error)
 		s.pairs = append(s.pairs, asidePair{Original: original, Aside: aside})
 	}
 	return s, nil
+}
+
+// asideHeldBy reports whether w's work tree is inside the work tree of
+// another worktree of ws.
+func asideHeldBy(w removal.Worktree, ws []removal.Worktree) bool {
+	tree := filepath.Clean(w.WorkTree)
+	for _, o := range ws {
+		outer := filepath.Clean(o.WorkTree)
+		if outer != tree && strings.HasPrefix(tree, outer+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // freeName is the first moved-aside path of original numbered after after

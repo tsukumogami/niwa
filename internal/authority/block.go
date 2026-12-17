@@ -116,10 +116,36 @@ func cleanRunes(s string) []rune {
 // printed, through Sanitize.
 var permissionModePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{0,63}$`)
 
+// PermissionModeUnknown is the mode RenderBlock is given when no launch
+// record could be read, so the block can't say what the launch passed. It
+// renders as check's own words for that case, "unknown from unrecorded",
+// never as "none passed", which would claim the launch passed no mode. It
+// holds spaces, which permissionModePattern rejects, so no mode niwa passes
+// can equal it; loosening that pattern to allow spaces would end that
+// guarantee. A launch record that stores this exact string anyway renders as
+// unknown, which grants nothing.
+const PermissionModeUnknown = "unknown from " + PermissionSourceUnrecorded
+
+// AnswerPermissionMode is the mode to render a check answer's block with:
+// the answer's own mode, or PermissionModeUnknown wherever check's
+// PermissionModeLine says the mode is unknown (no launch record was read, or
+// the answer carries no mode). A caller rendering from a check answer,
+// rather than from a launch it is making, passes this so the block and check
+// agree.
+func AnswerPermissionMode(ans CheckDoc) string {
+	if PermissionModeIsUnknown(ans.PermissionMode, ans.PermissionModeSource) {
+		return PermissionModeUnknown
+	}
+	return ans.PermissionMode
+}
+
 // RenderBlock renders the authority block a dispatched session receives from
 // two inputs only: the session's check answer (niwa.authority.check/v1) and
 // the permission mode the session was launched with ("" or "none" when none
-// was passed). It reads no file, environment or clock, and takes no text from
+// was passed). A caller rendering from a check answer rather than from the
+// launch it is making passes AnswerPermissionMode(ans), so a mode niwa
+// couldn't read prints as unknown, the way check prints it, and not as "none
+// passed". It reads no file, environment or clock, and takes no text from
 // the brief or the prompt. Every value from outside a closed vocabulary goes
 // through Sanitize.
 //
@@ -220,6 +246,8 @@ func permissionModeText(mode string) string {
 	switch {
 	case mode == "" || mode == PermissionModeNone:
 		return "none passed"
+	case mode == PermissionModeUnknown:
+		return PermissionModeUnknown
 	case permissionModePattern.MatchString(mode):
 		return mode
 	}
@@ -239,7 +267,7 @@ func authorityLines(ans CheckDoc) string {
 			continue
 		}
 		done = append(done, a)
-		b.WriteString("Authority: " + string(a) + " -- " + reasonText(g) + "\n")
+		b.WriteString("Authority: " + string(a) + " -- " + reasonText(g.Reason, g.ReasonSource) + "\n")
 	}
 	if len(done) == 0 {
 		return "Authority: none\n"
@@ -250,10 +278,10 @@ func authorityLines(ans CheckDoc) string {
 // reasonText labels a given reason as operator text with its source. A
 // reason with no text, or a source this build doesn't know, reads as not
 // given, as storedReason reads it.
-func reasonText(g grantDoc) string {
-	if g.Reason != "" && slices.Contains(knownReasonSources, ReasonSource(g.ReasonSource)) {
-		if s := Sanitize(g.Reason); s != `""` {
-			return "reason (operator text, from " + g.ReasonSource + "): " + s
+func reasonText(reason, source string) string {
+	if reason != "" && slices.Contains(knownReasonSources, ReasonSource(source)) {
+		if s := Sanitize(reason); s != `""` {
+			return "reason (operator text, from " + source + "): " + s
 		}
 	}
 	return "reason: not given"

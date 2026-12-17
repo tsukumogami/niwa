@@ -7,6 +7,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
@@ -190,6 +191,15 @@ func runWithAgentStubs(m *testing.M) int {
 			return 1
 		}
 	}
+	// Destroy reads the person's git configuration the way their own git
+	// would, and git takes these two over HOME. Leave neither pointing at
+	// the developer's real files; a test that wants one sets it itself.
+	for _, k := range []string{"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"} {
+		if err := os.Unsetenv(k); err != nil {
+			fmt.Fprintf(os.Stderr, "unsetting %s: %v\n", k, err)
+			return 1
+		}
+	}
 
 	// The launch floor reads the free disk space under the workspace root. Give
 	// every test a large reading so none depends on the host's free space; a
@@ -207,6 +217,11 @@ func runWithAgentStubs(m *testing.M) int {
 	// for it: dispatch would check its version and a session start would
 	// write to its store. A test that wants koto stubs lookKoto and runKoto.
 	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
+
+	// A test that holds an instance's lock and expects the refusal shouldn't
+	// wait the production 20 seconds for it; one that tests the wait sets its
+	// own bound.
+	instanceLockWait = 300 * time.Millisecond
 
 	code := livegate.Main(m)
 

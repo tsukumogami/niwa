@@ -205,7 +205,7 @@ func ClassifyCwd(cwd string) (CwdClassification, error) {
 	// at the root clone repos directly under it. When the discovered directory
 	// is a workspace root (carries .niwa/workspace.toml), fall through to the
 	// workspace-root case below — the root is never an instance.
-	if instanceDir, err := DiscoverInstance(abs); err == nil && !isWorkspaceRoot(instanceDir) {
+	if instanceDir, err := DiscoverInstance(abs); err == nil && !IsWorkspaceRoot(instanceDir) {
 		// We expect to also find the workspace root by walking further up
 		// (instances live under workspace roots). If config.Discover
 		// fails here, it's an unusual layout (orphan instance) — treat

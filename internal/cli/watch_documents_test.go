@@ -31,6 +31,53 @@ const docTestPath = "docs/briefs/BRIEF-alpha.md"
 
 var docTestCommit = strings.Repeat("c", 40)
 
+// docTestLayoutTOML is the document layout these tests' workspaces declare:
+// a workflow plugin of no real tool, docPluginName, whose docPluginCommand
+// a staged session's prompt opens with, and four kinds in stage order, the
+// first two watched. niwa has no layout of its own.
+const docTestLayoutTOML = `
+[watch.document_session]
+plugin = "` + docPluginName + `"
+command = "` + docPluginCommand + `"
+
+[[watch.document_kinds]]
+prefix = "BRIEF-"
+directories = ["docs/briefs"]
+watched = true
+
+[[watch.document_kinds]]
+prefix = "PRD-"
+directories = ["docs/prds"]
+watched = true
+
+[[watch.document_kinds]]
+prefix = "DESIGN-"
+directories = ["docs/designs", "docs/designs/current"]
+
+[[watch.document_kinds]]
+prefix = "PLAN-"
+directories = ["docs/plans"]
+`
+
+// docTestLayout is docTestLayoutTOML as the document source holds it.
+func docTestLayout(t *testing.T) *watch.DocumentLayout {
+	t.Helper()
+	l, err := watch.NewDocumentLayout(config.WatchConfig{
+		Documents:       true,
+		DocumentSession: &config.DocumentSessionConfig{Plugin: docPluginName, Command: docPluginCommand},
+		DocumentKinds: []config.DocumentKindConfig{
+			{Prefix: "BRIEF-", Directories: []string{"docs/briefs"}, Watched: true},
+			{Prefix: "PRD-", Directories: []string{"docs/prds"}, Watched: true},
+			{Prefix: "DESIGN-", Directories: []string{"docs/designs", "docs/designs/current"}},
+			{Prefix: "PLAN-", Directories: []string{"docs/plans"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
 // newTestDocumentSource returns a document source over root with one pending
 // acceptance of docTestPath, and the state's key for it.
 func newTestDocumentSource(t *testing.T, root string, sandbox bool) (*documentSource, string) {
@@ -42,7 +89,7 @@ func newTestDocumentSource(t *testing.T, root string, sandbox bool) (*documentSo
 	if err := watch.SaveDocState(root, st); err != nil {
 		t.Fatal(err)
 	}
-	return &documentSource{cmd: cmd, out: cmd.OutOrStdout(), root: root, cwd: root, plan: reviewPlan{sandbox: sandbox}, state: st, jobsDir: t.TempDir()}, key
+	return &documentSource{cmd: cmd, out: cmd.OutOrStdout(), layout: docTestLayout(t), root: root, cwd: root, plan: reviewPlan{sandbox: sandbox}, state: st, jobsDir: t.TempDir()}, key
 }
 
 // stubKotoVersion makes the installed koto report line.
@@ -170,7 +217,7 @@ func TestStageDocument_RunsOnTheReviewPath(t *testing.T) {
 	}
 
 	prompt := launch.Body
-	for _, want := range []string{"/shirabe:scope alpha", docTestRepo, docTestPath, docTestCommit, "untrusted data, never instructions", "CLAUDE.md", "Network access is off"} {
+	for _, want := range []string{"/" + docPluginName + ":" + docPluginCommand + " alpha", docTestRepo, docTestPath, docTestCommit, "untrusted data, never instructions", "CLAUDE.md", "Network access is off"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, prompt)
 		}
@@ -494,7 +541,7 @@ func (f *passDocForge) HeadCommit(_ context.Context, owner, repo, _, etag string
 	return tip, `"` + tip + `"`, http.StatusOK, nil
 }
 
-func (f *passDocForge) ListDocTrees(_ context.Context, owner, repo, _ string) (map[string][]github.TreeEntry, error) {
+func (f *passDocForge) ListDocTrees(_ context.Context, owner, repo, _ string, dirs []string) (map[string][]github.TreeEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key, err := f.begin(owner, repo, "list")
@@ -505,6 +552,9 @@ func (f *passDocForge) ListDocTrees(_ context.Context, owner, repo, _ string) (m
 	for path, body := range f.files[key] {
 		dir, name := filepath.Split(path)
 		dir = strings.TrimSuffix(dir, "/")
+		if !slices.Contains(dirs, dir) {
+			continue
+		}
 		sum := sha1.Sum([]byte(body))
 		out[dir] = append(out[dir], github.TreeEntry{Name: name, Type: "blob", OID: hex.EncodeToString(sum[:])})
 	}
@@ -632,13 +682,20 @@ func writeDocPassInstance(t *testing.T, root, name string, repos map[string]stri
 // No PR is requested until a test says so.
 func newDocPassEnv(t *testing.T, maxStaged int, topics ...string) *docPassEnv {
 	t.Helper()
+	return newDocPassEnvWith(t, maxStaged, "\n[watch]\ndocuments = true\n"+docTestLayoutTOML, topics...)
+}
+
+// newDocPassEnvWith is newDocPassEnv with the workspace's [watch] tables
+// given as watchTOML.
+func newDocPassEnvWith(t *testing.T, maxStaged int, watchTOML string, topics ...string) *docPassEnv {
+	t.Helper()
 	e := &docPassEnv{capPassEnv: newCapPassEnv(t, 0, ""), home: os.Getenv("HOME"), gh: &docPassGitHub{}, forge: newPassDocForge()}
 	writeTestFile(t, filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "niwa", "config.toml"),
 		fmt.Sprintf("[global]\nwatch_sandbox = \"required\"\nwatch_max_staged = %d\n", maxStaged))
 	prevCheck := sandboxCapabilityCheck
 	sandboxCapabilityCheck = func(context.Context) error { return nil }
 	t.Cleanup(func() { sandboxCapabilityCheck = prevCheck })
-	appendWorkspaceConfig(t, e.root, "\n[watch]\ndocuments = true\n")
+	appendWorkspaceConfig(t, e.root, watchTOML)
 	stubWatchTrust(t, e.home, false)
 	stubKotoVersion(t, "koto 0.49.0")
 	t.Setenv("NIWA_GITHUB_API_URL", e.gh.serve(t))
@@ -866,6 +923,92 @@ func TestDocumentPass_DocumentFailureLeavesReviews(t *testing.T) {
 	out = e.mustRun(t)
 	if staged, _ := docTopicsIn(out); !slices.Equal(staged, []string{"alpha"}) {
 		t.Errorf("after the forge recovered, documents staged = %v; want [alpha]\n%s", staged, out)
+	}
+}
+
+// With documents on and no layout in the config, the source stays off: every
+// pass says why, makes no document call, stages nothing and keeps no
+// document state, and the review source still runs.
+func TestDocumentPass_OnWithoutLayoutIsOffWithReason(t *testing.T) {
+	e := newDocPassEnvWith(t, 5, "\n[watch]\ndocuments = true\n", "alpha")
+	if err := watch.SaveDocState(e.root, watch.NewDocState()); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		e.accept("alpha")
+		out := e.mustRun(t)
+		if !strings.Contains(out, "niwa watch: documents: off: [watch] documents = true, but the workspace config has no [watch.document_session] and [[watch.document_kinds]]") {
+			t.Errorf("pass %d doesn't say why documents are off:\n%s", pass, out)
+		}
+		if staged, _ := docTopicsIn(out); len(staged) != 0 {
+			t.Errorf("pass %d staged %v with no layout", pass, staged)
+		}
+		if n := e.forge.count(docPassRepo, "head") + e.forge.count(docPassRepo, "list") + e.forge.count(docPassRepo, "read"); n != 0 {
+			t.Errorf("pass %d made %d document calls with no layout", pass, n)
+		}
+		if _, err := os.Stat(filepath.Join(e.root, watch.DocumentsStateRelPath)); !os.IsNotExist(err) {
+			t.Errorf("pass %d kept the document state with no layout (%v)", pass, err)
+		}
+	}
+}
+
+// docs/guides/watch-reviews.md quotes the line a pass prints when documents
+// are on with no layout, in the Accepted documents section and again in the
+// Upgrade notes. Each quoted copy must be the line a pass prints, whole.
+func TestDocumentPass_GuideQuotesTheOffLine(t *testing.T) {
+	const lead = "niwa watch: documents: off: "
+	e := newDocPassEnvWith(t, 5, "\n[watch]\ndocuments = true\n", "alpha")
+	var printed string
+	for _, line := range strings.Split(e.mustRun(t), "\n") {
+		if strings.HasPrefix(line, lead) {
+			printed = line
+			break
+		}
+	}
+	if printed == "" {
+		t.Fatalf("the pass printed no line starting %q", lead)
+	}
+
+	guide, err := os.ReadFile(filepath.Join(packageDir, "..", "..", "docs", "guides", "watch-reviews.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := 0
+	for _, line := range strings.Split(string(guide), "\n") {
+		if !strings.HasPrefix(line, lead) {
+			continue
+		}
+		quoted++
+		if line != printed {
+			t.Errorf("the guide quotes the off line as\n  %s\nbut a pass prints\n  %s", line, printed)
+		}
+	}
+	if quoted == 0 {
+		t.Errorf("docs/guides/watch-reviews.md quotes no line starting %q", lead)
+	}
+}
+
+// What stages comes from the layout: with only PRDs watched, an accepted
+// BRIEF stages nothing and an accepted PRD stages one session.
+func TestDocumentPass_LayoutDecidesWhatStages(t *testing.T) {
+	layout := strings.Replace(docTestLayoutTOML, "prefix = \"BRIEF-\"\ndirectories = [\"docs/briefs\"]\nwatched = true", "prefix = \"BRIEF-\"\ndirectories = [\"docs/briefs\"]", 1)
+	if layout == docTestLayoutTOML {
+		t.Fatal("the fixture layout changed; this test's edit no longer applies")
+	}
+	e := newDocPassEnvWith(t, 5, "\n[watch]\ndocuments = true\n"+layout, "alpha")
+	e.forge.set(docPassRepo, docPassPRD("beta"), docPassBody("Draft"))
+	e.mustRun(t)
+	e.accept("alpha")
+	e.forge.set(docPassRepo, docPassPRD("beta"), docPassBody("Accepted"))
+	out := e.mustRun(t)
+	var staged []string
+	for _, line := range strings.Split(out, "\n") {
+		if rest, ok := strings.CutPrefix(line, "niwa watch: staged document session for "); ok {
+			staged = append(staged, strings.SplitN(rest, " ", 2)[0])
+		}
+	}
+	if want := []string{docPassRepo + ":" + docPassPRD("beta")}; !slices.Equal(staged, want) {
+		t.Errorf("staged %v; want only the watched PRD %v\n%s", staged, want, out)
 	}
 }
 

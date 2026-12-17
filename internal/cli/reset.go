@@ -38,6 +38,11 @@ or a repository git can't safely read. Use --force to skip this check.`,
 	RunE: runReset,
 }
 
+// resetBetweenDestroyAndCreate runs after the destroy and before the create,
+// while reset holds the instance lock. A seam so a test can probe that nobody
+// else can take the lock in the gap; production does nothing.
+var resetBetweenDestroyAndCreate = func(instanceDir string) error { return nil }
+
 func runReset(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -60,6 +65,16 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	// Determine the workspace root (parent of instance directories).
 	workspaceRoot := filepath.Dir(instanceDir)
+
+	// Reset holds the instance's lock once, from before it judges the
+	// instance until the new one is ready: it destroys and then creates under
+	// the one hold, neither taking the lock again (that would block on this
+	// hold), so no apply can start between the two.
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "reset")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
 
 	if !resetForce {
 		ctx := cmd.Context()
@@ -123,9 +138,18 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	cfg := result.Config
 
+	// The authority record goes with the instance; which dispatch it
+	// belongs to is read now, so the record can come back from the root's
+	// copy once the instance is recreated.
+	authorityDispatchID := instanceDispatchID(workspaceRoot, instanceDir)
+
 	// Destroy the instance.
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
 		workspace.WithDestroyReporter(workspace.NewReporter(cmd.ErrOrStderr()))); err != nil {
+		return err
+	}
+
+	if err := resetBetweenDestroyAndCreate(instanceDir); err != nil {
 		return err
 	}
 
@@ -156,6 +180,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("recreating instance: %w", err)
 	}
+
+	restoreAuthorityRecord(cmd.ErrOrStderr(), workspaceRoot, instancePath, authorityDispatchID)
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Reset instance: %s\n", instancePath)
 	return nil

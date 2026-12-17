@@ -300,6 +300,86 @@ func TestWatchPreflightNamesAStaleProfile(t *testing.T) {
 	}
 }
 
+// TestWatchPreflightRefusesAnotherTsukuHome: a niwa installed under a second
+// tsuku home resolves that home's bwrap, which a profile setup-sandbox wrote
+// for ~/.tsuku doesn't cover. The pass still refuses and never plans a
+// sandboxed launch, but the refusal says the profile covers only the bwrap it
+// was installed for, names the bwrap niwa resolved and gives the real
+// choices, rather than sending the person to setup-sandbox, which would move
+// the one-attachment profile off ~/.tsuku. setup-sandbox, run from that home,
+// says the move drops the path the profile covers now.
+func TestWatchPreflightRefusesAnotherTsukuHome(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("setup-sandbox's AppArmor path is Linux-only")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("setup-sandbox refuses to run as root")
+	}
+	prevPath, prevProbe, prevPrompt, prevCheck := apparmorProfilePath, probeNetns, canPromptForSudo, sandboxCapabilityCheck
+	apparmorProfilePath = filepath.Join(t.TempDir(), "niwa-bwrap")
+	canPromptForSudo = func() bool { return false }
+	probeNetns = func(context.Context, string) bool { return false }
+	sandboxCapabilityCheck = checkSandboxCapability
+	t.Cleanup(func() {
+		apparmorProfilePath, probeNetns, canPromptForSudo, sandboxCapabilityCheck = prevPath, prevProbe, prevPrompt, prevCheck
+	})
+
+	// The second tsuku home's bwrap, failing as a bwrap the kernel refuses
+	// a user namespace would.
+	bin := filepath.Join(t.TempDir(), "tools", "bubblewrap-0.13.1", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "socat"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	bwrap, err := filepath.EvalSymlinks(filepath.Join(bin, "bwrap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := "/home/u/.tsuku/tools/bubblewrap-*/bin/bwrap"
+	if err := os.WriteFile(apparmorProfilePath, []byte(apparmorBwrapProfile(covered)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := resolveReviewPlan(context.Background(), "required")
+	if err == nil || plan.sandbox {
+		t.Fatalf("a bwrap the profile doesn't cover got plan %+v, err %v; want a refusal", plan, err)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "run 'niwa setup-sandbox' to update") || strings.Contains(msg, "once to enable it") {
+		t.Errorf("the refusal sends the person to setup-sandbox as the fix:\n%s", msg)
+	}
+	for _, want := range []string{
+		"watch_sandbox=required but the OS sandbox cannot be enforced here",
+		apparmorProfilePath,
+		"covers only the bwrap it was installed for",
+		covered,
+		"niwa resolved bwrap to " + bwrap,
+		"run the niwa installed under /home/u/.tsuku",
+		"move the profile to " + bwrap,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the refusal doesn't say %q:\n%s", want, msg)
+		}
+	}
+	// Turning the sandbox off is not one of the choices: it comes after
+	// them, in the note that says it's the person's decision.
+	assertOffApart(t, msg)
+
+	out, err := runSetupSandboxForTest(t)
+	if err == nil {
+		t.Fatalf("setup-sandbox without a terminal installed a profile:\n%s", out)
+	}
+	if !strings.Contains(out, covered+" stops being covered") {
+		t.Errorf("setup-sandbox doesn't say the move drops %s:\n%s", covered, out)
+	}
+}
+
 func TestApparmorBwrapProfileGlob(t *testing.T) {
 	glob := "/home/u/.tsuku/tools/bubblewrap-*/bin/bwrap"
 	p := apparmorBwrapProfile(glob)

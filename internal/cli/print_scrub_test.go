@@ -42,7 +42,11 @@ var printScrubFiles = []string{
 // It also accepts removal.ScrubEvidence, the forwarder to it, but code under
 // internal/worktree must use the leaf scrub package and never the removal
 // forwarder: internal/worktree must not import internal/removal.
-var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined"}
+//
+// keptCheckLine builds the "<check> check: <evidence>" text reap's kept line
+// and destroy's refusal share; it scrubs the evidence, and the check name
+// beside it is a removal.CheckName constant the rule sets.
+var printScrubWrappers = []string{"scrubGateText", "scrubOnReapText", "scrubJoined", "keptCheckLine"}
 
 // printAllow allows the named arguments of the print calls in one function
 // of one file: each is niwa-made, so it needs no scrubbing. Entries are
@@ -56,11 +60,6 @@ type printAllow struct {
 }
 
 var printScrubAllow = []printAllow{
-	{
-		file: "pass.go", fn: "reportKeptUnit", what: "the kept line's check name",
-		args: []string{"k.Check.Name"},
-		why:  "a removal.CheckName constant the rule sets; the name and evidence beside it are scrubbed",
-	},
 	{
 		file: "reap.go", fn: "runReap", what: "the reaped and removed counts",
 		args: []string{"n", "m"},
@@ -85,6 +84,18 @@ var printScrubAllow = []printAllow{
 		file: "reap.go", fn: "reapOpportunistically", what: "the reaped count",
 		args: []string{"n"},
 		why:  "a count niwa computed",
+	},
+	{
+		file: "on_reap.go", fn: "onReapStep.run", what: "the secrets warning line",
+		args: []string{"line"},
+		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
+			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+	},
+	{
+		file: "removal_gate.go", fn: "removalGate.checkEnded", what: "the secrets warning line",
+		args: []string{"line"},
+		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
+			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
 	},
 	{
 		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",

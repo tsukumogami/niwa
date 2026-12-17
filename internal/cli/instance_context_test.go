@@ -611,6 +611,42 @@ func TestInstanceContextParity(t *testing.T) {
 	}
 }
 
+// TestInstanceContextModeAgreesWithCheckWhenUnrecorded: a mapped session whose
+// launch record is gone still gets the block from the check answer, and its
+// Permission mode line says what check says, not a mode niwa couldn't read.
+func TestInstanceContextModeAgreesWithCheckWhenUnrecorded(t *testing.T) {
+	root, inst, _ := hookDispatch(t, r8aExample)
+	m, err := workspace.ReadSessionMapping(root, dispatchTestSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := workspace.LaunchRecordPath(root, m.DispatchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	out := runAuthorityCmd(t, inst, "check", "--session", dispatchTestSessionID, "-C", inst).mustSucceed(t).stdout
+	var checkMode string
+	for _, l := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(l, "permission mode: "); ok {
+			checkMode = v
+		}
+	}
+	if checkMode != "unknown from "+authority.PermissionSourceUnrecorded {
+		t.Fatalf("check's permission mode is %q, want unknown from unrecorded:\n%s", checkMode, out)
+	}
+
+	for _, source := range redeliverySources {
+		block := hookBlock(t, hookContext(t, inst, dispatchTestSessionID, source))
+		if !hasLine(block, "Permission mode: "+checkMode) {
+			t.Errorf("source %q: the block's mode line doesn't say what check says (%q):\n%s", source, checkMode, block)
+		}
+	}
+}
+
 // TestInstanceContextParentLine: the hook reads the parent's address now. An
 // unchanged parent mapping gives the launch's Parent line; a removed one
 // gives the session id with no address; one written after the launch gives

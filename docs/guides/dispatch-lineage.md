@@ -228,7 +228,8 @@ What to expect in practice:
   `unverified` when another session is, and `handed` when the instance has no
   mapping. An agent session there that names no session is `stripped`.
 - `--parent-from` makes the parent dispatch link `handed`, or `none` when the
-  anchored instance has no record. The parent session is `handed` when niwa
+  anchored instance has no record. The one exception is a coordinator at the
+  workspace root that anchors its own instance, described next. The parent session is `handed` when niwa
   has a calling session id, `none` when the dispatching shell names no
   session, and `stripped` for an agent session niwa can't verify, as above.
 - A worker a coordinator dispatches from the workspace root links to the
@@ -241,8 +242,13 @@ What to expect in practice:
   `parent_dispatch_source: keyed`, so the two records agree on the parent
   (see [The parent link](authority-grants.md#the-parent-link-and---parent-from)
   for the cases where they can still differ, and which to trust). With
-  `--parent-from` the session link is still `keyed` and the dispatch link is
-  `handed`, as above.
+  `--parent-from` the session link is still `keyed`. The dispatch link is
+  `keyed` too when the anchored instance's dispatch is the one the key's
+  session mapping names, as when a coordinator anchors its own instance, so
+  the coordinator can retire the workers it dispatched that way. An anchor
+  naming any other dispatch stays `handed`. The authority record still says
+  `parent_dispatch_source: anchor` either way, since that is where the id
+  came from.
 - `unverified` is expected after a resume and for a Codex worker's
   dispatches, since neither keeps the session id niwa mapped. The parent
   dispatch link is the one to follow for the tree.

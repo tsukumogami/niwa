@@ -29,14 +29,27 @@ const Retention = 30 * 24 * time.Hour
 // maxRemovalFile caps the removal record the reader reads.
 const maxRemovalFile = 1 << 20
 
-// Removal is the record of one removal that let released items go. It
-// outlives the instance it names.
+// Waived is one item a forced removal let go without a release: a check of
+// the removal rule that would have kept the instance, or a finding of the
+// unpushed-work scan, which the person overrode with --force or
+// --discard-unpushed. Check is the rule's check name, Evidence the text it
+// kept the instance with, and Paths the paths it names relative to the
+// instance.
+type Waived struct {
+	Check    string   `json:"check"`
+	Evidence string   `json:"evidence"`
+	Paths    []string `json:"paths,omitempty"`
+}
+
+// Removal is the record of one removal that let released or waived items go.
+// It outlives the instance it names.
 type Removal struct {
 	Instance      string
 	Created       time.Time
 	WorkspaceRoot string
 	RemovedAt     time.Time
 	Released      []Release
+	Waived        []Waived
 }
 
 // removalFile is a removal record on disk.
@@ -47,6 +60,7 @@ type removalFile struct {
 	WorkspaceRoot string    `json:"workspace_root"`
 	RemovedAt     time.Time `json:"removed_at"`
 	Released      []entry   `json:"released"`
+	Waived        []Waived  `json:"waived,omitempty"`
 }
 
 // WriteRemoval writes r as a new record under ~/.niwa/w-<key>/removals/,
@@ -67,8 +81,8 @@ func WriteRemoval(home, workspaceRoot string, r Removal) (string, error) {
 	if r.RemovedAt.IsZero() {
 		return "", errors.New("the removal has no time")
 	}
-	if len(r.Released) == 0 {
-		return "", errors.New("a removal record lists at least one released item")
+	if len(r.Released) == 0 && len(r.Waived) == 0 {
+		return "", errors.New("a removal record lists at least one released or waived item")
 	}
 	f := removalFile{
 		Schema:        RemovalSchema,
@@ -76,7 +90,9 @@ func WriteRemoval(home, workspaceRoot string, r Removal) (string, error) {
 		Created:       r.Created.UTC(),
 		WorkspaceRoot: r.WorkspaceRoot,
 		RemovedAt:     r.RemovedAt.UTC(),
+		Waived:        r.Waived,
 	}
+	f.Released = []entry{}
 	for _, rel := range r.Released {
 		f.Released = append(f.Released, toEntry(rel))
 	}
@@ -161,7 +177,7 @@ func Removals(home, workspaceRoot string, now time.Time, instance string) ([]Rem
 		if instance != "" && rf.Instance != instance {
 			continue
 		}
-		rec := Removal{Instance: rf.Instance, Created: rf.Created, WorkspaceRoot: rf.WorkspaceRoot, RemovedAt: rf.RemovedAt}
+		rec := Removal{Instance: rf.Instance, Created: rf.Created, WorkspaceRoot: rf.WorkspaceRoot, RemovedAt: rf.RemovedAt, Waived: rf.Waived}
 		for _, e := range rf.Released {
 			if r, ok := e.release(); ok {
 				rec.Released = append(rec.Released, r)

@@ -42,6 +42,13 @@ type trimStep struct {
 
 // tryApplyLockFunc tries the workspace's apply lock, shared and without
 // waiting, for one trim. A variable so a test can hold it.
+//
+// Lock order: a root apply takes the apply lock first and then waits, for a
+// bounded time, on each instance's lock (takeInstanceLockWait). The trim holds
+// an instance's lock (trimStoppedUnit) and then tries the apply lock, the
+// reverse order. That cannot deadlock only because this try never blocks and
+// the apply's wait on the instance lock is bounded. Don't make either a
+// blocking take.
 var tryApplyLockFunc = func(workspaceRoot string) (func(), error) {
 	home := userHomeDir()
 	if home == "" {
@@ -190,7 +197,7 @@ func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
 		Sessions:       sessions,
 	}
 	unit.LaunchRecord, _ = unitLaunchRecord(a.root, u.InstancePath)
-	v := removal.Evaluate(a.ctx, unit, a.policy)
+	v := evaluateFunc(a.ctx, unit, a.unitPolicy(u.InstancePath))
 	if a.ctx.Err() != nil {
 		return 0
 	}

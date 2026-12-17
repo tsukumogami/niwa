@@ -198,11 +198,14 @@ disk) and the names its own env list declares.
 Each run is bounded by its timeout (10s by default) and all of one reap's runs
 by 30 seconds together. A run that fails, times out or is skipped prints one
 "niwa: warning: on-reap for session <id>: ..." line and keeps the session's
-record, so a later reap runs the command again; after ten failed runs the
-record is dropped with a final warning. reap also walks the stored session
-records, so a record kept by niwa destroy, by destroy --keep-session, or left
-behind by an instance deleted by hand gets its command once its session is
-gone. An unmapped instance the age backstop reclaims runs no command.
+record, so a later reap runs the command again. Only a run that started and
+failed counts (a non-zero exit, or a kill at its own full timeout): after
+ten of them the record is dropped with a final warning. A skip, or a run cut
+short because the reap's time ran out before its own timeout did, never
+moves it closer. reap also walks the stored session
+records, first and on a third of its time, so a record kept by niwa destroy,
+by destroy --keep-session, or left behind by an instance deleted by hand gets
+its command once its session is gone. An unmapped instance the age backstop reclaims runs no command.
 
 When the workspace declares [session.before_remove], its command runs from
 the workspace root immediately before reap removes a mapped instance, with
@@ -772,8 +775,8 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 // selectStoredMappingTargets chose and settles the mapping, under the lock of
 // the instance the mapping names.
 //
-// The selection is stale by the time it is acted on: the target loop runs
-// first and can take a long time, and in that window a `niwa resume` can
+// The selection is stale by the time it is acted on: other mappings are
+// settled first, and in that window a `niwa resume` can
 // restore the instance, write a new mapping for the session and launch into
 // it. Running the command then would close a live session's state, and a
 // successful run would delete the mapping resume just wrote. So the lock is
@@ -832,10 +835,10 @@ func sameSessionMapping(a, b workspace.SessionMapping) bool {
 
 // reapWorkspace selects and reclaims orphaned ephemeral instances under
 // workspaceRoot, returning the count actually destroyed. It is a thin call
-// into runPass, which takes each mapped unit whose session is gone through
-// the removal rule before the workspace's pre-removal command and the
-// destroy, and then settles stored mappings, sweeps launch records and runs
-// the backstop as before.
+// into runPass, which first settles stored mappings on their share of the
+// pass, then takes each mapped unit whose session is gone through the
+// removal rule before the workspace's pre-removal command and the destroy,
+// and then sweeps launch records and runs the backstop as before.
 func reapWorkspace(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	res, err := runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, Now: now})
 	return res.Reaped, err

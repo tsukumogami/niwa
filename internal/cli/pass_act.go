@@ -140,14 +140,16 @@ func writeRemovalRecord(root string, r release.Removal, path string) (string, er
 
 // writeInstanceRemovalRecord is the record write cleanup and destroy make
 // for the instance at dir before their first removal: the record of
-// released, stamped with the time of the write, through writeRemovalRecord.
-func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release) (string, error) {
+// released and waived, stamped with the time of the write, through
+// writeRemovalRecord.
+func writeInstanceRemovalRecord(root, dir string, created time.Time, released []release.Release, waived []release.Waived) (string, error) {
 	return writeRemovalRecord(root, release.Removal{
 		Instance:      filepath.Base(dir),
 		Created:       created,
 		WorkspaceRoot: root,
 		RemovedAt:     time.Now(),
 		Released:      released,
+		Waived:        waived,
 	}, dir)
 }
 
@@ -389,6 +391,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		created = c
 		unit.Releases = release.Load(userHomeDir(), a.root, filepath.Base(t.InstancePath), created)
 	}
+	// A review instance's pull-request clone is judged against the heads
+	// niwa watch recorded for it; a record that can't be read keeps.
+	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never
@@ -445,7 +450,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// for it.
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
-	verdict := removal.Evaluate(a.ctx, unit, a.policy)
+	verdict := evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
 	out.outcome.Checks = verdict.Checks
 	out.outcome.Marked = unit.Marked
 	out.outcome.Judged = true
@@ -1085,4 +1090,19 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 			keep("a tombstone an interrupted pass left could not be renamed back: " + err.Error())
 		}
 	}
+}
+
+// evaluateFunc is the rule the pass judges a unit with; a test swaps it to
+// see the policy each unit is judged under.
+var evaluateFunc = removal.Evaluate
+
+// unitPolicy is the pass's policy for one unit: a copy with JudgedWorktrees
+// set from the linked worktrees found under that unit's instance, so the
+// outside check walks .niwa/worktrees as destroy and a hand removal do. The
+// slice is non-nil when none is found, and the pass's own policy is left as
+// it is for the next unit.
+func (a *passActor) unitPolicy(instance string) removal.Policy {
+	p := a.policy
+	p.JudgedWorktrees = judgedWorktreePaths(removal.FindWorktrees(a.ctx, instance))
+	return p
 }

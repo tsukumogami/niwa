@@ -114,7 +114,7 @@ func TestRetaskInterruptBusy(t *testing.T) {
 				case claudestub.HasPrefix(cl, "--bg"):
 					wakeAt = i
 					want := []string{"--bg", "--resume", resumeTestSessionID, "--", retaskTestPrompt}
-					if !slices.Equal(cl, want) {
+					if got := wakeCalls([][]string{cl}); len(got) != 1 || !slices.Equal(got[0], want) {
 						t.Errorf("wake argv = %q, want %q", cl, want)
 					}
 				}

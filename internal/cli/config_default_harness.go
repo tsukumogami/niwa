@@ -70,18 +70,12 @@ func runConfigSetDefaultHarness(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	globalCfg, err := config.LoadGlobalConfig()
+	cfgPath, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		globalCfg.Global.DefaultDispatchHarness = string(chosen)
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("loading global config: %w", err)
-	}
-	globalCfg.Global.DefaultDispatchHarness = string(chosen)
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		return fmt.Errorf("determining global config path: %w", err)
-	}
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
+		return err
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Default dispatch harness set to %s in %s\n", chosen, cfgPath)
@@ -103,24 +97,20 @@ default.`,
 }
 
 func runConfigUnsetDefaultHarness(cmd *cobra.Command, args []string) error {
-	globalCfg, err := config.LoadGlobalConfig()
-	if err != nil {
-		return fmt.Errorf("loading global config: %w", err)
+	wasSet := false
+	if _, err := updateGlobalConfigFile(func(globalCfg *config.GlobalConfig) error {
+		if globalCfg.Global.DefaultDispatchHarness == "" {
+			return config.ErrSkipGlobalConfigWrite
+		}
+		wasSet = true
+		globalCfg.Global.DefaultDispatchHarness = ""
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	if globalCfg.Global.DefaultDispatchHarness == "" {
+	if !wasSet {
 		fmt.Fprintln(cmd.OutOrStdout(), "No machine-wide default dispatch harness set.")
 		return nil
-	}
-
-	globalCfg.Global.DefaultDispatchHarness = ""
-
-	cfgPath, err := config.GlobalConfigPath()
-	if err != nil {
-		return fmt.Errorf("determining global config path: %w", err)
-	}
-	if err := config.SaveGlobalConfigTo(cfgPath, globalCfg); err != nil {
-		return fmt.Errorf("saving global config: %w", err)
 	}
 
 	fmt.Fprintln(cmd.OutOrStdout(), "Machine-wide default dispatch harness removed.")

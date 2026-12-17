@@ -84,6 +84,9 @@ type scanConfig struct {
 	// releases are the instance's releases (WithReleases); the zero set
 	// releases nothing.
 	releases release.Set
+	// releasesFor, when set (WithReleasesFor), gives each scanned directory
+	// its own releases, read when its scan starts.
+	releasesFor func(dir string) release.Set
 
 	// git builds every git call the scan makes, the git version read
 	// included: nothing in the scan starts git any other way. It is the only
@@ -203,6 +206,13 @@ func WithForge(f Forge) ScanOption {
 // and makes no forge call because of it.
 func WithReleases(s release.Set) ScanOption {
 	return func(c *scanConfig) { c.releases = s }
+}
+
+// WithReleasesFor is WithReleases for a scan of many instances: fn gives the
+// releases of the instance at the directory it is called with, once, as that
+// instance's scan starts. It replaces any set WithReleases gave.
+func WithReleasesFor(fn func(dir string) release.Set) ScanOption {
+	return func(c *scanConfig) { c.releasesFor = fn }
 }
 
 // WithNetworkTimeout overrides DefaultScanNetworkTimeout.
