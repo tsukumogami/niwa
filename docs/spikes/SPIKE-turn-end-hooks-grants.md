@@ -325,6 +325,43 @@ niwa workspace. Record `claude --version` with the result.
    (`stand-1`) in a session you're prepared to stop with its prompt
    unanswered.
 
+## Independent repeat
+
+On 2026-12-17 a reviewer who took no part in the spike repeated run 2 from
+this note alone, on a Linux reference-fleet host: Claude Code 2.1.351, niwa
+0.58.3. Run 2 was picked because it carries the PermissionRequest decline and
+is the only run whose task text the appendix gives in full. The rig files and
+task came from the appendix as written, in a fresh `mktemp -d` rig, and the
+session was launched with step 4's dispatched command plus `--interactive`.
+
+The observed result matched the stated one in every part of step 5's list.
+`decline-2`, `ask-2` and both `grant-1` attempts each raised
+`PermissionRequest` straight after `PreToolUse`. Both declines reached the agent
+as error tool results carrying the hook's message. `grant-1` was refused
+once, the agent ran the waiting helper and retried, and the retry ran.
+`grant-2` and the second `grant-1` went from `PreToolUse` to `PostToolUse` with
+no `PermissionRequest`. No `permission_prompt` Notification fired. The first
+`Stop` came with `active: false`, the second with `active: true`, and the
+session replied `REDIRECTED`. The `idle_prompt` Notification also arrived 60
+seconds after the final stop, as Findings says. Nothing in the note was
+contradicted, so nothing else in it changed.
+
+Four steps needed a guess:
+
+- **Recording `claude --version`.** In a dispatched session the workspace
+  gate turns `claude` into a deny, the same block "The niwa-absent shape"
+  describes. The version was read from the `version` field of the session's
+  transcript instead.
+- **Step 3, "in another shell".** The stand-in owner ran as a background
+  process of the repeating session. That didn't change its behaviour.
+- **Step 5, "when the session has replied".** The note doesn't say where to
+  see a detached worker's reply. The repeat waited for two `Stop` lines in
+  `events.jsonl`, then read the reply and tool results from the worker's
+  transcript file.
+- **Step 6, "once the session is removed".** No command is named. The worker
+  was stopped with `niwa stop`, and removal was left to whoever reclaims
+  instances, since the gate denies `niwa reap` to a dispatched session.
+
 ## Appendix: the rig
 
 `plugin/.claude-plugin/plugin.json`:
