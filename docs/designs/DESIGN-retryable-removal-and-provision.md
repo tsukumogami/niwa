@@ -155,8 +155,8 @@ in `destroy.go` and `cleanup.go`, `removeMovedWorktreeFunc` in
 can't live only inside `DestroyPlan.Remove`. A helper in `internal/cli`,
 `beginRemoval(dir, rejudge)`, writes the marker through
 `workspace.MarkRemoving`, runs the route's own last re-read (`rejudge`), and
-returns a `restore` func. The three routes call it right before their
-worktree step. `DestroyInstance` also flips when the marker isn't already
+returns a `restore` func. The three routes call it before the removal record,
+`claude rm` and the worktree walk, whichever of those their order starts with. `DestroyInstance` also flips when the marker isn't already
 `removing`, so a caller that doesn't use the helper (a workspace destroy,
 reset) gets the same order; the write is idempotent. `Remove` owns only what
 comes after the worktrees and the agent entry.
@@ -186,16 +186,46 @@ agent entry's `claude rm` and the linked worktrees, each route keeping its
 existing relative order (destroy: worktrees, then entry; cleanup: entry,
 then worktrees; reap: worktrees, then on a mark the marked sessions). Those
 orders were settled by earlier designs for their own reasons, and the PRD's
-single order covers the steps this design adds or moves. (6) `Remove`:
-prune the Claude plugin records and withdraw the trust grant (idempotent;
-on a retry the repos are gone and the resolver emits its "repo gone, left in
-place" warnings, which are expected and not failures); clones and other
-top-level entries; the contents of `.niwa/` other than `instance.json`;
+single order covers the steps this design adds or moves. (6) `Remove`, which first deletes whatever the
+staging directory already holds, then: prunes the Claude plugin records and
+withdraws the trust grant (idempotent; on a retry the repos are gone and the
+resolver emits its "repo gone, left in place" warnings, which are expected
+and not failures); deletes clones and other top-level entries, each through
+staging; deletes the contents of `.niwa/` other than `instance.json`;
 `instance.json`; the empty `.niwa/` and the instance directory; then the
 instance's ledger and releases files, which live outside the directory. (7)
 The on-reap command, then (8) the mapping deletion (Decision 4). The marker
-is the last file inside the directory to go. No rename is involved; the
-directory keeps its name for the whole removal.
+is the last file inside the directory to go. The directory keeps its name
+for the whole removal.
+
+**Staging inside the instance.** A delete that stops partway through a clone
+leaves a clone the keep rules misread: tracked files gone read as
+uncommitted changes, a missing `.git` reads as files outside every
+repository. A retry would then keep the instance for good, contradicting
+R3 and R14. So no entry is ever deleted in place. Immediately before a route
+deletes a top-level entry (a clone, a linked-worktree directory, any other
+file; the worktree walk and `Remove` both do this), it renames the entry
+atomically into a niwa-owned staging directory, `.niwa/removing/`, under a
+unique name, and deletes it from there. The no-follow walk is unchanged and
+runs on the staged path. The marker and the instance directory keep their
+names, so the instance stays listed as half-removed; only entries move. A
+retry deletes what is already in staging without judging it, and judges
+everything still in place under the keep rules as before.
+
+This loosens no keep rule. Nothing enters staging unless it passed the
+judgment of the attempt that moved it, which ran under the instance lock
+before the flip and again after it; the move is a single `rename(2)`, so an
+entry is either in place, whole and judged, or in staging, whole and already
+judged; and an entry is half-deleted only inside staging, where it is never
+judged. An unlocked writer (a hook, a shell) that adds a file into staging is
+the same window the design already names for unlocked writers, and the next
+removal of the directory's other contents is unchanged. Staging is not the
+reap rename-aside Decision 1 retires: that renamed the whole instance
+directory, hid it from `niwa list` and had to be undone on a keep, whereas
+here the directory is never renamed, the marker never moves, and the staging
+directory is niwa's own file under `.niwa/`, classified as generated so the
+keep rules never count it as work. The reasoning against the rename-aside
+holds unchanged.
 
 The walk never follows a symlink. It `Lstat`s every entry, removes a symlink
 as a link, and recurses only into real directories. Before it reads or
@@ -212,7 +242,18 @@ the empty directory is not (the directory can't be removed, say). Today
 nothing visits such a directory, because `EnumerateInstances` requires the
 marker. This design makes list and the removal routes read as a
 half-removed leftover only a directory directly under the root that holds
-nothing but an empty `.niwa/`, whose instance lock is free. A fully empty
+nothing but an empty `.niwa/`, whose instance lock is free. The leftover has
+no marker, so it isn't an `EnumerateInstances` result (apply, the picker
+and every `LoadState` caller keep seeing only marker-bearing directories). A
+separate enumerator in `state.go` returns the leftovers; `niwa list` and the
+pass read it; `niwa destroy <name>` and `niwa cleanup <name>` fall back to
+matching the directory's base name when no marker matches
+(`resolveInstanceByNameAtRoot` and `resolveInstanceByName`); and
+`ValidateInstanceDir` and `cleanupInstanceOnDisk` gain a branch that accepts
+such a leftover after checking it is a real directory with only an empty
+`.niwa/` and a free lock. A stop at the last `rmdir`, after `.niwa/` is gone,
+leaves a fully empty directory, which is deliberately unlisted: it loses
+nothing, and it may be a create that is racing. A fully empty
 directory is left alone: a create claims its directory with `os.Mkdir` and
 may not have written anything yet, and niwa can't show it started anything
 there. The test is also lock-safe, because a create takes the instance lock
@@ -235,9 +276,19 @@ keep rules: a stale `removing` marker on a directory that has since gained
 work is judged like any instance, and a forged `ready` or `provisioning`
 marker exempts nothing.
 
-A retry is the same command. It reads the marker, sees `removing`, runs the
-keep rules from the current contents (the rules fail toward keeping, so what
-is left is judged the same as before), and continues the deletion order.
+A retry is the same command. It reads the marker, sees `removing`, sweeps
+stale marker temp files and deletes what staging holds, runs the keep rules on
+what is still in place (the rules fail toward keeping, so what is left is
+judged the same as before), and continues the deletion order.
+
+**Generated files.** The marker's temp file pattern (`.niwa/instance.json.tmp-*`)
+and the staging directory (`.niwa/removing`) are niwa's own, so
+`niwaGenerated` in `internal/removal/outside.go` gains those two names. This
+adds niwa's own files to the generated set and changes no keep rule for user
+content. A kill between creating a temp file and renaming it would otherwise
+leave a file the keep rules call unique, holding the instance on every
+retry. The removal routes and `SaveState` also sweep stale temp files under
+the instance lock before judging.
 
 This is also why the marker, and not a journal elsewhere, carries the state:
 the state and the instance it describes are in one file, one directory and
@@ -282,7 +333,10 @@ they become "restored the marker" and "the walk has begun".
 **Rename aside first, for every route (what reap does today).** Hand removal
 would rename the directory to a tombstone name, delete inside it and rename
 it back on failure. It gives a clean barrier against a writer using the old
-path. Rejected because the leftover is hidden: tombstone names start with
+path. Rejected because the leftover is hidden (after a stop at any step, the
+instance sits under a tombstone name, and a stop between the rename and the
+first delete, or after the last, leaves nothing listed at all): tombstone
+names start with
 `.niwa-`, which `EnumerateInstances` skips, so after a stop `niwa list` shows
 nothing until a later pass renames it back, which fails the first
 requirement. Making list read tombstones would add a second naming scheme
@@ -320,52 +374,56 @@ Key assumptions:
 `provisioning`, `ready` and `removing`. A marker with no field means `ready`,
 so every existing instance is unchanged and an older niwa reading a newer
 marker ignores the field. The provision record and the marker are one file:
-`niwa create` writes the marker with `lifecycle: provisioning` after it
-makes the directory and before the first clone, and the final
-`saveInstanceState` writes `ready`. Removal writes `removing` (Decision 1).
+`niwa create` writes the marker with `lifecycle: provisioning`, `InstanceName`
+and `Created` after the claim and before the first clone, and the final
+`saveInstanceState` writes `ready`. Because the marker carries the name, a
+half-made instance is found by `niwa destroy <name>` and `niwa cleanup <name>`
+through the existing name match.
 
-`CreateWith` today makes the directory, writes `.gitignore`, then removes the
-claim file, then clones. The `provisioning` write goes between the directory
-and the `.gitignore`, so the order is: claim, instance lock, make the
-directory, write `provisioning`, write `.gitignore`, drop the claim file,
-clone. A kill before the write leaves a directory holding only the claim
-file, which `reclaimDeadClaims` already removes. A kill after it leaves a
-directory with the marker (and possibly the claim file), which
-`isDeadClaim` refuses to reclaim, so it is listed as half-made and removal
-judges it. Writing the marker after the claim file went (the order that
-would leave `.gitignore` alone in a directory `isDeadClaim` refuses and
-nothing lists) is the case this order avoids. A directory with other
-content and no marker is an unlisted directory, which no route judges as an
-instance today; it is left as it is (PRD R11).
+`CreateWith` today writes `.gitignore`, then removes the claim file, then
+clones. The `provisioning` write goes before the `.gitignore`, so the order is:
+claim (which makes the directory), instance lock, write `provisioning`, write
+`.gitignore`, drop the claim file, clone. A kill before the marker rename
+leaves a directory holding the claim file, possibly with the empty `.niwa/`
+that `SaveState` made. `isDeadClaim` is extended to accept that shape (the
+claim file plus an empty `.niwa/`), so `reclaimDeadClaims` removes it. A kill
+after the rename leaves a directory with the marker (and possibly the claim
+file), which is listed as half-made and judged. Writing the marker after the
+claim file went (the order that would leave `.gitignore` alone in a directory
+nothing reclaims) is what this order avoids. A directory with other content
+and no marker is an unlisted directory, which no route judges as an instance
+today; it is left as it is (PRD R11).
 
 `niwa list` reads the field and shows a state label: nothing for `ready`,
 `half-made` for `provisioning`, `half-removed` for `removing`. The JSON
-carries the same value in a `state` field of each instance. Deliberately, one
-more list state is added beyond the PRD's two: a `provisioning` directory
-whose instance lock is held is shown as `being made`, because a create runs
-for minutes and `list` would otherwise call a live create half-made. `list`
-probes with a non-blocking try-lock and releases it at once. The claim
-file's pid isn't used for this: the claim file goes right after the
-directory is made and before any clone, so by the time a `provisioning`
-marker sits beside clones there is no claim file, and a pid can be stale or
-reused. The claim file keeps its one job, reserving the number. These are
-list states, not answer kinds; the removal answer for such a directory is
-one of the three kinds.
+carries the value in a `state` field of each instance: `half-made`,
+`half-removed` or `being-made`, omitted for `ready`. Deliberately, one more
+list state is added beyond the PRD's two: a `provisioning` directory whose
+instance lock is held is shown as `being made`, because a create runs for
+minutes and `list` would otherwise call a live create half-made. `list`
+probes with a non-blocking try-lock and releases it at once; a removal whose
+single try lands in that instant sees the lock held and spares or refuses as
+for any holder, and a retry succeeds. The claim file's pid isn't used for
+this: the claim file goes right after the marker is written and before any
+clone, so a pid can be stale or reused. The claim file keeps its one job,
+reserving the number. These are list states, not answer kinds; the removal
+answer for such a directory is one of the three kinds.
 
 Every `EnumerateInstances` caller now sees a `provisioning` marker with empty
-`Repos` and `InstanceName`: the picker, resolve-by-name,
-`IsSingleInstanceLayout` and the sessions listing, not only list, apply and
-the pass. Step 1 audits each caller and decides whether it shows, skips or
-refuses a non-`ready` instance. `niwa sessions` sets `HasInstance` from
-`os.Lstat` and needs no change: a half-removed directory still exists, so its
-session still shows until the directory goes.
+`Repos`: the picker, resolve-by-name, `IsSingleInstanceLayout` and the
+sessions listing, not only list, apply and the pass. Step 1 audits each caller
+(and `resume`, `retask` and the worktree commands, which still act on a
+`removing` instance unless the audit decides otherwise) and decides whether it
+shows, skips or refuses a non-`ready` instance. `niwa sessions` sets
+`HasInstance` from `os.Lstat` and needs no change: a half-removed directory
+still exists, so its session still shows until the directory goes.
 
 `Apply` and `workspace retry` refuse a marker whose `lifecycle` isn't `ready`
 (see Decision 3), so they can't write a `ready` marker over a `removing` one.
-`SaveState` itself becomes atomic (a temp file in `.niwa/`, written and
-renamed over `instance.json`), so the `ready` write at the end of a create
-and the early writes share one pattern; `MarkRemoving` and `MarkProvisioning`
-call it.
+`SaveState` itself becomes atomic (a temp file `instance.json.tmp-*` in
+`.niwa/`, written and renamed over `instance.json`), so the `ready` write at
+the end of a create and the early writes share one pattern; `MarkRemoving`
+and `MarkProvisioning` call it.
 
 #### Alternatives Considered
 
@@ -424,13 +482,18 @@ by each entry point; `workspace.Applier` takes no lock.
   rather than failing the whole run.
 - **create.** `create.go` and `instance_from_hook.go` claim the name and then
   take the lock for the claimed path before calling `applier.Create`,
-  holding it until `ready`. The lock file lives under `~/.niwa/locks`, keyed
+  holding it until `ready`. A create always works on a directory it just
+  claimed, so it reads no marker; the refusal of a non-`ready` marker belongs
+  to apply and retry. Step 1 owns the create lock; step 2 adds the bounded
+  wait. The lock file lives under `~/.niwa/locks`, keyed
   by the instance path, so it doesn't need the directory to exist.
-- **reset, init and workspace make.** `reset.go` (after its destroy has
-  released the lock), `init.go` and `workspace_make.go` also reach
-  `CreateWith` with no claim. They take the lock for the path they are about
-  to create, and read no marker and fail on no missing directory, since
-  creating it is their job.
+- **reset, init and workspace make.** `reset.go`, `init.go` and
+  `workspace_make.go` also reach `CreateWith` with no claim. Reset calls
+  `DestroyInstance` and then `Create`, so it takes the lock once across both
+  (neither takes it again), and an apply can't slip between them. Init and
+  workspace make take the lock for the path they are about to create. None
+  reads a marker or fails on a missing directory, since creating it is their
+  job.
 - **workspace retry.** `workspace_retry.go` already takes the instance lock
   at the command. Only two things are new: the bounded wait replaces its
   single try, and after `LoadState` it refuses a non-`ready` marker. It
@@ -444,10 +507,9 @@ comment at both places says so, so nobody makes either blocking later.
 
 Because the removal holds the lock from before the judgment to after the last
 deletion and flips the marker before the first deletion, an apply can't
-start between the two, and one that began earlier holds the lock, so the
-removal waits for it on its own lock attempt as it does for other writers
-today. A cleanup, destroy or reap that finds the lock held spares or refuses
-as before.
+start between the two. An apply that began earlier holds the lock, and the
+removal's single lock try finds it held and spares or refuses as before; the
+removal routes don't wait.
 
 #### Alternatives Considered
 
@@ -501,13 +563,16 @@ order of Decision 1. To make this one order, destroy's `settle` unit in
 one that deletes the mapping. `removeOwningSessionsListed` keeps the
 `claude rm` and the running-session keep, and returns the mappings to
 settle; destroy runs the two steps for them after `DestroyInstance`
-returns. A running session is still kept with its mapping, as today.
+returns. `removeOwningSessionsListed` is shared with workspace and
+multi-instance destroy and returns `keptRunning` for a workspace root that
+goes; the split applies to the single-instance route, and the other callers
+keep the current call and the `keptRunning` contract. A running session is still kept with its mapping, as today.
 
 A stop between the directory going and the mapping going leaves a record
 whose directory is gone. The pass's existing `settleStoredMappings` covers a
 mapping whose directory is gone, and `niwa cleanup` of the session finishes
-it by its `already-gone` outcome; the build confirms both and adds only what
-is missing. The ledger and the releases files go in the same ordered run
+it by its `already-gone` outcome; the build only confirms both, and a gap it
+finds is reported as a finding, not added to this scope. The ledger and the releases files go in the same ordered run
 (Decision 1, step 6), and a retry by name covers them. The agent-entry
 removal and the on-reap command are idempotent on a retry: an entry already
 gone counts as removed, and the on-reap command keeps its existing failure
@@ -562,7 +627,10 @@ injection is through function-variable seams on each step.
   `ready`, `removing`; empty reads as `ready`), an atomic `SaveState`, helpers
   that write the marker with a given lifecycle, and `IsReady`.
   `EnumerateInstanceRecords` (also in this file) returns the lifecycle with
-  each record, and enumeration reads the empty-`.niwa/` leftover.
+  each record. A separate enumerator returns the empty-`.niwa/` leftovers.
+  `MarkProvisioning` writes `InstanceName` and `Created`.
+- **`internal/removal/outside.go`.** `niwaGenerated` gains the marker temp
+  file pattern and the staging directory.
 - **`internal/workspace/destroy.go`.** `DestroyPlan.Remove` becomes an
   ordered removal from the plugin prune on (Decision 1, step 6);
   `DestroyInstance` flips the marker when it isn't already `removing`. A
@@ -583,8 +651,10 @@ injection is through function-variable seams on each step.
   `destroy_session.go`.** The three routes call `beginRemoval` and the same
   removal, then run on-reap and delete the mapping last; `settle` is split.
   `actReap` no longer renames (the reap sequence above). `recoverTombstones`
-  stays as it is, so tombstones an older niwa left are still recovered, with
-  no removal scheduled here. `cleanup_aside.go`'s worktree move-aside around
+  stays as it is, with its exclusive tombstone-lock take, so tombstones an
+  older niwa left are still recovered, with no removal scheduled here; only
+  `actReap`'s shared hold goes, and `TombstoneInstance`,
+  `UntombstoneInstance` and the lock function stay. `cleanup_aside.go`'s worktree move-aside around
   `claude rm` is a different mechanism (it protects linked worktrees from
   `claude rm`) and stays.
 - **`internal/cli/pass.go`.** The pass's existing mapping settlement covers
@@ -604,8 +674,8 @@ injection is through function-variable seams on each step.
 
 Removal: lock, judge (keep rules, same as today), before-remove gate, flip to
 `removing`, judge again, removal record, agent entry and worktrees (each
-route's order), prune plugin records and trust, remove clones and other
-entries, remove the rest of `.niwa/`, remove `instance.json`, remove the
+route's order), prune plugin records and trust, move each clone and other
+entry into staging and delete it there, remove the rest of `.niwa/`, remove `instance.json`, remove the
 directory, remove the ledger and releases, run the on-reap command, delete
 the mapping. A stop at any arrow leaves a directory the next run judges
 again.
@@ -619,7 +689,7 @@ for a half-made or half-removed directory lists the held items with the same
 next steps as any kept instance (push, `niwa release add`, copy out and
 delete) and never offers a force flag.
 
-Provision: claim, take the instance lock, make the directory, write
+Provision: claim (which makes the directory), take the instance lock, write
 `provisioning`, write `.gitignore`, drop the claim file, clone and write
 contents, write `ready`.
 
@@ -657,33 +727,34 @@ now.
 Two pull requests. The first is Phases 1 and 2; the second is Phases 3 to 5
 and starts after the refusal-kinds pull request merges.
 
-### Phase 1: Marker state and list labels (first pull request)
+### Phase 1: Marker state, create lock and list labels (first pull request)
 
-Add `Lifecycle`, the atomic `SaveState` and the marker helpers, and the list
-label and JSON field; audit every `EnumerateInstances` caller. `niwa create`
-writes `provisioning` and `ready`. Check how an older loader reads a marker
-with a `lifecycle` field; `schema_version` stays as it is (Consequences).
-Tests (with `HOME` pointed at a temp directory and the on-reap and `claude
-rm` seams stubbed): a create killed after the marker, injected after each
-clone, lists as half-made; one whose create still holds the instance lock
-lists as being made.
+Add `Lifecycle`, the atomic `SaveState` and the marker helpers, the create
+lock, and the list label and JSON field; add the temp file pattern to the
+generated set and extend `isDeadClaim`; audit every `EnumerateInstances`
+caller. `niwa create` writes `provisioning` and `ready`. Check how an older
+loader reads a marker with a `lifecycle` field; `schema_version` stays as it
+is (Consequences). Tests (with `HOME` pointed at a temp directory and the
+on-reap and `claude rm` seams stubbed): a create killed after the marker,
+injected after each clone, lists as half-made; one whose create still holds
+the instance lock lists as being made; a half-made clone with an unpushed
+commit is kept by the existing refusal path and the commit is named.
 
-### Phase 2: Locks and refusal in apply, create and retry (first pull request)
+### Phase 2: The bounded wait and refusal in apply, create and retry (first pull request)
 
-Take the instance lock at the cli entry points with a bounded wait; refuse
-non-`ready` markers; fail apply on a missing directory. Tests: an apply
+Add the bounded wait at the cli entry points; refuse non-`ready` markers;
+fail apply on a missing directory; hold the lock across reset. Tests: an apply
 started during a held lock waits then refuses; a waiting apply that finds the
 directory gone creates nothing; a cascade apply skips a non-`ready` instance.
-The create lock is in this phase, so Phase 1's "being made" probe is tested
-here against a real held lock.
 
 ### Phase 3: Ordered removal on destroy and cleanup (second pull request)
 
-`beginRemoval`, the ordered `Remove`, the step in `RemovalStartedError`, the
-empty-directory leftover on the hand routes. Tests: a failure injected at
-each step of each hand route leaves a half-removed listing, a retry finishes
-it under the same keep rules, and an unpushed commit in a half-made clone
-keeps it and is named.
+`beginRemoval`, staging, the ordered `Remove`, the step in
+`RemovalStartedError`, the empty-directory leftover on the hand routes with
+its name resolution. Tests: a failure injected at each step of each hand
+route leaves a half-removed listing, a stop in the middle of a clone then a
+retry finishes, a retry finishes under the same keep rules, and an unreadable
+marker or clone is kept as a check that couldn't run.
 
 ### Phase 4: The reap pass (second pull request)
 
@@ -704,7 +775,8 @@ gone after the retry; a failed on-reap command keeps it.
   `.niwa/` created with `O_EXCL`, written, synced and renamed over
   `instance.json`, with the marker's existing mode, so a reader never sees a
   partial file and a pre-planted symlink at the temp path is never followed.
-  What is new is only that atomicity and the stale-temp cleanup on retry; the
+  What is new is only that atomicity and the sweep of stale temp files under the
+lock before judging (their names are in the generated set); the
   path is the one `ValidateInstanceDir` already checks to be a real
   directory directly under the root, not a symlink, and the removal keeps the
   existing no-follow walk for worktrees.
