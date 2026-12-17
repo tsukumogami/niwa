@@ -108,7 +108,44 @@ scratch workspace and compare their `removal_answer` and `checks`.
 
 ### Step 3: Reap prints and counts the answer
 
-Reap's kept lines start with held or could not check, its summary reads `kept N (H held, C could not check)`, and a unit kept by the before_remove command counts as kept (fixes the summary saying `kept 0`).
+**Goal**: Reap's kept lines start with held or could not check, and its summary
+reads `kept N (H held, C could not check)`, with a unit kept by the
+before_remove command counted as kept (this fixes the summary saying `kept 0`).
+
+Step 2 left every `removal.Check` carrying a `Class`, `UnitKeep` storing
+`class` for a could-not-check keep, and `verdictAnswer` and `recordAnswer`
+giving a unit its `removal_answer`. `recordAnswer` reads a unit record's
+`KeptReason` as held because that field has no stored class yet.
+`removalGate.lastCouldNotCheck` and `gateAnswerOf` give the gate's own answer:
+a timeout, an unreadable setting or a command that wouldn't start is
+could-not-check, and a refusal is held.
+
+**Acceptance Criteria**:
+
+- [ ] Each kept line `niwa reap` prints starts with `held` or `could not
+  check`, by the unit's answer
+- [ ] The summary reads `kept N (H held, C could not check)`, and N counts a
+  unit kept by the before_remove command, so a sweep kept only by the gate no
+  longer says `kept 0`
+- [ ] A unit record's `KeptReason` stores a class beside it, `recordAnswer`
+  reads it, and a record written before the class existed still reads as held;
+  the record stays strictly decoded
+- [ ] Reap's text and `--json` output agree on the counts, and the exit status
+  is unchanged
+- [ ] The order of removal steps in `actReap`, the `cleanupIncomplete` path and
+  `cleanup_aside.go` is unchanged: only the answer kinds, wording and JSON move
+
+**Check**: Run `go test ./internal/cli ./internal/removal ./internal/clidoc`
+and see the new reap line and count tests pass, including one where a
+before_remove command that refuses gives `kept 1 (1 held, 0 could not check)`
+and one where it times out gives `kept 1 (0 held, 1 could not check)`.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/pass_act.go`, `internal/cli/pass.go`,
+`internal/cli/pass_unit.go`, `internal/cli/verdicts.go`,
+`internal/removal/unit.go`, `internal/cli/removal_gate.go`,
+`docs/guides/program-results.md`
 
 ### Step 4: A fork branch and a group-writable job directory stop blocking removal
 
