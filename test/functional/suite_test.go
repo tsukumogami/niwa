@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -314,7 +315,7 @@ func TestFeatures(t *testing.T) {
 		opts.Tags = tags
 	}
 
-	record := newRunRecord(exemptions)
+	record := newRunRecord(exemptions, expectedSkips)
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
 			// First, so a scenario whose own Before hook fails is counted.
@@ -324,9 +325,17 @@ func TestFeatures(t *testing.T) {
 		Options: opts,
 	}
 	code := suite.Run()
-	// The record goes to stdout unindented, so `grep '^exempt:'` finds it in
-	// a -v log; t.Log would prefix each line.
-	for _, problem := range record.report(os.Stdout) {
+	// The records go to stdout unindented, so `grep '^exempt:'` and
+	// `grep '^skipped:'` find them in a -v log; t.Log would prefix each line.
+	// Only a run with no path or tag filter selects every scenario, so only
+	// it can call an entry whose scenario wasn't selected stale.
+	reportOpts := reportOptions{
+		full:   os.Getenv("NIWA_TEST_PATHS") == "" && os.Getenv("NIWA_TEST_TAGS") == "",
+		ci:     runningInCI(),
+		goos:   runtime.GOOS,
+		getenv: os.Getenv,
+	}
+	for _, problem := range record.report(os.Stdout, reportOpts) {
 		t.Error(problem)
 	}
 	if code != 0 {

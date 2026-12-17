@@ -312,11 +312,14 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
+      # NIWA_TEST_REQUIRE_CLAUDE makes the exempt Claude scenario fail the
+      # run when it skips here, so a missing claude CLI or key can't pass.
       - name: Claude integration tests
         if: matrix.os == 'ubuntu-latest' && env.ANTHROPIC_API_KEY != ''
         run: make test-functional-claude-integration
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NIWA_TEST_REQUIRE_CLAUDE: "1"
 
       # Copied into .claude/shirabe-extensions/work-on.md (the /work-on verification map), with any deliberate differences noted there; change both together.
       - name: Verify shell-init output

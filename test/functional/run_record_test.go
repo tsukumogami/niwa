@@ -20,17 +20,21 @@ import (
 // Strict on, so undefined and pending steps fail the scenario that holds them,
 // and feeds a runRecord from godog's scenario Before hook and step After hook.
 // After the suite returns, the record prints the exemption record -- one line
-// per live-agent scenario saying whether it ran -- and returns the problems
+// per live-agent scenario saying whether it ran -- and the skip record -- one
+// line per reason any other scenario skipped for -- and returns the problems
 // the run must fail on, each naming its scenario.
 
 // exemption is a scenario allowed not to run on a host that lacks what it
 // needs. Feature is the path as godog reports it in Scenario.Uri; Reason says
 // what the scenario needs, then "runs in:" and the CI job that runs it, or
-// "none".
+// "none". RequiredEnv, when set, names a variable the CI job that runs the
+// scenario sets to say it must run there: with the variable set, anything
+// but "ran" fails the run.
 type exemption struct {
-	Feature  string
-	Scenario string
-	Reason   string
+	Feature     string
+	Scenario    string
+	Reason      string
+	RequiredEnv string
 }
 
 // exemptions is the exact list of scenarios that may skip because a live agent
@@ -60,9 +64,88 @@ var exemptions = []exemption{
 		Reason:   "needs a codex CLI recent enough to record turn postures; runs in: none",
 	},
 	{
-		Feature:  "features/workspace-imports.feature",
-		Scenario: "claude sees workspace context from workspace root but not from sub-repo",
-		Reason:   "needs the claude CLI, and ANTHROPIC_API_KEY in CI; runs in: Claude integration tests",
+		Feature:     "features/workspace-imports.feature",
+		Scenario:    "claude sees workspace context from workspace root but not from sub-repo",
+		Reason:      "needs the claude CLI, and ANTHROPIC_API_KEY in CI; runs in: Claude integration tests",
+		RequiredEnv: "NIWA_TEST_REQUIRE_CLAUDE",
+	},
+}
+
+// expectedSkip declares that a scenario that isn't exempt may skip on one
+// operating system, for one reason. A skip matches only when the feature, the
+// scenario, the GOOS and the reason text all match, so a different skip
+// inside a declared scenario is still undeclared. Outline rows are keyed by
+// the row's scenario name, with the example's values filled in.
+type expectedSkip struct {
+	Feature  string
+	Scenario string
+	GOOS     string
+	Reason   string
+}
+
+// expectedSkips is every skip the Linux CI job and the macOS CI shards may
+// see. In CI, a skip that no entry declares fails the run, so a gate that
+// starts skipping where it used to run can't pass quietly. A full-suite run
+// fails on an entry whose scenario no longer exists.
+var expectedSkips = []expectedSkip{
+	// The cron and systemd drivers are Linux's; macOS refuses install.
+	{
+		Feature:  "features/watch-schedule.feature",
+		Scenario: "install with cron against a fake crontab, then status and remove",
+		GOOS:     "darwin",
+		Reason:   "the cron scheduler driver runs only on linux",
+	},
+	// macOS ships no timeout command; the background-job row covers the bound.
+	{
+		Feature:  "features/authority-gate-contract.feature",
+		Scenario: "a lookup that hangs is cut off at the gate's bound by timeout",
+		GOOS:     "darwin",
+		Reason:   "no timeout command on this host",
+	},
+	// The CI runners' git is 2.45 or later; the unit tests fake an older one.
+	{
+		Feature:  "features/reap-config-refusal.feature",
+		Scenario: "a partial clone keeps the unit on a git older than 2.45",
+		GOOS:     "linux",
+		Reason:   "this host's git honors GIT_NO_LAZY_FETCH, so the partial-clone keep doesn't apply",
+	},
+	{
+		Feature:  "features/reap-config-refusal.feature",
+		Scenario: "a partial clone keeps the unit on a git older than 2.45",
+		GOOS:     "darwin",
+		Reason:   "this host's git honors GIT_NO_LAZY_FETCH, so the partial-clone keep doesn't apply",
+	},
+	// CI doesn't run as root; the unit tests cover ownership through fakes.
+	{
+		Feature:  "features/reap-config-refusal.feature",
+		Scenario: "a repository git refuses for its ownership keeps the unit with git's refusal line",
+		GOOS:     "linux",
+		Reason:   "a repository owned by a second uid can't be made without root",
+	},
+	{
+		Feature:  "features/reap-config-refusal.feature",
+		Scenario: "a repository git refuses for its ownership keeps the unit with git's refusal line",
+		GOOS:     "darwin",
+		Reason:   "a repository owned by a second uid can't be made without root",
+	},
+	{
+		Feature:  "features/session-job-dir-vet.feature",
+		Scenario: "niwa reap keeps a clean unit whose listed session's job directory another uid owns",
+		GOOS:     "linux",
+		Reason:   "giving a directory to another uid needs root",
+	},
+	{
+		Feature:  "features/session-job-dir-vet.feature",
+		Scenario: "niwa reap keeps a clean unit whose listed session's job directory another uid owns",
+		GOOS:     "darwin",
+		Reason:   "giving a directory to another uid needs root",
+	},
+	// Linux has no hdiutil to attach another filesystem without root.
+	{
+		Feature:  "features/session-job-dir-vet.feature",
+		Scenario: "niwa reap keeps a clean unit whose listed session's job directory is on another device",
+		GOOS:     "linux",
+		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
 	},
 }
 
@@ -94,17 +177,29 @@ type scenarioRecord struct {
 }
 
 // runRecord collects every selected scenario's outcome. Build it with
-// newRunRecord so tests can pass their own exemption table.
+// newRunRecord so tests can pass their own tables.
 type runRecord struct {
 	exemptions []exemption
+	expected   []expectedSkip
 
 	mu        sync.Mutex
 	order     []string // scenario keys in the order first seen
 	scenarios map[string]*scenarioRecord
 }
 
-func newRunRecord(ex []exemption) *runRecord {
-	return &runRecord{exemptions: ex, scenarios: map[string]*scenarioRecord{}}
+func newRunRecord(ex []exemption, expected []expectedSkip) *runRecord {
+	return &runRecord{exemptions: ex, expected: expected, scenarios: map[string]*scenarioRecord{}}
+}
+
+// reportOptions is what report needs to know about the run. full is a run
+// with no path or tag filter, the only kind that can tell a stale entry from
+// one that wasn't selected. ci turns an undeclared skip into a problem. goos
+// picks the declarations that apply. getenv reads an exemption's RequiredEnv.
+type reportOptions struct {
+	full   bool
+	ci     bool
+	goos   string
+	getenv func(string) string
 }
 
 func scenarioKey(feature, scenario string) string {
@@ -232,21 +327,47 @@ func exemptStatus(sr scenarioRecord, selected bool) string {
 	}
 }
 
-// report prints the exemption record to w and returns the problems that fail
-// the run: any undefined step, and a pending step in a scenario that isn't
-// exempt. Strict already fails those scenarios through godog; the problems
-// name them once more after the suite, where a long log is read.
-func (r *runRecord) report(w io.Writer) []string {
+// report prints the exemption record and the skip record to w and returns the
+// problems that fail the run:
+//
+//   - an undefined step, and a pending step in a scenario that isn't exempt
+//     (Strict already fails those through godog; the problems name them once
+//     more after the suite, where a long log is read);
+//   - in CI, a skip no declaration covers for opts.goos;
+//   - in a full run, an exemption or a declaration whose scenario wasn't
+//     selected, which means it no longer exists under that name;
+//   - an exemption whose RequiredEnv is set and whose scenario didn't run.
+func (r *runRecord) report(w io.Writer, opts reportOptions) []string {
+	getenv := opts.getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	var problems []string
+
 	exempt := map[string]bool{}
 	for _, e := range r.exemptions {
 		exempt[scenarioKey(e.Feature, e.Scenario)] = true
 		sr, ok := r.lookup(e.Feature, e.Scenario)
-		fmt.Fprintf(w, "exempt: %s: %q: %s: %s\n", e.Feature, e.Scenario, exemptStatus(sr, ok), e.Reason)
+		status := exemptStatus(sr, ok)
+		fmt.Fprintf(w, "exempt: %s: %q: %s: %s\n", e.Feature, e.Scenario, status, e.Reason)
+		if opts.full && !ok {
+			problems = append(problems, fmt.Sprintf("stale exemption: %s: %q", e.Feature, e.Scenario))
+		}
+		if e.RequiredEnv != "" && getenv(e.RequiredEnv) != "" && status != "ran" {
+			problems = append(problems, fmt.Sprintf("required exempt scenario did not run: %s: %q", e.Feature, e.Scenario))
+		}
+	}
+
+	if opts.full {
+		for _, x := range r.expected {
+			if _, ok := r.lookup(x.Feature, x.Scenario); !ok {
+				problems = append(problems, fmt.Sprintf("stale skip expectation: %s: %q on %s", x.Feature, x.Scenario, x.GOOS))
+			}
+		}
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var problems []string
 	for _, key := range r.order {
 		sr := r.scenarios[key]
 		feature, scenario, _ := strings.Cut(key, "\x00")
@@ -255,9 +376,30 @@ func (r *runRecord) report(w io.Writer) []string {
 			problems = append(problems, fmt.Sprintf("undefined scenario: %s: %q: %s", feature, scenario, strings.Join(sr.reasons, "; ")))
 		case sr.outcome == outcomePending && !exempt[key]:
 			problems = append(problems, fmt.Sprintf("pending scenario: %s: %q: %s", feature, scenario, strings.Join(sr.reasons, "; ")))
+		case sr.outcome == outcomeSkipped && !exempt[key]:
+			for _, reason := range sr.reasons {
+				if r.declared(feature, scenario, opts.goos, reason) {
+					fmt.Fprintf(w, "skipped: %s: %q: %s (expected on %s)\n", feature, scenario, reason, opts.goos)
+					continue
+				}
+				fmt.Fprintf(w, "skipped: %s: %q: %s (not declared)\n", feature, scenario, reason)
+				if opts.ci {
+					problems = append(problems, fmt.Sprintf("undeclared skip in CI: %s: %q: %s", feature, scenario, reason))
+				}
+			}
 		}
 	}
 	return problems
+}
+
+// declared reports whether a declaration covers this exact skip.
+func (r *runRecord) declared(feature, scenario, goos, reason string) bool {
+	for _, x := range r.expected {
+		if x.Feature == feature && x.Scenario == scenario && x.GOOS == goos && x.Reason == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // TestExemptionsHoldExactlyFive pins the exemption table to the five
@@ -290,7 +432,7 @@ func TestRunRecordReport(t *testing.T) {
 		{Feature: "features/a.feature", Scenario: "exempt absent", Reason: "needs w; runs in: none"},
 		{Feature: "features/a.feature", Scenario: "exempt undefined", Reason: "needs v; runs in: none"},
 	}
-	r := newRunRecord(table)
+	r := newRunRecord(table, nil)
 	r.record(scenarioKey("features/a.feature", "exempt undefined"), outcomeUndefined, "undefined step: v")
 	r.record(scenarioKey("features/a.feature", "exempt skipped"), outcomeSkipped, "no x here")
 	r.record(scenarioKey("features/a.feature", "exempt ran"), outcomePassed, "")
@@ -304,7 +446,7 @@ func TestRunRecordReport(t *testing.T) {
 	r.record(scenarioKey("features/b.feature", "outline"), outcomeSkipped, "row three skipped")
 
 	var out bytes.Buffer
-	problems := r.report(&out)
+	problems := r.report(&out, reportOptions{goos: "linux"})
 
 	wantLines := []string{
 		`exempt: features/a.feature: "exempt skipped": skipped: needs x; runs in: none`,
@@ -325,6 +467,193 @@ func TestRunRecordReport(t *testing.T) {
 	}
 	if strings.Join(problems, "\n") != strings.Join(wantProblems, "\n") {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(problems, "\n"), strings.Join(wantProblems, "\n"))
+	}
+}
+
+// TestExpectedSkipsAreWellFormed checks each declaration names an operating
+// system CI runs on and a reason, and that none repeats or covers an exempt
+// scenario, whose skips the exemption record reports instead.
+func TestExpectedSkipsAreWellFormed(t *testing.T) {
+	exempt := map[string]bool{}
+	for _, e := range exemptions {
+		exempt[scenarioKey(e.Feature, e.Scenario)] = true
+	}
+	seen := map[expectedSkip]bool{}
+	for _, x := range expectedSkips {
+		if x.GOOS != "linux" && x.GOOS != "darwin" {
+			t.Errorf("expected skip %s: %q: GOOS %q, want linux or darwin", x.Feature, x.Scenario, x.GOOS)
+		}
+		if strings.TrimSpace(x.Reason) == "" || x.Feature == "" || x.Scenario == "" {
+			t.Errorf("expected skip %+v: feature, scenario and reason must all be set", x)
+		}
+		if exempt[scenarioKey(x.Feature, x.Scenario)] {
+			t.Errorf("expected skip %s: %q: the scenario is exempt", x.Feature, x.Scenario)
+		}
+		if seen[x] {
+			t.Errorf("duplicate expected skip: %+v", x)
+		}
+		seen[x] = true
+	}
+}
+
+// skipRecordFixture is a record holding one skip of each kind the skip
+// record tells apart, for TestSkipRecord's cases.
+func skipRecordFixture() *runRecord {
+	ex := []exemption{
+		{Feature: "features/a.feature", Scenario: "exempt one", Reason: "needs x; runs in: none"},
+		{Feature: "features/a.feature", Scenario: "required one", Reason: "needs y; runs in: Job", RequiredEnv: "NEED_Y"},
+	}
+	expected := []expectedSkip{
+		{Feature: "features/b.feature", Scenario: "declared", GOOS: "darwin", Reason: "no tool on this host"},
+		{Feature: "features/b.feature", Scenario: "wrong reason", GOOS: "darwin", Reason: "the declared reason"},
+	}
+	r := newRunRecord(ex, expected)
+	r.record(scenarioKey("features/a.feature", "exempt one"), outcomeSkipped, "no x here")
+	r.record(scenarioKey("features/a.feature", "required one"), outcomeSkipped, "no y here")
+	r.record(scenarioKey("features/b.feature", "declared"), outcomeSkipped, "no tool on this host")
+	r.record(scenarioKey("features/b.feature", "wrong reason"), outcomeSkipped, "another reason")
+	r.record(scenarioKey("features/b.feature", "undeclared"), outcomeSkipped, "a new reason")
+	r.record(scenarioKey("features/b.feature", "plain pass"), outcomePassed, "")
+	return r
+}
+
+func TestSkipRecord(t *testing.T) {
+	env := func(vars map[string]string) func(string) string {
+		return func(k string) string { return vars[k] }
+	}
+	darwinLines := []string{
+		`exempt: features/a.feature: "exempt one": skipped: needs x; runs in: none`,
+		`exempt: features/a.feature: "required one": skipped: needs y; runs in: Job`,
+		`skipped: features/b.feature: "declared": no tool on this host (expected on darwin)`,
+		`skipped: features/b.feature: "wrong reason": another reason (not declared)`,
+		`skipped: features/b.feature: "undeclared": a new reason (not declared)`,
+	}
+	cases := []struct {
+		name         string
+		opts         reportOptions
+		wantLines    []string
+		wantProblems []string
+	}{
+		{
+			name:      "outside CI an undeclared skip prints and fails nothing",
+			opts:      reportOptions{goos: "darwin"},
+			wantLines: darwinLines,
+		},
+		{
+			name:      "in CI an undeclared skip fails, and a declared one with another reason is undeclared",
+			opts:      reportOptions{ci: true, goos: "darwin"},
+			wantLines: darwinLines,
+			wantProblems: []string{
+				`undeclared skip in CI: features/b.feature: "wrong reason": another reason`,
+				`undeclared skip in CI: features/b.feature: "undeclared": a new reason`,
+			},
+		},
+		{
+			name: "a declaration for another operating system doesn't cover the skip",
+			opts: reportOptions{ci: true, goos: "linux"},
+			wantLines: []string{
+				darwinLines[0],
+				darwinLines[1],
+				`skipped: features/b.feature: "declared": no tool on this host (not declared)`,
+				darwinLines[3],
+				darwinLines[4],
+			},
+			wantProblems: []string{
+				`undeclared skip in CI: features/b.feature: "declared": no tool on this host`,
+				`undeclared skip in CI: features/b.feature: "wrong reason": another reason`,
+				`undeclared skip in CI: features/b.feature: "undeclared": a new reason`,
+			},
+		},
+		{
+			name:         "a required exempt scenario that skipped fails",
+			opts:         reportOptions{goos: "darwin", getenv: env(map[string]string{"NEED_Y": "1"})},
+			wantLines:    darwinLines,
+			wantProblems: []string{`required exempt scenario did not run: features/a.feature: "required one"`},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var out bytes.Buffer
+			problems := skipRecordFixture().report(&out, c.opts)
+			if got := strings.TrimRight(out.String(), "\n"); got != strings.Join(c.wantLines, "\n") {
+				t.Errorf("records:\n%s\nwant:\n%s", got, strings.Join(c.wantLines, "\n"))
+			}
+			if strings.Join(problems, "\n") != strings.Join(c.wantProblems, "\n") {
+				t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(problems, "\n"), strings.Join(c.wantProblems, "\n"))
+			}
+		})
+	}
+}
+
+// TestRequiredExemptScenario checks the RequiredEnv rule across the statuses
+// an exemption line can print: only "ran" satisfies it, and only while the
+// variable is set.
+func TestRequiredExemptScenario(t *testing.T) {
+	ex := []exemption{{Feature: "features/w.feature", Scenario: "live", Reason: "needs z; runs in: Job", RequiredEnv: "NEED_Z"}}
+	set := func(k string) string {
+		if k == "NEED_Z" {
+			return "1"
+		}
+		return ""
+	}
+	want := `required exempt scenario did not run: features/w.feature: "live"`
+	cases := []struct {
+		name   string
+		record func(r *runRecord)
+		getenv func(string) string
+		fails  bool
+	}{
+		{"ran", func(r *runRecord) { r.record(scenarioKey("features/w.feature", "live"), outcomePassed, "") }, set, false},
+		{"skipped", func(r *runRecord) { r.record(scenarioKey("features/w.feature", "live"), outcomeSkipped, "no z") }, set, true},
+		{"pending", func(r *runRecord) {
+			r.record(scenarioKey("features/w.feature", "live"), outcomePending, "pending step: z")
+		}, set, true},
+		{"not selected", func(r *runRecord) {}, set, true},
+		{"skipped without the variable", func(r *runRecord) { r.record(scenarioKey("features/w.feature", "live"), outcomeSkipped, "no z") }, nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRunRecord(ex, nil)
+			c.record(r)
+			problems := r.report(io.Discard, reportOptions{goos: "linux", getenv: c.getenv})
+			got := false
+			for _, p := range problems {
+				if p == want {
+					got = true
+				}
+			}
+			if got != c.fails {
+				t.Errorf("problems = %q; want the required-scenario problem: %v", problems, c.fails)
+			}
+		})
+	}
+}
+
+// TestStaleEntries checks that a full run fails on an exemption or a
+// declaration whose scenario wasn't selected, and a filtered run doesn't.
+func TestStaleEntries(t *testing.T) {
+	ex := []exemption{
+		{Feature: "features/a.feature", Scenario: "still here", Reason: "needs x; runs in: none"},
+		{Feature: "features/a.feature", Scenario: "renamed away", Reason: "needs x; runs in: none"},
+	}
+	expected := []expectedSkip{
+		{Feature: "features/b.feature", Scenario: "still here", GOOS: "darwin", Reason: "r"},
+		{Feature: "features/b.feature", Scenario: "gone", GOOS: "linux", Reason: "r"},
+	}
+	r := newRunRecord(ex, expected)
+	r.record(scenarioKey("features/a.feature", "still here"), outcomeSkipped, "no x")
+	r.record(scenarioKey("features/b.feature", "still here"), outcomePassed, "")
+
+	full := r.report(io.Discard, reportOptions{full: true, ci: true, goos: "linux"})
+	want := []string{
+		`stale exemption: features/a.feature: "renamed away"`,
+		`stale skip expectation: features/b.feature: "gone" on linux`,
+	}
+	if strings.Join(full, "\n") != strings.Join(want, "\n") {
+		t.Errorf("full run problems:\n%s\nwant:\n%s", strings.Join(full, "\n"), strings.Join(want, "\n"))
+	}
+	if filtered := r.report(io.Discard, reportOptions{ci: true, goos: "linux"}); len(filtered) != 0 {
+		t.Errorf("filtered run problems = %q, want none", filtered)
 	}
 }
 
@@ -369,7 +698,7 @@ const runRecordCanaryFeature = `Feature: run record canary
 // quietly reporting every scenario as passed.
 func TestRunRecordCanary(t *testing.T) {
 	const feature = "canary.feature"
-	r := newRunRecord(nil)
+	r := newRunRecord(nil, nil)
 	var godogOut bytes.Buffer
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
@@ -400,12 +729,16 @@ func TestRunRecordCanary(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	problems := r.report(&out)
+	problems := r.report(&out, reportOptions{goos: "linux"})
 	want := `pending scenario: canary.feature: "canary goes pending": pending step: the canary step is pending`
 	if len(problems) != 1 || problems[0] != want {
 		t.Errorf("problems = %q, want exactly %q", problems, want)
 	}
 	for _, p := range problems {
 		t.Logf("problem line: %s", p)
+	}
+	wantSkip := `skipped: canary.feature: "canary skips": the canary needs nothing it has (not declared)`
+	if strings.TrimRight(out.String(), "\n") != wantSkip {
+		t.Errorf("skip record:\n%s\nwant:\n%s", out.String(), wantSkip)
 	}
 }
