@@ -73,9 +73,10 @@ Behavior depends on where you run it from and which arguments are provided:
                             (≥2 instances)  shows an interactive picker.
     niwa destroy --workspace
                             destroys every instance and the workspace itself.
-                            It scans every instance for non-pushed work and
-                            lists any it finds, then always asks you to type
-                            the workspace name.
+                            It first judges every instance and every
+                            directory niwa doesn't list, refuses if any holds
+                            work, and only then asks you to type the
+                            workspace name.
     niwa destroy --workspace --confirm <workspace-name>
                             the same, without the prompt: the name is checked
                             against the workspace's own name instead.
