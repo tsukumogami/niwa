@@ -397,6 +397,9 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	// niwa watch recorded for it; a record that can't be read keeps.
 	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
+	case t.never != "" && t.neverHeld:
+		// Found, not unread: the instance has no ephemeral session mapping.
+		unit.Liveness, unit.LivenessReason = removal.LivenessLive, t.never
 	case t.never != "":
 		unit.Liveness, unit.LivenessReason = removal.LivenessUnreadable, t.never
 	case t.backstop:
@@ -808,7 +811,13 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 			return nil, changeKeep(diffs, unread)
 		}
 		if err := removal.CheckWorktree(t.InstancePath, w.WorkTree, w.AdminDir); err != nil {
-			return nil, heldWhy("worktree " + w.Rel + " would not be removed: " + err.Error())
+			reason := "worktree " + w.Rel + " would not be removed: " + err.Error()
+			// The walk stops on what it found (a repository, a lock, another
+			// filesystem) as held; an open or read that failed found nothing.
+			if removal.WalkChanged(err) {
+				return nil, failedWhy(reason)
+			}
+			return nil, heldWhy(reason)
 		}
 	}
 	return worktrees, keepWhy{}
@@ -885,6 +894,11 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 				reason = "it is gone"
 			}
 			diffs = append(diffs, "mark: "+reason)
+			// A mark that couldn't be read or matched is a read that failed,
+			// not a mark found to be gone or voided.
+			if strings.HasPrefix(reason, "mark could not be read") || strings.HasPrefix(reason, "mark could not be matched") {
+				unread = append(unread, "mark: "+reason)
+			}
 		}
 	default:
 		if l, reason := rereadLiveness(a.root, t.reapTarget, a.jobsDir, time.Now()); l != removal.LivenessGone {
@@ -1124,7 +1138,7 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 	for _, tomb := range tombs {
 		base := filepath.Base(tomb)
 		keep := func(reason string) {
-			k := keptUnit{Name: base, Reason: reason}
+			k := keptUnit{Name: base, Reason: reason, Class: clidoc.AnswerHeld}
 			res.Kept = append(res.Kept, k)
 			reportReapKept(reapStderr, k)
 		}
@@ -1148,7 +1162,10 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 				keep("a tombstone an interrupted pass left, whose instance name is taken again; left where it is")
 				continue
 			}
-			keep("a tombstone an interrupted pass left could not be renamed back: " + err.Error())
+			// The rename failed: nothing was found, the step couldn't finish.
+			k := keptUnit{Name: base, Reason: "a tombstone an interrupted pass left could not be renamed back: " + err.Error(), Class: clidoc.AnswerCouldNotCheck}
+			res.Kept = append(res.Kept, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 }

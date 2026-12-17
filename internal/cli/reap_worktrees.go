@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"github.com/tsukumogami/niwa/internal/worktree"
@@ -107,8 +108,10 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			// from the instance's session record and the reasons can quote it,
 			// so both pass removal.ScrubEvidence.
 			if err := worktree.ValidateRecordFields(instance, st.WorktreePath, st.EffectiveBranchName()); err != nil {
-				fmt.Fprintf(stderr, "niwa: kept worktree %s: %s\n",
-					removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(err.Error(), 400))
+				// A record field that names a path outside the instance or a
+				// branch git would misread is something found.
+				fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
+					removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerHeld), removal.ScrubEvidence(err.Error(), 400))
 				continue
 			}
 			if env == nil {
@@ -121,6 +124,8 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 			// spelling of the worktree, inside the instance as text.
 			swept, keep := env.EvaluateSweptWorktree(ctx, instance, st.WorktreePath)
 			if keep != "" {
+				// EvaluateSweptWorktree says why but not whether it found
+				// something, so this line carries no answer word.
 				fmt.Fprintf(stderr, "niwa: kept worktree %s: %s\n",
 					removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(keep, 400))
 				continue
@@ -134,14 +139,14 @@ func sweepHookWorktreesIn(workspaceRoot string, instances []string, jobsDir stri
 				// only reports; the worktree is kept in every case.
 				switch {
 				case err != nil:
-					fmt.Fprintf(stderr, "niwa: kept worktree %s: check failed: %s\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(err.Error(), 400))
+					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: check failed: %s\n",
+						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerCouldNotCheck), removal.ScrubEvidence(err.Error(), 400))
 				case why != "":
-					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s\n",
-						removal.ScrubEvidence(st.WorktreePath, 400), removal.ScrubEvidence(why, 400))
+					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: %s\n",
+						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerHeld), removal.ScrubEvidence(why, 400))
 				default:
-					fmt.Fprintf(stderr, "niwa: kept worktree %s: no reason given\n",
-						removal.ScrubEvidence(st.WorktreePath, 400))
+					fmt.Fprintf(stderr, "niwa: kept worktree %s: %s: no reason given\n",
+						removal.ScrubEvidence(st.WorktreePath, 400), keptWord(clidoc.AnswerCouldNotCheck))
 				}
 				continue
 			}

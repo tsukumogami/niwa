@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
@@ -29,6 +31,29 @@ func withAnswer(err error, answer string) error {
 		return nil
 	}
 	return &answeredRefusal{err: err, answer: answer}
+}
+
+// answerOr is err with answer unless err already carries an answer of its
+// own (a refusal that knows whether it holds an item or only couldn't check
+// keeps what it says). It is nil for nil.
+func answerOr(err error, answer string) error {
+	if err == nil {
+		return nil
+	}
+	var an refusalAnswerer
+	if errors.As(err, &an) && an.RefusalAnswer() != "" {
+		return err
+	}
+	return withAnswer(err, answer)
+}
+
+// refusalAnswerOf is the answer err carries, or "" when it carries none.
+func refusalAnswerOf(err error) string {
+	var an refusalAnswerer
+	if errors.As(err, &an) {
+		return an.RefusalAnswer()
+	}
+	return ""
 }
 
 // removalCommand reports whether a refusal of command removes an instance,

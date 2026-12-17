@@ -38,7 +38,7 @@ func TestSweepRule_AFailedUnchangedCheckKeepsAndSaysSo(t *testing.T) {
 		t.Errorf("record after the sweep is %q, want active", got.Status)
 	}
 	// The path passes the scrub on stderr, as every sweep keep line's does.
-	want := "niwa: kept worktree " + removal.ScrubEvidence(fx.st.WorktreePath, 400) + ": check failed: "
+	want := "niwa: kept worktree " + removal.ScrubEvidence(fx.st.WorktreePath, 400) + ": could not check: check failed: "
 	var line string
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(l, want) {

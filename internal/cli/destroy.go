@@ -332,7 +332,7 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			workspace.WithRemoteFetch(fetch))
 		res.scan = scan
 		if err != nil {
-			res.err = fmt.Errorf("scanning instance for unpushed work: %w", err)
+			res.err = fmt.Errorf("scanning the instance's repositories: %w", err)
 			return res
 		}
 		res.findings, res.err = res.judging.scan(ctx)
@@ -475,7 +475,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		}
 		scan, findings, scanErr := res.scan, res.findings, res.err
 		if scanErr != nil && !force {
-			return withAnswer(scanErr, clidoc.AnswerCouldNotCheck)
+			return answerOr(scanErr, clidoc.AnswerCouldNotCheck)
 		}
 		if scanErr != nil {
 			// --force removes what it can't read too. It can't list it, so
@@ -548,7 +548,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// goes through the no-follow walk with no git call in between. A worktree
 	// the walk won't remove goes with the instance directory.
 	if err := worktrees.recheck(ctx); err != nil {
-		return withAnswer(err, clidoc.AnswerCouldNotCheck)
+		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 
 	// The removal record of the released items is written after the last
@@ -573,7 +573,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	worktreesDue := len(worktrees.toRemove()) > 0
 
 	if err := worktrees.removeChecked(cmd.ErrOrStderr()); err != nil {
-		return err
+		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 
 	reporter := workspace.NewReporter(cmd.ErrOrStderr())
@@ -633,7 +633,7 @@ func runDestroyAtRoot(cmd *cobra.Command, workspaceRoot, nameArg string, force b
 
 	instances, err := workspace.EnumerateInstances(workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("enumerating instances: %w", err)
+		return withAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	// Named: today's flow. Even at the workspace root, force passes through
@@ -756,7 +756,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	guard, releaseGuard := newUnlistedInstanceGuard(workspaceRoot, nil)
 	defer releaseGuard()
 	if err := guard(); err != nil {
-		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy again once it is done", err)
+		return guardStop(err, "run niwa destroy again once it is done")
 	}
 
 	judgment := newRootJudgment(workspaceRoot)
@@ -770,7 +770,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}()
 	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("nothing was destroyed: %w", err)
+		return withAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	if len(unlisted) > 0 {
 		cc := newClaudeCalls(workspaceRoot)
@@ -790,10 +790,10 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 	}
 	guard = judgment.appearedCheck(guard)
 	if err := guard(); err != nil {
-		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy again once it is done", err)
+		return guardStop(err, "run niwa destroy again once it is done")
 	}
 	if err := destroyRemoveSchedule(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
-		return fmt.Errorf("nothing was destroyed: %v", err)
+		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
 	// An unknown home leaves the plugin store alone.
 	home, _ := os.UserHomeDir()
@@ -805,7 +805,7 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 		Home:              home,
 		StoreOut:          cmd.ErrOrStderr(),
 	}); err != nil {
-		return err
+		return workspaceRemovalAnswer(err)
 	}
 	entries.remove(cmd.ErrOrStderr())
 
@@ -857,7 +857,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 
 	instances, err := workspace.EnumerateInstances(workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("enumerating instances: %w", err)
+		return withAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	// Every instance's lock is taken before anything is checked and held
@@ -872,8 +872,8 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	for _, inst := range instances {
 		release, err := takeInstanceLock(inst, "destroy")
 		if err != nil {
-			return fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy --workspace again once it is done",
-				filepath.Base(inst), instanceLockReason(err))
+			return withAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy --workspace again once it is done",
+				filepath.Base(inst), instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
 		}
 		releases = append(releases, release)
 	}
@@ -905,7 +905,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	guard, releaseGuard := newUnlistedInstanceGuard(workspaceRoot, instances)
 	defer releaseGuard()
 	if err := guard(); err != nil {
-		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy --workspace again once it is done", err)
+		return guardStop(err, "run niwa destroy --workspace again once it is done")
 	}
 	judgment := newRootJudgment(workspaceRoot)
 	// Registered after the locks' release, so it runs first: a held directory
@@ -962,10 +962,10 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		append(destroyScanOptions(ctx, scanEnv, walk),
 			workspace.WithReleasesFor(func(dir string) release.Set { return relSets[dir] }))...)
 	if scanErr != nil {
-		return fmt.Errorf("nothing was destroyed: scanning for unpushed work: %w", scanErr)
+		return withAnswer(fmt.Errorf("nothing was destroyed: scanning the instances' repositories: %w", scanErr), clidoc.AnswerCouldNotCheck)
 	}
 	if len(scans) != len(instances) {
-		return fmt.Errorf("nothing was destroyed: the scan returned %d result(s) for %d instance(s)", len(scans), len(instances))
+		return withAnswer(fmt.Errorf("nothing was destroyed: the scan returned %d result(s) for %d instance(s)", len(scans), len(instances)), clidoc.AnswerCouldNotCheck)
 	}
 	// Each instance's worktrees are read the way an unforced single-instance
 	// destroy reads them, one instance after another once the parallel scan is
@@ -973,7 +973,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	for i, inst := range instances {
 		findings, err := worktrees[i].scan(ctx)
 		if err != nil {
-			return err
+			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 		judgment.judgeInstance(ctx, scanEnv, inst, scans[i], worktrees[i], findings, created[inst], relSets[inst])
 	}
@@ -981,7 +981,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// Then every directory niwa doesn't list, under a holding name.
 	unlisted, err := workspace.UnlistedDirs(workspaceRoot)
 	if err != nil {
-		return fmt.Errorf("nothing was destroyed: %w", err)
+		return withAnswer(fmt.Errorf("nothing was destroyed: %w", err), clidoc.AnswerCouldNotCheck)
 	}
 	if err := judgment.holdUnlisted(ctx, scanEnv, unlisted); err != nil {
 		return err
@@ -1020,7 +1020,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// still running after the wait stops the destroy with the schedule
 	// disarmed and every instance kept.
 	if err := destroyRemoveSchedule(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), workspaceRoot); err != nil {
-		return fmt.Errorf("nothing was destroyed: %v", err)
+		return withAnswer(fmt.Errorf("nothing was destroyed: %v", err), clidoc.AnswerCouldNotCheck)
 	}
 
 	// The locks above cover only the instances enumerated before the scan
@@ -1032,7 +1032,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// or a directory goes.
 	guard = judgment.appearedCheck(guard)
 	if err := guard(); err != nil {
-		return fmt.Errorf("nothing was destroyed: %v; run niwa destroy --workspace again once it is done", err)
+		return guardStop(err, "run niwa destroy --workspace again once it is done")
 	}
 
 	// Every instance's sessions are vetted before the first removal step; a
@@ -1053,7 +1053,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// walk won't remove goes with the instance directory.
 	for _, w := range worktrees {
 		if err := w.recheck(ctx); err != nil {
-			return err
+			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 	}
 	// The removal record of the released items is written after the last read
@@ -1061,11 +1061,11 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// write that fails keeps the workspace. The record stays if the removal
 	// then fails part way, since released work may already be gone.
 	if err := judgment.writeRecords(); err != nil {
-		return err
+		return answerOr(err, clidoc.AnswerCouldNotCheck)
 	}
 	for _, w := range worktrees {
 		if err := w.removeChecked(cmd.ErrOrStderr()); err != nil {
-			return err
+			return answerOr(err, clidoc.AnswerCouldNotCheck)
 		}
 	}
 
@@ -1102,7 +1102,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 		reportKeptOnReap(reporter, id, rootGone)
 	}
 	if err != nil {
-		return err
+		return workspaceRemovalAnswer(err)
 	}
 	entries.remove(cmd.ErrOrStderr())
 
@@ -1121,6 +1121,29 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 // judged and confirmed and before it removes anything. A variable so a test can
 // change the root, or take a lock, between the two.
 var afterDestroyJudgment func(workspaceRoot string)
+
+// guardStop is the refusal of the guard's error: the guard's text and the
+// answer it carries (held for something that appeared, could-not-check for
+// a read or a lock), with the step to take.
+func guardStop(err error, next string) error {
+	answer := clidoc.AnswerCouldNotCheck
+	var an refusalAnswerer
+	if errors.As(err, &an) && an.RefusalAnswer() != "" {
+		answer = an.RefusalAnswer()
+	}
+	return withAnswer(fmt.Errorf("nothing was destroyed: %v; %s", err, next), answer)
+}
+
+// workspaceRemovalAnswer is the answer of an error DestroyWorkspace returns:
+// the guard's own answer when it has one, held for the instance it found
+// in the root before removing it, and could-not-check for a removal that
+// failed.
+func workspaceRemovalAnswer(err error) error {
+	if err != nil && strings.HasPrefix(err.Error(), "kept the workspace root: instance ") {
+		return answerOr(err, clidoc.AnswerHeld)
+	}
+	return answerOr(err, clidoc.AnswerCouldNotCheck)
+}
 
 // newUnlistedInstanceGuard returns a check that refuses while workspaceRoot
 // holds anything a whole-workspace destroy must not remove along with the
@@ -1145,14 +1168,15 @@ func newUnlistedInstanceGuard(workspaceRoot string, listed []string) (check func
 	check = func() error {
 		extra, err := workspace.UnlistedInstance(workspaceRoot, listed)
 		if err != nil {
-			return fmt.Errorf("enumerating instances: %w", err)
+			return withAnswer(fmt.Errorf("enumerating instances: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		if extra != "" {
-			return fmt.Errorf("instance %s appeared while destroy ran and was kept", extra)
+			// Something found: an instance that wasn't there when it was listed.
+			return withAnswer(fmt.Errorf("instance %s appeared while destroy ran and was kept", extra), clidoc.AnswerHeld)
 		}
 		entries, err := os.ReadDir(workspaceRoot)
 		if err != nil {
-			return fmt.Errorf("reading workspace root: %w", err)
+			return withAnswer(fmt.Errorf("reading workspace root: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		for _, e := range entries {
 			name := e.Name()
@@ -1161,7 +1185,7 @@ func newUnlistedInstanceGuard(workspaceRoot string, listed []string) (check func
 			}
 			r, err := takeInstanceLock(filepath.Join(workspaceRoot, name), "destroy")
 			if err != nil {
-				return fmt.Errorf("instance %s was kept: %s", name, instanceLockReason(err))
+				return withAnswer(fmt.Errorf("instance %s was kept: %s", name, instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
 			}
 			held[name] = r
 		}

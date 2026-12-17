@@ -61,6 +61,21 @@ type printAllow struct {
 
 var printScrubAllow = []printAllow{
 	{
+		file: "reap.go", fn: "reportSparedInstances", what: "the answer word",
+		args: []string{"keptWord(key.answer)"},
+		why:  "one of two fixed words niwa chose",
+	},
+	{
+		file: "reap.go", fn: "settleStoredMapping", what: "the answer word",
+		args: []string{"keptWord(clidoc.AnswerHeld)"},
+		why:  "one of two fixed words niwa chose",
+	},
+	{
+		file: "reap_worktrees.go", fn: "sweepHookWorktreesIn", what: "the answer word",
+		args: []string{"keptWord(clidoc.AnswerHeld)", "keptWord(clidoc.AnswerCouldNotCheck)"},
+		why:  "one of two fixed words niwa chose",
+	},
+	{
 		file: "reap.go", fn: "runReap", what: "the reaped and removed counts",
 		args: []string{"n", "m"},
 		why:  "counts niwa computed",

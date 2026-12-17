@@ -740,12 +740,15 @@ func TestCleanupInstanceSharedLeavesAnUncheckedSessionIDOut(t *testing.T) {
 	})
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
-	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupInstanceShared)
+	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
 	if strings.Contains(out, badSID) || strings.Contains(wr.Error(), badSID) {
 		t.Errorf("the refusal quotes the unchecked session id %q: %s / %s", badSID, out, wr.Error())
 	}
-	if !strings.HasPrefix(wr.Detail, "another session also uses instance") || !strings.HasPrefix(doc.Detail, "another session also uses instance") {
+	if !strings.HasPrefix(wr.Detail, "niwa can't read the state of another session") || !strings.HasPrefix(doc.Detail, "niwa can't read the state of another session") {
 		t.Errorf("detail %q (document %q), want it to say another session", wr.Detail, doc.Detail)
+	}
+	if wr.Detail != "" && (strings.Contains(wr.Detail, "unpushed") || strings.Contains(wr.Detail, "--force") || strings.Contains(wr.Detail, "discard")) {
+		t.Errorf("could-not-check detail %q names held work", wr.Detail)
 	}
 	assertCleanupKeptAll(t, f, tgtAlpha)
 }

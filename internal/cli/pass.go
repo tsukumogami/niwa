@@ -67,8 +67,12 @@ type passScope struct {
 // on-reap command for.
 type passUnit struct {
 	reapTarget
-	never    string
-	backstop bool
+	never string
+	// neverHeld is true when never names something found about the instance
+	// (no ephemeral session mapping: a developer's instance the reap leaves
+	// alone), and false when it names a read that failed (the jobs root).
+	neverHeld bool
+	backstop  bool
 }
 
 // keptUnit is a unit the pass kept: by the rule, with the check that decided
@@ -653,10 +657,10 @@ func selectVerdictUnits(workspaceRoot, instance string) ([]passUnit, error) {
 		u := passUnit{reapTarget: reapTarget{InstancePath: rec.Path}}
 		switch {
 		case !mapped:
-			u.never = "no session mapping names it, so there is no session whose liveness could be read"
+			u.never, u.neverHeld = "no session mapping names it, so it isn't a unit the reap judges", true
 		case !rec.Ephemeral || !mapping.Ephemeral:
 			u.Mapping = mapping
-			u.never = "it isn't an ephemeral instance, and the mapped reap removes only those"
+			u.never, u.neverHeld = "it isn't an ephemeral instance, and the mapped reap removes only those", true
 		default:
 			u.reapTarget = reapTarget{
 				SessionID:    mapping.SessionID,

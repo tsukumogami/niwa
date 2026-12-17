@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -127,7 +128,7 @@ func (j *rootJudgment) holdUnlisted(ctx context.Context, env *removal.Env, dirs 
 		}
 		held, err := workspace.HoldUnlisted(j.root, base)
 		if err != nil {
-			return fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err)
+			return withAnswer(fmt.Errorf("nothing was destroyed: directory %s was kept: %v", removal.ScrubEvidence(base, 80), err), clidoc.AnswerCouldNotCheck)
 		}
 		j.holds = append(j.holds, &heldDir{name: base, path: held, restorable: true})
 	}
@@ -290,12 +291,12 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 	return func() error {
 		dirs, err := workspace.UnlistedDirs(j.root)
 		if err != nil {
-			return fmt.Errorf("enumerating directories: %w", err)
+			return withAnswer(fmt.Errorf("enumerating directories: %w", err), clidoc.AnswerCouldNotCheck)
 		}
 		held := j.heldPaths()
 		for _, d := range dirs {
 			if !held[d] {
-				return fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80))
+				return withAnswer(fmt.Errorf("directory %s appeared while destroy ran and was kept", removal.ScrubEvidence(filepath.Base(d), 80)), clidoc.AnswerHeld)
 			}
 		}
 		return guard()
@@ -308,10 +309,10 @@ func (j *rootJudgment) appearedCheck(guard func() error) func() error {
 func (j *rootJudgment) writeRecords() error {
 	for _, rec := range j.records {
 		if _, err := writeInstanceRemovalRecord(j.root, rec.dir, rec.created, rec.rels, nil); err != nil {
-			return &releaseRefusal{
+			return withAnswer(&releaseRefusal{
 				Verb: "destroy", Target: filepath.Base(rec.dir), Word: removalRecordUnwritten,
 				Detail: fmt.Sprintf("the removal record of the released items couldn't be written, so the workspace was kept with nothing removed: %v", err),
-			}
+			}, clidoc.AnswerCouldNotCheck)
 		}
 	}
 	return nil
@@ -338,6 +339,25 @@ type rootRefusalError struct {
 	restoreErr error
 }
 
+// RefusalAnswer is held when any kept instance or directory holds an item,
+// and could-not-check when every one was kept only because a check couldn't
+// run; RefusalChecks lists the checks that couldn't run.
+func (e *rootRefusalError) RefusalAnswer() string {
+	answers := make([]string, 0, len(e.kept))
+	for _, r := range e.kept {
+		answers = append(answers, r.answer())
+	}
+	return combineAnswers(answers...)
+}
+
+func (e *rootRefusalError) RefusalChecks() []clidoc.FailedCheck {
+	var out []clidoc.FailedCheck
+	for _, r := range e.kept {
+		out = append(out, r.failedChecks()...)
+	}
+	return out
+}
+
 func (e *rootRefusalError) Error() string {
 	parts := make([]string, 0, len(e.kept)+2)
 	for _, r := range e.kept {
@@ -358,5 +378,5 @@ func joinRestoreError(err, restoreErr error) error {
 		rr.restoreErr = restoreErr
 		return err
 	}
-	return fmt.Errorf("%w\na directory could not be renamed back, so it is still under its holding name; rename it back by hand:\n%v", err, restoreErr)
+	return answerOr(fmt.Errorf("%w\na directory could not be renamed back, so it is still under its holding name; rename it back by hand:\n%v", err, restoreErr), clidoc.AnswerCouldNotCheck)
 }

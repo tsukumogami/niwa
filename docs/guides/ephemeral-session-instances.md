@@ -644,7 +644,7 @@ Each tree prints one line on standard error:
 
 ```
 niwa: trimmed tools/app/target/ in test-ws-7
-niwa: kept build tree tools/app/dist/ in test-ws-7: process 4242 is using it
+niwa: kept build tree tools/app/dist/ in test-ws-7: held: process 4242 is using it
 ```
 
 and `niwa reap`'s count line carries the number trimmed:

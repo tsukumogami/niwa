@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -113,8 +115,8 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 	byIndex := make([]*workspace.RepoScan, len(d.found))
 	for i := len(d.found) - 1; i >= 0; i-- {
 		w := d.found[i]
-		if _, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return nil, fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, reason)
+		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
+			return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, reason), configAnswer(key))
 		}
 		nested := d.nestedRemoved(w)
 		var paths []string
@@ -123,7 +125,8 @@ func (d *destroyWorktrees) scan(ctx context.Context) ([]workspace.RepoScan, erro
 		}
 		if err := removal.CheckWorktreeHolding(d.instance, w.WorkTree, w.AdminDir, paths); err != nil {
 			if removal.WalkChanged(err) {
-				return nil, fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, err)
+				// The walk's open or read failed: nothing was found.
+				return nil, withAnswer(fmt.Errorf("nothing was destroyed: worktree %s: %s", w.Rel, err), clidoc.AnswerCouldNotCheck)
 			}
 			d.leave[w.Rel] = true
 			byIndex[i] = &workspace.RepoScan{Name: w.Rel, Skipped: "a worktree niwa won't remove on its own (" + err.Error() + "); it goes with the instance directory"}
@@ -218,15 +221,17 @@ func (d *destroyWorktrees) recheck(ctx context.Context) error {
 		return nil
 	}
 	for _, w := range d.toRemove() {
-		if _, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
-			return destroyWorktreeStop(w, reason)
+		if key, reason := d.env.RecheckConfig(ctx, w.AdminDir, w.WorkTree); reason != "" {
+			return withAnswer(destroyWorktreeStop(w, reason), configAnswer(key))
 		}
 		entries, err := d.status(ctx, w)
 		if err != nil {
-			return destroyWorktreeStop(w, err.Error())
+			// A status that can't be read: a check that couldn't run.
+			return withAnswer(destroyWorktreeStop(w, err.Error()), clidoc.AnswerCouldNotCheck)
 		}
 		if fresh := unlisted(d.listed[w.Rel], entries); len(fresh) > 0 {
-			return destroyWorktreeStop(w, changedReason(prefixed(w.Rel, fresh)))
+			// A change the scan didn't list is something found.
+			return withAnswer(destroyWorktreeStop(w, changedReason(prefixed(w.Rel, fresh))), clidoc.AnswerHeld)
 		}
 	}
 	return nil
@@ -248,7 +253,7 @@ func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 	}
 	for _, w := range deepestFirst(d.toRemove()) {
 		if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
-			return destroyWorktreeStop(w, err.Error())
+			return withAnswer(destroyWorktreeStop(w, err.Error()), removeStepAnswer(err))
 		}
 	}
 	return nil
@@ -273,6 +278,28 @@ func deepestFirst(ws []removal.Worktree) []removal.Worktree {
 	out := slices.Clone(ws)
 	slices.Reverse(out)
 	return out
+}
+
+// configAnswer is the answer of a configuration re-read that kept a
+// worktree: held when it named the key that keeps the repository (a program
+// key was found), could-not-check when the read itself failed.
+func configAnswer(key string) string {
+	if key != "" {
+		return clidoc.AnswerHeld
+	}
+	return clidoc.AnswerCouldNotCheck
+}
+
+// removeStepAnswer is the answer of a worktree removal step that stopped: a
+// stop the walk makes on what it found (a repository, a lock, another
+// filesystem) is held, and a step that failed (an open, a read or a removal)
+// could-not-check.
+func removeStepAnswer(err error) string {
+	var stop *removal.WalkStop
+	if errors.As(err, &stop) && !stop.Changed {
+		return clidoc.AnswerHeld
+	}
+	return clidoc.AnswerCouldNotCheck
 }
 
 // destroyWorktreeStop is the error that stops a destroy before worktree w

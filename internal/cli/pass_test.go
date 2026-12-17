@@ -845,7 +845,7 @@ func TestSettleStoredMappingScrubsTheChangedRecordLine(t *testing.T) {
 	if leaks := scrubLeaks(out, "abc123", "\x1b"); len(leaks) > 0 {
 		t.Fatalf("output %q carries %q", out, leaks)
 	}
-	if !strings.Contains(out, "niwa: kept test-ws-token=[redacted]: its session record changed") {
+	if !strings.Contains(out, "niwa: kept test-ws-token=[redacted]: held: its session record changed") {
 		t.Fatalf("output %q; want the changed-record line with the name scrubbed", out)
 	}
 }
