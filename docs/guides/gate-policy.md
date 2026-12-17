@@ -462,8 +462,8 @@ A session niwa didn't dispatch gets `none` when every operation in
 
 The release list names workflows by file or by display name, so the gate
 can only tell a CI workflow from a release workflow by reading the workflow
-from GitHub. `niwa gate hook` does that when the line names the workflow or
-the run exactly. It reads the workflow's file path and its own name (a run's
+from GitHub. `niwa gate hook` does that only for a bare `gh` command that
+names the workflow or the run exactly. It reads the workflow's file path and its own name (a run's
 title is its `run-name`, which a workflow can set to anything, so it isn't
 used) and decides from those. The forms it reads are:
 
@@ -499,29 +499,41 @@ A workflow given by number or display name (`gh workflow run 4242`,
 `gh workflow run Nightly`) isn't looked up: it stays unresolved, so only a
 session holding `cut-release` runs it.
 
-The line names the workflow or run exactly when an id is literal digits, a
-file name is literal, and the repository is known: a literal `-R`/`--repo`
-(`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner and repository in the
-REST path (with a literal `--hostname` if there is one), or, with neither,
-the repository of the directory gh would run in, as the gate tracks it
-through `cd`. A REST path's `{owner}/{repo}` is that directory's repository
-too. A line that writes a variable that can move gh to another repository
-or host isn't looked up, whether it exports it, prefixes a command with it,
-or only assigns it (`declare`, a `for` loop, `unset`, `read`, `let` and
-arithmetic like `((HOME=1))` included): an inherited variable reaches gh
-either way. Those are any `GH_` or `GIT_`
-variable (`GIT_DIR` picks the repository whose remotes gh reads, and
-`GIT_CONFIG_COUNT` with its keys can rewrite a remote through
-`url.<base>.insteadOf`), `HOME` and `XDG_CONFIG_HOME` (gh's config and its
-default host live under them, and git's own config under `HOME`). Nor is a
-line that runs `env` with any option rather than only `NAME=value` settings
-(GNU `env` takes a shortened long option such as `--ch=`), that runs a
-program switching user (`sudo`, `su`, `doas`, `runuser`, `pkexec` and the
-like, since another user has another `HOME`), that sources a file or uses a
-variable for the id, the file, the repository or the directory, or a full
-`https://` endpoint. Those
-keep the `unlisted-workflow` reason. Only the first re-run on a line is read
-exactly; a second one on the same line has no target and keeps its refusal.
+Only a line that is one bare `gh` command is looked up. That means:
+
+- the line is that one command, with no other command before or after it,
+  no pipe, no `&&` or `;`, no subshell, no `!` and no `&`;
+- its first word is `gh` as typed, with no prefix assignment
+  (`HOME=/x gh ...`), no wrapper (`env`, `sudo`, `exec`, `arch` and the
+  rest) and no backslash;
+- every word is a literal: plain text with no glob, `~`, brace expansion or
+  `$`, or text in single quotes or in double quotes with nothing expanded;
+- any redirect is a plain one to a literal file or fd, such as
+  `> out.txt 2>&1`, never one naming a variable (`{NAME}>`) and never a
+  here-document.
+
+A bare `gh` command runs in the directory the hook payload names, with the
+session's own environment, and that's what the lookup reads. Anything around
+it could move gh to another repository or host: an assignment to `HOME`, a
+`GH_` or `GIT_` variable or `XDG_CONFIG_HOME`, arithmetic that writes one, a
+`cd`, a wrapper that changes the directory, the user or the environment. So
+every other line keeps the `unlisted-workflow` refusal it had before the
+lookup, even where it's harmless: `cd sub && gh run rerun 123` and
+`gh run rerun 123 -R o/r; echo done` are both refused for a session that
+doesn't hold `cut-release`. Run the re-run as a command of its own to have it
+looked up.
+
+Within a bare command, the run or workflow is named exactly when an id is
+literal digits, a file name is literal, and the repository is known: a
+literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner
+and repository in the REST path (with a literal `--hostname` if there is
+one), or, with neither, the repository of the payload's directory. A REST
+path's `{owner}/{repo}` is that directory's repository too. A full
+`https://` endpoint isn't looked up.
+
+The gate also keeps its earlier checks behind that rule: a line that writes
+one of those variables, runs `env` with an option or runs a program that
+switches user drops the target even before the shape is checked.
 
 The lookup runs only when it could change the verdict. The gate decides the
 line as it stands, with every target read as CI, and with every target read
