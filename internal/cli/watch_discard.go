@@ -434,9 +434,8 @@ func (d *discarder) report(source string) {
 		for i, p := range d.writable {
 			paths[i] = removal.ShellWord(removal.StripControls(removal.StripBidi(p)))
 		}
-		fmt.Fprintf(d.out, "niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, "+
-			"and a Claude Code daemon running under umask 0002 creates them that way. "+
+		fmt.Fprintf(d.out, "niwa watch: %s "+
 			"If nobody else has written to them, run chmod go-w %s (not recursive) and run niwa watch discard --source %s again\n",
-			strings.Join(paths, " "), source)
+			removal.WritableWhy, strings.Join(paths, " "), source)
 	}
 }

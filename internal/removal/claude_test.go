@@ -402,9 +402,17 @@ func TestVetJobDirChecksAConfigDirectoryOutsideTheHomeFromItsOwnRoot(t *testing.
 }
 
 func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
-	for _, mode := range []os.FileMode{0o720, 0o702, 0o777} {
+	// A write bit passes when no other account can reach the directory, so
+	// the directories on the way are open to search here, and the bits are
+	// others' (no group test can pass them) or a group that isn't private.
+	for _, mode := range []os.FileMode{0o757, 0o777, 0o775} {
 		for _, level := range []string{"jobs root", "job directory"} {
 			f := newVetFixture(t)
+			for _, d := range []string{filepath.Join(f.home, ".claude"), f.jobs} {
+				if err := os.Chmod(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
 			at := f.jobs
 			if level == "job directory" {
 				at = f.jobDir
@@ -412,7 +420,9 @@ func TestVetJobDirRefusesGroupOrOtherWrite(t *testing.T) {
 			if err := os.Chmod(at, mode); err != nil {
 				t.Fatal(err)
 			}
-			ve := vetErr(t, VetJobDir(context.Background(), f.jobs, f.home, f.id, f.id))
+			v := defaultJobDirVet()
+			v.groupIsPrivate = func(uint32) (bool, error) { return false, nil }
+			ve := vetErr(t, v.run(context.Background(), f.jobs, f.home, f.id, f.id))
 			if ve.Path != at || !strings.Contains(ve.Reason, "writable by group or others") {
 				t.Errorf("%s at mode %o: vet named %q (%s)", level, mode, ve.Path, ve.Reason)
 			}

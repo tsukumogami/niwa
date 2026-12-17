@@ -529,7 +529,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// it guards lies outside the instance. --keep-session passes no session.
 	if !destroyKeepSession {
 		if err := vetDestroySessions(ctx, cc, workspaceRoot, []string{instanceDir}, listSessions); err != nil {
-			return withAnswer(destroyVetRefusal(err), clidoc.AnswerHeld)
+			return withAnswer(destroyVetRefusal(err), vetAnswer(err))
 		}
 	}
 
@@ -1021,7 +1021,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	// failure on any stops the whole destroy with nothing removed.
 	if !destroyKeepSession {
 		if err := vetDestroySessions(ctx, cc, workspaceRoot, instances, listSessions); err != nil {
-			return destroyVetRefusal(err)
+			return withAnswer(destroyVetRefusal(err), vetAnswer(err))
 		}
 	}
 

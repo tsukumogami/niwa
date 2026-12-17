@@ -63,9 +63,23 @@ const (
 
 // HeadPR is a forge's answer for one head branch. Number is the pull request
 // the state refers to (0 for HeadPRNone).
+//
+// Fork is set when the branch lives in a fork and the answer comes from the
+// parent repository's pull requests. An open pull request then keeps the
+// branch only when its head holds the local commits, which the forge can't
+// judge: it lists the open pull requests' heads in Open, and the scan
+// compares them with the tip.
 type HeadPR struct {
 	State  HeadPRState
 	Number int
+	Fork   bool
+	Open   []OpenPull
+}
+
+// OpenPull is an open pull request and the commit its head is at.
+type OpenPull struct {
+	Number  int
+	HeadSHA string
 }
 
 // Forge looks up pull requests by head branch. Implementations talk to a
@@ -444,7 +458,7 @@ func judgeTip(ctx context.Context, dir, tip, branch, upstream string, remotes []
 	unverified := false
 	homes := liveHomes(cfg, dir, tip, branch, upstream, remotes)
 	for _, h := range homes {
-		res := vouch(ctx, h, cfg)
+		res := vouch(ctx, h, dir, tip, cfg)
 		if res.durable {
 			return branchVerdict{durable: true}
 		}
@@ -550,8 +564,9 @@ type vouchResult struct {
 }
 
 // vouch asks the forge whether a live remote branch will survive: it will when
-// no merged or closed PR has the branch as its head.
-func vouch(ctx context.Context, h liveHome, cfg scanConfig) vouchResult {
+// no merged or closed PR has the branch as its head. For a branch in a fork,
+// an open PR in the parent keeps it only when its head is, or contains, tip.
+func vouch(ctx context.Context, h liveHome, dir, tip string, cfg scanConfig) vouchResult {
 	label := h.remote.name + "/" + h.branch
 	unknown := func(format string, a ...any) vouchResult {
 		return vouchResult{unverified: true, note: fmt.Sprintf(format, a...)}
@@ -570,8 +585,13 @@ func vouch(ctx context.Context, h liveHome, cfg scanConfig) vouchResult {
 		return unknown("pushed to %s, but checking its PR state on GitHub failed: %s", label, oneLine(err))
 	}
 	switch pr.State {
-	case HeadPRNone, HeadPROpen:
+	case HeadPRNone:
 		return vouchResult{durable: true}
+	case HeadPROpen:
+		if !pr.Fork {
+			return vouchResult{durable: true}
+		}
+		return vouchForkOpen(h, dir, tip, label, pr, cfg)
 	case HeadPRMerged:
 		return vouchResult{note: fmt.Sprintf("its PR #%d merged, so %s is due for deletion, and these commits aren't in what merged", pr.Number, label)}
 	case HeadPRClosed:
@@ -579,6 +599,38 @@ func vouch(ctx context.Context, h liveHome, cfg scanConfig) vouchResult {
 	default:
 		return unknown("pushed to %s, but GitHub gave no usable PR state", label)
 	}
+}
+
+// vouchForkOpen judges the open pull requests a fork's branch has in its
+// parent. The branch survives while one of them has a head that is tip or
+// contains it: the live branch holds tip, so a pull request at the live
+// branch's own commit does, and one at another commit does when tip is its
+// ancestor. A head this clone doesn't have can't be compared, which is a check
+// that couldn't run; when every head is here and none holds tip, the commits
+// were never proposed.
+func vouchForkOpen(h liveHome, dir, tip, label string, pr HeadPR, cfg scanConfig) vouchResult {
+	live := h.remote.heads[h.branch]
+	missing := 0
+	for _, p := range pr.Open {
+		if p.HeadSHA == "" {
+			missing++
+			continue
+		}
+		if live != "" && strings.EqualFold(p.HeadSHA, live) {
+			return vouchResult{durable: true}
+		}
+		if !hasCommit(cfg, dir, p.HeadSHA) {
+			missing++
+			continue
+		}
+		if isAncestor(cfg, dir, tip, p.HeadSHA) {
+			return vouchResult{durable: true}
+		}
+	}
+	if missing > 0 {
+		return vouchResult{unverified: true, note: fmt.Sprintf("pushed to %s, but whether its open PR #%d holds these commits couldn't be checked: that PR's head isn't in this clone", label, pr.Number)}
+	}
+	return vouchResult{note: fmt.Sprintf("its open PR #%d doesn't contain these commits, so nothing keeps them on %s", pr.Number, label)}
 }
 
 // whyNoHome explains a tip that no live remote branch holds. final is true

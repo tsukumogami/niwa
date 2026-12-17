@@ -334,6 +334,7 @@ func TestPassMarked_AGateRefusalHoldsThenTheNextPassReaps(t *testing.T) {
 func TestPassMarked_AFailingVetIsADisagreement(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	dir := filepath.Join(f.jobsDir, passSessionID[:8])
+	openChainAbove(t, dir)
 	if err := os.Chmod(dir, 0o777); err != nil {
 		t.Fatal(err)
 	}

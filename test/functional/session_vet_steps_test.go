@@ -355,7 +355,16 @@ func theJobDirectoryIsGroupWritable(ctx context.Context, sessionID string) (cont
 	if err != nil {
 		return ctx, err
 	}
-	if err := os.Chmod(jobDirOf(s, sessionID), 0o775); err != nil {
+	// The vet accepts a write bit on a directory no other account can reach,
+	// and ~/.claude is mode 700, so the directories on the way are opened
+	// first. The job directory is then writable by others too, which no
+	// group test can pass, whatever group the host's account is in.
+	for _, d := range []string{filepath.Join(s.homeDir, ".claude"), filepath.Join(s.homeDir, ".claude", "jobs")} {
+		if err := os.Chmod(d, 0o755); err != nil {
+			return ctx, err
+		}
+	}
+	if err := os.Chmod(jobDirOf(s, sessionID), 0o777); err != nil {
 		return ctx, err
 	}
 	if vs.outside != "" {

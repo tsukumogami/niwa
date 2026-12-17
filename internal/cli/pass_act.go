@@ -533,14 +533,17 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// disagree keeps a marked unit for a step that refused the reap, with
 	// the instance at its own path, and records the refusal against the
 	// mark, which stays valid.
+	disagreeAs := func(answer string, d removal.Disagreement) unitTake {
+		r := keepAs(answer, disagreementReason(d))
+		r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, d)
+		return r
+	}
 	disagree := func(d removal.Disagreement) unitTake {
 		answer := clidoc.AnswerHeld
 		if d.Step == markStepGate {
 			answer = gateAnswerOf(steps.gate)
 		}
-		r := keepAs(answer, disagreementReason(d))
-		r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, d)
-		return r
+		return disagreeAs(answer, d)
 	}
 
 	// The gate: the workspace's pre-removal command gets the last word on
@@ -584,9 +587,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// stopped sessions are the ones the reap removes, each vetted now.
 	var chosen []claudeSessionRow
 	if marked {
-		rows, reason, d := a.markedRemovals(t)
+		rows, reason, d, vetAns := a.markedRemovals(t)
 		if d != nil {
-			return disagree(*d)
+			return disagreeAs(vetAns, *d)
 		}
 		if reason != "" {
 			return keep(reason)

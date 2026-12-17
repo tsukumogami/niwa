@@ -696,7 +696,10 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.removeEntry {
 		row := claudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
 		if err := cleanupVetFunc(ctx, cc, []claudeSessionRow{row}); err != nil {
-			return refuse(retaskStateUnknown, "%s, so claude rm %s can't run; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
+			// A vet that couldn't finish is state-unknown; one that found
+			// something is held, whatever word the reason carries.
+			_, refusal := refuse(retaskStateUnknown, "%s, so claude rm %s can't run; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
+			return cleanupResult{}, withAnswer(refusal, vetAnswer(err))
 		}
 	}
 
