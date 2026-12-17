@@ -632,10 +632,11 @@ worktree is put back and the journal removed before anything else happens:
 - The entry kept and every worktree back: `cleanup-incomplete` with the agent
   entry `failed` and the instance and session record `not-attempted`. The
   `detail` says the worktrees are back in place and whether the retry ran,
-  why it didn't (nothing to make writable, the time limit, or the job
-  directory's vet or walk failing, that error scrubbed and cut to 400 bytes),
-  and names `niwa cleanup <short id>` to run again. Neither Claude Code's
-  output nor its error is quoted.
+  or why it didn't: nothing to make writable, the time limit, or the job
+  directory's vet or walk failing, including a walk that found only
+  directories their owner can't open, that error scrubbed and cut to 400
+  bytes. It names `niwa cleanup <short id>` to run again. Neither Claude
+  Code's output nor its error is quoted.
 - A worktree that can't be put back: `cleanup-incomplete`, and nothing more
   is removed. The `detail` names each such worktree's moved-aside path and its
   original path (at most eight, with a count of the rest), and the journal

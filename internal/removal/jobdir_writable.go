@@ -3,6 +3,7 @@ package removal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"syscall"
@@ -30,7 +31,8 @@ const maxWritableDepth = 64
 // it is the directory the parent's listing named. It never follows a
 // symbolic link, changes no file, link or other entry, adds no bit but the
 // owner's write bit, and leaves alone a directory owned by another uid, on
-// another device, or that can't be opened (one with no owner read bit). A
+// another device, or that can't be opened (one with no owner read bit);
+// when such directories were all it found, that is the error. A
 // directory that changes while it is read stops the walk with an error;
 // what was already changed stays changed, which is safe, since claude rm
 // deletes the whole job directory and no bit beyond the owner's is added.
@@ -69,6 +71,9 @@ func OwnerWritableJobDir(ctx context.Context, jobsRoot, home, id, rmID string) (
 	if err := w.walk(fd, ".", 0); err != nil {
 		return w.changed, err
 	}
+	if w.changed == 0 && w.unread > 0 {
+		return 0, fmt.Errorf("%d of its directories can't be opened by their owner, so they were left as they are", w.unread)
+	}
 	return w.changed, nil
 }
 
@@ -85,6 +90,9 @@ type writableWalk struct {
 	uid     uint32
 	dev     uint64
 	changed int
+	// unread counts the directories the walk couldn't open (no owner read
+	// bit) and so left as they were.
+	unread int
 }
 
 // fix adds the owner's write bit to the directory open at fd, which st
@@ -130,6 +138,7 @@ func (w *writableWalk) walk(fd int, rel string, depth int) error {
 		})
 		if err != nil {
 			if errors.Is(err, unix.EACCES) {
+				w.unread++
 				continue
 			}
 			return changed(child)

@@ -192,6 +192,8 @@ func TestCleanupNestedWorktreeWithUnpushedWorkIsRefusedUnlessDiscarded(t *testin
 		t.Errorf("Claude Code's removal ran for %v before the refusal", f.rms)
 	}
 	assertCleanupPath(t, nested, true)
+	assertCleanupPath(t, wt, true)
+	assertCleanupPath(t, asideJournalPath(f.inst), false)
 
 	if _, _, err := f.run(t, "--json", "--discard-unpushed", tgtAlpha.sessionID); err != nil {
 		var wr *workerRefusal
@@ -314,5 +316,32 @@ func TestCleanupDoesNotRetryWhenNothingWasMadeWritable(t *testing.T) {
 	}
 	if strings.Contains(doc.Detail, "after a retry") || !strings.Contains(doc.Detail, "wasn't retried") {
 		t.Errorf("refusal %q doesn't say the removal wasn't retried", doc.Detail)
+	}
+}
+
+// A branch with no upstream whose commits are all on the default branch
+// holds nothing a person would lose, so the nested worktree on it doesn't
+// stop cleanup.
+func TestCleanupRemovesANestedWorktreeOnABranchWithNoUpstreamAlreadyOnMain(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	wt := cleanupNiwaWorktree(t, f.inst, "app-1a2b")
+	nested := cleanupNestedClaudeWorktree(t, f.inst, wt, "issue-5", false)
+	measuredClaudeRm(f, nested)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	if err != nil {
+		var wr *workerRefusal
+		if errors.As(err, &wr) {
+			t.Fatalf("cleanup refused %s: %s", wr.State, wr.Detail)
+		}
+		t.Fatalf("cleanup: %v", err)
+	}
+	got := cleanupOutcomes(decodeCleanupDoc(t, out).Records)
+	if got[cleanupRecordInstance] != cleanupRemoved {
+		t.Errorf("record %s = %q, want removed", cleanupRecordInstance, got[cleanupRecordInstance])
+	}
+	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the instance directory is still there: %v", err)
 	}
 }

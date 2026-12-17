@@ -144,3 +144,26 @@ func TestOwnerWritableWalkNeverFollowsALink(t *testing.T) {
 		t.Errorf("the file a link names outside has mode %o, want 0400 kept", got)
 	}
 }
+
+// A directory its owner can't open (no read bit) can't be walked without
+// following a link, so it is left as it is; when that is all the pass found,
+// it says so rather than reporting nothing to do.
+func TestOwnerWritableJobDirNamesDirectoriesItCouldNotOpen(t *testing.T) {
+	f := newVetFixture(t)
+	closed := filepath.Join(f.jobDir, "tmp", "closed")
+	if err := os.MkdirAll(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+
+	n, err := OwnerWritableJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
+	if err == nil || n != 0 {
+		t.Fatalf("OwnerWritableJobDir = %d, %v; want 0 and an error naming the unopened directory", n, err)
+	}
+	if got := modeOf(t, closed); got != 0o300 {
+		t.Errorf("unopened directory mode %o, want 300 kept", got)
+	}
+}
