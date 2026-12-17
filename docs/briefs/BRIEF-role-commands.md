@@ -85,8 +85,8 @@ the owner answers. With the owner's machine setting naming a correspondent role
 for that instance, the session runs the exact command lines the role lists
 without asking, and still gets asked for anything else, including a pulling
 apply or adding a new marketplace. If re-applying turns out to need more than a
-role can safely carry, the owner gives the correspondent a grant for it instead
-of answering each apply by hand.
+role can safely carry, re-applying stays a prompt the owner answers until it can
+be made safe.
 
 ### Release session follows up on CI
 
@@ -142,8 +142,8 @@ holds.
 - The case for whether a role may carry a workspace re-apply that pulls no new
   config, or whether re-applying stays behind a per-dispatch grant. A role may
   carry it only if it re-applies nothing but config already on disk, which
-  changes only through reviewed merges; otherwise the host correspondent gets a
-  grant for it.
+  changes only through reviewed merges; otherwise re-applying stays behind a
+  per-dispatch grant or a person's answer.
 
 **Out of scope:**
 
