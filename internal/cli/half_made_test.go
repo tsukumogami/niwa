@@ -105,7 +105,7 @@ func TestMarkBeingMade(t *testing.T) {
 		"free":     workspace.ListStateHalfMade,
 		"held":     workspace.ListStateBeingMade,
 		"ready":    "",
-		"removing": workspace.ListStateHalfRemoved,
+		"removing": "",
 	}
 	for _, r := range records {
 		if r.State != want[r.Name] {
@@ -124,10 +124,9 @@ func TestMarkBeingMade(t *testing.T) {
 
 func TestListStateLabel(t *testing.T) {
 	for state, want := range map[string]string{
-		"":                             "",
-		workspace.ListStateHalfMade:    " (half-made)",
-		workspace.ListStateBeingMade:   " (being made)",
-		workspace.ListStateHalfRemoved: " (half-removed)",
+		"":                           "",
+		workspace.ListStateHalfMade:  " (half-made)",
+		workspace.ListStateBeingMade: " (being made)",
 	} {
 		if got := listStateLabel(state); got != want {
 			t.Errorf("listStateLabel(%q) = %q, want %q", state, got, want)
@@ -162,6 +161,24 @@ func TestRunDestroy_HalfMadeInstanceWithNothingAtRiskDestroys(t *testing.T) {
 
 	if err, stderr := runDestroyQuiet(t, []string{"alpha"}); err != nil {
 		t.Fatalf("destroy refused a clean half-made instance: %v\nstderr: %s", err, stderr)
+	}
+	if _, err := os.Stat(inst); !os.IsNotExist(err) {
+		t.Errorf("instance should be removed; Stat err = %v", err)
+	}
+}
+
+// A temp file a killed marker write left in .niwa/ never holds an instance:
+// niwa destroy removes it with the rest.
+func TestRunDestroy_InstanceWithAStaleStateTempDestroys(t *testing.T) {
+	inst, _, _ := noUpstreamFixture(t)
+	setLifecycle(t, inst, workspace.LifecycleProvisioning)
+	tmp := filepath.Join(inst, workspace.StateDir, workspace.StateTempPrefix+"killed")
+	if err := os.WriteFile(tmp, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err, stderr := runDestroyQuiet(t, []string{"alpha"}); err != nil {
+		t.Fatalf("destroy refused an instance holding only a stale temp file: %v\nstderr: %s", err, stderr)
 	}
 	if _, err := os.Stat(inst); !os.IsNotExist(err) {
 		t.Errorf("instance should be removed; Stat err = %v", err)

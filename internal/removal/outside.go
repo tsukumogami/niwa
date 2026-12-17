@@ -18,8 +18,8 @@ import (
 
 // stateTempPrefix starts the name of the temp file the instance marker is
 // written through before it is renamed over instance.json
-// (workspace.StateTempPrefix; this package can't import workspace, so the
-// two are kept equal by hand and by a test in internal/cli). A temp file a kill left behind is niwa's own, so it never holds an
+// (workspace.StateTempPrefix; this package can't import workspace, so each
+// package's tests pin the same literal). A temp file a kill left behind is niwa's own, so it never holds an
 // instance on "files outside every repository".
 const stateTempPrefix = "instance.json.tmp-"
 

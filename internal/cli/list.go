@@ -33,13 +33,12 @@ const (
 	acceptsSessionMessagesMarker = " (accepts session messages)"
 )
 
-// The labels the human output ends an instance's name with when its create or
-// a removal didn't finish. They come last, after the markers above, so those
+// The labels the human output ends an instance's name with when its create
+// didn't finish. They come last, after the markers above, so those
 // keep their place. A ready instance has none.
 const (
-	halfMadeLabel    = " (half-made)"
-	beingMadeLabel   = " (being made)"
-	halfRemovedLabel = " (half-removed)"
+	halfMadeLabel  = " (half-made)"
+	beingMadeLabel = " (being made)"
 )
 
 var listCmd = &cobra.Command{
@@ -94,8 +93,7 @@ output and carries state "half-made" with --json: the create that began it was
 stopped, and "niwa destroy <name>" removes it under the same keep rules as any
 instance (a clone holding a commit nothing else holds keeps it). While that
 create is still running the label is "(being made)" and the state "being-made".
-An instance whose removal began and stopped is labeled "(half-removed)", state
-"half-removed". An instance that is neither carries no label and no state key.`,
+An instance that is neither carries no label and no state key.`,
 	Args: cobra.NoArgs,
 	RunE: runList,
 }
@@ -194,8 +192,6 @@ func listStateLabel(state string) string {
 		return halfMadeLabel
 	case workspace.ListStateBeingMade:
 		return beingMadeLabel
-	case workspace.ListStateHalfRemoved:
-		return halfRemovedLabel
 	}
 	return ""
 }

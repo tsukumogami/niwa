@@ -153,7 +153,7 @@ func TestRunApply_CascadeSkipsAnInstanceThatIsNotReady(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the cascade failed on a half-removed instance: %v", err)
 	}
-	if !strings.Contains(stderr, "warning: skipped ") && strings.Contains(stderr, "inst-1: instance inst-1 is half-removed") {
+	if !strings.Contains(stderr, "warning: skipped ") || !strings.Contains(stderr, "inst-1: instance inst-1 is half-removed") {
 		t.Errorf("no skip warning for the half-removed instance:\n%s", stderr)
 	}
 	if st, err := workspace.LoadState(second); err != nil || st.LastApplied.IsZero() {
@@ -175,5 +175,45 @@ func TestApplyInstanceGuarded_MissingDirectoryFailsWithoutRecreatingIt(t *testin
 	}
 	if _, statErr := os.Stat(gone); statErr == nil {
 		t.Errorf("the directory was recreated")
+	}
+}
+
+// restoreStateAfter puts the instance's marker back when the test ends, for a
+// test whose cases share one instance.
+func restoreStateAfter(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, ".niwa", "instance.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(path, data, 0o644) })
+}
+
+// A create of a name whose instance lock is held waits, then refuses with the
+// busy message, and the directory it would have built doesn't appear.
+func TestRunCreate_RefusesAHeldLockAndWritesNothing(t *testing.T) {
+	shortLockWait(t, 100*time.Millisecond)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root, _ := setupRootScopeFixture(t)
+	target := filepath.Join(root, "cascade-ws+held")
+	hold, err := takeInstanceLock(target, "removal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold()
+
+	savedName := createName
+	createName = "held"
+	t.Cleanup(func() { createName = savedName })
+	t.Chdir(root)
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	err = runCreate(cmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("runCreate err = %v, want a busy refusal", err)
+	}
+	if _, statErr := os.Stat(target); statErr == nil {
+		t.Errorf("the refused create left %s behind", target)
 	}
 }

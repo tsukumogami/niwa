@@ -261,8 +261,6 @@ const (
 	// held: a create is running. The list command sets it; the workspace
 	// package can't take the lock.
 	ListStateBeingMade = "being-made"
-	// ListStateHalfRemoved is a removing marker: a removal began.
-	ListStateHalfRemoved = "half-removed"
 )
 
 // EffectiveLifecycle is the lifecycle the state records, with the empty value
@@ -286,9 +284,9 @@ func listStateFor(lifecycle string) string {
 	switch lifecycle {
 	case LifecycleProvisioning:
 		return ListStateHalfMade
-	case LifecycleRemoving:
-		return ListStateHalfRemoved
 	}
+	// A removing marker has no list state yet: nothing writes one until
+	// removal is made retryable, which adds its own.
 	return ""
 }
 
@@ -611,7 +609,7 @@ func DiscoverInstance(startPath string) (string, error) {
 // Repos may be empty or short) or removing is listed like any other, so a
 // leftover is never hidden. What each caller does with one:
 //
-//   - list: shows it with a state label (half-made, being-made, half-removed).
+//   - list: shows it with a state label (half-made, being-made).
 //   - apply and workspace retry: the command takes the instance lock and
 //     refuses a marker that isn't ready; a cascade apply skips it with a
 //     warning.
@@ -738,8 +736,7 @@ type InstanceRecord struct {
 	// has recorded.
 	Unit json.RawMessage `json:"unit,omitempty"`
 	// State is where a create or a removal stopped: ListStateHalfMade for a
-	// provisioning marker, ListStateHalfRemoved for a removing one.
-	// EnumerateInstanceRecords sets those two from the marker; the list
+	// provisioning marker. EnumerateInstanceRecords sets it from the marker; the list
 	// command turns a half-made record whose instance lock is held into
 	// ListStateBeingMade. omitempty keeps the key off a ready instance, so
 	// its record is the one it was before the field existed.

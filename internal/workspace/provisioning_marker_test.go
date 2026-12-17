@@ -210,3 +210,35 @@ func TestLifecycleCompatibility(t *testing.T) {
 		t.Errorf("a reader without the field fails on the marker: %+v, %v", older, err)
 	}
 }
+
+// The prefix of the marker's temp files is the literal internal/removal
+// matches as niwa's own; its test pins the same one.
+func TestStateTempPrefixLiteral(t *testing.T) {
+	if StateTempPrefix != "instance.json.tmp-" {
+		t.Errorf("StateTempPrefix = %q, want instance.json.tmp-", StateTempPrefix)
+	}
+}
+
+// A create killed inside the final ready save (after the temp file is
+// written, before the rename) leaves the provisioning marker whole, and the
+// instance lists as half-made.
+func TestCreateWith_KilledInsideTheReadySaveListsHalfMade(t *testing.T) {
+	h := newSetupVerdictHarness(t, []string{"alpha"}, nil)
+	orig := saveStateBeforeRename
+	saveStateBeforeRename = func(tmp string) error {
+		data, err := os.ReadFile(tmp)
+		if err == nil && strings.Contains(string(data), `"lifecycle": "ready"`) {
+			return errSimulatedKill
+		}
+		return nil
+	}
+	t.Cleanup(func() { saveStateBeforeRename = orig })
+
+	_, err := h.applier.CreateWith(context.Background(), h.cfg, h.niwaDir, h.workspaceRoot, h.instanceName, CreateOptions{})
+	if !errors.Is(err, errSimulatedKill) {
+		t.Fatalf("CreateWith err = %v, want the simulated kill", err)
+	}
+	if state, ok := listedState(t, h.workspaceRoot, h.instanceName); !ok || state != ListStateHalfMade {
+		t.Errorf("listed = %v, state = %q; want half-made", ok, state)
+	}
+}

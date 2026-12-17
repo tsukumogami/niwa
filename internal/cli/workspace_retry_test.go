@@ -275,6 +275,14 @@ func TestWorkspaceRetryRefusals(t *testing.T) {
 			}
 			t.Cleanup(func() { tryInstanceLockFunc = orig })
 		}},
+		{name: "a half-made instance", args: []string{"--workspace", folder, "acme", "missing"}, reason: clidoc.ReasonInstanceLocked, setup: func(t *testing.T) {
+			restoreStateAfter(t, instancePath)
+			setLifecycle(t, instancePath, workspace.LifecycleProvisioning)
+		}},
+		{name: "a half-removed instance", args: []string{"--workspace", folder, "acme", "missing"}, reason: clidoc.ReasonInstanceLocked, setup: func(t *testing.T) {
+			restoreStateAfter(t, instancePath)
+			setLifecycle(t, instancePath, workspace.LifecycleRemoving)
+		}},
 		{name: "an unregistered workspace", args: []string{"--workspace", "nowhere", "acme", "missing"}, reason: clidoc.ReasonWorkspaceUnknown},
 		{name: "outside any workspace", args: []string{"acme", "missing"}, reason: clidoc.ReasonNotInWorkspace, setup: func(t *testing.T) {
 			t.Chdir(outside)
