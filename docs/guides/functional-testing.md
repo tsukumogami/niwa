@@ -27,6 +27,29 @@ make test-functional-critical # only @critical scenarios (faster)
 Both targets build the binary first. Set `NIWA_TEST_BINARY` and
 `NIWA_TEST_TAGS` to run the suite directly with `go test` if needed.
 
+Two tests run the niwa binary: `TestFeatures` and
+`TestDispatchAuthorityRefusalExitsNonZeroDirect`. With `NIWA_TEST_BINARY`
+unset they can't run a scenario, and what they do depends on where they run.
+When `CI` or `GITHUB_ACTIONS` is set they fail with `no functional scenario
+ran`, naming `make test-functional`, so a CI command can't pass as though the
+suite had run. Anywhere else they skip with `functional suite not run:
+NIWA_TEST_BINARY unset`, so `go test ./...` on a developer machine stays green
+and `go test -v` says plainly that the suite didn't run. There's no variable
+that turns the CI failure off.
+
+A CI command that runs the package without the binary leaves the two tests
+out by name and echoes the not-run line itself, since `go test` hides a
+passing package's output:
+
+```
+go test -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./...
+```
+
+The Linux and macOS unit steps in `.github/workflows/test.yml` and the unit
+step of `make test-authority` do this; the functional jobs run the two tests
+with the binary. A new test that runs the binary should get it through
+`functionalBinary(t)` and be added to those `-skip` patterns.
+
 ## Structure
 
 ```

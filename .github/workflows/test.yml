@@ -189,11 +189,17 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends zsh
 
+      # The two tests that run the niwa binary fail under CI without it, so
+      # this command leaves them out by name; the Functional tests step below
+      # runs them with the binary. The echo puts the not-run line in the log,
+      # since go test hides a passing package's output.
       - name: Test (sentinel HOME)
         if: matrix.os == 'ubuntu-latest'
         env:
           NIWA_SHELLOPS_REQUIRE_SHELLS: '1'
-        run: umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m ./...
+        run: |
+          echo "functional suite not run: covered by the functional job"
+          umask 0002 && HOME="$SENTINEL_HOME" XDG_STATE_HOME="$SENTINEL_STATE" XDG_CONFIG_HOME="$SENTINEL_CONFIG" go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' ./...
 
       # Record what the checkout looks like before the functional suite runs, so
       # the check after it can prove the suite left it alone. rev-parse rather
@@ -453,7 +459,10 @@ jobs:
             total=$(wc -l < "$RUNNER_TEMP/pkgs-all.txt" | tr -d ' ')
             count=$(wc -l < "$RUNNER_TEMP/pkgs-mine.txt" | tr -d ' ')
             echo "this shard runs $count of $total packages (all but $cli_pkg)"
-            xargs go test -race -timeout 20m < "$RUNNER_TEMP/pkgs-mine.txt"
+            # The binary tests fail under CI without the niwa binary; the
+            # macOS functional shards run them with it.
+            echo "functional suite not run: covered by the functional job"
+            xargs go test -race -timeout 20m -skip '^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$' < "$RUNNER_TEMP/pkgs-mine.txt"
           fi
 
   # The functional suite on macOS, in four shards, under the same sentinels,

@@ -282,14 +282,32 @@ func setState(ctx context.Context, s *testState) context.Context {
 	return context.WithValue(ctx, stateKey, s)
 }
 
-// TestFeatures is the godog entry point. It's skipped when NIWA_TEST_BINARY
-// isn't set so plain `go test ./...` doesn't try to invoke a missing binary;
-// the Makefile's test-functional target sets NIWA_TEST_BINARY after building.
-func TestFeatures(t *testing.T) {
+// functionalBinary returns NIWA_TEST_BINARY for a test that runs the niwa
+// binary. With it unset, the test can't run a scenario: under CI (CI or
+// GITHUB_ACTIONS set) that fails the test, so a CI command that runs the
+// package without the binary can't pass as if the suite had run; elsewhere
+// the test skips with a line saying the suite didn't run, so a developer's
+// `go test ./...` stays green without hiding it. The CI unit commands and
+// make test-authority's unit step leave the binary tests out by name with
+// -skip, since the functional jobs run them with the binary.
+func functionalBinary(t *testing.T) string {
+	t.Helper()
 	binPath := os.Getenv("NIWA_TEST_BINARY")
-	if binPath == "" {
-		t.Skip("NIWA_TEST_BINARY not set; run via 'make test-functional'")
+	if binPath != "" {
+		return binPath
 	}
+	if runningInCI() {
+		t.Fatal("no functional scenario ran: NIWA_TEST_BINARY unset; run the suite with 'make test-functional'")
+	}
+	t.Skip("functional suite not run: NIWA_TEST_BINARY unset")
+	return ""
+}
+
+// TestFeatures is the godog entry point. Without NIWA_TEST_BINARY it fails
+// under CI and skips elsewhere (functionalBinary); the Makefile's
+// test-functional target sets NIWA_TEST_BINARY after building.
+func TestFeatures(t *testing.T) {
+	binPath := functionalBinary(t)
 
 	absBin, err := filepath.Abs(binPath)
 	if err != nil {
