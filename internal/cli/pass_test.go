@@ -451,7 +451,7 @@ func TestPassVerdictOnlyMarksAUnitWhoseLockIsHeldNotReached(t *testing.T) {
 	if len(res.Verdicts) != 1 || res.Verdicts[0].Reached {
 		t.Fatalf("verdicts %+v; want the unit listed, not reached", res.Verdicts)
 	}
-	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: another niwa command") {
+	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: another niwa command") {
 		t.Errorf("output %q; want the held lock named", f.stderr.String())
 	}
 }
@@ -635,7 +635,7 @@ func TestPass_ReclaimedAndReapingWarningLinesAreScrubbed(t *testing.T) {
 	// A removal that fails keeps the unit with a kept line; the instance is
 	// renamed back under its own name.
 	kept := f.stderr.String()
-	if !strings.Contains(kept, "niwa: kept test-ws-pass: removing it failed: ") || strings.Contains(kept+stderr, "hunter2") || strings.Contains(kept+stderr, "\x1b") {
+	if !strings.Contains(kept, "niwa: kept test-ws-pass: held: removing it failed: ") || strings.Contains(kept+stderr, "hunter2") || strings.Contains(kept+stderr, "\x1b") {
 		t.Fatalf("kept line %q (stderr %q); want it printed with the userinfo and escape gone", kept, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
@@ -810,7 +810,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		reportInstanceLockKept(&out, "/ws/test-ws-held", err)
-		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": " + instanceLockReason(err) + "\n"
+		want := "niwa: kept " + sanitizeRemovalGateText("test-ws-held", 80) + ": could not check: " + instanceLockReason(err) + "\n"
 		if out.String() != want {
 			t.Errorf("kept line %q, want %q", out.String(), want)
 		}
@@ -824,7 +824,7 @@ func TestReportInstanceLockKeptScrubsTheNameAndTheReason(t *testing.T) {
 	if leaks := scrubLeaks(line, "abc123", "hunter2", token, "u:pa55", "\x1b", "title"); len(leaks) > 0 {
 		t.Fatalf("kept line %q carries %q", line, leaks)
 	}
-	if !strings.HasPrefix(line, "niwa: kept test-ws-token=[redacted]: another niwa command is acting on it") ||
+	if !strings.HasPrefix(line, "niwa: kept test-ws-token=[redacted]: could not check: another niwa command is acting on it") ||
 		!strings.Contains(line, "niwa retask (pid 4242)") || !strings.HasSuffix(line, "\n") || strings.Count(line, "\n") != 1 {
 		t.Fatalf("kept line %q; want the name and the holder kept around what was scrubbed", line)
 	}

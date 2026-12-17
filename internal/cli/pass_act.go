@@ -352,8 +352,10 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	if !a.lockHeld {
 		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 		if err != nil {
-			reportInstanceLockKept(reapStderr, t.InstancePath, err)
+			// The pass prints the line with its other kept lines, from
+			// out.kept, so the count includes the unit.
 			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
+			out.kept = []keptUnit{{Name: name, Reason: instanceLockReason(err), Class: clidoc.AnswerCouldNotCheck}}
 			if a.verdictOnly {
 				out.judged = &unitVerdict{Name: name}
 			}
@@ -494,10 +496,13 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 // (keptByRule) both report through it, so they print the same lines.
 func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 	first, _ := v.First()
-	kept := []keptUnit{{Name: name, Check: first}}
+	// Every line of a unit starts with the unit's answer, so the lines and
+	// reap's count agree on it.
+	class := verdictAnswer(v)
+	kept := []keptUnit{{Name: name, Check: first, Class: class}}
 	for i, c := range v.Checks {
 		if i > 0 && c.Name == removal.CheckHold {
-			kept = append(kept, keptUnit{Name: name, Check: c})
+			kept = append(kept, keptUnit{Name: name, Check: c, Class: class})
 		}
 	}
 	return kept
@@ -517,16 +522,23 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // takes the record back, so the log shows no removal that didn't happen.
 func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
-	keep := func(reason string) unitTake {
-		out.outcome.Kind, out.outcome.Reason = outcomeKept, reason
-		out.kept = []keptUnit{{Name: unit.Name, Reason: reason}}
+	// keepAs keeps the unit for an acting step's refusal, with the answer
+	// the step gives: held, or could-not-check for a check that couldn't run.
+	keepAs := func(answer, reason string) unitTake {
+		out.outcome.Kind, out.outcome.Reason, out.outcome.ReasonClass = outcomeKept, reason, answer
+		out.kept = []keptUnit{{Name: unit.Name, Reason: reason, Class: answer}}
 		return out
 	}
+	keep := func(reason string) unitTake { return keepAs(clidoc.AnswerHeld, reason) }
 	// disagree keeps a marked unit for a step that refused the reap, with
 	// the instance at its own path, and records the refusal against the
 	// mark, which stays valid.
 	disagree := func(d removal.Disagreement) unitTake {
-		r := keep(disagreementReason(d))
+		answer := clidoc.AnswerHeld
+		if d.Step == markStepGate {
+			answer = gateAnswerOf(steps.gate)
+		}
+		r := keepAs(answer, disagreementReason(d))
 		r.outcome.Disagreement = a.recordDisagreement(t.InstancePath, d)
 		return r
 	}
@@ -541,9 +553,11 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
 			return disagree(removal.Disagreement{Step: markStepGate, Message: reason})
 		}
-	} else if !gate.askEnded(t.InstancePath, ids, ended) {
-		out.outcome.Kind, out.outcome.Reason = outcomeKept, "the before_remove command kept it"
-		return out
+	} else if allowed, reason := gate.checkEnded(t.InstancePath, ids, ended); !allowed {
+		// The refusal's own line is printed with the pass's other kept
+		// lines, from out.kept, so the line, the count and the unit record
+		// give one answer.
+		return keepAs(gateAnswerOf(gate), reason)
 	}
 
 	// The re-read. The unit's registered helpers are read again first and
@@ -1065,7 +1079,7 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 		keep := func(reason string) {
 			k := keptUnit{Name: base, Reason: reason}
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 		if _, ok := workspace.ParseTombstoneName(base); !ok {
 			keep("a leftover tombstone whose name doesn't name an instance; left where it is")

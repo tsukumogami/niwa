@@ -358,8 +358,8 @@ func verdictAnswer(v removal.Verdict) string {
 
 // recordAnswer is the removal answer of a unit record, from its verdict and
 // the class of each check that kept it. A unit the rule never judged has
-// none. A unit the rule let go but an acting step kept (KeptReason) is held
-// until the step's own class is recorded.
+// none. A unit the rule let go but an acting step kept (KeptReason) answers
+// by the class stored beside the reason, held when the record has none.
 func recordAnswer(u *removal.UnitRecord) string {
 	switch {
 	case u.Verdict == "":
@@ -373,6 +373,14 @@ func recordAnswer(u *removal.UnitRecord) string {
 			held = true
 		} else {
 			failed = true
+		}
+	}
+	if u.KeptReason != "" {
+		// A record written before the class existed has none: held.
+		if u.KeptReasonClass == removal.UnitClassCouldNotCheck {
+			failed = true
+		} else {
+			held = true
 		}
 	}
 	return clidoc.Combine(held || !failed, failed)

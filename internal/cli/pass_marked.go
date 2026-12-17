@@ -58,7 +58,10 @@ type unitOutcome struct {
 	Kind         string
 	Keep         *removal.Check
 	Reason       string
-	Checks       []removal.Check
+	// ReasonClass is the answer Reason gives, held or could-not-check;
+	// empty when no step's refusal kept the unit.
+	ReasonClass string
+	Checks      []removal.Check
 	// Disagreement is the refusal recorded against the unit's mark by this
 	// pass, when a step after the rule refused a reap on the mark.
 	Disagreement *removal.Disagreement

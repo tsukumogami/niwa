@@ -148,11 +148,15 @@ type UnitRecord struct {
 	// didn't judge the unit. KeptBy is every keeping check of it, in rule
 	// order. KeptReason is an acting step's refusal after the rule let the
 	// unit go.
-	Verdict      string        `json:"verdict"`
-	KeptBy       []UnitKeep    `json:"kept_by"`
-	KeptReason   string        `json:"kept_reason"`
-	Disagreement *Disagreement `json:"disagreement"`
-	RestoredAt   *time.Time    `json:"restored_at"`
+	Verdict    string     `json:"verdict"`
+	KeptBy     []UnitKeep `json:"kept_by"`
+	KeptReason string     `json:"kept_reason"`
+	// KeptReasonClass is the class of KeptReason: UnitClassCouldNotCheck for
+	// a step that couldn't decide, and empty for held. A record written
+	// before the class existed has none and reads as held.
+	KeptReasonClass string        `json:"kept_reason_class,omitempty"`
+	Disagreement    *Disagreement `json:"disagreement"`
+	RestoredAt      *time.Time    `json:"restored_at"`
 }
 
 // UnitReadKind is what reading a unit record found.

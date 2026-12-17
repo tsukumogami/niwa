@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -77,6 +78,30 @@ type keptUnit struct {
 	Name   string
 	Check  removal.Check
 	Reason string
+	// Class is the unit's removal answer, held or could-not-check, set where
+	// the keep is made. Empty reads as held for a refusal's Reason, and as
+	// the check's own class for a Check.
+	Class string
+}
+
+// answer is the removal answer the kept unit gives: held, or could-not-check
+// when what kept it was a check that couldn't run.
+func (k keptUnit) answer() string {
+	switch {
+	case k.Class != "":
+		return k.Class
+	case k.Reason == "" && !k.Check.Held():
+		return clidoc.AnswerCouldNotCheck
+	}
+	return clidoc.AnswerHeld
+}
+
+// keptWord is the word a kept line starts with after the name.
+func keptWord(answer string) string {
+	if answer == clidoc.AnswerCouldNotCheck {
+		return "could not check"
+	}
+	return "held"
 }
 
 // passResult is what a pass did.
@@ -360,7 +385,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 	if !verdictOnly {
@@ -467,7 +492,7 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		}
 		for _, k := range kept {
 			res.Kept = append(res.Kept, k)
-			reportKeptUnit(reapStderr, k)
+			reportReapKept(reapStderr, k)
 		}
 	}
 	return nil
@@ -512,7 +537,7 @@ func keepAllOnJobsRoot(workspaceRoot string, jobsErr error) (passResult, error) 
 			Check: removal.Check{Name: removal.CheckLiveness, Class: removal.KeepCouldNotCheck, Evidence: jobsRootReason(jobsErr)},
 		}
 		res.Kept = append(res.Kept, k)
-		reportKeptUnit(reapStderr, k)
+		reportReapKept(reapStderr, k)
 	}
 	return res, nil
 }
@@ -571,6 +596,22 @@ func reportKeptUnit(w io.Writer, k keptUnit) {
 	}
 	fmt.Fprintf(w, "niwa: kept %s: %s\n",
 		removal.ScrubEvidence(k.Name, 80),
+		keptCheckLine(k.Check))
+}
+
+// reportReapKept is reportKeptUnit for niwa reap's own kept lines: the name
+// is followed by the unit's answer, held or could not check, then the
+// evidence or reason. The count line splits the kept units by the same
+// answer.
+func reportReapKept(w io.Writer, k keptUnit) {
+	if k.Reason != "" {
+		fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+			removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
+			removal.ScrubEvidence(k.Reason, 400))
+		return
+	}
+	fmt.Fprintf(w, "niwa: kept %s: %s: %s\n",
+		removal.ScrubEvidence(k.Name, 80), removal.ScrubEvidence(keptWord(k.answer()), 20),
 		keptCheckLine(k.Check))
 }
 

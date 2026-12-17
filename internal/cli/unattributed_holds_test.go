@@ -88,7 +88,7 @@ func resumedPassUnit(t *testing.T, set bool) (markedPass, time.Time, string) {
 	held := "held by session " + passSessionID + ": "
 	review := turn.Add(removal.ActivityWindow)
 	evidence := held + "an unattributed turn at " + turn.Format(time.RFC3339) + "; look again " + review.Format(time.RFC3339)
-	f.kept(t, res, "niwa: kept test-ws-pass: hold check: "+evidence+"\n")
+	f.kept(t, res, "niwa: kept test-ws-pass: held: hold check: "+evidence+"\n")
 	if len(res.Kept) != 1 {
 		t.Fatalf("kept %+v; want the one hold", res.Kept)
 	}
@@ -178,7 +178,7 @@ func TestAnAmbiguousUnattributedTurnKeepsTheUnit(t *testing.T) {
 
 		res := f.run(t)
 		evidence := "held by session " + passSessionID + ": its unattributed turn can't be read; no date to look again, due"
-		f.kept(t, res, "niwa: kept test-ws-pass: hold check: "+evidence+"\n")
+		f.kept(t, res, "niwa: kept test-ws-pass: held: hold check: "+evidence+"\n")
 		if len(res.Kept) != 1 {
 			t.Fatalf("kept %+v; want the one hold", res.Kept)
 		}

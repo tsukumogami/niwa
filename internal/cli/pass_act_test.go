@@ -317,7 +317,7 @@ func TestPassAct_SymlinkedLockFilesKeepTheUnit(t *testing.T) {
 		if res.Reaped != 0 || len(*removed) != 0 || !exists(f.inst) {
 			t.Fatalf("reaped %d; want the unit kept on its lock\nstderr:\n%s", res.Reaped, f.stderr.String())
 		}
-		if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not take its instance lock") {
+		if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: could not take its instance lock") {
 			t.Fatalf("no kept line for the lock:\n%s", f.stderr.String())
 		}
 		check(t, target)
@@ -490,10 +490,10 @@ func TestPassAct_BackstopGoesThroughTheRule(t *testing.T) {
 	if n != 1 || len(*removed) != 1 || (*removed)[0] != clean || exists(clean) {
 		t.Fatalf("reaped %d, removed %v; want only the clean candidate removed\nstderr:\n%s", n, *removed, out)
 	}
-	if !exists(unpushed) || !strings.Contains(out, "niwa: kept test-ws+-0000bb01: repository check: ") || !strings.Contains(out, "branch never-pushed") {
+	if !exists(unpushed) || !strings.Contains(out, "niwa: kept test-ws+-0000bb01: held: repository check: ") || !strings.Contains(out, "branch never-pushed") {
 		t.Fatalf("want the unpushed candidate kept with its repository check:\n%s", out)
 	}
-	if !exists(held) || !strings.Contains(out, "niwa: kept test-ws+-0000bb02: hold check: held by .niwa/dispatch-retain: "+reason) {
+	if !exists(held) || !strings.Contains(out, "niwa: kept test-ws+-0000bb02: held: hold check: held by .niwa/dispatch-retain: "+reason) {
 		t.Fatalf("want the retained candidate kept by the hold check with its reason:\n%s", out)
 	}
 	assertNoTombstone(t, f.root)

@@ -478,10 +478,10 @@ Each keep prints as its own line, after whatever check kept the unit first,
 one per session in session-id order:
 
 ```
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
+niwa: kept test-ws-7: could not check: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
 ```
 
 An unattributed turn also voids a removal mark as a person's turn does:
@@ -499,7 +499,7 @@ check carries `"due": true` (see
 [program-results.md](program-results.md)):
 
 ```
-niwa: kept test-ws-7: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z, due
 ```
 
 Only a hold check from a session's facts has a look-again date or can be
@@ -650,8 +650,16 @@ niwa: kept build tree tools/app/dist/ in test-ws-7: process 4242 is using it
 and `niwa reap`'s count line carries the number trimmed:
 
 ```
-niwa: reaped 0 units, trimmed 1 build tree, kept 1; 1 stopped unit not retired, 812 MiB; 0 kept-set entries due; 0 units not reached (niwa list)
+niwa: reaped 0 units, trimmed 1 build tree, kept 1 (1 held, 0 could not check); 1 stopped unit not retired, 812 MiB; 0 kept-set entries due; 0 units not reached (niwa list)
 ```
+
+Every kept line starts with the unit's answer after its name: `held` when
+something in the instance keeps it, or `could not check` when a check couldn't
+run (a before_remove command that timed out, couldn't start or had an
+unreadable setting, or a lock that couldn't be taken). A unit with both reads
+as held. The count line splits the kept units the same way, as `kept N (H held,
+C could not check)`, and counts each unit once, including one the before_remove
+command kept.
 
 `niwa reap --verdict-only` shows each tree the trim would remove on a
 `trim:` line, and each it would keep on a `build tree kept:` line with why;
@@ -1536,8 +1544,8 @@ as they were, including the on-reap failure count, so the next reap asks again.
 niwa prints one line on the step's standard error:
 
 ```
-niwa: kept <instance>: reason from before_remove: "<last line the command printed>"
-niwa: kept <instance>: before_remove timed out after 10s
+niwa: kept <instance>: held: reason from before_remove: "<last line the command printed>"
+niwa: kept <instance>: could not check: before_remove timed out after 10s
 ```
 
 The command's own output is never printed. niwa keeps the end of both its

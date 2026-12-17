@@ -444,7 +444,7 @@ func TestPassMarked_ASessionKeepHoldsAMarkedUnit(t *testing.T) {
 	}
 	f.kept(t, res, "hold check: held by session "+passSessionID+": mode interactive, set by person")
 	out := f.stderr.String()
-	if n := strings.Count(out, "niwa: kept test-ws-pass: hold check: held by session "); n != 2 {
+	if n := strings.Count(out, "niwa: kept test-ws-pass: held: hold check: held by session "); n != 2 {
 		t.Fatalf("%d hold lines; want one per hold, two:\n%s", n, out)
 	}
 	if !strings.Contains(out, "hold check: held by session "+passSessionID+": waiting on a person: \"needs the release token\"") {
