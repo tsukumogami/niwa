@@ -109,12 +109,13 @@ of the call. After the
 scan the linked worktrees are read again (their configuration and a fresh
 status) and the processes listed a second time: a worktree that changed or
 can't be read, or a process that started in the instance, refuses with
-nothing removed. When the agent's entry is to go through claude rm, the
+nothing removed. When Claude Code is to remove the agent's entry, the
 session's job directory is then checked the way niwa destroy checks it, and
 one that fails the check refuses with nothing removed too.
 
 Only once every check has passed does the removal run: the agent's entry
-through claude rm, which lists the session again and refuses one that is
+through Claude Code's own removal (niwa runs it; the caller never does),
+which lists the session again and refuses one that is
 running, then the linked worktrees and the instance directory, then the
 session record, which the workspace's on-reap command settles. A removal step
 that fails stops there, and the refusal says what happened to each record
@@ -122,19 +123,19 @@ and, under --discard-unpushed once the instance's removal has started, lists
 the work the scan found, which may already be gone. The launch record, the
 lineage entry, the authority copy and the transcript are kept.
 
-claude rm keeps a session's entry while the worktree path Claude Code recorded
+Claude Code keeps a session's entry while the worktree path it recorded
 for it still exists, and that path is often a linked worktree inside the
-instance. So right before claude rm, cleanup writes a journal of the moves
+instance. So right before that removal, cleanup writes a journal of the moves
 (.niwa/cleanup-aside.json in the instance), moves each linked worktree it will
 remove aside to <name>.cleanup-aside (or -2 to -99, never replacing anything)
-in the same directory, runs claude rm, and puts every worktree back however
-claude rm returned. A worktree nested in another one's tree, as the one Claude
+in the same directory, asks Claude Code to remove the entry, and puts every worktree back however
+the removal went. A worktree nested in another one's tree, as the one Claude
 Code makes for a session under .claude/worktrees in a niwa worktree, moves with
 it; nested worktrees are scanned for unpushed work like any other and removed
-before the worktree holding them. When claude rm keeps the entry, cleanup vets
+before the worktree holding them. When Claude Code keeps the entry, cleanup vets
 the session's job directory again, makes each of its directories writable by
 its owner (a worker can leave a read-only module or plugin cache there),
-following no link and changing nothing else, and runs claude rm once more if
+following no link and changing nothing else, and asks once more if
 that changed anything. When the entry is still kept, the worktrees are back in
 place, nothing is removed, and the refusal says whether it was retried. A
 worktree that can't be put back stops the cleanup with both its paths named.
@@ -529,7 +530,7 @@ func cleanupReadEntry(ctx context.Context, c sessionCandidate, target string, sp
 		case obs.JobStateKind == jobStateUnreadable:
 			return refuse(retaskStateUnknown, "session %s's job record can't be read", c.SessionID)
 		case c.ShortID != "" && obs.SharedShortID:
-			return refuse(stopShortIDShared, "Claude Code lists short id %s for another session too, so claude rm %s could remove that one", c.ShortID, c.ShortID)
+			return refuse(stopShortIDShared, "Claude Code lists short id %s for another session too, so Claude Code's removal by that short id could remove that one", c.ShortID)
 		case obs.Listed && c.ShortID == "":
 			return refuse(retaskStateUnknown, "no session record holds a short id for session %s, so niwa has nothing to remove its entry by", c.SessionID)
 		case obs.Listed && !obs.ShortIDMatches:
@@ -733,7 +734,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.removeEntry {
 		row := claudeSessionRow{ID: c.ShortID, SessionID: c.SessionID}
 		if err := cleanupVetFunc(ctx, cc, []claudeSessionRow{row}); err != nil {
-			return refuse(retaskStateUnknown, "%s, so claude rm %s can't run; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
+			return refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
 		}
 	}
 
@@ -864,15 +865,15 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		var err error
 		aside, err = planAside(c.InstancePath, worktrees.toRemove())
 		if err != nil {
-			return refuse(fmt.Sprintf("cleanup stopped before claude rm %s: %s, so claude rm didn't run and nothing was removed", c.ShortID, err))
+			return refuse(fmt.Sprintf("cleanup stopped before Claude Code's removal of session %s: %s, so it didn't run and nothing was removed", c.ShortID, err))
 		}
 		if err := aside.moveAside(); err != nil {
 			var me *asideMoveError
 			errors.As(err, &me)
 			if me == nil || len(me.notBack) == 0 {
-				return refuse(fmt.Sprintf("cleanup stopped before claude rm %s: %s, so claude rm didn't run; every worktree is back in place and nothing was removed", c.ShortID, err))
+				return refuse(fmt.Sprintf("cleanup stopped before Claude Code's removal of session %s: %s, so it didn't run; every worktree is back in place and nothing was removed", c.ShortID, err))
 			}
-			return refuse(fmt.Sprintf("cleanup stopped before claude rm %s: %s, so claude rm didn't run and nothing was removed, but some worktrees couldn't be put back: %s. The journal %s lists them; rename each back by hand, or run niwa cleanup again to put them back", c.ShortID, err, asidePairsText(me.notBack), asideShow(aside.journal)))
+			return refuse(fmt.Sprintf("cleanup stopped before Claude Code's removal of session %s: %s, so it didn't run and nothing was removed, but some worktrees couldn't be put back: %s. The journal %s lists them; rename each back by hand, or run niwa cleanup again to put them back", c.ShortID, err, asidePairsText(me.notBack), asideShow(aside.journal)))
 		}
 	}
 
@@ -898,16 +899,16 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 
 	switch {
 	case len(notBack) > 0:
-		reason := fmt.Sprintf("some worktrees couldn't be put back after claude rm %s, so nothing else was removed: %s. The journal %s lists them; rename each back by hand, or run niwa cleanup again to put them back", c.ShortID, asidePairsText(notBack), asideShow(aside.journal))
+		reason := fmt.Sprintf("some worktrees couldn't be put back after Claude Code's removal of session %s, so nothing else was removed: %s. The journal %s lists them; rename each back by hand, or run niwa cleanup again to put them back", c.ShortID, asidePairsText(notBack), asideShow(aside.journal))
 		failed := instance
 		if rmErr != nil {
 			failed = entry
-			reason = fmt.Sprintf("claude rm %s didn't remove the session's entry, and %s", c.ShortID, reason)
+			reason = fmt.Sprintf("Claude Code's removal of session %s kept its entry, and %s", c.ShortID, reason)
 		}
 		failed.Outcome, failed.Reason = cleanupFailed, reason
 		return refuse(fmt.Sprintf("cleanup stopped at the %s: %s", failed.Name, reason))
 	case journalErr != nil:
-		reason := fmt.Sprintf("every worktree is back in place after claude rm %s, but the journal %s couldn't be removed, so nothing else was removed. Delete it, then run niwa cleanup again", c.ShortID, asideShow(aside.journal))
+		reason := fmt.Sprintf("every worktree is back in place after Claude Code's removal of session %s, but the journal %s couldn't be removed, so nothing else was removed. Delete it, then run niwa cleanup again", c.ShortID, asideShow(aside.journal))
 		if rmErr != nil {
 			entry.Outcome, entry.Reason = cleanupFailed, reason
 		}
@@ -920,7 +921,7 @@ func cleanupClaudeRm(ctx context.Context, c sessionCandidate, target string, p c
 		if ctx.Err() != nil {
 			reason += ". It didn't finish in the time cleanup allows, so it wasn't retried"
 		} else {
-			reason += ". " + cleanupRmCause(made, writableErr)
+			reason += ". " + cleanupRmCause(rmErr, made, writableErr, cleanupJobDirThere(ctx, c.SessionID))
 		}
 		reason += fmt.Sprintf(". Run niwa cleanup %s again to retry", c.ShortID)
 		entry.Outcome, entry.Reason = cleanupFailed, reason
@@ -950,19 +951,51 @@ func cleanupOwnerWritable(ctx context.Context, id, rmID string) (int, error) {
 // refusal quotes.
 const maxCleanupRmCauseBytes = 400
 
-// cleanupRmCause is what a refusal says about a claude rm that kept the
-// entry: whether the owner-writable pass failed, changed directories (and so
-// claude rm was retried once), or found nothing to change. Neither Claude Code's output nor its error is quoted, since
-// either can carry what the session held; only niwa's own pass error is,
-// scrubbed and bounded.
-func cleanupRmCause(made int, writableErr error) string {
+// cleanupRmCause is what a refusal says about a session's removal
+// that left the entry, all in niwa's own words. When niwa's own check
+// stopped the removal before it ran (the job directory's vet, or the
+// listing right before the call), the cause is that check. When the
+// removal ran, it is the owner-writable pass's outcome (failed, changed
+// directories and so retried once, or found nothing to change) and whether
+// the job directory is still on disk afterwards (jobDirThere). Neither
+// Claude Code's output nor its error is quoted, since either can carry what
+// the session held; only niwa's own texts are, scrubbed and bounded.
+func cleanupRmCause(rmErr error, made int, writableErr error, jobDirThere bool) string {
+	var ve *removal.VetError
+	if errors.As(rmErr, &ve) {
+		cause := "niwa's check of its job directory refused it, so the removal didn't run: " + removal.ScrubEvidence(ve.Reason, maxCleanupRmCauseBytes)
+		if ve.Remedy != "" {
+			cause += ". " + strings.TrimSuffix(removal.ScrubEvidence(ve.Remedy, maxCleanupRmCauseBytes), ".")
+		}
+		return cause
+	}
+	var rr *claudeRemovalRefusal
+	if errors.As(rmErr, &rr) {
+		return rr.cause
+	}
+	cause := "Claude Code's removal ran and kept the session's entry"
 	switch {
 	case writableErr != nil:
-		return "Its job directory couldn't be made writable by its owner: " + removal.ScrubEvidence(writableErr.Error(), maxCleanupRmCauseBytes)
+		cause += "; its job directory couldn't be made writable by its owner: " + removal.ScrubEvidence(writableErr.Error(), maxCleanupRmCauseBytes)
 	case made > 0:
-		return fmt.Sprintf("It kept it after a retry, once %s in the job directory were made writable by their owner", cleanupDirectories(made))
+		cause += fmt.Sprintf(", also after a retry once %s in the job directory were made writable by their owner", cleanupDirectories(made))
+	default:
+		cause += "; no directory in its job directory needed its owner's write bit, so it wasn't retried"
 	}
-	return "No directory in its job directory needed its owner's write bit, so it wasn't retried"
+	if jobDirThere {
+		return cause + "; its job directory is still there"
+	}
+	return cause + "; its job directory is gone, so only the entry is left"
+}
+
+// cleanupJobDirThere reports whether session id still has a job directory
+// under the jobs root ctx's calls name. Unknown reads as there.
+func cleanupJobDirThere(ctx context.Context, id string) bool {
+	cc := claudeCallsFrom(ctx)
+	if cc == nil || cc.jobsErr != nil || cc.jobsRoot == "" {
+		return true
+	}
+	return removal.JobDirFor(cc.jobsRoot, id) != ""
 }
 
 // cleanupDirectories counts n directories.

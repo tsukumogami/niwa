@@ -532,7 +532,8 @@ var excusedAgentNamingFiles = map[string]string{
 
 	// Kept to its own file so the excusal covers the activity read and not
 	// the rest of the session facts.
-	"session_activity.go": "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
+	"session_activity.go":     "reads when a person last typed from the origin labels one agent's harness writes on its transcript, at the path that agent's records make derivable (DispatchLaunch, row 22); the other agent writes no such labels, so its sessions read agent-unsupported rather than being routed through a declaration",
+	"session_last_message.go": "reads a session's last message from the transcript one agent's harness writes, at the same path session_activity.go reads (DispatchLaunch, row 22); niwa knows no transcript for the other agent, so its sessions read agent-unsupported rather than being routed through a declaration",
 
 	// niwa wait finds the session it acts on from the session-id variable
 	// one agent's launch declaration names (CLAUDE_CODE_SESSION_ID).

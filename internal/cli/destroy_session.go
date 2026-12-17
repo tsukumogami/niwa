@@ -247,7 +247,7 @@ func realListClaudeSessions(ctx context.Context) ([]claudeSessionRow, error) {
 	if cc := claudeCallsFrom(ctx); cc != nil {
 		c, err := cc.command(ctx, "agents", "--json", "--all")
 		if err != nil {
-			return nil, fmt.Errorf("claude agents: %w", err)
+			return nil, fmt.Errorf("listing Claude Code's sessions: %w", err)
 		}
 		cmd = c
 	} else {
@@ -260,9 +260,9 @@ func realListClaudeSessions(ctx context.Context) ([]claudeSessionRow, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("claude agents timed out after %s", claudeListTimeout)
+			return nil, fmt.Errorf("listing Claude Code's sessions timed out after %s", claudeListTimeout)
 		}
-		return nil, fmt.Errorf("claude agents: %w", err)
+		return nil, fmt.Errorf("listing Claude Code's sessions: %w", err)
 	}
 	return decodeClaudeRows(out)
 }
@@ -295,7 +295,7 @@ func decodeClaudeRows(out []byte) ([]claudeSessionRow, error) {
 			row.PID, ferr = o.Int("pid")
 		}
 		if ferr != nil {
-			return nil, fmt.Errorf("reading claude agents output: row %d: %w", i, ferr)
+			return nil, fmt.Errorf("reading Claude Code's session listing: row %d: %w", i, ferr)
 		}
 		rows = append(rows, row)
 	}
@@ -322,7 +322,7 @@ func decodeClaudeRows(out []byte) ([]claudeSessionRow, error) {
 func realRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	cc := claudeCallsFrom(ctx)
 	if cc == nil {
-		return "", errors.New("no checked directory to run claude rm from")
+		return "", errors.New("no checked directory to run Claude Code's removal from")
 	}
 	if !watch.IsSafeHandle(id) {
 		return "", fmt.Errorf("claude reported an unusable id %q", id)
@@ -352,7 +352,7 @@ func realRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 		if ctx.Err() != nil {
 			msg = fmt.Sprintf("timed out after %s", claudeRemoveTimeout)
 		}
-		return string(out), fmt.Errorf("claude rm %s: %s", id, msg)
+		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
 	return string(out), nil
 }
@@ -365,11 +365,14 @@ func realRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 func stoppedSessionRow(ctx context.Context, id string) (claudeSessionRow, error) {
 	want := removalSessionFrom(ctx)
 	if want == "" {
-		return claudeSessionRow{}, fmt.Errorf("Claude session %s: no full session id was given for claude rm", id)
+		return claudeSessionRow{}, fmt.Errorf("Claude session %s: no full session id was given for its removal", id)
 	}
 	rows, err := listClaudeSessionsFunc(ctx)
 	if err != nil {
-		return claudeSessionRow{}, fmt.Errorf("Claude session %s: Claude Code's sessions could not be listed right before claude rm: %v", id, err)
+		return claudeSessionRow{}, &claudeRemovalRefusal{
+			msg:   fmt.Sprintf("Claude session %s: Claude Code's sessions could not be listed right before its removal: %v", id, err),
+			cause: claudeRemovalCause(id, "listing"),
+		}
 	}
 	var found []claudeSessionRow
 	for _, r := range rows {
@@ -379,15 +382,43 @@ func stoppedSessionRow(ctx context.Context, id string) (claudeSessionRow, error)
 	}
 	switch {
 	case len(found) == 0:
-		return claudeSessionRow{}, fmt.Errorf("Claude Code no longer lists session %s right before claude rm", id)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude Code no longer lists session %s right before its removal", id), cause: claudeRemovalCause(id, "unlisted")}
 	case len(found) > 1:
-		return claudeSessionRow{}, fmt.Errorf("Claude Code lists more than one session under %s right before claude rm", id)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude Code lists more than one session under %s right before its removal", id), cause: claudeRemovalCause(id, "ambiguous")}
 	case found[0].running():
-		return claudeSessionRow{}, fmt.Errorf("Claude session %s is still running right before claude rm", id)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude session %s is still running right before its removal", id), cause: claudeRemovalCause(id, "running")}
 	case found[0].SessionID != want:
-		return claudeSessionRow{}, fmt.Errorf("Claude Code lists session %s under full id %s right before claude rm, not %s", id, found[0].SessionID, want)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude Code lists session %s under full id %s right before its removal, not %s", id, found[0].SessionID, want), cause: claudeRemovalCause(id, "other-id")}
 	}
 	return found[0], nil
+}
+
+// claudeRemovalRefusal is niwa declining to run Claude Code's removal of a
+// session because its own check right before the call failed. Error is the
+// message removal's callers print; cause is the same refusal in niwa's own
+// words alone, for a refusal that must not quote Claude Code.
+type claudeRemovalRefusal struct {
+	msg, cause string
+}
+
+func (e *claudeRemovalRefusal) Error() string { return e.msg }
+
+// claudeRemovalCause is, in niwa's own words, why niwa didn't run the
+// removal of short id id: kind is the check stoppedSessionRow failed
+// ("unlisted", "ambiguous", "running", "other-id"), and any other kind is a
+// listing that couldn't be read.
+func claudeRemovalCause(id, kind string) string {
+	switch kind {
+	case "unlisted":
+		return "Claude Code no longer listed the session right before its removal, so niwa didn't run the removal"
+	case "ambiguous":
+		return fmt.Sprintf("Claude Code listed more than one session under short id %s right before its removal, so niwa didn't run the removal", id)
+	case "running":
+		return fmt.Sprintf("the session was running again right before its removal, so niwa didn't run the removal; stop it first with niwa stop %s", id)
+	case "other-id":
+		return fmt.Sprintf("Claude Code listed short id %s under a different full session id right before its removal, so niwa didn't run the removal", id)
+	}
+	return "Claude Code's sessions couldn't be listed right before its removal, so niwa didn't run the removal"
 }
 
 // listedRemovals is the sessions among owners that a removal will pass to
@@ -561,7 +592,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			continue
 		}
 		if row.running() {
-			reporter.Log("kept Claude session %s: it is still running; once it stops (claude stop %s), remove it with claude rm %s", row.ID, row.ID, row.ID)
+			reporter.Log("kept Claude session %s: it is still running; stop it with niwa stop %s, then remove it with niwa cleanup %s", row.ID, row.ID, row.ID)
 			// The command never runs for a live session. The mapping stays,
 			// so a later reap that finds the session removed runs it
 			// (settleStoredMapping), unless the workspace root goes with
@@ -577,7 +608,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		}
 		out, err := removeClaudeSessionFunc(withRemovalSession(ctx, row.SessionID), row.ID)
 		if err != nil {
-			reporter.Warn("could not remove Claude session %s: %s; remove it with claude rm %s", row.ID, removal.ScrubEvidence(firstLine(out, err), 400), row.ID)
+			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(firstLine(out, err), 400), row.ID)
 			continue
 		}
 		reporter.Log("removed Claude session %s; its transcript is kept: claude --resume %s", row.ID, m.SessionID)
@@ -593,10 +624,10 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 // destroy does.
 func reportKeptOnReap(reporter *workspace.Reporter, id string, rootGone bool) {
 	if rootGone {
-		reporter.Log("on-reap will not run for session %s: its record went with the workspace root; to have destroy run it, stop the session first (claude stop %s), then destroy", id, id)
+		reporter.Log("on-reap will not run for session %s: its record went with the workspace root; to have destroy run it, stop the session first with niwa stop %s, then destroy", id, id)
 		return
 	}
-	reporter.Log("on-reap runs for session %s at a later niwa reap, once it is removed; to have destroy run it, stop the session first (claude stop %s), then destroy", id, id)
+	reporter.Log("on-reap runs for session %s at a later niwa reap, once it is removed; to have destroy run it, stop the session first with niwa stop %s, then destroy", id, id)
 }
 
 // settleSessionRecord is niwa cleanup's settle of the one session record it

@@ -309,7 +309,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	})
 
 	if obs.SharedShortID {
-		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so claude stop %s could stop that one", c.ShortID, c.ShortID)
+		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so a stop by that short id could stop that one", c.ShortID)
 	}
 	if obs.JobStateKind == jobStateUnreadable {
 		return refuse(retaskStateUnknown, "session %s's job state can't be read (%v)", c.SessionID, obs.JobStateErr)
@@ -403,7 +403,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
 	}
 	if err := stopSessionFunc(ctx, c.ShortID); err != nil {
-		return refuse(retaskStopFailed, "claude stop %s failed (%v)", c.ShortID, err)
+		return refuse(retaskStopFailed, "Claude Code's stop of session %s failed (%v)", c.ShortID, err)
 	}
 	if err := settle(); err != nil {
 		return stopOutcome{}, err

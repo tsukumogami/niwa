@@ -89,7 +89,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 			fake:        fakeClaudeSessions{rows: []claudeSessionRow{{ID: "11111111", SessionID: ownerSID, PID: 4242, Status: "idle"}}},
 			wantList:    true,
 			wantMapping: true,
-			wantOut:     []string{"kept Claude session 11111111: it is still running; once it stops (claude stop 11111111), remove it with claude rm 11111111"},
+			wantOut:     []string{"kept Claude session 11111111: it is still running; stop it with niwa stop 11111111, then remove it with niwa cleanup 11111111"},
 		},
 		{
 			name:        "session with only a status is kept",
@@ -114,7 +114,7 @@ func TestRemoveOwningSessions(t *testing.T) {
 			wantList:    true,
 			wantRemoved: []string{"11111111"},
 			wantMapping: true,
-			wantOut:     []string{"warning: could not remove Claude session 11111111: kept 11111111 — 2 unpushed commits on feature/x; remove it with claude rm 11111111"},
+			wantOut:     []string{"warning: could not remove Claude session 11111111: kept 11111111 — 2 unpushed commits on feature/x; niwa cleanup 11111111 retries the removal"},
 		},
 		{
 			name: "failed rm with no output reports the error",

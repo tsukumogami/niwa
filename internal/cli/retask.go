@@ -641,10 +641,25 @@ func runRetask(cmd *cobra.Command, args []string) error {
 	if res.NamesLost {
 		fmt.Fprintf(out, "  names lost: the transcript couldn't be read, so calls it declined may not be named\n")
 	}
-	for _, line := range reentryHints(v.Spec, v.ShortID, v.InstancePath) {
+	for _, line := range retaskFollowHints(target) {
 		fmt.Fprintf(out, "  %s\n", line)
 	}
 	return nil
+}
+
+// retaskFollowHints are the niwa commands printed after a retask, for
+// following the worker it woke: what it said last, and how to stop it. They
+// name the target as given, quoted for a shell; a target a shell or terminal
+// would reinterpret prints none.
+func retaskFollowHints(target string) []string {
+	t := shellToken(target)
+	if !printableToken(t) {
+		return nil
+	}
+	return []string{
+		"niwa sessions " + t + " --last-message",
+		"niwa stop " + t,
+	}
 }
 
 // maxRetaskPromptBytes is the longest prompt retask takes. The wake's task is
@@ -926,7 +941,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		proc := observeWorkerProcess(row.PID)
 		if err := stopSessionFunc(ctx, v.ShortID); err != nil {
 			r.res.Stopped = true
-			return r.refuse(retaskStopFailed, "claude stop %s failed (%v). %s", v.ShortID, err, r.stoppedNote())
+			return r.refuse(retaskStopFailed, "Claude Code's stop of session %s failed (%v). %s", v.ShortID, err, r.stoppedNote())
 		}
 		r.res.Stopped = true
 		switch st := r.waitStopped(v.running(), v.ShortID); st {
@@ -934,7 +949,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		case waitGone:
 			return r.refuse(retaskJobEntryGone, "Claude Code stopped listing session %s after the stop, so there is no job entry to wake; niwa resume %s <prompt> brings it back", v.SessionID, shellToken(r.target))
 		default:
-			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after claude stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
+			return r.refuse(retaskSettleTimeout, "session %s still showed a live process %s after Claude Code's stop, and a wake before the stop settles starts a copy, so retask didn't wake it. %s",
 				v.SessionID, retaskSettleBound, r.stoppedNote())
 		}
 		// The listing shows no process, but Claude Code releases the session
@@ -948,7 +963,7 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		// writing its exit hand-off, and Claude Code counts the session as
 		// running until that process exits; a wake before then starts a copy.
 		if !waitWorkerExited(r.ctx, proc, retaskSettleBound, retaskSettlePoll) {
-			return r.refuse(retaskSettleTimeout, "the process of session %s (pid %d) was still running %s after claude stop, and a wake before it exits starts a copy, so retask didn't wake it. %s",
+			return r.refuse(retaskSettleTimeout, "the process of session %s (pid %d) was still running %s after Claude Code's stop, and a wake before it exits starts a copy, so retask didn't wake it. %s",
 				v.SessionID, proc.pid, retaskSettleBound, r.stoppedNote())
 		}
 		// (5a) The hold again: the session can set one between the first
@@ -1204,8 +1219,8 @@ func (r *retaskRun) checkBuild() (retaskResult, error) {
 			r.v.Spec.Binary, want)
 	}
 	if versionBefore(ver, retaskMinClaudeVersion) {
-		return r.refuse(retaskBuildForks, "Claude Code %d.%d.%d is older than %s, which retask needs: an older build starts a copy of the session instead of continuing it. Remove the worker with claude rm %s, then bring it back with niwa resume %s <prompt>",
-			ver[0], ver[1], ver[2], want, r.v.ShortID, shellToken(r.target))
+		return r.refuse(retaskBuildForks, "Claude Code %d.%d.%d is older than %s, which retask needs: an older build starts a copy of the session instead of continuing it. Remove the worker with niwa cleanup %s, which keeps its transcript, then bring it back with niwa resume %s <prompt>",
+			ver[0], ver[1], ver[2], want, shellToken(r.target), shellToken(r.target))
 	}
 	return r.res, nil
 }
@@ -1523,9 +1538,9 @@ func (r *retaskRun) checkAfterWake() (retaskResult, error) {
 	if err := noteStopSeen(v.Root, r.transcript, v.SessionID, stopPriorBusy, r.pending); err != nil {
 		stopped = fmt.Sprintf("retask couldn't write its stop note (%v), so it didn't stop it; stop it yourself with niwa stop %s", err, shellToken(r.target))
 	} else if err := stopSessionFunc(r.ctx, v.ShortID); err != nil {
-		stopped = fmt.Sprintf("retask could not stop it (%v); stop it yourself with claude stop %s", err, v.ShortID)
+		stopped = fmt.Sprintf("retask could not stop it (%v); stop it with niwa stop %s", err, shellToken(r.target))
 	} else if r.waitStopped(v.running(), v.ShortID) == waitTimedOut {
-		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; check claude agents for short id %s", v.ShortID)
+		stopped = fmt.Sprintf("retask stopped it, but the stop didn't settle in time; niwa stop %s stops it if it is still running", shellToken(r.target))
 	}
 	return r.refuse(retaskWokeWithDrift, "the wake continued session %s, but the options Claude Code saved for it afterwards differ from its launch record at %s (%s), so %s. Dispatch the work again. %s",
 		v.SessionID, flag, why, stopped, r.actedNote())
@@ -1561,12 +1576,12 @@ func (r *retaskRun) handleCopies(copies []claudeSessionRow, before map[string]bo
 	var lines strings.Builder
 	for _, cp := range left {
 		h := copyHandle(cp)
-		fmt.Fprintf(&lines, "\nclaude stop %s\nclaude rm %s", h, h)
+		fmt.Fprintf(&lines, "\nshort id %s", h)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Claude Code started a copy of session %s instead of continuing it, and retask could not remove it (%s).", v.SessionID, strings.Join(reasons, "; "))
 	b.WriteString(lostNote)
-	b.WriteString(" Remove it yourself:")
+	b.WriteString(" No niwa command reaches a copy, which has no session record, so a person stops and removes it in Claude Code:")
 	b.WriteString(lines.String())
 	fmt.Fprintf(&b, "\n%s %s", r.stoppedNote(), r.actedNote())
 	return r.refuse(retaskCopyLeft, "%s", b.String())
@@ -1700,7 +1715,7 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 	listed := true
 	if fresh.running() {
 		if err := stopSessionFunc(r.ctx, cp.ID); err != nil {
-			return false, "claude stop failed on it"
+			return false, "Claude Code's stop failed on it"
 		}
 		switch r.waitStopped(cp.SessionID, cp.ID) {
 		case waitTimedOut:
@@ -1715,17 +1730,17 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 			// that failed gives Claude Code's message.
 			var vet *removal.VetError
 			if errors.As(err, &vet) {
-				return false, "niwa's check before claude rm refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(firstLine(out, err), 400)
+				return false, "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(firstLine(out, err), 400)
 			}
-			return false, "claude rm failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
+			return false, "Claude Code's removal failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
 		}
 	}
 	rows, err = listClaudeSessionsFunc(r.ctx)
 	if err != nil {
-		return false, "Claude Code's sessions could not be listed after claude rm"
+		return false, "Claude Code's sessions could not be listed after its removal"
 	}
 	if _, still := findSessionRow(rows, cp.SessionID); still {
-		return false, "Claude Code still lists it after claude rm"
+		return false, "Claude Code still lists it after its removal"
 	}
 	return true, ""
 }
@@ -1760,7 +1775,7 @@ func (r *retaskRun) stoppedSuffix() string {
 
 // actedNote is what a run whose wake ran says about the prompt.
 func (r *retaskRun) actedNote() string {
-	return fmt.Sprintf("The prompt may already have been acted on: check niwa list and claude logs %s before sending it again.", r.v.ShortID)
+	return fmt.Sprintf("The prompt may already have been acted on: check niwa sessions %s --last-message before sending it again.", shellToken(r.target))
 }
 
 // findSessionRow returns the listing row for sessionID.
@@ -1787,7 +1802,7 @@ func copyHandle(cp claudeSessionRow) string {
 	if safeRetaskHandle(cp.ID) {
 		return cp.ID
 	}
-	return "<its short id in claude agents>"
+	return "<its short id in Claude Code's agent view>"
 }
 
 // strayNames names the stray sessions by short id.

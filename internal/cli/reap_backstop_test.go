@@ -1346,7 +1346,7 @@ func TestReap_TwoSecondTimeoutFiveSessions(t *testing.T) {
 		t.Fatalf("warnings = %d, want one per session:\n%s", len(w), stderr.String())
 	}
 	for _, sid := range sids {
-		line := "niwa: warning: on-reap for session " + sid + ": timed out after 2s"
+		line := "niwa: warning: on-reap for session " + sid + ": timed out after 2s" + onReapFailedNext(0)
 		if n := strings.Count(stderr.String(), line+"\n"); n != 1 {
 			t.Errorf("session %s: %d %q lines, want exactly one", sid, n, line)
 		}

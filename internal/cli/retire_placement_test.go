@@ -162,8 +162,8 @@ func TestRetire_AnAgentOutsideTheSubtreeIsRefused(t *testing.T) {
 			f := newRetireFixture(t, true)
 			f.asCoordinator(t, source)
 			doc, _ := f.refusal(t, "test-ws-pass")
-			if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, "ask a person") {
-				t.Fatalf("refusal %+v; want session-context telling the agent to ask a person", doc)
+			if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, "the session that dispatched it, or a person, runs niwa retire test-ws-pass") {
+				t.Fatalf("refusal %+v; want session-context naming who runs niwa retire", doc)
 			}
 			f.unmarked(t)
 		})

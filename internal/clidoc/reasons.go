@@ -34,6 +34,13 @@ const (
 // give for a session niwa dispatch didn't start.
 const ReasonNotDispatched = "not-dispatched"
 
+// The reasons niwa sessions <target> --last-message gives when it has no
+// message to print.
+const (
+	ReasonNoTranscript = "no-transcript"
+	ReasonNoMessage    = "no-message"
+)
+
 // ReasonPersonTurnRequired is the reason niwa mode set gave inside a session
 // for a switch to interactive in a turn niwa couldn't tell a person typed. No
 // command gives it now; it stays in the set so documents an earlier niwa
@@ -153,6 +160,8 @@ var reasons = []Reason{
 	{"unknown-target", "No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
 	{"ambiguous-target", "More than one session matches the target."},
 	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left."},
+	{ReasonNoTranscript, "niwa sessions <target> --last-message found no transcript to read: its session record names no instance, or the transcript is missing, isn't a regular file or can't be read."},
+	{ReasonNoMessage, "niwa sessions <target> --last-message read the transcript's last part and found no message from the session in it."},
 
 	// Retask's other published state words.
 	{"invalid-record", "The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks."},
@@ -169,7 +178,7 @@ var reasons = []Reason{
 	{"concurrency", "Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking."},
 	{"agent-unsupported", "The session's agent declares no way to do what was asked, or isn't one niwa knows."},
 	{"build-forks", "The Claude Code build is too old to continue a session in place, or can't be read."},
-	{"stop-failed", "claude stop failed."},
+	{"stop-failed", "Claude Code's stop of the session failed."},
 	{"settle-timeout", "The stop didn't take effect, or the job state didn't read done or stopped, within the settle bound."},
 	{"copy-started", "Claude Code started a copy instead of continuing the session; retask removed the copy."},
 	{"copy-left", "Claude Code started a copy and retask couldn't remove it."},
@@ -189,7 +198,7 @@ var reasons = []Reason{
 	{"instance-in-use", "A live process is still using the instance."},
 	{"removal-gate", "The workspace's before-removal gate refused, or its setting couldn't be read."},
 	{"unpushed-work", "The instance holds unpushed work or work the removal rule keeps it for; the refusal's losses lists it; for cleanup, its detail also names niwa cleanup --discard-unpushed <target> as what the session that dispatched the worker, or a person, runs to let the work go."},
-	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for claude rm, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
+	{"cleanup-incomplete", "A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's records says what happened to each record, its detail names any worktree not back at both its paths, and under --discard-unpushed, once the instance's removal has started, its losses names the work the scan found."},
 
 	// Retire.
 	{ReasonInsideInstance, "niwa retire was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove."},

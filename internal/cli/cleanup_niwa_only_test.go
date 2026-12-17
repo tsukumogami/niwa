@@ -395,7 +395,7 @@ func TestCleanupRmCauseNamesTheCauseInNiwasWords(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := cleanupRmCause("abcdef12", c.rmErr, 0, nil, c.jobDir)
+			got := cleanupRmCause(c.rmErr, 0, nil, c.jobDir)
 			for _, w := range c.want {
 				if !strings.Contains(got, w) {
 					t.Errorf("cause %q doesn't say %q", got, w)
@@ -411,4 +411,11 @@ func TestCleanupRmCauseNamesTheCauseInNiwasWords(t *testing.T) {
 			}
 		})
 	}
+}
+
+// claudeRemovalRefused is the refusal stoppedSessionRow gives for kind, with
+// the cause as its message too.
+func claudeRemovalRefused(id, kind string) error {
+	cause := claudeRemovalCause(id, kind)
+	return &claudeRemovalRefusal{msg: cause, cause: cause}
 }

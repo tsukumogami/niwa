@@ -1613,7 +1613,7 @@ func TestCleanupRefusesARunningRowAtClaudeRm(t *testing.T) {
 	}
 	// Why it refused: the guard's own listing found the row running. That
 	// refusal returns before the vet, so no vet ran either.
-	if len(guardErrs) != 1 || guardErrs[0] == nil || !strings.HasSuffix(guardErrs[0].Error(), " is still running right before claude rm") {
+	if len(guardErrs) != 1 || guardErrs[0] == nil || !strings.HasSuffix(guardErrs[0].Error(), " is still running right before its removal") {
 		t.Fatalf("the guard returned %v, want one refusal of the running row at its listing", guardErrs)
 	}
 	got := cleanupOutcomes(doc.Records)

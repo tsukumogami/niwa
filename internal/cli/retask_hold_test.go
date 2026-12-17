@@ -63,7 +63,7 @@ func TestRetask_RefusesHeldSession(t *testing.T) {
 		// Both ways to lift it.
 		"niwa wait clear;",
 		"niwa wait clear --session " + resumeTestSessionID,
-		"claude attach " + retaskTestShort,
+		"a person answers it in the session itself (short id " + retaskTestShort + ")",
 	} {
 		if !strings.Contains(msg, w) {
 			t.Errorf("refusal lacks %q: %s", w, msg)

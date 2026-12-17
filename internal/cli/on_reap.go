@@ -109,10 +109,28 @@ func reapKeyFor(m workspace.SessionMapping) string {
 }
 
 // removedSession is what the on-reap command is told about one session.
+// Mapped and Failures never reach the command: Mapped says the run settles a
+// session record, which a failed run keeps for a later reap, and Failures is
+// the failed runs that record already counts. The warning for a failed run
+// reads both to say whether a later reap runs it again.
 type removedSession struct {
 	SessionID    string
 	ReapKey      string
 	InstancePath string
+	Mapped       bool
+	Failures     int
+}
+
+// onReapFailedNext is what a failed run's warning adds: the session is
+// already removed and only the command is left, so it says what finishes
+// that and how the caller sees it is done. prior is the failed runs counted
+// before this one; the run that reaches onReapFailureLimit is the last, and
+// settle's own warning says the record was dropped.
+func onReapFailedNext(prior int) string {
+	if prior+1 >= onReapFailureLimit {
+		return fmt.Sprintf("; the session itself is removed; this was run %d of %d, the last, so no later reap runs it again", onReapFailureLimit, onReapFailureLimit)
+	}
+	return fmt.Sprintf("; the session itself is removed and only this command is left: a later niwa reap runs it again (failed run %d of %d), and niwa sessions lists the session until a run succeeds", prior+1, onReapFailureLimit)
 }
 
 // onReapStep is one niwa step's on-reap runs. It loads [session.on_reap] once,
@@ -176,11 +194,18 @@ func (s *onReapStep) declared() bool {
 // session id comes from a mapping and the reason can carry the command's
 // stderr or a configuration error, so both pass scrubOnReapText.
 func (s *onReapStep) warn(sessionID, reason string) {
+	s.warnNext(sessionID, reason, "")
+}
+
+// warnNext is warn with next, niwa's own text on what happens now, after the
+// scrubbed reason. next is never cut by the reason's bound, so a long stderr
+// line can't hide what finishes the removal.
+func (s *onReapStep) warnNext(sessionID, reason, next string) {
 	if redact := secretsRedactor(s.secrets.secrets); redact != nil {
 		reason = redact(reason)
 	}
-	fmt.Fprintf(s.out, "niwa: warning: on-reap for session %s: %s\n",
-		scrubOnReapText(sessionID, 80), scrubOnReapText(reason, maxOnReapReasonBytes))
+	fmt.Fprintf(s.out, "niwa: warning: on-reap for session %s: %s%s\n",
+		scrubOnReapText(sessionID, 80), scrubOnReapText(reason, maxOnReapReasonBytes), next)
 }
 
 // onReapOutcome is how one on-reap run went, as settle needs to know it.
@@ -281,7 +306,10 @@ func (s *onReapStep) run(r removedSession) onReapOutcome {
 	}
 
 	outcome, reason := s.exec(command, timeout, cutBy, r)
-	if outcome != onReapSucceeded {
+	switch {
+	case outcome == onReapFailed && r.Mapped:
+		s.warnNext(r.SessionID, reason, onReapFailedNext(r.Failures))
+	case outcome != onReapSucceeded:
 		s.warn(r.SessionID, reason)
 	}
 	return outcome
@@ -396,7 +424,7 @@ func (s *onReapStep) settle(m workspace.SessionMapping) {
 		s.giveUp(m)
 		return
 	}
-	s.settleMapping(m, s.run(removedSession{SessionID: m.SessionID, ReapKey: reapKeyFor(m), InstancePath: m.InstancePath}))
+	s.settleMapping(m, s.run(removedSession{SessionID: m.SessionID, ReapKey: reapKeyFor(m), InstancePath: m.InstancePath, Mapped: true, Failures: max(m.OnReapFailures, s.heldOnReapFailures(m))}))
 }
 
 // pastOnReapLimit reports whether m's failure count, the mapping's or the one
