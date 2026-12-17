@@ -209,8 +209,13 @@ func TestLifecycleCompatibility(t *testing.T) {
 		SchemaVersion int    `json:"schema_version"`
 		InstanceName  string `json:"instance_name"`
 	}
-	if err := json.Unmarshal(data, &older); err != nil || older.SchemaVersion != SchemaVersion {
+	// The literal is the version before the lifecycle field existed: the
+	// field is optional, so the schema version doesn't move.
+	if err := json.Unmarshal(data, &older); err != nil || older.SchemaVersion != 4 {
 		t.Errorf("a reader without the field fails on the marker: %+v, %v", older, err)
+	}
+	if SchemaVersion != 4 {
+		t.Errorf("SchemaVersion = %d, want 4: the lifecycle field must not bump it", SchemaVersion)
 	}
 }
 
