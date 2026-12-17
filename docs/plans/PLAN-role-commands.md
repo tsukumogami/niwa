@@ -17,11 +17,12 @@ Active
 
 ## Scope Summary
 
-Let a role carry exact command lines that lift ask and authority rules, never
-deny rules, operation asks or the unresolved rule. A session gets its roles
-from its dispatch launch record or, for an undispatched root session, from a
-protected machine assignment. Alongside that, niwa help and dry-run forms and a
-bare `<tool> --help` run without asking in every session.
+Let a role carry exact command lines that lift ask rules, never authority
+rules, deny rules, operation asks or the unresolved rule. A session gets its
+roles from its dispatch launch record or, for the one undispatched session a
+person bound at an instance root, from a protected machine assignment.
+Alongside that, niwa help forms, marked niwa dry-run forms and a bare `<tool>
+--help` run without asking in every session.
 
 ## Decomposition Strategy
 
@@ -47,7 +48,8 @@ User-facing guide changes ride with the step whose behaviour they describe.
 - [ ] For the same session, a compound line is decided per command with the most restrictive verdict: `claude plugin list && curl x` is reported as ask with `curl` as an ask rule (and deny with `curl` as a deny rule), and `claude plugin list && claude mcp list` is reported as ask.
 - [ ] A dispatched session holding `cut-release` and no role, and a session niwa didn't dispatch, both get `claude plugin list` reported as ask by `niwa gate explain`.
 - [ ] A session holding `upkeep` gets `curl example.com` denied under a `curl` deny rule, and `gh run rerun 123` decided exactly as for a session with no role.
-- [ ] With a role whose `commands` holds `gh pr view 1` and an authority rule binding `gh pr view` to `merge-pr`, a dispatched session holding only that role, and one holding the role and `merge-pr`, both get `gh pr view 1` reported as allow.
+- [ ] The role closure is attached to ask-rule matches only: with an authority rule binding `gh pr view` to `merge-pr` and no ask rule covering it, a dispatched session whose role lists `gh pr view 1` gets `gh pr view 1` decided exactly as a session holding no role (asked without `merge-pr`, allowed with it), and the decision never names a `role:` rule. (The load-time refusal of such an entry lands in step 2.)
+- [ ] A gated write to the worker's `.niwa/authority.json`, by the Write tool and by a shell redirect, is denied by gate-write, so a session can't add a role to its own launch record.
 - [ ] After `claude plugin list` is removed from `upkeep` in the config, the next `niwa gate explain` for the same running session reports ask for that command, with no re-dispatch.
 - [ ] `docs/guides/gate-policy.md` shows a role table with a `commands` list, and a reader following its example sees the role's exact command line allowed under an ask rule while a variant with an extra word, a path or an environment assignment is still asked.
 
@@ -59,21 +61,24 @@ User-facing guide changes ride with the step whose behaviour they describe.
 
 ### Step 2: Unsafe role entries are refused at load and reported
 
-**Goal**: A role entry that is unsafe or pointless never reaches a session: entries a deny rule covers, entries naming a niwa command that reaches the apply pipeline, entries outside the word allowlist, entries no ask or authority rule covers, overlay redefinitions of base roles and an overlay-set `role_liftable` are refused or dropped at policy load with a diagnostic, while the rest of the policy still loads. Overlay roles lift only entries the base `role_liftable` list allows, and the diagnostics print from `niwa apply`, `niwa authority policy` and `niwa gate explain`.
+**Goal**: A role entry that is unsafe or pointless never reaches a session: entries a deny rule or an authority rule covers, entries naming a niwa command that reaches the apply pipeline, entries outside the word allowlist, entries no ask rule covers, overlay redefinitions of base roles and an overlay-set `role_liftable` are refused or dropped at policy load with a diagnostic, while the rest of the policy still loads. Overlay roles lift only entries the base `role_liftable` list allows, and the diagnostics print from `niwa apply`, `niwa authority policy` and `niwa gate explain`.
 
 **Acceptance Criteria**:
 
 - [ ] With a base role whose `commands` holds a line a `[gate.commands] deny` rule covers, `niwa authority policy` lists one diagnostic with severity `error`, reason `deny-covered`, the layer, the role name and the command, and `niwa gate explain` on that line, for a session dispatched with the role, gives the deny verdict it gives with no role
 - [ ] A role entry covered by a built-in deny rule (`niwa release add`) gives the same `deny-covered` error and never lifts
+- [ ] With an authority rule binding `gh pr view` to `merge-pr`, a role entry `gh pr view 1` gives one `error` diagnostic with reason `authority-covered` naming the role, the command and the authority rule, and is absent from the role's resolved commands; a session holding the role and no `merge-pr` gets `gh pr view 1` asked
 - [ ] Role entries `niwa apply`, `NIWA apply`, `niwa Apply --no-pull`, `niwa create`, `niwa init` and `niwa reset` each give one `error` diagnostic with reason `apply-pipeline`, and `niwa gate explain` on each line for a session holding the role shows no `role:<name>` rule and the verdict the line gets with no role
 - [ ] With the pipeline annotation removed from any of the `apply`, `create`, `init` or `reset` cobra commands, the annotation test fails and its output names that command; with every annotation in place it passes
 - [ ] Role entries holding a word outside `[A-Za-z0-9._,:=@/+-]+` or starting with `~` or `#` (for example `echo $X`, `ls *`, `gh "pr" checks`, `cat ~/x`, `gh pr checks;ls`, `foo #bar`) each give one `error` diagnostic with reason `shell-syntax` and never lift
-- [ ] A role entry no ask or authority rule covers gives one `warning` diagnostic with reason `uncovered`, and the entry is absent from the role's resolved commands in `niwa authority policy` output
+- [ ] A role entry no ask rule covers gives one `warning` diagnostic with reason `uncovered`, and the entry is absent from the role's resolved commands in `niwa authority policy` output
 - [ ] An overlay role with the same name as a base role gives one `warning` with reason `base-role-redefined` naming the overlay and the role, and the role's commands and authorities in `niwa authority policy` are the base role's alone
 - [ ] An overlay role entry that is not word-for-word equal to a base `role_liftable` entry (including one differing only in case) gives a `warning` with reason `not-liftable` naming the overlay, the role and the command, and never lifts
 - [ ] An overlay role entry equal to a base `role_liftable` entry and covered by an ask rule lifts: `niwa gate explain` on that line for a session dispatched with `--role <overlay-role>` shows allow with rule `role:<overlay-role>`
 - [ ] An overlay that sets `[gate.commands] role_liftable` gives a `warning` with reason `role-liftable-in-overlay` naming the overlay, and an overlay role entry that matches only the overlay's list gives `not-liftable` and does not lift
-- [ ] A base `role_liftable` entry a deny rule covers, or that names an apply-pipeline command, gives an `error` diagnostic (`deny-covered` or `apply-pipeline`) and is dropped from the list, so an overlay role entry equal to it does not lift
+- [ ] A base `role_liftable` entry a deny rule or an authority rule covers, or that names an apply-pipeline command, gives an `error` diagnostic (`deny-covered`, `authority-covered` or `apply-pipeline`) and is dropped from the list, so an overlay role entry equal to it does not lift
+- [ ] `niwa dispatch --role Upkeep` against a config declaring `upkeep` is refused as an undeclared role
+- [ ] A personal global config holding `authority`, `gate` or `instance_roles` keys under `[global]` or `[workspaces.<name>]` gets each ignored with a warning naming the key, and `niwa authority policy` shows no role or `role_liftable` entry from it
 - [ ] A base role entry absent from `role_liftable` but covered by an ask rule still lifts; base roles are not limited by the list
 - [ ] With every bad entry above in one fixture config, `niwa authority policy` exits 0, lists each diagnostic once, and the good entries in the same roles still lift in `niwa gate explain`; no gated command fails with a policy load error
 - [ ] `niwa apply`, `niwa authority policy` and `niwa gate explain` each print the diagnostics on stderr, and `niwa authority policy` also lists them in its stdout output
@@ -84,23 +89,23 @@ User-facing guide changes ride with the step whose behaviour they describe.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/authority/config.go`, `internal/authority/rolecommands.go`, `internal/config/authority.go`, `internal/cli/apply.go`, `internal/cli/create.go`, `internal/cli/init.go`, `internal/cli/reset.go`, `internal/cli/authority.go`, `internal/cli/gate_explain.go`, `docs/guides/gate-policy.md`
+**Files**: `internal/authority/config.go`, `internal/authority/rolecommands.go`, `internal/config/authority.go`, `internal/config/config.go`, `internal/cli/apply.go`, `internal/cli/create.go`, `internal/cli/init.go`, `internal/cli/reset.go`, `internal/cli/authority.go`, `internal/cli/gate_explain.go`, `docs/guides/gate-policy.md`
 
 ### Step 3: Help and dry-run forms run without asking
 
-niwa help and dry-run forms, read from niwa's own cobra flag table, and a bare `<tool> --help` pass an ask or authority rule in every session, with or without roles.
+niwa help forms (`--help`, `-h`) read from niwa's own cobra flag table, a niwa `--dry-run` on a command annotated `niwa.dry-run-safe` (today only `niwa watch schedule install`, with a test that its dry run changes no file in a temporary home and makes no install call, and a tree-walk test that every command defining `--dry-run` is annotated safe or unsafe), and the two-word `<tool> --help` pass an ask or authority rule in every session, with or without roles. `claude plugin --help` and `claude --help=x` still ask.
 
 ### Step 4: A dispatcher can hand out only roles it holds
 
 A dispatched session that dispatches a worker with a role it does not hold is refused, and the refusal names the role.
 
-### Step 5: An undispatched root session gets roles from the machine config
+### Step 5: The bound root session gets roles from the machine config
 
-An `[[instance_roles]]` entry matched on launch directory, instance creation time and host id gives the root session its role commands, with the config protected under `XDG_CONFIG_HOME` and `niwa config set` refusing the key.
+`niwa authority bind-root --session <id>` (a built-in deny rule, so no gated session runs it) writes `.niwa/root-session.json` under gate-write. An `[[instance_roles]]` entry matched on launch directory, instance creation time and host id gives role commands only to the session whose payload `session_id` the binding names, and only when it carries no dispatch marker. A second session at the root, a session the bound session starts, a session a worker starts at the root with `NIWA_DISPATCH_MODE` unset and `CLAUDE_PROJECT_DIR` forged, and a resume under a new id each get nothing. The config is protected under `XDG_CONFIG_HOME` and `niwa config set` refuses the key.
 
 ### Step 6: Sessions and people can see which roles apply
 
-`niwa authority check` text and JSON and the authority block show held roles and their source, and the guides describe machine and overlay roles.
+`niwa authority check` text and JSON and the authority block show held roles and their source, the session's own id and whether the root binding names it, and the guides describe machine and overlay roles, the bind command, the takeover limit, and that a lifted bare command runs whatever the working directory and `PATH` resolve it to.
 
 ## Implementation Sequence
 
