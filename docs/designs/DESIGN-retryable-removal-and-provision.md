@@ -186,12 +186,11 @@ agent entry's `claude rm` and the linked worktrees, each route keeping its
 existing relative order (destroy: worktrees, then entry; cleanup: entry,
 then worktrees; reap: worktrees, then on a mark the marked sessions). Those
 orders were settled by earlier designs for their own reasons, and the PRD's
-single order covers the steps this design adds or moves. (6) `Remove`, which first deletes whatever the
-staging directory already holds, then: prunes the Claude plugin records and
+single order covers the steps this design adds or moves. (6) `Remove`: prunes the Claude plugin records and
 withdraws the trust grant (idempotent; on a retry the repos are gone and the
 resolver emits its "repo gone, left in place" warnings, which are expected
 and not failures); deletes clones and other top-level entries, each through
-staging; deletes the contents of `.niwa/` other than `instance.json`;
+staging (linked worktrees are not staged; item 5 removes them in place); deletes the contents of `.niwa/` other than `instance.json`;
 `instance.json`; the empty `.niwa/` and the instance directory; then the
 instance's ledger and releases files, which live outside the directory. (7)
 The on-reap command, then (8) the mapping deletion (Decision 4). The marker
@@ -202,45 +201,56 @@ for the whole removal.
 leaves a clone the keep rules misread: tracked files gone read as
 uncommitted changes, a missing `.git` reads as files outside every
 repository. A retry would then keep the instance for good, contradicting
-R3 and R14. So no entry is ever deleted in place. Immediately before a route
-deletes a top-level entry (a clone, a linked-worktree directory, any other
-file; the worktree walk and `Remove` both do this), it renames the entry
+R3 and R14. So a clone or a plain top-level entry is never deleted in
+place. Immediately before `Remove` deletes one, it renames the entry
 atomically into a niwa-owned staging directory, `.niwa/removing/`, under a
 unique name, and deletes it from there. The no-follow walk is unchanged and
 runs on the staged path. The marker and the instance directory keep their
-names, so the instance stays listed as half-removed; only entries move. A
-retry deletes what is already in staging without judging it, only when the
-marker says `removing`, and judges everything still in place under the keep
-rules as before. Staging is created after the reap snapshot is taken, so the
-snapshot never sees it.
+names, so the instance stays listed as half-removed; only entries move.
 
-This loosens no keep rule. An entry moves only after its last read-only
-check passes: for a linked worktree, the read that includes the lock check
-and the `.git` and admin-directory check, the same checks `removeWorktreeAt`
-refuses on. A refusal on an entry therefore happens before its move, and
-nothing refused is ever in staging. Nothing enters staging unless it passed
-the judgment of the attempt that moved it, which ran under the instance lock
-before the flip and again after it. The retry's deletion from staging uses
-the same no-follow walk and no further check: a staged worktree can't pass
-the admin-directory check again, because its admin directory's `gitdir`
-still names the old path, and every staged entry, worktree or clone, passed
-all of its checks before it moved. A lock taken on a staged worktree after
-its move is the unlocked-writer window this design already names, since
-locking needs the owning clone's git, which is itself under removal. A staged
-worktree's admin directory lives inside its owning clone, so it goes when that
-clone is staged and deleted; git's stale worktree record in a clone that isn't
-removed is pruned as today. The move is a single `rename(2)`, so an
-entry is either in place, whole and judged, or in staging, whole and already
-judged; and an entry is half-deleted only inside staging, where it is never
-judged. An unlocked writer (a hook, a shell) that adds a file into staging is
-the same window the design already names for unlocked writers, and the next
-removal of the directory's other contents is unchanged. Staging is not the
-reap rename-aside Decision 1 retires: that renamed the whole instance
-directory, hid it from `niwa list` and had to be undone on a keep, whereas
-here the directory is never renamed, the marker never moves, and the staging
-directory is niwa's own file under `.niwa/`, classified as generated so the
-keep rules never count it as work. The reasoning against the rename-aside
-holds unchanged.
+**The retry prelude.** Staged remains must never reach a judgment, because
+`walkRoot` enters `.niwa/` and would find `.niwa/removing/<clone>/.git`, and
+`ScanRepositories` and the reap snapshot's `hashRecords` would read it too. So
+the first thing a retry does, under the instance lock, when and only when the
+marker reads `removing`, and before the keep judgment, the hooks, the reap
+snapshot hash and the repo scan, is the prelude: sweep stale marker temp files,
+delete `.niwa/removing/` with the no-follow walk and no judgment, and finish
+any linked worktree an earlier attempt began (below). A prelude that fails
+stops the run as incomplete before any judgment, and the next retry runs it
+again. With the sweep first, no judgment reads `.niwa/removing`, and the first
+attempt creates it only after its last judgment, so teaching the repo walk,
+the scan and `hashRecords` to skip it as well is not needed. Because the
+sweep removes the directory itself, the staging name isn't added to the
+generated set either: when the marker isn't `removing`, a `.niwa/removing`
+is judged like any other unknown entry and is never swept. The sweep touches
+only what an earlier attempt had already judged, so it adds no way past a
+keep rule.
+
+**Linked worktrees stay in place.** `removeWorktreeAt` removes the tree and its
+admin directory in one walk, with the lock check read before the tree, again
+before anything goes and again before the admin directory. A stop in that walk
+isn't clean today: a half-deleted tree reads as changes, and a tree that is
+gone with its admin directory left reads as a prunable worktree, which the scan
+reports as a scan error and the hand routes refuse on. The build adds one
+thing. After the worktree's last read-only check passes and before its first
+delete, the walk writes a `niwa-removing` file in the worktree's admin
+directory. The prelude finds such a mark (only under a `removing` marker),
+runs `removeWorktreeAt` again for that worktree with the lock check and the
+`.git`-to-admin-directory match still enforced, tolerates a half-deleted or
+missing tree, and removes the admin directory. A worktree without the mark is
+judged as before; one that is locked is kept.
+
+This loosens no keep rule. A clone or entry moves only after its checks in
+this attempt passed, which ran under the instance lock before the flip and
+again after it; the move is a single `rename(2)`, so an entry is either in
+place, whole and judged, or in staging, whole and already judged; and an entry
+is half-deleted only inside staging, where nothing judges it. An unlocked
+writer (a hook, a shell) that adds a file into staging is the window this
+design already names for unlocked writers. Staging is not the reap
+rename-aside Decision 1 retires: that renamed the whole instance directory,
+hid it from `niwa list` and had to be undone on a keep, whereas here the
+directory is never renamed and the marker never moves. The reasoning against
+the rename-aside holds unchanged.
 
 The walk never follows a symlink. It `Lstat`s every entry, removes a symlink
 as a link, and recurses only into real directories. Before it reads or
@@ -291,15 +301,15 @@ keep rules: a stale `removing` marker on a directory that has since gained
 work is judged like any instance, and a forged `ready` or `provisioning`
 marker exempts nothing.
 
-A retry is the same command. It reads the marker, sees `removing`, sweeps
-stale marker temp files and deletes what staging holds, runs the keep rules on
-what is still in place (the rules fail toward keeping, so what is left is
-judged the same as before), and continues the deletion order.
+A retry is the same command. It reads the marker, sees `removing`, runs the
+prelude (stale temp files, staging, a worktree an earlier attempt began), then
+runs the keep rules on what is still in place (the rules fail toward keeping,
+so what is left is judged the same as before), and continues the deletion
+order.
 
 **Generated files.** The marker's temp file pattern (`.niwa/instance.json.tmp-*`, matched by
-prefix, since the map is exact-name) and the staging directory
-(`.niwa/removing`) are niwa's own, so
-`niwaGenerated` in `internal/removal/outside.go` gains those two names. This
+prefix, since the map is exact-name) is niwa's own, so
+`niwaGenerated` in `internal/removal/outside.go` gains it. This
 adds niwa's own files to the generated set and changes no keep rule for user
 content. A kill between creating a temp file and renaming it would otherwise
 leave a file the keep rules call unique, holding the instance on every
@@ -430,7 +440,7 @@ answer for such a directory is one of the three kinds.
 
 Every `EnumerateInstances` caller now sees a `provisioning` marker with empty
 `Repos`: the picker, resolve-by-name, `IsSingleInstanceLayout` and the
-sessions listing, not only list, apply and the pass. Step 1 audits each caller
+sessions listing, not only list, apply and the pass. Plan step 1 audits each caller
 (and `resume`, `retask` and the worktree commands, which still act on a
 `removing` instance unless the audit decides otherwise) and decides whether it
 shows, skips or refuses a non-`ready` instance. `niwa sessions` sets
@@ -503,7 +513,7 @@ by each entry point; `workspace.Applier` takes no lock.
   take the lock for the claimed path before calling `applier.Create`,
   holding it until `ready`. A create always works on a directory it just
   claimed, so it reads no marker; the refusal of a non-`ready` marker belongs
-  to apply and retry. Step 1 owns the create lock; step 2 adds the bounded
+  to apply and retry. Plan step 1 owns the create lock; plan step 2 adds the bounded
   wait. The lock file lives under `~/.niwa/locks`, keyed
   by the instance path, so it doesn't need the directory to exist.
 - **reset, init and workspace make.** `reset.go`, `init.go` and
@@ -592,7 +602,7 @@ whose directory is gone. The pass's existing `settleStoredMappings` covers a
 mapping whose directory is gone, and `niwa cleanup` of the session finishes
 it by its `already-gone` outcome; the build only confirms both, and a gap it
 finds is reported as a finding, not added to this scope. The ledger and the releases files go in the same ordered run
-(Decision 1, step 6), and a retry by name covers them. The agent-entry
+(Decision 1, item 6), and a retry by name covers them. The agent-entry
 removal and the on-reap command are idempotent on a retry: an entry already
 gone counts as removed, and the on-reap command keeps its existing failure
 count. A mapping is never deleted while its directory still holds anything
@@ -649,9 +659,9 @@ injection is through function-variable seams on each step.
   each record. A separate enumerator returns the empty-`.niwa/` leftovers.
   `MarkProvisioning` writes `InstanceName` and `Created`.
 - **`internal/removal/outside.go`.** `niwaGenerated` gains the marker temp
-  file pattern and the staging directory.
+  file pattern.
 - **`internal/workspace/destroy.go`.** `DestroyPlan.Remove` becomes an
-  ordered removal from the plugin prune on (Decision 1, step 6);
+  ordered removal from the plugin prune on (Decision 1, item 6);
   `DestroyInstance` flips the marker when it isn't already `removing`. A
   failure returns `RemovalStartedError` carrying the step that failed (the
   type holds only `Err` today, so `Step` is new). This is where the build
@@ -808,7 +818,7 @@ lock before judging (their names are in the generated set); the
   non-`ready` states would make older binaries refuse the instance, but it
   would also make them fail to read it at all, in list and in removal. The
   decision is to leave `schema_version` alone and document the limitation in
-  the guide; step 1 adds a test that an older loader ignores the field, so
+  the guide; plan step 1 adds a test that an older loader ignores the field, so
   the limitation is checked, not assumed.
 - **A marker is untrusted input on retry.** A `removing` marker found on disk
   doesn't skip the keep rules; they run on every attempt, so a marker written
