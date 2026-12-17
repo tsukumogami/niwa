@@ -617,6 +617,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		losses       []clidoc.Loss
 		released     []clidoc.Released
 		releasedRels []release.Release
+		waived       []release.Waived
 		created      time.Time
 	)
 	home := userHomeDir()
@@ -653,19 +654,22 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			return refuse(retaskStateUnknown, "the unpushed-work scan of the worktrees in instance %s couldn't finish", c.InstanceName)
 		}
 		losses = append(cleanupLosses(scan), cleanupWorktreeLosses(scan, findings, worktrees.listed)...)
-		released, releasedRels = cleanupReleased(scan)
-		if len(losses) > 0 && !p.discard {
-			detail := fmt.Sprintf("instance %s holds work that isn't pushed; nothing was removed. Pass --%s to remove it anyway", c.InstanceName, cleanupDiscardUnpushedFlag)
-			err := cleanupRefuseWith(target, cleanupUnpushedWork, detail, cleanupVerbFound, losses, nil)
-			// A released item isn't what keeps the instance; the refusal
-			// names it so the person sees that.
-			var cr *cleanupRefusal
-			if errors.As(err, &cr) {
-				for _, r := range released {
-					cr.Detail += "\n" + cleanupReleasedLine("would let go", r)
-				}
+
+		// The removal rule's checks that reap makes of the same instance
+		// and the scan doesn't, judged with the worktrees cleanup judges
+		// itself left out of the outside check's count. The scan's findings
+		// and the rule's keeps are one refusal, as destroy's are.
+		verdict := handVerdict(ctx, env, root, dir, created, releases, judgedWorktreePaths(worktrees.found))
+		released, releasedRels = handReleased(scan, verdict)
+		refusal := newHandRefusal(scan.InstanceName, scan, verdict).
+			withWorktrees(findings, worktrees.listed).
+			withReleased(released).
+			withWaiver(fmt.Sprintf("--%s removes the instance anyway and deletes this work; from the workspace root: niwa cleanup --%s %s", cleanupDiscardUnpushedFlag, cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80)))
+		if !refusal.empty() {
+			if !p.discard {
+				return cleanupResult{}, &handRefusalError{refusal: refusal, tty: IsStdinTTY()}
 			}
-			return cleanupResult{}, err
+			waived = refusal.waived()
 		}
 
 		// The worktrees' recheck, split from their removal so it runs before
@@ -746,15 +750,16 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// to go and the directory's removal failed before it began. Otherwise
 	// it stays, since released work may already be gone.
 	var record string
-	if p.onDisk && len(releasedRels) > 0 {
-		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels)
+	if p.onDisk && (len(releasedRels) > 0 || len(waived) > 0) {
+		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived)
 		if err != nil {
 			instance.Outcome = cleanupFailed
-			instance.Reason = "the removal record of the released items couldn't be written, so the instance was kept"
-			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released items couldn't be written: %v", c.InstanceName, err)
+			instance.Reason = "the removal record of the released and waived items couldn't be written, so the instance was kept"
+			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
 		}
 		record = name
+		printWaived(errOut, waived)
 	}
 	if p.removeEntry {
 		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, records); err != nil {
