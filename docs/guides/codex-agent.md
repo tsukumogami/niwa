@@ -367,6 +367,14 @@ your workspace configures a plugin of its own called `niwa`, it isn't delivered
 at the root — that name carries niwa's plugin there — and apply says so, naming
 both trees; its per-repository delivery is unaffected.
 
+niwa's own plugin reaches the root as a link to the tree apply extracts at
+`.niwa/plugin/niwa`, which the worker can write. Before a Codex dispatch starts
+`codex`, it checks that the link is apply's and that the tree matches the one
+the running niwa carries, and refuses the launch with `environment-unusable`
+when either isn't so. A session you start yourself, `codex resume` included,
+gets no such check. [The launch environment guide](launch-environment.md#niwas-own-plugin-and-a-codex-worker)
+has the details and the limits.
+
 **It doesn't get the configuration half.** MCP servers, the environment, and the
 approval posture all ride `.codex/config.toml`, and niwa writes that file into
 each repository and not at the instance root. So a root-started session has the
