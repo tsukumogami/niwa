@@ -67,10 +67,11 @@ func TestDestroyRefusalEndsWithTheForceLineOnlyAtATerminal(t *testing.T) {
 	}
 }
 
-// Cleanup's refusal ends with one line naming --discard-unpushed as what a
-// person runs, at a terminal or not: a dispatched session reading it has no
-// terminal, and has to hand that step to a person.
-func TestCleanupRefusalEndsWithTheDiscardLineAPersonRuns(t *testing.T) {
+// Cleanup's refusal ends with one line naming --discard-unpushed as what the
+// session that dispatched the worker, or a person, runs, at a terminal or
+// not: a dispatched session reading it has no
+// terminal, and runs that step itself or hands it on.
+func TestCleanupRefusalEndsWithTheDiscardLineItsDispatcherOrAPersonRuns(t *testing.T) {
 	for _, tty := range []bool{true, false} {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
@@ -88,8 +89,8 @@ func TestCleanupRefusalEndsWithTheDiscardLineAPersonRuns(t *testing.T) {
 		if !strings.Contains(last, flag) || linesNaming(text, flag) != 1 {
 			t.Errorf("tty=%v: the refusal's last line is %q, want the one line naming %s:\n%s", tty, last, flag, text)
 		}
-		if !strings.Contains(last, "a person") {
-			t.Errorf("tty=%v: the last line %q doesn't say a person runs it", tty, last)
+		if !strings.Contains(last, cleanupWayOutRunners) {
+			t.Errorf("tty=%v: the last line %q doesn't say %s runs it", tty, last, cleanupWayOutRunners)
 		}
 	}
 }

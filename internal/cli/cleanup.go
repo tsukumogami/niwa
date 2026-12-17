@@ -88,8 +88,9 @@ directory is in, or the one --workspace names by its root path or its
 registry name.
 
 A person at a terminal may clean up any session. A dispatched session may
-clean up only a session in its own dispatch subtree: one it dispatched,
-directly or through the sessions it dispatched. A session dispatched before
+clean up only a session in its own dispatch subtree: itself, one it
+dispatched, or one dispatched through those (its own session is refused
+while it runs, like any running session). A session dispatched before
 caller keys is matched by its Claude Code session record, as niwa stop
 matches it. Any other caller, a script or cron job with no terminal
 included, is refused before anything else is checked, and the refusal names
@@ -101,7 +102,8 @@ read, an instance another session uses or might, an instance a live process
 is using, and an instance the workspace's before-removal gate keeps. The gate
 is asked with step destroy, as niwa destroy asks it. An instance holding work
 that isn't pushed is refused with the work listed, and the refusal names
-niwa cleanup --discard-unpushed <target> as the way out a person takes;
+niwa cleanup --discard-unpushed <target> as what the session that
+dispatched it, or a person, runs to let the work go;
 --discard-unpushed removes it anyway, for whatever the scan finds at the time
 of the call. After the
 scan the linked worktrees are read again (their configuration and a fresh
@@ -373,11 +375,13 @@ type cleanupPlan struct {
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
 
-// cleanupWayOut is the way out of the unpushed-work refusal of target. Only a
-// person decides that work is to be lost, so it names --discard-unpushed as
-// what a person runs, in a form a dispatched session can hand on as it is.
+// cleanupWayOut is the way out of the unpushed-work refusal of target. The
+// session that dispatched the worker decides what happens to its work, as a
+// person may, so it names --discard-unpushed as what either runs, in a form a
+// dispatched session can run or hand on as it is. Cleanup's caller check
+// already limits a session to its own dispatch subtree.
 func cleanupWayOut(target string) string {
-	return fmt.Sprintf("only a person can let this work go: a person who accepts losing it runs niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
+	return fmt.Sprintf("to let this work go, the session that dispatched it, or a person, runs niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
 }
 
 // cleanupPlace places the caller of niwa cleanup against the workspace at

@@ -847,10 +847,9 @@ act on its own workers, matched against what its dispatch already recorded:
    background session the key reaches each command through the settings
    document's environment and need not be in any ancestor's, so a command
    run with the key unset (`env -u NIWA_CALLER_KEY niwa ...`) can pass the
-   walk. What
-   keeps a keyed session from being placed by a record is step 3: a mapping
-   that holds a key hash never matches. niwa's parent must be the same at
-   the end of the walk as at the start.
+   walk. What keeps a keyed session from being placed by a record is step
+   3: a mapping that holds a key hash never matches. niwa's parent must be
+   the same at the end of the walk as at the start.
 2. It reads Claude Code's record for that process,
    `~/.claude/sessions/<pid>.json`, where `~` is the account's home as the
    system's user database gives it. `HOME` and `CLAUDE_CONFIG_DIR` in niwa's
@@ -892,11 +891,10 @@ is never read, but the gate's protected paths (see
 [gate-policy.md](gate-policy.md)) don't cover `~/.claude/sessions` either,
 so nothing but the same-user limit below stands between an agent and that
 directory. The other commands that place their caller don't read the
-record for that reason. The match is there so a manager started before caller
-keys can stop, clean up and retire its own workers without being dispatched
-again. It
-isn't a boundary against a same-user process set on getting past it (see
-[What placement leaves open](#what-placement-leaves-open)).
+record for that reason. The match is there so a manager started before
+caller keys can stop, clean up and retire its own workers without being
+dispatched again. It isn't a boundary against a same-user process set on
+getting past it (see [What placement leaves open](#what-placement-leaves-open)).
 
 ### What placement leaves open
 

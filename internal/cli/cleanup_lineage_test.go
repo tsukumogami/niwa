@@ -60,6 +60,37 @@ func TestCleanupRefusesASiblingManagersWorker(t *testing.T) {
 	if !strings.Contains(wr.Detail, lineageManagerB) {
 		t.Errorf("refusal %q doesn't name the calling session %s", wr.Detail, lineageManagerB)
 	}
+
+	// --discard-unpushed is no way past the subtree: the sibling's worker
+	// holding unpushed work is refused the same way, and the work stays.
+	writeTestFile(t, filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt"), "not committed\n")
+	out, _, err = f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
+	assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+}
+
+// cleanupWayOutRunners is who the unpushed-work refusal names as running
+// --discard-unpushed: a manager decides what happens to its own workers'
+// unpushed work, and a person may decide for any session.
+const cleanupWayOutRunners = "the session that dispatched it, or a person"
+
+// The manager that dispatched a worker may discard the worker's unpushed
+// work, as the refusal says: --discard-unpushed from that manager removes
+// the instance.
+func TestCleanupADispatchingManagerDiscardsItsWorkersUnpushedWork(t *testing.T) {
+	f := cleanupLineageFixture(t)
+	writeTestFile(t, filepath.Join(cleanupCloneInto(t, f.inst), "notes.txt"), "not committed\n")
+	asKeylessClaude(t, lineageManagerA)
+
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
+
+	out, _, err = f.run(t, "--json", "--"+cleanupDiscardUnpushedFlag, tgtAlpha.sessionID)
+	if err != nil {
+		t.Fatalf("manager A couldn't discard its own worker's unpushed work: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the worker's instance is still there: %v", err)
+	}
 }
 
 // A manager dispatched before caller keys cleans up its own finished
@@ -149,9 +180,10 @@ func TestCleanupAKeyedManagerCleansUpItsSubtree(t *testing.T) {
 }
 
 // The unpushed-work refusal names the way out, niwa cleanup
-// --discard-unpushed, as a command a person runs, in the text whether or not
+// --discard-unpushed, as what the session that dispatched the worker, or a
+// person, runs, in the text whether or not
 // a terminal is attached and in the document's detail.
-func TestCleanupUnpushedRefusalNamesTheDiscardAPersonRuns(t *testing.T) {
+func TestCleanupUnpushedRefusalNamesTheDiscardItsDispatcherOrAPersonRuns(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	clone := cleanupCloneInto(t, f.inst)
@@ -159,14 +191,14 @@ func TestCleanupUnpushedRefusalNamesTheDiscardAPersonRuns(t *testing.T) {
 	want := "niwa cleanup --" + cleanupDiscardUnpushedFlag + " " + tgtAlpha.sessionID
 
 	_, _, err := f.run(t, tgtAlpha.sessionID)
-	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "a person") {
-		t.Errorf("refusal text doesn't name %q as what a person runs (where only a person can resolve it, the refusal should say so in those words):\n%v", want, err)
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), cleanupWayOutRunners) {
+		t.Errorf("refusal text doesn't name %q as what %s runs (a manager decides what happens to its own workers' unpushed work):\n%v", want, cleanupWayOutRunners, err)
 	}
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupUnpushedWork)
-	if !strings.Contains(doc.Detail, want) || !strings.Contains(doc.Detail, "a person") {
-		t.Errorf("document detail %q doesn't name %q as what a person runs (where only a person can resolve it, the refusal should say so in those words)", doc.Detail, want)
+	if !strings.Contains(doc.Detail, want) || !strings.Contains(doc.Detail, cleanupWayOutRunners) {
+		t.Errorf("document detail %q doesn't name %q as what %s runs", doc.Detail, want, cleanupWayOutRunners)
 	}
 	if strings.Contains(doc.Detail, "destroyed") {
 		t.Errorf("document detail %q speaks of a destroy, not a cleanup", doc.Detail)

@@ -46,10 +46,10 @@ type handRefusal struct {
 	// Empty prints none.
 	waiver string
 
-	// wayOut is the line naming the way out only a person takes, printed
+	// wayOut is the line naming the way out of the refusal, printed
 	// whether or not a terminal is attached and carried in the document's
-	// detail, since a dispatched session reading the refusal has to hand it
-	// to a person. Set, it is printed in the waiver's place.
+	// detail, since a dispatched session reading the refusal has to run it
+	// or hand it on. Set, it is printed in the waiver's place.
 	wayOut string
 
 	// undone ends the first line: what the refusal left as it was. Empty
@@ -115,7 +115,7 @@ func (r *handRefusal) withWaiver(line string) *handRefusal {
 }
 
 // withWayOut sets what the refusal left as it was, for its first line and
-// its document's detail, and the line naming the way out a person takes.
+// its document's detail, and the line naming the way out.
 func (r *handRefusal) withWayOut(undone, line string) *handRefusal {
 	r.undone, r.wayOut = undone, line
 	return r
@@ -337,7 +337,7 @@ func (e *handRefusalError) Error() string { return e.refusal.Text(e.tty) }
 func (e *handRefusalError) RefusalReason() string { return cleanupUnpushedWork }
 
 // RefusalDetail is the one line the document carries as its detail, with
-// the way out a person takes when one was set: the losses member lists the
+// the way out when one was set: the losses member lists the
 // rest.
 func (e *handRefusalError) RefusalDetail() string {
 	if e.refusal.wayOut != "" {
