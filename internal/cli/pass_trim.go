@@ -190,7 +190,7 @@ func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
 		Sessions:       sessions,
 	}
 	unit.LaunchRecord, _ = unitLaunchRecord(a.root, u.InstancePath)
-	v := removal.Evaluate(a.ctx, unit, a.policy)
+	v := evaluateFunc(a.ctx, unit, a.unitPolicy(u.InstancePath))
 	if a.ctx.Err() != nil {
 		return 0
 	}

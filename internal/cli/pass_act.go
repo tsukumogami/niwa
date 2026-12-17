@@ -450,7 +450,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// for it.
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
-	verdict := removal.Evaluate(a.ctx, unit, a.policy)
+	verdict := evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
 	out.outcome.Checks = verdict.Checks
 	out.outcome.Marked = unit.Marked
 	out.outcome.Judged = true
@@ -1090,4 +1090,19 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 			keep("a tombstone an interrupted pass left could not be renamed back: " + err.Error())
 		}
 	}
+}
+
+// evaluateFunc is the rule the pass judges a unit with; a test swaps it to
+// see the policy each unit is judged under.
+var evaluateFunc = removal.Evaluate
+
+// unitPolicy is the pass's policy for one unit: a copy with JudgedWorktrees
+// set from the linked worktrees found under that unit's instance, so the
+// outside check walks .niwa/worktrees as destroy and a hand removal do. The
+// slice is non-nil when none is found, and the pass's own policy is left as
+// it is for the next unit.
+func (a *passActor) unitPolicy(instance string) removal.Policy {
+	p := a.policy
+	p.JudgedWorktrees = judgedWorktreePaths(removal.FindWorktrees(a.ctx, instance))
+	return p
 }
