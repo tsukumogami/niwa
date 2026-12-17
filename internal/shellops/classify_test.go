@@ -57,7 +57,7 @@ const ghAll = "?force-push,forge-settings,issue-close,pr-close,pr-merge,protecte
 // kind the mutation tables name, and protected-push.
 const gqlInput = "?force-push,forge-settings,issue-close,pr-close,pr-merge,protected-push,tag-push"
 
-const gitAll ="?force-push,pr-close,protected-push,tag-push"
+const gitAll = "?force-push,pr-close,protected-push,tag-push"
 
 type tcase struct {
 	name string
