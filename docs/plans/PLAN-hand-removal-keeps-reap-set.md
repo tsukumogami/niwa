@@ -96,7 +96,7 @@ pull request.
 
 **Goal**: `niwa cleanup` of one session runs `removal.EvaluateHand` next to its scan and refuses on the union through the same `handRefusal` destroy uses, with its own waiver line naming `--discard-unpushed`. `niwa destroy --force` and `niwa cleanup --discard-unpushed` then print one `waived <check> check: <evidence>` line per item they let go and write the same items into the removal record's new `waived` list before the first deletion.
 
-Cleanup sets `Policy.JudgedWorktrees` from the linked worktrees it finds, as destroy does. Cleanup already judges each linked worktree itself (`newDestroyWorktrees` reads its configuration and a fresh status, and the session-aside move puts each back), so counting `.niwa/worktrees` again as outside files would refuse every session that has a clean worktree. Reap still passes a nil slice and counts `.niwa/worktrees` whole, so until step 4 a hand removal judges linked worktrees one by one and reap doesn't: an instance whose only extra content is a clean linked worktree, or an empty `.niwa/worktrees`, is removed by cleanup and destroy and kept by reap. Reap's keep there is a false one, since nothing in it needs keeping, and step 4 makes reap judge worktrees the same way. The slice is non-nil even when no worktree was found, so a stray file beside the worktrees still keeps.
+Cleanup sets `Policy.JudgedWorktrees` from the linked worktrees it finds, as destroy does. Cleanup already judges each linked worktree itself (`newDestroyWorktrees` reads its configuration and a fresh status, and the session-aside move puts each back), so counting `.niwa/worktrees` again as outside files would refuse every session that has a clean worktree. Reap still passes a nil slice and counts `.niwa/worktrees` whole, so until the reap change in step 4 lands a hand removal judges linked worktrees one by one and reap doesn't: an instance whose only extra content is a clean linked worktree, or an empty `.niwa/worktrees`, is removed by cleanup and destroy and kept by reap. Reap's keep there is a false one, since nothing in it needs keeping, and step 4 makes reap judge worktrees the same way. The slice is non-nil even when no worktree was found, so a stray file beside the worktrees still keeps.
 
 The step also carries destroy's half of the PRD criteria worded "cleanup and destroy each" that step 2 didn't exercise: the hold, records, settings and unreadable-repository keeps, and the instances that hold nothing (no launch record, recent interactive activity, a continued review).
 
@@ -129,7 +129,9 @@ The step also carries destroy's half of the PRD criteria worded "cleanup and des
 
 ### Step 4: destroy --workspace judges every unlisted directory and keeps one holding clones
 
-**Goal**: `niwa destroy --workspace` and `niwa destroy` at an empty root list every directory under the root with no instance marker (`workspace.UnlistedDirs`), rename each to a niwa-owned holding name, and judge it with `EvaluateHand` and the scan's repository losses, after every listed instance is judged with releases read. Any keep, or a directory that can't be read, renames every directory back and refuses, naming each kept instance or directory; nothing is removed. A directory with no managed-files record counts the top-level names the workspace configuration has provisioning write (`Policy.ProvisionedNames`) as provisioning output. Reap also passes `Policy.JudgedWorktrees` from the linked worktrees it finds, as destroy and cleanup do, so reap and a hand removal give one answer on an instance holding linked worktrees.
+**Goal**: `niwa destroy --workspace` and `niwa destroy` at an empty root list every directory under the root with no instance marker (`workspace.UnlistedDirs`), rename each to a niwa-owned holding name, and judge it with `EvaluateHand` and the scan's repository losses, after every listed instance is judged with releases read. Any keep, or a directory that can't be read, renames every directory back and refuses, naming each kept instance or directory; nothing is removed. A directory with no managed-files record counts the top-level names the workspace configuration has provisioning write (`Policy.ProvisionedNames`) as provisioning output.
+
+The step also brings reap to the same answer on linked worktrees. `removalPolicy` in `internal/cli/pass.go` builds one policy for a pass and leaves `JudgedWorktrees` nil, so reap counts `.niwa/worktrees` whole and keeps an instance whose only extra content is a clean linked worktree, a keep a hand removal doesn't make. Reap now sets the field for each unit it judges, from `removal.FindWorktrees` on that unit's instance, through the same `judgedWorktreePaths` destroy uses; the slice is non-nil when none is found. The change is in the caller only: the rule's nil reading stays for any caller that leaves the field unset, and the other nil callers, the watch discard and the review rollbacks, are unchanged. Each judged worktree's content is still judged by the rule's repository check, which reads its configuration and a fresh status with the same hardened reads reap already uses, so a worktree holding work keeps, a configuration that names a program keeps as it does today, and a worktree reap can't read keeps.
 
 **Acceptance Criteria**:
 
@@ -145,16 +147,17 @@ The step also carries destroy's half of the PRD criteria worded "cleanup and des
 - [ ] Without a terminal and at a pseudo-terminal, a workspace-wide or empty-root refusal contains neither `--force` nor `--discard-unpushed`. Its next steps name, for an unlisted directory, reading or copying out what it holds and removing it by hand, and for a kept instance, the same steps a destroy of that instance names.
 - [ ] Under `--workspace`, an instance whose only held branch is released is removed with the root; an instance holding one released and one unreleased branch refuses, naming the unreleased one.
 - [ ] `niwa destroy --workspace` without `--confirm`, at a pseudo-terminal, still asks for the workspace name; with every instance and directory clean, typing it removes the root. `--force` with `--workspace` is refused, as before this step.
-- [ ] Reap passes `Policy.JudgedWorktrees` and removes an instance whose only extra content is a clean linked worktree under `.niwa/worktrees`, and one whose `.niwa/worktrees` is empty.
-- [ ] Reap keeps an instance whose linked worktree holds a unique file, and one whose linked worktree holds a commit that hasn't landed, each with the same check line destroy prints when it refuses that instance.
-- [ ] The "with none judged an empty worktrees directory still keeps" case in `internal/removal/judged_worktrees_test.go` now expects reap to remove the instance, with a comment saying reap judges linked worktrees itself since this step.
+- [ ] `niwa reap` removes a stopped dispatched instance whose only extra content is a clean linked worktree under `.niwa/worktrees`, and one whose `.niwa/worktrees` is empty; both scenarios fail if `removalPolicy` leaves `JudgedWorktrees` nil.
+- [ ] `niwa reap` keeps an instance whose linked worktree holds a unique file, with the outside check naming that file's path, and one whose linked worktree holds a commit that hasn't landed, with the repository check naming the commit. Each keep line names the same check and evidence as `niwa destroy`'s refusal of the same sandbox, compared in one scenario as step 2's are.
+- [ ] `niwa reap` keeps an instance whose linked worktree it can't read (its `.git` file unreadable), naming the worktree.
+- [ ] A unit test in `internal/cli/` shows the pass's policy for a unit carries that unit's linked worktree paths, and an empty non-nil slice for a unit with none. The cases in `internal/removal/judged_worktrees_test.go` that pass a nil slice still expect `.niwa/worktrees` counted whole, since nil keeps that meaning for a caller that judges nothing.
 - [ ] `test/functional/features/root-scope-safety.feature` carries a feature-level `@root-scope` tag, no longer relies on `--workspace` removing an unmarked directory that holds work, and its scenarios pass.
 
-**Check**: `make build-test`, then `env NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@hand-removal,@root-scope go test -timeout 30m ./test/functional/...`, plus `go test ./internal/removal/ ./internal/workspace/ ./internal/cli/`. Every scenario passes; the unpushed-commit scenario's refusal names the directory and the commit, and the directory is present under its own name after the refusal.
+**Check**: `make build-test`, then `env NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@hand-removal,@root-scope,@reap-worktrees go test -timeout 30m ./test/functional/...`, plus `go test ./internal/removal/ ./internal/workspace/ ./internal/cli/`. Every scenario passes; the unpushed-commit scenario's refusal names the directory and the commit, and the directory is present under its own name after the refusal; the clean-worktree reap scenario's last `niwa reap` line names the instance as removed.
 
 **Dependencies**: Step 2
 
-**Files**: `internal/workspace/state.go`, `internal/removal/rule.go`, `internal/removal/outside.go`, `internal/cli/destroy.go`, `test/functional/features/hand-removal.feature`, `test/functional/features/root-scope-safety.feature`, `docs/guides/ephemeral-session-instances.md`
+**Files**: `internal/workspace/state.go`, `internal/removal/rule.go`, `internal/removal/outside.go`, `internal/cli/destroy.go` (with `judgedWorktreePaths`), `internal/cli/pass.go`, `test/functional/features/hand-removal.feature`, `test/functional/features/root-scope-safety.feature`, a new `test/functional/features/reap-worktrees.feature` tagged `@reap-worktrees`, `docs/guides/ephemeral-session-instances.md`. `internal/removal/rule.go`'s comment on `JudgedWorktrees`, which says reap leaves it nil, is updated with the reap change.
 
 
 ## Implementation Sequence
@@ -162,6 +165,10 @@ The step also carries destroy's half of the PRD criteria worded "cleanup and des
 Steps run in order from step 1, after niwa#1057 merges. Once step 2 has
 landed, steps 3 and 4 can be worked beside each other. Between steps 2 and
 3, destroy refuses held work and cleanup still judges with the scan alone.
+Until step 4's reap change lands, destroy and cleanup remove an instance
+whose only extra content is a clean linked worktree and reap keeps it: a
+window in which the roadmap's rule holds everywhere except that case, where
+the hand removal is the one giving the right answer.
 
 Steps 3 and 4 were detailed from the PRD's acceptance criteria once
 step 2's work reached its terminal. Step 3 carries the cleanup criteria for
