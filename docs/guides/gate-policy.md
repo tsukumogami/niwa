@@ -487,7 +487,10 @@ ownership of the pull request is checked.
 This is only as good as the list. A release workflow the list names by
 neither its file nor its display name is read as CI and let through, where
 before the lookup any unlisted workflow was refused. List every workflow
-that can publish a release, by its file: GitHub answers with the workflow as
+that can publish a release, by its file. That includes a workflow whose
+other jobs are CI but which has a release job: one that runs only on a tag,
+say, or a `workflow_dispatch` input that publishes. A re-run or dispatch of
+it is read as CI unless the list names it. List by file because GitHub answers with the workflow as
 the default branch has it, while `gh workflow run <file> --ref <branch>`
 runs the file as that branch has it, so a display name can differ there and
 a file name can't.
@@ -502,9 +505,20 @@ file name is literal, and the repository is known: a literal `-R`/`--repo`
 REST path (with a literal `--hostname` if there is one), or, with neither,
 the repository of the directory gh would run in, as the gate tracks it
 through `cd`. A REST path's `{owner}/{repo}` is that directory's repository
-too. A line that sets a `GH_` variable, sources a file, or uses a variable
-for the id, the file, the repository or the directory isn't looked up, nor
-is a full `https://` endpoint. Those keep the `unlisted-workflow` reason.
+too. A line that sets or exports a variable that can move gh to another
+repository or host isn't looked up: any `GH_` or `GIT_` variable (`GIT_DIR`
+picks the repository whose remotes gh reads, and `GIT_CONFIG_COUNT` with
+its keys can rewrite a remote through `url.<base>.insteadOf`), `HOME` or
+`XDG_CONFIG_HOME` (gh's config, and its default host, live under them). Nor
+is a line that sources a file or uses a variable for the id, the file, the
+repository or the directory, or a full `https://` endpoint. Those keep the
+`unlisted-workflow` reason. Only the first re-run on a line is read exactly;
+a second one on the same line has no target and keeps its refusal.
+
+The lookup runs only when it could change the verdict. A line already
+refused for something else, or one a held `cut-release` grant decides
+whatever the workflow is, is decided as it stands, with the
+`unlisted-workflow` reason.
 
 The gate reads the repository as gh would at the moment the hook runs. It
 follows `cd` but no other change a line makes before the gh call, such as
