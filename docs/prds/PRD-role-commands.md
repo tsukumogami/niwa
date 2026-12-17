@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   niwa's gate lets a session past an ask rule without a person only through a
   [gate.commands.authority] rule bound to merge-pr, close-issue or cut-release.
@@ -24,7 +24,7 @@ source_issue: 1143
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-role-commands](docs/briefs/BRIEF-role-commands.md); carried in Absorbed Brief.
 
