@@ -46,6 +46,7 @@ func unitDoc(r removal.UnitRead, now time.Time) (clidoc.Unit, bool) {
 		SizeBytes:      u.SizeBytes,
 		SizeMeasuredAt: docTime(u.SizeMeasuredAt),
 		Answer:         u.Answer,
+		RemovalAnswer:  recordAnswer(u),
 		Exit:           u.Exit,
 		Reason:         removal.ScrubEvidence(u.Reason, unitReasonMax),
 		Note:           removal.ScrubEvidence(u.Note, unitEvidenceMax),

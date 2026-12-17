@@ -101,6 +101,10 @@ type verdictUnitJSON struct {
 	Trim     []string            `json:"trim"`
 	TrimKept []verdictTrimJSON   `json:"trim_kept"`
 	Over     *clidoc.VerdictOver `json:"over"`
+	// RemovalAnswer is removed when the rule would let the unit go, held
+	// when a check found an item, could-not-check when only checks that
+	// couldn't run kept it; left out for a unit the pass didn't reach.
+	RemovalAnswer string `json:"removal_answer,omitempty"`
 	// Released is every item a release let go in the rule's judgement,
 	// which a reap of the unit would record; left out when there is none.
 	Released []clidoc.Released `json:"released,omitempty"`
@@ -149,6 +153,7 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()
 			out.Over = verdictOverJSON(u.Over)
+			out.RemovalAnswer = verdictAnswer(u.Verdict)
 			for _, c := range u.Verdict.Checks {
 				jc := verdictCheckJSON{
 					Check:    string(c.Name),
@@ -338,4 +343,37 @@ func sortedChildren(n *pathNode) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// verdictAnswer is the removal answer for a rule verdict: removed when the
+// rule lets the unit go, otherwise what its keeping checks say. A keep with
+// no check to class it is held, since something kept it.
+func verdictAnswer(v removal.Verdict) string {
+	if v.Kind == removal.Reap {
+		return clidoc.AnswerRemoved
+	}
+	held, failed := removal.ChecksHeldFailed(v.Checks)
+	return clidoc.Combine(held || !failed, failed)
+}
+
+// recordAnswer is the removal answer of a unit record, from its verdict and
+// the class of each check that kept it. A unit the rule never judged has
+// none. A unit the rule let go but an acting step kept (KeptReason) is held
+// until the step's own class is recorded.
+func recordAnswer(u *removal.UnitRecord) string {
+	switch {
+	case u.Verdict == "":
+		return ""
+	case u.Verdict == removal.Reap.String() && u.KeptReason == "":
+		return clidoc.AnswerRemoved
+	}
+	held, failed := false, false
+	for _, k := range u.KeptBy {
+		if k.Held() {
+			held = true
+		} else {
+			failed = true
+		}
+	}
+	return clidoc.Combine(held || !failed, failed)
 }

@@ -2236,7 +2236,7 @@ func assertCleanupRefusalMembers(t *testing.T, out string) {
 	if err := json.Unmarshal([]byte(out), &raw); err != nil {
 		t.Fatalf("decode %q: %v", out, err)
 	}
-	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true}
+	allowed := map[string]bool{"schema": true, "command": true, "request": true, "reason": true, "detail": true, "losses": true, "records": true, "removal_answer": true}
 	for k := range raw {
 		if !allowed[k] {
 			t.Errorf("refusal document carries member %q", k)

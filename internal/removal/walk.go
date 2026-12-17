@@ -193,7 +193,7 @@ func (f *found) keep(path, evidence string) {
 			return
 		}
 	}
-	f.keeps = append(f.keeps, Check{Paths: []string{path}, Evidence: evidence})
+	f.keeps = append(f.keeps, Check{Paths: []string{path}, Class: KeepHeld, Evidence: evidence})
 }
 
 // walkDevice is the device a walked entry is on. A variable so a test can
@@ -235,11 +235,11 @@ func walkUnit(ctx context.Context, u Unit, p Policy) found {
 	}
 
 	if info, err := os.Stat(u.InstancePath); err != nil {
-		f.errs = append(f.errs, Check{Evidence: fmt.Sprintf("unreadable: the instance: %s", errText(err))})
+		f.errs = append(f.errs, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: the instance: %s", errText(err))})
 	} else if dev, ok := walkDevice(u.InstancePath, info); ok {
 		w.walkRoot(u.InstancePath, dev)
 	} else {
-		f.errs = append(f.errs, Check{Evidence: "unreadable: the instance's device can't be read"})
+		f.errs = append(f.errs, Check{Class: KeepCouldNotCheck, Evidence: "unreadable: the instance's device can't be read"})
 	}
 	if u.JobDir != "" {
 		w.walkJobDir(u.JobDir, p.JobsRoot)
@@ -262,12 +262,12 @@ func (w *walker) walkJobDir(jobDir, jobsRoot string) {
 	}
 	refInfo, err := os.Stat(ref)
 	if err != nil {
-		w.f.errs = append(w.f.errs, Check{Paths: []string{jobPrefix}, Evidence: "unreadable: the jobs root: " + errText(err)})
+		w.f.errs = append(w.f.errs, Check{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: "unreadable: the jobs root: " + errText(err)})
 		return
 	}
 	dev, ok := walkDevice(ref, refInfo)
 	if !ok {
-		w.f.errs = append(w.f.errs, Check{Paths: []string{jobPrefix}, Evidence: "unreadable: the jobs root's device can't be read"})
+		w.f.errs = append(w.f.errs, Check{Paths: []string{jobPrefix}, Class: KeepCouldNotCheck, Evidence: "unreadable: the jobs root's device can't be read"})
 		return
 	}
 	if d, ok := walkDevice(jobDir, info); !ok || d != dev {
@@ -286,7 +286,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 		}
 		label := w.f.label(path)
 		if err != nil {
-			w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
+			w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -305,7 +305,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 		if d.IsDir() {
 			info, err := d.Info()
 			if err != nil {
-				w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
+				w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
 				return filepath.SkipDir
 			}
 			if got, ok := walkDevice(path, info); !ok || got != dev {
@@ -333,7 +333,7 @@ func (w *walker) walkRoot(rootDir string, dev uint64) {
 		return nil
 	})
 	if err != nil {
-		w.f.errs = append(w.f.errs, Check{Evidence: fmt.Sprintf("the walk stopped: %v", err)})
+		w.f.errs = append(w.f.errs, Check{Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("the walk stopped: %v", err)})
 	}
 }
 
@@ -363,7 +363,7 @@ func (w *walker) addGitDir(gitDir, workTree string, gitInfo fs.FileInfo, structu
 		wtInfo, err := os.Lstat(workTree)
 		if err != nil {
 			label := w.f.label(workTree)
-			w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Evidence: "unreadable: " + label})
+			w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Class: KeepCouldNotCheck, Evidence: "unreadable: " + label})
 			return
 		}
 		r.wtInfo = wtInfo
@@ -417,7 +417,7 @@ func (w *walker) scanGitDir(gitDir string) {
 			}
 			if err != nil {
 				label := w.f.label(path)
-				w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
+				w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
 				if d != nil && d.IsDir() {
 					return filepath.SkipDir
 				}
@@ -450,7 +450,7 @@ func (w *walker) scanGitDir(gitDir string) {
 	entries, err := os.ReadDir(trees)
 	if err != nil {
 		label := w.f.label(trees)
-		w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
+		w.f.errs = append(w.f.errs, Check{Paths: []string{label}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("unreadable: %s: %s", label, errText(err))})
 		return
 	}
 	for _, e := range entries {
@@ -754,7 +754,7 @@ func (w *walker) adminCommonInside(a *adminDir) bool {
 func (f *found) reach(r foundRepo, entries []worktreeEntry) []Check {
 	var keeps []Check
 	add := func(path, evidence string) {
-		keeps = append(keeps, Check{Paths: []string{path}, Evidence: evidence})
+		keeps = append(keeps, Check{Paths: []string{path}, Class: KeepHeld, Evidence: evidence})
 	}
 	gitInfo := r.gitInfo
 	for _, e := range entries {

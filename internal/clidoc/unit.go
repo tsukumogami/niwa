@@ -48,12 +48,17 @@ type Unit struct {
 	SizeBytes      *int64 `json:"size_bytes,omitempty"`
 	SizeMeasuredAt string `json:"size_measured_at,omitempty"`
 	// Answer, Exit, Reason and Note are the over question's last answer.
-	Answer  string `json:"answer,omitempty"`
-	Exit    *int   `json:"exit,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Note    string `json:"note,omitempty"`
-	AskedAt string `json:"asked_at,omitempty"`
-	Skipped string `json:"skipped,omitempty"`
+	Answer string `json:"answer,omitempty"`
+	// RemovalAnswer is what the rule's last verdict says of removing the
+	// unit: removed, held or could-not-check. It is the member niwa reap
+	// --verdict-only --json prints for the same unit, and sits beside Answer
+	// without changing what Answer means.
+	RemovalAnswer string `json:"removal_answer,omitempty"`
+	Exit          *int   `json:"exit,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	Note          string `json:"note,omitempty"`
+	AskedAt       string `json:"asked_at,omitempty"`
+	Skipped       string `json:"skipped,omitempty"`
 	// Retired says a valid mark retires the unit. MarkVoided says why a mark
 	// was voided, MarkNote why one there doesn't count.
 	Retired    bool   `json:"retired"`

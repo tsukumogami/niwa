@@ -42,3 +42,49 @@ type FailedCheck struct {
 
 // UnprintableCheckValue stands in for a FailedCheck value that failed Clean.
 const UnprintableCheckValue = "(not printable)"
+
+// AnswerByCaller is the table's entry for a reason whose answer depends on
+// the case: removal-gate is held when the gate refused with a reason and
+// could-not-check when it timed out or its setting couldn't be read, and the
+// caller supplies which from the gate's result.
+const AnswerByCaller = "by-caller"
+
+// ReasonAnswer is one reason that keeps an instance and the answer it gives.
+type ReasonAnswer struct {
+	Reason string
+	Answer string
+}
+
+// reasonAnswers is every refusal reason that keeps an instance, with the
+// removal_answer its document carries. A reason that keeps an instance and
+// isn't here fails the page test, and so does a row of the page this lacks.
+var reasonAnswers = []ReasonAnswer{
+	{"session-running", AnswerHeld},
+	{"instance-shared", AnswerHeld},
+	{"instance-in-use", AnswerHeld},
+	{"short-id-shared", AnswerHeld},
+	{"unpushed-work", AnswerHeld},
+	{ReasonCheckFailed, AnswerCouldNotCheck},
+	{"concurrency", AnswerCouldNotCheck},
+	{"cleanup-incomplete", AnswerCouldNotCheck},
+	{ReasonRemovalRecordUnwritten, AnswerCouldNotCheck},
+	{"state-unknown", AnswerCouldNotCheck},
+	{"removal-gate", AnswerByCaller},
+}
+
+// ReasonAnswers returns the table, in the order the reference page lists it.
+func ReasonAnswers() []ReasonAnswer {
+	return append([]ReasonAnswer(nil), reasonAnswers...)
+}
+
+// AnswerOfReason is the removal answer a refusal reason gives. decided is
+// false for a reason that keeps no instance and for the one whose answer the
+// caller supplies (AnswerByCaller is returned for it).
+func AnswerOfReason(reason string) (answer string, decided bool) {
+	for _, r := range reasonAnswers {
+		if r.Reason == reason {
+			return r.Answer, r.Answer != AnswerByCaller
+		}
+	}
+	return "", false
+}

@@ -359,10 +359,10 @@ func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
 		return keeps
 	}
 	if err := s.niwa.usable(); err != nil {
-		return append(keeps, Check{Paths: []string{niwaDirName}, Evidence: "records could not be read: " + errText(err)})
+		return append(keeps, Check{Paths: []string{niwaDirName}, Class: KeepCouldNotCheck, Evidence: "records could not be read: " + errText(err)})
 	}
 	if err := s.niwa.checkDir("pids"); err != nil {
-		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Evidence: "records could not be read: " + errText(err)})
+		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Class: KeepCouldNotCheck, Evidence: "records could not be read: " + errText(err)})
 	}
 	return keeps
 }
@@ -376,15 +376,15 @@ const EvidenceNoLaunchRecord = "no launch record"
 func checkLaunchRecord(r LaunchRecordState) (Check, bool) {
 	switch {
 	case !r.Checked:
-		return Check{Evidence: "the launch record was not looked up"}, true
+		return Check{Class: KeepCouldNotCheck, Evidence: "the launch record was not looked up"}, true
 	case r.Unreadable != "":
 		// The kept line names the record, so the person can find it.
 		if r.Path == "" {
-			return Check{Evidence: "launch record could not be read: " + r.Unreadable}, true
+			return Check{Class: KeepCouldNotCheck, Evidence: "launch record could not be read: " + r.Unreadable}, true
 		}
-		return Check{Paths: []string{r.Path}, Evidence: "launch record " + r.Path + " could not be read: " + r.Unreadable}, true
+		return Check{Paths: []string{r.Path}, Class: KeepCouldNotCheck, Evidence: "launch record " + r.Path + " could not be read: " + r.Unreadable}, true
 	case !r.Present:
-		return Check{Evidence: EvidenceNoLaunchRecord}, true
+		return Check{Class: KeepHeld, Evidence: EvidenceNoLaunchRecord}, true
 	}
 	return Check{}, false
 }

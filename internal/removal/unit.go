@@ -73,7 +73,19 @@ type UnitKeep struct {
 	Evidence string     `json:"evidence"`
 	Review   *time.Time `json:"review"`
 	Undated  bool       `json:"undated"`
+	// Class is UnitClassCouldNotCheck for a keep that is a check that
+	// couldn't run, and empty for an item found, so a record of a held keep
+	// reads as it always did.
+	Class string `json:"class,omitempty"`
 }
+
+// UnitClassCouldNotCheck is the Class of a stored keep that is a check that
+// couldn't run.
+const UnitClassCouldNotCheck = "could-not-check"
+
+// Held reports whether the stored keep is an item found: any class but
+// could-not-check.
+func (k UnitKeep) Held() bool { return k.Class != UnitClassCouldNotCheck }
 
 // Due reports whether the keep is due at now: an undated keep always is, a
 // dated one once its review time has passed.
@@ -88,6 +100,9 @@ func (k UnitKeep) Due(now time.Time) bool {
 // date had no date to trust, so it is stored undated.
 func UnitKeepOf(c Check) UnitKeep {
 	k := UnitKeep{Check: c.Name, Paths: append([]string{}, c.Paths...), Evidence: c.Evidence}
+	if !c.Held() {
+		k.Class = UnitClassCouldNotCheck
+	}
 	if !c.Review.IsZero() {
 		r := c.Review.UTC()
 		k.Review = &r

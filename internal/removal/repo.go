@@ -43,7 +43,7 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		// Without the person's credential helpers no network call to a
 		// proof remote can be made as they would make it, so every unit
 		// keeps, with the reason named.
-		keeps = append(keeps, Check{Evidence: "the credential-helper read failed: " + p.Env.credErr.Error()})
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: "the credential-helper read failed: " + p.Env.credErr.Error()})
 	}
 	seen := map[string]bool{}
 	for _, k := range keeps {
@@ -79,12 +79,12 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		}
 	}
 	if u.ReviewHeadsErr != "" {
-		keeps = append(keeps, Check{Evidence: u.ReviewHeadsErr})
+		keeps = append(keeps, Check{Class: KeepCouldNotCheck, Evidence: u.ReviewHeadsErr})
 	}
 	var repos []opened
 	for _, r := range f.repos {
 		if p.ConfigError != nil {
-			keeps = append(keeps, Check{Paths: []string{r.Rel}, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
+			keeps = append(keeps, Check{Paths: []string{r.Rel}, Class: KeepCouldNotCheck, Evidence: fmt.Sprintf("%s: configuration unreadable: %v", r.Rel, p.ConfigError)})
 			s.classes.add(dirPath(filepath.ToSlash(r.Rel)), ClassUnique, "")
 			continue
 		}
@@ -155,15 +155,15 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 // or a read that fails, keeps the unit. It returns what it read with the
 // keeps.
 func (e *Env) checkPrunedIndex(ctx context.Context, r foundRepo) ([]string, []Check) {
-	keep := func(evidence string) []Check {
-		return []Check{{Paths: []string{r.Rel}, Evidence: r.Rel + ": " + evidence}}
+	keep := func(class KeepClass, evidence string) []Check {
+		return []Check{{Paths: []string{r.Rel}, Class: class, Evidence: r.Rel + ": " + evidence}}
 	}
 	staged, err := e.readPrunedIndex(ctx, r.GitDir)
 	if err != nil {
-		return nil, keep(err.Error())
+		return nil, keep(KeepCouldNotCheck, err.Error())
 	}
 	if len(staged) > 0 {
-		return staged, keep("staged changes in a worktree whose working tree is gone: " + nameSome(staged))
+		return staged, keep(KeepHeld, "staged changes in a worktree whose working tree is gone: "+nameSome(staged))
 	}
 	return nil, nil
 }
@@ -382,8 +382,18 @@ type repoResult struct {
 // stopRepo is a repository's whole result when a check before its reads
 // keeps it: the one keep, and the repository classed unique.
 func (t repoTarget) stopRepo(evidence string) repoResult {
+	return t.stopRepoAs(KeepCouldNotCheck, evidence)
+}
+
+// stopHeld is stopRepo for a repository kept for something found in it, a
+// configuration key that names a program, rather than a read that failed.
+func (t repoTarget) stopHeld(evidence string) repoResult {
+	return t.stopRepoAs(KeepHeld, evidence)
+}
+
+func (t repoTarget) stopRepoAs(class KeepClass, evidence string) repoResult {
 	return repoResult{
-		keeps:   []Check{{Paths: []string{t.Rel}, Evidence: t.Rel + ": " + evidence}},
+		keeps:   []Check{{Paths: []string{t.Rel}, Class: class, Evidence: t.Rel + ": " + evidence}},
 		classes: []PathClass{{Path: dirPath(filepath.ToSlash(t.Rel)), Class: ClassUnique}},
 	}
 }
@@ -405,10 +415,10 @@ func (e *Env) openRepo(ctx context.Context, t repoTarget) (rc repoConfig, res re
 		return rc, t.stopRepo(err.Error()), false
 	}
 	if _, why := e.refusal(rc); why != "" {
-		return rc, t.stopRepo(why), false
+		return rc, t.stopHeld(why), false
 	}
 	if why := t.checkWorkTreeConfig(rc); why != "" {
-		return rc, t.stopRepo(why), false
+		return rc, t.stopHeld(why), false
 	}
 	return rc, repoResult{configRead: true}, true
 }
@@ -443,7 +453,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 			return t.stopRepo(err.Error())
 		}
 		if _, why := e.refusal(again); why != "" {
-			return t.stopRepo(why)
+			return t.stopHeld(why)
 		}
 	}
 	res := repoResult{configRead: true}
@@ -451,7 +461,7 @@ func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repo
 		if len(paths) == 0 {
 			paths = []string{t.Rel}
 		}
-		*bucket = append(*bucket, Check{Paths: paths, Evidence: t.Rel + ": " + evidence})
+		*bucket = append(*bucket, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + evidence})
 	}
 	opts := callOpts{excludesUnset: rc.excludesUnset}
 
@@ -665,7 +675,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 		if len(paths) == 0 {
 			paths = []string{t.Rel}
 		}
-		*bucket = append(*bucket, Check{Paths: paths, Evidence: t.Rel + ": " + evidence})
+		*bucket = append(*bucket, Check{Paths: paths, Class: KeepHeld, Evidence: t.Rel + ": " + evidence})
 	}
 
 	testhook.RemovalBeforeStatus(testhook.StageRule, t.Dirs.GitDir, t.Dirs.WorkTree)

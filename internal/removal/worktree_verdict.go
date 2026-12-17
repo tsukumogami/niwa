@@ -50,8 +50,8 @@ type WorktreeQuery struct {
 // so. With p.ConfigError set, nothing counts as disposable on the
 // workspace's say, as in Evaluate.
 func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (*SweptWorktree, Verdict) {
-	keep := func(evidence string, paths ...string) Verdict {
-		return Verdict{Kind: Keep, Checks: []Check{{Name: CheckRepository, Paths: paths, Evidence: evidence}}}
+	keep := func(class KeepClass, evidence string, paths ...string) Verdict {
+		return Verdict{Kind: Keep, Checks: []Check{{Name: CheckRepository, Paths: paths, Class: class, Evidence: evidence}}}
 	}
 	if p.ConfigError != nil {
 		p.IgnoredUnique, p.JobScratchUnique = true, true
@@ -59,13 +59,13 @@ func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (
 	}
 	w, why := e.sweepWorktree(ctx, q.Instance, q.WorkTree, p)
 	if why != "" {
-		return nil, keep(why)
+		return nil, keep(w.keepClass, why)
 	}
 	if p.ConfigError != nil {
-		return nil, keep(w.wtRel+": configuration unreadable: "+p.ConfigError.Error(), w.wtRel)
+		return nil, keep(KeepCouldNotCheck, w.wtRel+": configuration unreadable: "+p.ConfigError.Error(), w.wtRel)
 	}
 	if e.credErr != nil {
-		return nil, keep("the credential-helper read failed: " + e.credErr.Error())
+		return nil, keep(KeepCouldNotCheck, "the credential-helper read failed: "+e.credErr.Error())
 	}
 
 	s := &evalState{niwa: openNiwaDir(q.Instance)}
@@ -124,7 +124,7 @@ func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (
 		v.Paths = append(v.Paths, res.classes...)
 	}
 	if ctx.Err() != nil && len(v.Checks) == 0 {
-		v.Checks = append(v.Checks, Check{Name: CheckRepository, Evidence: w.wtRel + ": the read was cut short: " + ctx.Err().Error()})
+		v.Checks = append(v.Checks, Check{Name: CheckRepository, Class: KeepCouldNotCheck, Evidence: w.wtRel + ": the read was cut short: " + ctx.Err().Error()})
 	}
 	if len(v.Checks) > 0 {
 		return nil, v

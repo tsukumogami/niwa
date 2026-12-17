@@ -509,7 +509,7 @@ func keepAllOnJobsRoot(workspaceRoot string, jobsErr error) (passResult, error) 
 		}
 		k := keptUnit{
 			Name:  reapTargetName(u.reapTarget),
-			Check: removal.Check{Name: removal.CheckLiveness, Evidence: jobsRootReason(jobsErr)},
+			Check: removal.Check{Name: removal.CheckLiveness, Class: removal.KeepCouldNotCheck, Evidence: jobsRootReason(jobsErr)},
 		}
 		res.Kept = append(res.Kept, k)
 		reportKeptUnit(reapStderr, k)

@@ -36,7 +36,7 @@ func markerHold(s *evalState) []Check {
 		return nil
 	}
 	if err := s.niwa.usable(); err != nil {
-		return []Check{{Paths: []string{niwaDirName}, Evidence: "hold could not be read: " + errText(err)}}
+		return []Check{{Paths: []string{niwaDirName}, Class: KeepCouldNotCheck, Evidence: "hold could not be read: " + errText(err)}}
 	}
 	name := path.Base(DispatchRetainMarker)
 	present, err := s.niwa.present(name)
@@ -44,17 +44,17 @@ func markerHold(s *evalState) []Check {
 	case !present:
 		return nil
 	case err != nil:
-		return []Check{{Paths: []string{DispatchRetainMarker}, Evidence: "hold could not be read: " + errText(err)}}
+		return []Check{{Paths: []string{DispatchRetainMarker}, Class: KeepCouldNotCheck, Evidence: "hold could not be read: " + errText(err)}}
 	}
 	b, err := s.niwa.read(name, maxReasonBytes)
 	if err != nil {
-		return []Check{{Paths: []string{DispatchRetainMarker}, Evidence: "held by " + DispatchRetainMarker + " (its reason could not be read)"}}
+		return []Check{{Paths: []string{DispatchRetainMarker}, Class: KeepHeld, Evidence: "held by " + DispatchRetainMarker + " (its reason could not be read)"}}
 	}
 	reason := strings.TrimSpace(string(b))
 	if reason == "" {
-		return []Check{{Paths: []string{DispatchRetainMarker}, Evidence: "held by " + DispatchRetainMarker}}
+		return []Check{{Paths: []string{DispatchRetainMarker}, Class: KeepHeld, Evidence: "held by " + DispatchRetainMarker}}
 	}
-	return []Check{{Paths: []string{DispatchRetainMarker}, Evidence: "held by " + DispatchRetainMarker + ": " + reason}}
+	return []Check{{Paths: []string{DispatchRetainMarker}, Class: KeepHeld, Evidence: "held by " + DispatchRetainMarker + ": " + reason}}
 }
 
 // errText is an error's message without the path a *PathError carries, so

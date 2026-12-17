@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -15,6 +16,10 @@ import (
 type destroyKept struct {
 	Instance string
 	Reasons  []string
+	// Answer is the removal answer the reasons give together: held when a
+	// session is running or the gate refused, could-not-check when only a
+	// listing or the gate's own answer failed.
+	Answer string
 }
 
 // destroyPreflight finds the instances among instanceDirs that something
@@ -33,6 +38,7 @@ type destroyKept struct {
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
 	reasons := make(map[string][]string, len(instanceDirs))
+	answers := make(map[string][]string, len(instanceDirs))
 
 	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
 	if len(owners) > 0 {
@@ -46,6 +52,7 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 				}
 				seen[dir] = true
 				reasons[dir] = append(reasons[dir], fmt.Sprintf("could not list Claude Code's sessions to check whether its session is running (%v)", err))
+				answers[dir] = append(answers[dir], clidoc.AnswerCouldNotCheck)
 			}
 		} else {
 			byID := make(map[string]claudeSessionRow, len(rows))
@@ -61,6 +68,7 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 				}
 				dir := filepath.Clean(m.InstancePath)
 				reasons[dir] = append(reasons[dir], runningSessionReason(row, m))
+				answers[dir] = append(answers[dir], clidoc.AnswerHeld)
 			}
 		}
 	}
@@ -75,6 +83,7 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 			dir := filepath.Clean(d)
 			if allowed, reason := gate.check(dir, ids[dir]); !allowed {
 				reasons[dir] = append(reasons[dir], reason)
+				answers[dir] = append(answers[dir], gateAnswerOf(gate))
 			}
 		}
 	}
@@ -83,7 +92,7 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 	for _, d := range instanceDirs {
 		dir := filepath.Clean(d)
 		if len(reasons[dir]) > 0 {
-			kept = append(kept, destroyKept{Instance: dir, Reasons: reasons[dir]})
+			kept = append(kept, destroyKept{Instance: dir, Reasons: reasons[dir], Answer: combineAnswers(answers[dir]...)})
 		}
 	}
 	return kept

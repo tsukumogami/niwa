@@ -88,6 +88,10 @@ type sweptWalk struct {
 	wtRel   string
 	members []sweptMember
 	swept   *SweptWorktree
+	// keepClass is the class of the keep sweepWorktree returned: held when
+	// anything it names was found, could-not-check when every part of it is a
+	// read that failed.
+	keepClass KeepClass
 }
 
 // sweepWorktree is EvaluateSweptWorktree's evaluation, run with the walk
@@ -95,6 +99,8 @@ type sweptWalk struct {
 // check would give it, and returning what it computed with the keep. The
 // returned sweptWalk's swept is set only when keep is empty.
 func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Policy) (w sweptWalk, keep string) {
+	// Every keep is could-not-check until a check below finds an item.
+	w.keepClass = KeepCouldNotCheck
 	if e == nil {
 		return w, "git can't be run for this pass"
 	}
@@ -134,6 +140,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 		return false
 	}
 	var keeps []string
+	heldKeep := false
 	for _, c := range append(append([]Check(nil), f.errs...), f.keeps...) {
 		mine := len(c.Paths) == 0
 		for _, p := range c.Paths {
@@ -142,6 +149,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 			}
 		}
 		if mine {
+			heldKeep = heldKeep || c.Held()
 			keeps = append(keeps, c.Evidence)
 		}
 	}
@@ -171,6 +179,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 		rc, res, ok := e.openRepo(ctx, t)
 		if !ok {
 			for _, k := range res.keeps {
+				heldKeep = heldKeep || k.Held()
 				keeps = append(keeps, k.Evidence)
 			}
 			continue
@@ -181,6 +190,9 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 		w.members = append(w.members, sweptMember{t: t, rc: rc})
 	}
 	if len(keeps) > 0 {
+		if heldKeep {
+			w.keepClass = KeepHeld
+		}
 		return w, strings.Join(keeps, "; ")
 	}
 

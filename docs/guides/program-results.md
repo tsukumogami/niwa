@@ -535,6 +535,7 @@ for another session (`short-id-shared`).
 | `records` | One entry for each record cleanup removes, finds gone or keeps (below) |
 | `losses` | Present when `--discard-unpushed` let unpushed work go: one entry per piece of work lost (below) |
 | `released` | Present when a release let a branch or detached HEAD go: one entry per item, in the released shape (below). A released item is never also in `losses` |
+| `removal_answer` | `removed`. A refusal carries the answer in its own `niwa.refusal/v1` document instead |
 
 Each `released` entry, here and in every document that lists what a release
 let go (`niwa.verdicts/v1`, `niwa.retire/v1`, `niwa.destroy/v1`,
@@ -958,6 +959,7 @@ Each unit:
 | `instance` | The instance's directory name |
 | `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
 | `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
+| `removal_answer` | Present for a unit the preview reached: `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held` |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
 | `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
@@ -1025,6 +1027,7 @@ to a person; never parse it. A field niwa doesn't know is left out.
 | Field | Value |
 |---|---|
 | `state` | One of the unit states below |
+| `removal_answer` | `removed`, `held` or `could-not-check`, by the same rule as in `niwa.verdicts/v1`. Left out when the record holds no verdict |
 | `unreadable` | Why the record doesn't count. Only on an unreadable record |
 | `reached_at` | When a pass last reached the unit (RFC 3339, UTC) |
 | `not_reached` | `true` when the last pass didn't reach the unit, or was cut short in it |
@@ -1288,6 +1291,7 @@ holds that instance's records only.
 | `instance_name` | The instance destroyed, its directory name |
 | `instance_path` | Its absolute path |
 | `released` | Every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
+| `removal_answer` | `removed`. A refusal carries `held` or `could-not-check` in its `niwa.refusal/v1` document |
 
 `--json` replaces the `Destroyed instance:` line; the other lines destroy
 prints, including a landing path, go where they went before. An unforced
@@ -1952,6 +1956,24 @@ without a trailing `.git`.
 
 When several refusals apply at once, a command returns one of the applicable
 words. Which one isn't part of the contract.
+
+## Removal answers by reason
+
+A refusal that keeps an instance carries `removal_answer` (see [niwa.refusal/v1](#niwarefusalv1)). This table gives the answer each reason that keeps an instance stands for. `held` means named items are held; `could-not-check` means a named check couldn't run, so nothing was found and a retry is the way out. The answer of `removal-gate` depends on the case: `held` when the gate refused with a reason, `could-not-check` when it timed out or its setting couldn't be read.
+
+| Reason | Answer |
+|---|---|
+| `session-running` | `held` |
+| `instance-shared` | `held` |
+| `instance-in-use` | `held` |
+| `short-id-shared` | `held` |
+| `unpushed-work` | `held` |
+| `check-failed` | `could-not-check` |
+| `concurrency` | `could-not-check` |
+| `cleanup-incomplete` | `could-not-check` |
+| `removal-record-unwritten` | `could-not-check` |
+| `state-unknown` | `could-not-check` |
+| `removal-gate` | `held` or `could-not-check` |
 
 ## Row states
 

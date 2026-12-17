@@ -50,6 +50,8 @@ type destroyDoc struct {
 	InstanceName string            `json:"instance_name,omitempty"`
 	InstancePath string            `json:"instance_path,omitempty"`
 	Released     []clidoc.Released `json:"released,omitempty"`
+	// RemovalAnswer is removed: the document is the success one.
+	RemovalAnswer string `json:"removal_answer"`
 }
 
 var destroyCmd = &cobra.Command{
@@ -384,8 +386,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// overrides what the checks find, never another command's hold.
 	unlock, err := takeInstanceLock(instanceDir, "destroy")
 	if err != nil {
-		return fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
-			filepath.Base(instanceDir), instanceLockReason(err))
+		return withAnswer(fmt.Errorf("nothing was destroyed: instance %s was kept: %s; run niwa destroy again once it is done",
+			filepath.Base(instanceDir), instanceLockReason(err)), clidoc.AnswerCouldNotCheck)
 	}
 	defer unlock()
 
@@ -402,7 +404,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if kept := destroyPreflight(workspaceRoot, []string{instanceDir}, removeStepDestroy, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, force)
 		if !force {
-			return fmt.Errorf("nothing was destroyed; once nothing needs it, run niwa destroy again, or use --force to destroy it anyway")
+			return withAnswer(fmt.Errorf("nothing was destroyed; once nothing needs it, run niwa destroy again, or use --force to destroy it anyway"), kept[0].Answer)
 		}
 	}
 
@@ -463,7 +465,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		}
 		scan, findings, scanErr := res.scan, res.findings, res.err
 		if scanErr != nil && !force {
-			return scanErr
+			return withAnswer(scanErr, clidoc.AnswerCouldNotCheck)
 		}
 		if scanErr != nil {
 			// --force removes what it can't read too. It can't list it, so
@@ -527,7 +529,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// it guards lies outside the instance. --keep-session passes no session.
 	if !destroyKeepSession {
 		if err := vetDestroySessions(ctx, cc, workspaceRoot, []string{instanceDir}, listSessions); err != nil {
-			return destroyVetRefusal(err)
+			return withAnswer(destroyVetRefusal(err), clidoc.AnswerHeld)
 		}
 	}
 
@@ -536,7 +538,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// goes through the no-follow walk with no git call in between. A worktree
 	// the walk won't remove goes with the instance directory.
 	if err := worktrees.recheck(ctx); err != nil {
-		return err
+		return withAnswer(err, clidoc.AnswerCouldNotCheck)
 	}
 
 	// The removal record of the released items is written after the last
@@ -574,7 +576,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 		if !worktreesDue && !errors.As(err, &started) {
 			takeBackRemovalRecord(cmd.ErrOrStderr(), workspaceRoot, record)
 		}
-		return err
+		return withAnswer(err, clidoc.AnswerCouldNotCheck)
 	}
 
 	if destroyJSON {
@@ -583,6 +585,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 			InstanceName: cleanOrEmpty(filepath.Base(instanceDir)),
 			InstancePath: cleanOrEmpty(instanceDir),
 			Released:     released,
+
+			RemovalAnswer: clidoc.AnswerRemoved,
 		}); err != nil {
 			return err
 		}

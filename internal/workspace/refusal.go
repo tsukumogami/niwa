@@ -139,7 +139,9 @@ func (s InstanceScan) Split() (held, failed InstanceScan) {
 	held.Repos, failed.Repos = nil, nil
 	for _, r := range s.Repos {
 		h, f := r, r
-		f.Skipped, f.Losses, h.Losses = "", nil, nil
+		// A repository the scan skipped is one it couldn't read: a check
+		// that couldn't run.
+		h.Skipped, f.Losses, h.Losses = "", nil, nil
 		for _, l := range r.Losses {
 			if l.Kind.CouldNotCheck() {
 				f.Losses = append(f.Losses, l)

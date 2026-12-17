@@ -140,6 +140,8 @@ type cleanupDoc struct {
 	Records  []clidoc.RecordOutcome `json:"records"`
 	Losses   []clidoc.Loss          `json:"losses,omitempty"`
 	Released []clidoc.Released      `json:"released,omitempty"`
+	// RemovalAnswer is removed: the document is the success one.
+	RemovalAnswer string `json:"removal_answer"`
 }
 
 // cleanupResult is what a cleanup did: every record's outcome, the unpushed
@@ -245,6 +247,8 @@ func cleanupCommand(ctx context.Context, out, errOut io.Writer, jsonOut bool, ar
 			Records:  res.Records,
 			Losses:   res.Losses,
 			Released: res.Released,
+
+			RemovalAnswer: clidoc.AnswerRemoved,
 		})
 	}
 	outcome := map[string]string{}
@@ -608,7 +612,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	// cleanup is a destroy of one instance.
 	gate := newRemovalGate(root, removeStepDestroy, errOut)
 	if allowed, reason := gate.check(dir, p.sessionIDs); !allowed {
-		return refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes))
+		res, err := refuse(cleanupRemovalGate, "the workspace's before-removal gate kept instance %s: %s", c.InstanceName, scrubGateText(reason, maxCleanupGateReasonBytes))
+		return res, withAnswer(err, gateAnswerOf(gate))
 	}
 
 	var (

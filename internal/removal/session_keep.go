@@ -190,7 +190,7 @@ func activityKeeps(a, now time.Time) bool {
 // undatedKeep is a keep whose fact couldn't be read: there is no date to look
 // again, so it is due at once.
 func undatedKeep(evidence string) Check {
-	return Check{Evidence: evidence + "; no date to look again, due", Due: true}
+	return Check{Class: KeepCouldNotCheck, Evidence: evidence + "; no date to look again, due", Due: true}
 }
 
 // datedKeep is a keep whose fact was recorded at set, looked at again span
@@ -199,7 +199,7 @@ func undatedKeep(evidence string) Check {
 // once, as is every keep when now is zero. The evidence says the same in
 // words.
 func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time) Check {
-	c := Check{Evidence: evidence}
+	c := Check{Class: KeepHeld, Evidence: evidence}
 	if set.IsZero() || now.IsZero() || set.After(now.Add(futureSlack)) {
 		c.Due = true
 		c.Evidence += "; no date to look again, due"

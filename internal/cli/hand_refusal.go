@@ -178,6 +178,13 @@ func (r *handRefusal) failedChecks() []clidoc.FailedCheck {
 	}
 	_, failed := r.scan.Split()
 	for _, repo := range failed.Repos {
+		if repo.Skipped != "" {
+			out = append(out, clidoc.FailedCheck{
+				Check:     string(removal.CheckRepository),
+				Attempted: "check repository " + clean(repo.Name, 80),
+				Reason:    clean(repo.Skipped, 400),
+			})
+		}
 		for _, l := range repo.Losses {
 			attempted := "check repository " + clean(repo.Name, 80)
 			if l.Branch != "" {
@@ -200,6 +207,11 @@ func (r *handRefusal) answer() string {
 func (r *handRefusal) checkFailedOnly() bool {
 	return !r.hasHeld() && len(r.failedChecks()) > 0
 }
+
+// maxRefusalItems is how many held items, and how many failed checks, a
+// refusal's text names before it counts the rest. The document's losses and
+// checks members list every one.
+const maxRefusalItems = 20
 
 // retryStep is the next step of every refusal with a check that couldn't run.
 // It is never --force or --discard-unpushed: nothing was found to discard.
@@ -281,24 +293,55 @@ func (r *handRefusal) Text(tty bool) string {
 	} else {
 		fmt.Fprintf(&b, "instance %s holds work that isn't safe to lose; nothing was destroyed.", removal.ScrubEvidence(r.name, 80))
 	}
+	// At most maxRefusalItems held items are named in all, checks first and
+	// then the scan's findings; the rest are counted.
+	shown := 0
+	omitted := 0
 	for _, c := range r.heldChecks() {
+		if shown >= maxRefusalItems {
+			omitted++
+			continue
+		}
+		shown++
 		b.WriteString("\n")
 		b.WriteString(keptCheckLine(c))
 	}
+	failedShown := 0
+	failedOmitted := 0
 	for _, f := range r.failedChecks() {
+		if failedShown >= maxRefusalItems {
+			failedOmitted++
+			continue
+		}
+		failedShown++
 		b.WriteString("\ncould not check: ")
 		b.WriteString(f.Check + " check: " + f.Attempted + ": " + f.Reason)
+	}
+	if failedOmitted > 0 {
+		fmt.Fprintf(&b, "\n... and %d more checks that couldn't run, not listed here", failedOmitted)
 	}
 	if lines := r.scanLines(); len(lines) > 0 {
 		b.WriteString("\ndestroy counted:")
 		for _, line := range lines {
+			if shown >= maxRefusalItems {
+				omitted++
+				continue
+			}
+			shown++
 			b.WriteString("\n  ")
 			b.WriteString(line)
+		}
+		if omitted > 0 {
+			fmt.Fprintf(&b, "\n  ... and %d more held items, not listed here", omitted)
+			omitted = 0
 		}
 		for _, note := range destroyHiddenNotes([]workspace.InstanceScan{r.scan}, r.deletedByOr(instanceDeletedBy), false) {
 			b.WriteString("\n")
 			b.WriteString(note)
 		}
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&b, "\n... and %d more held items, not listed here", omitted)
 	}
 	for _, line := range r.letGo {
 		b.WriteString("\n")
