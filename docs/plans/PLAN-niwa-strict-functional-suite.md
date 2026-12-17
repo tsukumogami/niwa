@@ -111,7 +111,30 @@ This step follows the coordinator's 2026-12-17 ruling, which amends the PRD's R1
 
 ### Step 4: NIWA_TEST_PATHS runs a single scenario by path:line and a selection of zero scenarios fails
 
-path:line and colon-joined lists both parse, malformed values are rejected, zero selected prints "no scenario selected", and the testing guides describe the new rules.
+**Goal**: `NIWA_TEST_PATHS` accepts a godog `path:line` entry beside the colon-joined lists the Makefile targets and the macOS shards already pass, so one scenario can be re-run by file and line. A run whose paths and tags select zero scenarios fails with `no scenario selected` instead of passing, as godog alone lets it. The functional-testing guide describes `NIWA_TEST_PATHS` with the `path:line` form and the rules steps 1 to 3 landed.
+
+What steps 1 to 3 landed and this step builds on: `TestFeatures` in `suite_test.go` gets the binary through `functionalBinary(t)` (fails under `CI`/`GITHUB_ACTIONS` with `no functional scenario ran`, skips elsewhere with `functional suite not run: NIWA_TEST_BINARY unset`; there is no opt-out variable), then still builds its paths with `strings.Split(p, string(os.PathListSeparator))`, runs godog with `Strict: true`, and calls `record.report(os.Stdout, reportOpts)` on the `runRecord` in `run_record_test.go`, turning each returned problem into a `t.Error`. The record already counts selected scenarios through its Before hook and prints the `exempt:` and `skipped:` records; it has no zero-selection problem yet. The guide's "Running the tests" section now documents the unset-binary behaviour and the `-skip` pattern the CI unit commands use; it says nothing yet about `NIWA_TEST_PATHS`, the exemption table, the skip record, `skipBecause` or the CI skip rule.
+
+The change, per the design's Decision 3: a `parseFeaturePaths(value string) ([]string, error)` in `run_record_test.go` splits the value on `:` and appends any digit-only segment to the entry before it as `:<digits>`, so `features/a.feature:12:features/b.feature` becomes `features/a.feature:12` and `features/b.feature`, and every value in use today parses exactly as it does now. It rejects, with an error naming the value, an empty segment, a digit-only first segment, and two digit-only segments in a row (`a.feature:12:34`). `TestFeatures` uses it in place of `strings.Split`, and a parse error is a `t.Fatal` before godog runs. `report` returns `no scenario selected` when the record selected zero scenarios, in every run mode (full, path-filtered or tag-filtered).
+
+**Acceptance Criteria**:
+
+- [ ] A table test of `parseFeaturePaths` covers a single path, the colon-joined lists the Makefile targets (`AUTHORITY_FEATURES`, the mirror-repair list) pass, `path:line`, `features/a.feature:12:features/b.feature`, and each rejected form (an empty segment, a leading digit-only segment, two digit-only segments in a row), and it runs without the binary and with `CI=true`.
+- [ ] With the binary set, `NIWA_TEST_PATHS=features/<file>.feature:<line>` runs exactly one scenario, the one at that line.
+- [ ] `NIWA_TEST_PATHS=features/a.feature:features/b.feature` runs both files, and `features/a.feature:<line>:features/b.feature` runs the one scenario from the first file and all of the second.
+- [ ] A malformed `NIWA_TEST_PATHS` value fails `TestFeatures` with an error naming the value and runs no scenario.
+- [ ] A run with `NIWA_TEST_TAGS` set to a tag no scenario carries exits non-zero and prints `no scenario selected`; so does a run with `NIWA_TEST_PATHS` set to a feature file and a line that holds no scenario.
+- [ ] A unit test of `report` on a record with zero selected scenarios returns `no scenario selected`, and one with any selected scenario doesn't.
+- [ ] The Makefile's path-filtered targets (`test-authority`, `test-functional-mirror-repair`, `test-functional-plugin-release-hold`, `test-install`) and every macOS functional shard still select and run their scenarios.
+- [ ] `docs/guides/functional-testing.md` describes `NIWA_TEST_PATHS` with the `path:line` form and the colon-joined list, the rejected forms, `no scenario selected`, the exemption table and its `exempt:` record, the skip record and its `(expected on <goos>)` / `(not declared)` endings, `skipBecause` with a string-literal reason, the CI rule that fails an undeclared skip, and `NIWA_TEST_REQUIRE_CLAUDE`.
+- [ ] The local verification command in `.claude/shirabe-extensions/work-on.md` and `verification-map.json` is confirmed against what CI runs, by reading; neither file changes in this pull request, and any drift (such as the `-skip` the Linux unit step now carries) is named in the step's summary for a follow-up.
+- [ ] The Linux functional job and all four macOS functional shards pass on the pull request.
+
+**Check**: Run `go test -run TestParseFeaturePaths -v ./test/functional/` with and without `CI=true` and see every table row pass. With the binary built (`make build-test`), run `NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_PATHS=features/<file>.feature:<line> go test -v -run TestFeatures ./test/functional/` and see exactly one scenario run; run it with `NIWA_TEST_TAGS=@no-such-tag` and see it exit non-zero with `no scenario selected`. On the pull request, confirm the Linux functional job and the macOS functional shards pass.
+
+**Dependencies**: Step 1
+
+**Files**: `test/functional/run_record_test.go`, `test/functional/suite_test.go`, `docs/guides/functional-testing.md`
 
 ## Implementation Sequence
 
