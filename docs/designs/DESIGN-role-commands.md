@@ -512,7 +512,65 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This feature widens what a session can run without a person, so its risks are
+about a session, or a config change, lifting more than the owner wrote. The
+threat is a session that wants to run a gated command unasked, or an author of
+a config change that a reviewer reads less carefully than the gate trusts it.
+
+**Matching too much.** A role entry could be satisfied by a command that only
+looks like it: a path to another binary named `claude`, an environment
+assignment such as `XDG_CONFIG_HOME=/tmp/x` that changes what the command
+reads, a wrapper, a `sh -c` string, or a run-time word that expands at run
+time. `RoleMatch` refuses all of these: the command word must be bare, the
+word count and every word must be equal byte for byte, and `Assigns`, `Via`
+and non-literal words must be empty. Entries themselves can't hold quotes,
+backslashes, `$`, globs or shell operators, so an entry can't be written to
+match more than one argv. Compound lines are decided per command with the most
+restrictive verdict, so a lifted command can't carry an unlifted one along.
+
+**Lifting what must never be lifted.** Roles are consulted only inside the
+closures for ask and authority command matches, so a deny rule, niwa's built-in
+deny rules for release publishing, an operation ask (a `gh run rerun`, a push,
+a merge) and the unresolved rule are never answered by a role. At load, an
+entry a deny rule covers is refused, and so is every `niwa apply` form: apply
+re-fetches the workspace config, overlay and personal config from their
+remotes and runs `scripts/setup/*` from repo working trees that gate-write
+doesn't protect, so lifting it would let a session plant a setup script and
+run it on the host.
+
+**Self-assignment.** An undispatched session could try to give itself a role
+by editing the machine config, by running `niwa config set`, or by
+redirecting niwa to a config it controls. The file is gate-write protected at
+the path niwa reads, including under `XDG_CONFIG_HOME`; `niwa config set`
+refuses the key; and an environment assignment on a command can't match a
+role entry. A dispatched session never reads the machine setting, and it can
+hand a worker only roles it holds itself. The machine assignment needs three
+identifiers to match, the launch directory Claude Code reports, the
+instance's recorded creation time and the machine identity, so a copied
+config or a re-created instance gets nothing, and a session can't gain the
+role by changing directory.
+
+**Overlay widening.** A private overlay merge could add a role that lifts a
+command the public config never agreed to. Overlay roles can't redefine base
+roles, their entries must equal a line of the base-only `role_liftable` list,
+and their authorities stay inside the resolved ceiling.
+
+**Injection into what a person reads.** Role names and command text appear in
+the authority block, `niwa authority check` and `niwa gate explain`. They pass
+through the block's existing sanitizer, so a line break or control character in
+a config value can't forge a new line of the block.
+
+**Residual risk.** Gate-write doesn't see writes made from inside an
+interpreter, so a session that runs a script able to edit `config.toml`
+directly could assign itself a role; that gap is tracked separately and
+affects every protected file the same way. Role commands resolve live, so a
+merged change that widens a role takes effect at once for every session
+holding it; the bound is the review on the config repositories and, for the
+overlay, `role_liftable`. A host where `CLAUDE_PROJECT_DIR` is missing, or with
+no readable machine identity, gets no machine roles, which fails closed.
+
+No external artifact is downloaded or executed by this feature, and it reads
+no user data beyond the config files and the two identity sources above.
 
 ## Consequences
 
