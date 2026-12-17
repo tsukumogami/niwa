@@ -185,17 +185,21 @@ symbolic link, a foreign owner, a group with another member) refuses as
 checking refuses as `could-not-check` and says to run the command again. The
 rule holds for destroy, cleanup and reap alike.
 
-**R8. No nameless refusals.** Every refusal reason a removal command prints
-(the closed set in the reasons guide, from the code's list in
-`internal/clidoc/reasons.go`) maps to exactly one answer, or to one decided by
-what was found. `session-running`, `instance-shared`, `instance-in-use` and
-`short-id-shared` are `held` (they name a session or a process).
-`unpushed-work` is `held`, or `could-not-check` when every finding is a failed
-check. `removal-gate` is `held` when the gate refused with a reason and
-`could-not-check` when it timed out or its setting couldn't be read.
-`concurrency` is `could-not-check`. `cleanup-incomplete` is `could-not-check`
-and nothing else about it changes. Each refusal's text names its held items or
-failed checks.
+**R8. No nameless refusals.** Every refusal reason that keeps an instance
+(`session-running`, `instance-shared`, `instance-in-use`, `short-id-shared`,
+`removal-gate`, `unpushed-work`, `cleanup-incomplete`, `concurrency` and one
+new word, `check-failed`) maps to an answer in the code's list
+(`internal/clidoc/reasons.go`) and in the reasons guide. `session-running`,
+`instance-shared`, `instance-in-use`, `short-id-shared` and `unpushed-work`
+are `held`; `unpushed-work` is used only when at least one held item was
+found. `check-failed` is `could-not-check`: it is the reason when every
+finding is a failed check, so a refusal for a failed fetch never carries the
+word `unpushed-work`. `removal-gate` is `held` when the gate refused with a
+reason and `could-not-check` when it timed out or its setting couldn't be
+read. `concurrency` is `could-not-check`. `cleanup-incomplete` is
+`could-not-check` and nothing else about it changes. A reason that doesn't
+keep an instance (an unknown target, a usage error) carries no answer. Each
+refusal's text names its held items or failed checks.
 
 **R9. Reap's lines and summary.** For each instance a reap keeps, the line it
 prints says whether the instance is held or couldn't be checked, and names the
@@ -204,7 +208,7 @@ including those the pre-removal command kept, and reports how many are held
 and how many couldn't be checked.
 
 **R10. The machine-readable answer.** Every JSON document that reports an
-instance's removal carries a member named `answer` with one of `removed`,
+instance's removal carries a member named `removal_answer` with one of `removed`,
 `held` or `could-not-check`. For destroy and cleanup that is the success
 document and the refusal document. For reap it is each unit of the verdicts
 document, and the unit object `niwa list --json` prints for the same
@@ -216,7 +220,7 @@ of kind `unpushed`, `local-only` or `unlanded` raised by the failed check.
 
 **R11. Exit status.** A kept instance exits with the status its command uses
 today for a refusal, whatever the answer, so no caller's handling changes;
-`answer` is how a caller tells them apart. Reap's exit status for a kept unit
+`removal_answer` is how a caller tells them apart. Reap's exit status for a kept unit
 doesn't change.
 
 ### Non-functional
@@ -313,12 +317,12 @@ Fork branches:
 Machine-readable answer:
 
 - [ ] `--json` on `niwa cleanup` and on `niwa destroy <instance>` in the three
-  cases prints `answer` as `removed`, `held` and `could-not-check`
+  cases prints `removal_answer` as `removed`, `held` and `could-not-check`
   respectively. The held document's `losses` names the commit. The
   could-not-check document has a `checks` array with `check`, `attempted` and
   `reason`, and its `losses` has no entry of kind `unpushed`.
 - [ ] `niwa reap --verdict-only --json` and `niwa list --json` print the same
-  `answer` for the same unit in each of the three cases.
+  `removal_answer` for the same unit in each of the three cases.
 - [ ] Every reason word in the code's list (`internal/clidoc/reasons.go`) has an
   answer assigned in the code and in `docs/guides/program-results.md`; a test
   fails when a reason is added without one.
@@ -350,7 +354,7 @@ Unchanged behavior:
 - The order of a removal that can be retried, directories left half-removed or
   half-made, and a removal that was interrupted (tsukumogami/niwa#303,
   #513 and #546 track them). The refusal reasons for them keep their text and
-  only gain the `answer` member.
+  only gain the `removal_answer` member.
 - Changing what the removal rule or the hand-removal scan keeps.
 - The waiver options. They keep their meaning for held work.
 - Changing a job directory's mode, or any file's mode, on the person's behalf.
