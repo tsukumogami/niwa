@@ -136,3 +136,15 @@ func TestOnReapFailureSaysWhatFinishesTheRemoval(t *testing.T) {
 		t.Errorf("the last run's warning %q sends the reader to a later reap", buf.String())
 	}
 }
+
+// TestLastMessageTextDropsInvisibleCharacters checks that the text niwa
+// sessions --last-message prints keeps no character a reader can't see:
+// zero-width and tag characters, a byte order mark, bidi controls and C0 or
+// C1 controls go, and the line and paragraph separators become newlines.
+func TestLastMessageTextDropsInvisibleCharacters(t *testing.T) {
+	in := "a\u200bb\u200dc\ufeffd\U000E0041e\u202ef\x1b[0mg\u0085h\u2028i\u2029j\tk\nl"
+	want := "abcdef[0mgh\ni\nj\tk\nl"
+	if got := cleanMessageText(in); got != want {
+		t.Errorf("cleanMessageText(%q) = %q, want %q", in, got, want)
+	}
+}

@@ -183,28 +183,28 @@ func assistantText(line []byte) (transcriptEntry, []string, bool) {
 }
 
 // cleanMessageText drops what a terminal would act on rather than show: every
-// control character but a newline and a tab, and bidirectional formatting
-// characters. Invalid UTF-8 becomes U+FFFD. The text is the session's own
-// and is never interpreted; this only keeps it from moving the reader's
-// cursor or reordering what they see.
+// control character but a newline and a tab, and every format character
+// (bidi controls, zero-width characters, the byte order mark, tag
+// characters). The line and paragraph separators become newlines. Invalid
+// UTF-8 becomes U+FFFD. The text is the session's own and is never
+// interpreted; this only keeps it from moving the reader's cursor, reordering
+// what they see, or carrying text they can't see.
 func cleanMessageText(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
+		switch {
+		case r == '\n' || r == '\t':
 			return r
-		}
-		if unicode.IsControl(r) || isBidiFormat(r) {
+		case r == '\u2028' || r == '\u2029':
+			return '\n'
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			// Cf holds the bidi controls, the zero-width characters, the
+			// byte order mark and the tag characters: none shows, and each
+			// can hide text from the reader.
 			return -1
 		}
 		return r
 	}, s)
-}
-
-// isBidiFormat reports whether r changes the direction text is shown in, as
-// clidoc.Clean judges it.
-func isBidiFormat(r rune) bool {
-	_, ok := clidoc.Clean(string(r))
-	return !ok && !unicode.IsControl(r)
 }
 
 // lastMessageCommand prints the last message of the dispatched session c.

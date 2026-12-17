@@ -383,7 +383,7 @@ More than one target, and `--workspace` without a target, give `usage`.
 | `schema` | `niwa.session.message/v1` |
 | `session` | The session object, as `niwa.session.facts/v1` has it |
 | `at` | When the message's last entry holding text was written (RFC 3339); left out when that entry's time can't be read |
-| `text` | The message's text blocks, joined by a blank line. Thinking, tool calls and a subagent's messages are left out, and so is every control character but a newline or a tab, and every bidirectional formatting character |
+| `text` | The message's text blocks, joined by a blank line. Thinking, tool calls and a subagent's messages are left out, and so is every control character but a newline or a tab, and every format character (bidirectional controls, zero-width characters, the byte order mark, tag characters); a line or paragraph separator becomes a newline |
 | `cut` | `true` when the message was over 64 KiB and only its last 64 KiB are in `text`; left out otherwise |
 
 `niwa sessions <target> --last-message` prints what a session `niwa dispatch`
