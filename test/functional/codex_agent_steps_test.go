@@ -1791,9 +1791,9 @@ func thePrintedResumeCommandGrantsTheInstance(ctx context.Context, handle string
 // --- live, codex-gated -------------------------------------------------
 
 // codexIsAvailable gates the live scenarios: `codex` on PATH and a login the
-// session can actually use. Either one missing leaves the scenario pending
-// rather than failed, so the @critical set stays offline and CI stays green
-// with neither present.
+// session can actually use. Either one missing skips the scenario with a
+// reason rather than failing it (the scenario is in the exemptions table), so
+// the @critical set stays offline and CI stays green with neither present.
 //
 // The login needs seeding because the sandbox redirects $HOME, and that
 // redirection is the point: niwa's trust entries have to land in a config the
@@ -1809,20 +1809,20 @@ func codexIsAvailable(ctx context.Context) (context.Context, error) {
 		return ctx, fmt.Errorf("no test state")
 	}
 	if _, err := exec.LookPath("codex"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("codex is not on PATH")
 	}
 
 	developerHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if developerHome == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return ctx, godog.ErrPending
+			return ctx, skipBecause("no home directory to find a Codex login in")
 		}
 		developerHome = filepath.Join(home, ".codex")
 	}
 	credential, err := os.ReadFile(filepath.Join(developerHome, codexCredentialName))
 	if err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("no Codex login to seed the sandbox with")
 	}
 
 	sandboxHome := filepath.Join(s.homeDir, ".codex")
@@ -1863,12 +1863,12 @@ func theCodexSandboxCanRunHere(ctx context.Context) (context.Context, error) {
 		return ctx, nil
 	}
 	if _, err := exec.LookPath("unshare"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("unshare is not on PATH")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := exec.CommandContext(probeCtx, "unshare", "--user", "--map-root-user", "true").Run(); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("unprivileged user namespaces are unavailable here")
 	}
 	return ctx, nil
 }
@@ -1955,11 +1955,9 @@ func theCodexDefaultModelIsAvailable(ctx context.Context) (context.Context, erro
 	if missing == "" {
 		return ctx, nil
 	}
-	// godog prints a skipped step without its error, so the reason is
-	// printed here.
-	reason := fmt.Sprintf("the Codex default model %q is not available to this login", missing)
-	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
-	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+	// The reason stays fixed: the model name is the probe's output, and the
+	// exemption record prints the reason.
+	return ctx, skipBecause("the Codex default model is not available to this login")
 }
 
 func iRunCodexExecFrom(ctx context.Context, loc string, prompt *godog.DocString) (context.Context, error) {
@@ -2091,7 +2089,7 @@ const codexPromptInputHomeDir = ".codex-prompt-input"
 // signed in is exactly where this check is worth having.
 func theCodexBinaryIsOnPath(ctx context.Context) (context.Context, error) {
 	if _, err := exec.LookPath("codex"); err != nil {
-		return ctx, godog.ErrPending
+		return ctx, skipBecause("codex is not on PATH")
 	}
 	return ctx, nil
 }
@@ -2113,10 +2111,7 @@ func theCodexBinaryOnPathCanRenderPromptInput(ctx context.Context) (context.Cont
 	if runningInCI() {
 		return ctx, fmt.Errorf("%s, which this scenario needs", reason)
 	}
-	// godog prints a skipped step without its error, so the reason is
-	// printed here.
-	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
-	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+	return ctx, skipBecause("the codex on PATH has no `debug prompt-input` subcommand")
 }
 
 // codexPostureFloor is the oldest Codex the resume-posture scenario has been
@@ -2138,12 +2133,9 @@ func theCodexBinaryOnPathIsRecentEnough(ctx context.Context) (context.Context, e
 	if !versionBefore(v, codexPostureFloor) {
 		return ctx, nil
 	}
-	// godog prints a skipped step without its error, so the reason is
-	// printed here.
-	reason := fmt.Sprintf("codex-cli %d.%d.%d on PATH is older than %d.%d.%d, the oldest this scenario was measured against",
-		v[0], v[1], v[2], codexPostureFloor[0], codexPostureFloor[1], codexPostureFloor[2])
-	fmt.Fprintf(os.Stderr, "skipping the scenario: %s\n", reason)
-	return ctx, fmt.Errorf("%s: %w", reason, godog.ErrSkip)
+	// The reason stays fixed: the host's version is the probe's output, and
+	// the exemption record prints the reason.
+	return ctx, skipBecause("the codex on PATH is older than the oldest release this scenario was measured against")
 }
 
 // codexVersionOnPath reads major.minor.patch from `codex --version`.

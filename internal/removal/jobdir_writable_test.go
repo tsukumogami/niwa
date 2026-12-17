@@ -167,3 +167,46 @@ func TestOwnerWritableJobDirNamesDirectoriesItCouldNotOpen(t *testing.T) {
 		t.Errorf("unopened directory mode %o, want 300 kept", got)
 	}
 }
+
+// The directory the pass opens is checked against the inode the vet's own
+// checks were made on. A directory put at the path after the vet looks
+// clean to a fresh Lstat, so only the vet's file info refuses it.
+func TestOwnerWritableOpensOnlyTheVettedInode(t *testing.T) {
+	f := newVetFixture(t)
+	vetted, err := defaultJobDirVet().vet(context.Background(), f.jobs, f.home, f.id, f.id)
+	if err != nil {
+		t.Fatalf("the vet failed on a plain job directory: %v", err)
+	}
+	if vetted.path != f.jobDir {
+		t.Fatalf("the vet passed %s; want %s", vetted.path, f.jobDir)
+	}
+	fd, _, err := openVetted(vetted)
+	if err != nil {
+		t.Fatalf("opening the vetted directory: %v", err)
+	}
+	unix.Close(fd)
+
+	if err := os.Rename(f.jobDir, filepath.Join(f.jobs, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(f.jobDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if fd, _, err := openVetted(vetted); err == nil {
+		unix.Close(fd)
+		t.Fatal("a directory swapped in after the vet was opened; want it refused")
+	}
+}
+
+// A session with no job directory passes the vet, and there is nothing to
+// make writable: no error and nothing changed.
+func TestOwnerWritableJobDirDoesNothingForAMissingJobDirectory(t *testing.T) {
+	f := newVetFixture(t)
+	if err := os.RemoveAll(f.jobDir); err != nil {
+		t.Fatal(err)
+	}
+	n, err := OwnerWritableJobDir(context.Background(), f.jobs, f.home, f.id, f.id)
+	if err != nil || n != 0 {
+		t.Fatalf("OwnerWritableJobDir on a missing job directory: changed %d, err %v; want 0, nil", n, err)
+	}
+}

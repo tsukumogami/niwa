@@ -217,12 +217,13 @@ hand inside an instance has no mapping, and destroy leaves it alone.
 - **Transcript.** destroy removes the session with `claude rm <id>`, which deletes
   the Agent View entry, the session's job entry and any worktree Claude Code
   created for it, but not its transcript. The
-  conversation stays under `~/.claude/projects/`, and `claude --resume
-  <session-id>` still opens it until Claude Code's own transcript retention
-  removes it. destroy prints the command:
+  conversation stays under `~/.claude/projects/`, and `niwa resume
+  <session-id>` still brings the session back, in a restored instance, until
+  Claude Code's own transcript retention removes it. destroy prints the
+  command:
 
   ```
-  removed Claude session 7a920b0c; its transcript is kept: claude --resume <session-id>
+  removed Claude session 7a920b0c; its transcript is kept: niwa resume <session-id>
   ```
 
 - **A running session stops the destroy.** Before any prompt, destroy reads
@@ -1437,8 +1438,21 @@ niwa's clock stopped it, not the command's own timeout, so it says nothing
 about the command. It prints
 `cut short after <time>, before its own timeout, because <what ran out>; not counted as a failure; a later reap runs it again`
 and the record stays as it was. So a dropped mapping is always one whose
-command ran and failed. After ten failed runs niwa drops the mapping
-with a final warning line:
+command ran and failed.
+
+The warning for a run that ran and failed (it exited non-zero, or hit its
+own timeout) says what finishes the removal. The session itself is already
+removed and only the command is left, so before the tenth run the line ends
+with that, with how many failed runs it has had out of ten, and with how to
+check on it:
+
+```
+niwa: warning: on-reap for session <id>: timed out after 1m0s; the session itself is removed and only this command is left: a later niwa reap runs it again (failed run 1 of 10), and niwa sessions lists the session until a run succeeds
+```
+
+The tenth run's warning says it was the last, so no later reap runs the
+command again. After ten failed runs niwa drops the mapping with a final
+warning line:
 
 ```
 niwa: warning: on-reap for session <id>: gave up after 10 failed runs; its command ran each time and never succeeded; dropped its session record
@@ -1753,8 +1767,9 @@ still listed belongs to [`niwa retask`](#niwa-retask): Claude Code keeps a
 stopped background session's launch options with its job and starts a copy
 when a resume passes flags of its own, so resume refuses such a worker
 instead of starting a copy, and names `niwa retask`. A worker that is still
-running is refused too, with the `claude attach <short id>` that reaches it
-and a pointer to `niwa retask` once its turn ends.
+running is refused too, with a pointer to `niwa retask` once its turn ends
+and to `niwa sessions <target> --last-message`, which prints what it said
+last.
 
 When the instance was destroyed, resume restores it under its original name
 and path, through the same provisioning `niwa dispatch` uses, so a workspace
@@ -2030,8 +2045,8 @@ its instance, then wake it with `niwa retask`.
 It writes nothing: the session mapping, the launch record, the short id, the
 keep-alive self-wake and the remote-control setting stay attached to the
 session they already name. On success it prints the session id, the instance
-and the `claude attach`, `claude logs` and `claude stop` lines for the short
-id.
+and two niwa lines for following the worker: `niwa sessions <target>
+--last-message`, which prints what it said last, and `niwa stop <target>`.
 
 A busy worker is refused, not queued: send the follow-up again once its turn
 ends. A worker is busy when the listing says so, or when its job state shows a
@@ -2237,8 +2252,8 @@ it:
     niwa: error: cannot retask "<target>": held-for-person: the session set a
     hold at 2026-01-02T03:04:05Z (3 hours ago): "needs a person to pick the
     release branch". The session lifts it with niwa wait clear; a person
-    answers it with claude attach <short id>, or lifts it with niwa wait clear
-    --session <session id>.
+    answers it in the session itself (short id <short id>), or lifts it with
+    niwa wait clear --session <session id>.
 
 The refusal after the stop adds that retask stopped the worker and left it
 stopped, and that the next `niwa retask` wakes it once the hold is lifted. A
@@ -2300,8 +2315,8 @@ so a script can act on them.
 | `instance-occupied` | Something other than the instance occupies its path. | Move it away. |
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
-| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `claude agents`. |
-| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or `claude attach <short id>` to answer. |
+| `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `niwa sessions <target>`. |
+| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |
@@ -2309,11 +2324,11 @@ so a script can act on them.
 | `concurrency` | Another niwa command holds the instance's lock (it is named), or the platform has no file locking. | Retry once it finishes. |
 | `agent-unsupported` | The worker's agent declares no way to hand it a task in place. | `niwa resume` once its job is gone. |
 | `build-forks` | The Claude Code build is older than 2.1.314, or can't be read. | Upgrade, or use the escape below. |
-| `stop-failed` | `claude stop` failed. | Retry `niwa retask`. |
+| `stop-failed` | Claude Code's stop of the session failed. | Retry `niwa retask`. |
 | `settle-timeout` | The listing still showed a process, the job state didn't read `done` or `stopped`, or the worker's own process hadn't exited, within the bound, so retask didn't wake the worker. | Retry `niwa retask`. |
 | `copy-started` | Claude Code started a copy instead of continuing the session; retask removed the copy, and the worker itself is left stopped. | `niwa retask <target> <prompt>` wakes it in place; if copies keep starting, use the escape below. |
-| `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the `claude stop` and `claude rm` lines that do. | Run them, then retry. |
-| `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa list` and `claude logs <short id>`. |
+| `copy-left` | A copy started and retask couldn't remove it; the error says why and prints the copy's short id. No niwa command reaches a copy, which has no session record. | A person stops and removes the copy in Claude Code, then retries. |
+| `wake-unconfirmed` | The wake ran but the listing never showed the same session running. | Check `niwa sessions <target> --last-message`. |
 | `woke-with-drift` | The wake continued the same session, but the options Claude Code saved for it afterwards differ from the launch record in the permission mode, settings or plugin directories; retask stopped it again. | Dispatch again. |
 
 One more word can follow the target: `environment-unusable`, the word
@@ -2333,8 +2348,8 @@ with another `niwa retask` (after `woke-with-drift` the saved options no
 longer match the record, so retask refuses it with `options-drift`). Either
 way a keep-alive worker's self-wake is silent until the next wake. After
 `copy-started`, `copy-left`, `wake-unconfirmed` and `woke-with-drift` the
-prompt may already have been acted on: check `niwa list` and
-`claude logs <short id>` before sending it again.
+prompt may already have been acted on: check
+`niwa sessions <target> --last-message` before sending it again.
 
 Retask removes a copy only when its ids pass niwa's checks, a fresh listing
 taken just before the removal still lists it, its working directory is inside

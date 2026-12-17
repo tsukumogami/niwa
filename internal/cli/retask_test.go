@@ -703,7 +703,7 @@ func TestRetaskStateWords(t *testing.T) {
 		},
 		{
 			name: "copy-left", state: retaskCopyLeft, stopped: true, acted: true,
-			contains: []string{"\nclaude stop c0de0001\n", "\nclaude rm c0de0001\n"},
+			contains: []string{"a person stops and removes it in Claude Code:", "\nshort id c0de0001"},
 			before: func(t *testing.T, rf *retaskFixture) {
 				setKnob(t, rf, "ALWAYS_COPY", "1")
 				setKnob(t, rf, "RM_FAIL", "1")
@@ -783,7 +783,7 @@ func TestRetaskStateWords(t *testing.T) {
 					}
 				}
 				if c.acted {
-					for _, w := range []string{"may already have been acted on", "niwa list", "claude logs " + retaskTestShort} {
+					for _, w := range []string{"may already have been acted on", "niwa sessions " + resumeTestInstance + " --last-message"} {
 						if !strings.Contains(msg, w) {
 							t.Errorf("refusal lacks %q: %s", w, msg)
 						}
@@ -904,9 +904,8 @@ func TestRetaskLiveIdle(t *testing.T) {
 	for _, w := range []string{
 		resumeTestSessionID,
 		rf.instancePath(),
-		"claude attach " + retaskTestShort,
-		"claude logs " + retaskTestShort,
-		"claude stop " + retaskTestShort,
+		"niwa sessions " + resumeTestInstance + " --last-message",
+		"niwa stop " + resumeTestInstance,
 	} {
 		if !strings.Contains(stdout, w) {
 			t.Errorf("stdout lacks %q:\n%s", w, stdout)
@@ -1612,7 +1611,7 @@ func TestRetaskCopyRemovalConditions(t *testing.T) {
 			r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: inst}, target: resumeTestInstance}
 			_, err := r.handleCopies([]claudeSessionRow{cp}, before)
 			msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
-			if !strings.Contains(msg, "\nclaude stop ") || !strings.Contains(msg, "\nclaude rm ") {
+			if !strings.Contains(msg, "a person stops and removes it in Claude Code:") || !strings.Contains(msg, "\nshort id ") {
 				t.Errorf("copy-left lacks the manual commands: %s", msg)
 			}
 			if n := claudestub.Count(rf.stubCalls(t), "rm"); n != 0 {

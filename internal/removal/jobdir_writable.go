@@ -17,16 +17,18 @@ import (
 const maxWritableDepth = 64
 
 // OwnerWritableJobDir gives the owner write permission on every directory of
-// session id's job directory under jobsRoot that lacks it, so a claude rm
+// session id's job directory under jobsRoot that lacks it, so a removal
 // that failed on a read-only directory a worker left there (a Go module
 // cache, a copied plugin cache) can remove the job directory when run again.
 // It returns how many directories it changed.
 //
 // The job directory is first vetted exactly as VetJobDir vets it before
-// claude rm, rmID being the id claude rm is given, so it is the one
-// directory that is this session's and the one claude rm acts on; a vet that
+// Claude Code's removal, rmID being the id that removal is given, so it is the one
+// directory that is this session's and the one the removal acts on; a vet that
 // fails is the error, and nothing is changed. The walk then starts from a
-// descriptor for that directory, checked to be the one vetted, and opens
+// descriptor for the path the vet passed, checked by device and inode
+// against the file info the vet's own checks were made on, not a second
+// Lstat, so a directory swapped in after the vet is refused. It opens
 // every directory below it relative to its parent with O_NOFOLLOW, checking
 // it is the directory the parent's listing named. It never follows a
 // symbolic link, changes no file, link or other entry, adds no bit but the
@@ -39,34 +41,22 @@ const maxWritableDepth = 64
 // deletes the whole job directory and no bit beyond the owner's is added.
 func OwnerWritableJobDir(ctx context.Context, jobsRoot, home, id, rmID string) (int, error) {
 	v := defaultJobDirVet()
-	if err := v.run(ctx, jobsRoot, home, id, rmID); err != nil {
-		return 0, err
-	}
-	jobDir, err := vetJobDirFor(jobsRoot, id)
+	vetted, err := v.vet(ctx, jobsRoot, home, id, rmID)
 	if err != nil {
 		return 0, err
 	}
-	if jobDir == "" {
-		return 0, errors.New("the job directory went away after its vet")
+	if vetted.path == "" {
+		// The vet passed a session with no job directory: there is nothing
+		// to make writable.
+		return 0, nil
 	}
-	info, err := os.Lstat(jobDir)
-	if err != nil {
-		return 0, err
-	}
-	fd, err := retryEINTR(func() (int, error) { return unix.Open(jobDir, dirOpenFlags, 0) })
+	fd, st, err := openVetted(vetted)
 	if err != nil {
 		return 0, err
 	}
 	defer unix.Close(fd)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return 0, err
-	}
-	if !sameStat(&st, info) {
-		return 0, errors.New("the job directory changed after its vet")
-	}
 	w := writableWalk{ctx: ctx, uid: v.uid, dev: uint64(st.Dev)}
-	if err := w.fix(fd, &st, "."); err != nil {
+	if err := w.fix(fd, st, "."); err != nil {
 		return w.changed, err
 	}
 	if err := w.walk(fd, ".", 0); err != nil {
@@ -76,6 +66,26 @@ func OwnerWritableJobDir(ctx context.Context, jobsRoot, home, id, rmID string) (
 		return 0, fmt.Errorf("%d of its directories can't be opened by their owner, so they were left as they are", w.unread)
 	}
 	return w.changed, nil
+}
+
+// openVetted opens the job directory the vet passed and fails unless the
+// descriptor is the inode the vet's checks were made on: a directory put at
+// the path after the vet is refused, however it looks to a fresh Lstat.
+func openVetted(vetted vettedJobDir) (int, *unix.Stat_t, error) {
+	fd, err := retryEINTR(func() (int, error) { return unix.Open(vetted.path, dirOpenFlags, 0) })
+	if err != nil {
+		return -1, nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		unix.Close(fd)
+		return -1, nil, err
+	}
+	if !sameStat(&st, vetted.info) {
+		unix.Close(fd)
+		return -1, nil, errors.New("the job directory changed after its vet")
+	}
+	return fd, &st, nil
 }
 
 // sameStat reports whether st, from an open descriptor, is the file info

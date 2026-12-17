@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -14,10 +12,11 @@ import (
 
 // registerReapVerdictOverSteps wires the steps the verdict-only over
 // scenarios use: the over object of the dispatch instance's unit in a
-// niwa.verdicts/v1 document, and whether the instance carries a mark.
+// niwa.verdicts/v1 document. Whether the instance carries a mark is the
+// over-command steps' "the dispatch instance carries no retire mark": one
+// registration only, since strict mode fails an ambiguous step.
 func registerReapVerdictOverSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the verdicts document gives the dispatch instance the verdict "(keep|reap)" with over state "([a-z-]+)", answer "([a-z_]*)" and (a|no) mark$`, theVerdictsDocumentGivesTheOver)
-	ctx.Step(`^the dispatch instance carries no retire mark$`, theDispatchInstanceCarriesNoMark)
 }
 
 // verdictOverObject mirrors the over object of a niwa.verdicts/v1 unit, so
@@ -94,19 +93,4 @@ func theVerdictsDocumentGivesTheOver(ctx context.Context, verdict, state, answer
 		return nil
 	}
 	return fmt.Errorf("the document has no unit %s:\n%s", name, s.stdout)
-}
-
-func theDispatchInstanceCarriesNoMark(ctx context.Context) error {
-	s := getState(ctx)
-	if s == nil {
-		return fmt.Errorf("no test state")
-	}
-	inst, err := dispatchInstanceForStep(s)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Lstat(filepath.Join(inst, ".niwa", "retired.json")); !os.IsNotExist(err) {
-		return fmt.Errorf("the dispatch instance carries a retire mark (%v)", err)
-	}
-	return nil
 }

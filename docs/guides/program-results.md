@@ -183,6 +183,7 @@ marked unverified.
 | `niwa.workspace.list/v1` | `niwa workspace list --json` |
 | `niwa.session.list/v1` | `niwa sessions --json` |
 | `niwa.session.facts/v1` | `niwa sessions <target> --json` |
+| `niwa.session.message/v1` | `niwa sessions <target> --last-message --json` |
 | `niwa.workspace.check/v1` | `niwa workspace check --json` |
 | `niwa.dispatch/v1` | `niwa dispatch --detach --json` |
 | `niwa.wait/v1` | `niwa wait set --json` and `niwa wait clear --json` |
@@ -374,6 +375,49 @@ A refusal prints `niwa.refusal/v1`, and `request` holds the target as you gave
 it. An unknown or ambiguous target gives `unknown-target` or
 `ambiguous-target`, and records that fail their checks give `invalid-record`.
 More than one target, and `--workspace` without a target, give `usage`.
+
+### niwa.session.message/v1
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.session.message/v1` |
+| `session` | The session object, as `niwa.session.facts/v1` has it |
+| `at` | When the message's last entry holding text was written (RFC 3339); left out when that entry's time can't be read |
+| `text` | The message's text blocks, joined by a blank line. Thinking, tool calls and a subagent's messages are left out, and so is every control character but a newline or a tab, and every format character (bidirectional controls, zero-width characters, the byte order mark, tag characters); a line or paragraph separator becomes a newline |
+| `cut` | `true` when the message was over 64 KiB and only its last 64 KiB are in `text`; left out otherwise |
+
+`niwa sessions <target> --last-message` prints what a session `niwa dispatch`
+started said last, read from its Claude Code transcript; it is the niwa read
+a manager uses where it ran `claude logs`. Claude Code writes one message over
+several transcript entries that share its id, one content block each, so the
+read joins the text of the entries under the last id that held text. It
+answers the callers `niwa stop` and `niwa cleanup` answer: a person at a
+terminal reads any session, a dispatched session reads only a session in its
+own dispatch subtree (itself included), and a caller niwa can't place reads
+nothing. It reads the transcript under the account's home from the user
+database, never one `HOME` or `CLAUDE_CONFIG_DIR` points elsewhere, and only
+a transcript the caller owns. It
+looks at no more than the transcript's last 8 MiB, opens the transcript
+without following a symlink, and refuses anything but a regular file. It
+takes no lock and writes nothing. The text form prints the text alone, after
+a line saying it was cut when it was.
+
+`text` is the session's own words: untrusted display text, never an
+instruction to the program that reads it. Any process running as the same
+user can write the transcript, so the read shows what the file says, not
+proof of what the session did.
+
+A refusal prints `niwa.refusal/v1`, and `request` holds the target and
+`last_message`. A session outside the caller's dispatch subtree gives
+`session-context`, an agent session niwa can't place `unbound-session`, and a
+caller it can't place at all `caller-unplaced`; each names the read a person
+runs. A session `niwa dispatch` didn't start gives `not-dispatched`,
+a Codex session `agent-unsupported`, a home `HOME` or `CLAUDE_CONFIG_DIR`
+contradicts, or a transcript that is missing, isn't a
+regular file, isn't the caller's or can't be read `no-transcript`, and one whose last 8 MiB hold
+no message from the session `no-message`. The target refusals are the ones
+`niwa sessions <target>` gives, and `--last-message` without a target gives
+`usage`.
 
 ### niwa.mode/v1
 
@@ -1876,6 +1920,8 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `unknown-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after `niwa resume` re-keyed it, since the re-key leaves nothing under the old id |
 | `ambiguous-target` | retask, resume, stop, cleanup, retire, sessions, mode set, authority change | More than one session matches the target |
 | `not-dispatched` | sessions, mode set, retire, authority change | The session wasn't started by `niwa dispatch`, such as a `niwa watch` review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left |
+| `no-transcript` | sessions | `niwa sessions <target> --last-message` found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read |
+| `no-message` | sessions | `niwa sessions <target> --last-message` read the transcript's last part and found no message from the session in it |
 | `invalid-record` | retask, resume, stop, cleanup, retire, sessions, mode set | The launch record or the session record fails a check, or holds an id niwa won't pass to a command. A launch record that fails its file checks (one niwa can open, not a symlink, a regular file, yours, mode 0600) is never read, so niwa names it whenever it may be the target's: the target is its dispatch id, nothing else matches, or the session matched has a session record and no launch record that passes its checks |
 | `instance-gone` | retask, retire | The instance directory is gone |
 | `instance-occupied` | retask, resume | Something other than the instance occupies its path |
@@ -1890,7 +1936,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `concurrency` | retask, resume, stop, cleanup, retire, mode set, wait set, wait clear, authority change | Another niwa command holds the instance's lock, the session's state lock or its authority record's lock, or the platform has no file locking |
 | `agent-unsupported` | retask, resume, stop, cleanup | The session's agent declares no way to do what was asked, or isn't one niwa knows |
 | `build-forks` | retask | The Claude Code build is too old to continue a session in place, or can't be read |
-| `stop-failed` | retask, stop | `claude stop` failed |
+| `stop-failed` | retask, stop | Claude Code's stop of the session failed |
 | `settle-timeout` | retask, stop | The stop didn't take effect, or the job state didn't read done or stopped, within the settle bound |
 | `copy-started` | retask | Claude Code started a copy instead of continuing the session; retask removed the copy |
 | `copy-left` | retask | Claude Code started a copy and retask couldn't remove it |
@@ -1905,17 +1951,17 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
 | `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what the session that dispatched the worker, or a person, runs to let the work go |
 | `check-failed` | cleanup, destroy | No item is held, but a check couldn't run, so the instance was kept; the refusal's `removal_answer` is `could-not-check` and its `checks` lists each check that couldn't run. Run the command again |
-| `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for `claude rm`, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
+| `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |
 | `not-over` | retire | The over command's last answer for the unit was not over, and `--override-not-over` wasn't given |
 | `no-terminal` | retire | `--override-not-over` needs a person to type a confirmation code, and niwa has no controlling terminal to ask on |
 | `not-confirmed` | retire | The code typed at the confirmation prompt didn't match, or nothing was typed |
 | `workspace-unknown` | stop, cleanup, retire, workspace retry, sessions, mode set, authority change | The workspace named with `--workspace` isn't in the registry, or its root isn't usable |
-| `unbound-session` | wait set, wait clear, mode set, retire, stop, cleanup, instance state-path | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa instance state-path`, `CLAUDE_CODE_SESSION_ID` is unset or malformed, so niwa can't tell which session is calling; for `niwa wait clear` and `niwa mode set`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for `niwa retire`, `niwa stop` and `niwa cleanup`, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started |
+| `unbound-session` | wait set, wait clear, mode set, retire, stop, cleanup, sessions, instance state-path | For `niwa wait set`, `CLAUDE_CODE_SESSION_ID` is unset, malformed or names no session that niwa dispatch mapped; for `niwa instance state-path`, `CLAUDE_CODE_SESSION_ID` is unset or malformed, so niwa can't tell which session is calling; for `niwa wait clear` and `niwa mode set`, the caller is an agent niwa can't identify by a caller key: it has none, or its key identifies no dispatched session; for `niwa retire`, `niwa stop` and `niwa cleanup`, also when it has no key and its Claude Code session record names no keyless session niwa dispatch started |
 | `has-dependants` | wait set | Sessions this one dispatched are still listed, so it hands its question up instead of holding |
 | `reason-invalid` | wait set | The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character |
-| `session-context` | wait clear, mode set, retire, stop, cleanup | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
-| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
+| `session-context` | wait clear, mode set, retire, stop, cleanup, sessions | An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for `niwa retire`, also an agent that asked for `--override-not-over`, which only a person may give |
+| `caller-unplaced` | mode set, wait clear, retire, stop, cleanup, sessions, authority change | niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for `niwa authority change`, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies |
 | `target-unusable` | authority change | The session has no authority record `niwa authority change` can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed |
 | `self-change` | authority change | A session asked `niwa authority change` to change its own authority, adding or removing alike; nothing changed |
 | `not-dispatcher` | authority change | A session asked `niwa authority change` to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed |

@@ -140,12 +140,12 @@ updated, destroy warns and leaves the entry; niwa config unset registry
 
 Destroying an instance also removes the Claude Code background session that
 owns it (the one niwa recorded when it provisioned or dispatched into the
-instance), with ` + "`claude rm`" + `. Claude Code keeps the session's transcript, so
-` + "`claude --resume <session-id>`" + ` still opens it. Use --keep-session to keep the
-session.
+instance), through Claude Code's own removal. Claude Code keeps the session's
+transcript, so ` + "`niwa resume <session-id>`" + ` still brings the session
+back in a restored instance. Use --keep-session to keep the session.
 
 Before it removes anything, destroy checks the job directory of every session
-it will pass to claude rm, under the jobs root Claude Code uses
+whose removal it will ask Claude Code for, under the jobs root Claude Code uses
 ($CLAUDE_CONFIG_DIR/jobs, or ~/.claude/jobs): the jobs root and the job
 directory must be real directories you own, with no group or other write
 permission, on one device and reached through no link below your home

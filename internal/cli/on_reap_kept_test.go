@@ -20,7 +20,7 @@ import (
 // destroy (stop the session, then destroy). With no command declared there is
 // nothing to say.
 func TestRemoveOwningSessions_KeptSessionSaysWhenOnReapRuns(t *testing.T) {
-	const note = "on-reap runs for session 11111111 at a later niwa reap, once it is removed; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
+	const note = "on-reap runs for session 11111111 at a later niwa reap, once it is removed; to have destroy run it, stop the session first with niwa stop 11111111, then destroy"
 	for _, declared := range []bool{true, false} {
 		t.Run(fmt.Sprintf("declared=%v", declared), func(t *testing.T) {
 			root := destroyTestSetup(t, []string{"alpha"})
@@ -101,7 +101,7 @@ func TestRemoveOwningSessions_KeptSessionUnderWorkspaceDestroy(t *testing.T) {
 
 	out.Reset()
 	reportKeptOnReap(reporter, "11111111", true)
-	const gone = "on-reap will not run for session 11111111: its record went with the workspace root; to have destroy run it, stop the session first (claude stop 11111111), then destroy"
+	const gone = "on-reap will not run for session 11111111: its record went with the workspace root; to have destroy run it, stop the session first with niwa stop 11111111, then destroy"
 	if got := out.String(); !strings.Contains(got, gone) {
 		t.Errorf("a removed root:\ngot:\n%s\nwant a line holding:\n%s", got, gone)
 	}

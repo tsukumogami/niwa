@@ -255,23 +255,25 @@ const (
 	linkOnTheWay
 )
 
-// linkRemedy is the way out for a link refused at place, naming the id claude
-// rm is given when it is a valid one. Neither sends the person to claude rm
-// before they have checked where the link points: claude rm deletes the job
-// directory by Claude Code's own means, which niwa can't see.
+// linkRemedy is the way out for a link refused at place, naming the session
+// by the id Claude Code's removal is given when it is a valid one. Neither
+// sends anyone to remove the session before a person has checked where the
+// link points: Claude Code deletes the job directory by its own means, which
+// niwa can't see. Only a person can make that check, so the text says so
+// rather than naming a command a dispatched session would run.
 func linkRemedy(place linkPlace, rmID string) string {
-	rm := "claude rm " + rmID
+	session := "session " + rmID
 	if !validJobID(rmID) {
-		rm = "claude rm on the session"
+		session = "the session"
 	}
 	switch place {
 	case linkInJobDir:
-		return "niwa passes a job directory to claude rm only when each symbolic link in it ends at a regular file inside it. " +
-			"Remove what holds this link (a scratch clone, say) from the job directory and run this again, " +
-			"or check where the link points, then run niwa destroy --keep-session and " + rm + " yourself."
+		return "niwa hands a job directory to Claude Code's removal only when each symbolic link in it ends at a regular file inside it. " +
+			"Remove what holds this link (a scratch clone, say) from the job directory and run this again. " +
+			"Otherwise only a person can go on: check where the link points, run niwa destroy --keep-session, then remove " + session + " in Claude Code."
 	case linkOnTheWay:
-		return "niwa won't pass a job directory reached through a symbolic link to claude rm. " +
-			"Run niwa destroy --keep-session, check where the link points, then run " + rm + " yourself."
+		return "niwa won't hand a job directory reached through a symbolic link to Claude Code's removal. " +
+			"Only a person can go on: run niwa destroy --keep-session, check where the link points, then remove " + session + " in Claude Code."
 	}
 	return ""
 }
@@ -456,7 +458,23 @@ func vetLinkFail(place linkPlace, path, format string, args ...any) error {
 // run is the vet, with the way out filled in on a refused link and on a
 // directory refused for group or other write.
 func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) error {
-	err := v.check(ctx, jobsRoot, home, id, rmID)
+	_, err := v.vet(ctx, jobsRoot, home, id, rmID)
+	return err
+}
+
+// vettedJobDir is the job directory a vet passed: its path and the file info
+// the vet's Lstat gave, which every check it passed was made against.
+type vettedJobDir struct {
+	path string
+	info os.FileInfo
+}
+
+// vet is run, also giving back the job directory it passed, so a caller that
+// opens the directory afterwards can check it holds the inode the vet
+// checked rather than whatever the path names by then.
+func (v jobDirVet) vet(ctx context.Context, jobsRoot, home, id, rmID string) (vettedJobDir, error) {
+	var got vettedJobDir
+	err := v.check(ctx, jobsRoot, home, id, rmID, &got)
 	var ve *VetError
 	if errors.As(err, &ve) {
 		switch {
@@ -468,10 +486,15 @@ func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) err
 			ve.Remedy = unreadableRemedy
 		}
 	}
-	return err
+	if err != nil {
+		return vettedJobDir{}, err
+	}
+	return got, nil
 }
 
-func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) error {
+// check is the vet's checks; once they all pass it sets *got to the job
+// directory they were made against.
+func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string, got *vettedJobDir) error {
 	if jobsRoot == "" || !filepath.IsAbs(jobsRoot) || filepath.Clean(jobsRoot) != jobsRoot {
 		ve := vetUnreadable(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot).(*VetError)
 		ve.Remedy = fmt.Sprintf("The jobs root niwa was given, %q, isn't a clean absolute path, so running this again gives the same answer: fix where that value comes from (Claude Code's configuration directory or the home directory) and run it again.", jobsRoot)
@@ -554,9 +577,9 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 		if _, err := v.lstat(missing); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		} else if err != nil {
-			return vetUnreadable(missing, "the job directory can't be read at %s, where claude rm %s acts: %s", missing, rmID, errText(err))
+			return vetUnreadable(missing, "the job directory can't be read at %s, where Claude Code's removal of %s acts: %s", missing, rmID, errText(err))
 		}
-		return vetFail(missing, "no job directory for session %s, yet %s, where claude rm %s acts, is there", id, missing, rmID)
+		return vetFail(missing, "no job directory for session %s, yet %s, where Claude Code's removal of %s acts, is there", id, missing, rmID)
 	}
 	info, err := v.lstat(jobDir)
 	if err != nil {
@@ -580,7 +603,11 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	if err := v.walk(ctx, root, jobDir, jobDir, info, rootDev, relaxed); err != nil {
 		return held(err)
 	}
-	return v.removedIsVetted(jobsRoot, rmID, jobDir, info, guards)
+	if err := v.removedIsVetted(jobsRoot, rmID, jobDir, info, guards); err != nil {
+		return err
+	}
+	*got = vettedJobDir{path: jobDir, info: info}
+	return nil
 }
 
 // openJobRoot opens the os.Root links inside jobDir are resolved through,
@@ -614,20 +641,20 @@ func (v jobDirVet) removedIsVetted(jobsRoot, rmID, jobDir string, vetted os.File
 	p := filepath.Join(jobsRoot, rmID)
 	info, err := v.lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return vetFail(p, "no job directory for session %s: %s, where claude rm %s acts, is missing", rmID, p, rmID)
+		return vetFail(p, "no job directory for session %s: %s, where Claude Code's removal of %s acts, is missing", rmID, p, rmID)
 	}
 	if err != nil {
-		return vetUnreadable(p, "the job directory can't be read at %s, where claude rm %s acts: %s", p, rmID, errText(err))
+		return vetUnreadable(p, "the job directory can't be read at %s, where Claude Code's removal of %s acts: %s", p, rmID, errText(err))
 	}
 	if !sameInode(info, vetted) {
-		return vetFail(p, "%s, where claude rm %s acts, isn't the job directory the vet checked, %s", p, rmID, jobDir)
+		return vetFail(p, "%s, where Claude Code's removal of %s acts, isn't the job directory the vet checked, %s", p, rmID, jobDir)
 	}
 	// A directory the vet relied on to accept a write bit is read again, so
 	// a mode opened between the vet and the removal refuses.
 	for _, g := range guards {
 		now, err := v.lstat(g.path)
 		if err != nil {
-			return vetUnreadable(g.path, "%s can't be read again before claude rm: %s", g.path, errText(err))
+			return vetUnreadable(g.path, "%s can't be read again before Claude Code's removal: %s", g.path, errText(err))
 		}
 		if now.Mode()&fs.ModeSymlink != 0 || !sameInode(now, g.vetted) {
 			return vetFail(g.path, "%s changed after the vet checked it", g.path)

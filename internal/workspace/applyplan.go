@@ -339,7 +339,24 @@ func deliverPlanTree(path, source, owner string, mode fs.FileMode) error {
 	if err := copyTree(source, path, mode, treeCopyMaxLinkHops); err != nil {
 		return fmt.Errorf("copying %s into %s: %w", source, path, err)
 	}
-	return writePlanFile(filepath.Join(path, agentplan.TreeMarkerFileName()), []byte(owner+"\n"), 0o644)
+	return writePlanFile(filepath.Join(path, agentplan.TreeMarkerFileName()), DeliveredTreeSentinel(owner), 0o644)
+}
+
+// DeliveredTreeSentinel is the content of the sentinel deliverPlanTree
+// writes into a tree it delivered by copying, for the entry's owner line. A
+// launch check that holds such a copy to a known tree expects exactly these
+// bytes there, so they are built in one place.
+func DeliveredTreeSentinel(owner string) []byte {
+	return []byte(owner + "\n")
+}
+
+// DeliveredTreeCopyIsNiwas reports whether the directory at path is a copy
+// apply delivered for an entry with owner: one apply recognizes as its own and
+// replaces on the next apply. A directory it doesn't recognize is one apply
+// refuses to touch, so whoever reports on it can say what apply will and
+// won't repair.
+func DeliveredTreeCopyIsNiwas(path, owner string) bool {
+	return treeCopyIsNiwas(path, owner)
 }
 
 // treeLinkTargets reports whether the symlink at path resolves to source. A

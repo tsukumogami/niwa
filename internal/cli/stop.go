@@ -113,6 +113,19 @@ func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attr
 	return lineageCallerRefusal(verbStop, "stops", "nothing was stopped", c, target, place)
 }
 
+// The two clauses every refusal of an agent niwa can't place carries. A
+// manager dispatched before caller keys isn't such an agent: PlaceWithSessionRecord
+// places it by its Claude Code session record against the mapping and launch
+// record its dispatch wrote, and it stops, cleans up and retires its own
+// workers. What is left (a session no dispatch started, one whose record was
+// replaced or can't be read) has no niwa command open to it, since stop,
+// cleanup and retire share this placement, so naming one of them would send
+// it to a second refusal.
+const (
+	unplacedAgentRoute             = "a manager niwa dispatched before caller keys is placed by its dispatch records and may act on its own workers"
+	unplacedAgentRefusedEverywhere = "niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place"
+)
+
 // lineageCallerRefusal is the refusal of verb on c for a caller placed as
 // place, or nil when the caller may run it. A person may act on any session.
 // An identified agent may act on a session in its own dispatch subtree,
@@ -121,6 +134,13 @@ func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attr
 // what a refusal left as it was ("nothing was stopped"). Each refusal names
 // who can run niwa <verb> <target> instead, and never a claude command.
 func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
+	return lineageRefusal(verb, verb+" "+target, acts, undone, c, target, place)
+}
+
+// lineageRefusal is lineageCallerRefusal for a command a person runs as
+// niwa <run>, when that is more than the verb and the target (niwa sessions
+// <target> --last-message).
+func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
 	refuse := func(state, format string, args ...any) error {
 		return workerRefuse(verb, target, state, format, args...)
 	}
@@ -128,16 +148,16 @@ func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target 
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; a person runs niwa %s %s; %s", place.Evidence, acts, verb, target, undone)
+		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; a person runs niwa %s; %s", place.Evidence, acts, run, undone)
 	case !place.Identified():
-		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't identify (%s): it carries no caller key, and no record niwa dispatch wrote names its Claude Code session; a person runs niwa %s %s; %s", place.Evidence, verb, target, undone)
+		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa %s; %s", place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, run, undone)
 	}
 	subtree, err := callerplace.Subtree(c.WorkspaceRoot, place.Session)
 	if err != nil {
 		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: %v; %s", place.Session, err, undone)
 	}
 	if !subtree[c.SessionID] {
-		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa %s %s; %s", place.Session, verb, target, undone)
+		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa %s; %s", place.Session, run, undone)
 	}
 	return nil
 }
@@ -309,7 +329,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 	})
 
 	if obs.SharedShortID {
-		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so claude stop %s could stop that one", c.ShortID, c.ShortID)
+		return refuse(stopShortIDShared, "Claude Code lists short id %s for another session, so a stop by that short id could stop that one", c.ShortID)
 	}
 	if obs.JobStateKind == jobStateUnreadable {
 		return refuse(retaskStateUnknown, "session %s's job state can't be read (%v)", c.SessionID, obs.JobStateErr)
@@ -403,7 +423,7 @@ func stopSession(ctx context.Context, c sessionCandidate, target string) (stopOu
 		return refuse(retaskStateUnknown, "the stop note for session %s couldn't be written (%v), and a later retask needs it to tell niwa's stop from a person's prompt, so niwa didn't stop it", c.SessionID, err)
 	}
 	if err := stopSessionFunc(ctx, c.ShortID); err != nil {
-		return refuse(retaskStopFailed, "claude stop %s failed (%v)", c.ShortID, err)
+		return refuse(retaskStopFailed, "Claude Code's stop of session %s failed (%v)", c.ShortID, err)
 	}
 	if err := settle(); err != nil {
 		return stopOutcome{}, err

@@ -259,9 +259,10 @@ func noMarkerScriptRan(ctx context.Context) error {
 	return nil
 }
 
-// theHostsGitIsOlderThan245 skips the scenario, with the reason printed, on
-// a host whose git honors GIT_NO_LAZY_FETCH: the partial-clone keep is for
-// an older git, and the unit tests cover it with a faked version.
+// theHostsGitIsOlderThan245 skips the scenario, with a fixed reason the skip
+// record prints, on a host whose git honors GIT_NO_LAZY_FETCH: the
+// partial-clone keep is for an older git, and the unit tests cover it with a
+// faked version.
 func theHostsGitIsOlderThan245(ctx context.Context) (context.Context, error) {
 	out, err := exec.Command("git", "version").Output()
 	if err != nil {
@@ -276,15 +277,15 @@ func theHostsGitIsOlderThan245(ctx context.Context) (context.Context, error) {
 		major, err1 := strconv.Atoi(parts[0])
 		minor, err2 := strconv.Atoi(parts[1])
 		if err1 == nil && err2 == nil && (major > 2 || (major == 2 && minor >= 45)) {
-			fmt.Fprintf(os.Stderr, "skipped: this host's git is %d.%d, which honors GIT_NO_LAZY_FETCH, so the partial-clone keep doesn't apply; the unit tests cover it with a faked version\n", major, minor)
-			return ctx, godog.ErrSkip
+			// The unit tests cover the keep with a faked version.
+			return ctx, skipBecause("this host's git honors GIT_NO_LAZY_FETCH, so the partial-clone keep doesn't apply")
 		}
 	}
 	return ctx, nil
 }
 
 // repoIsOwnedByASecondUID gives the clone to another uid, which only root
-// can do. Without root the scenario is skipped with the reason printed; the
+// can do. Without root the scenario is skipped with a reason the skip record prints; the
 // unit tests cover git's ownership refusal through a faked git either way.
 func repoIsOwnedByASecondUID(ctx context.Context, repo string) (context.Context, error) {
 	s := getState(ctx)
@@ -292,8 +293,7 @@ func repoIsOwnedByASecondUID(ctx context.Context, repo string) (context.Context,
 		return ctx, fmt.Errorf("no test state")
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintf(os.Stderr, "skipped: a repository owned by a second uid can't be made without root; the unit tests cover git's ownership refusal through a faked git\n")
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("a repository owned by a second uid can't be made without root")
 	}
 	inst, err := dispatchInstanceForStep(s)
 	if err != nil {

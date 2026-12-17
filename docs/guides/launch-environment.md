@@ -353,24 +353,34 @@ Apply delivers niwa's own plugin to Codex in every instance, whatever
 `leave_user_config` says. It extracts the tree at `.niwa/plugin/niwa`, the same
 tree a Claude Code worker gets above, and places a link to it at
 `.codex/skills/niwa` at the instance root, which is where a Codex worker
-started there reads its skills. So a Codex worker reads the same tree a worker
-can write.
+started there reads its skills. Where it can't make the link (a filesystem
+that refuses it), it copies the tree there instead and adds one file,
+`.niwa-delivered-tree`, the sentinel by which apply knows the copy is its own.
+Either way a Codex worker reads a tree a worker can write.
 
 A Codex dispatch checks that delivery just before it starts `codex`, after
 every other step dispatch takes, so as little time as possible passes between
 the check and the launch:
 
-- `.codex/skills/niwa` has to be the link apply places, leading to niwa's own
-  tree in the instance. A real directory there, or a link that leads anywhere
-  else, is refused, even when what it leads to holds the right files, since
-  nothing vouches for that tree when Codex reads it. Where apply couldn't make
-  a link and copied the tree instead, that copy is refused the same way.
-- The tree the link leads to gets the comparison above with the tree the
-  running niwa carries, file for file.
+- A link at `.codex/skills/niwa` has to lead to niwa's own tree in the
+  instance. A link that leads anywhere else is refused, even when what it
+  leads to holds the right files, since nothing vouches for that tree when
+  Codex reads it. The tree it leads to gets the comparison above with the tree
+  the running niwa carries, file for file.
+- A real directory at `.codex/skills/niwa` has to be apply's copy: reached
+  through no link inside the instance and carrying the sentinel apply writes.
+  It gets the same comparison with the tree the running niwa carries, the
+  sentinel being the one file allowed beside it, holding exactly what apply
+  writes there. The copy is never compared with the extracted tree, which a
+  worker could change along with it.
+- Anything else there is refused.
 
 A refusal has the reason `environment-unusable`, starts with
-`niwa: error: niwa's own plugin:`, names what differs, and says that `niwa
-apply` in the instance puts niwa's copy back. For example:
+`niwa: error: niwa's own plugin:`, names what differs, and names what fixes it.
+`niwa apply` in the instance replaces its own link or copy, so that is the
+advice for a tree that differs. A directory without apply's sentinel, or
+anything else apply didn't put there, is left alone by apply, so the advice is
+to remove it first and then run `niwa apply`. For example:
 
 ```text
 niwa: error: niwa's own plugin: plugin "niwa": its copy "/path/to/instance/.niwa/plugin/niwa" differs from niwa's own plugin as this niwa carries it: skills/migrate-config/SKILL.md was changed. Something changed it after apply placed it there, or a different niwa placed it; niwa apply in the instance puts niwa's own copy back
@@ -378,8 +388,8 @@ niwa: error: niwa's own plugin: plugin "niwa": its copy "/path/to/instance/.niwa
 
 The dispatch removes the instance it created, and `codex` isn't started. An
 instance with nothing at `.codex/skills/niwa` passes, since Codex then reads no
-copy of niwa's plugin from it. A Claude Code dispatch doesn't read this link
-and isn't refused over it.
+copy of niwa's plugin from it. A Claude Code dispatch doesn't read this
+delivery and isn't refused over it.
 
 The check is dispatch's alone. niwa doesn't resume or retask a Codex worker,
 so what comes after a dispatch, `codex resume` with the id dispatch prints or a

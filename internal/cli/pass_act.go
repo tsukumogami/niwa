@@ -1009,7 +1009,7 @@ func listedSessionReason(owners []workspace.SessionMapping, rows []claudeSession
 		if row.running() {
 			return fmt.Sprintf("Claude session %s is still running", short)
 		}
-		return fmt.Sprintf("Claude session %s still exists: Claude Code lists it, stopped; the instance goes once the session is removed (claude rm %s)", short, short)
+		return fmt.Sprintf("Claude session %s still exists: Claude Code lists it, stopped; the instance goes once the session is removed, which niwa cleanup %s does", short, short)
 	}
 	return ""
 }

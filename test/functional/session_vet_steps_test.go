@@ -375,8 +375,9 @@ func theJobDirectoryIsGroupWritable(ctx context.Context, sessionID string) (cont
 
 // theJobDirectoryIsOnAnotherDevice mounts a small disk image the user can
 // attach without root at the job directory's path. Where that can't be
-// done the scenario is skipped with the reason printed; the vet's unit
-// tests cover the case through a stat seam either way.
+// done the scenario is skipped with a reason the skip record prints; the
+// vet's unit tests cover the case through a stat seam either way. hdiutil's
+// own output goes to stderr as a diagnostic, never into the reason.
 func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (context.Context, error) {
 	s, vs, err := vetState(ctx)
 	if err != nil {
@@ -384,13 +385,12 @@ func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (co
 	}
 	hdiutil, err := exec.LookPath("hdiutil")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: no hdiutil on this host, so no other filesystem can be attached without root\n")
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("no hdiutil on this host, so no other filesystem can be attached without root")
 	}
 	img := filepath.Join(s.sandbox, "jobdir.dmg")
 	if out, err := exec.Command(hdiutil, "create", "-quiet", "-size", "2m", "-fs", "HFS+", "-volname", "niwavet", img).CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: hdiutil create failed: %v %s\n", err, out)
-		return ctx, godog.ErrSkip
+		fmt.Fprintf(os.Stderr, "session vet: hdiutil create failed: %v %s\n", err, out)
+		return ctx, skipBecause("hdiutil could not create a disk image")
 	}
 	dir := jobDirOf(s, sessionID)
 	if err := os.RemoveAll(dir); err != nil {
@@ -400,8 +400,8 @@ func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (co
 		return ctx, err
 	}
 	if out, err := exec.Command(hdiutil, "attach", "-quiet", "-nobrowse", "-mountpoint", dir, img).CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: hdiutil attach failed: %v %s\n", err, out)
-		return ctx, godog.ErrSkip
+		fmt.Fprintf(os.Stderr, "session vet: hdiutil attach failed: %v %s\n", err, out)
+		return ctx, skipBecause("hdiutil could not attach the disk image")
 	}
 	vs.detach = dir
 	s.cleanups = append(s.cleanups, func() { _ = exec.Command(hdiutil, "detach", "-quiet", "-force", dir).Run() })
@@ -416,27 +416,25 @@ func theJobDirectoryIsOnAnotherDevice(ctx context.Context, sessionID string) (co
 		return ctx, err
 	}
 	if a.Dev == b.Dev {
-		fmt.Fprintf(os.Stderr, "skipped: the attached image shares the jobs root's device\n")
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("the attached image shares the jobs root's device")
 	}
 	return ctx, nil
 }
 
 // theJobDirectoryIsOwnedByAnotherUID gives the job directory to another uid,
-// which needs root; without it the scenario is skipped with the reason
-// printed, and the vet's unit tests cover the case through a stat seam.
+// which needs root; without it the scenario is skipped with a reason the skip
+// record prints, and the vet's unit tests cover the case through a stat seam.
 func theJobDirectoryIsOwnedByAnotherUID(ctx context.Context, sessionID string) (context.Context, error) {
 	s, _, err := vetState(ctx)
 	if err != nil {
 		return ctx, err
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintf(os.Stderr, "skipped: giving a directory to another uid needs root, and this run is uid %d\n", os.Geteuid())
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("giving a directory to another uid needs root")
 	}
 	if err := os.Chown(jobDirOf(s, sessionID), 65534, 65534); err != nil {
-		fmt.Fprintf(os.Stderr, "skipped: chown to uid 65534 failed: %v\n", err)
-		return ctx, godog.ErrSkip
+		fmt.Fprintf(os.Stderr, "session vet: chown to uid 65534 failed: %v\n", err)
+		return ctx, skipBecause("root could not give the job directory to another uid")
 	}
 	return ctx, nil
 }

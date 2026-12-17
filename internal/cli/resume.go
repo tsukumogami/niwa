@@ -29,7 +29,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -546,12 +545,8 @@ func runResume(cmd *cobra.Command, args []string) error {
 			continue
 		}
 		if r.running() {
-			attach := "claude attach <short id>"
-			if safeRetaskHandle(r.ID) {
-				attach = "claude attach " + r.ID
-			}
-			return refuse(resumeRefusal(verbResume, arg, "%s; attach to it with %s, or hand it its next task with niwa retask %s <prompt> once its turn ends",
-				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), attach, shellToken(arg)))
+			return refuse(resumeRefusal(verbResume, arg, "%s; hand it its next task with niwa retask %s <prompt> once its turn ends, or read what it said last with niwa sessions %s --last-message",
+				runningSessionReason(r, workspace.SessionMapping{SessionID: rec.SessionID, SessionName: rec.SessionName}), shellToken(arg), shellToken(arg)))
 		}
 		// Claude Code still lists the stopped session's job entry and keeps
 		// its launch options with it, so a resume that passes flags of its
@@ -1706,23 +1701,23 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 		return fmt.Sprintf("Claude Code lists session %s under another short id than %s, so niwa didn't stop it", newID, handle)
 	}
 	if err := stopSessionFunc(ctx, handle); err != nil {
-		return "claude stop failed on it"
+		return "Claude Code's stop failed on it"
 	}
 	list := func(ctx context.Context) ([]claudeSessionRow, error) { return listClaudeSessionsFunc(ctx) }
 	switch waitSessionStopped(ctx, list, newID, handle, retaskSettleBound, retaskSettlePoll) {
 	case waitTimedOut:
 		return "its stop didn't settle"
 	case waitSettled:
-		if out, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
-			return "claude rm failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
+		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
+			return claudeRemovalFailed(err)
 		}
 	}
 	rows, err = listClaudeSessionsFunc(ctx)
 	if err != nil {
-		return "Claude Code's sessions could not be listed after claude rm"
+		return "Claude Code's sessions could not be listed after its removal"
 	}
 	if _, still := findSessionRow(rows, newID); still {
-		return "Claude Code still lists it after claude rm"
+		return "Claude Code still lists it after its removal"
 	}
 	return ""
 }
@@ -1736,10 +1731,11 @@ func resumeRekeyRefusal(arg, recordedID, newID, handle, why, left, after string)
 	if left == "" {
 		detail += "; the resumed job was stopped and removed"
 	} else {
-		detail += fmt.Sprintf("; the resumed job was left running because %s. Stop and remove it, then resume again", left)
+		detail += fmt.Sprintf("; the resumed job was left running because %s. No niwa command reaches it, since no session record names its new id, so a person stops and removes it in Claude Code", left)
 		if safeRetaskHandle(handle) {
-			detail += fmt.Sprintf(": claude stop %s; claude rm %s", handle, handle)
+			detail += fmt.Sprintf(" (short id %s)", handle)
 		}
+		detail += ", then resumes again"
 	}
 	if after != "" {
 		detail += ". " + after

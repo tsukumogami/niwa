@@ -51,7 +51,7 @@ niwa places its caller first. A person at a terminal may retire any
 dispatched session's instance. A dispatched session that niwa identifies by
 its caller key may retire the sessions in its own dispatch subtree, and the
 mark records it as that session. Any other agent, and a caller niwa can't
-place, is refused; ask a person to retire the instance.
+place, is refused, and the refusal names niwa retire and who may run it.
 
 retire refuses when its working directory, or the working directory of a
 process it runs under, is inside the instance it would remove, and when niwa
@@ -197,16 +197,16 @@ var retirePlace = func(root string) attribution.Attribution { return callerplace
 // may. A person may retire any dispatched session's instance. An identified
 // agent may retire an instance whose every mapped session is in its dispatch
 // subtree. An unidentified agent and an unknown caller retire nothing. The
-// texts tell an agent to ask a person and don't describe how a caller would
-// read as one.
+// texts name niwa retire and who may run it, as niwa stop's and niwa
+// cleanup's do, and don't describe how a caller would read as a person.
 func retireCallerRefusal(root, name string, place attribution.Attribution, sessions []workspace.SessionMapping) error {
 	switch {
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); ask a person to retire it; no mark was written", name, place.Evidence)
+		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); a person runs niwa retire %s; no mark was written", name, place.Evidence, name)
 	case !place.Identified():
-		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't identify (%s); dispatch the session again so it carries a caller key, or ask a person to retire it; no mark was written", name, place.Evidence)
+		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa retire %s; no mark was written", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, name)
 	}
 	subtree, err := callerplace.Subtree(root, place.Session)
 	if err != nil {
@@ -214,7 +214,7 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 	}
 	for _, m := range sessions {
 		if !subtree[m.SessionID] {
-			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; ask a person to retire it; no mark was written", name, place.Session)
+			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa retire %s; no mark was written", name, place.Session, name)
 		}
 	}
 	return nil
