@@ -45,7 +45,7 @@ what the harness allows.
 |----------|--------------------|------------------------------|
 | Turn-end hook fires and redirects | **Yes** | Not run (expected yes, see below) |
 | Hook sees the prompt coming and declines it before it stands | **Yes**, through PermissionRequest. Under `bypassPermissions` only when the call would prompt at all (a hook's `ask` or a built-in safety check) | Not run (expected yes) |
-| Granted action passes on retry with no second prompt | **Yes**, when the hook that holds the grant answers the retry with allow; with a session rule added at that allow, later matching calls skip the request entirely | Not run (expected yes) |
+| Granted action passes on retry with no second prompt | **Only when** something answers the retry's request: here, the hook that holds the grant answers the retry with allow; with a session rule added at that allow, later matching calls skip the request entirely | Not run (expected yes) |
 
 All runs: Linux host, Claude Code 2.1.351 (`claude --version`), niwa 0.58.0,
 2026-12-17 between 03:20 and 03:40 UTC.
@@ -101,8 +101,8 @@ PreToolUse hook and a workflow Stop hook) ran alongside the rig's.
 Run 1 used an earlier hook whose session rule was written as
 `<rig>/bin/probe.sh grant:*`. That prefix form didn't cover `grant-2`, so
 the hook answered `grant-2` itself. Runs 2 to 4 use the hook in the appendix,
-whose rule follows the harness's own suggestion format,
-`<rig>/bin/probe.sh grant-*`.
+whose rule is a `*` glob in the shape of the harness's own suggestions
+(which read `<rig>/bin/probe.sh grant-1 *`): `<rig>/bin/probe.sh grant-*`.
 
 ## Findings
 
@@ -120,23 +120,25 @@ came with `stop_hook_active: true` and was let through, and the turn ended.
 |-----|------------|----------------------------|----------------------------|
 | 1 | 19886 ms | 23722 ms | 83809 ms |
 | 2 | 22157 ms | 25289 ms | 85334 ms |
-| 3 | 13196 ms | 16565 ms | 60 s after the second Stop |
+| 3 | 13196 ms | 16565 ms | 76619 ms |
 
 The Stop payload carried `background_tasks: []` and `session_crons: []` in
-every run, so a hook can tell a turn ending with nothing armed from one
-ending with background work or a scheduled wake pending. After each session
+every run. The docs say these lists are how a hook tells a turn ending with
+nothing armed from one ending with background work or a scheduled wake
+pending; the runs only saw the empty case, so the armed case is inferred
+from the docs, not observed. After each session
 went idle, a `Notification` of type `idle_prompt` ("Claude is waiting for
 your input") fired exactly 60 seconds after the final stop. The hooks docs
 say a Notification hook can't block, so this is a signal that an unarmed
 stop has happened, not a way to redirect it.
 
-The interactive and auto dispatch modes made no difference: the mode is an
-environment value niwa sets, and the harness's Stop handling doesn't read
-it.
+The interactive and auto dispatch modes behaved the same in every respect
+the rig logged. The mode is an environment value niwa sets for hooks to
+read.
 
 ### Prompt: PermissionRequest fires first, and a deny means no prompt stands
 
-For every call that would prompt, `PermissionRequest` arrived 40 to 70 ms
+For every call that would prompt, `PermissionRequest` arrived about 40 to 70 ms (38 to 68 ms measured)
 after `PreToolUse`, before any dialog. Its payload carried `tool_name`,
 `tool_input`, `permission_mode` and `permission_suggestions` (for example
 `addRules` of `<rig>/bin/probe.sh decline-1 *` to `localSettings`).
@@ -159,9 +161,10 @@ call still reached `PermissionRequest`, and a deny answered both:
 That first point contradicts the "ask rule" section of niwa's
 `docs/guides/gate-policy.md`, which says Claude Code treats a hook's ask as
 allow under `bypassPermissions`. On 2.1.351 a hook's ask under
-`bypassPermissions` raises a permission request; if nothing answers it in a
-background session, a prompt stands (the control below), and with a hook
-answering, the hook decides. The gate's rule of turning an ask into a deny
+`bypassPermissions` raises a permission request, and a hook answering it
+decides. What happens to that request when nothing answers it was not
+tested: the control below ran in `default` mode. The gate's rule of turning
+an ask into a deny
 for a dispatched session in a non-prompting mode is still the safe choice;
 only its stated reason is out of date for this version.
 
@@ -236,7 +239,8 @@ guide assumed.
 
 **Recording unarmed stops.** A Stop hook sees every turn end, with
 `stop_hook_active`, `background_tasks` and `session_crons` in the payload, so
-a stop with both lists empty and no pending wait is the unarmed stop, and it
+a stop with both lists empty is the unarmed stop (the empty case is what
+the runs saw; the non-empty case comes from the docs), and it
 can be recorded at the moment it happens rather than found later by polling.
 The 60-second `idle_prompt` Notification is a cheap second signal for a stop
 the Stop hook didn't see or let through.
@@ -246,7 +250,9 @@ pushes the session from inside the same turn, in every dispatched shape
 tried, so no outside wake is needed while the turn is still ending. The push
 has to let the stop through once the session is armed or has been told once
 (`stop_hook_active` is true on the follow-up stop), and the harness ends the
-turn anyway after eight blocks in a row. Once a session has gone idle,
+turn anyway after eight blocks in a row (the hooks docs say so, and
+`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` changes the number; no run blocked more
+than once). Once a session has gone idle,
 nothing in the harness pushes it: a Notification can't, so a session already
 stopped needs an outside wake.
 
@@ -256,13 +262,16 @@ the agent as a tool error with the hook's message (the place to name the
 tool to use instead), and no prompt stands. A Notification hook is too late
 and can't answer. This holds under `bypassPermissions` too, for the prompts
 that mode still raises, so the decline isn't only for sessions launched in a
-prompting mode. Without such a hook, a background session's prompt stands.
+prompting mode. Without such a hook, a background session's prompt in
+`default` mode stands (run 4); what an unanswered prompt does under
+`bypassPermissions` wasn't tested.
 
 **Granting an action and retrying it.** The grant has to be read by whatever
 answers the retry's permission request, since the harness raises the same
 request again on the retry. A PermissionRequest hook that finds the grant
 and answers allow, adding a session rule in the harness's own suggestion
-format (`<command> *` or a `*` glob, not the old `:*` prefix form), lets the
+format (`<command> *`, or a `*` glob as tested here; run 1's `:*` prefix
+form didn't cover `grant-2`, and why wasn't looked into), lets the
 retry and every later matching call through without a prompt and without
 writing any settings file. The deny message is where the agent learns to
 wait and retry.
@@ -272,7 +281,9 @@ wait and retry.
 On another host you need Claude Code, `jq`, and for the dispatched shape a
 niwa workspace. Record `claude --version` with the result.
 
-1. Make a scratch rig directory, for example `RIG=$(mktemp -d)`, and create
+1. Make a fresh scratch rig directory for each run, for example
+   `RIG=$(mktemp -d)` (the grant and marker files in `state/` carry over
+   otherwise, and a reused rig passes `grant-1` the first time), and create
    the files in the appendix under it: `plugin/.claude-plugin/plugin.json`,
    `plugin/hooks/hooks.json`, `plugin/hooks/spike-hook.sh`,
    `bin/probe.sh`, `bin/wait-grant.sh`, `bin/owner-grant.sh`, plus empty
