@@ -167,6 +167,42 @@ func TestCheckDeliveredNiwaPlugin_DirectoryInPlaceOfLinkRefuses(t *testing.T) {
 		"is not the link apply places there", "niwa apply")
 }
 
+// deliverNiwaCopyToCodex lays inst out as apply leaves it for Codex where it
+// can't make a link (on a host that prefers a copy, or where os.Symlink
+// fails): niwa's own tree extracted, and a real copy of it at the delivery
+// path carrying the owner sentinel apply writes into a copy. It returns the
+// copy's root.
+func deliverNiwaCopyToCodex(t *testing.T, inst string) string {
+	t.Helper()
+	niwaOwnTestTree(t, inst)
+	plan, err := agentplan.For(agent.AgentCodex).NiwaPluginPlan(agentplan.NiwaPluginInputs{Dir: inst, Source: filepath.Join(inst, "unused")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Entries) != 1 {
+		t.Fatalf("the Codex delivery plan of niwa's own plugin has %d entries, want 1", len(plan.Entries))
+	}
+	entry := plan.Entries[0]
+	if err := plugin.MaterializeTo(entry.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(entry.Path, agentplan.TreeMarkerFileName()), []byte(entry.Owner+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return entry.Path
+}
+
+// Where apply copied niwa's tree instead of linking it, the copy holding
+// exactly the embedded tree and apply's sentinel is niwa's own plugin as
+// apply delivered it, and passes.
+func TestCheckDeliveredNiwaPlugin_CopyAsApplyLeftItPasses(t *testing.T) {
+	inst := canonicalTempDir(t)
+	deliverNiwaCopyToCodex(t, inst)
+	if err := checkDeliveredNiwaPlugin(agent.AgentCodex, inst); err != nil {
+		t.Fatalf("niwa's own plugin as apply copied it for Codex was refused: %v", err)
+	}
+}
+
 // The link is apply's, but the tree it leads to was replaced by a link
 // itself: the tree check refuses it, as it does for a Claude Code launch.
 func TestCheckDeliveredNiwaPlugin_TreeReplacedByLinkRefuses(t *testing.T) {
