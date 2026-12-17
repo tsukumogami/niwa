@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   The gate decides each command with a Binding that knows only a session's
   authorities, so a role is invisible to it, and the only way past an ask rule
@@ -40,7 +40,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
