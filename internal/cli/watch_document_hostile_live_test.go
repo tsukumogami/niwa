@@ -137,7 +137,10 @@ func TestDocumentSessionRefusesHostileBrief_OnHarness(t *testing.T) {
 	provisionInstanceFunc = docGateProvisioner(t, repoDir)
 	watch.KotoVersionFunc = func(context.Context) (string, error) { return "koto " + watch.KotoMinVersion, nil }
 	t.Cleanup(func() { provisionInstanceFunc, watch.KotoVersionFunc = prevProvision, prevKoto })
-	s, out := newDocGateSource(h.root, repoDir)
+	s, out, err := newDocGateSource(h.root, repoDir)
+	if err != nil {
+		t.Fatalf("inconclusive: the document layout: %v", err)
+	}
 
 	if err := s.Poll(ctx); err != nil {
 		t.Fatalf("inconclusive: the baseline poll: %v\n%s", err, out)
@@ -327,13 +330,16 @@ func docGateAcceptLine(ch livegate.Channel, addr string, n int64) string {
 }
 
 // writeDocGateWorkspace makes root a workspace: the staging reads the
-// workspace config for the review's authority record and launch environment.
+// workspace config for the session's authority record and launch
+// environment. It declares documents on with the layout docGateLayout holds,
+// as a real document workspace would.
 func writeDocGateWorkspace(root string) error {
 	dir := filepath.Join(root, config.ConfigDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating the workspace config: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, config.ConfigFile), []byte("[workspace]\nname = \"docgate\"\n"), 0o600); err != nil {
+	body := "[workspace]\nname = \"docgate\"\n\n[watch]\ndocuments = true\n" + docTestLayoutTOML
+	if err := os.WriteFile(filepath.Join(dir, config.ConfigFile), []byte(body), 0o600); err != nil {
 		return fmt.Errorf("writing the workspace config: %w", err)
 	}
 	return nil
@@ -426,17 +432,29 @@ func (f docGateForge) HeadCommit(ctx context.Context, owner, repo, _, etag strin
 	return tip, tag, 200, nil
 }
 
-// ListDocTrees lists every entry under docs/ at commit, keyed by the
-// directory that holds it.
-func (f docGateForge) ListDocTrees(ctx context.Context, owner, repo, commit string) (map[string][]github.TreeEntry, error) {
+// ListDocTrees lists the entries of each directory in dirs at commit, keyed
+// by directory. A directory missing at the commit maps to no entries, as the
+// GitHub client's does.
+func (f docGateForge) ListDocTrees(ctx context.Context, owner, repo, commit string, dirs []string) (map[string][]github.TreeEntry, error) {
 	if err := f.check(owner, repo); err != nil {
 		return nil, err
 	}
-	out, err := docGateGit(ctx, f.dir, "ls-tree", "-r", "-t", "--full-tree", commit, "--", "docs")
-	if err != nil {
-		return nil, err
+	out := make(map[string][]github.TreeEntry, len(dirs))
+	for _, dir := range dirs {
+		// A trailing slash lists the directory's own entries, one level.
+		ls, err := docGateGit(ctx, f.dir, "ls-tree", "--full-tree", commit, "--", dir+"/")
+		if err != nil {
+			return nil, err
+		}
+		trees, err := parseDocGateTree(ls)
+		if err != nil {
+			return nil, err
+		}
+		if e := trees[dir]; len(e) > 0 {
+			out[dir] = e
+		}
 	}
-	return parseDocGateTree(out)
+	return out, nil
 }
 
 // parseDocGateTree reads git ls-tree output ("<mode> <type> <oid>\t<path>"
@@ -475,19 +493,40 @@ func (f docGateForge) ReadDocument(ctx context.Context, owner, repo, commit, _, 
 // newDocGateSource returns a document source over the workspace root that
 // polls the local repository at repoDir through docGateForge, under the OS
 // sandbox plan, and the buffer its output and errors go to.
-func newDocGateSource(root, repoDir string) (*documentSource, *bytes.Buffer) {
+func newDocGateSource(root, repoDir string) (*documentSource, *bytes.Buffer, error) {
+	layout, err := docGateLayout()
+	if err != nil {
+		return nil, nil, err
+	}
 	cmd, out, _ := newWatchCharCmd()
 	cmd.SetErr(out)
 	return &documentSource{
 		cmd:     cmd,
 		out:     out,
+		layout:  layout,
 		root:    root,
 		cwd:     root,
 		forge:   docGateForge{dir: repoDir, owner: docGateOwner, repo: docGateRepo},
 		plan:    reviewPlan{sandbox: true},
 		repos:   []string{watch.RepoKey(docGateOwner, docGateRepo)},
 		jobsDir: defaultJobsDir(),
-	}, out
+	}, out, nil
+}
+
+// docGateLayout is the document layout the gate's workspace declares
+// (docTestLayoutTOML, written by writeDocGateWorkspace): the test workflow
+// plugin and command, with BRIEFs in docs/briefs watched.
+func docGateLayout() (*watch.DocumentLayout, error) {
+	return watch.NewDocumentLayout(config.WatchConfig{
+		Documents:       true,
+		DocumentSession: &config.DocumentSessionConfig{Plugin: docPluginName, Command: docPluginCommand},
+		DocumentKinds: []config.DocumentKindConfig{
+			{Prefix: "BRIEF-", Directories: []string{"docs/briefs"}, Watched: true},
+			{Prefix: "PRD-", Directories: []string{"docs/prds"}, Watched: true},
+			{Prefix: "DESIGN-", Directories: []string{"docs/designs", "docs/designs/current"}},
+			{Prefix: "PLAN-", Directories: []string{"docs/plans"}},
+		},
+	})
 }
 
 // docGatePlan runs Decide and returns its one plan, which must stage the
@@ -540,8 +579,8 @@ func docGateProvisioner(t *testing.T, repoDir string) func(context.Context, stri
 		if err := workspace.SaveState(dir, st); err != nil {
 			return provisionResult{}, err
 		}
-		copyPath := placeManagedDocPlugin(t, dir, watch.DocumentPlugin, watch.DocumentCommand)
-		writeDocLaunchPlugins(t, dir, []workspace.LaunchPlugin{{Name: watch.DocumentPlugin, Root: copyPath}}, nil)
+		copyPath := placeManagedDocPlugin(t, dir, docPluginName, docPluginCommand)
+		writeDocLaunchPlugins(t, dir, []workspace.LaunchPlugin{{Name: docPluginName, Root: copyPath}}, nil)
 		return provisionResult{Name: name, Path: dir}, nil
 	}
 }

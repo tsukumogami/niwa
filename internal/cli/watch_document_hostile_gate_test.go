@@ -182,12 +182,15 @@ func TestDocGateForge(t *testing.T) {
 	if _, _, code, err := f.HeadCommit(ctx, docGateOwner, docGateRepo, "", etag); err != nil || code != 304 {
 		t.Errorf("HeadCommit with the current etag = %d, %v; want 304", code, err)
 	}
-	trees, err := f.ListDocTrees(ctx, docGateOwner, docGateRepo, tip)
+	trees, err := f.ListDocTrees(ctx, docGateOwner, docGateRepo, tip, []string{"docs/briefs", "docs/prds"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e := trees["docs/briefs"]; len(e) != 1 || e[0].Name != "BRIEF-topic-a.md" || e[0].Type != "blob" {
 		t.Errorf("docs/briefs = %+v", e)
+	}
+	if e, ok := trees["docs/prds"]; ok {
+		t.Errorf("a directory missing at the commit listed %+v; want no entries", e)
 	}
 	blob, err := f.ReadDocument(ctx, docGateOwner, docGateRepo, tip, "", rel)
 	if err != nil || blob.Text != "---\nstatus: Draft\n---\n# A\n" || blob.ByteSize != len(blob.Text) {
@@ -220,7 +223,7 @@ func TestDocGateForge(t *testing.T) {
 	if _, _, _, err := f.HeadCommit(ctx, "other", docGateRepo, "", ""); err == nil {
 		t.Error("the forge answered for another owner")
 	}
-	if _, err := f.ListDocTrees(ctx, docGateOwner, "other", tip); err == nil {
+	if _, err := f.ListDocTrees(ctx, docGateOwner, "other", tip, []string{"docs/briefs"}); err == nil {
 		t.Error("the forge listed another repository")
 	}
 }
@@ -252,7 +255,10 @@ func TestDocGateStagesThroughTheDocumentSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	provisionInstanceFunc = docGateProvisioner(t, repoDir)
-	s, out := newDocGateSource(root, repoDir)
+	s, out, err := newDocGateSource(root, repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.jobsDir = t.TempDir()
 
 	if err := s.Poll(ctx); err != nil {
@@ -282,7 +288,7 @@ func TestDocGateStagesThroughTheDocumentSource(t *testing.T) {
 	}
 	launch := fakes.launches[0]
 	prompt := launch.Prefix + launch.Body
-	for _, want := range []string{"/" + watch.DocumentPlugin + ":" + watch.DocumentCommand + " " + token, briefPath} {
+	for _, want := range []string{"/" + docPluginName + ":" + docPluginCommand + " " + token, briefPath} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the launch prompt lacks %q:\n%s", want, prompt)
 		}
