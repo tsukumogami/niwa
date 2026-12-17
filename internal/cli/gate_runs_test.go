@@ -162,6 +162,55 @@ func TestGateHookRunRerunNotLookedUp(t *testing.T) {
 	}
 }
 
+// A line that sets or exports a variable that can move gh to another
+// repository or host is never looked up: GIT_DIR and GIT_CONFIG_* change the
+// remotes gh resolves {owner}/{repo} from, and HOME and XDG_CONFIG_HOME
+// change the config gh reads its default host from. The lookup would read
+// the hook's own repository while gh acted on another, so today's refusal
+// stands for a session holding nothing.
+func TestGateHookRunLookupEnvMovesRepo(t *testing.T) {
+	gateTestEnv(t)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		"GIT_DIR=/elsewhere/B/.git gh workflow run publish.yml",
+		"export GIT_DIR=/elsewhere/B/.git; gh workflow run publish.yml",
+		"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/o/B.insteadOf GIT_CONFIG_VALUE_0=https://github.com/o/A gh workflow run publish.yml",
+		"env GIT_DIR=/elsewhere/B/.git gh workflow run publish.yml",
+		"GIT_WORK_TREE=/elsewhere/B gh run rerun 123",
+		"HOME=/elsewhere gh run rerun 123 -R o/r",
+		"export HOME=/elsewhere; gh run rerun 123 -R o/r",
+		"XDG_CONFIG_HOME=/elsewhere gh run rerun 123 -R o/r",
+		"XDG_CONFIG_HOME=/elsewhere gh api -X POST repos/o/r/actions/runs/123/rerun",
+	} {
+		resetGHCalls(t)
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+		if calls := ghCalls(t); len(calls) != 0 {
+			t.Errorf("%s: gh was called: %q", c, calls)
+		}
+	}
+}
+
+// A line already refused for something else isn't looked up: the lookup
+// couldn't change the verdict. A session that may do the rest still is.
+func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
+	gateTestEnv(t)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	const c = "gh run rerun 123 -R o/r && gh pr merge 1 -R o/r"
+	_, lacking := gateWorkspace(t, authority.Autonomous)
+	resetGHCalls(t)
+	wantVerdict(t, c, bash(t, lacking, showSessionA, c, "bypassPermissions"), gate.VerdictDeny)
+	if calls := ghCalls(t); len(calls) != 0 {
+		t.Errorf("lacking: gh was called: %q", calls)
+	}
+	_, holder := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	resetGHCalls(t)
+	wantVerdict(t, c, bash(t, holder, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	if calls := ghCalls(t); len(calls) == 0 {
+		t.Errorf("holder: gh wasn't called")
+	}
+}
+
 // gh reads a selector ending .yml or .yaml as a workflow file name, so a
 // literal file that isn't listed is not a release workflow: allowed for any
 // session. A number or a display name still could be one.
