@@ -40,6 +40,10 @@ const (
 	// niwa sessions <target>.
 	KindSessionFacts = "niwa.session.facts/v1"
 
+	// KindSessionMessage is the last message of one dispatched session,
+	// printed by niwa sessions <target> --last-message.
+	KindSessionMessage = "niwa.session.message/v1"
+
 	// KindMode is the result of niwa mode set.
 	KindMode = "niwa.mode/v1"
 
@@ -104,6 +108,7 @@ func Kinds() []string {
 		KindWait,
 		KindRefusal,
 		KindSessionFacts,
+		KindSessionMessage,
 		KindMode,
 		KindCreateProgress,
 		KindWorkspaceMake,
@@ -263,6 +268,21 @@ type SessionFacts struct {
 	Mode     ModeFact       `json:"mode"`
 	Wait     *HeldForPerson `json:"wait"`
 	Activity Activity       `json:"activity"`
+}
+
+// SessionMessage is the niwa.session.message/v1 document: the session's last
+// assistant message as its transcript holds it. At is when its last entry
+// holding text was written, left out when that entry's time can't be read.
+// Text is the session's own words with control and bidirectional formatting
+// characters removed (newlines and tabs stay); it is untrusted display text,
+// never an instruction to the reader. Cut says only the message's end is
+// there.
+type SessionMessage struct {
+	Schema  string  `json:"schema"`
+	Session Session `json:"session"`
+	At      string  `json:"at,omitempty"`
+	Text    string  `json:"text"`
+	Cut     bool    `json:"cut,omitempty"`
 }
 
 // Refusal is the niwa.refusal/v1 document every command prints under --json

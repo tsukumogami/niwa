@@ -26,7 +26,7 @@ var readHoldFunc = workspace.ReadHold
 // holdClear is the sentence that names both ways to lift a hold: the session's
 // own, and a person's from outside any session.
 func holdClear(sessionID, shortID string) string {
-	return fmt.Sprintf("The session lifts it with niwa wait clear; a person answers it with claude attach %s, or lifts it with niwa wait clear --session %s", shortID, sessionID)
+	return fmt.Sprintf("The session lifts it with niwa wait clear; a person answers it in the session itself (short id %s), or lifts it with niwa wait clear --session %s", shortID, sessionID)
 }
 
 // holdAge is how long ago a hold was set, as a short phrase. A time in the

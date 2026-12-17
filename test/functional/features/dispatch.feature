@@ -463,7 +463,7 @@ Feature: niwa dispatch: provision, rollback, and reaper reclamation
     And no dispatch instance remains
     And the fake claude removed session "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
     And no dispatch-origin mapping remains
-    And the error output contains "removed Claude session eeeeeeee; its transcript is kept: claude --resume eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    And the error output contains "removed Claude session eeeeeeee; its transcript is kept: niwa resume eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 
   @critical
   Scenario: niwa destroy refuses while the owning Claude session runs, and --force keeps the session
@@ -492,7 +492,7 @@ Feature: niwa dispatch: provision, rollback, and reaper reclamation
     And no dispatch instance remains
     And the fake claude removed no session
     And the dispatch session "ffffffff-ffff-4fff-8fff-ffffffffffff" is still listed
-    And the error output contains "kept Claude session ffffffff: it is still running; once it stops (claude stop ffffffff), remove it with claude rm ffffffff"
+    And the error output contains "kept Claude session ffffffff: it is still running; stop it with niwa stop ffffffff, then remove it with niwa cleanup ffffffff"
 
   Scenario: niwa destroy --keep-session keeps a finished owning Claude session
     Given a clean niwa environment

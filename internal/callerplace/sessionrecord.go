@@ -99,20 +99,40 @@ func accountHome() (string, error) {
 	return u.HomeDir, nil
 }
 
-// accountSessionsDir is <home>/.claude/sessions for the home home returns,
-// or "" when there's no absolute home, or when HOME or CLAUDE_CONFIG_DIR, as
-// getenv reads them, names a directory other than that home or its .claude.
-func accountSessionsDir(home func() (string, error), getenv func(string) string) string {
+// AccountHome is the current account's home directory from the system's
+// user database. It reads no environment variable.
+func AccountHome() (string, error) { return accountHome() }
+
+// AccountClaudeDir is <home>/.claude for the home home returns, or an error
+// saying why there is none to read: no absolute home, or HOME or
+// CLAUDE_CONFIG_DIR, as getenv reads them, naming a directory other than
+// that home or its .claude. Either variable is the caller's to set, so a
+// reader that must not be pointed at a file someone else placed refuses a
+// mismatch rather than following it.
+func AccountClaudeDir(home func() (string, error), getenv func(string) string) (string, error) {
 	h, err := home()
-	if err != nil || !filepath.IsAbs(h) {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("the account's home can't be read from the user database: %w", err)
+	}
+	if !filepath.IsAbs(h) {
+		return "", errors.New("the user database gives the account no absolute home")
 	}
 	h = filepath.Clean(h)
 	if v := getenv("HOME"); v != "" && filepath.Clean(v) != h {
-		return ""
+		return "", errors.New("HOME names a directory other than the account's home")
 	}
 	dir := filepath.Join(h, ".claude")
 	if v := strings.TrimSpace(getenv(claudeconfig.EnvVar)); v != "" && filepath.Clean(v) != dir {
+		return "", fmt.Errorf("%s names a directory other than the account's .claude", claudeconfig.EnvVar)
+	}
+	return dir, nil
+}
+
+// accountSessionsDir is <home>/.claude/sessions for the home home returns,
+// or "" when AccountClaudeDir finds none.
+func accountSessionsDir(home func() (string, error), getenv func(string) string) string {
+	dir, err := AccountClaudeDir(home, getenv)
+	if err != nil {
 		return ""
 	}
 	return filepath.Join(dir, "sessions")

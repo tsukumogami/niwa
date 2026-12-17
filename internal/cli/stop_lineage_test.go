@@ -288,6 +288,7 @@ func TestStopARecordNamingAKeyedSessionPlacesNobody(t *testing.T) {
 	if !strings.Contains(wr.Detail, "a person runs niwa stop "+tgtAlpha.sessionID) {
 		t.Errorf("refusal %q doesn't name the stop a person runs", wr.Detail)
 	}
+	assertUnplacedAgentRefusalExplains(t, wr.Detail)
 }
 
 // Each caller niwa can't place as a person or as a session with a subtree is

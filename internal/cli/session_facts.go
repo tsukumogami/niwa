@@ -136,7 +136,7 @@ func buildSessionFacts(c sessionCandidate, now time.Time) clidoc.SessionFacts {
 
 // sessionFactsCommand prints the facts of the session target names in the
 // workspace --workspace names, or the working directory's.
-func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target string) error {
+func sessionFactsCommand(out io.Writer, jsonOut, lastMsg, wsSet bool, wsValue, target string) error {
 	// An empty or flag-like target is refused from the name alone, before any
 	// workspace is resolved, so resolveSessionTarget needs no root here.
 	if target == "" || strings.HasPrefix(target, "-") {
@@ -153,6 +153,9 @@ func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target str
 	c, err := resolveDispatchedSession(root, verbSessions, target)
 	if err != nil {
 		return err
+	}
+	if lastMsg {
+		return lastMessageCommand(out, jsonOut, c, target)
 	}
 	now := time.Now()
 	facts := buildSessionFacts(c, now)
