@@ -311,7 +311,15 @@ func Classify(cmd string, opts Options) (res Result) {
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
-	return c.result()
+	res = c.result()
+	if !bareGh(cmd) {
+		// Only a bare gh command keeps a lookup target; the walker's own
+		// reasons for dropping one stay as defence in depth.
+		for i := range res.Operations {
+			res.Operations[i].Run = nil
+		}
+	}
+	return res
 }
 
 // run is the whole classification of one piece of text or one command:
