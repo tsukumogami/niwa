@@ -117,7 +117,8 @@ The step also carries destroy's half of the PRD criteria worded "cleanup and des
 - [ ] `niwa destroy` with no argument, run from a shell inside an instance holding an unpushed branch, refuses and names the branch, not a process.
 - [ ] Every loss kind the scan reported before this step still refuses cleanup, and an instance holding nothing is removed by cleanup with exit 0.
 - [ ] `niwa cleanup --help` and `niwa destroy --help` list the same flags as before this step.
-- [ ] The removal record's `waived` field is in `internal/clidoc` and in `docs/guides/program-results.md`, and the clidoc page test, which fails when the two disagree, passes.
+- [ ] The `held` loss kind with its `check`, `evidence` and `paths` fields, and the removal record's `waived` field, are in `internal/clidoc` and in `docs/guides/program-results.md`, and the clidoc page test, which fails when the two disagree, passes.
+- [ ] At a pseudo-terminal at a root with two instances, `niwa destroy` still asks which instance to remove; choosing the one holding an unpushed branch then refuses and names the branch, with no prompt for the instance name.
 
 **Check**: `make build-test`, then `env NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@hand-removal go test -timeout 30m ./test/functional/...`, plus `go test ./internal/removal/ ./internal/cli/`. Every scenario passes; each cleanup held-item scenario shows cleanup's refusal line and reap's keep line with the same check name, and each waiver scenario's removal record lists what the `waived` lines printed.
 
