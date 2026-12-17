@@ -39,14 +39,46 @@ func workspaceWorktreeInstance(t *testing.T, root, name, wt string) (string, str
 	return clone, wtDir
 }
 
+// workspaceRuledWorktreeInstance is workspaceWorktreeInstance for a workspace
+// that destroy judges through the removal rule too: every instance's clone has
+// the one remote beside the root, which the configuration declares as the
+// repository's URL, and file remotes are admitted.
+func workspaceRuledWorktreeInstance(t *testing.T, root, name, wt string) (string, string) {
+	t.Helper()
+	// One remote beside the root serves every instance, declared as the
+	// repository's URL so the removal rule that destroy runs next to its scan
+	// knows the clone's remote as its own.
+	remote := root + "-app.git"
+	if _, err := os.Stat(remote); err != nil {
+		passGit(t, root, "init", "-q", "--bare", "-b", "main", remote)
+		seed := filepath.Join(canonicalTempDir(t), "seed")
+		passGit(t, root, "init", "-q", "-b", "main", seed)
+		if err := os.WriteFile(filepath.Join(seed, "README"), []byte("hi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		passGit(t, seed, "add", "README")
+		passGit(t, seed, "commit", "-q", "-m", "init")
+		passGit(t, seed, "push", "-q", remote, "main")
+		declareRepoURL(t, root, "app", "file://"+remote)
+		fileRemoteRemovalEnv(t)
+	}
+	clone := filepath.Join(root, name, "app")
+	passGit(t, root, "clone", "-q", "file://"+remote, clone)
+	wtDir := filepath.Join(root, name, wt)
+	passGit(t, clone, "worktree", "add", "-q", wtDir, "-b", wt+"-branch", "main")
+	passGit(t, clone, "push", "-q", "-u", "origin", wt+"-branch")
+	return clone, wtDir
+}
+
 // breakConfigGitWrapper puts a git on PATH that logs each call and runs the
-// real git. The second porcelain v2 status in the worktree whose work tree
-// ends in /<at> (the fresh status after the scan's) first appends a line
-// git can't parse to the configuration file config, so the next read of it
-// fails. It returns the log's path.
+// real git. The third porcelain v2 status in the worktree whose work tree
+// ends in /<at> (the fresh status after the scan's and the removal rule's,
+// as an instance destroy reads them) first appends a line git can't parse to
+// the configuration file config, so the next read of it fails. It returns
+// the log's path.
 func breakConfigGitWrapper(t *testing.T, at, config string) string {
 	t.Helper()
-	return breakConfigGitWrapperOn(t, at, config, 2)
+	return breakConfigGitWrapperOn(t, at, config, 3)
 }
 
 // breakConfigGitWrapperOn is breakConfigGitWrapper breaking the
@@ -95,8 +127,8 @@ func TestDestroyWorkspaceRecheck_AFailedReadInOneInstanceKeepsEveryWorktreeAndSe
 	vetHome(t, ownerSID[:8])
 	sessionJobDir(t, otherSID[:8])
 	root := destroyTestSetup(t, []string{"alpha", "beta"})
-	_, alphaWT := workspaceWorktreeInstance(t, root, "alpha", "wt")
-	betaClone, betaWT := workspaceWorktreeInstance(t, root, "beta", "wtb")
+	_, alphaWT := workspaceRuledWorktreeInstance(t, root, "alpha", "wt")
+	betaClone, betaWT := workspaceRuledWorktreeInstance(t, root, "beta", "wtb")
 	mapNamedSession(t, root, ownerSID, filepath.Join(root, "alpha"), "alpha-work")
 	mapNamedSession(t, root, otherSID, filepath.Join(root, "beta"), "beta-work")
 	fake := &listingFake{rows: []claudeSessionRow{
@@ -107,8 +139,8 @@ func TestDestroyWorkspaceRecheck_AFailedReadInOneInstanceKeepsEveryWorktreeAndSe
 	chdirTo(t, root)
 	quietDestroyCmd()
 	setDestroyFlags(t, false, true, "testws")
-	// alpha's worktree is re-checked first and passes; its fresh status
-	// breaks beta's configuration, so beta's re-check, which follows, fails.
+	// alpha's worktree is re-checked first and passes; its fresh status (the
+	// third, after the scan's and the removal rule's) breaks beta's configuration, so beta's re-check, which follows, fails.
 	log := breakConfigGitWrapper(t, "alpha/wt", filepath.Join(betaClone, ".git", "config"))
 	var removed []string
 	var calls []int

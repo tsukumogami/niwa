@@ -228,10 +228,21 @@ type Policy struct {
 	// through the worktree verdict. The outside check then walks
 	// .niwa/worktrees rather than counting it whole: a judged worktree is
 	// skipped, a directory leading to one is walked (an empty one holds
-	// nothing), and anything else there is unique. Only a hand caller that
-	// runs the worktree verdict sets it, and a non-nil empty list means it
-	// found none; reap leaves it nil, so its behaviour is unchanged.
+	// nothing), and anything else there is unique. A hand caller
+	// that runs the worktree verdict sets it, and the reap pass sets it per
+	// unit on its own copy of the policy; a non-nil empty list means none
+	// was found. Nil is left to a caller that judges no worktree, and keeps
+	// .niwa/worktrees counted whole.
 	JudgedWorktrees []string
+	// ProvisionedNames are the instance-relative, slash-separated paths
+	// the workspace configuration has provisioning write: a path without a
+	// trailing "/" is a file, one with it a directory whose contents are not
+	// read. The outside check counts a match as generated only when the
+	// instance has no managed-files record (an unlisted directory has none to
+	// say what niwa wrote). A regular file, or a real directory where one is
+	// written, counts; a link, or a directory where a file is written, is
+	// judged like any outside file. An instance with a record ignores them.
+	ProvisionedNames []string
 	// Disposable are the workspace's own disposable patterns, matched
 	// beside the shipped ones.
 	Disposable []string

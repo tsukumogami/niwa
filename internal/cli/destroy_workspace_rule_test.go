@@ -18,45 +18,37 @@ import (
 //
 // Every repository, driver and marker file here is under t.TempDir().
 
-func TestDestroyWorkspaceRule_AFlaggedRepositoryIsListedAndNeverRuns(t *testing.T) {
-	t.Run("--confirm goes ahead with no prompt", func(t *testing.T) {
-		root, clone := destroyScanInstance(t, nil)
-		marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
-		passGit(t, clone, "config", "core.fsmonitor", markerScript(t, marker))
-		setDestroyFlags(t, false, true, "testws")
-		stderr := quietDestroyCmd()
+// A flagged repository is never run, and it keeps the whole workspace: the
+// refusal names the key, with or without --confirm and a terminal, and nothing
+// is removed. (It used to be listed and let go by the typed workspace name.)
+func TestDestroyWorkspaceRule_AFlaggedRepositoryIsRefusedAndNeverRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		confirm string
+	}{
+		{"with --confirm", "testws"},
+		{"without a terminal", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, clone := destroyScanInstance(t, nil)
+			marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
+			passGit(t, clone, "config", "core.fsmonitor", markerScript(t, marker))
+			log := destroyGitWrapper(t, "")
+			setDestroyFlags(t, false, true, tc.confirm)
+			stderr := quietDestroyCmd()
 
-		err := runDestroy(destroyCmd, nil)
-		assertNoMarker(t, marker)
-		if err != nil {
-			t.Fatalf("destroy --workspace --confirm testws: %v\n%s", err, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "core.fsmonitor") {
-			t.Errorf("the workspace scan's listing does not name core.fsmonitor:\n%s", stderr.String())
-		}
-		if _, err := os.Lstat(filepath.Join(root, "alpha")); !os.IsNotExist(err) {
-			t.Errorf("the instance is still there after a confirmed workspace destroy: %v", err)
-		}
-	})
-	t.Run("without a terminal it aborts with the key listed", func(t *testing.T) {
-		root, clone := destroyScanInstance(t, nil)
-		marker := filepath.Join(t.TempDir(), "fsmonitor-ran")
-		passGit(t, clone, "config", "core.fsmonitor", markerScript(t, marker))
-		log := destroyGitWrapper(t, "")
-		setDestroyFlags(t, false, true, "")
-		stderr := quietDestroyCmd()
-
-		err := runDestroy(destroyCmd, nil)
-		assertNoMarker(t, marker)
-		assertOnlyConfigReads(t, log, clone)
-		if err == nil || !strings.Contains(err.Error(), "not a terminal") {
-			t.Fatalf("destroy --workspace = %v; want it aborted because stdin isn't a terminal", err)
-		}
-		if !strings.Contains(stderr.String(), "core.fsmonitor") {
-			t.Errorf("the workspace scan's listing does not name core.fsmonitor:\n%s", stderr.String())
-		}
-		assertInstancesExist(t, root, "alpha")
-	})
+			err := runDestroy(destroyCmd, nil)
+			assertNoMarker(t, marker)
+			assertOnlyConfigReads(t, log, clone)
+			if err == nil || !strings.Contains(err.Error(), "core.fsmonitor") || !strings.Contains(err.Error(), "nothing was destroyed") {
+				t.Fatalf("destroy --workspace = %v\nstderr:\n%s; want a refusal naming core.fsmonitor", err, stderr.String())
+			}
+			assertInstancesExist(t, root, "alpha")
+			if _, err := os.Stat(filepath.Join(root, ".niwa", "workspace.toml")); err != nil {
+				t.Errorf("the workspace root was touched: %v", err)
+			}
+		})
+	}
 }
 
 func TestDestroyWorkspaceRule_AChangeAtTheFreshStatusStopsBeforeAnyWorktreeGoes(t *testing.T) {
@@ -64,7 +56,9 @@ func TestDestroyWorkspaceRule_AChangeAtTheFreshStatusStopsBeforeAnyWorktreeGoes(
 	chdirTo(t, root)
 	quietDestroyCmd()
 	setDestroyFlags(t, false, true, "testws")
-	log := destroyGitWrapperAt(t, "alpha/wt", 2)
+	// The third status in the worktree is the fresh one: the scan reads the
+	// first and the removal rule the second, as an instance destroy does.
+	log := destroyGitWrapper(t, "alpha/wt")
 	var removed []string
 	var calls []int
 	prev := worktreeRemover
@@ -132,4 +126,91 @@ func TestDestroyWorkspaceRule_TheWorktreeGoesByTheWalkBeforeClaudeRm(t *testing.
 		t.Errorf("the instance is still there: %v", err)
 	}
 	assertNoWorktreeRemoval(t, log, false)
+}
+
+// seedStdin makes os.Stdin read the given text and reports a terminal, as a
+// person typing at the confirmation prompt would.
+func seedStdin(t *testing.T, tty bool, text string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatalf("writing the seeded stdin: %v", err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("opening the seeded stdin: %v", err)
+	}
+	prevIn, prevTTY := os.Stdin, IsStdinTTY
+	os.Stdin = f
+	IsStdinTTY = func() bool { return tty }
+	t.Cleanup(func() {
+		os.Stdin, IsStdinTTY = prevIn, prevTTY
+		f.Close()
+	})
+}
+
+// With every instance and directory clean and no --confirm, a workspace
+// destroy at a terminal still asks for the workspace name: the right name
+// removes the root, a wrong one removes nothing.
+func TestDestroyWorkspaceRule_ACleanRootAtATerminalAsksForTheWorkspaceName(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		typed      string
+		wantRemove bool
+	}{
+		{"the right name removes the root", "testws\n", true},
+		{"a wrong name removes nothing", "other\n", false},
+		{"no answer removes nothing", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, _ := destroyScanInstance(t, nil)
+			setDestroyFlags(t, false, true, "")
+			stderr := quietDestroyCmd()
+			seedStdin(t, true, tc.typed)
+
+			err := runDestroy(destroyCmd, nil)
+			if !strings.Contains(stderr.String(), `Type "testws" to confirm deletion`) {
+				t.Errorf("the confirmation prompt was never shown:\n%s", stderr.String())
+			}
+			_, statErr := os.Lstat(root)
+			if tc.wantRemove {
+				if err != nil {
+					t.Fatalf("destroy --workspace after the name was typed: %v\n%s", err, stderr.String())
+				}
+				if !os.IsNotExist(statErr) {
+					t.Errorf("the workspace root is still there after its name was typed: %v", statErr)
+				}
+				return
+			}
+			if err == nil {
+				t.Errorf("destroy --workspace went ahead without the right name\n%s", stderr.String())
+			}
+			if statErr != nil {
+				t.Errorf("the workspace root was removed without the right name: %v", statErr)
+			}
+			assertInstancesExist(t, root, "alpha")
+		})
+	}
+}
+
+// Without a terminal and without --confirm a clean root is kept, and the
+// error says how to confirm.
+func TestDestroyWorkspaceRule_ACleanRootWithoutATerminalOrConfirmIsKept(t *testing.T) {
+	root, _ := destroyScanInstance(t, nil)
+	setDestroyFlags(t, false, true, "")
+	stderr := quietDestroyCmd()
+	// Even a typed name must not be read when stdin isn't a terminal.
+	seedStdin(t, false, "testws\n")
+
+	err := runDestroy(destroyCmd, nil)
+	if err == nil || !strings.Contains(err.Error(), "not a terminal") || !strings.Contains(err.Error(), "--confirm testws") {
+		t.Fatalf("destroy --workspace = %v; want it aborted because stdin isn't a terminal, naming --confirm testws\n%s", err, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "to confirm deletion") {
+		t.Errorf("a prompt was shown without a terminal:\n%s", stderr.String())
+	}
+	if _, err := os.Lstat(root); err != nil {
+		t.Errorf("the workspace root was removed: %v", err)
+	}
+	assertInstancesExist(t, root, "alpha")
 }

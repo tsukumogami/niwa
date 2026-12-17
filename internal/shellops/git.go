@@ -558,9 +558,15 @@ func (c *classifier) gitPush(args []arg, inv *gitInvocation, argvW []string, sc 
 	for j := 0; j < len(args); j++ {
 		a := args[j]
 		v := a.val
-		if !a.literal && strings.HasPrefix(v, "-") {
+		if !a.literal && (strings.HasPrefix(v, "-") || strings.HasPrefix(v, NonLiteral)) {
+			// A word that may expand to an option (--force, --delete,
+			// --mirror): the push could be anything git push does. A
+			// word that only starts non-literal could also be the remote
+			// or a refspec, so it's read as one too.
 			c.unresolved(ReasonRefspec, gitKinds, argvW, sc, via)
-			continue
+			if strings.HasPrefix(v, "-") {
+				continue
+			}
 		}
 		if !a.literal || !strings.HasPrefix(v, "-") || v == "-" {
 			pos = append(pos, a)

@@ -36,6 +36,7 @@ func registerPluginSweepSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the plugin store of workspace root "([^"]*)" holds only the releases? "([^"]*)" of "([^"]*)"$`, theStoreHoldsOnlyTheReleases)
 	ctx.Step(`^the plugin store of workspace root "([^"]*)" holds no staging or trash entry for the releases "([^"]*)" of "([^"]*)"$`, theStoreHoldsNoStagingOrTrashFor)
 	ctx.Step(`^instance "([^"]*)" is moved under the sandbox home's kept/$`, instanceIsMovedUnderKept)
+	ctx.Step(`^the plugin pre-warm's file "([^"]*)" is removed from instance "([^"]*)"$`, thePrewarmFileIsRemovedFromInstance)
 	ctx.Step(`^instance "([^"]*)" is (left as it is|stripped of its \.niwa/instance\.json)$`, instanceIsLeftOrStripped)
 	ctx.Step(`^every marketplace's skill resolves in the kept instance "([^"]*)" at its root and in repo "([^"]*)"$`, everySkillResolvesInKeptInstance)
 	ctx.Step(`^every marketplace's skill resolves in instance "([^"]*)" at its root and in repo "([^"]*)"$`, everySkillResolvesAtRootAndRepo)
@@ -448,6 +449,24 @@ func theStoreOfTheRemovedRootIsKept(ctx context.Context) error {
 	want := "kept the plugin store at " + store + ": kept instances still link into it"
 	if out := commandOutput(s); !strings.Contains(out, want) {
 		return fmt.Errorf("the output does not say %q:\n%s", want, out)
+	}
+	return nil
+}
+
+// thePrewarmFileIsRemovedFromInstance removes the file the fake claude's
+// plugin pre-warm left in the instance. niwa create writes it and, unlike
+// dispatch, watch and the SessionStart hook, doesn't record it as managed, so
+// the removal rule would keep the instance on it. A scenario about what a
+// workspace destroy does with the plugin store removes it to make the
+// instance one the rule lets go.
+func thePrewarmFileIsRemovedFromInstance(ctx context.Context, rel, instance string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	full := filepath.Join(s.workspaceRoot, instance, filepath.FromSlash(rel))
+	if err := os.Remove(full); err != nil {
+		return fmt.Errorf("removing %s: %w", full, err)
 	}
 	return nil
 }

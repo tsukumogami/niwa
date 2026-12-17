@@ -55,6 +55,36 @@ type handRefusal struct {
 	// undone ends the first line: what the refusal left as it was. Empty
 	// reads "nothing was destroyed".
 	undone string
+
+	// unlisted marks the refusal of a directory under the workspace root
+	// that has no instance record (judged by a whole-workspace destroy). Its
+	// header says so, and its one next step is a person's own: read or copy
+	// out what the directory holds and remove it by hand.
+	unlisted bool
+
+	// deletedBy, when set, is what the notes on hidden files say deletes
+	// them, in place of an instance destroy's. A whole-workspace refusal sets
+	// the workspace destroy's.
+	deletedBy string
+}
+
+// unlistedNextStep is the one next step of an unlisted directory's refusal. A
+// directory with no instance record isn't removed by niwa on its own; what it
+// holds is read by a person, who removes the directory.
+const unlistedNextStep = "read or copy out what the directory holds, then remove it by hand and run niwa destroy again"
+
+// deletedByOr is what the hidden-file notes name as deleting the files.
+func (r *handRefusal) deletedByOr(def string) string {
+	if r.deletedBy != "" {
+		return r.deletedBy
+	}
+	return def
+}
+
+// asUnlisted marks the refusal as the one of an unlisted directory.
+func (r *handRefusal) asUnlisted() *handRefusal {
+	r.unlisted = true
+	return r
 }
 
 // newHandRefusal is the refusal of the instance named name, from its scan
@@ -97,6 +127,9 @@ func (r *handRefusal) headline() string {
 	if undone == "" {
 		undone = "nothing was destroyed"
 	}
+	if r.unlisted {
+		return fmt.Sprintf("directory %s has no instance record and holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
+	}
 	return fmt.Sprintf("instance %s holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
 }
 
@@ -123,6 +156,9 @@ func (r *handRefusal) scanLines() []string {
 // scan's losses. The table is keyed by the check's name and the loss's kind.
 // None of them is --force.
 func (r *handRefusal) nextSteps() []string {
+	if r.unlisted {
+		return []string{unlistedNextStep}
+	}
 	var out []string
 	seen := map[string]bool{}
 	add := func(key string) {
@@ -192,7 +228,7 @@ func (r *handRefusal) Text(tty bool) string {
 			b.WriteString("\n  ")
 			b.WriteString(line)
 		}
-		for _, note := range destroyHiddenNotes([]workspace.InstanceScan{r.scan}, instanceDeletedBy, false) {
+		for _, note := range destroyHiddenNotes([]workspace.InstanceScan{r.scan}, r.deletedByOr(instanceDeletedBy), false) {
 			b.WriteString("\n")
 			b.WriteString(note)
 		}
