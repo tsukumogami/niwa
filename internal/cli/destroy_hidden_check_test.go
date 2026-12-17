@@ -126,9 +126,9 @@ func TestRunDestroy_HiddenCheckFollowsIncludesAndSystemConfig(t *testing.T) {
 	}
 }
 
-// TestDestroyWorkspace_MarksHiddenFiles: a workspace destroy lists, before
-// it confirms, the counted files the person's own git status doesn't show,
-// as an instance destroy does.
+// TestDestroyWorkspace_MarksHiddenFiles: a workspace destroy refuses an
+// instance holding a counted file the person's own git status doesn't show,
+// and says so in its refusal, as an instance destroy does.
 func TestDestroyWorkspace_MarksHiddenFiles(t *testing.T) {
 	noSystemGitConfig(t)
 	xdg := t.TempDir()
@@ -137,15 +137,15 @@ func TestDestroyWorkspace_MarksHiddenFiles(t *testing.T) {
 	root, clone := destroyScanInstance(t, nil)
 	writeFileForCLITest(t, filepath.Join(clone, "notes.local"), "scratch\n")
 	setDestroyFlags(t, false, true, "")
-	stderr := quietDestroyCmd()
+	quietDestroyCmd()
 
 	err := runDestroy(destroyCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "not a terminal") {
-		t.Fatalf("destroy --workspace = %v; want it aborted because stdin isn't a terminal", err)
+	if err == nil {
+		t.Fatal("destroy --workspace went ahead over a file only the person's ignore file hides")
 	}
-	want := "hidden from your own git status (only your own ignore file ignores them), and deleted by a confirmed workspace destroy:\n  alpha/app: notes.local"
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("the workspace listing doesn't say %q:\n%s", want, stderr.String())
+	want := "hidden from your own git status (only your own ignore file ignores them), and deleted by a confirmed workspace destroy:\n  app: notes.local"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("the workspace refusal doesn't say %q:\n%s", want, err)
 	}
 	assertInstancesExist(t, root, "alpha")
 }
