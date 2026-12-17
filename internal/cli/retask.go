@@ -1732,7 +1732,7 @@ func (r *retaskRun) removeCopy(cp claudeSessionRow, before map[string]bool) (boo
 			if errors.As(err, &vet) {
 				return false, "niwa's check before asking Claude Code to remove it refused it, since niwa removes only a job no one else could have written into: " + removal.ScrubEvidence(firstLine(out, err), 400)
 			}
-			return false, "Claude Code's removal failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
+			return false, claudeRemovalFailed(err)
 		}
 	}
 	rows, err = listClaudeSessionsFunc(r.ctx)

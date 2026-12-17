@@ -43,7 +43,7 @@ var (
 	sessionsPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 	// lastMessageAccountHome is the home directory the transcript is read
 	// under.
-	lastMessageAccountHome = func() (string, error) { return userHomeDir(), nil }
+	lastMessageAccountHome = callerplace.AccountHome
 	// lastMessageOwner is the uid the transcript must be owned by.
 	lastMessageOwner = os.Getuid
 )
@@ -51,6 +51,10 @@ var (
 // errNoMessage is a transcript the read found no main-chain assistant text
 // in.
 var errNoMessage = errors.New("no assistant message in the transcript's last part")
+
+// errNotOwned is a transcript some other account owns, which the read
+// doesn't trust to be what the session wrote.
+var errNotOwned = errors.New("it isn't owned by the account running niwa")
 
 // lastMessage is a session's last assistant message: the text blocks of one
 // message, in order, and the time of its last entry that held text.
@@ -93,6 +97,11 @@ func readLastMessage(path string) (lastMessage, error) {
 	}
 	if !info.Mode().IsRegular() {
 		return lastMessage{}, activity.ErrNotRegular
+	}
+	// The descriptor's owner, not the path's: the file read is the one
+	// checked.
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int64(st.Uid) != int64(lastMessageOwner()) {
+		return lastMessage{}, errNotOwned
 	}
 	size := info.Size()
 	start := max(size-activity.MaxRead, 0)
@@ -222,15 +231,24 @@ func cleanMessageText(s string) string {
 }
 
 // lastMessageCommand prints the last message of the dispatched session c.
+// The caller is placed first, as niwa stop and niwa cleanup place theirs,
+// so a caller that may not read the session learns nothing more about it.
 func lastMessageCommand(out io.Writer, jsonOut bool, c sessionCandidate, target string) error {
+	run := verbSessions + " " + target + " --" + sessionsLastMsgFlag
+	if err := lineageRefusal(verbSessions, run, "reads", "nothing was read", c, target, sessionsPlace(c.WorkspaceRoot)); err != nil {
+		return err
+	}
 	if a, err := agent.ParseAgent(c.Agent); err != nil || a != agent.AgentClaude {
 		return workerRefuse(verbSessions, target, "agent-unsupported", "only a Claude Code session has a transcript niwa reads")
 	}
 	if c.InstancePath == "" {
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoTranscript, "its session record names no instance, so niwa can't find its transcript")
 	}
-	home, _ := lastMessageAccountHome()
-	msg, err := readLastMessage(sessionattach.TranscriptPath(home, c.InstancePath, c.SessionID))
+	claudeDir, err := callerplace.AccountClaudeDir(lastMessageAccountHome, os.Getenv)
+	if err != nil {
+		return workerRefuse(verbSessions, target, clidoc.ReasonNoTranscript, "niwa reads a transcript only under the account's own home, and %s", err)
+	}
+	msg, err := readLastMessage(sessionattach.TranscriptPathIn(claudeDir, c.InstancePath, c.SessionID))
 	switch {
 	case errors.Is(err, errNoMessage):
 		return workerRefuse(verbSessions, target, clidoc.ReasonNoMessage, "its transcript holds no message from the session in the last %d MiB", activity.MaxRead>>20)
@@ -263,6 +281,9 @@ func lastMessageCommand(out io.Writer, jsonOut bool, c sessionCandidate, target 
 // clidocError is err's text for a refusal detail: the path the open names is
 // the person's own transcript, and the scrub keeps anything else out.
 func clidocError(err error) string {
+	if errors.Is(err, errNotOwned) {
+		return errNotOwned.Error()
+	}
 	if errors.Is(err, activity.ErrNotRegular) {
 		return "it is not a regular file"
 	}

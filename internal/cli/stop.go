@@ -134,6 +134,13 @@ const (
 // what a refusal left as it was ("nothing was stopped"). Each refusal names
 // who can run niwa <verb> <target> instead, and never a claude command.
 func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
+	return lineageRefusal(verb, verb+" "+target, acts, undone, c, target, place)
+}
+
+// lineageRefusal is lineageCallerRefusal for a command a person runs as
+// niwa <run>, when that is more than the verb and the target (niwa sessions
+// <target> --last-message).
+func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target string, place attribution.Attribution) error {
 	refuse := func(state, format string, args ...any) error {
 		return workerRefuse(verb, target, state, format, args...)
 	}
@@ -141,16 +148,16 @@ func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target 
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; a person runs niwa %s %s; %s", place.Evidence, acts, verb, target, undone)
+		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; a person runs niwa %s; %s", place.Evidence, acts, run, undone)
 	case !place.Identified():
-		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa %s %s; %s", place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, verb, target, undone)
+		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa %s; %s", place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, run, undone)
 	}
 	subtree, err := callerplace.Subtree(c.WorkspaceRoot, place.Session)
 	if err != nil {
 		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: %v; %s", place.Session, err, undone)
 	}
 	if !subtree[c.SessionID] {
-		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa %s %s; %s", place.Session, verb, target, undone)
+		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa %s; %s", place.Session, run, undone)
 	}
 	return nil
 }

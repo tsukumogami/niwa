@@ -160,7 +160,7 @@ var reasons = []Reason{
 	{"unknown-target", "No session in the workspace in scope matches the target exactly, and every launch record in the store passed its file checks. This includes a session's old id after niwa resume re-keyed it, since the re-key leaves nothing under the old id."},
 	{"ambiguous-target", "More than one session matches the target."},
 	{ReasonNotDispatched, "The session wasn't started by niwa dispatch, such as a niwa watch review session, so it has no recorded mode or facts. A reaped or destroyed session gets this too: its launch record is kept for resume, but no session record written by dispatch is left."},
-	{ReasonNoTranscript, "niwa sessions <target> --last-message found no transcript to read: its session record names no instance, or the transcript is missing, isn't a regular file or can't be read."},
+	{ReasonNoTranscript, "niwa sessions <target> --last-message found no transcript to read: its session record names no instance, the account's home can't be read or `HOME` or `CLAUDE_CONFIG_DIR` names another, or the transcript is missing, isn't a regular file, isn't owned by the caller or can't be read."},
 	{ReasonNoMessage, "niwa sessions <target> --last-message read the transcript's last part and found no message from the session in it."},
 
 	// Retask's other published state words.

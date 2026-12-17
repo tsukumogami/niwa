@@ -17,14 +17,14 @@ import (
 const maxWritableDepth = 64
 
 // OwnerWritableJobDir gives the owner write permission on every directory of
-// session id's job directory under jobsRoot that lacks it, so a claude rm
+// session id's job directory under jobsRoot that lacks it, so a removal
 // that failed on a read-only directory a worker left there (a Go module
 // cache, a copied plugin cache) can remove the job directory when run again.
 // It returns how many directories it changed.
 //
 // The job directory is first vetted exactly as VetJobDir vets it before
-// claude rm, rmID being the id claude rm is given, so it is the one
-// directory that is this session's and the one claude rm acts on; a vet that
+// Claude Code's removal, rmID being the id that removal is given, so it is the one
+// directory that is this session's and the one the removal acts on; a vet that
 // fails is the error, and nothing is changed. The walk then starts from a
 // descriptor for the path the vet passed, checked by device and inode
 // against the file info the vet's own checks were made on, not a second

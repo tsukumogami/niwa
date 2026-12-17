@@ -29,7 +29,6 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
-	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -1706,8 +1705,8 @@ func withdrawResumedJob(ctx context.Context, root, newID, handle string) string 
 	case waitTimedOut:
 		return "its stop didn't settle"
 	case waitSettled:
-		if out, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
-			return "Claude Code's removal failed on it: " + removal.ScrubEvidence(firstLine(out, err), 400)
+		if _, err := removeClaudeSessionFunc(withRemovalSession(ctx, newID), handle); err != nil {
+			return claudeRemovalFailed(err)
 		}
 	}
 	rows, err = listClaudeSessionsFunc(ctx)

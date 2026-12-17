@@ -676,6 +676,27 @@ func claudeOwners(mappings []workspace.SessionMapping, instanceDirs []string) []
 
 // firstLine returns the first non-empty line of a command's output, falling
 // back to the error when the command printed nothing.
+// claudeRemovalFailed is, in niwa's own words, why a call to Claude Code's
+// removal failed: niwa's job-directory vet, which stopped it before any
+// call; niwa's own refusal to make the call; or the exit status the call
+// ended with. Claude Code's output and error text are never quoted, since
+// either can carry what the session held.
+func claudeRemovalFailed(err error) string {
+	var ve *removal.VetError
+	if errors.As(err, &ve) {
+		return "niwa's check of its job directory refused it, so Claude Code's removal didn't run: " + removal.ScrubEvidence(ve.Reason, 400)
+	}
+	var rr *claudeRemovalRefusal
+	if errors.As(err, &rr) {
+		return rr.cause
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() >= 0 {
+		return fmt.Sprintf("Claude Code's removal failed on it, exiting with status %d", ee.ExitCode())
+	}
+	return "Claude Code's removal failed on it"
+}
+
 func firstLine(out string, err error) string {
 	for _, l := range strings.Split(out, "\n") {
 		if l = strings.TrimSpace(l); l != "" {
