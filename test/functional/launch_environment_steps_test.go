@@ -310,7 +310,7 @@ func aLaunchEnvironmentThatIs(ctx context.Context, kind string) (context.Context
 	switch kind {
 	case "a file that can't be read":
 		if os.Geteuid() == 0 {
-			return ctx, godog.ErrSkip
+			return ctx, skipBecause("a mode-000 file is still readable to root")
 		}
 		if err = raw(`{"path": []}`); err == nil {
 			err = os.Chmod(docPath, 0)
@@ -367,7 +367,7 @@ func aLaunchEnvironmentThatIs(ctx context.Context, kind string) (context.Context
 		}
 	case "a directory that can't be read":
 		if os.Geteuid() == 0 {
-			return ctx, godog.ErrSkip
+			return ctx, skipBecause("a mode-000 directory is still readable to root")
 		}
 		var closed string
 		if closed, err = dir("closed", 0); err == nil {

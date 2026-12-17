@@ -912,7 +912,7 @@ func theDispatchStandardOutputMatchesTheRememberedOne(ctx context.Context) error
 // and the fixture would silently stop testing what it names.
 func theScenarioIsSkippedWhenTestsRunAsRoot(ctx context.Context) error {
 	if os.Geteuid() == 0 {
-		return godog.ErrSkip
+		return skipBecause("file modes deny nothing to root")
 	}
 	return nil
 }

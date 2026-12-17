@@ -31,7 +31,8 @@ func fakeCrontabPath(s *testState) string {
 func aFakeCronOnlySchedulerHost(ctx context.Context) (context.Context, error) {
 	if runtime.GOOS != "linux" {
 		// The systemd and cron drivers are Linux's; macOS refuses install.
-		return ctx, godog.ErrPending
+		// Strict mode would fail a pending step, so the scenario skips.
+		return ctx, skipBecause("the cron scheduler driver runs only on linux")
 	}
 	s := getState(ctx)
 	if s == nil {

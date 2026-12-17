@@ -179,7 +179,7 @@ func theGateHasATimeoutCommand(ctx context.Context) (context.Context, error) {
 		return ctx, fmt.Errorf("no test state")
 	}
 	if _, err := exec.LookPath("timeout"); err != nil {
-		return ctx, godog.ErrSkip
+		return ctx, skipBecause("no timeout command on this host")
 	}
 	s.gate.noTimeout = false
 	return ctx, nil

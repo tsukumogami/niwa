@@ -79,10 +79,15 @@ test-functional-plugin-release-hold: build-test
 # extend the pattern.
 AUTHORITY_UNIT_TESTS := Authority|FindInstance|SelectDispatch|^TestShow|^TestDecide|^TestCheck|CapturePending|CaptureWindow|DispatcherCap|CapByDispatcher
 AUTHORITY_FEATURES := features/authority-policy.feature:features/dispatch-authority.feature:features/authority-read.feature:features/authority-gate-contract.feature:features/authority-check.feature:features/authority-check-capture.feature:features/authority-never-wider.feature
+# The two tests that run the niwa binary. Without NIWA_TEST_BINARY they fail
+# under CI and skip elsewhere, so the unit step leaves them out by name; the
+# TestFeatures step after it runs the authority scenarios with the binary.
+FUNCTIONAL_BINARY_TESTS := ^(TestFeatures|TestDispatchAuthorityRefusalExitsNonZeroDirect)$$
 
 test-authority: build-test
 	go test -race -count=1 ./internal/authority/...
-	go test -race -count=1 -run '$(AUTHORITY_UNIT_TESTS)' ./internal/cli/ ./internal/config/ ./internal/workspace/ ./test/functional/
+	@echo "functional suite not run: covered by the TestFeatures line below"
+	go test -race -count=1 -run '$(AUTHORITY_UNIT_TESTS)' -skip '$(FUNCTIONAL_BINARY_TESTS)' ./internal/cli/ ./internal/config/ ./internal/workspace/ ./test/functional/
 	$(FLOCK) env NIWA_TEST_BINARY=$(CURDIR)/niwa-test NIWA_TEST_PATHS=$(AUTHORITY_FEATURES) \
 	go test -v -count=1 -timeout $(FUNCTIONAL_TIMEOUT) -run TestFeatures ./test/functional/... $(LOCK_HELD)
 

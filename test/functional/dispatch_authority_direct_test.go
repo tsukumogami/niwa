@@ -20,10 +20,7 @@ import (
 // is the one the narrow-ceiling scenarios dispatch under: a grant ceiling of
 // merge-pr only, which leaves cut-release outside it.
 func TestDispatchAuthorityRefusalExitsNonZeroDirect(t *testing.T) {
-	binPath := os.Getenv("NIWA_TEST_BINARY")
-	if binPath == "" {
-		t.Skip("NIWA_TEST_BINARY not set; run via 'make test-functional'")
-	}
+	binPath := functionalBinary(t)
 	absBin, err := filepath.Abs(binPath)
 	if err != nil {
 		t.Fatalf("resolving binary path: %v", err)
