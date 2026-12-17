@@ -87,6 +87,18 @@ var printScrubAllow = []printAllow{
 		why:  "a count niwa computed",
 	},
 	{
+		file: "on_reap.go", fn: "onReapStep.run", what: "the secrets warning line",
+		args: []string{"line"},
+		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
+			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+	},
+	{
+		file: "removal_gate.go", fn: "removalGate.checkEnded", what: "the secrets warning line",
+		args: []string{"line"},
+		why: "stepSecrets.get builds it from niwa's own words and the missing names, which config load checked " +
+			"against the name pattern; the one part from outside, the resolution problem, passes scrubOnReapText there",
+	},
+	{
 		file: "removal_gate.go", fn: "removalGate.askEnded", what: "the spare line's reason",
 		args: []string{"reason"},
 		why: "checkEnded builds every reason from niwa's own words, and each part that comes from the command " +
