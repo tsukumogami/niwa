@@ -887,7 +887,15 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	listSessions := listClaudeSessionsOnce(cc)
 	if kept := destroyPreflight(workspaceRoot, instances, removeStepDestroyWorkspace, listSessions); len(kept) > 0 {
 		reportDestroyKept(cmd.ErrOrStderr(), kept, false)
-		return fmt.Errorf("nothing was destroyed; %d instance(s) are still needed (destroy the others by name, or run niwa destroy --workspace again once nothing needs them)", len(kept))
+		answers := make([]string, 0, len(kept))
+		for _, k := range kept {
+			answers = append(answers, k.Answer)
+		}
+		answer := combineAnswers(answers...)
+		if answer == clidoc.AnswerCouldNotCheck {
+			return withAnswer(fmt.Errorf("nothing was destroyed: a check couldn't run for %d instance(s); run niwa destroy --workspace again", len(kept)), answer)
+		}
+		return withAnswer(fmt.Errorf("nothing was destroyed; %d instance(s) are still needed (destroy the others by name, or run niwa destroy --workspace again once nothing needs them)", len(kept)), answer)
 	}
 
 	// Directories the root holds that niwa doesn't list have no lock yet: the

@@ -895,7 +895,9 @@ func (a *passActor) reread(t passUnit, v removal.Verdict, marked bool, helpers [
 			unreadLive(l, "session "+t.SessionID+": "+reason)
 		}
 	}
-	diffs = append(diffs, a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)...)
+	procs, procsUnread := a.newProcesses(instanceForms(t.InstancePath), t.InstancePath, helpers)
+	diffs = append(diffs, procs...)
+	unread = append(unread, procsUnread...)
 	snap := a.env.TakeSnapshot(a.ctx, v, t.InstancePath, t.InstancePath, nil)
 	diffs = append(diffs, snap.RuleDifferences(v)...)
 	unread = append(unread, snap.Failed()...)
@@ -1021,24 +1023,26 @@ func instanceForms(instancePath string) []string {
 // alone. helpers are the unit's registered helpers as the re-read read
 // them: one still alive in the tombstone isn't a difference.
 func (a *passActor) tombstoneCheck(v removal.Verdict, before removal.Snapshot, forms []string, instancePath, tomb string, worktrees []removal.Worktree, helpers []removal.PidRecord) (diffs, unread []string) {
-	diffs = a.newProcesses(forms, tomb, helpers)
+	diffs, unread = a.newProcesses(forms, tomb, helpers)
 	checked := make([]string, 0, len(worktrees))
 	for _, w := range worktrees {
 		checked = append(checked, w.Rel)
 	}
 	after := a.env.TakeMovedSnapshot(a.ctx, v, instancePath, tomb, checked)
-	return append(diffs, removal.CompareSnapshots(before, after, nil)...), after.Failed()
+	return append(diffs, removal.CompareSnapshots(before, after, nil)...), append(unread, after.Failed()...)
 }
 
 // newProcesses takes a fresh process listing and names every process in at
 // that the pass's first listing didn't find in the instance, in any of
 // instanceForms, leaving out each one helpers matches by pid and start
-// time. A listing that fails is a difference.
-func (a *passActor) newProcesses(instanceForms []string, at string, helpers []removal.PidRecord) []string {
+// time. A listing that fails is a difference, and unread names it, since
+// it found nothing.
+func (a *passActor) newProcesses(instanceForms []string, at string, helpers []removal.PidRecord) (diffs, unread []string) {
 	fresh := listProcessesFunc(a.ctx, a.env).WithoutHelpers(helpers)
 	procs, err := removal.NewWithin(a.policy.Processes, instanceForms, fresh, at)
 	if err != nil {
-		return []string{"process listing: " + err.Error()}
+		d := "process listing: " + err.Error()
+		return []string{d}, []string{d}
 	}
 	var out []string
 	for _, p := range procs {
@@ -1048,7 +1052,7 @@ func (a *passActor) newProcesses(instanceForms []string, at string, helpers []re
 		}
 		out = append(out, fmt.Sprintf("process %d (working directory %s)", p.PID, where))
 	}
-	return out
+	return out, nil
 }
 
 // unitHelpers reads the registered helpers of the instance at instancePath:

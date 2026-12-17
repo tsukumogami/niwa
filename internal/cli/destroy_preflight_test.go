@@ -321,3 +321,29 @@ func TestDestroyPreflight_NothingNeedsItBehavesAsBefore(t *testing.T) {
 		t.Errorf("removed %v after %d listings, want the finished session removed after one", fake.removed, fake.listCalls)
 	}
 }
+
+// A workspace destroy kept only because the session listing failed holds
+// nothing: its answer is could-not-check and its error says a check
+// couldn't run, never that the instances are still needed.
+func TestDestroyPreflight_WorkspaceListingFailureIsCouldNotCheck(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha", "beta"})
+	writeTestMapping(t, root, ownerSID, filepath.Join(root, "alpha"), "claude")
+	fake := fakeClaudeSessions{listErr: errors.New("claude binary not found in PATH")}
+	installFakeClaudeSessions(t, &fake)
+	chdirTo(t, root)
+	quietDestroyCmd()
+	setDestroyFlags(t, false, true, "testws")
+
+	err := runDestroy(destroyCmd, nil)
+	if err == nil {
+		t.Fatal("destroy --workspace succeeded")
+	}
+	var ar *answeredRefusal
+	if !errors.As(err, &ar) || ar.answer != clidoc.AnswerCouldNotCheck {
+		t.Errorf("error %v carries no could-not-check answer", err)
+	}
+	if strings.Contains(err.Error(), "still needed") || !strings.Contains(err.Error(), "a check couldn't run") {
+		t.Errorf("error = %q, want the could-not-check wording", err)
+	}
+	assertInstancesExist(t, root, "alpha", "beta")
+}
