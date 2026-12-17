@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -343,5 +344,71 @@ func TestCleanupRemovesANestedWorktreeOnABranchWithNoUpstreamAlreadyOnMain(t *te
 	}
 	if _, err := os.Lstat(f.inst); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the instance directory is still there: %v", err)
+	}
+}
+
+// When Claude Code's removal keeps a session's entry for a reason the
+// owner-writable retry doesn't cover, the refusal names the cause in niwa's
+// own words: what niwa's own checks refused, or what niwa finds on disk
+// after the removal ran. Claude Code's output is never quoted.
+func TestCleanupRmCauseNamesTheCauseInNiwasWords(t *testing.T) {
+	quoted := "Error: something Claude Code printed"
+	cases := []struct {
+		name    string
+		rmErr   error
+		jobDir  bool
+		want    []string
+		notWant []string
+	}{
+		{
+			name:   "the vet refused the job directory",
+			rmErr:  &removal.VetError{Path: "/j/abcdef12", Reason: "another filesystem at /j/abcdef12"},
+			jobDir: true,
+			want:   []string{"niwa's check of its job directory refused it", "another filesystem at /j/abcdef12", "so the removal didn't run"},
+		},
+		{
+			name:   "the session was running again",
+			rmErr:  claudeRemovalRefused("abcdef12", "running"),
+			jobDir: true,
+			want:   []string{"running", "so niwa didn't run the removal", "niwa stop abcdef12"},
+		},
+		{
+			name:   "Claude Code no longer lists the session",
+			rmErr:  claudeRemovalRefused("abcdef12", "unlisted"),
+			jobDir: false,
+			want:   []string{"no longer listed the session", "so niwa didn't run the removal"},
+		},
+		{
+			name:    "the removal ran and the job directory is still there",
+			rmErr:   fmt.Errorf("Claude Code's removal of session abcdef12: %s", quoted),
+			jobDir:  true,
+			want:    []string{"ran and kept the session's entry", "its job directory is still there"},
+			notWant: []string{quoted},
+		},
+		{
+			name:    "the removal ran and the job directory is gone",
+			rmErr:   fmt.Errorf("Claude Code's removal of session abcdef12: %s", quoted),
+			jobDir:  false,
+			want:    []string{"ran and kept the session's entry", "its job directory is gone"},
+			notWant: []string{quoted},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := cleanupRmCause("abcdef12", c.rmErr, 0, nil, c.jobDir)
+			for _, w := range c.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("cause %q doesn't say %q", got, w)
+				}
+			}
+			for _, w := range c.notWant {
+				if strings.Contains(got, w) {
+					t.Errorf("cause %q quotes %q", got, w)
+				}
+			}
+			if m := claudeCommandWords.FindString(got); m != "" {
+				t.Errorf("cause %q names %q", got, m)
+			}
+		})
 	}
 }
