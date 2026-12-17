@@ -135,7 +135,9 @@ With this, a release session holding `cut-release` runs
 - Only a match through literal words takes a command out of an `ask` rule.
   `claude "$X"` matches every `claude` rule, so it's still held by the
   `claude` ask. A match only through a glob word is unresolved, as for any
-  rule.
+  rule, except that a bound session holding the rule's authority gets the
+  grant's decision for it, since its grant covers the command whether or not
+  it matches. It still doesn't take the command out of an `ask` rule.
 - A session without the authority, a record-unusable one, and one whose
   point is settled by a person or the dispatcher get that column's cell, and
   the ask rule still turns an ask there to deny.
@@ -410,10 +412,50 @@ can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
 the classifier's work limits, could be anything.
 
-An unresolved operation never takes a grant or the exemption. A dispatched
-session is denied it, and the reason names what it could be and what to
-write instead. A session niwa didn't dispatch gets `none` when every
-operation in `could_be` gets `none` for it, and ask otherwise.
+An unresolved operation never takes the exemption. A dispatched session is
+denied it, and the reason names what it could be and what to write instead,
+unless its grant covers everything the operation could be. That holds for a
+bound session when every kind in `could_be` maps to an authority it holds or
+to `allow`, with at least one held authority among them. The operation is
+then decided as those authorities would decide it, the most restrictive
+cell winning, so a point settled by a person still asks or denies. The
+reason names the grant that decided it, and `niwa gate explain` shows it
+even when the verdict is `none`:
+
+```text
+unresolved (unlisted-workflow); could be release-workflow; decided by held cut-release
+```
+
+So a session holding `cut-release` can run `gh run rerun <id>`, which could
+be a release workflow, and a session without it is refused as before. A
+candidate mapped to `ask` or `deny`, an authority the session doesn't hold,
+or a line that could be any gated operation keeps the refusal: the command
+could then be something the session may not do.
+
+The grant only decides when `could_be` is complete: it has to name every
+operation the command could turn out to be, not just the likely ones. The
+lists are built from the recogniser's own tables where they can be. A
+GraphQL query niwa can't read (`-f query=@file`, `--input`, a variable) could
+be any mutation the recogniser knows, `updateRepository` and `updateRef`
+among them, so its `could_be` is every kind those tables name plus
+`protected-push`, and a test fails if a table entry's kind is missing from
+it. Since that list holds `forge-settings`, which only `deny` can map, such
+a query is refused whatever the session holds. A ref created through
+`git/refs` or `createRef` that niwa can't read could be a tag or a branch,
+so it lists `tag-push` and `protected-push`. A `git push` word niwa can't
+read that could expand to an option (`git push $OPT origin feat`) could be
+`--force`, `--delete` or `--mirror`, so it lists every kind a push can be,
+`force-push` among them, and no grant covers it.
+
+One kind of list is deliberately not complete. Code passed to an
+interpreter (`python -c`, `node -e`) or run through an unlisted wrapper
+names only the operations its text mentions: code that mentions none
+passes, so a session holding the authority for every operation it mentions
+is decided by that grant. Code that builds a command niwa can't see in the
+text is outside what the gate reads, with or without a grant.
+
+A session niwa didn't dispatch gets `none` when every operation in
+`could_be` gets `none` for it, and ask otherwise.
 
 ## When niwa can't decide
 

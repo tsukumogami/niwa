@@ -222,8 +222,8 @@ var ghGated = map[string]map[string]bool{
 // ghGroupKinds is what an unreadable subcommand under a gated group could
 // be.
 var ghGroupKinds = map[string][]Kind{
-	"pr":       {PRMerge, PRClose},
-	"issue":    {IssueClose},
+	"pr":       {PRMerge, PRClose, Posting},
+	"issue":    {IssueClose, Posting},
 	"release":  {ReleaseCreate},
 	"workflow": {ReleaseWorkflow},
 	"repo":     {RepoDelete, ForgeSettings, ForcePush},
@@ -564,8 +564,12 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		case ok && f.literal && strings.HasPrefix(f.val, "refs/tags/"):
 			op(TagPush)
 		case ok && f.literal:
+			if b, isHead := strings.CutPrefix(f.val, "refs/heads/"); isHead && c.prot[b] {
+				op(ProtectedPush)
+			}
 		default:
-			unres(ReasonAPIFields, TagPush)
+			// The body names a tag or a branch.
+			unres(ReasonAPIFields, TagPush, ProtectedPush)
 		}
 	case isRepo && n == 5 && at(3, "git") && at(4, "tags") && method == "POST":
 		op(TagPush)
