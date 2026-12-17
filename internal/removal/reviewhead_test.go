@@ -1,7 +1,10 @@
 package removal
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,4 +152,54 @@ func TestReviewHeadKeepsACommitOnAnUnrelatedRoot(t *testing.T) {
 	mine := commitFile(t, dir, "other.txt", "o\n", "unrelated")
 	v := Evaluate(context.Background(), reviewUnit(f, head), f.policy(t))
 	keepWith(t, v, "pr-clone: ", "branch other at "+mine)
+}
+
+// The clone's object store is the session's to write: an object planted
+// under the recorded head's id, holding the reviewer's own commit, must not
+// read as the pull request's. The rule reads every ref in its own store,
+// where the object's id is its content's.
+func TestReviewHeadRefusesAForgedObjectUnderTheHeadsID(t *testing.T) {
+	f := newFixture(t)
+	head := reviewClone(t, f)
+	dir := filepath.Join(f.instance, "pr-clone")
+	gitRun(t, dir, "checkout", "-q", "--orphan", "mine")
+	mine := commitFile(t, dir, "mine.txt", "mine\n", "reviewer's commit")
+	body := gitOut(t, dir, "cat-file", "commit", mine)
+	// Drop the fetched pack, so the head's id is found only as the forged
+	// loose object, and put the reviewer's commit there.
+	packs, err := filepath.Glob(filepath.Join(dir, ".git", "objects", "pack", "*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range packs {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	fmt.Fprintf(zw, "commit %d\x00%s", len(body), body)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	obj := filepath.Join(dir, ".git", "objects", head[:2], head[2:])
+	if err := os.Remove(obj); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(obj), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(obj, z.Bytes(), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	// git won't point a ref at an object whose hash doesn't match, so the
+	// ref is written as a session could write it, straight to the file.
+	if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "mine"), []byte(head+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	v := Evaluate(context.Background(), reviewUnit(f, head), f.policy(t))
+	if v.Kind != Keep {
+		t.Fatalf("verdict %s %+v; want keep: the forged object isn't the pull request's", v.Kind, v.Checks)
+	}
+	t.Logf("checks: %+v", v.Checks)
 }

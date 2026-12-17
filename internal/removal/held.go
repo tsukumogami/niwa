@@ -836,10 +836,11 @@ func (st *store) mergedByContent(ctx context.Context, d, c string) (bool, error)
 }
 
 // reviewHeld splits refs into those a recorded pull-request head holds and
-// the rest, which it returns with why any read couldn't run. A ref whose
-// commit is a recorded head holds without reading an object. Any other
-// branch or HEAD is held when, in a fresh scratch store, its commit is an
-// ancestor of a recorded head. The store gets the clone's commits as a pack
+// the rest, which it returns with why any read couldn't run. A branch or
+// HEAD is held when, in a fresh scratch store, its commit is a recorded
+// head or an ancestor of one; even a ref at a recorded head's id is read
+// there, never trusted on its id, since the clone's object store can hold
+// a forged object under that id. The store gets the clone's commits as a pack
 // that index-pack hashes from their content, so the walk runs on objects
 // whose ids are their content, with replace objects off and none of the
 // clone's shallow or graft files in effect: nothing the session under
@@ -853,9 +854,6 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 	for _, rf := range refs {
 		if strings.HasPrefix(rf.Name, "refs/tags/") {
 			still = append(still, rf)
-			continue
-		}
-		if slices.Contains(heads, rf.OID) {
 			continue
 		}
 		still = append(still, rf)
@@ -899,6 +897,13 @@ func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []r
 	held := map[string]bool{}
 	for _, c := range walk {
 		if types[c] != "commit" {
+			continue
+		}
+		// The store holds a commit under a head's id only when its content
+		// hashes to it: the head itself, held with no walk, which a head
+		// whose parents a shallow fetch left out couldn't give.
+		if slices.Contains(tips, c) {
+			held[c] = true
 			continue
 		}
 		ok, err := st.isAncestorOfSome(ctx, c, tips)
