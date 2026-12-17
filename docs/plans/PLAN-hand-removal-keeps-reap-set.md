@@ -94,12 +94,55 @@ pull request.
 
 ### Step 3: cleanup refuses the same way, and the waivers list and record what they waive
 
-`niwa cleanup` refuses and names held work as destroy does, and `--force` and `--discard-unpushed` print and record each item they waive.
+**Goal**: `niwa cleanup` of one session runs `removal.EvaluateHand` next to its scan and refuses on the union through the same `handRefusal` destroy uses, with its own waiver line naming `--discard-unpushed`. `niwa destroy --force` and `niwa cleanup --discard-unpushed` then print one `waived <check> check: <evidence>` line per item they let go and write the same items into the removal record's new `waived` list before the first deletion.
+
+Cleanup sets `Policy.JudgedWorktrees` from the linked worktrees it finds, as destroy does. Cleanup already judges each linked worktree itself (`newDestroyWorktrees` reads its configuration and a fresh status, and the session-aside move puts each back), so counting `.niwa/worktrees` again as outside files would refuse every session that has a clean worktree. That is a keep reap doesn't make on the same instance, which the roadmap's rule, refuse exactly what reap keeps, rules out. The slice is non-nil even when no worktree was found, so a stray file beside the worktrees still keeps.
+
+**Acceptance Criteria**:
+
+- [ ] Unforced `niwa cleanup` of a session whose instance holds a local tag on an otherwise unheld commit exits with the refusal status, removes nothing, and prints a `repository check:` line naming the tag, byte for byte the evidence reap's keep line gives for the same sandbox.
+- [ ] The same holds for cleanup, each with its own named check, for an ignored file the workspace marks unique, a file `notes.txt` at the instance's top level, a skip-worktree edit, and a review instance's reviewer commit.
+- [ ] A tracked file edited under an assume-unchanged flag is refused and named, with the repository check, by both `niwa cleanup` and `niwa destroy <instance>`; reap keeps the same sandbox with the same check and evidence.
+- [ ] An instance holding both a local-only tag and `notes.txt`: cleanup's refusal prints a line for the repository check and a line for the outside check.
+- [ ] `niwa cleanup --json` refusing a local-only tag prints reason `unpushed-work` with a `held` loss whose `check` is `repository` and whose `evidence` equals the rule's.
+- [ ] Cleanup of a session whose instance holds one clean linked worktree under `.niwa/worktrees` and nothing else removes it; with a stray file beside that worktree, cleanup refuses and names the file with the outside check.
+- [ ] Cleanup's refusal names pushing, `niwa release add`, or copying out and deleting for each item; without a terminal it contains neither `--force` nor `--discard-unpushed`; at a pseudo-terminal it ends with one line naming `--discard-unpushed`, and destroy's ends with one naming `--force`.
+- [ ] `niwa destroy --force <instance>` on an instance holding a local-only tag and `notes.txt` removes it, prints one `waived` line for each, and its removal record's `waived` list holds both with `check`, `evidence` and `paths`; `niwa cleanup --discard-unpushed` does the same.
+- [ ] `niwa destroy --force` while another niwa command holds the instance's lock refuses, and `--force` with a job directory holding a symbolic link refuses, as before this step; neither writes a removal record.
+- [ ] After `niwa release add` releases the only held branch, cleanup removes the instance and its removal record names the release; a review instance holding only its pull request's head is removed by cleanup.
+- [ ] Every loss kind the scan reported before this step still refuses cleanup, and an instance holding nothing is removed by cleanup with exit 0.
+- [ ] `niwa cleanup --help` and `niwa destroy --help` list the same flags as before this step, and `docs/guides/program-results.md` lists the `waived` field of the removal record.
+
+**Check**: `make build-test`, then `env NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@hand-removal go test -timeout 30m ./test/functional/...`, plus `go test ./internal/removal/ ./internal/cli/`. Every scenario passes; each cleanup held-item scenario shows cleanup's refusal line and reap's keep line with the same check name, and each waiver scenario's removal record lists what the `waived` lines printed.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/cleanup.go`, `internal/cli/hand_refusal.go`, `internal/cli/destroy.go`, `internal/cli/pass_act.go`, `internal/clidoc/`, `test/functional/features/hand-removal.feature`, `docs/guides/program-results.md`
 
 
 ### Step 4: destroy --workspace judges every unlisted directory and keeps one holding clones
 
-Workspace-wide destroy reads each directory with no instance marker first and refuses, naming its unpushed commit, before removing anything.
+**Goal**: `niwa destroy --workspace` and `niwa destroy` at an empty root list every directory under the root with no instance marker (`workspace.UnlistedDirs`), rename each to a niwa-owned holding name, and judge it with `EvaluateHand` and the scan's repository losses, after every listed instance is judged with releases read. Any keep, or a directory that can't be read, renames every directory back and refuses, naming each kept instance or directory; nothing is removed. A directory with no managed-files record counts the top-level names the workspace configuration has provisioning write (`Policy.ProvisionedNames`) as provisioning output.
+
+**Acceptance Criteria**:
+
+- [ ] A root holding one clean instance and a directory with a clone and no instance marker, the clone holding an unpushed commit: `niwa destroy --workspace --confirm <name>` refuses, names the directory and the commit, and the directory is back under its own name.
+- [ ] The same root with that clone clean and pushed and only provisioning output beside it is removed by the workspace destroy; with a `notes.txt` in the directory, the destroy refuses and names `notes.txt` with the outside check.
+- [ ] The same root with the directory unreadable (mode 000) refuses and names the directory.
+- [ ] An empty root holding only an unmarked directory whose clone has an unpushed commit: `niwa destroy` at the root refuses and names the commit.
+- [ ] A symbolic link directly under the root, pointing at a directory outside it that holds a clone with an unpushed commit, is not followed: the workspace destroy removes the link only, and the target and its commit are still there afterwards.
+- [ ] A holding-name collision: when an entry already exists at the name the rename would use, the destroy picks another name or refuses naming the entry, and never removes or overwrites that entry.
+- [ ] A failed rename back is reported with both names, the root is left in place, and the exit status is the refusal status; a unit test makes the rename back fail to show it.
+- [ ] A file whose name is a provisioning name in an unlisted directory is not read as work, and the guide that describes the workspace destroy says so as a known limitation, next to the older-configuration one.
+- [ ] Under `--workspace`, an instance whose only held branch is released is removed with the root; an instance holding one released and one unreleased branch refuses, naming the unreleased one.
+- [ ] `niwa destroy --workspace` without `--confirm`, at a pseudo-terminal, still asks for the workspace name; with every instance and directory clean, typing it removes the root. `--force` with `--workspace` is refused, as before this step.
+- [ ] `test/functional/features/root-scope-safety.feature` carries a feature-level `@root-scope` tag, no longer relies on `--workspace` removing an unmarked directory that holds work, and its scenarios pass.
+
+**Check**: `make build-test`, then `env NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@hand-removal,@root-scope go test -timeout 30m ./test/functional/...`, plus `go test ./internal/removal/ ./internal/workspace/ ./internal/cli/`. Every scenario passes; the unpushed-commit scenario's refusal names the directory and the commit, and the directory is present under its own name after the refusal.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/workspace/state.go`, `internal/removal/rule.go`, `internal/removal/outside.go`, `internal/cli/destroy.go`, `test/functional/features/hand-removal.feature`, `test/functional/features/root-scope-safety.feature`, `docs/guides/ephemeral-session-instances.md`
 
 
 ## Implementation Sequence
@@ -108,11 +151,11 @@ Steps run in order from step 1, after niwa#1057 merges. Once step 2 has
 landed, steps 3 and 4 can be worked beside each other. Between steps 2 and
 3, destroy refuses held work and cleanup still judges with the scan alone.
 
-Steps 3 and 4 are outlines here by the step-plan format; each is detailed
-from the PRD's acceptance criteria before its work starts. Step 3 takes the
-cleanup criteria for the five holdings and `--json`, and the waiver
-criteria. Step 4 takes the unlisted-directory and empty-root criteria, the
-releases `--workspace` reads, the symlink and unreadable-directory cases,
-and the update to `test/functional/features/root-scope-safety.feature`. The plan's owner
-details step 3 after step 2's work reaches its terminal, and step 4 the same
-way, each in a commit that touches only this plan.
+Steps 3 and 4 were detailed from the PRD's acceptance criteria once
+step 2's work reached its terminal. Step 3 carries the cleanup criteria for
+the five holdings and `--json`, the waiver criteria, and the
+assume-unchanged edit step 2 didn't exercise. Step 4 carries the
+unlisted-directory and empty-root criteria, the releases `--workspace`
+reads, the symlink, unreadable-directory, holding-name and failed
+rename-back cases, and the update to
+`test/functional/features/root-scope-safety.feature`.

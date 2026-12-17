@@ -423,6 +423,15 @@ and one refusal value in `internal/cli` that cleanup and destroy share.
   configuration. Only a regular file (or, for a directory provisioning
   writes, a real directory) with such a name counts; a link or other
   type with that name is judged like any outside file.
+- **`Policy.JudgedWorktrees`** (`internal/removal/rule.go`, `outside.go`).
+  The instance-relative paths of the linked worktrees under
+  `.niwa/worktrees` that a hand caller judges itself. Destroy and cleanup
+  already read each linked worktree's configuration and a fresh status,
+  so they pass every worktree they found; the outside check then walks
+  `.niwa/worktrees` and skips only those paths, so a stray file beside
+  them still keeps. Nil, as reap passes it, keeps reap's behaviour of
+  counting `.niwa/worktrees` whole; a hand caller passes a non-nil slice
+  even when it found no worktree.
 - **`handRefusal`** (`internal/cli/hand_refusal.go`, new). Built from a
   `workspace.ScanResult` and a `removal.Verdict`; methods `Text(tty bool)`
   and `JSON()`; next-step lines from a table keyed by check name and loss
@@ -457,6 +466,7 @@ ReviewHeads []ReviewHead
 
 // Policy gains
 ProvisionedNames []string
+JudgedWorktrees  []string // nil: reap's whole-directory reading
 
 // internal/workspace
 func UnlistedDirs(root string) ([]string, error)
