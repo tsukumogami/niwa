@@ -57,16 +57,16 @@ type rootJudgment struct {
 	holds []*heldDir
 	kept  []*handRefusal
 
-	// letGo is the "lets go" line of each released item the removal lets go,
-	// and records the removal records to write, each for one instance.
-	letGo   []string
+	// letGo holds the "lets go" line of each released item the removal lets go.
+	letGo []string
+	// records holds the removal records to write, one per instance.
 	records []instanceRecordPlan
 }
 
 // newRootJudgment starts the judgment of the root at root.
 func newRootJudgment(root string) *rootJudgment { return &rootJudgment{root: root} }
 
-// scanOptions are the options every scan of a whole-workspace destroy
+// destroyScanOptions returns the options every scan of a whole-workspace destroy
 // starts from: an unforced destroy's, as runDestroyInstance builds them.
 func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspace.RepositoryWalkFunc) []workspace.ScanOption {
 	return []workspace.ScanOption{

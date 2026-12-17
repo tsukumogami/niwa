@@ -110,7 +110,9 @@ func TestDestroyRoot_AnUnpushedCommitInAnUnlistedDirectoryRefuses(t *testing.T) 
 	lockTestHome(t)
 	root := destroyTestSetup(t, []string{"alpha"})
 	clone := unlistedClone(t, root, "loose")
-	sha := commitUnpushed(t, clone)
+	// The refusal names the commit as destroy names unpushed work: by its
+	// branch and count, checked below.
+	commitUnpushed(t, clone)
 
 	err, stderr := runWorkspaceDestroy(t, root)
 	if err == nil {
@@ -124,7 +126,6 @@ func TestDestroyRoot_AnUnpushedCommitInAnUnlistedDirectoryRefuses(t *testing.T) 
 	if strings.Contains(err.Error(), workspace.HoldingPrefix) {
 		t.Errorf("the refusal names a holding name:\n%v", err)
 	}
-	_ = sha
 	assertRefusedIntact(t, root, "loose", "alpha")
 	if _, err := os.Stat(filepath.Join(clone, "work.txt")); err != nil {
 		t.Errorf("the directory's files changed: %v", err)
@@ -394,7 +395,7 @@ func TestDestroyRoot_EveryListedInstanceLockIsHeldUntilTheRootIsGone(t *testing.
 		t.Fatalf("destroy --workspace: %v\n%s", err, stderr)
 	}
 	if len(between) != 2 {
-		t.Fatalf("the hook ran %d time(s) worth of probes, want 2", len(between))
+		t.Fatalf("the hook recorded %d probes, want 2", len(between))
 	}
 	for i, err := range between {
 		if !errors.Is(err, workspace.ErrLockHeld) {
