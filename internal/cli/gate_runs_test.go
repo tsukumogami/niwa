@@ -162,6 +162,59 @@ func TestGateHookRunRerunNotLookedUp(t *testing.T) {
 	}
 }
 
+// Only a line that is one bare gh command, with literal words and no
+// redirect naming a variable, is looked up: anything around gh could move
+// the repository it acts on, and four review rounds found new ways to. A
+// line like that gets today's refusal for a session holding nothing, with
+// no gh call, even where it's harmless.
+func TestGateHookRunLookupOnlyBareGh(t *testing.T) {
+	gateTestEnv(t)
+	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		// Lines that are harmless, but aren't a bare gh command.
+		"cd sub && gh run rerun 123 -R o/r",
+		"gh run rerun 123 -R o/r; echo done",
+		"gh run rerun 123 -R o/r | cat",
+		"(gh run rerun 123 -R o/r)",
+		"gh run rerun 123 -R o/r &",
+		"! gh run rerun 123 -R o/r",
+		`\gh run rerun 123 -R o/r`,
+		"gh run rerun 12? -R o/r",
+		"gh run rerun 123 -R ~/r",
+		// Arithmetic the walker doesn't see as a write.
+		"[[ HOME=1 -eq 1 ]]; gh run rerun 123 -R o/r",
+		"N='HOME=1'; ((N)); gh run rerun 123 -R o/r",
+		"N='HOME=1'; : $((N)); gh run rerun 123 -R o/r",
+		// Wrappers outside the env and user-switching sets.
+		"arch -arm64 -e HOME=/x gh run rerun 123 -R o/r",
+		"unshare --wd=/b gh run rerun 123 -R o/r",
+		"exec -c gh run rerun 123 -R o/r",
+		// A {NAME}> redirect assigns the fd number to NAME.
+		"true {HOME}>/dev/null; gh run rerun 123 -R o/r",
+		"gh run rerun 123 -R o/r {HOME}>/dev/null",
+	} {
+		resetGHCalls(t)
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+		if calls := ghCalls(t); len(calls) != 0 {
+			t.Errorf("%s: gh was called: %q", c, calls)
+		}
+	}
+	// A bare gh command with plain redirects and quoted literals is still
+	// looked up.
+	for _, c := range []string{
+		"gh run rerun 123 -R o/r > out.txt 2>&1",
+		"gh run rerun 123 -R 'o/r'",
+		`gh run rerun "123" --repo o/r`,
+	} {
+		resetGHCalls(t)
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		if calls := ghCalls(t); len(calls) == 0 {
+			t.Errorf("%s: gh wasn't called", c)
+		}
+	}
+}
+
 // A line that sets or exports a variable that can move gh to another
 // repository or host is never looked up: GIT_DIR and GIT_CONFIG_* change the
 // remotes gh resolves {owner}/{repo} from, and HOME and XDG_CONFIG_HOME
@@ -227,38 +280,42 @@ func TestGateHookRunLookupEnvMovesRepo(t *testing.T) {
 	}
 }
 
-// A line already refused for something else isn't looked up: the lookup
-// couldn't change the verdict. A session that may do the rest still is.
+// A line a held cut-release decides whatever the workflow is isn't looked
+// up: the lookup couldn't change the verdict. A session holding nothing
+// still is. Only a bare gh command keeps a target (see
+// TestGateHookRunLookupOnlyBareGh), so the skip shows on one.
 func TestGateHookRunLookupSkippedWhenDecided(t *testing.T) {
 	gateTestEnv(t)
 	stubRunGH(t, ".github/workflows/ci.yml", "CI", 0)
-	const c = "gh run rerun 123 -R o/r && gh pr merge 1 -R o/r"
-	_, lacking := gateWorkspace(t, authority.Autonomous)
-	resetGHCalls(t)
-	wantVerdict(t, c, bash(t, lacking, showSessionA, c, "bypassPermissions"), gate.VerdictDeny)
-	if calls := ghCalls(t); len(calls) != 0 {
-		t.Errorf("lacking: gh was called: %q", calls)
-	}
-	_, holder := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	const c = "gh run rerun 123 -R o/r"
+	_, holder := gateWorkspace(t, authority.Autonomous, authority.CutRelease)
 	resetGHCalls(t)
 	wantVerdict(t, c, bash(t, holder, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	if calls := ghCalls(t); len(calls) != 0 {
+		t.Errorf("holder: gh was called: %q", calls)
+	}
+	_, lacking := gateWorkspace(t, authority.Autonomous)
+	resetGHCalls(t)
+	wantVerdict(t, c, bash(t, lacking, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 	if calls := ghCalls(t); len(calls) == 0 {
-		t.Errorf("holder: gh wasn't called")
+		t.Errorf("lacking: gh wasn't called")
 	}
 }
 
 // The skip holds only when no lookup could move the verdict either way. With
-// release-workflow mapped to deny, an undispatched session is asked about an
-// unresolved re-run but refused a release one, so a line that is asked
-// already must still be looked up.
-// The instance holds no authority record and the session no mapping, so it
-// carries no dispatch marker: unresolved and issue-close are both asked.
+// release-workflow mapped to deny, a session with no dispatch marker is
+// asked about an unresolved re-run but refused a release one, so it is
+// looked up. The instance holds no authority record and the session no
+// mapping. Since only a bare gh command keeps a target, the line as it
+// stands and the line read as CI already disagree here, so this guards the
+// hook path; internal/gate's TestDecideRunsLooksUpWhenReleaseIsStricter
+// pins the case where only the release reading differs.
 func TestGateHookRunLookupNotSkippedWhenReleaseIsStricter(t *testing.T) {
 	gateTestEnv(t)
 	w := newShowWorkspace(t, checkPolicy+"\n[gate.operations]\nrelease-workflow = \"deny\"\n")
 	inst := w.instance(t, "ws-1")
 	stubRunGH(t, ".github/workflows/prepare-release.yml", "Release", 0)
-	const c = "gh run rerun 123 -R o/r && gh issue close 1 -R o/r"
+	const c = "gh run rerun 123 -R o/r"
 	resetGHCalls(t)
 	wantVerdict(t, c, bash(t, inst, showSessionB, c, "default"), gate.VerdictDeny, "release-workflow is mapped to deny")
 	if calls := ghCalls(t); len(calls) == 0 {
