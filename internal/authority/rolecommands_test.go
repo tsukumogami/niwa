@@ -95,3 +95,27 @@ func TestCheckDocHeldRoles(t *testing.T) {
 		t.Errorf("not-dispatched HeldRoles = %v", got)
 	}
 }
+
+// A session whose authority change withholds any authority holds its roles
+// but none of their commands: niwa authority change can't take a role away,
+// so withholding is the narrowing it has, and the role commands go with it.
+// A change that withholds nothing keeps them.
+func TestCheckDocRoleCommandRolesAfterAWithholdingChange(t *testing.T) {
+	rec := Record{Present: true, DispatchID: "d-1", Change: &Change{Roles: []string{"upkeep"}}}
+	if got := CheckBound(BindingMapping, rec, nil, LaunchPermission{}, nil).RoleCommandRoles(); !reflect.DeepEqual(got, []string{"upkeep"}) {
+		t.Errorf("change withholding nothing: RoleCommandRoles = %v, want [upkeep]", got)
+	}
+	rec.Change.Withheld = []Authority{"merge-pr"}
+	d := CheckBound(BindingMapping, rec, nil, LaunchPermission{}, nil)
+	if got := d.RoleCommandRoles(); len(got) != 0 {
+		t.Errorf("withholding change: RoleCommandRoles = %v, want none", got)
+	}
+	if got := d.HeldRoles(); !reflect.DeepEqual(got, []string{"upkeep"}) {
+		t.Errorf("withholding change: HeldRoles = %v, want [upkeep]", got)
+	}
+	rec.Change = nil
+	rec.Roles = []string{"upkeep"}
+	if got := CheckBound(BindingMapping, rec, nil, LaunchPermission{}, nil).RoleCommandRoles(); !reflect.DeepEqual(got, []string{"upkeep"}) {
+		t.Errorf("unchanged: RoleCommandRoles = %v, want [upkeep]", got)
+	}
+}
