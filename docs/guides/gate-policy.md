@@ -135,7 +135,9 @@ With this, a release session holding `cut-release` runs
 - Only a match through literal words takes a command out of an `ask` rule.
   `claude "$X"` matches every `claude` rule, so it's still held by the
   `claude` ask. A match only through a glob word is unresolved, as for any
-  rule.
+  rule, except that a bound session holding the rule's authority gets the
+  grant's decision for it, since its grant covers the command whether or not
+  it matches. It still doesn't take the command out of an `ask` rule.
 - A session without the authority, a record-unusable one, and one whose
   point is settled by a person or the dispatcher get that column's cell, and
   the ask rule still turns an ask there to deny.
@@ -410,10 +412,28 @@ can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
 the classifier's work limits, could be anything.
 
-An unresolved operation never takes a grant or the exemption. A dispatched
-session is denied it, and the reason names what it could be and what to
-write instead. A session niwa didn't dispatch gets `none` when every
-operation in `could_be` gets `none` for it, and ask otherwise.
+An unresolved operation never takes the exemption. A dispatched session is
+denied it, and the reason names what it could be and what to write instead,
+unless its grant covers everything the operation could be. That holds for a
+bound session when every kind in `could_be` maps to an authority it holds or
+to `allow`, with at least one held authority among them. The operation is
+then decided as those authorities would decide it, the most restrictive
+cell winning, so a point settled by a person still asks or denies. The
+reason names the grant that decided it, and `niwa gate explain` shows it
+even when the verdict is `none`:
+
+```text
+unresolved (unlisted-workflow); could be release-workflow; decided by held cut-release
+```
+
+So a session holding `cut-release` can run `gh run rerun <id>`, which could
+be a release workflow, and a session without it is refused as before. A
+candidate mapped to `ask` or `deny`, an authority the session doesn't hold,
+or a line that could be any gated operation keeps the refusal: the command
+could then be something the session may not do.
+
+A session niwa didn't dispatch gets `none` when every operation in
+`could_be` gets `none` for it, and ask otherwise.
 
 ## When niwa can't decide
 

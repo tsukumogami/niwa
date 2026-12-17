@@ -381,14 +381,20 @@ func TestDecideBuiltInCommandRulesKeepTodaysVerdict(t *testing.T) {
 	}
 
 	// With no repository the name feat can't be settled: the push is also
-	// unresolved (tag-push, protected-push). A dispatched session is denied
-	// it whatever its grant; for a not-dispatched session both kinds are
-	// allowed, so only force-push's ask remains.
+	// unresolved (tag-push, protected-push). A dispatched session without
+	// cut-release is denied it; for the holder, as for a not-dispatched
+	// session, both kinds are allowed, so only force-push's ask remains.
 	noRepo := t.TempDir()
-	v := decideIn("git push --force origin feat", noRepo, p, holder, "default")
-	wantVerdict(t, "bound force push, no repo", v, VerdictDeny, "unresolved (ref)")
+	lacking := bound(authority.Autonomous, "", authority.MergePR, authority.CloseIssue)
+	v := decideIn("git push --force origin feat", noRepo, p, lacking, "default")
+	wantVerdict(t, "lacking force push, no repo", v, VerdictDeny, "unresolved (ref)")
 	if v.Rule != RuleUnresolved {
-		t.Errorf("bound force push, no repo: rule %q, want unresolved", v.Rule)
+		t.Errorf("lacking force push, no repo: rule %q, want unresolved", v.Rule)
+	}
+	v = decideIn("git push --force origin feat", noRepo, p, holder, "default")
+	wantVerdict(t, "bound force push, no repo", v, VerdictAsk, "force-push")
+	if v.Rule != RuleOperationPrefix+string(shellops.ForcePush) {
+		t.Errorf("bound force push, no repo: rule %q, want the force-push operation", v.Rule)
 	}
 	v = decideIn("git push --force origin feat", noRepo, p, nd, "bypassPermissions")
 	wantVerdict(t, "not-dispatched force push, no repo", v, VerdictAsk, "force-push")
@@ -397,28 +403,37 @@ func TestDecideBuiltInCommandRulesKeepTodaysVerdict(t *testing.T) {
 	}
 }
 
-// TestDecideUnresolvedNamesARewrite: AC 7. A bound session holding all three
-// is denied the find -exec, xargs and eval graphql forms with a reason
-// naming what to write instead; a not-dispatched session is allowed the
-// first two and asked the third. An unlisted wrapper is denied to a
-// dispatched session and asked of a not-dispatched one.
+// TestDecideUnresolvedNamesARewrite: AC 7. A bound session holding none of
+// the three is denied the find -exec, xargs and eval graphql forms with a
+// reason naming what to write instead; a not-dispatched session is allowed
+// the first two and asked the third. An unlisted wrapper is denied to a
+// dispatched session and asked of a not-dispatched one. A session holding
+// all three is still denied the forms that could run a script, and allowed
+// the two whose every candidate its grant covers.
 func TestDecideUnresolvedNamesARewrite(t *testing.T) {
 	p := Floor()
+	lacking := bound(authority.Autonomous, "")
 	holder := bound(authority.Autonomous, "", allAuthorities...)
 	nd := notDispatched(false)
 	cases := []struct {
 		cmd       string
 		hint      string
 		undispOut string
+		holderOut string
 	}{
-		{`find . -name merge-exec.sh -exec bash {} \;`, "run the listed script by its path", VerdictNone},
-		{"echo merge-exec.sh | xargs bash", "run the listed script by its path", VerdictNone},
-		{`eval "gh api graphql -f query=@q.graphql"`, "put the query inline in -f query=", VerdictAsk},
-		{"mywrap gh pr merge 12", "run gh directly", VerdictAsk},
+		{`find . -name merge-exec.sh -exec bash {} \;`, "run the listed script by its path", VerdictNone, VerdictDeny},
+		{"echo merge-exec.sh | xargs bash", "run the listed script by its path", VerdictNone, VerdictDeny},
+		{`eval "gh api graphql -f query=@q.graphql"`, "put the query inline in -f query=", VerdictAsk, VerdictNone},
+		{"mywrap gh pr merge 12", "run gh directly", VerdictAsk, VerdictNone},
 	}
 	for _, tc := range cases {
 		for _, mode := range []Mode{"default", "bypassPermissions"} {
-			v := decideCmd(tc.cmd, p, holder, mode)
+			hv := decideCmd(tc.cmd, p, holder, mode)
+			wantVerdict(t, "holder "+string(mode)+" "+tc.cmd, hv, tc.holderOut, "unresolved")
+			if tc.holderOut == VerdictNone && !strings.Contains(hv.Reason, "decided by held") {
+				t.Errorf("holder %s: reason %q doesn't name the grant", tc.cmd, hv.Reason)
+			}
+			v := decideCmd(tc.cmd, p, lacking, mode)
 			wantVerdict(t, "bound "+string(mode)+" "+tc.cmd, v, VerdictDeny, "unresolved", tc.hint)
 			if v.Rule != RuleUnresolved {
 				t.Errorf("%s: rule %q, want unresolved", tc.cmd, v.Rule)
@@ -432,6 +447,7 @@ func TestDecideUnresolvedNamesARewrite(t *testing.T) {
 	}
 	// A command rule matched only through a glob word is unresolved too.
 	wantVerdict(t, "glob curl, bound", decideCmd("cu*l x", p, holder, "default"), VerdictDeny, "could match deny rule curl")
+	wantVerdict(t, "glob curl, lacking", decideCmd("cu*l x", p, lacking, "default"), VerdictDeny, "could match deny rule curl")
 	wantVerdict(t, "glob curl, not-dispatched", decideCmd("cu*l x", p, nd, "default"), VerdictAsk)
 }
 
@@ -440,8 +456,9 @@ func TestDecideUnresolvedNamesARewrite(t *testing.T) {
 // name read from a loose refs/tags file in a temporary repository) and a
 // release workflow run; a holder is allowed both; a not-dispatched session
 // is allowed the tag push and asked the workflow. A name under neither ref
-// directory is denied to a dispatched session and allowed to a
-// not-dispatched one, since everything it could be is allowed for it.
+// directory is denied to a dispatched session lacking cut-release, and
+// allowed to the holder and to a not-dispatched one, since everything it
+// could be is allowed for them.
 func TestDecideReleaseRoutesUnderBypass(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, filepath.Join(repo, ".git", "refs", "tags", "v1.2.3"), "0123456789abcdef0123456789abcdef01234567\n")
@@ -464,7 +481,7 @@ func TestDecideReleaseRoutesUnderBypass(t *testing.T) {
 	// An unknown name could be tag-push or protected-push, both allowed for
 	// a not-dispatched session, so the unresolved rule allows it.
 	wantVerdict(t, "not-dispatched unknown name", decide("git push origin nosuch", nd), VerdictNone)
-	wantVerdict(t, "holder unknown name", decide("git push origin nosuch", holder), VerdictDeny, "unresolved (ref)")
+	wantVerdict(t, "holder unknown name", decide("git push origin nosuch", holder), VerdictNone)
 }
 
 // TestDecideBindsOnlyWhenNeeded: a call with no gated operation, no rule
