@@ -206,7 +206,7 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 	case place.Kind == attribution.Unknown:
 		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); a person runs niwa retire %s; no mark was written", name, place.Evidence, name)
 	case !place.Identified():
-		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't identify (%s): it carries no caller key, and no record niwa dispatch wrote names its Claude Code session; a person runs niwa retire %s; no mark was written", name, place.Evidence, name)
+		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa retire %s; no mark was written", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, name)
 	}
 	subtree, err := callerplace.Subtree(root, place.Session)
 	if err != nil {

@@ -113,6 +113,19 @@ func stopCallerRefusal(c sessionCandidate, target string, place attribution.Attr
 	return lineageCallerRefusal(verbStop, "stops", "nothing was stopped", c, target, place)
 }
 
+// The two clauses every refusal of an agent niwa can't place carries. A
+// manager dispatched before caller keys isn't such an agent: PlaceWithSessionRecord
+// places it by its Claude Code session record against the mapping and launch
+// record its dispatch wrote, and it stops, cleans up and retires its own
+// workers. What is left (a session no dispatch started, one whose record was
+// replaced or can't be read) has no niwa command open to it, since stop,
+// cleanup and retire share this placement, so naming one of them would send
+// it to a second refusal.
+const (
+	unplacedAgentRoute             = "a manager niwa dispatched before caller keys is placed by its dispatch records and may act on its own workers"
+	unplacedAgentRefusedEverywhere = "niwa stop, niwa cleanup and niwa retire each refuse a caller niwa can't place"
+)
+
 // lineageCallerRefusal is the refusal of verb on c for a caller placed as
 // place, or nil when the caller may run it. A person may act on any session.
 // An identified agent may act on a session in its own dispatch subtree,
@@ -130,7 +143,7 @@ func lineageCallerRefusal(verb, acts, undone string, c sessionCandidate, target 
 	case place.Kind == attribution.Unknown:
 		return refuse(clidoc.ReasonCallerUnplaced, "niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %s nothing; a person runs niwa %s %s; %s", place.Evidence, acts, verb, target, undone)
 	case !place.Identified():
-		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't identify (%s): it carries no caller key, and no record niwa dispatch wrote names its Claude Code session; a person runs niwa %s %s; %s", place.Evidence, verb, target, undone)
+		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa %s %s; %s", place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, verb, target, undone)
 	}
 	subtree, err := callerplace.Subtree(c.WorkspaceRoot, place.Session)
 	if err != nil {
