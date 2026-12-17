@@ -466,7 +466,7 @@ keeps the unit for any of these:
   within the 2-minute claim window by a second human-labelled turn, niwa
   can't tell which one the resume carried (`ambiguous-claim`), and the same
   holds when the session's state file can't be read and a human-labelled
-  turn is in reach. The unit is then kept with the undated line `held by session <id>: its unattributed turn
+  turn is in reach. The unit is then kept with the undated line `session <id>: its unattributed turn
   can't be read`, due at once. An unattributed turn
   niwa can't read for any other reason keeps nothing, as a person's
   activity it can't read keeps nothing.
@@ -481,7 +481,7 @@ one per session in session-id order:
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
-niwa: kept test-ws-7: could not check: hold check: held by session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
 ```
 
 An unattributed turn also voids a removal mark as a person's turn does:

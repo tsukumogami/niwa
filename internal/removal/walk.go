@@ -196,6 +196,24 @@ func (f *found) keep(path, evidence string) {
 	f.keeps = append(f.keeps, Check{Paths: []string{path}, Class: KeepHeld, Evidence: evidence})
 }
 
+// keepRead records a keep made from a read that failed with err: a held
+// keep when err says something was found (a link, another owner's file, a
+// file over its cap), and a could-not-check keep when the read itself
+// failed. The path is classed as unique either way, as keep does.
+func (f *found) keepRead(path, evidence string, err error) {
+	f.keepAs(path, evidence, readClass(err))
+}
+
+// keepAs is keep with the keep's class named.
+func (f *found) keepAs(path, evidence string, class KeepClass) {
+	for _, k := range f.keeps {
+		if k.Evidence == evidence && len(k.Paths) == 1 && k.Paths[0] == path {
+			return
+		}
+	}
+	f.keeps = append(f.keeps, Check{Paths: []string{path}, Class: class, Evidence: evidence})
+}
+
 // walkDevice is the device a walked entry is on. A variable so a test can
 // put a directory on another device without mounting one.
 var walkDevice = func(path string, info fs.FileInfo) (uint64, bool) { return deviceOf(info) }
@@ -480,7 +498,7 @@ func (w *walker) realDir(path string) bool {
 		return false
 	case err != nil:
 		label := w.f.label(path)
-		w.f.keep(label, "unreadable git file: "+label+": "+errText(err))
+		w.f.keepAs(label, "unreadable git file: "+label+": "+errText(err), KeepCouldNotCheck)
 		return false
 	case info.Mode()&fs.ModeSymlink != 0:
 		label := w.f.label(path)
@@ -502,7 +520,7 @@ func (w *walker) readGitFile(path string) {
 	label := w.f.label(path)
 	b, err := readCapped(path, maxGitFileBytes)
 	if err != nil {
-		w.f.keep(label, "unreadable git file: "+label+": "+err.Error())
+		w.f.keepRead(label, "unreadable git file: "+label+": "+err.Error(), err)
 		return
 	}
 	line, ok := oneLine(b)
@@ -528,6 +546,10 @@ func (w *walker) readGitFile(path string) {
 		cline, ok := oneLine(cb)
 		if err != nil || !ok || cline == "" {
 			cl := w.f.label(commondir)
+			if err != nil {
+				w.f.keepRead(cl, "unreadable git file: "+cl+": "+errText(err), err)
+				return
+			}
 			w.f.keep(cl, "unreadable git file: "+cl)
 			return
 		}
@@ -588,7 +610,14 @@ func (w *walker) resolve() {
 		}
 		wtInfo, err := os.Lstat(s.workTree)
 		if err != nil {
-			w.f.keep(s.label, "unreadable: "+w.f.label(s.workTree))
+			// A work tree that is gone now was there when its .git file
+			// was read: it changed under the walk, which is found. Any
+			// other failure is a read that couldn't be made.
+			class := KeepCouldNotCheck
+			if errors.Is(err, fs.ErrNotExist) {
+				class = KeepHeld
+			}
+			w.f.keepAs(s.label, "unreadable: "+w.f.label(s.workTree), class)
 			continue
 		}
 		if s.linked {
@@ -692,6 +721,10 @@ func (w *walker) unreachedAdmin(a *adminDir) {
 	line, ok := oneLine(b)
 	if err != nil || !ok || line == "" {
 		gl := w.f.label(gitdirFile)
+		if err != nil {
+			w.f.keepRead(gl, "unreadable git file: "+gl+": "+errText(err), err)
+			return
+		}
 		w.f.keep(gl, "unreadable git file: "+gl)
 		return
 	}
@@ -728,6 +761,10 @@ func (w *walker) adminCommonInside(a *adminDir) bool {
 	b, err := readCapped(file, maxGitFileBytes)
 	line, ok := oneLine(b)
 	if err != nil || !ok || line == "" {
+		if err != nil {
+			w.f.keepRead(label, "unreadable git file: "+label+": "+errText(err), err)
+			return false
+		}
 		w.f.keep(label, "unreadable git file: "+label)
 		return false
 	}

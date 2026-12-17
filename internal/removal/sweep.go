@@ -112,6 +112,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 	f := walkUnit(ctx, Unit{InstancePath: instance}, p)
 	want, ok := f.walkSpelling(workTree)
 	if !ok {
+		w.keepClass = KeepHeld
 		return w, "the worktree path is outside the instance: " + workTree
 	}
 	var own *foundRepo
@@ -126,6 +127,7 @@ func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Po
 		return w, "the walk found no linked worktree at " + workTree + " inside the instance"
 	}
 	if !f.inside(own.GitDir) {
+		w.keepClass = KeepHeld
 		return w, "the worktree's admin directory is outside the instance: " + own.GitDir
 	}
 	w.own = own

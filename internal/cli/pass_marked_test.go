@@ -537,7 +537,7 @@ func TestMarkedUnitKeptByModeSet(t *testing.T) {
 func TestMarkedUnitKeptByModeUnreadable(t *testing.T) {
 	f := newMarkedPass(t, 0, true)
 	withSessionMode(t, removal.SessionMode{Unreadable: true})
-	assertModeKeep(t, f, "held by session "+passSessionID+": its mode record can't be read")
+	assertModeKeep(t, f, "session "+passSessionID+": its mode record can't be read")
 }
 
 // A session hold on a marked unit reads the same in `niwa reap --verdict-only

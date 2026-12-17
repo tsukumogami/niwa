@@ -408,7 +408,7 @@ func (e *Env) openRepo(ctx context.Context, t repoTarget) (rc repoConfig, res re
 		return rc, t.stopRepo("git can't be run for this pass"), false
 	}
 	if err := t.checkIdentity(); err != nil {
-		return rc, t.stopRepo("changed since the walk: " + err.Error()), false
+		return rc, t.stopRepoAs(readClass(err), "changed since the walk: "+err.Error()), false
 	}
 	rc, err := e.readConfig(ctx, t.Dirs)
 	if err != nil {
@@ -445,7 +445,7 @@ func (e *Env) checkRepo(ctx context.Context, t repoTarget, rp repoPolicy) repoRe
 func (e *Env) readRepo(ctx context.Context, t repoTarget, rp repoPolicy, rc repoConfig) repoResult {
 	rel := filepath.ToSlash(t.Rel)
 	if err := t.checkIdentity(); err != nil {
-		return t.stopRepo("changed since the walk: " + err.Error())
+		return t.stopRepoAs(readClass(err), "changed since the walk: "+err.Error())
 	}
 	if !e.gitVersion.atLeast(lazyFetchOffVersion.major, lazyFetchOffVersion.minor) {
 		again, err := e.readConfig(ctx, t.Dirs)
@@ -609,11 +609,11 @@ func (t repoTarget) checkIdentity() error {
 		}
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s is now a symlink", t.relOf(d.path))
+			return findingf("%s is now a symlink", t.relOf(d.path))
 		case !info.IsDir():
-			return fmt.Errorf("%s is no longer a directory", t.relOf(d.path))
+			return findingf("%s is no longer a directory", t.relOf(d.path))
 		case !os.SameFile(info, d.recorded):
-			return fmt.Errorf("%s is not the directory the walk found", t.relOf(d.path))
+			return findingf("%s is not the directory the walk found", t.relOf(d.path))
 		}
 	}
 	return nil
@@ -636,7 +636,7 @@ func noLinkBelow(base, p string) error {
 			return fmt.Errorf("%s: %s", relOrSelf(base, cur), errText(err))
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("%s is now a symlink", relOrSelf(base, cur))
+			return findingf("%s is now a symlink", relOrSelf(base, cur))
 		}
 	}
 	return nil

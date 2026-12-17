@@ -177,7 +177,7 @@ func TestAnAmbiguousUnattributedTurnKeepsTheUnit(t *testing.T) {
 		}
 
 		res := f.run(t)
-		evidence := "held by session " + passSessionID + ": its unattributed turn can't be read; no date to look again, due"
+		evidence := "session " + passSessionID + ": its unattributed turn can't be read; no date to look again, due"
 		f.kept(t, res, "niwa: kept test-ws-pass: could not check: hold check: "+evidence+"\n")
 		if len(res.Kept) != 1 {
 			t.Fatalf("kept %+v; want the one hold", res.Kept)

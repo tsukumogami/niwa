@@ -42,7 +42,7 @@ func TestUnreadableMarkerStillHolds(t *testing.T) {
 	}
 }
 
-func TestHoldThatCannotBeReadKeepsAsCouldNotCheck(t *testing.T) {
+func TestHoldBehindASymlinkedNiwaKeepsAsHeld(t *testing.T) {
 	v := evaluateBare(t, func(u *Unit, _ *Policy) {
 		target := t.TempDir()
 		symlink(t, target, filepath.Join(u.InstancePath, niwaDirName))
@@ -51,8 +51,8 @@ func TestHoldThatCannotBeReadKeepsAsCouldNotCheck(t *testing.T) {
 	if v.Kind != Keep || len(hold) == 0 {
 		t.Fatalf("verdict %s %+v; want the hold check", v.Kind, v.Checks)
 	}
-	if held, failed := ChecksHeldFailed(hold); held || !failed {
-		t.Fatalf("hold %+v; want could-not-check only", hold)
+	if held, failed := ChecksHeldFailed(hold); !held || failed {
+		t.Fatalf("hold %+v; a link is found, so want held only", hold)
 	}
 }
 

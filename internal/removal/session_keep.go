@@ -137,6 +137,9 @@ func sessionKeeps(u Unit, p Policy) []Check {
 			continue
 		}
 		held := "held by session " + s.ID + ": "
+		// A fact that can't be read found nothing, so its keep doesn't
+		// say "held by".
+		unread := "session " + s.ID + ": "
 		if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
 			keeps = append(keeps, datedKeep(held+"mode interactive, "+modeSetter(m), m.SetAt, KeepReview, p.Now))
 		}
@@ -150,13 +153,13 @@ func sessionKeeps(u Unit, p Policy) []Check {
 			keeps = append(keeps, datedKeep(held+"an unattributed turn at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
 		}
 		if s.UnattributedUnreadable {
-			keeps = append(keeps, undatedKeep(held+"its unattributed turn can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its unattributed turn can't be read"))
 		}
 		if s.Mode.Unreadable {
-			keeps = append(keeps, undatedKeep(held+"its mode record can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its mode record can't be read"))
 		}
 		if s.Wait.Unreadable {
-			keeps = append(keeps, undatedKeep(held+"its wait record can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its wait record can't be read"))
 		}
 	}
 	return keeps

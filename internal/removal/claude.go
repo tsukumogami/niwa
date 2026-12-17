@@ -472,7 +472,7 @@ func (v jobDirVet) run(ctx context.Context, jobsRoot, home, id, rmID string) err
 
 func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) error {
 	if jobsRoot == "" || !filepath.IsAbs(jobsRoot) || filepath.Clean(jobsRoot) != jobsRoot {
-		return vetFail(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot)
+		return vetUnreadable(jobsRoot, "the jobs root %q isn't a clean absolute path", jobsRoot)
 	}
 	if err := v.expired(ctx, jobsRoot); err != nil {
 		return err
@@ -534,7 +534,7 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 
 	for _, s := range []string{id, rmID} {
 		if !validJobID(s) {
-			return vetFail(filepath.Join(jobsRoot, s), "the session id %q can't name a job directory", s)
+			return vetUnreadable(filepath.Join(jobsRoot, s), "the session id %q can't name a job directory", s)
 		}
 	}
 	jobDir, err := vetJobDirFor(jobsRoot, id)
@@ -543,7 +543,7 @@ func (v jobDirVet) check(ctx context.Context, jobsRoot, home, id, rmID string) e
 	}
 	if jobDir == "" {
 		missing := filepath.Join(jobsRoot, id)
-		return vetFail(missing, "no job directory for session %s: %s is missing", id, missing)
+		return vetUnreadable(missing, "no job directory for session %s: %s is missing", id, missing)
 	}
 	info, err := v.lstat(jobDir)
 	if err != nil {
