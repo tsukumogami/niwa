@@ -407,7 +407,7 @@ command an `ask` rule holds, map it to an authority (see
 Some commands can't be read for certain: `"$GH" pr merge 12`, a `gh`
 extension, `git push origin "$TAG"`, a bare-name push whose name the
 repository holds as neither a branch nor a tag, a `gh workflow run` naming a
-workflow by number or display name, a re-run whose run niwa couldn't look up
+workflow by number or display name, a workflow or re-run niwa couldn't look up
 (see [Re-runs](#re-runs)), a wrapper no table lists, a line bash and zsh
 can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
@@ -460,52 +460,69 @@ A session niwa didn't dispatch gets `none` when every operation in
 
 ### Re-runs
 
-A workflow file name ends in `.yml` or `.yaml`, and gh reads a word with
-that ending as a file, never as a display name. So `gh workflow run
-test.yml`, or a POST to `actions/workflows/test.yml/dispatches`, names a
-workflow that isn't on the release list, and the gate lets it through for
-any session. A listed file is `release-workflow`. A number or a display name
-could be any workflow, so it stays unresolved.
+The release list names workflows by file or by display name, so the gate
+can only tell a CI workflow from a release workflow by reading the workflow
+from GitHub. `niwa gate hook` does that when the line names the workflow or
+the run exactly. It reads the workflow's file path and its own name (a run's
+title is its `run-name`, which a workflow can set to anything, so it isn't
+used) and decides from those. The forms it reads are:
 
-A re-run names a run, not a workflow, and only GitHub knows which workflow a
-run belongs to. When the line names the run exactly, `niwa gate hook` asks:
-it reads the run with one `gh api` GET (`repos/<owner>/<repo>/actions/runs/<id>`)
-and decides from the run's workflow file and name. The forms it reads are:
+- `gh workflow run <file>.yml` (or `.yaml`), and a `gh api` POST to
+  `repos/<owner>/<repo>/actions/workflows/<file>.yml/dispatches`: one GET of
+  the workflow
+- `gh run rerun <id>`, with or without `--failed` or `--debug`, and a
+  `gh api` POST to `repos/<owner>/<repo>/actions/runs/<id>/rerun` or
+  `.../rerun-failed-jobs`: a GET of the run for its workflow, then of the
+  workflow
+- `gh run rerun --job <id>`, and a `gh api` POST to
+  `repos/<owner>/<repo>/actions/jobs/<id>/rerun`: a GET of the job for its
+  run first
 
-- `gh run rerun <id>`, with or without `--failed` or `--debug`
-- `gh run rerun --job <id>`, where it reads the job first to find its run
-- a `gh api` POST to `repos/<owner>/<repo>/actions/runs/<id>/rerun` or
-  `.../rerun-failed-jobs`
-- a `gh api` POST to `repos/<owner>/<repo>/actions/jobs/<id>/rerun`
-
-A run of a workflow that isn't a release workflow is a plain CI re-run, and
-any session may start it. A run of a listed release workflow is
-`release-workflow`, decided by `cut-release` like a dispatch of it. Nobody's
+A workflow the list doesn't name, by file or by display name, is a plain CI
+workflow: any session may dispatch it or re-run its runs. A listed one is
+`release-workflow`, decided by `cut-release`. A list entry written as a path
+(`.github/workflows/release.yml`) matches its file by base name. Nobody's
 ownership of the pull request is checked.
 
-The line names the run exactly when the id is literal digits and the
-repository is known: a literal `-R`/`--repo` (`OWNER/REPO` or
-`HOST/OWNER/REPO`), a literal owner and repository in the REST path (with a
-literal `--hostname` if there is one), or, with neither, the repository of
-the directory gh would run in, as the gate tracks it through `cd`. A REST
-path's `{owner}/{repo}` is that directory's repository too. A line that sets a `GH_` variable,
-sources a file, or uses a variable for the id, the repository or the
-directory isn't looked up, nor is a full `https://` endpoint. Those keep the
-`unlisted-workflow` reason.
+This is only as good as the list. A release workflow the list names by
+neither its file nor its display name is read as CI and let through, where
+before the lookup any unlisted workflow was refused. List every workflow
+that can publish a release.
+
+A workflow given by number or display name (`gh workflow run 4242`,
+`gh workflow run Nightly`) isn't looked up: it stays unresolved, so only a
+session holding `cut-release` runs it.
+
+The line names the workflow or run exactly when an id is literal digits, a
+file name is literal, and the repository is known: a literal `-R`/`--repo`
+(`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner and repository in the
+REST path (with a literal `--hostname` if there is one), or, with neither,
+the repository of the directory gh would run in, as the gate tracks it
+through `cd`. A REST path's `{owner}/{repo}` is that directory's repository
+too. A line that sets a `GH_` variable, sources a file, or uses a variable
+for the id, the file, the repository or the directory isn't looked up, nor
+is a full `https://` endpoint. Those keep the `unlisted-workflow` reason.
+
+The gate reads the repository as gh would at the moment the hook runs. It
+follows `cd` but no other change a line makes before the gh call, such as
+`git remote set-url` or `gh repo set-default`, so such a line can point gh
+at another repository than the one the gate read. The directory and its git
+configuration come from the command, so treat them as the command's own
+input, not as something the gate vouches for.
 
 The lookup runs the `gh` on `PATH`, with gh's prompts and update notice
 turned off. Every lookup of one call shares a 1-second budget and at most
-four `gh` calls; past it, gh's process group is killed. A lookup that fails,
+six `gh` calls; past it, gh's process group is killed. A lookup that fails,
 whether gh is missing, isn't logged in, can't reach GitHub, answers with an
-error or runs out of time, keeps the re-run unresolved with its own reason:
+error or runs out of time, keeps the command unresolved with its own reason:
 
 ```text
-unresolved (run-lookup); could be release-workflow; re-run once gh can read the run from GitHub
+unresolved (run-lookup); could be release-workflow; retry once gh can read the workflow from GitHub
 ```
 
-That is the same refusal a re-run got before the lookup existed, so a
+That is the same refusal the command got before the lookup existed, so a
 session holding `cut-release` is still decided by it. `niwa gate explain`
-looks runs up the same way.
+looks workflows up the same way.
 
 ## When niwa can't decide
 

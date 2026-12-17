@@ -25,6 +25,14 @@ func TestRunTargets(t *testing.T) {
 		{"gh api -X POST repos/o/r/actions/runs/123/rerun-failed-jobs --hostname h.example", &RunTarget{ID: "123", Repo: "o/r", Host: "h.example"}},
 		{"gh api -X POST repos/{owner}/{repo}/actions/runs/123/rerun", &RunTarget{ID: "123", Dir: "/w/repo"}},
 		{"gh api -X POST repos/o/r/actions/jobs/77/rerun", &RunTarget{ID: "77", Job: true, Repo: "o/r"}},
+		{"gh workflow run test.yml", &RunTarget{Workflow: "test.yml", Dir: "/w/repo"}},
+		{"gh workflow run test.yml -R o/r", &RunTarget{Workflow: "test.yml", Repo: "o/r"}},
+		{"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches", &RunTarget{Workflow: "test.yml", Repo: "o/r"}},
+		{"gh workflow run Nightly", nil},
+		{"gh workflow run 4242", nil},
+		{"gh workflow run 'te*.yml'", nil},
+		{"GH_REPO=x/y gh workflow run test.yml", nil},
+		{"gh api -X POST repos/o/r/actions/workflows/4242/dispatches", nil},
 
 		{"gh run rerun", nil},
 		{`gh run rerun "$ID"`, nil},
@@ -64,21 +72,22 @@ func TestRunTargets(t *testing.T) {
 	}
 }
 
-// A literal workflow file that isn't listed is no release workflow; a
-// number, a display name or a missing selector still could be one.
+// A workflow the list doesn't name could still be a release workflow by its
+// display name, so it stays unresolved; a literal file carries a target for
+// the gate to read (TestRunTargets).
 func TestUnlistedWorkflowFile(t *testing.T) {
 	opts := Options{ReleaseWorkflows: []string{"prepare-release.yml", "Prepare Release"}}
 	for cmd, want := range map[string]string{
-		"gh workflow run test.yml": "",
-		"gh workflow run CI.YAML":  "",
-		"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches":            "",
+		"gh workflow run test.yml": "?release-workflow",
+		"gh workflow run CI.YAML":  "?release-workflow",
+		"gh api -X POST repos/o/r/actions/workflows/test.yml/dispatches":            "?release-workflow",
 		"gh workflow run prepare-release.yml":                                       "release-workflow",
 		"gh api -X POST repos/o/r/actions/workflows/prepare-release.yml/dispatches": "release-workflow",
 		"gh workflow run 4242":              "?release-workflow",
 		`gh workflow run "Prepare Release"`: "release-workflow",
 		"gh workflow run Nightly":           "?release-workflow",
 		"gh workflow run":                   "?release-workflow",
-		"gh workflow run 'te*.yml'":         "",
+		"gh workflow run 'te*.yml'":         "?release-workflow",
 		"gh workflow run te*.yml":           "?release-workflow",
 	} {
 		if got := summary(Classify(cmd, opts)); got != want {

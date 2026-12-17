@@ -146,11 +146,14 @@ type Operation struct {
 	Run *RunTarget
 }
 
-// RunTarget is a workflow run, or a job of one, that a re-run names.
+// RunTarget is a workflow run, or a job of one, that a re-run names, or the
+// workflow file a dispatch names.
 type RunTarget struct {
 	// ID is the run's id, or the job's when Job is set: digits only.
 	ID  string
 	Job bool
+	// Workflow is the file name (x.yml) a dispatch names, when ID is empty.
+	Workflow string
 	// Repo is OWNER/REPO, or empty for the repository gh finds from Dir.
 	Repo string
 	// Host is the GitHub host, or empty for gh's default.
@@ -438,7 +441,7 @@ func opKey(o Operation) string {
 	if r := o.Run; r != nil {
 		// A copy that names its run and one that doesn't are kept apart:
 		// the one that can't be looked up must still be decided.
-		fmt.Fprintf(&b, "|run:%s|%t|%s|%s|%s", r.ID, r.Job, r.Repo, r.Host, r.Dir)
+		fmt.Fprintf(&b, "|run:%s|%t|%s|%s|%s|%s", r.ID, r.Job, r.Workflow, r.Repo, r.Host, r.Dir)
 	}
 	return b.String()
 }

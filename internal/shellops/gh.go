@@ -342,7 +342,7 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 			unres(ReasonUnlistedWorkflow, ReleaseWorkflow)
 			return
 		}
-		c.workflowName(r.pos[2], argvW, sc, via)
+		c.workflowName(r.pos[2], r, argvW, sc, via)
 	case "run rerun":
 		// The run's workflow is the repository's to say. The operation
 		// stays unresolved; when the line names the run exactly it
@@ -369,11 +369,13 @@ func (c *classifier) ghReading(r ghReading, argvW []string, sc *scope, depth int
 }
 
 // workflowName matches a workflow word against the listed release
-// workflows. gh reads a word ending .yml or .yaml as a file name, never a
-// display name, so a literal file that isn't listed isn't a release
-// workflow. Anything else, a number or a display name, is unresolved: only
-// the repository knows which file it is.
-func (c *classifier) workflowName(w arg, argvW []string, sc *scope, via string) {
+// workflows. Anything else is unresolved: only the repository knows which
+// workflow a number or a display name is, and a file the list doesn't name
+// may still be a release workflow by its display name. gh reads a word
+// ending .yml or .yaml as a file name, so when the line names its
+// repository a file carries a target, for a caller that can read the
+// workflow's name.
+func (c *classifier) workflowName(w arg, r ghReading, argvW []string, sc *scope, via string) {
 	if !w.literal || w.glob {
 		c.unresolved(ReasonNonLiteralWord, []Kind{ReleaseWorkflow}, argvW, sc, via)
 		return
@@ -382,10 +384,14 @@ func (c *classifier) workflowName(w arg, argvW []string, sc *scope, via string) 
 		c.addOp(Operation{Kind: ReleaseWorkflow, Argv: argvW, Dir: sc.dirOrEmpty(), Via: via})
 		return
 	}
-	if isWorkflowFile(w.val) {
-		return
+	var t *RunTarget
+	if isWorkflowFile(w.val) && repoSegment(w.val) {
+		if t = c.repoTarget(sc, r, ""); t != nil {
+			t.Workflow = w.val
+		}
 	}
-	c.unresolved(ReasonUnlistedWorkflow, []Kind{ReleaseWorkflow}, argvW, sc, via)
+	c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
+		Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})
 }
 
 func isWorkflowFile(name string) bool {
@@ -408,13 +414,21 @@ func (o Options) IsReleaseWorkflow(name string) bool {
 	return releaseWorkflowIn(set, name)
 }
 
+// releaseWorkflowIn matches a workflow word, file path or display name
+// against the list. A list entry or a name written as a path matches by its
+// file's base name, and a run's path that names its ref
+// (.github/workflows/x.yml@refs/heads/main) by the file before the @.
 func releaseWorkflowIn(set map[string]bool, name string) bool {
 	n := strings.ToLower(name)
+	if i := strings.Index(n, "@"); i > 0 && strings.Contains(n[:i], "/") {
+		n = n[:i]
+	}
 	if set[n] || set[path.Base(n)] {
 		return true
 	}
 	for w := range set {
-		if strings.TrimSuffix(strings.TrimSuffix(w, ".yml"), ".yaml") == n {
+		b := path.Base(w)
+		if b == n || b == path.Base(n) || strings.TrimSuffix(strings.TrimSuffix(b, ".yml"), ".yaml") == n {
 			return true
 		}
 	}
@@ -422,13 +436,27 @@ func releaseWorkflowIn(set map[string]bool, name string) bool {
 }
 
 // runTarget is the run (or job) a re-run names, or nil when the line
-// doesn't name it exactly: an id that isn't literal digits, a repository
-// that isn't one literal OWNER/REPO or HOST/OWNER/REPO, a directory the walk
-// lost without a repository, a GH_ variable the line sets, or a line whose
-// commands can't be read for certain. repo, when not empty, is the
-// repository a REST path names; otherwise -R/--repo is read from r.
+// doesn't name it exactly: an id that isn't literal digits, or no
+// repository (see repoTarget).
 func (c *classifier) runTarget(sc *scope, id arg, job bool, r ghReading, repo string) *RunTarget {
-	if sc.broken || sc.lookupUnknown || !id.literal || id.glob || !allDigits(id.val, 20) {
+	if !id.literal || id.glob || !allDigits(id.val, 20) {
+		return nil
+	}
+	t := c.repoTarget(sc, r, repo)
+	if t != nil {
+		t.ID, t.Job = id.val, job
+	}
+	return t
+}
+
+// repoTarget is the repository a gh call acts on, or nil when the line
+// doesn't name it exactly: a repository that isn't one literal OWNER/REPO or
+// HOST/OWNER/REPO, a directory the walk lost without a repository, a GH_
+// variable the line sets, or a line whose commands can't be read for
+// certain. repo, when not empty, is the repository a REST path names;
+// otherwise -R/--repo is read from r.
+func (c *classifier) repoTarget(sc *scope, r ghReading, repo string) *RunTarget {
+	if sc.broken || sc.lookupUnknown {
 		return nil
 	}
 	for name := range sc.exported {
@@ -436,7 +464,7 @@ func (c *classifier) runTarget(sc *scope, id arg, job bool, r ghReading, repo st
 			return nil
 		}
 	}
-	t := &RunTarget{ID: id.val, Job: job}
+	t := &RunTarget{}
 	if repo == "" {
 		rs := r.flagsNamed("-R", "--repo")
 		if len(rs) > 1 {
@@ -474,12 +502,13 @@ func (c *classifier) runTarget(sc *scope, id arg, job bool, r ghReading, repo st
 	return t
 }
 
-// apiRunTarget is the run or job a REST re-run path names
+// apiTarget is the run, job or workflow file a REST path names
 // (repos/O/R/actions/runs/ID/rerun, .../rerun-failed-jobs,
-// .../actions/jobs/ID/rerun), or nil. {owner}/{repo} is the directory's
-// repository, as gh fills it in. A full URL names its host in a way the
-// path no longer shows, so it gets no target.
-func (c *classifier) apiRunTarget(r ghReading, ep arg, segs []string, sc *scope) *RunTarget {
+// .../actions/jobs/ID/rerun, .../actions/workflows/FILE/dispatches), or nil.
+// {owner}/{repo} is the directory's repository, as gh fills it in. A full
+// URL names its host in a way the path no longer shows, so it gets no
+// target.
+func (c *classifier) apiTarget(r ghReading, ep arg, segs []string, sc *scope) *RunTarget {
 	if strings.Contains(ep.val, "://") {
 		return nil
 	}
@@ -493,7 +522,17 @@ func (c *classifier) apiRunTarget(r ghReading, ep arg, segs []string, sc *scope)
 	if _, ok := r.flag("-R", "--repo"); ok {
 		return nil
 	}
-	t := c.runTarget(sc, arg{val: segs[5], literal: true}, segs[4] == "jobs", r, repo)
+	var t *RunTarget
+	if segs[4] == "workflows" {
+		if !isWorkflowFile(segs[5]) || !repoSegment(segs[5]) {
+			return nil
+		}
+		if t = c.repoTarget(sc, r, repo); t != nil {
+			t.Workflow = segs[5]
+		}
+	} else {
+		t = c.runTarget(sc, arg{val: segs[5], literal: true}, segs[4] == "jobs", r, repo)
+	}
 	if t == nil {
 		return nil
 	}
@@ -712,11 +751,12 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		}
 	case isRepo && n == 7 && at(3, "actions") && at(4, "workflows") && at(6, "dispatches"):
 		// The path takes a workflow id or file name: a file that isn't
-		// listed isn't a release workflow (see workflowName).
+		// listed carries a target, as workflowName's does.
 		if c.isReleaseWorkflow(segs[5]) {
 			op(ReleaseWorkflow)
-		} else if !isWorkflowFile(segs[5]) {
-			unres(ReasonUnlistedWorkflow, ReleaseWorkflow)
+		} else {
+			c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
+				Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: c.apiTarget(r, ep, segs, sc)})
 		}
 	case isRepo && n == 4 && at(3, "dispatches"):
 		unres(ReasonUnlistedWorkflow, ReleaseWorkflow)
@@ -724,7 +764,7 @@ func (c *classifier) ghAPI(r ghReading, argvW []string, sc *scope, via string) {
 		isRepo && n == 7 && at(3, "actions") && at(4, "jobs") && at(6, "rerun"):
 		var t *RunTarget
 		if n == 7 {
-			t = c.apiRunTarget(r, ep, segs, sc)
+			t = c.apiTarget(r, ep, segs, sc)
 		}
 		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{ReleaseWorkflow}, Reason: ReasonUnlistedWorkflow,
 			Argv: argvW, Dir: sc.dirOrEmpty(), Via: via, Run: t})

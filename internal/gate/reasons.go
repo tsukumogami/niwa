@@ -37,8 +37,8 @@ const (
 	// ReasonForgeTool: a tool on a forge server that matches no gated and
 	// no read entry.
 	ReasonForgeTool = "forge-tool"
-	// ReasonRunLookup: a re-run that names its run, whose workflow the
-	// gate tried to read from GitHub and couldn't.
+	// ReasonRunLookup: a re-run or dispatch that names its run or workflow
+	// file, whose workflow the gate tried to read from GitHub and couldn't.
 	ReasonRunLookup = "run-lookup"
 )
 
@@ -76,7 +76,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonSedExec:          "drop sed's e command",
 	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                 "use a tool the gate lists",
-	ReasonRunLookup:                 "re-run once gh can read the run from GitHub",
+	ReasonRunLookup:                 "retry once gh can read the workflow from GitHub",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is

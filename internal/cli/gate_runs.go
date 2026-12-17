@@ -13,17 +13,19 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// The gate reads a re-run's workflow from GitHub inside its own 1.5 s
-// watchdog: every lookup of one call shares gateRunLookupBudget, and a call
-// past gateRunLookupMax lookups isn't made. A lookup that can't finish in
-// time fails, and the re-run is decided as it was before the lookup existed.
+// The gate reads a re-run's or a dispatch's workflow from GitHub inside its
+// own 1.5 s watchdog: every lookup of one call shares gateRunLookupBudget,
+// and a gh call past gateRunLookupMax isn't made. A lookup that can't finish
+// in time fails, and the command is decided as it was before the lookup
+// existed.
 var (
 	gateRunLookupBudget = time.Second
-	gateRunLookupMax    = 4
+	gateRunLookupMax    = 6
 )
 
 // ghRunLookup returns a lookup that reads runs with the gh on PATH, the one
-// the command itself would run. It reads only: GET on a run or a job.
+// the command itself would run. It reads only: GET on a job, a run and a
+// workflow.
 func ghRunLookup() gate.RunLookup {
 	deadline := time.Now().Add(gateRunLookupBudget)
 	calls := 0
@@ -32,28 +34,44 @@ func ghRunLookup() gate.RunLookup {
 		ok   bool
 	}
 	seen := map[shellops.RunTarget]result{}
+	// read finds the workflow a target names and reads it. A run's own name
+	// is its run-name, which the workflow can set to anything, so the name
+	// that's matched is the workflow's, read from the workflow itself.
 	read := func(t shellops.RunTarget) (gate.RunInfo, bool) {
-		runID := t.ID
-		if t.Job {
-			var job struct {
-				RunID json.Number `json:"run_id"`
+		workflow := t.Workflow
+		if workflow == "" {
+			runID := t.ID
+			if t.Job {
+				var job struct {
+					RunID json.Number `json:"run_id"`
+				}
+				if !ghAPIGet(t, "actions/jobs/"+t.ID, &calls, deadline, &job) {
+					return gate.RunInfo{}, false
+				}
+				runID = job.RunID.String()
+				if !allDigitsID(runID) {
+					return gate.RunInfo{}, false
+				}
 			}
-			if !ghAPIGet(t, "actions/jobs/"+t.ID, &calls, deadline, &job) {
+			var run struct {
+				WorkflowID json.Number `json:"workflow_id"`
+			}
+			if !ghAPIGet(t, "actions/runs/"+runID, &calls, deadline, &run) {
 				return gate.RunInfo{}, false
 			}
-			runID = job.RunID.String()
-			if !allDigitsID(runID) {
+			workflow = run.WorkflowID.String()
+			if !allDigitsID(workflow) {
 				return gate.RunInfo{}, false
 			}
 		}
-		var run struct {
+		var wf struct {
 			Path string `json:"path"`
 			Name string `json:"name"`
 		}
-		if !ghAPIGet(t, "actions/runs/"+runID, &calls, deadline, &run) || run.Path == "" {
+		if !ghAPIGet(t, "actions/workflows/"+workflow, &calls, deadline, &wf) || wf.Path == "" {
 			return gate.RunInfo{}, false
 		}
-		return gate.RunInfo{Path: run.Path, Name: run.Name}, true
+		return gate.RunInfo{Path: wf.Path, Name: wf.Name}, true
 	}
 	return func(t shellops.RunTarget) (gate.RunInfo, bool) {
 		if r, ok := seen[t]; ok {
