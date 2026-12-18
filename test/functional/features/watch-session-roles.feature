@@ -326,12 +326,24 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     When I run "niwa sessions --json" from the workspace root
     Then the exit code is 0
     And the sessions JSON has 0 rows with session_role "none" and no review
+    And the sessions JSON has a pr-reviewer row for "acme/widget#1" with:
+      | dispatch_role | none |
     When the noted review's session is deleted from the Agent View
     And the noted review instance is aged past the backstop TTL
     And I run niwa reap from the workspace root
     Then the exit code is 0
     And the noted review instance still exists
     And the error output contains "it is the staged review for acme/widget#1"
+    When the noted review's session mapping is removed
+    And I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the noted review instance still exists
+    And the error output contains "it is the staged review for acme/widget#1"
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has 0 rows with session_role "none" and no review
+    And the sessions JSON has a pr-reviewer row for "acme/widget#1" with:
+      | dispatch_role | none |
 
   @critical
   Scenario: the reap keeps a review instance when its staged record can't be read or is gone
@@ -372,3 +384,6 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     Then the exit code is 0
     And the noted review instance still exists
     And the error output contains "but no staged review record names that session"
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has 0 rows with session_role "none" and no review

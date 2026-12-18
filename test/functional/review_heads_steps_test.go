@@ -37,6 +37,7 @@ func registerReviewHeadSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the noted review's session mapping is replaced by a hook mapping$`, theNotedReviewsMappingIsAHookMapping)
 	ctx.Step(`^the noted review's staged record is replaced with garbage$`, theNotedReviewsStagedRecordIsGarbage)
 	ctx.Step(`^the noted review's staged record file is removed$`, theNotedReviewsStagedRecordFileIsRemoved)
+	ctx.Step(`^the noted review's session mapping is removed$`, theNotedReviewsMappingIsRemoved)
 	ctx.Step(`^I pipe a SessionStart hook for the noted review's session$`, iPipeSessionStartForNotedReview)
 	ctx.Step(`^the noted review's review-head record is replaced with garbage$`, theReviewHeadRecordIsGarbage)
 	ctx.Step(`^the workspace's review-heads path is a regular file$`, theReviewHeadsPathIsAFile)
@@ -281,6 +282,14 @@ func theNotedReviewsMappingIsAHookMapping(ctx context.Context) error {
 		"ephemeral": true, "created": time.Now().UTC().Format(time.RFC3339),
 	})
 	return os.WriteFile(notedReviewMappingPath(s, n), doc, 0o600)
+}
+
+func theNotedReviewsMappingIsRemoved(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	return os.Remove(notedReviewMappingPath(s, n))
 }
 
 func theNotedReviewsStagedRecordIsGarbage(ctx context.Context) error {
