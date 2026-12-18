@@ -235,8 +235,10 @@ func TestReviewFactsApply(t *testing.T) {
 		head      string
 		draft     string // "" for none
 		draftTime time.Time
-		job       string // idle, busy or none
-		kotoOK    bool
+		// unreadable leaves the draft on disk with no read permission.
+		unreadable bool
+		job        string // idle, busy or none
+		kotoOK     bool
 		// want
 		drafted, headCommit, need, reason string
 		state                             string
@@ -332,6 +334,16 @@ func TestReviewFactsApply(t *testing.T) {
 			drafted: reviewRowHeadA, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateStale,
 		},
 		{
+			name: "a draft that can't be read, no newer than the delivery: drafted stays, row stale",
+			mutate: func(r *watch.StagedRecord) {
+				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
+				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
+				r.DeliveredDraftDigest = digestOf("LGTM")
+			},
+			draft: "LGTM", draftTime: before, unreadable: true, job: "idle",
+			drafted: reviewRowHeadA, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateStale,
+		},
+		{
 			name: "resumed turn still running: drafted stays",
 			mutate: func(r *watch.StagedRecord) {
 				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
@@ -351,7 +363,18 @@ func TestReviewFactsApply(t *testing.T) {
 				tc.mutate(&rec)
 			}
 			if tc.draft != "" || !tc.draftTime.IsZero() {
-				writeReviewDraft(t, inst, tc.draft, tc.draftTime)
+				path := writeReviewDraft(t, inst, tc.draft, tc.draftTime)
+				if tc.unreadable {
+					if os.Geteuid() == 0 {
+						t.Skip("root reads a file with no read permission")
+					}
+					if err := os.Chmod(path, 0); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chtimes(path, tc.draftTime, tc.draftTime); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			switch tc.job {
 			case "idle":
@@ -441,7 +464,7 @@ func TestStampDeliveryFillsTitle(t *testing.T) {
 	const newHead = "2222222222222222222222222222222222222222"
 	rec := watch.StagedRecord{Owner: "acme", Repo: "widget", Number: 7, DispatchedSHA: oldHead}
 	now := time.Date(2026, 12, 2, 3, 4, 5, 6, time.UTC)
-	stampDelivery(&rec, newHead, "New \x1b]0;evil\x07title", now)
+	stampDelivery(&rec, newHead, "New \x1b]0;evil\x07title", now, "")
 	if rec.Title != "New title" {
 		t.Fatalf("title = %q", rec.Title)
 	}
@@ -459,20 +482,43 @@ func TestStampDeliveryFillsTitle(t *testing.T) {
 	}
 
 	if rec.DeliveredDraftDigest != "" {
-		t.Fatalf("delivered draft digest = %q with no draft on disk", rec.DeliveredDraftDigest)
+		t.Fatalf("delivered draft digest = %q, want the empty one it was given", rec.DeliveredDraftDigest)
 	}
 
 	// A record that already keeps its drafted commit keeps it, and the
-	// delivery keeps the digest of the draft it found.
-	inst := t.TempDir()
-	writeReviewDraft(t, inst, "LGTM", now)
-	kept := watch.StagedRecord{InstancePath: inst, DispatchedSHA: oldHead, DraftedCommit: "3333333333333333333333333333333333333333"}
-	stampDelivery(&kept, newHead, "t", now)
+	// delivery keeps the digest it was given.
+	kept := watch.StagedRecord{DispatchedSHA: oldHead, DraftedCommit: "3333333333333333333333333333333333333333"}
+	stampDelivery(&kept, newHead, "t", now, digestOf("LGTM"))
 	if kept.DraftedCommit != "3333333333333333333333333333333333333333" {
 		t.Fatalf("drafted = %q, want it kept", kept.DraftedCommit)
 	}
 	if kept.DeliveredDraftDigest != digestOf("LGTM") {
-		t.Fatalf("delivered draft digest = %q, want the draft's", kept.DeliveredDraftDigest)
+		t.Fatalf("delivered draft digest = %q, want the one given", kept.DeliveredDraftDigest)
+	}
+}
+
+// TestDeliveryReadBeforeTheWake: the delivery records the draft as it stood
+// before the wake, so a resumed turn that rewrites the draft in the same
+// second, before the record is written, still moves the drafted commit.
+func TestDeliveryReadBeforeTheWake(t *testing.T) {
+	jobsDir, inst := t.TempDir(), t.TempDir()
+	stubReviewKoto(t, true)
+	stubReviewListing(t, &removal.Listing{Err: os.ErrInvalid})
+	writeIdleJob(t, jobsDir, inst)
+	at := time.Date(2026, 12, 2, 3, 4, 5, 0, time.UTC)
+	rec := reviewRowRecord(inst)
+	writeReviewDraft(t, inst, "LGTM", at.Add(-time.Hour))
+
+	// The continuation's last read before the wake.
+	before := reviewDraftDigest(rec)
+	// The resumed turn drafts before the delivery is recorded, with a
+	// timestamp in the same instant.
+	writeReviewDraft(t, inst, "LGTM, and the new commit too", at)
+	stampDelivery(&rec, reviewRowHeadB, "Fix the widget", at, before)
+
+	got := newReviewFactsPass(context.Background(), t.TempDir(), jobsDir).apply(rec, "")
+	if got.DraftedCommit != reviewRowHeadB || watch.ReviewRowState(got) != watch.StateFresh {
+		t.Fatalf("drafted %q state %q, want the new head and fresh", got.DraftedCommit, watch.ReviewRowState(got))
 	}
 }
 
@@ -695,7 +741,7 @@ func TestSessionsReviewRowIgnoresInstanceFiles(t *testing.T) {
 		}
 		r := reviews[0]
 		if r.SessionRole != clidoc.SessionRolePRReviewer || r.DispatchRole != clidoc.DispatchRoleNone ||
-			r.Review.Title != title || r.Review.HeadCommit != head ||
+			r.Review.Title != title || r.Review.HeadCommit != head || r.Review.DraftedCommit != reviewRowHeadA ||
 			r.Mode == nil || r.Mode.Value != watch.ModeAuto || r.Mode.SetBy != clidoc.ModeSetByWatch {
 			t.Fatalf("%s: row read the instance's files: role %q dispatch_role %q review %+v mode %+v",
 				stage, r.SessionRole, r.DispatchRole, *r.Review, r.Mode)
@@ -704,12 +750,14 @@ func TestSessionsReviewRowIgnoresInstanceFiles(t *testing.T) {
 	check("staged", "Fix the widget", reviewRowHeadA)
 
 	// A pass resumes the review on new commits: the continuation stamps its
-	// delivery, the pass brings the facts up to date and saves the record.
+	// delivery, the pass brings the facts up to date and saves the record. The
+	// draft is the one the delivery read, so the drafted commit stays at the
+	// staged head whatever the rewritten files claim.
 	rec, err := watch.LoadStagedRecord(root, rec.Handle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stampDelivery(&rec, reviewRowHeadB, "Fix the widget, again", time.Now())
+	stampDelivery(&rec, reviewRowHeadB, "Fix the widget, again", time.Now(), reviewDraftDigest(rec))
 	jobsDir := t.TempDir()
 	writeIdleJob(t, jobsDir, inst)
 	rec = newReviewFactsPass(context.Background(), root, jobsDir).apply(rec, reviewRowHeadB)

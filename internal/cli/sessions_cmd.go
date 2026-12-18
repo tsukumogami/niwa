@@ -274,10 +274,10 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 	reviewIDs := map[string]bool{}
 	reviewInstances := map[string]bool{}
 	for _, rec := range reviews {
-		if rec.SessionID != "" {
+		if workspace.ValidSessionID(rec.SessionID) {
 			reviewIDs[rec.SessionID] = true
-		}
-		if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
+		} else if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
+			// A review with no session id is matched by its instance instead.
 			reviewInstances[filepath.Clean(rec.InstancePath)] = true
 		}
 	}

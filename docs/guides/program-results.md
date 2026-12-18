@@ -828,9 +828,10 @@ a warning goes to standard error, and the other workspaces are still listed
 with exit code 0.
 
 A review row comes from the staged record under `.niwa/watch/` that only the
-watch pass writes, never from a session record: a session record `niwa watch`
-wrote, and one with no origin naming a review's session id, is no row of its
-own, so a review lists once. Its `dispatch_role` is `none` and its `exists` is
+watch pass writes, never from a session record: a session record with no
+origin that names a review's session id, or, for a review staged with no
+session id, the review's instance, is no row of its own, so a review lists
+once. Its `dispatch_role` is `none` and its `exists` is
 read from its session id, `unknown` when it has none. The watch pass, not the
 listing, writes `head_commit`, `drafted_commit` and `need`; the listing reads
 the record and looks at the draft file without following a link, and makes no

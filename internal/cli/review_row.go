@@ -232,21 +232,23 @@ func setReviewNeed(rec *watch.StagedRecord, need, reason string) {
 // on has no delivery to be after.
 //
 // The test is the draft's bytes, not its modification time: the delivery
-// recorded the digest of the draft it found (DeliveredDraftDigest, "" when
-// there was none), and a draft whose bytes hash differently was written
-// since. That holds on a filesystem whose timestamps are coarser than the time
-// between the delivery and the rewrite, and it never takes an old draft the
-// resumed turn left alone for a new one. One case is left to the clock: a
-// resumed turn that rewrites the draft with the very same bytes changes no
-// digest, so a modification time strictly after the delivery counts too. If
-// the clock can't tell either (same bytes, same second), the review keeps
-// reading stale, the safe side: it never reads fresh on a draft nobody can
-// show was written for the new head.
+// recorded the digest of the draft as it stood just before the wake
+// (DeliveredDraftDigest, "" when there was none), and a draft whose bytes
+// hash, and hash differently, was written since. That holds on a filesystem
+// whose timestamps are coarser than the time between the delivery and the
+// rewrite, and it never takes an old draft the resumed turn left alone for a
+// new one. A draft that can't be hashed now (it can't be read) proves
+// nothing, so it falls to the clock like identical bytes do: a resumed turn
+// that rewrites the draft with the very same bytes changes no digest, so a
+// modification time strictly after the delivery counts too. If the clock
+// can't tell either (same bytes, same second), the review keeps reading
+// stale, the safe side: it never reads fresh on a draft nobody can show was
+// written for the new head.
 func draftWrittenSinceDelivery(rec watch.StagedRecord, draft reviewDraftInfo) bool {
 	if rec.DeliveredAt == "" {
 		return true
 	}
-	if reviewDraftDigest(rec) != rec.DeliveredDraftDigest {
+	if d := reviewDraftDigest(rec); d != "" && d != rec.DeliveredDraftDigest {
 		return true
 	}
 	t, err := time.Parse(time.RFC3339Nano, rec.DeliveredAt)
@@ -256,23 +258,25 @@ func draftWrittenSinceDelivery(rec watch.StagedRecord, draft reviewDraftInfo) bo
 	return draft.ModTime.After(t)
 }
 
-// stampDelivery records that a continuation delivered its prompt for head
-// now: the review's dispatched and head commits move to head, the title is
-// refreshed from the context the wake fetched, and the delivery time and the
-// digest of the draft on disk at that moment are kept, so a later pass can
-// tell the resumed turn's draft from the one it was given.
+// stampDelivery records that a continuation delivered its prompt for head:
+// the review's dispatched and head commits move to head, the title is
+// refreshed from the context the wake fetched, and at and draftDigest are
+// kept as the delivery's time and draft. The caller reads both just before
+// the wake (draftDigest is reviewDraftDigest's answer then), so a resumed turn
+// that drafts before this record is written still reads as a new draft, and a
+// later pass can tell the resumed turn's draft from the one it was given.
 // The drafted commit stays where the last finished turn left it; a record
 // from before review facts were kept has none, so it is pinned to the head
 // the review was dispatched on, and the row reads stale until the resumed
 // turn finishes a draft.
-func stampDelivery(rec *watch.StagedRecord, head, title string, now time.Time) {
+func stampDelivery(rec *watch.StagedRecord, head, title string, at time.Time, draftDigest string) {
 	if rec.DraftedCommit == "" {
 		rec.DraftedCommit = rec.DispatchedSHA
 	}
 	rec.DispatchedSHA = head
 	rec.HeadCommit = head
-	rec.DeliveredAt = now.UTC().Format(time.RFC3339Nano)
-	rec.DeliveredDraftDigest = reviewDraftDigest(*rec)
+	rec.DeliveredAt = at.UTC().Format(time.RFC3339Nano)
+	rec.DeliveredDraftDigest = draftDigest
 	rec.Title = watch.CleanTitle(title)
 }
 
