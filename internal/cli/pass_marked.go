@@ -371,8 +371,8 @@ func (a *passActor) removeMarkedSessions(chosen []claudeSessionRow) (int, *remov
 }
 
 // recordDisagreement records d against the unit's mark and returns it with
-// its time. It runs only once the instance is back at its own path: the
-// ledger is matched with the instance there. A ledger that can't be written
+// its time. The ledger record is matched by the instance's path, and is
+// skipped when the directory is already gone. A ledger that can't be written
 // leaves the ledger as it was; the kept line still names the step.
 func (a *passActor) recordDisagreement(instancePath string, d removal.Disagreement) *removal.Disagreement {
 	d.At = time.Now().UTC()

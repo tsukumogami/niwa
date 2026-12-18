@@ -1362,7 +1362,7 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 			cleanupRecordInstance:   cleanupNotAttempted,
 			cleanupRecordSession:    cleanupNotAttempted,
 		}, false, 1},
-		{"the instance", failInstanceRemovalAtSecondListing, map[string]string{
+		{"the instance", failInstanceRemovalAtThirdListing, map[string]string{
 			cleanupRecordAgentEntry: cleanupRemoved,
 			cleanupRecordInstance:   cleanupFailed,
 			cleanupRecordSession:    cleanupNotAttempted,
@@ -1416,10 +1416,10 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 	}
 }
 
-// failInstanceRemovalAtSecondListing makes the instance stop being one at
+// failInstanceRemovalAtThirdListing makes the instance stop being one at
 // the process listing the re-read after the flip makes, before claude rm, so
 // its removal fails.
-func failInstanceRemovalAtSecondListing(t *testing.T, f *cleanupFixture) {
+func failInstanceRemovalAtThirdListing(t *testing.T, f *cleanupFixture) {
 	f.procs = func(n int) *removal.Listing {
 		if n == 3 {
 			if err := os.Remove(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
@@ -1446,7 +1446,7 @@ func TestCleanupIncompleteListsTheDiscardedWork(t *testing.T) {
 		setup func(t *testing.T, f *cleanupFixture)
 		want  map[string]string
 	}{
-		{"the instance removal fails", failInstanceRemovalAtSecondListing, map[string]string{
+		{"the instance removal fails", failInstanceRemovalAtThirdListing, map[string]string{
 			cleanupRecordAgentEntry: cleanupRemoved,
 			cleanupRecordInstance:   cleanupFailed,
 			cleanupRecordSession:    cleanupNotAttempted,
@@ -1499,7 +1499,7 @@ func TestCleanupIncompleteNamesTheDiscardedWorkWithoutJSON(t *testing.T) {
 		{"the session record fails", func(t *testing.T, f *cleanupFixture) {
 			appendOnReapConfig(t, f.root, `command = "exit 1"`)
 		}, cleanupVerbDiscarded},
-		{"the instance removal fails", failInstanceRemovalAtSecondListing, cleanupVerbMaybeGone},
+		{"the instance removal fails", failInstanceRemovalAtThirdListing, cleanupVerbMaybeGone},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1717,7 +1717,7 @@ func TestCleanupIncompleteReportsAnAgentEntryAlreadyGone(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.jobs, tgtAlpha.sessionID[:8])); err != nil {
 		t.Fatal(err)
 	}
-	failInstanceRemovalAtSecondListing(t, f)
+	failInstanceRemovalAtThirdListing(t, f)
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	_, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, cleanupIncomplete)
