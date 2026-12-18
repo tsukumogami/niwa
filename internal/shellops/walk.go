@@ -657,8 +657,10 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		c.zsh = zsh
 		if depth == 0 && via == "" {
 			// The line itself, not text a command runs: its first call
-			// may be First.
-			if call := firstCall(f); call != nil {
+			// may be First. A line holding a carriage return has none:
+			// the shells split and print it in ways the reading doesn't
+			// mirror, so a role never lifts it.
+			if call := firstCall(f); call != nil && !strings.Contains(text, "\r") {
 				if c.firstCalls == nil {
 					c.firstCalls = map[*syntax.CallExpr]bool{}
 				}
@@ -2478,7 +2480,7 @@ func firstCall(f *syntax.File) *syntax.CallExpr {
 		}
 		switch cmd := s.Cmd.(type) {
 		case *syntax.CallExpr:
-			if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 {
+			if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 || equalsWord(cmd.Args[0]) {
 				return nil
 			}
 			return cmd
@@ -2488,6 +2490,17 @@ func firstCall(f *syntax.File) *syntax.CallExpr {
 			return nil
 		}
 	}
+}
+
+// equalsWord reports whether w opens with a literal "=", zsh's =cmd, which
+// zsh replaces with the path it finds cmd at: the word as typed is not the
+// bare name a role entry names.
+func equalsWord(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) == 0 {
+		return false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	return ok && strings.HasPrefix(lit.Value, "=")
 }
 
 // plainWord reports whether w, when present, expands nothing: it is made
