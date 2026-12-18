@@ -428,3 +428,43 @@ func CouldBeGated(res shellops.Result, tool string) bool {
 	}
 	return false
 }
+
+// NiwaDiagnostic reports whether a Bash or Monitor command, classified as
+// CouldBeGated classifies it, only asks niwa why the gate decides as it
+// does: its first simple command is `niwa version` or `niwa gate explain
+// ...`, run with nothing before it, no assignment prefix and every word
+// literal, named as the bare word niwa or as niwaBin (the niwa the gate
+// itself resolves), and every other command in the line is one
+// CouldBeGated would let through (a filter such as jq or head). The line
+// holds no operation and no ref. The caller still fails a line that writes.
+// Neither niwa command changes anything, so a policy that can't load lets
+// them through: they are how a session blocked by that policy reads why.
+func NiwaDiagnostic(res shellops.Result, niwaBin string) bool {
+	if len(res.Operations) > 0 || len(res.Refs) > 0 || len(res.Commands) == 0 {
+		return false
+	}
+	c := res.Commands[0]
+	if !c.First || c.Via != "" || len(c.Assigns) > 0 || len(c.Argv) < 2 {
+		return false
+	}
+	for _, w := range c.Argv {
+		if w == shellops.NonLiteral {
+			return false
+		}
+	}
+	for _, p := range c.Patterns {
+		if p != "" {
+			return false
+		}
+	}
+	if c.Argv[0] != "niwa" && (niwaBin == "" || c.Argv[0] != niwaBin) {
+		return false
+	}
+	switch {
+	case c.Argv[1] == "version":
+	case len(c.Argv) >= 3 && c.Argv[1] == "gate" && c.Argv[2] == "explain":
+	default:
+		return false
+	}
+	return !CouldBeGated(shellops.Result{Commands: res.Commands[1:]}, "Bash")
+}

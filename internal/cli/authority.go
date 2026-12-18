@@ -111,7 +111,7 @@ func loadPolicyLayers(dir string) (policyLayers, error) {
 	if err != nil {
 		return policyLayers{}, fmt.Errorf("not inside a niwa workspace: %w", err)
 	}
-	result, err := config.Load(configPath)
+	result, err := config.LoadForPolicy(configPath)
 	if err != nil {
 		return policyLayers{}, fmt.Errorf("loading %s: %w", configPath, err)
 	}
