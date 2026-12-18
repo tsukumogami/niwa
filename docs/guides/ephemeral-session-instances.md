@@ -1229,6 +1229,17 @@ no failure against the record. A session that started working again gets no
 run, and its line says why. The command's own output and warnings go to
 standard error, as a reap's do.
 
+The runs are made while retire holds the instance's lock, so a retire on a kept
+unit can take up to the on-reap command's timeout for each session, within the
+step's 30-second budget, before it lets the lock go.
+
+The second run isn't always a no-op. If someone resumes a retired session
+under the same session id before the instance is removed, koto opens a
+successor to the closed anchor, and a repeat `koto session anchor close` for
+the same key doesn't reach that successor, so it stays open and the session's
+questions keep reading as raised by a running session. Don't resume a session
+you've retired; dispatch the follow-up work instead.
+
 When the over command's last answer for the unit was not over, retire refuses
 with `not-over` unless `--override-not-over` is given. Only a person may
 override: an agent is refused with `session-context` before any code is asked
@@ -1403,7 +1414,8 @@ instance may already be gone), in its own process group, with stdin at
 - `NIWA_INSTANCE_PATH`, the instance the session ran in, by its original
   path: a record of where the instance was, not a directory to work in. A
   reap runs the command after the instance is removed, so the path names its
-  former location;
+  former location. For the run `niwa retire` makes on a kept unit, the
+  instance still exists there;
 - each name in `env` that is set in niwa's environment;
 - each name in `secrets` that resolves (see "Secrets for the removal commands"
   below).

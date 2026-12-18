@@ -399,8 +399,9 @@ type retireEnd struct {
 // The mapping is left as it is: the instance and its session are still
 // there, and the reap that later removes them settles the mapping, running
 // the command a second time. Liveness is read again first, under the lock
-// retire holds, so a session that started working again during the removal
-// steps gets no run. Nothing is run, and nothing returned, when the workspace
+// retire holds and over the same mappings the runs are made for, so a
+// session that started working again during the removal steps, or a mapping
+// written since, gets no unchecked run. Nothing is run, and nothing returned, when the workspace
 // declares no command.
 func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
 	step := newOnReapStep(root, reapStderr)
@@ -422,7 +423,7 @@ func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
 		}
 		return ends
 	}
-	switch live, reason := stoppedLiveness(root, t, jobsDir, time.Now()); live {
+	switch live, reason := stoppedLivenessOf(root, t, mappings, jobsDir, time.Now()); live {
 	case removal.LivenessLive:
 		return notRun(reason)
 	case removal.LivenessUnreadable:

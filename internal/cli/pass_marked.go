@@ -144,6 +144,13 @@ func stoppedLiveness(workspaceRoot string, t reapTarget, jobsDir string, at time
 	if err != nil {
 		return removal.LivenessUnreadable, "the session store can't be read again: " + err.Error()
 	}
+	return stoppedLivenessOf(workspaceRoot, t, mappings, jobsDir, at)
+}
+
+// stoppedLivenessOf is stoppedLiveness over mappings, a session store the
+// caller read, so a caller that acts on each mapped session judges exactly
+// the sessions it acts on.
+func stoppedLivenessOf(workspaceRoot string, t reapTarget, mappings []workspace.SessionMapping, jobsDir string, at time.Time) (removal.Liveness, string) {
 	var stopped []string
 	for _, m := range mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)] {
 		switch v, reason := sessionState(m.Agent, m.SessionID, jobsDir, t.InstancePath, at); v {
