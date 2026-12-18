@@ -582,15 +582,6 @@ func onReapOrderConfig(t *testing.T, root, sid, log, flag string) {
 		flag, mapping, log))
 }
 
-func readLog(t *testing.T, p string) string {
-	t.Helper()
-	b, err := os.ReadFile(p)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 // On destroy the directory goes first, the on-reap command next with the
 // instance's original path, the mapping's deletion last. A failing command
 // keeps the mapping, and a later reap runs it and deletes the mapping.
