@@ -470,6 +470,7 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		// The workspace's answering commands (answers.go), asked only
 		// about a session the table would get moving.
 		Answers:       answers.decide,
+		Mode:          answers.mode,
 		AnswersActive: answers.active,
 		PassBegin:     answers.begin,
 		PassEnd:       answers.end,

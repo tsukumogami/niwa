@@ -128,6 +128,10 @@ type DecisionLine struct {
 	// who holds the session. Both are additive.
 	Basis  string `json:"basis,omitempty"`
 	Holder string `json:"holder,omitempty"`
+	// ModeSource is where the mode came from, only where the workspace's
+	// mode command has final_say: workspace when its answer decided, niwa
+	// when niwa's own record did. Additive.
+	ModeSource string `json:"mode_source,omitempty"`
 	// Parent, Message, Identities, Owners and Ancestor belong to an idle
 	// worker's line (orphan.go): the parent niwa's lineage names, the name
 	// of the message a would-send would carry, the questions the workspace's

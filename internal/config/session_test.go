@@ -448,6 +448,24 @@ timeout = "8s"
 	}
 }
 
+// TestSessionAnswersFinalSay: final_say decodes on the mode table and is
+// refused, naming the key, on any other.
+func TestSessionAnswersFinalSay(t *testing.T) {
+	result, err := Parse([]byte(sessionConfigWith("[session.answers.mode]\ncommand = \"m\"\nfinal_say = true\n")))
+	if err != nil {
+		t.Fatalf("final_say on mode refused: %v", err)
+	}
+	if !result.Config.Session.Answers.Mode.FinalSay {
+		t.Error("final_say didn't decode")
+	}
+	for _, key := range []string{"leave_standing", "reason_gone", "question_owner"} {
+		_, err := Parse([]byte(sessionConfigWith(fmt.Sprintf("[session.answers.%s]\ncommand = \"x\"\nfinal_say = true\n", key))))
+		if err == nil || !strings.Contains(err.Error(), "session.answers."+key+".final_say") {
+			t.Errorf("%s: err = %v, want a refusal naming final_say", key, err)
+		}
+	}
+}
+
 // TestBeforeRemoveEnvRefusalNamesTheField: a refused name in
 // [session.before_remove] env is reported under that table's field.
 func TestBeforeRemoveEnvRefusalNamesTheField(t *testing.T) {

@@ -11,10 +11,11 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
-// The mode question: [session.answers.mode], asked before niwa's own mode row
-// wherever niwa reads a session's mode for a decision, the observer's dialog
-// handling (the pass and an act's re-checks) and the removal rule's keep
-// check. With no mode command configured nothing here runs, and niwa's own
+// The mode question: [session.answers.mode]. The removal rule's keep check
+// reads its answer as the session's mode. For the observer's dialog handling
+// it is asked by the answer gate after the table and can only hold a session
+// back, unless the table sets final_say: then it is asked before niwa's own
+// mode row (the pass and an act's re-checks) and its answer is the mode. With no mode command configured nothing here runs, and niwa's own
 // record decides as it always has.
 //
 // The request carries niwa's own mode record and the latest person activity
@@ -126,6 +127,22 @@ func modeLabel(p *string) bool {
 	return true
 }
 
+// modeFailReason is the mode question's reason word for a run that settled
+// nothing: the gate's leave words become the mode's can't tell words, since a
+// mode command that can't answer leaves niwa unable to tell the mode. The
+// cant-tell words (an unreadable answer) stay as they are.
+func modeFailReason(why observe.DecisionReason) observe.DecisionReason {
+	switch why {
+	case observe.WhyAnswerFailed:
+		return observe.WhyModeAnswerFailed
+	case observe.WhyAnswerTimeout:
+		return observe.WhyModeAnswerTimeout
+	case observe.WhyAnswerUndecided:
+		return observe.WhyModeAnswerUndecided
+	}
+	return why
+}
+
 // mode asks m's workspace's mode command about its session, standing on d
 // (nil for the removal rule), and returns its answer. own reads niwa's own
 // mode fact and activity for the request; it is called only when a command
@@ -134,13 +151,20 @@ func modeLabel(p *string) bool {
 // configure one, so niwa can't tell: the answer is a can't tell
 // (answers-config-unreadable), which a removal keeps as could-not-check.
 func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clidoc.ModeFact, clidoc.Activity)) observe.ModeAnswer {
-	a, _ := g.modeVerdict(m, d, own)
+	a, _ := g.modeVerdict(m, d, time.Now(), own)
 	return a
 }
 
-// modeVerdict is mode, with the verdict the run left: on a run that settled
-// nothing it holds the leave that says why, as any question's does.
-func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, own func() (clidoc.ModeFact, clidoc.Activity)) (observe.ModeAnswer, observe.AnswerVerdict) {
+// modeVerdict is mode as of now, with the verdict the run left: on a run
+// that settled nothing it holds the leave that says why, as any question's
+// does, and the answer's Fail is the same word.
+//
+// Under final_say it also applies niwa's own record: an answer whose basis
+// isn't hand gives way to a record a person or agent set by hand (HandKept),
+// an auto answer must give since, and AutoSince is when the mode last turned
+// auto (the answer's since, a future one read as now, or the time on niwa's
+// own record when niwa's record decides).
+func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.Time, own func() (clidoc.ModeFact, clidoc.Activity)) (observe.ModeAnswer, observe.AnswerVerdict) {
 	var v observe.AnswerVerdict
 	l := g.load(m.WorkspaceRoot)
 	if l.err != nil {
@@ -167,13 +191,51 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, own func()
 		mr.Record, mr.RecordUnreadable = modeRecordFor(fact)
 		return mr
 	}, callID)
-	out := observe.ModeAnswer{Configured: true, Command: answerCommandName(c), Answers: v.Answers}
+	out := observe.ModeAnswer{Configured: true, FinalSay: c.FinalSay, Command: answerCommandName(c), Answers: v.Answers}
 	if !ok {
 		out.Fail, out.Detail = v.Reason, v.Detail
 		return out, v
 	}
 	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)
+	if !c.FinalSay {
+		return out, v
+	}
+	if out.Mode == observe.ModeAuto && a.Since == nil {
+		out.Fail, out.Detail = observe.WhyAnswerUnreadable, "an auto answer gives no since, which a mode command with final_say must"
+		return out, v
+	}
+	if out.Mode != observe.ModeOwnRecord && handSetFact(fact) && out.Basis != observe.ModeBasisHand {
+		out.HandKept = true
+	}
+	switch {
+	case out.Decides() && out.Mode == observe.ModeAuto:
+		out.AutoSince = notAfter(modeSince(*a.Since), now)
+	case !out.Decides() && !fact.Unreadable && fact.Value == observe.ModeAuto:
+		if at, err := time.Parse(time.RFC3339, fact.SetAt); err == nil {
+			out.AutoSince = notAfter(at, now)
+		}
+	}
 	return out, v
+}
+
+// modeSince parses an answer's since, already checked to be RFC 3339.
+func modeSince(s string) time.Time {
+	at, _ := time.Parse(time.RFC3339, s)
+	return at
+}
+
+// notAfter is at, or now when at is later: a time in the future reads as now.
+func notAfter(at, now time.Time) time.Time {
+	if at.After(now) {
+		return now.UTC()
+	}
+	return at.UTC()
+}
+
+// handSetFact reports whether niwa's own mode record was set by hand: a
+// person or an agent changed it after launch (origin hand in the request).
+func handSetFact(f clidoc.ModeFact) bool {
+	return !f.Unreadable && f.Value != "" && (f.SetBy == clidoc.ModeSetByPerson || f.SetBy == clidoc.ModeSetByAgent)
 }
 
 // modeOwnFacts reads niwa's own mode fact and activity for m's session as of
@@ -190,7 +252,59 @@ var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clido
 // sessionMode asks the gate's mode command about m's session standing on d,
 // with niwa's own facts read as of now.
 func (g *answerGate) sessionMode(m observe.Marker, d *observe.Dialog, now time.Time) observe.ModeAnswer {
-	return g.mode(m, d, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
+	a, _ := g.modeVerdict(m, d, now, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
+	return a
+}
+
+// finalSayMode is a mode answer as the observer's dialog handling asks it
+// before niwa's own mode row: only a mode command with final_say is asked
+// there, and its failures are can't tells (modeFailReason). A workspace whose
+// mode command has no final_say, or whose configuration can't be read,
+// answers not Configured, so the answer gate asks after the table, as
+// before.
+func (g *answerGate) finalSayMode(m observe.Marker, d *observe.Dialog, now time.Time) observe.ModeAnswer {
+	if l := g.load(m.WorkspaceRoot); l.err != nil || !l.cfg.Mode.Configured() || !l.cfg.Mode.FinalSay {
+		return observe.ModeAnswer{}
+	}
+	a := g.sessionMode(m, d, now)
+	a.Fail = modeFailReason(a.Fail)
+	return a
+}
+
+// mode is Config.Mode: the pass's gate asks a mode command with final_say
+// on the pass's budget, once for each session the pass decides about on a
+// dialog.
+func (a *observerAnswers) mode(m observe.Marker, d observe.Dialog, now time.Time) observe.ModeAnswer {
+	if a.gate == nil {
+		a.gate = newAnswerGate(a.home, answerPassBudget)
+	}
+	return a.gate.finalSayMode(m, &d, now)
+}
+
+// actMode asks the hook's gate the mode question about m's session, with its
+// dialog's first-seen time read from the gate's home's unstick store, where
+// the mode command has final_say. A workspace with no such command reads no
+// state and answers not Configured, and its mode command, if any, is asked by
+// the answer gate. A command that couldn't answer returns the refusal that
+// stops the act, and so does an answer saying the mode turned auto later
+// than the pass that decided the act read (mode-changed).
+func actMode(g *answerGate, m observe.Marker, req observe.UnstickRequest, now time.Time) (observe.ModeAnswer, error) {
+	if l := g.load(m.WorkspaceRoot); l.err != nil || !l.cfg.Mode.Configured() || !l.cfg.Mode.FinalSay {
+		return observe.ModeAnswer{}, nil
+	}
+	st, err := observe.ReadUnstickState(g.home, m.SessionID)
+	if err != nil {
+		return observe.ModeAnswer{}, &retaskHookRefusal{Reason: string(observe.WhyAttemptsUnreadable), Detail: "the session's kept state couldn't be read for the workspace's mode command"}
+	}
+	d := observe.DialogFor(req.Class, req.CallID, st.FirstSeen)
+	a := g.finalSayMode(m, &d, now)
+	if a.Fail != "" {
+		return a, &retaskHookRefusal{Reason: string(a.Fail), Detail: a.Detail, Answer: true, Question: observe.QuestionMode, Command: a.Command}
+	}
+	if a.AutoSince.After(st.AutoSince) {
+		return a, &retaskHookRefusal{Reason: string(observe.WhyModeChanged), Detail: "the session turned auto at " + a.AutoSince.Format(time.RFC3339) + ", after the decision", Answer: true, Question: observe.QuestionMode, Command: a.Command}
+	}
+	return a, nil
 }
 
 // removalModeAnswer is the removal rule's form of a mode answer, asked at at:

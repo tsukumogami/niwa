@@ -81,7 +81,8 @@ type AnswerVerdict struct {
 	Release  bool
 	Answers  []string
 	// Mode is the mode command's answer as the session's kept state
-	// records it, nil when no mode command was asked.
+	// records it, nil when the gate didn't ask the mode question (no mode
+	// command, or one with final_say, asked before the table instead).
 	Mode *ModeNote
 }
 
@@ -111,17 +112,28 @@ func (st *UnstickState) clearAnswers() {
 	st.CallID, st.AnswerHold, st.AnswerReleased = "", nil, nil
 }
 
-// ModeAnswer is what a workspace's mode command said about a session. The
-// removal rule reads it as the session's mode (package removal); a dialog's
-// answer gate reads it only to hold a session back. Configured false means
-// the session's workspace configures no mode command, and niwa's own record
-// stands exactly as before. With Fail set the command couldn't answer (a
-// non-zero exit, an answer that can't be read, a run past its time,
-// undecided, or a configuration that can't be read), and Fail is the reason.
+// ModeAnswer is what a workspace's mode command said about a session.
+// Configured false means the session's workspace configures no mode command,
+// and niwa's own record stands exactly as before. The removal rule reads the
+// answer as the session's mode (package removal). For a dialog, a mode table
+// without final_say is asked by the answer gate after the table, and can only
+// hold the session back. With FinalSay the command is asked before niwa's own
+// mode row, and its answer is the session's mode in both directions:
+// interactive leaves the session, auto lets the table go on even where niwa's
+// own record says interactive. With Fail set the command couldn't answer (a
+// non-zero exit, an answer that can't be read, a run past its time, or
+// undecided), and Fail is the reason: under FinalSay the decision is
+// cant-tell and the session is left as it is.
+//
 // Basis and Holder are the answer's optional fields: why it answered so, and
-// who holds the session. Answers are the question=word pairs read.
+// who holds the session. Answers are the question=word pairs read. HandKept
+// says niwa's own record was set by hand and the answer, whose basis isn't
+// hand, gives way to it. AutoSince is when the session's mode last turned
+// auto, under FinalSay only: the answer's since, or niwa's own record's time
+// when niwa's record decides; zero when the mode isn't auto.
 type ModeAnswer struct {
 	Configured bool
+	FinalSay   bool
 	Mode       string
 	Basis      string
 	Holder     string
@@ -129,6 +141,8 @@ type ModeAnswer struct {
 	Fail       DecisionReason
 	Detail     string
 	Answers    []string
+	HandKept   bool
+	AutoSince  time.Time
 }
 
 // The bases a mode answer can give that niwa reads itself. Any other basis is
@@ -149,11 +163,25 @@ const (
 // Only the mode question takes it.
 const ModeOwnRecord = "own-record"
 
-// Decides reports whether the answer gives a mode: a mode command
-// answered interactive or auto. An answer that deferred (own-record) or
-// couldn't be given doesn't, and neither does no command.
+// ModeBasisHand is the basis of an answer given because a person or agent set
+// the mode by hand in the command's backend. Only such an answer overrides a
+// niwa mode record set by hand.
+const ModeBasisHand = "hand"
+
+// The mode sources a decision line names under final_say (DecisionLine
+// ModeSource): the workspace's mode command decided the mode, or niwa's own
+// record did (own-record, or a record set by hand the answer gave way to).
+const (
+	ModeSourceWorkspace = "workspace"
+	ModeSourceNiwa      = "niwa"
+)
+
+// Decides reports whether the answer is the session's mode: a mode command
+// answered interactive or auto. An answer that deferred (own-record), gave way
+// to a record set by hand (HandKept) or couldn't be given doesn't, and neither
+// does no command.
 func (a ModeAnswer) Decides() bool {
-	return a.Configured && a.Fail == "" && a.Mode != ModeOwnRecord
+	return a.Configured && a.Fail == "" && a.Mode != ModeOwnRecord && !a.HandKept
 }
 
 // Note is the answer as the session's kept state records it, at at.
