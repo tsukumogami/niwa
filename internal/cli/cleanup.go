@@ -731,6 +731,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			workspace.WithForge(newDestroyForge(func() string { return env.GitHubToken(ctx) })),
 			workspace.WithRepositoryWalk(cleanupScanWalk(destroyScanWalk(env), worktrees.found)),
 			workspace.WithGitCommand(env.ScanCommand),
+			workspace.WithCaseTwins(removal.DropCaseTwins),
 			workspace.WithRemoteFetch(env.ScanFetch))
 		if err != nil {
 			return refuse(retaskStateUnknown, "the scan of instance %s couldn't finish", c.InstanceName)

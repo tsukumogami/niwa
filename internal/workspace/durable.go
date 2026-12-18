@@ -106,6 +106,9 @@ type scanConfig struct {
 	// included: nothing in the scan starts git any other way. It is the only
 	// field of its kind here.
 	git GitCommandFunc
+	// caseTwins, when set, drops from a status's untracked paths the ones
+	// that are a tracked file under a name whose case differs only on disk.
+	caseTwins CaseTwinFunc
 	// walk, when set (WithRepositoryWalk), names the repositories the scan
 	// reads in place of its own search for .git directories. It is not a
 	// builder: it returns no command.
@@ -144,6 +147,20 @@ func WithRemoteFetch(fn RemoteFetchFunc) ScanOption {
 	return func(c *scanConfig) { c.fetch = fn }
 }
 
+// CaseTwinFunc drops from untracked, the paths a status printed as untracked
+// in the work tree at workTree (a directory with a trailing slash), the ones
+// that are a tracked file, from the index paths tracked, under a name whose
+// case differs only on disk. It returns what is left.
+type CaseTwinFunc func(workTree string, tracked, untracked []string) []string
+
+// WithCaseTwins gives a scan made WithGitCommand its way to tell a tracked
+// file whose case differs only on disk from an untracked one. A builder that
+// makes status ignore core.ignorecase needs it: without, such a file is
+// listed as untracked. An index the scan can't read drops nothing.
+func WithCaseTwins(fn CaseTwinFunc) ScanOption {
+	return func(c *scanConfig) { c.caseTwins = fn }
+}
+
 // GitCommandFunc builds one git call the scan makes: git run in the working
 // tree at dir with args as its arguments, env added to the environment the
 // builder gives it, and ctx's end stopping it. An error means the call isn't
@@ -155,7 +172,11 @@ type GitCommandFunc func(ctx context.Context, dir string, env []string, args ...
 // it the scan starts no git at all and lists every repository as at risk. fn
 // adds --ignore-submodules=all and --untracked-files=all to every status and
 // --no-show-signature to every log-family call itself, so the scan doesn't
-// pass them. A nil fn refuses every call, as no WithGitCommand does.
+// pass them. A nil fn refuses every call, as no WithGitCommand does. The
+// removal builder also passes core.ignorecase=false to every status, so a
+// caller using it should pass WithCaseTwins too; without it a tracked file
+// whose case differs only on disk is listed as untracked, which keeps the
+// instance rather than losing work.
 func WithGitCommand(fn GitCommandFunc) ScanOption {
 	return func(c *scanConfig) {
 		if fn == nil {
