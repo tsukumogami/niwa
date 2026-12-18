@@ -330,7 +330,7 @@ func TestRetaskResumedWorkerHoldsUnderBothIDs(t *testing.T) {
 		writeHoldRecord(t, rf.root, resumeTestSessionID, "waiting on the owner's answer", holdTestSetAt)
 		return rf
 	}
-	admit := func() retaskCaller { c := observeCaller(); c.AdmitHeldPrompt = true; return c }
+	admit := func() retaskCaller { c := observeCaller(); c.AdmitHeld = admitNoQuestion; return c }
 
 	t.Run("an unreadable hold under the running id refuses", func(t *testing.T) {
 		rf := setup(t)
@@ -338,7 +338,7 @@ func TestRetaskResumedWorkerHoldsUnderBothIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := retaskCore(context.Background(), observeView(t, rf), admit())
-		msg := assertRefusal(t, err, resumeTestSessionID, retaskHeldForPerson)
+		msg := assertRefusal(t, err, resumeTestSessionID, retaskHoldUnreadable)
 		if !strings.Contains(msg, retaskResumedSID+".json") {
 			t.Errorf("refusal %q doesn't name the running id's hold record", msg)
 		}

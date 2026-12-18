@@ -128,22 +128,6 @@ func modeLabel(p *string) bool {
 	return true
 }
 
-// modeFailReason is the mode question's reason word for a run that settled
-// nothing: the gate's leave words become the mode's can't tell words, since a
-// mode command that can't answer leaves niwa unable to tell the mode. The
-// cant-tell words (an unreadable answer) stay as they are.
-func modeFailReason(why observe.DecisionReason) observe.DecisionReason {
-	switch why {
-	case observe.WhyAnswerFailed:
-		return observe.WhyModeAnswerFailed
-	case observe.WhyAnswerTimeout:
-		return observe.WhyModeAnswerTimeout
-	case observe.WhyAnswerUndecided:
-		return observe.WhyModeAnswerUndecided
-	}
-	return why
-}
-
 // mode asks m's workspace's mode command about its session, standing on d
 // (nil for the removal rule), and returns its answer. own reads niwa's own
 // mode fact and activity for the request; it is called only when a command
@@ -288,7 +272,9 @@ func (g *answerGate) sessionMode(m observe.Marker, d *observe.Dialog, now time.T
 
 // finalSayMode is a mode answer as the observer's dialog handling asks it
 // before niwa's own mode row: only a mode command with final_say is asked
-// there, and its failures are can't tells (modeFailReason). A workspace whose
+// there, and its failures are can't tells under the gate's own words
+// (answer-failed, answer-timeout, answer-undecided, answer-unreadable). A
+// workspace whose
 // mode command has no final_say, or whose configuration can't be read,
 // answers not Configured, so the answer gate asks after the table, as
 // before.
@@ -296,9 +282,7 @@ func (g *answerGate) finalSayMode(m observe.Marker, d *observe.Dialog, now time.
 	if l := g.load(m.WorkspaceRoot); l.err != nil || !l.cfg.Mode.Configured() || !l.cfg.Mode.FinalSay {
 		return observe.ModeAnswer{}
 	}
-	a := g.sessionMode(m, d, now)
-	a.Fail = modeFailReason(a.Fail)
-	return a
+	return g.sessionMode(m, d, now)
 }
 
 // mode is Config.Mode: the pass's gate asks a mode command with final_say

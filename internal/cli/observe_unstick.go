@@ -103,8 +103,8 @@ var retaskWakeSent = map[string]bool{
 }
 
 // observerUnstick gets m's session moving through retask as the observer: the
-// fixed message, the CLI's option and policy checks, AdmitHeldPrompt for a
-// permission prompt only, and PreStop and PreDeliver hooks that read the
+// fixed message, the CLI's option and policy checks, AdmitHeld
+// (observerAdmitHeld), and PreStop and PreDeliver hooks that read the
 // session's facts again and refuse with the decision table's reason word.
 // Finishing a pending wake (req.Finish) runs the same path on a session that
 // must still be stopped, with its job entry, on the turn the stop recorded;
@@ -159,7 +159,11 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		if mode.Decides() {
 			facts.Mode = observe.Fact[string]{Value: mode.Mode, OK: true}
 		}
-		if err := observeFactsRefusal(facts, req.Class, time.Now()); err != nil {
+		var dialog *actDialog
+		if !req.Finish && g.needsConnected(m.WorkspaceRoot) {
+			dialog = newActDialog(g, m, s.View, req)
+		}
+		if err := observeFactsRefusal(facts, req.Class, time.Now(), dialog); err != nil {
 			if hr, ok := err.(*retaskHookRefusal); ok && mode.Decides() && hr.Reason == string(observe.WhyInteractive) {
 				hr.Answer, hr.Question, hr.Command = true, observe.QuestionMode, mode.Command
 			}
@@ -170,10 +174,10 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		return err
 	}
 	c := retaskCaller{
-		Kind:            retaskCallerObserve,
-		Prompt:          observeUnstickPrompt,
-		Target:          m.SessionID,
-		AdmitHeldPrompt: req.Class == observe.ClassPermissionPrompt,
+		Kind:      retaskCallerObserve,
+		Prompt:    observeUnstickPrompt,
+		Target:    m.SessionID,
+		AdmitHeld: observerAdmitHeld(m, req),
 		PreStop: func(ctx context.Context, s workerSnapshot) error {
 			if req.Finish {
 				if err := pendingWakeStale(s, req); err != nil {
@@ -215,7 +219,10 @@ func unstickResult(res retaskResult, err error) observe.UnstickResult {
 			out.Question, out.Command, out.Detail = hr.Question, hr.Command, hr.Detail
 		}
 	default:
-		out.State = res.State
+		// A hold refusal carries its reason word: blocking-need when the
+		// needs read names a blocking need, hold-unreadable when the
+		// hold, or what its dialog asks, can't be read.
+		out.State, out.Reason = res.State, res.Reason
 		if out.State == "" {
 			out.State = refusalWord(err)
 		}
@@ -240,8 +247,15 @@ func refusalWord(err error) string {
 // mode is interactive, a held session on a question dialog is held, and a
 // person active within the window is person-active, and an unattributed turn
 // within it is unattributed-active. A permission prompt on a
-// held session is left to AdmitHeldPrompt, which reads the pending calls.
-func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.Time) error {
+// held session is left to AdmitHeld, which reads the pending calls.
+//
+// With the workspace's needs read connected, the held row gives way to the
+// needs rows, checked at its place in the same order as the pass: dialog
+// reads the needs and the pending calls again (only once the earlier rows
+// pass, so a session they refuse runs no command), and a case that can't be
+// read refuses needs-unreadable, one that differs from the case the pass
+// decided on refuses case-changed, and a blocking need refuses blocking-need.
+func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.Time, dialog *actDialog) error {
 	refuse := func(why observe.DecisionReason) error {
 		return &retaskHookRefusal{Reason: string(why), Detail: "the observer read the session's facts again"}
 	}
@@ -256,6 +270,10 @@ func observeFactsRefusal(f observe.SessionFacts, class observe.Class, now time.T
 		return refuse(observe.WhyUnattributedUnreadable)
 	case f.Mode.Value != observe.ModeAuto:
 		return refuse(observe.WhyInteractive)
+	case dialog != nil:
+		if err := dialog.refusal(); err != nil {
+			return err
+		}
 	case f.Wait.Value && class == observe.ClassQuestionDialog:
 		return refuse(observe.WhyHeld)
 	}

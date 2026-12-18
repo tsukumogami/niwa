@@ -17,6 +17,10 @@ const (
 	// QuestionOwner asks, about an idle worker whose parent is gone for
 	// good, whether its open questions are owned by anyone now (orphan.go).
 	QuestionOwner = "question-owner"
+	// QuestionNeeds asks for the open needs of a session standing on a
+	// dialog (needs.go). Its answer is a list niwa matches itself, not an
+	// answer word.
+	QuestionNeeds = "needs"
 )
 
 // The dialog kinds a request names.

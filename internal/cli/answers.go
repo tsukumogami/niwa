@@ -31,9 +31,11 @@ import (
 // earlier has gone. Each command gets one JSON request on stdin and writes
 // one JSON answer on stdout. An answer can only hold a session back, or
 // release a hold a command gave earlier; it never gets a session moving that
-// niwa would leave. A failed, timed-out or undecided run leaves the session
-// standing; an answer or a configuration that can't be read is a can't tell.
-// Either way no attempt is counted, and the next pass decides again.
+// niwa would leave. A failed, timed-out, undecided or unreadable run, and a
+// configuration that can't be read, are a can't tell: the session is left
+// standing, no attempt is counted, and the next pass decides again. The mode
+// command with final_say and the needs read (answers_mode.go,
+// answers_needs.go) are asked before the table instead.
 //
 // The pass asks through a gate it builds at its start and drops at its end
 // (observerAnswers), with a 30-second budget for every run in the pass. Each
@@ -232,7 +234,7 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 			return v
 		}
 		if mode.Mode == answerInteractive {
-			return holdVerdict(v, observe.QuestionMode, cfg.Mode, "answered interactive")
+			return workspaceHeld(v, observe.QuestionMode, cfg.Mode, "answered interactive")
 		}
 	}
 	if g.finishOnly {
@@ -249,7 +251,7 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 				v.DropHold, v.Release = true, true
 				return v
 			}
-			return holdVerdict(v, observe.QuestionReasonGone, cfg.ReasonGone, h.Reason)
+			return workspaceHeld(v, observe.QuestionReasonGone, cfg.ReasonGone, h.Reason)
 		case cfg.LeaveStanding.Configured():
 			word, ok := g.ask(&v, m, d, observe.QuestionLeaveStanding, cfg.LeaveStanding, nil)
 			if !ok {
@@ -259,7 +261,7 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 				v.DropHold, v.Release = true, true
 				return v
 			}
-			return holdVerdict(v, observe.QuestionLeaveStanding, cfg.LeaveStanding, h.Reason)
+			return workspaceHeld(v, observe.QuestionLeaveStanding, cfg.LeaveStanding, h.Reason)
 		default:
 			v.DropHold = true
 			return v
@@ -273,7 +275,7 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 		return v
 	}
 	reason := scrubGateText(a.Reason, maxAnswerReason)
-	v = holdVerdict(v, observe.QuestionLeaveStanding, cfg.LeaveStanding, reason)
+	v = workspaceHeld(v, observe.QuestionLeaveStanding, cfg.LeaveStanding, reason)
 	v.SetHold = &observe.AnswerHold{
 		Question: observe.QuestionLeaveStanding,
 		Command:  answerCommandName(cfg.LeaveStanding),
@@ -284,8 +286,8 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 	return v
 }
 
-// holdVerdict is v turned into a workspace-held leave by question's command.
-func holdVerdict(v observe.AnswerVerdict, question string, c config.SessionAnswerCommand, detail string) observe.AnswerVerdict {
+// workspaceHeld is v turned into a workspace-held leave by question's command.
+func workspaceHeld(v observe.AnswerVerdict, question string, c config.SessionAnswerCommand, detail string) observe.AnswerVerdict {
 	v.Leave, v.Reason = true, observe.WhyWorkspaceHeld
 	v.Question, v.Command, v.Detail = question, answerCommandName(c), detail
 	return v
@@ -387,17 +389,62 @@ func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.D
 // the common fields, and reads its answer, checked to echo callID unless the
 // question is question-owner, whose request has no call.
 func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, question string, c config.SessionAnswerCommand, build func(answerRequest) any, callID string) (answerDoc, bool) {
+	run, ok := g.exec(v, m, question, c, build)
+	if !ok {
+		return answerDoc{}, false
+	}
+	a, why := readAnswer(run.stdout, question, m.SessionID, callID, run.redact, run.secrets)
+	if why != "" {
+		run.fail(observe.WhyAnswerUnreadable, why)
+		return answerDoc{}, false
+	}
+	if redact := run.redact; redact != nil {
+		a.Reason = redact(a.Reason)
+		for i := range a.Identities {
+			a.Identities[i] = redact(a.Identities[i])
+		}
+		for i := range a.Owners {
+			a.Owners[i] = redact(a.Owners[i])
+		}
+	}
+	v.Answers = append(v.Answers, question+"="+a.Answer)
+	if a.Answer == answerUndecided {
+		run.fail(observe.WhyAnswerUndecided, "")
+		return answerDoc{}, false
+	}
+	return a, true
+}
+
+// answerRun is one command run that exited cleanly: what it wrote on stdout,
+// the redactor and secrets its output is read with, and fail, which turns v
+// into the leave that says why what it wrote can't be used.
+type answerRun struct {
+	stdout  *capBuffer
+	redact  func(string) string
+	secrets *workspace.HookSecrets
+	fail    func(why observe.DecisionReason, detail string)
+}
+
+// exec runs question's command once with the request build makes from the
+// common fields, under the gate's budget and the command's own limits. ok is
+// false when the run settled nothing (a skip for want of time, a run past its
+// limit, a non-zero exit or one that couldn't start), and v then holds the
+// leave that says why.
+func (g *answerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question string, c config.SessionAnswerCommand, build func(answerRequest) any) (answerRun, bool) {
 	// A secrets list is resolved once per gate, out of its budget, and
 	// every value is redacted from what niwa keeps of the run: the
 	// stderr line, any detail, and the answer's reason and lists.
 	var redact func(string) string
-	fail := func(why observe.DecisionReason, detail string) (answerDoc, bool) {
+	failed := func(why observe.DecisionReason, detail string) {
 		if redact != nil {
 			detail = redact(detail)
 		}
 		v.Leave, v.Reason = true, why
 		v.Question, v.Command, v.Detail = question, answerCommandName(c), detail
-		return answerDoc{}, false
+	}
+	fail := func(why observe.DecisionReason, detail string) (answerRun, bool) {
+		failed(why, detail)
+		return answerRun{}, false
 	}
 	secrets := g.answerSecrets(m.WorkspaceRoot, question, c)
 	redact = secretsRedactor(secrets)
@@ -448,25 +495,7 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 	default:
 		return fail(observe.WhyAnswerFailed, "could not start: "+scrubGateText(redactWith(redact, r.Err.Error()), maxAnswerReason))
 	}
-
-	a, why := readAnswer(stdout, question, m.SessionID, callID, redact, secrets)
-	if why != "" {
-		return fail(observe.WhyAnswerUnreadable, why)
-	}
-	if redact != nil {
-		a.Reason = redact(a.Reason)
-		for i := range a.Identities {
-			a.Identities[i] = redact(a.Identities[i])
-		}
-		for i := range a.Owners {
-			a.Owners[i] = redact(a.Owners[i])
-		}
-	}
-	v.Answers = append(v.Answers, question+"="+a.Answer)
-	if a.Answer == answerUndecided {
-		return fail(observe.WhyAnswerUndecided, "")
-	}
-	return a, true
+	return answerRun{stdout: stdout, redact: redact, secrets: secrets, fail: failed}, true
 }
 
 // readAnswer reads one answer from out, checked against the request: one JSON

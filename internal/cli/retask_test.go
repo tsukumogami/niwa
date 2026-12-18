@@ -567,7 +567,7 @@ func TestRetaskStateWordsAreStable(t *testing.T) {
 	want := []string{
 		"unknown-target", "ambiguous-target", "invalid-record", "instance-gone",
 		"instance-occupied", "transcript-gone", "job-entry-gone", "state-unknown",
-		"held-for-person", "busy", "policy-tightened", "options-drift",
+		"held-for-person", "hold-unreadable", "busy", "policy-tightened", "options-drift",
 		"stray-session", "concurrency", "agent-unsupported", "build-forks",
 		"stop-failed", "settle-timeout", "copy-started", "copy-left",
 		"wake-unconfirmed", "woke-with-drift",
