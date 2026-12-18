@@ -531,12 +531,15 @@ again. No check that lets a post through reads the record. The one read
 before a send is the duplicate guard, which can only stop a send.
 
 The file holds the handle, repository, pull request number, instance name
-and creation time, review session id, and the approved payload byte for
-byte with its digest. Each attempt holds:
+and creation time, and review session id. Each attempt holds:
+
+- `payload`: the approved text byte for byte (body, comments, verdict),
+  and its `digest`, since a handle can be posted more than once after a
+  Continue and an edit after a refusal changes the text;
 
 - `outcome` (`posted`, `refused`, `failed`, or `sending` while the call
   runs) and `reason`, a `niwa.refusal/v1` word or a failure word;
-- `digest` and `commit`, plus `head` when a moved pull request refused it;
+- `commit`, plus `head` when a moved pull request refused it;
 - `approved_by`: the attribution object from the caller gate (`kind`,
   `session` for an agent, `evidence`), the person handle, `program`,
   `terminal` or `bunki` as declared, and `approval_strength`: `placement`
@@ -554,7 +557,7 @@ byte with its digest. Each attempt holds:
 It never holds the token, a token prefix, a header or a credential
 helper's output. A refusal on a handle niwa knows is recorded with the
 caller's attribution, which is how the developer sees that an agent tried.
-A handle niwa doesn't know records nothing. The file keeps the posted
+A handle niwa doesn't know records nothing. The file keeps every posted
 attempt and at most 32 others.
 
 `niwa watch review log [<handle>] [--json]` reads the store only: no
@@ -727,7 +730,8 @@ reads niwa's stores, never the instance.
   `command` that takes JSON requests on standard input.
 - **Containment changes** (`internal/watch/containment.go`,
   `kotostore.go`). Read denies and the read guard for forge-credential
-  paths and the `review-drafts/` store, an explicit write deny on
+  paths and niwa's `review-drafts/` and `posts/` stores, an explicit
+  write deny on
   `~/.niwa/`, guard-fs refusing `~/.niwa/**` outright in every posture,
   the exact stanza check updated, and the socket probe.
 
@@ -804,8 +808,10 @@ the terminal.
 **Preview and code.** The terminal preview is the same content as the
 `niwa.watch.review/v1` document `review open` prints. The code prompt is
 one line, `niwa-confirm: <code>`, followed by a read of one line from the
-terminal. bunki shows the document, not the terminal text, and reads only
-that one line from the terminal. The document carries the body and comment
+terminal. When the text holds a long high-entropy run, a line
+`niwa-confirm-entropy: yes/no` comes first and must be answered `yes`.
+bunki shows the document, which names any such run, asks the person about
+it separately, and writes only those two answers to the terminal. The document carries the body and comment
 text as inert strings, separate from the check block's structured fields;
 bunki shows that text as plain text and draws the check block from the
 structured fields, never from the text.
@@ -884,6 +890,13 @@ Deliverables:
   environment builders
 - prompt and continuation-prompt changes in `internal/watch`, `DraftEpochSHA`
 - `niwa watch review open|edit`, `niwa.watch.review/v1`, digest golden vectors
+- the `review-drafts/` read denies and guard-fs refusal
+- the `GET /user` read in `internal/github`, with the token held only in
+  memory, for the account `open` and `edit` show
+
+A Continue that arrives while a captured draft is unposted keeps that
+captured copy as superseded (it can no longer be sent, since its commit is
+no longer the epoch) and the next capture starts a new one.
 
 ### Phase 2: The forge-credential fence
 
@@ -910,9 +923,11 @@ because `send` is the only writer of the post record. Until posting is
 switched on, `send` runs the gate, the preview, the code and the head
 check, then records the attempt as refused with `posting-off` and
 posts nothing, so bunki's reading path is tested against real records.
-A live check against GitHub settles the two undocumented behaviours
-(whether a create with an unresolvable comment publishes nothing, and
-whether an existing pending review makes a create fail). If a create can
+A live check against GitHub settles the undocumented behaviours Decision
+2 assumes (whether a create with an unresolvable comment publishes
+nothing, and how soon a created review is listed), plus whether an
+existing pending review makes a create fail. A wrong answer can change
+the design (the guarded pending-review form), not only a task. If a create can
 publish partly, the send moves to the guarded pending-review form before
 this phase closes.
 
