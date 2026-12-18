@@ -231,21 +231,50 @@ oldest-met first, logs the rest `deferred`, and puts them first in the next
 pass, so the bound stretches by one interval for each further eight, and
 the log shows it.
 
-A live idle session is never stopped by the wake pass, on any host. Claude
-Code's daemon ends a background job's process once its turn ends cleanly,
-so a session whose process stays up while idle usually has something
-running: a background task, a `Monitor`, or a listener. `claude stop` kills
-all of them. A session that declared a wait on `{task, time}` would have the
-very task it waits on killed. So a live idle session with a met wait is
-recorded `held` with reason `running`, by the wake's PreStop under the
-instance lock (Decision 3), and nothing is stopped. `niwa sessions --json` shows
-`wake: {state: "held", reason: "running"}`, and `niwa wake status` prints
-"held: still running; woken once its process ends". When the process ends,
-the session reads stopped with its job entry, and the next pass wakes it on
-the switch alone. A session that runs a listener gets koto's own ring in the
-meantime, and a `task` item ends when the harness notifies the session, so
-nothing the wait names is left waiting on the pass. The only stop the pass
-makes is dialog clearing (Decision 4), behind the arm.
+A live idle session is never stopped by the wake pass, on any host. A
+session whose process stays up after its turn may have something running: a
+background shell, a `Monitor`, or a listener such as `koto request watch`.
+`claude stop` kills all of them. A session that declared a wait on
+`{task, time}` would have the very task it waits on killed. So a live idle
+session with a met wait is recorded `held` with reason `running`, by the
+wake's PreStop under the instance lock (Decision 3), and nothing is stopped.
+`niwa sessions --json` shows `wake: {state: "held", reason: "running"}`, and
+`niwa wake status` prints "held: still running; woken once its process
+ends". When the process ends, the session reads stopped with its job entry,
+and the next pass wakes it on the switch alone. A `task` item ends when the
+harness notifies the session, and a `need` or `session` item reaches a
+listener through koto's ring.
+
+Live idle processes do stay up: the session watcher already has a class for
+a turn that ended with the process idle. A session running a persistent
+`Monitor` or listener, with a met `time` or `checks` item, gets no ring and
+may never end. Held as `running` alone, it would never be woken and nothing
+would say so. Two things cover that:
+
+- *Running too long raises the lost-wake alert.* When a session has been
+  held as `running` for three intervals with an item of the same wait still
+  met, the wake's PreStop marks the record `running-overdue` and the pass
+  raises the lost-wake alert for it (Decision 3), once per wait id. `niwa
+  wake status` shows it as "held: still running past three passes with a
+  met wait", with what the owner can do: look at the session and end what
+  keeps it running, or let it go on, since it's working; send the turn by
+  hand with `niwa retask`, which stops the session and kills its background
+  work, as retask always has; or end the session with `niwa stop`. The pass
+  itself still never stops it.
+- *A probe of the process lifetime.* Whether, and when, Claude Code ends a
+  background job's process after its turn is recorded behaviour, not
+  documented, so it's checked in a local VM on the pinned version, never on
+  the host. Three background jobs end their turns cleanly: one with nothing
+  running, one with a background shell still running, and one with a
+  `Monitor` still running. The probe records, for each, whether the process
+  ends, how long after the turn it ends, and what the listing and job state
+  read in between. Its results set how often `running` is expected, and
+  whether three intervals is the right wait before the alert. A result that
+  shows a job with nothing running staying up changes no code path, since
+  that case is already held and alerted, but it goes in the guide.
+
+The only stop the pass makes is dialog clearing (Decision 4), behind the
+arm.
 
 The 15-minute quiet period reads the same "a person's turn" fact the removal
 keep's activity window already reads from the transcript, with a 15-minute
@@ -547,7 +576,9 @@ daemons call, so the wake uses the route's withhold-text rule, its fault
 kinds and its store. The alert says which session lost a wake for which wait
 and that `niwa retask` will deliver one by hand. It goes out once per lost
 wait id, kept in the wake record, and gets no repeats, since nothing ends it
-but a person. A session held at the wake limit raises the same kind of alert.
+but a person. A session held at the wake limit raises the same kind of
+alert, and so does one held as `running` for three intervals with a met
+item (Decision 1).
 With no route set, the loss stays in `niwa wake status`, `niwa sessions
 --json` and the log, and the status line says no route is set.
 
@@ -753,7 +784,9 @@ name.
   way. The path must be absolute, at most 1024 bytes, with no control
   characters, or neither value is recorded. koto's read treats an unmet item
   whose signal names the recorded watcher as arming the stop only while that
-  path is a regular file (not followed if it's a symlink). Otherwise the
+  path is a non-empty regular file (not followed if it's a symlink), which
+  matches the first checks of niwa's strict read: niwa never writes an
+  empty marker, and reads a missing, empty or symlinked one as off. Otherwise the
   stop reads unarmed with a new reason, `watcher-off`. `wait set` still
   records the watcher signal while it's off, so the item arms as soon as the
   switch is turned on. koto never parses the file and never names niwa. A
@@ -982,16 +1015,26 @@ recorded `held` with reason `review-path-missing`.
    and for a review with no launch record.
 7. **The daemon.** This adds `niwa wake run` with eight-way reads and
    deliveries, the shared lifecycle helper, the stamp writers, the root hook
-   check, the wake limit, the shared alert send for a lost wake, and
-   functional tests with a stand-in `waits` command and koto off `PATH`.
-8. **Dialog clearing.** This adds the live-waiting path behind the arm,
+   check, the wake limit, the shared alert send for a lost wake, a wake-limit
+   hold and a `running-overdue` hold, the gate test cases for the wake
+   files under `~/.niwa`, and functional tests with a stand-in `waits`
+   command and koto off `PATH`.
+8. **The process-lifetime probe.** This runs Decision 1's three background
+   jobs in a local VM on the pinned Claude Code version and records the
+   results in the guide. It runs before step 7 ships, and again on each
+   version bump. It doesn't gate the release, since every outcome is
+   already held and alerted, but a result unlike the design's assumption is
+   reported before step 7 lands.
+9. **Dialog clearing.** This adds the live-waiting path behind the arm,
    shipped only after the VM probe passes on the pinned Claude Code version.
-9. **Guides.** This adds a wake section in `session-watcher.md` (or a new
-   `wake-pass.md`), the `waits` table in the answers section, the new keep in
-   `ephemeral-session-instances.md`, `~/.niwa/wake/` in the places to deny
-   the agent writes to, and the new documents in `program-results.md`.
+10. **Guides.** This adds a wake section in `session-watcher.md` (or a new
+    `wake-pass.md`), the `waits` table in the answers section, the new keep
+    in `ephemeral-session-instances.md`, `~/.niwa/wake/` in the places to
+    deny the agent writes to, the stated limitations (use `niwa stop`, the
+    eight-wake bound, running idle), and the new documents in
+    `program-results.md`.
 
-Steps 4 to 7 are needed for any session to be woken. Step 8 is separate.
+Steps 4 to 7 are needed for any session to be woken. Step 9 is separate.
 
 ## Security Considerations
 
@@ -1027,9 +1070,16 @@ session that runs without a sandbox, and that's why the wake switch starts
 off and only a person at a terminal can turn it on. Stopping a session that
 stands on a dialog stays behind the observer's armed state. The records and
 log are 0600 in a 0700 directory, and the switch marker is never written by
-the pass. `~/.niwa/wake/` joins `~/.niwa/` in the guide's list of places to
-deny the agent writes to, so a sandboxed session can't write the switch, the
-records or the stamp.
+the pass. Two things keep a session out of `~/.niwa/wake/`. niwa's gate
+already refuses agent writes there: `internal/gate/protect.go` protects the
+whole `~/.niwa` tree under the home directory (`addTree(h, ".niwa")`), which
+covers the switch marker, the records, the stamp and the log, through every
+write route the gate reads, Bash included. The design adds gate test cases
+for `~/.niwa/wake/on`, a record under `~/.niwa/wake/sessions/` and the
+`needed` stamp, so a later change that narrows the `~/.niwa` entry fails a
+test instead of quietly opening the wake files. And `~/.niwa/wake/` is named
+in the guide's list of places to deny the agent writes to, for a sandbox's
+own write rules.
 
 **Whose text reaches a turn.** The turn is built from a wait id, item kinds,
 times, session names, need identities, option labels and pull-request
@@ -1072,11 +1122,13 @@ that has settled, and to a release whose VM probe passed.
 
 **What "armed" means while the switch is off.** koto calls a stop armed by a
 watcher signal only while the file the launcher named, niwa's switch marker,
-exists. With the switch off, koto's own `wait show` reads the stop unarmed
-with reason `watcher-off`, so a reader that shows only koto's `armed`
-doesn't overstate it. Two gaps remain. koto checks only that the file
-exists, while niwa reads it strictly, so a marker niwa reads as invalid
-reads off to niwa and on to koto. And a running daemon isn't checked: with
+is a non-empty regular file. With the switch off, koto's own `wait show`
+reads the stop unarmed with reason `watcher-off`, so a reader that shows
+only koto's `armed` doesn't overstate it. A missing, empty or symlinked
+marker reads off to both. Two gaps remain. koto doesn't parse the marker,
+so a non-empty file niwa's strict read refuses (a bad schema, no person
+attribution) reads off to niwa and on to koto. And a running daemon isn't
+checked: with
 the switch on and no niwa command run since a reboot, koto says armed while
 nothing wakes. Readers that show a session to a person read niwa's `wake`
 object first, which carries the held reason.
@@ -1090,7 +1142,8 @@ shirabe follow-up.
 **Residual risk.** The first is the one the owner accepts per host by turning
 the switch on: niwa resuming an unsandboxed session on its own. The second is
 that every session runs as the same user as the person. A sandboxed session
-is kept out of `~/.niwa/wake/` by the deny list. A session running without a
+is kept out of `~/.niwa/wake/` by the gate and the deny list. A session
+that gets around the gate (a write route the gate doesn't read) and runs without a
 sandbox can still write `~/.niwa/wake/on` itself, forge a mapping, or set
 `KOTO_WAKE_WATCHER` on a process it launches. The marker records who set it,
 but like the observer's armed marker it can't stop code running as that
@@ -1132,16 +1185,32 @@ restraint.
   sending two.
 - A session woken ten times with nobody typing is held until a person does.
 - A live idle session with a met wait waits until its process ends. If
-  something keeps it running indefinitely, it isn't woken by the pass.
-- A plain `claude stop` can't be told from a clean end, so only `niwa stop`
-  keeps a session from being woken.
+  something keeps it running indefinitely, it isn't woken by the pass; after
+  three intervals a person is alerted instead.
 - Reviews can't be woken until the review guard and `review-followup` land.
-- Above eight due wakes at once, the bound stretches by one interval per
-  further eight.
 - Three releases in three repositories have to go out in order: shirabe's
   template fix, then niwa's launch variable, then koto's refusal.
 - A run a person starts by hand records its `checks` and `time` waits
   unarmed, since nothing on the host will wake it.
+
+**Limitations.** These are accepted as they stand, and the guide states
+them.
+
+- *A plain `claude stop` isn't a stop on purpose.* Claude Code's daemon
+  settles a job "killed" both when a person stops it and when its turn ended
+  cleanly, so niwa can't tell the two apart. Only `niwa stop`, which writes
+  a stop note niwa reads, keeps a session from being woken. The guide tells
+  people to stop a session with `niwa stop` when they don't want it woken. A
+  session stopped with `claude stop` that has a met wait will be woken.
+- *The three-minute bound holds for up to eight due wakes at once.* Reads
+  and deliveries run eight at a time, and one delivery takes up to about 21
+  seconds. With more than eight wakes due on a host in the same pass, the
+  oldest-met go first, the rest are logged `deferred`, and the bound
+  stretches by one interval for each further eight.
+- *Running idle depends on unverified Claude Code behaviour.* Until the
+  process-lifetime probe has run, how often a session reads `running`, and
+  for how long, is a guess. The three-interval alert keeps a wrong guess
+  from going unseen.
 
 **Mitigations.**
 
