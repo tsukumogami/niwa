@@ -948,12 +948,16 @@ posting can be switched on.
 - [ ] The check is non-hostile: it plants no canary, runs no contained
   session, and only creates the reviews its three questions need.
 - [ ] The test creates its own throwaway repository under the throwaway
-  account at the start, with a name it generates and records, plus the
+  account at the start, with a name it generates and records (a fixed
+  prefix such as `niwa-live-check-` plus a random suffix, so a repository
+  a hard kill leaves behind can be found and removed by hand), plus the
   branch and pull request it needs there, and deletes that repository
   when it finishes. Apart from the create call itself, every API call it
   makes names that repository; it never reads, writes or lists any other
   repository, real or existing, and refuses to start if the generated
-  name already exists.
+  name already exists. The test's HTTP client goes through a recording
+  transport, and the test fails when any request is neither the create
+  call nor under `/repos/<account>/<generated-name>/`.
 - [ ] The delete runs on every exit path: a passing run, a failed
   assertion, a panic, an API error mid-run and an interrupt (a deferred
   cleanup plus `t.Cleanup`, and a signal handler for an interrupt). When
@@ -987,13 +991,18 @@ posting can be switched on.
   listing delay.
 
 **Check**: Run the live test by hand with the throwaway account's token,
-read its three answers in the output, and attach them to #1204. List the
-throwaway account's repositories after the run and see none left. Run it
-once more with a forced failure part way (an injected assertion failure
-after the repository exists) and see the repository deleted and the test
-failing. Run it with the delete made to fail (a token without delete
-scope on a second throwaway account) and see the name and the removal
-command printed and a non-zero exit; remove that repository by hand. Run
+read its three answers in the output, and attach them to #1204. Record
+the throwaway account's repository list before each run below and
+compare it after: the normal run, and one run each with an injected
+assertion failure, an injected panic, an injected API error and a SIGINT
+sent once the repository exists. Each run ends with the list unchanged
+and the repository gone, and each injected run fails. Run it with the
+generated name pre-created and see it refuse to start without touching
+that repository. Run it with the delete made to fail (a token without
+delete scope on a second throwaway account) and see the name and the
+removal command printed and a non-zero exit; remove that repository by
+hand. A unit test drives the recording transport with a request to
+another repository and sees the test fail. Run
 `go test ./...` with the live variable unset and see the test skipped.
 Run `make test-functional` and see the measured-behaviour scenario and
 steps 8 and 9's scenarios pass.
