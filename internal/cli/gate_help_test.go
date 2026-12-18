@@ -133,8 +133,11 @@ var dryRunChecks = map[string]func(t *testing.T, driver string) (dirs []string, 
 				calls = append(calls, fmt.Sprint("a started pass ", s))
 			}
 			for _, c := range e.fake.calls {
+				// The token check (gh auth token) reads a credential and
+				// may reach GitHub, so a marked dry run skips it too.
 				if strings.HasPrefix(c, "launchctl") || strings.Contains(c, "daemon-reload") ||
-					strings.Contains(c, "enable") || strings.Contains(c, "start") {
+					strings.Contains(c, "enable") || strings.Contains(c, "start") ||
+					strings.Contains(c, "auth token") {
 					calls = append(calls, c)
 				}
 			}
