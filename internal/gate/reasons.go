@@ -40,11 +40,15 @@ const (
 	// ReasonRunLookup: a re-run or dispatch that names its run or workflow
 	// file, whose workflow the gate tried to read from GitHub and couldn't.
 	ReasonRunLookup = "run-lookup"
+	// ReasonWakeFiles marks a gate-write whose target is in the wake
+	// pass's tree, ~/.niwa/wake, so its reason names those files.
+	ReasonWakeFiles = "wake-files"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite       = "gate-write: a write to the gate's own files"
+	reasonWakeWrite       = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
 	reasonDispatchHarness = "niwa dispatch with a harness other than claude, which runs no gate"
 	reasonUnlistedScript  = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )

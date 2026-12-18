@@ -23,6 +23,7 @@ func registerWakePassSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the worker's transcript ends with the wake turn for wait "([^"]*)" met at "([^"]*)"$`, theTranscriptEndsWithTheWakeTurn)
 	ctx.Step(`^the worker's transcript holds (\d+) wake turns?$`, theTranscriptHoldsWakeTurns)
 	ctx.Step(`^niwa sessions --json shows the worker's wake state "([^"]*)" for wait "([^"]*)"$`, sessionsShowsTheWorkersWake)
+	ctx.Step(`^niwa sessions --json shows the worker's wake state "([^"]*)" with reason "([^"]*)" for wait "([^"]*)"$`, sessionsShowsTheWorkersWakeWithReason)
 	ctx.Step(`^the wake log holds (\d+) "([^"]*)" lines? for wait "([^"]*)"$`, theWakeLogHolds)
 	ctx.Step(`^the worker has no wake record$`, theWorkerHasNoWakeRecord)
 	ctx.Step(`^no koto is on PATH from here on$`, noKotoIsOnPathFromHereOn)
@@ -130,6 +131,12 @@ func theTranscriptHoldsWakeTurns(ctx context.Context, want int) error {
 }
 
 func sessionsShowsTheWorkersWake(ctx context.Context, state, waitID string) error {
+	return sessionsShowsTheWorkersWakeWithReason(ctx, state, "", waitID)
+}
+
+// sessionsShowsTheWorkersWakeWithReason checks the worker's wake object, its
+// reason included when reason is set.
+func sessionsShowsTheWorkersWakeWithReason(ctx context.Context, state, reason, waitID string) error {
 	s, rs, err := retaskState(ctx)
 	if err != nil {
 		return err
@@ -149,6 +156,7 @@ func sessionsShowsTheWorkersWake(ctx context.Context, state, waitID string) erro
 			} `json:"session"`
 			Wake *struct {
 				State  string `json:"state"`
+				Reason string `json:"reason"`
 				WaitID string `json:"wait_id"`
 				Since  string `json:"since"`
 			} `json:"wake"`
@@ -161,8 +169,8 @@ func sessionsShowsTheWorkersWake(ctx context.Context, state, waitID string) erro
 		if row.Session.SessionID != rs.sessionID {
 			continue
 		}
-		if row.Wake == nil || row.Wake.State != state || row.Wake.WaitID != waitID || row.Wake.Since == "" {
-			return fmt.Errorf("session %s's row has wake %+v, want state %q for wait %q with a since:\n%s", rs.sessionID, row.Wake, state, waitID, s.stdout)
+		if row.Wake == nil || row.Wake.State != state || row.Wake.WaitID != waitID || row.Wake.Since == "" || (reason != "" && row.Wake.Reason != reason) {
+			return fmt.Errorf("session %s's row has wake %+v, want state %q (reason %q) for wait %q with a since:\n%s", rs.sessionID, row.Wake, state, reason, waitID, s.stdout)
 		}
 		return nil
 	}

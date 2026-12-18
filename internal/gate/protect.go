@@ -92,6 +92,38 @@ func ProtectedWrite(p string, env PathEnv) bool {
 	return a.sameFile(resolved)
 }
 
+// WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
+// wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
+// marker (on), its needed stamp, its records under sessions/ or its log. It
+// is matched as written and with every symlink resolved. A relative p
+// resolves against env.Cwd, as ProtectedWrite does.
+func WakeWrite(p string, env PathEnv) bool {
+	if p == "" {
+		return false
+	}
+	if !filepath.IsAbs(p) {
+		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
+			return inWakeTree(splitFold(filepath.Clean(p)))
+		}
+		p = filepath.Join(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	return inWakeTree(splitFold(p)) || inWakeTree(splitFold(resolvePath(p)))
+}
+
+var fWake = foldKey("wake")
+
+// inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
+// under it.
+func inWakeTree(cs []string) bool {
+	for i := 0; i+1 < len(cs); i++ {
+		if cs[i] == fNiwa && cs[i+1] == fWake {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveWrites returns a gate-write operation for each write target that is
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. A target's relative path resolves against
@@ -114,7 +146,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		default:
 			e.Cwd = ""
 		}
-		hit := false
+		hit, wakeHit := false, false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -123,12 +155,18 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 					break
 				}
 				hit = ProtectedWrite(m, e)
+				wakeHit = hit && WakeWrite(m, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
+			wakeHit = hit && WakeWrite(w.Path, e)
 		}
 		if hit {
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via})
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via}
+			if wakeHit {
+				op.Reason = ReasonWakeFiles
+			}
+			out = append(out, op)
 		}
 	}
 	return out
