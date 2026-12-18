@@ -6,8 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -276,24 +280,6 @@ func TestVerdictsDocumentCarriesAnswersAndJudgment(t *testing.T) {
 	}
 }
 
-func TestAnswerOfChecksHeldBeatsCouldNotCheck(t *testing.T) {
-	held := removal.Check{Name: removal.CheckScan, Class: removal.KeepHeld}
-	failed := removal.Check{Name: removal.CheckGate, Class: removal.KeepCouldNotCheck}
-	for _, c := range []struct {
-		checks []removal.Check
-		want   string
-	}{
-		{nil, clidoc.AnswerRemoved},
-		{[]removal.Check{failed}, clidoc.AnswerCouldNotCheck},
-		{[]removal.Check{failed, held}, clidoc.AnswerHeld},
-		{[]removal.Check{held}, clidoc.AnswerHeld},
-	} {
-		if got := answerOfChecks(c.checks); got != c.want {
-			t.Errorf("%s: got %s, want %s", describeItems(c.checks), got, c.want)
-		}
-	}
-}
-
 // TestReapVerdictOnlyExitCodes pins the exit-code contract: 0 for any
 // printed document, the no-document code when none could be produced, and
 // the usage code for a usage error.
@@ -397,24 +383,73 @@ func TestQuestionAndDestroyNameTheSameReasons(t *testing.T) {
 	}
 }
 
-// TestQuestionHoldsOnLivenessWhereUnforcedDestroyDoesNot pins the one
-// difference: an instance no session is mapped to is held by the question's
-// liveness check alone, and an unforced destroy removes it.
-func TestQuestionHoldsOnLivenessWhereUnforcedDestroyDoesNot(t *testing.T) {
+// TestQuestionAgreesWithDestroyOnAnUnmappedInstance pins that the question
+// judges an instance no session is mapped to the way an unforced destroy
+// does: removed when clean, and held, naming the file, when it holds an
+// untracked one.
+func TestQuestionAgreesWithDestroyOnAnUnmappedInstance(t *testing.T) {
+	t.Run("clean", func(t *testing.T) {
+		root := destroyTestSetup(t, []string{"beta"})
+		t.Setenv("HOME", t.TempDir())
+		u := verdictByName(t, questionOver(t, root), "beta")
+		if u.Verdict.Kind != removal.Reap || len(u.Verdict.Checks) != 0 {
+			t.Fatalf("question checks %s; want removed", describeItems(u.Verdict.Checks))
+		}
+		chdirTo(t, root)
+		quietDestroyCmd()
+		setDestroyFlags(t, false, false, "")
+		if err := runDestroy(destroyCmd, []string{"beta"}); err != nil {
+			t.Fatalf("unforced destroy refused an instance the question removes: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "beta")); err == nil {
+			t.Error("beta is still there")
+		}
+	})
+	t.Run("untracked file", func(t *testing.T) {
+		root := destroyTestSetup(t, []string{"beta"})
+		t.Setenv("HOME", t.TempDir())
+		repo := filepath.Join(root, "beta", "myrepo")
+		scanInitGitRepoForCLITest(t, repo)
+		writeTestFile(t, filepath.Join(repo, "notes.txt"), "x\n")
+		u := verdictByName(t, questionOver(t, root), "beta")
+		if u.Verdict.Kind != removal.Keep || !strings.Contains(describeEvidence(u.Verdict.Checks), "notes.txt") {
+			t.Fatalf("question: %s %q; want held naming notes.txt", describeItems(u.Verdict.Checks), describeEvidence(u.Verdict.Checks))
+		}
+		if len(checksNamed(u.Verdict, removal.CheckLiveness)) != 0 {
+			t.Errorf("question checks %s; the missing mapping alone must not keep", describeItems(u.Verdict.Checks))
+		}
+		chdirTo(t, root)
+		quietDestroyCmd()
+		setDestroyFlags(t, false, false, "")
+		if err := runDestroy(destroyCmd, []string{"beta"}); err == nil {
+			t.Fatal("unforced destroy removed an instance the question holds")
+		}
+		if _, err := os.Stat(filepath.Join(root, "beta")); err != nil {
+			t.Fatalf("destroy refused but the instance is gone: %v", err)
+		}
+	})
+}
+
+// A live process working inside an unmapped instance still keeps it under
+// the question: only the missing mapping stopped counting. (The session
+// listing is read through session mappings in destroy and the question
+// alike, so an instance with none has no session item either way.)
+func TestQuestionKeepsAnUnmappedInstanceWithALiveProcessInIt(t *testing.T) {
 	root := destroyTestSetup(t, []string{"beta"})
 	t.Setenv("HOME", t.TempDir())
+	cmd := exec.Command("sleep", "30")
+	cmd.Dir = filepath.Join(root, "beta")
+	if err := cmd.Start(); err != nil {
+		t.Skipf("can't start a process: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+
 	u := verdictByName(t, questionOver(t, root), "beta")
-	if u.Verdict.Kind != removal.Keep || len(u.Verdict.Checks) != 1 || u.Verdict.Checks[0].Name != removal.CheckLiveness {
-		t.Fatalf("question checks %s; want liveness alone", describeItems(u.Verdict.Checks))
+	if u.Verdict.Kind != removal.Keep || len(checksNamed(u.Verdict, removal.CheckLiveness)) == 0 {
+		t.Fatalf("question checks %s; want a liveness item for the live process", describeItems(u.Verdict.Checks))
 	}
-	chdirTo(t, root)
-	quietDestroyCmd()
-	setDestroyFlags(t, false, false, "")
-	if err := runDestroy(destroyCmd, []string{"beta"}); err != nil {
-		t.Fatalf("unforced destroy refused an instance the question holds only on liveness: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, "beta")); err == nil {
-		t.Error("beta is still there")
+	if !strings.Contains(describeEvidence(u.Verdict.Checks), "working directory") {
+		t.Errorf("evidence %q; want the live process named", describeEvidence(u.Verdict.Checks))
 	}
 }
 
@@ -628,5 +663,98 @@ func TestUniqueRemovalPatternHoldsAnIgnoredFileForEveryRoute(t *testing.T) {
 	}
 	if _, err := os.Stat(f.inst); err != nil {
 		t.Fatalf("cleanup refused but the instance is gone: %v", err)
+	}
+}
+
+// A branch whose pull request merged without its commits landing is a forge
+// item of the question, and an unforced destroy keeps the same instance. The
+// forge is faked at the API URL; the repository's origin is a github.com URL
+// that insteadOf sends to the local bare repository.
+func TestQuestionAndDestroyKeepABranchWhosePullRequestMergedWithoutItsCommits(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/acme/widget":
+			_, _ = io.WriteString(w, `{"fork": false}`)
+		case "/repos/acme/widget/pulls":
+			_, _ = io.WriteString(w, `[{"number": 5, "state": "closed", "merged_at": "2026-09-01T00:00:00Z", "head": {"ref": "feat", "sha": "x"}}]`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
+	t.Setenv("GITHUB_TOKEN", "test-token")
+	extraScanOptions = []workspace.ScanOption{
+		workspace.WithGitCommand(plainScanGit), workspace.WithRemoteFetch(plainScanFetch(t)),
+	}
+	t.Cleanup(func() { extraScanOptions = nil })
+
+	bare := strings.TrimSpace(passGitOut(t, f.clone, "remote", "get-url", "origin"))
+	bare = strings.TrimPrefix(bare, "file://")
+	const ghURL = "https://github.com/acme/widget.git"
+	passGit(t, f.clone, "config", "url."+bare+".insteadOf", ghURL)
+	passGit(t, f.clone, "remote", "set-url", "origin", ghURL)
+	passGit(t, f.clone, "checkout", "-q", "-b", "feat")
+	writeTestFile(t, filepath.Join(f.clone, "f.txt"), "work\n")
+	passGit(t, f.clone, "add", "f.txt")
+	passGit(t, f.clone, "commit", "-q", "-m", "work")
+	passGit(t, f.clone, "push", "-q", "-u", "origin", "feat")
+	passGit(t, f.clone, "checkout", "-q", "main")
+
+	u := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	forge := checksNamed(u.Verdict, removal.CheckForge)
+	if u.Verdict.Kind != removal.Keep || len(forge) == 0 {
+		t.Fatalf("question: %s; want a forge item", describeItems(u.Verdict.Checks))
+	}
+	if !strings.Contains(forge[0].Evidence, "feat") || !strings.Contains(forge[0].Evidence, "merged") || !forge[0].Held() {
+		t.Errorf("forge item %+v; want a held item naming feat", forge[0])
+	}
+
+	chdirTo(t, f.root)
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	err := runDestroy(destroyCmd, []string{"test-ws-pass"})
+	if err == nil {
+		t.Fatalf("unforced destroy removed the instance the question holds:\n%s", stderr.String())
+	}
+	if !strings.Contains(err.Error(), "feat") {
+		t.Errorf("destroy's refusal does not name feat: %v", err)
+	}
+	if _, err := os.Stat(f.inst); err != nil {
+		t.Fatalf("destroy refused but the instance is gone: %v", err)
+	}
+}
+
+// Every failure that produces no document, other than a usage error, exits 3
+// with its reason: instances that can't be listed, and a named instance the
+// pass found no unit for.
+func TestReapVerdictOnlyNoDocumentFailuresExitThree(t *testing.T) {
+	prevOnly, prevJSON := reapVerdictOnly, reapJSON
+	reapVerdictOnly, reapJSON = true, true
+	t.Cleanup(func() { reapVerdictOnly, reapJSON = prevOnly, prevJSON })
+
+	var ece *sessionattach.ExitCodeError
+	var out bytes.Buffer
+	reapCmd.SetOut(&out)
+	t.Cleanup(func() { reapCmd.SetOut(nil) })
+
+	err := runReapVerdicts(reapCmd, filepath.Join(t.TempDir(), "gone"), "alpha")
+	if !errors.As(err, &ece) || ece.Code != reapVerdictsNoDocumentExit || !strings.Contains(ece.Msg, "enumerating instances") {
+		t.Errorf("instances unreadable: %v; want exit %d naming the reason", err, reapVerdictsNoDocumentExit)
+	}
+
+	root := destroyTestSetup(t, []string{"alpha"})
+	prev := runPassFunc
+	runPassFunc = func(context.Context, string, passMode, passScope) (passResult, error) { return passResult{}, nil }
+	t.Cleanup(func() { runPassFunc = prev })
+	ece = nil
+	err = runReapVerdicts(reapCmd, root, "alpha")
+	if !errors.As(err, &ece) || ece.Code != reapVerdictsNoDocumentExit || !strings.Contains(ece.Msg, "alpha") {
+		t.Errorf("no unit for a named instance: %v; want exit %d naming it", err, reapVerdictsNoDocumentExit)
+	}
+	if out.Len() != 0 {
+		t.Errorf("stdout %q; want no document", out.String())
 	}
 }

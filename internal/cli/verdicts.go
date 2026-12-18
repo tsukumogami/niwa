@@ -25,8 +25,9 @@ const (
 // pass reached it, and the rule's whole verdict.
 type unitVerdict struct {
 	Name string
-	// Reached is false for a unit the pass's deadline left unjudged, one cut
-	// short mid-evaluation, and one whose lock another command held.
+	// Reached is false for a unit the pass's deadline left unjudged or cut
+	// short mid-evaluation. A unit whose lock another command holds is
+	// reached: it carries a lock check that couldn't run.
 	Reached bool
 	Verdict removal.Verdict
 	// Over is what the mode found of the unit's over question, nil for a

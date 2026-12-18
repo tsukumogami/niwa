@@ -547,7 +547,9 @@ What doesn't keep:
 The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
 `niwa watch` stage that fails or is discarded. A cleanup whose facts read
 runs out of time keeps the unit with `its sessions' facts could not be
-read`. `niwa reap --verdict-only` shows each keep without removing anything.
+read`. `niwa reap --verdict-only` shows each keep without removing anything. It
+exits 0 whenever it prints a document, 3 when none could be produced, and 1
+for a usage error (see [program-results.md](program-results.md)).
 It asks the question `niwa destroy` and `niwa cleanup` ask: the
 `before_remove` command once, the running sessions, the worktree and
 repository scans with the forge's findings, and the rule, naming each reason

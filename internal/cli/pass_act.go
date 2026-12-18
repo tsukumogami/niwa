@@ -359,7 +359,14 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(err), true
 			out.kept = []keptUnit{{Name: name, Reason: instanceLockReason(err), Class: clidoc.AnswerCouldNotCheck}}
 			if a.verdictOnly {
-				out.judged = &unitVerdict{Name: name}
+				// Reached has one meaning: the unit was read as far as
+				// niwa could, and a lock another command holds is a lock
+				// check that couldn't run, as in the branch above.
+				item := lockCheck("")
+				if !errors.Is(err, workspace.ErrLockHeld) {
+					item.Evidence = "the instance's lock couldn't be taken: " + removal.ScrubEvidence(err.Error(), 200)
+				}
+				out.judged = &unitVerdict{Name: name, Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{item}}}
 			}
 			return out
 		}
@@ -411,6 +418,14 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	// niwa watch recorded for it; a record that can't be read keeps.
 	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
+	case a.verdictOnly && t.unmapped:
+		// The question must equal unforced destroy, which removes an
+		// instance no session is mapped to. The missing mapping alone is
+		// no liveness keep here; the session listing, the process tree and
+		// every other check still apply. The reap's own pass keeps
+		// treating such an instance as live: it acts only on what it
+		// dispatched.
+		unit.Liveness = removal.LivenessGone
 	case t.never != "" && t.neverHeld:
 		// Found, not unread: the instance has no ephemeral session mapping.
 		unit.Liveness, unit.LivenessReason = removal.LivenessLive, t.never

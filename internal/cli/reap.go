@@ -246,7 +246,9 @@ could-not-check. A unit the 30-second pass didn't finish is could-not-check,
 never partly removable. The document's judgment member names the families the
 question is made of: scan, hand, gate, session, liveness. It also shows the
 build trees a trim would remove or keep and the class of every path. An
-instance reap would never remove is listed too, kept by its liveness. The
+instance no session mapping names is judged as niwa destroy judges it, so its
+missing mapping alone keeps nothing; a mapped instance reap would never
+remove (one that isn't ephemeral) is listed too, kept by its liveness. The
 question reads the instance's lock and never takes it: a lock held by another
 command is a could-not-check item, "the instance is being changed". The one
 exception is a workspace with [session.over] configured, which asks the over
@@ -254,14 +256,16 @@ command under the lock a reap takes. That command, for a stopped unit with no
 valid mark, is asked as a reap would ask it, and its answer and the mark it
 would write are shown; such a unit is judged on that mark. reap writes no
 mark and removes one the command writes during the call. A working unit and a
-marked unit aren't asked. It runs no on-reap command, settles no session
-record and sweeps no worktree; one it doesn't reach within the 30 seconds is
+marked unit aren't asked. It runs the workspace's before_remove and
+[session.over] commands, so it is read-only only as far as those commands are;
+it runs no on-reap command, settles no session record and sweeps no worktree; one it doesn't reach within the 30 seconds is
 printed as not reached. --json prints the same as a niwa.verdicts/v1
 document, in which a reader that ignores unknown members still reads every
 older field. When the workspace's removal settings are invalid, or the pass
-can't run, it says so on stderr, prints no verdict in either form and exits
-3. Whenever it prints a document, in either form, it exits 0 whatever the
-verdicts say; a usage error exits 1. An <instance> argument and --json are
+can't run, or the instances can't be listed or the working directory can't be
+read, or a named instance has no unit to judge, it says so on stderr, prints
+no verdict in either form and exits 3. Whenever it prints a document, in either
+form, it exits 0 whatever the verdicts say; a usage error exits 1. An <instance> argument and --json are
 accepted only with --verdict-only.`,
 	Args:          reapArgs,
 	SilenceErrors: true,
@@ -327,12 +331,12 @@ func reapArgs(_ *cobra.Command, args []string) error {
 func runReap(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return fmt.Errorf("getting working directory: %w", err)
+		return reapNoDocument(fmt.Errorf("getting working directory: %w", err))
 	}
 
 	class, err := workspace.ClassifyCwd(cwd)
 	if err != nil {
-		return fmt.Errorf("classifying working directory: %w", err)
+		return reapNoDocument(fmt.Errorf("classifying working directory: %w", err))
 	}
 	if class.WorkspaceRoot == "" {
 		return fmt.Errorf("not inside a niwa workspace")
@@ -372,7 +376,9 @@ func runReap(cmd *cobra.Command, args []string) error {
 // The exit codes of niwa reap --verdict-only. A printed document, whatever
 // its verdicts say, is exit 0: a keep is an answer, not a failure. When no
 // document could be produced (the removal settings are invalid, or the pass
-// couldn't run) nothing is printed to standard output and the exit code is
+// couldn't run, the instances or the working directory couldn't be read, or a
+// named instance has no unit to judge) nothing is printed to standard output,
+// the reason goes to standard error and the exit code is
 // reapVerdictsNoDocumentExit. A usage error (an unknown flag, a bad or
 // unknown instance argument, a directory outside a workspace) keeps the exit
 // code every niwa usage error has, reapVerdictsUsageExit.
@@ -380,6 +386,21 @@ const (
 	reapVerdictsUsageExit      = 1
 	reapVerdictsNoDocumentExit = 3
 )
+
+// runPassFunc is the pass runReapVerdicts runs; a test swaps it to hand back
+// a pass that judged no unit.
+var runPassFunc = runPass
+
+// reapNoDocument is the error of a failure that produced no verdict document.
+// Under --verdict-only it carries reapVerdictsNoDocumentExit, so a program
+// reading the exit code can tell it from a usage error; otherwise it is err
+// itself, with the exit code every niwa error has.
+func reapNoDocument(err error) error {
+	if !reapVerdictOnly {
+		return err
+	}
+	return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit, Msg: err.Error()}
+}
 
 // runReapVerdicts is `niwa reap --verdict-only`: one verdict-only pass over
 // the workspace's instances, or the one named, printed to the command's
@@ -390,7 +411,7 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 	if instance != "" {
 		instances, err := workspace.EnumerateInstances(workspaceRoot)
 		if err != nil {
-			return fmt.Errorf("enumerating instances: %w", err)
+			return reapNoDocument(fmt.Errorf("enumerating instances: %w", err))
 		}
 		found := false
 		for _, dir := range instances {
@@ -404,7 +425,7 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 		}
 	}
 	jobsDir, jobsErr := passJobsRoot()
-	res, err := runPass(context.Background(), workspaceRoot, passVerdictOnly,
+	res, err := runPassFunc(context.Background(), workspaceRoot, passVerdictOnly,
 		passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance})
 	if err != nil {
 		// No document could be produced: nothing went to stdout.
@@ -415,6 +436,13 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 		// to stdout in either form: an empty document would read as a
 		// workspace with no instances. The exit status says it failed.
 		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit}
+	}
+	if instance != "" && len(res.Verdicts) == 0 {
+		// The instance was named and listed, yet the pass found no unit
+		// for it (it went away, or has no readable record). An empty
+		// document would read as a workspace with nothing to judge.
+		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit,
+			Msg: fmt.Sprintf("no unit to judge for instance %q: it has no readable instance record or it was removed since", instance)}
 	}
 	if reapJSON {
 		return printVerdictsJSON(cmd.OutOrStdout(), res.Verdicts)

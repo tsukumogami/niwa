@@ -1125,23 +1125,34 @@ set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
 two sessions carries one `hold` check for each, ordered by session id.
 
 The preview answers the same question `niwa destroy` (unforced) and `niwa
-cleanup` answer, with the same checks in the same order: the before_remove
-command (asked once for each unit, within the pass's remaining time), the
-running-session listing, the linked-worktree scan, the instance scan with its
-forge findings, then the rule's checks. It adds liveness, which destroy
-doesn't read, so a unit with no session mapped to it is held by `liveness`
-alone where an unforced destroy removes it.
+cleanup` answer, with the same checks: the before_remove command (asked once
+for each unit, within the pass's remaining time), the running-session listing,
+the linked-worktree scan, the instance scan with its forge findings, then the
+rule's checks. A unit's `checks` list them in the order the preview gathers
+them, which is not the order it runs the stages in: the rule's checks first,
+in the rule's own order (`liveness` first), then `gate`, `session`, the `scan`
+and `forge` items (each repository's, before the linked worktrees'), and for an
+instance another command holds the lock of, a lone `lock` check. The preview
+adds liveness, which destroy doesn't read, so a unit the rule reads as having a
+live session or an unreadable one is held by `liveness` where an unforced
+destroy has no such check. An instance no session is mapped to isn't held for
+that alone: the preview judges it as destroy does.
 
 It reads the instance's lock and never takes it: an instance another niwa
 command holds is a `lock` check, `could-not-check`, "the instance is being
 changed", and the preview reads nothing else in it. The one exception is a
 workspace that configures `[session.over]`, whose command is asked under the
-lock as a reap asks it. The preview writes nothing.
+lock as a reap asks it; there the preview tries the lock once, and an instance
+it can't take is reached the same way, with a `lock` check. The preview
+writes nothing itself, but it runs the workspace's `[session.before_remove]`
+command and its `[session.over]` command, so it is read-only only as far as
+those commands are.
 
 Exit codes of `niwa reap --verdict-only`: `0` whenever a document is printed,
 whatever its verdicts say (a keep is an answer, not a failure); `3` when no
-document could be produced, such as removal settings it can't read, with the
-message on standard error and nothing on standard output; `1` for a usage
+document could be produced (removal settings it can't read, instances or the
+working directory it can't read, or a named instance the pass found no unit
+for), with the reason on standard error and nothing on standard output; `1` for a usage
 error, as for every niwa command.
 
 ### The unit object in niwa list --json

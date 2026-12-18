@@ -72,7 +72,10 @@ type passUnit struct {
 	// (no ephemeral session mapping: a developer's instance the reap leaves
 	// alone), and false when it names a read that failed (the jobs root).
 	neverHeld bool
-	backstop  bool
+	// unmapped is true for an instance no session mapping names. A
+	// verdict-only pass judges it as an unforced destroy does.
+	unmapped bool
+	backstop bool
 }
 
 // keptUnit is a unit the pass kept: by the rule, with the check that decided
@@ -665,6 +668,7 @@ func selectVerdictUnits(workspaceRoot, instance string) ([]passUnit, error) {
 		switch {
 		case !mapped:
 			u.never, u.neverHeld = "no session mapping names it, so it isn't a unit the reap judges", true
+			u.unmapped = true
 		case !rec.Ephemeral || !mapping.Ephemeral:
 			u.Mapping = mapping
 			u.never, u.neverHeld = "it isn't an ephemeral instance, and the mapped reap removes only those", true

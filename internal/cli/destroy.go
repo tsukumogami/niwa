@@ -321,7 +321,7 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 				return func(_ context.Context, dir string) []workspace.WalkedRepository { return w(ctx, dir) }
 			}
 		}
-		scan, err := workspace.ScanInstance(instanceDir,
+		scanOpts := []workspace.ScanOption{
 			workspace.WithReleases(releases),
 			workspace.WithForge(newDestroyForge(func() string { return scanEnv.GitHubToken(ctx) })),
 			// Each linked worktree is read once, through its repository's
@@ -330,7 +330,9 @@ func runDestroyScan(ctx context.Context, scanEnv *removal.Env, workspaceRoot, in
 			// listed as unpushed work under the worktree's own name.
 			workspace.WithRepositoryWalk(walkOf(cleanupScanWalk(destroyScanWalk(scanEnv), res.judging.found))),
 			workspace.WithGitCommand(gitCmd),
-			workspace.WithRemoteFetch(fetch))
+			workspace.WithRemoteFetch(fetch),
+		}
+		scan, err := workspace.ScanInstance(instanceDir, append(scanOpts, extraScanOptions...)...)
 		res.scan = scan
 		if err != nil {
 			res.err = fmt.Errorf("scanning the instance's repositories: %w", err)
@@ -1188,6 +1190,12 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 // judged and confirmed and before it removes anything. A variable so a test can
 // change the root, or take a lock, between the two.
 var afterDestroyJudgment func(workspaceRoot string)
+
+// extraScanOptions are options runDestroyScan adds after its own, so they win.
+// Only a test sets it: the scan reaches a GitHub remote by the network, which
+// a test can't, so it hands the scan a git builder and a fetch that follow a
+// local redirect and a fake forge.
+var extraScanOptions []workspace.ScanOption
 
 // guardStop is the refusal of the guard's error: the guard's text and the
 // answer it carries (held for something that appeared, could-not-check for

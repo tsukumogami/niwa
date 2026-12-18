@@ -22,7 +22,10 @@ import (
 // of one wrapper: destroy and cleanup also prompt, take the instance lock and
 // act on a verdict, which a wrapper around the question would have to know
 // about, so each keeps its own flow and
-// TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures pins that they agree:
+// TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures pins that they agree.
+//
+// The stages run in this order, and the items print in the order the answer
+// gathers them, which is not the same:
 //
 //  1. the workspace's before_remove command (the gate), asked once;
 //  2. the running-session listing;
@@ -30,6 +33,11 @@ import (
 //  4. the instance scan, with the forge's findings;
 //  5. the rule's checks: the hand rule's, or with liveness on, the whole
 //     rule's.
+//
+// The verdict's checks list the rule's checks first, in the rule's own
+// order, and then the question's: gate, session, the scan items (each
+// repository's, with its forge items, before the linked worktrees') and, for
+// an instance another command holds the lock of, a lone lock item.
 //
 // Every reason is an item: the check that made it, its paths, its evidence
 // and whether it holds something (held) or couldn't be checked
@@ -150,6 +158,9 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 	run := preflightRun{
 		root: a.root,
 		dirs: []string{dir},
+		// The step name destroy's preflight asks the gate under. Cleanup's
+		// own gate uses the same step (see newRemovalGate in cleanup.go), so
+		// one before_remove command sees one step for all three routes.
 		step: removeStepDestroy,
 		list: listing,
 		out:  io.Discard,
@@ -190,21 +201,6 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 	}
 	verdict.Checks = append(append([]removal.Check{}, verdict.Checks...), extra...)
 	return verdict
-}
-
-// lockedVerdict is the verdict of a unit another command holds the lock of:
-// one could-not-check item and nothing else, since nothing was read.
-func lockedVerdict(holder string) removal.Verdict {
-	return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{lockCheck(holder)}}
-}
-
-// answerOfChecks is the removal answer the items give together.
-func answerOfChecks(checks []removal.Check) string {
-	if len(checks) == 0 {
-		return clidoc.AnswerRemoved
-	}
-	held, failed := removal.ChecksHeldFailed(checks)
-	return clidoc.Combine(held || !failed, failed)
 }
 
 // describeItems is a one-line account of items, for a test's failure message.

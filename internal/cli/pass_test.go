@@ -494,9 +494,11 @@ func TestPassVerdictOnlyPrintsTheLivenessKeep(t *testing.T) {
 		live.Verdict.Checks[0].Name != removal.CheckLiveness || live.Verdict.Checks[1].Name != removal.CheckRepository {
 		t.Errorf("live unit %+v; want kept on liveness with the repository check still listed", live)
 	}
+	// An instance no session is mapped to is judged as an unforced destroy
+	// judges it: the missing mapping alone keeps nothing.
 	dev := verdictByName(t, res.Verdicts, "test-ws-dev")
-	if first, _ := dev.Verdict.First(); !dev.Reached || first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "no session mapping") {
-		t.Errorf("unmapped instance %+v; want kept on liveness, naming the missing mapping", dev)
+	if !dev.Reached || dev.Verdict.Kind != removal.Reap || len(dev.Verdict.Checks) != 0 {
+		t.Errorf("unmapped instance %+v; want removed, as destroy has it", dev)
 	}
 	nonEphemeral := verdictByName(t, res.Verdicts, "test-ws-other")
 	if first, _ := nonEphemeral.Verdict.First(); first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "ephemeral") {
@@ -564,8 +566,8 @@ func TestPassVerdictOnlySkipsStoredMappingsLaunchRecordsAndBackstop(t *testing.T
 	if !launchRecordKept(t, f.root, rec) {
 		t.Error("the launch record was swept")
 	}
-	if v := verdictByName(t, res.Verdicts, dispInstOld); v.Verdict.Kind != removal.Keep {
-		t.Errorf("the orphan's verdict %+v; want kept on liveness", v)
+	if v := verdictByName(t, res.Verdicts, dispInstOld); v.Verdict.Kind != removal.Reap {
+		t.Errorf("the orphan's verdict %+v; want removed, as unforced destroy has it", v)
 	}
 
 	// The same workspace under an acting pass does all three, so the
@@ -886,8 +888,8 @@ func TestReapVerdictOnlyExitsNonZeroOnInvalidSettings(t *testing.T) {
 
 			out, _, err := runReapCommand(t, f.root, args...)
 			var exit *sessionattach.ExitCodeError
-			if !errors.As(err, &exit) || exit.Code == 0 {
-				t.Fatalf("error %v; want a non-zero exit", err)
+			if !errors.As(err, &exit) || exit.Code != reapVerdictsNoDocumentExit {
+				t.Fatalf("error %v; want exit %d", err, reapVerdictsNoDocumentExit)
 			}
 			if exit.Msg != "" {
 				t.Errorf("exit message %q; want none, the removed-nothing line says why", exit.Msg)
