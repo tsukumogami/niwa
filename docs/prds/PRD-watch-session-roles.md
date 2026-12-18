@@ -551,11 +551,11 @@ does. It doesn't design bunki's screens.
   with koto's host end-mode (`--ended-by-host niwa`): that names who may
   end it, and is separate from niwa ending it. In the same pass that raises
   a need (R15, R18), niwa records the wait right after the need when the
-  session is idle. When the pass finds the session working, it raises the
-  new need, records no wait, withdraws no older need, and the row's
-  `review.need` reads `open`; the first later pass that finds the session
-  idle records the wait and then finishes any replacement in the repair
-  order below. Recording the wait, below, always means doing so while the session
+  session is idle. A pass that finds the session working raises no need
+  (R15), records no wait and withdraws no need; any need already open
+  stays open, and the row's `review.need` reads `open` for it. The first
+  later pass that finds the session idle records the wait and then
+  carries on in the repair order below. Recording the wait, below, always means doing so while the session
   is idle. If koto records the need but refuses the wait, the
   need stays open, the previous wait (if any) stays as it was, the row's
   `review.need` reads `unavailable` with a `need_reason` naming the wait,
@@ -944,9 +944,10 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC47.** After a pass raises a review's need while the session is
   idle, koto holds, under the review's koto session, one wait for the
   review session, of kind `need`, with the host end-mode, naming that need.
-  A pass that raises a need while a stub agent holds the session working
-  records no wait and the row reads `open`; the next pass with the stub
-  idle records the wait naming the need.
+  With a need open and the wait ended by a turn, a pass that starts while
+  a stub agent holds the session working raises no need, records no wait
+  and withdraws nothing, and the row reads `open`; the next pass with the
+  stub idle records the wait naming the need.
   After a follow-up's new draft replaces the need, the wait names the new
   need and not the old one. With koto replaced by a stand-in that fails
   the old need's withdrawal, both needs are open and the wait names both;

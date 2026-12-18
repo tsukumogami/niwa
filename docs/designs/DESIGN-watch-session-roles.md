@@ -396,9 +396,9 @@ Then the pass runs R37's repair order:
 1. When the session is idle and the newest open `review` need isn't named
    in the wait in effect, `set` the wait with every open need. This is the
    missing wait, recorded first. A pass that finds the session working
-   records no wait, so a working review never reads as armed. It still
-   raises a new need for a new draft, withdraws no older need, and leaves
-   the replacement for the first idle pass's repair. Not
+   records no wait, so a working review never reads as armed. A working
+   session has no finished draft, so that pass also raises no need and
+   withdraws none (R15); a replacement waits for the first idle pass. Not
    recording a wait because the session is working isn't a failure: the
    row reads `open` for an open need, and the first idle pass records the
    wait.
