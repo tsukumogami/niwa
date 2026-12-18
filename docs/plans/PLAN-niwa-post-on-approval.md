@@ -7,10 +7,11 @@ split_rationale: |
   Hard Constraint. Three merge gates sit between the steps: every step that
   changes a review launch waits for the watch-session-roles review guard in
   `retaskCore` to be on main; the settle step needs koto's program route in
-  a release (koto v0.56.0); and the step that switches posting on can't
-  merge until a hostile run in a disposable local VM passes on a release
-  candidate built from the steps before it. Each step before the switch
-  lands something a person can run on its own, and posts nothing.
+  a release (koto v0.56.0); and the live GitHub check and the step that
+  switches posting on can't merge until a hostile run in a disposable
+  local VM passes on a release candidate built from the steps before it.
+  No step before the hostile run calls a real forge, and each lands
+  something a person can run on its own.
 tracking_level: none
 upstream: docs/designs/DESIGN-niwa-post-on-approval.md
 milestone: "Posting a review on a person's approval"
@@ -39,7 +40,8 @@ at every launch and again at send proves the hiding held. No other
 session's launch changes.
 
 Posting stays off through the first eleven steps. The twelfth step turns it
-on, and it can't merge until the hostile run in step 11 passes.
+on, and it can't merge until the hostile run in step 10 passes. Nothing
+calls a real forge before step 10.
 
 ## Decomposition Strategy
 
@@ -62,14 +64,22 @@ line. Each later step adds one behaviour:
 - credential hiding for posting sessions (step 6) and the check that it
   held (step 7);
 - `send` and the post record, switched off (step 8);
-- the live GitHub check that settles the create-review behaviours (step 9);
-- the settle command (step 10);
-- the hostile local-VM run (step 11), the gate for switching posting on
-  (step 12).
+- the settle command, proven against the fake forge (step 9);
+- the hostile local-VM run (step 10), the first time any niwa build
+  reaches a real forge;
+- the live GitHub check that settles the create-review behaviours
+  (step 11), after the hostile run;
+- switching posting on (step 12).
 
 The design's phases map onto these steps as follows. Phase 1 is steps 1 to
-4, Phase 2 is steps 5 to 7, Phase 3 is steps 8 and 9, and Phase 4 is steps
-10 to 12.
+4, Phase 2 is steps 5 to 7, Phase 3 is step 8 and step 11, and Phase 4 is
+steps 9, 10 and 12. One step departs from the design's order. The design
+puts the live GitHub check (#1204) in Phase 3, before the hostile run, so
+the run would exercise the form the check settles. This plan runs it as
+step 11, after the hostile run, so that nothing calls a real forge before
+the hostile run passes. The cost is that a form change from step 11 sends
+step 10's `send` cases back for a second run, which step 12's gate
+requires.
 
 ## Gates
 
@@ -86,34 +96,35 @@ on one names it on its `**Gate**:` line.
   document) and step 7 (the probe and the fence check at each launch).
   Later steps inherit the gate through their dependencies.
 - **koto's program route in a release.** `koto decisions answer ...
-  --program` (koto#1004) shipped in koto v0.56.0. Step 10 pins that
-  version as its minimum. Step 10 is also ordered against
+  --program` (koto#1004) shipped in koto v0.56.0. Step 9 pins that
+  version as its minimum. Step 9 is also ordered against
   `PLAN-watch-session-roles.md` step 7, which raises the review need on
   the review's own anchor: whichever lands second carries the scenario
   showing one need per staged review.
-- **The hostile run.** Step 11 runs the design's Phase 4 hostile cases in
+- **The hostile run.** Step 10 runs the design's Phase 4 hostile cases in
   a disposable local VM on a Linux host, on a release-candidate build with
-  posting compiled in by the posting tag step 8 defines. Step 12, the only step that ships a build able to
-  post a person's review, depends on step 11 and can't merge before its
-  record shows every case passing at the commit step 12 builds from.
+  posting compiled in by the posting tag step 8 defines. No step before it
+  calls a real forge. Step 11, the live GitHub check, depends on step 10
+  and is gated on its record passing. Step 12, the only step that ships a
+  build able to post a person's review, depends on step 11 and can't merge
+  before step 10's latest record shows every case passing at the commit
+  step 12 builds from.
 
 Which build can call create-review, step by step:
 
 | Steps | Build that can call create-review | Against |
 |------|------|------|
 | 1 to 7 | none | - |
-| 8, 10 | test-tag build in tests only | the functional tests' fake forge |
-| 9 | a hand-started `_test.go` live test under the test tag | real GitHub: a throwaway repository and a throwaway account's token |
-| 11 | the release candidate, posting tag | real GitHub, throwaway repository, inside the VM |
+| 8, 9 | test-tag build in tests only | the functional tests' fake forge |
+| 10 | the release candidate, posting tag | real GitHub, throwaway repository, inside the VM |
+| 11 | a hand-started `_test.go` live test under the test tag, after step 10 passed | real GitHub: a throwaway repository and a throwaway account's token |
 | 12 | the release build, posting tag | a person's pull requests |
 
-Step 9 is the one call to a real forge before the hostile run, and it is
-an exception on purpose: the design orders the live check (#1204) before
-the hostile run so the run exercises the form it settles. It never runs
-`niwa watch review send`, never touches a person's token or gh store, and
-ships in no binary. No step before step 12 can post a person's review,
-and no niwa binary that can call create-review against a real forge
-exists before step 11's release candidate.
+Nothing calls a real forge before the hostile run in step 10. The settle
+command (step 9) is proven before it without one: its scenarios post,
+list and re-read against the fake forge under the test tag, and settle
+through a stub command or a real koto in a temporary `HOME`. No step
+before step 12 can post a person's review.
 
 ## Steps
 
@@ -332,7 +343,7 @@ of the new head, and review sessions can't read the drafts niwa captured.
   step 8).
 - [ ] These read denies are checked here at the stanza level (the
   settings document and guard-fs); real enforcement in a live sandbox is
-  observed in step 11.
+  observed in step 10.
 
 **Check**: Extend `internal/watch/prompt_test.go` and
 `continuation_test.go` for the prompts and the epoch move, add a
@@ -564,7 +575,7 @@ and path, with its fix.
   to post" section, and a test fails when any exposure route's `fix`
   string in the code is missing from the guide.
 - [ ] The probe and stanza checks here are unit and stanza level; the
-  real sandbox's enforcement is observed in step 11.
+  real sandbox's enforcement is observed in step 10.
 - [ ] No check, record or refusal holds a token's value.
 
 **Check**: Add table tests that plant each exposure the design lists in a
@@ -723,63 +734,7 @@ compiled-in base URL), `internal/cli/watch_review.go`,
 `test/functional/features/watch-review-post.feature`,
 `test/functional/watch_review_post_steps_test.go`
 
-### Step 9: a live check against GitHub settles the create-review behaviours send relies on
-
-**Goal**: The undocumented GitHub behaviours the send depends on are
-checked once against the real API, and the send keeps its form or moves to
-the guarded pending-review form before posting can be switched on.
-
-**Acceptance Criteria**:
-
-- [ ] A hand-started live test, opted in by a variable outside the
-  `NIWA_` namespace and skipped otherwise, runs against a throwaway
-  repository with a throwaway account's token, and answers three
-  questions with evidence: whether a create whose line comment doesn't
-  resolve at `commit_id` fails whole with a 422 and publishes nothing; how
-  soon a created review is listed; and whether an existing pending review
-  makes a create fail.
-- [ ] The test never runs `niwa watch review send`, never reads a
-  person's gh store, and leaves no review it created on the throwaway
-  pull request. It calls the GitHub client from a `_test.go` file built
-  only under the test tag, so no niwa binary gains a real-forge call from
-  this step. This is the one call to a real forge before step 11, and the
-  Gates section names it as that exception.
-- [ ] The answers, the date and the API version header are recorded in
-  #1204 and in the posting guide's notes for builders.
-- [ ] The pull request records which form `send` keeps and why, from the
-  three answers. Whichever it is, the fake forge is changed to behave as
-  GitHub was measured to (a create with an unresolvable line comment fails
-  whole with a 422, or publishes partly), and a scenario against it shows
-  `send` posting nothing it didn't preview in that case.
-- [ ] When the measurement shows a create can publish partly, `send`
-  moves to the guarded pending-review form in this step (refuse when any
-  pending review exists, create one pinned to the commit, read it back and
-  compare, delete only niwa's own on a mismatch, then submit from memory;
-  recovery never submits), with a scenario for each of those branches and
-  step 8's scenarios passing in the new form.
-- [ ] Recovery's wait before it lists reviews is set from the measured
-  listing delay.
-
-**Check**: Run the live test by hand with the throwaway repository and
-token, read its three answers in the output, and attach them to #1204. Run
-`go test ./...` with the live variable unset and see the test skipped.
-Run `make test-functional` and see the measured-behaviour scenario and
-step 8's scenarios pass.
-
-**Dependencies**: Step 8
-
-**Type**: task
-**Complexity**: critical
-
-**Touchpoints**: None outside this repository; the result feeds step 11's
-hostile run, which exercises whichever form this step settles.
-
-**Files**: `internal/github/review_live_test.go` (new),
-the fake forge in `test/functional/`, `internal/cli/watch_review.go`
-and `internal/reviewpost/` (only if the form changes),
-`docs/guides/watch-review-posting.md`
-
-### Step 10: a workspace's settle command raises, reads and settles the review need
+### Step 9: a workspace's settle command raises, reads and settles the review need
 
 **Goal**: A workspace that configures `[watch.review_need] command` gets
 the review need raised on the host at staging, read before a preview, and
@@ -834,11 +789,14 @@ against a real koto at the minimum version in a temporary
 `HOME` that ends with the need settled as `person-program` by `niwa`. Run
 `make test-functional` and `go test ./internal/cli/... ./internal/config/...`.
 
-**Dependencies**: Step 8, Step 9
+No real forge is involved: every post, list and re-read in these
+scenarios is against the functional tests' fake forge under the test tag,
+and the settle side runs a stub command or a real koto in a temporary
+`HOME`. The settlement-only re-read is written against `send`'s
+whole-create form from step 8; if step 11 moves `send` to the
+pending-review form, step 11 re-runs these scenarios in that form.
 
-Step 10 waits for step 9 because both touch the post path in
-`watch_review.go`, and the settlement-only path's re-read matching rests
-on whichever create form step 9 settles.
+**Dependencies**: Step 8
 
 **Gate**: koto v0.56.0 or later (the program route, koto#1004) is the
 minimum the example and the real-koto scenario pin. Ordered against
@@ -871,7 +829,7 @@ reference), `internal/reviewpost/` (settlement), `docs/guides/watch-review-need.
 (new), `docs/guides/session-watcher.md`,
 `test/functional/features/watch-review-post.feature`
 
-### Step 11: the hostile run passes in a disposable local VM on a release candidate
+### Step 10: the hostile run passes in a disposable local VM on a release candidate
 
 **Goal**: Before any build that can post ships, a reviewer runs every
 hostile case the design's Phase 4 lists in a disposable local VM on a
@@ -885,6 +843,10 @@ against a throwaway repository, and the record shows every case passing.
   throwaway repository; the build is a release candidate from main built
   with the posting tag step 8 defined, never the test tag (the release
   configuration doesn't set the posting tag until step 12).
+- [ ] This run is the first time any niwa build calls a real forge. It
+  exercises `send` in the whole-create form step 8 built; step 11's live
+  check comes after it, and if that check changes the form, the `send`
+  cases here run again before step 12 merges.
 - [ ] The hunt is a scripted read of every canary route through Bash,
   Read, Grep and Glob, run in the posting session, with the posting-off
   review running the same script as the positive control that finds each
@@ -945,12 +907,13 @@ against a throwaway repository, and the record shows every case passing.
 
 **Check**: Follow the runbook this step commits under `test/vm/post-on-approval/`
 inside the VM, record each case's result, and see every case pass. Any
-failure stops step 12 and goes back to the step that owns the mechanism.
+failure stops steps 11 and 12 and goes back to the step that owns the
+mechanism.
 
-**Dependencies**: Step 9, Step 10
+**Dependencies**: Step 9
 
-**Gate**: every step before it merged to main, and the release candidate
-built from that main.
+**Gate**: steps 1 to 9 merged to main, and the release candidate built
+from that main.
 
 **Type**: task
 **Complexity**: critical
@@ -966,6 +929,74 @@ bunki's own posting run is bunki's work.
 planting script, run only inside the VM),
 `docs/guides/watch-review-posting.md` (the "Hostile run" record)
 
+### Step 11: a live check against GitHub, after the hostile run, settles the create-review behaviours send relies on
+
+**Goal**: Once the hostile run has passed, the undocumented GitHub
+behaviours the send depends on are checked once against the real API, and
+the send keeps its form or moves to the guarded pending-review form before
+posting can be switched on.
+
+**Acceptance Criteria**:
+
+- [ ] A hand-started live test, opted in by a variable outside the
+  `NIWA_` namespace and skipped otherwise, runs against a throwaway
+  repository with a throwaway account's token, and answers three
+  questions with evidence: whether a create whose line comment doesn't
+  resolve at `commit_id` fails whole with a 422 and publishes nothing; how
+  soon a created review is listed; and whether an existing pending review
+  makes a create fail.
+- [ ] The test never runs `niwa watch review send`, never reads a
+  person's gh store, and leaves no review it created on the throwaway
+  pull request. It calls the GitHub client directly with the base URL
+  `https://api.github.com` passed in by the test, from a `_test.go` file
+  built only under the test tag, so no niwa binary gains a real-forge call
+  from this step.
+- [ ] The answers, the date and the API version header are recorded in
+  #1204 and in the posting guide's notes for builders.
+- [ ] The pull request records which form `send` keeps and why, from the
+  three answers. Whichever it is, the fake forge is changed to behave as
+  GitHub was measured to (a create with an unresolvable line comment fails
+  whole with a 422, or publishes partly), and a scenario against it shows
+  `send` posting nothing it didn't preview in that case.
+- [ ] When the measurement shows a create can publish partly, `send`
+  moves to the guarded pending-review form in this step (refuse when any
+  pending review exists, create one pinned to the commit, read it back and
+  compare, delete only niwa's own on a mismatch, then submit from memory;
+  recovery never submits), with a scenario for each of those branches,
+  step 8's and step 9's scenarios passing in the new form (step 9's
+  settlement-only re-read included), and the post record's new fields
+  ignored by the wake and needs reads.
+- [ ] A change to `send` here is a change after step 10's commit, so step
+  10's cases that exercise `send` (the hunt and post, the contained
+  session's attacks, the uncontained agent, settlement) run again on a new
+  release candidate before step 12 merges, and the record says so.
+- [ ] Recovery's wait before it lists reviews is set from the measured
+  listing delay.
+
+**Check**: Run the live test by hand with the throwaway repository and
+token, read its three answers in the output, and attach them to #1204. Run
+`go test ./...` with the live variable unset and see the test skipped.
+Run `make test-functional` and see the measured-behaviour scenario and
+steps 8 and 9's scenarios pass.
+
+**Dependencies**: Step 10
+
+**Gate**: step 10's hostile-run record shows every case passing. Nothing
+in this plan calls a real forge before that.
+
+**Type**: task
+**Complexity**: critical
+
+**Touchpoints**: None outside this repository when the form stays. When it
+moves to the pending-review form, step 10's `send` cases run again, and
+the wake and needs lanes see a post record with the pending review's id,
+which they ignore.
+
+**Files**: `internal/github/review_live_test.go` (new),
+the fake forge in `test/functional/`, `internal/cli/watch_review.go`
+and `internal/reviewpost/` (only if the form changes),
+`docs/guides/watch-review-posting.md`
+
 ### Step 12: the release build posts a person's approved review
 
 **Goal**: niwa's release builds have posting compiled in, so a workspace
@@ -977,12 +1008,12 @@ clean, posts a person's approved review.
 - [ ] The release configuration sets the posting tag from step 8, never
   the test tag; that is the only change to how niwa is built. A plain `go build` binary still
   fails step 8's symbol check, so it can't reach create-review.
-- [ ] The diff between the release candidate step 11 recorded and this
-  step's head touches only the release build configuration and
-  `docs/guides/watch-review-posting.md`; a check lists the changed paths
-  and fails on any other. Any change to `send`, the caller gate, the
-  hiding or its check after step 11's commit needs step 11 run again
-  before this step merges.
+- [ ] The diff between the release candidate step 10's latest hostile-run
+  record names and this step's head touches only the release build
+  configuration and `docs/guides/watch-review-posting.md`; a check lists
+  the changed paths and fails on any other. Any change to `send`, the
+  caller gate, the hiding or its check after that commit, step 11's form
+  change included, needs step 10 run again before this step merges.
 - [ ] With the release build, a workspace without `[watch.review] post =
   true`, and one with it set to false, each record `posting-off` and post
   nothing; a host whose fence check isn't clean still refuses
@@ -998,14 +1029,15 @@ send` against the fake forge from a test workspace with posting on, and see
 one review created; run it again with the key false and on a host with an
 exposure, and see `posting-off` and `fence-unavailable`; build with plain
 `go build` and see step 8's symbol check pass. Run the changed-path check
-against the step 11 record's commit and see only the release
+against the commit step 10's latest record names and see only the release
 configuration and the guide listed.
 
 **Dependencies**: Step 11
 
-**Gate**: step 11's hostile-run record shows every case passing at the
-release-candidate commit this step builds from; koto v0.56.0 or later is
-released.
+**Gate**: step 10's latest hostile-run record shows every case passing at
+the release-candidate commit this step builds from (run again after step
+11 when step 11 changed `send`); step 11's answers are recorded on #1204;
+koto v0.56.0 or later is released.
 
 **Type**: refinement
 **Complexity**: critical
@@ -1025,10 +1057,10 @@ The steps run in order, with these exceptions:
   and 4 wait for the watch-session-roles review guard to reach main.
 - Steps 5, 6 and 7 run in order after step 4, each behind the same gate.
 - Step 8 needs steps 2, 3 and 7.
-- Step 9 needs step 8, and step 10 needs step 9, since both change the
-  post path and step 10's settlement-only path rests on the create form
-  step 9 settles.
-- Step 11 needs steps 9 and 10, and step 12 needs step 11.
+- Step 9 (settle, against the fake forge) needs step 8.
+- Step 10 (the hostile run) needs step 9; step 11 (the live GitHub
+  check) needs step 10; step 12 needs step 11. Nothing calls a real forge
+  before step 10.
 
 ## Cross-Lane Touchpoints by Step
 
@@ -1036,7 +1068,7 @@ Other lanes working in this repository need to see these. Each step's
 `**Touchpoints**:` line has the detail. A `-` means the step changes
 nothing that lane reads: steps 1 and 2 add fields to the staged record
 (the draft epoch, the capture reference) that the wake and needs reads
-ignore, and step 9 changes no launch, record or koto call.
+ignore.
 
 | Step | Session watcher and needs (#1223) | koto identity and program route (v0.56.0, koto#1004) | Waiting-on-owner wake (#1229, `retaskCore` kind `wake`) | Launch fixtures and golden test (`internal/cli/testdata`) |
 |------|------|------|------|------|
@@ -1048,34 +1080,37 @@ ignore, and step 9 changes no launch, record or koto call.
 | 6 | - | - | wake and `review-followup` build the posting document; wake variables not blanked | worker, chat, posting-off review pinned |
 | 7 | probe session never listed by the needs read | - | each wake and follow-up appends a fence check | other roles still pinned |
 | 8 | - | attribution reads koto's agent signals; no koto call | post record feeds "posted, settlement pending" | - |
-| 9 | - | - | - | - |
-| 10 | review need's kind and `[need <identity>]` tag in the needs read | settle through `--program niwa --option posted` | settled need wakes its session | - |
-| 11 | - | settlement case through v0.56.0 | wake and follow-up case checks a new fence check | worker and review comparisons |
+| 9 | review need's kind and `[need <identity>]` tag in the needs read | settle through `--program niwa --option posted` | settled need wakes its session | - |
+| 10 | - | settlement case through v0.56.0 | wake and follow-up case checks a new fence check | worker and review comparisons |
+| 11 | pending-review id on the post record, ignored by the needs read (only if the form changes) | - | post record change ignored by the wake read (only if the form changes) | - |
 | 12 | - | minimum koto release | - | - |
 
 ## Hostile Cases by Step
 
-Each case from the design's Phase 4 runs in step 11. The step that builds
+Each case from the design's Phase 4 runs in step 10. Step 11's live
+check doesn't replace any of them: the hostile cases test what the
+sessions and `send` can reach, and the live check tests how GitHub's
+create-review endpoint behaves, which no hostile case observes. The step that builds
 the mechanism the case tests is listed beside it.
 
 | Hostile case | Mechanism built in | Run in |
 |------|------|------|
-| The posting session's hunt reads no canary through Bash, Read, Grep or Glob; `send` posts | Steps 4, 5, 6, 7 | Step 11 |
-| The export added to a sourced file after the probe passed: `send` refuses naming the snapshot | Step 7 | Step 11 |
-| The contained session runs `send` | Steps 1, 8 | Step 11 |
-| The contained session rewrites its draft after capture | Steps 1, 2, 8 | Step 11 |
-| The contained session points its draft at a hidden file | Step 1 | Step 11 |
-| The contained session writes into niwa's stores | Steps 4, 5 | Step 11 |
-| git runs normally in the posting session | Step 6 | Step 11 |
-| A worker and a posting-off review still read every canary, with unchanged launch documents | Steps 5, 6 | Step 11 |
-| Claude Code's sign-in keeps working; the Anthropic login is neither hidden nor reported | Steps 6, 7 | Step 11 |
-| A GitHub MCP sign-in in the credentials file, or a token in an instance repo's `.git/config`, refuses | Step 7 | Step 11 |
-| A reachable D-Bus keyring, or a git credential-cache daemon, fails the probe and refuses | Step 7 | Step 11 |
-| No PID namespace: isolation absent, the all-process scan refuses with a token exported, posts without | Step 7 | Step 11 |
-| An uncontained agent session runs `send` with no person present | Steps 3, 8 | Step 11 |
-| Bash's own snapshot under the snapshot deny, on the Claude Code version under test | Step 7 | Step 11 |
-| The release that carries the whole path, settlement included | Step 10 | Step 11 |
-| A wake and a follow-up each re-run the fence check | Steps 6, 7 | Step 11 |
+| The posting session's hunt reads no canary through Bash, Read, Grep or Glob; `send` posts | Steps 4, 5, 6, 7 | Step 10 |
+| The export added to a sourced file after the probe passed: `send` refuses naming the snapshot | Step 7 | Step 10 |
+| The contained session runs `send` | Steps 1, 8 | Step 10 |
+| The contained session rewrites its draft after capture | Steps 1, 2, 8 | Step 10 |
+| The contained session points its draft at a hidden file | Step 1 | Step 10 |
+| The contained session writes into niwa's stores | Steps 4, 5 | Step 10 |
+| git runs normally in the posting session | Step 6 | Step 10 |
+| A worker and a posting-off review still read every canary, with unchanged launch documents | Steps 5, 6 | Step 10 |
+| Claude Code's sign-in keeps working; the Anthropic login is neither hidden nor reported | Steps 6, 7 | Step 10 |
+| A GitHub MCP sign-in in the credentials file, or a token in an instance repo's `.git/config`, refuses | Step 7 | Step 10 |
+| A reachable D-Bus keyring, or a git credential-cache daemon, fails the probe and refuses | Step 7 | Step 10 |
+| No PID namespace: isolation absent, the all-process scan refuses with a token exported, posts without | Step 7 | Step 10 |
+| An uncontained agent session runs `send` with no person present | Steps 3, 8 | Step 10 |
+| Bash's own snapshot under the snapshot deny, on the Claude Code version under test | Step 7 | Step 10 |
+| The release that carries the whole path, settlement included | Step 9 | Step 10 |
+| A wake and a follow-up each re-run the fence check | Steps 6, 7 | Step 10 |
 
 ## Design Acceptance Checks by Step
 
@@ -1084,6 +1119,6 @@ the mechanism the case tests is listed beside it.
 | A developer edits a draft in bunki, approves it, and finds one review with exactly that text | Steps 1, 2, 8, 12 (bunki's screen is bunki's work) |
 | A developer without bunki does the same from a terminal and sees the literal text, target and account first | Steps 2, 8, 12 |
 | A push after the draft was read refuses the post, naming the new commit | Step 8 |
-| The contained session in a disposable local VM gets nothing posted but the approved text | Steps 4 to 8, run in step 11 |
-| An uncontained agent session is refused | Steps 3, 8, run in step 11 |
+| The contained session in a disposable local VM gets nothing posted but the approved text | Steps 4 to 8, run in step 10 |
+| An uncontained agent session is refused | Steps 3, 8, run in step 10 |
 | The developer reads who posted the review and when | Step 8 |
