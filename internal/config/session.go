@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/remoteurl"
 )
@@ -714,6 +716,43 @@ const (
 	KotoDispatcherAnchorEnv = "KOTO_DISPATCHER_ANCHOR"
 	KotoDispatcherPrefixEnv = "KOTO_DISPATCHER_PREFIX"
 )
+
+// KotoWakeWatcherEnv and KotoWakeWatcherOnEnv tell koto which program wakes
+// a session stopped on a wait, and where that program's on switch lives.
+// koto's start hook records both on the session's root anchor, so a `time`
+// or `checks` item with no signal of its own is recorded as ended by that
+// program, and arms the stop only while the switch file is a non-empty
+// regular file. niwa sets KOTO_WAKE_WATCHER to KotoWakeWatcherNiwa and
+// KOTO_WAKE_WATCHER_ON to the absolute path of ~/.niwa/wake/on on every
+// launch, whether or not the switch is on, and drops any inherited value of
+// either. A koto that doesn't know the names ignores them.
+//
+// Like the koto dispatcher names they are not in LaunchSettingsEnvNames: a
+// workspace that passes one through [session.dispatch_env] keeps loading, and
+// the declaration has no effect on a launch.
+const (
+	KotoWakeWatcherEnv   = "KOTO_WAKE_WATCHER"
+	KotoWakeWatcherOnEnv = "KOTO_WAKE_WATCHER_ON"
+	KotoWakeWatcherNiwa  = "niwa"
+)
+
+// maxWakeWatcherOnLen is the longest switch path koto records, in bytes.
+const maxWakeWatcherOnLen = 1024
+
+// ValidWakeWatcherOn reports whether path may be set as KOTO_WAKE_WATCHER_ON:
+// an absolute, clean path of at most 1024 bytes with no control character,
+// the shape koto records.
+func ValidWakeWatcherOn(p string) bool {
+	if p == "" || len(p) > maxWakeWatcherOnLen || !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // maxKotoSessionNameLen is the longest session name koto accepts, in bytes.
 const maxKotoSessionNameLen = 256

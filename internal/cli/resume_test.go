@@ -41,10 +41,15 @@ const (
 // resumeStubScript is the stub `claude`. Every call appends one line per
 // argument to $RESUME_STUB_LOG, closing with "--end--", and records whether
 // the session mapping already existed. A resume launch also writes the job
-// record dispatch's capture reads, under $HOME/.claude/jobs.
+// record dispatch's capture reads, under $HOME/.claude/jobs. The wake
+// variables are logged ahead of the arguments: a line after an "arg:" line
+// that no other prefix claims is read as more of that argument, so lines
+// logged after the arguments would join the prompt lastResumePrompt returns.
 const resumeStubScript = `#!/bin/sh
 [ "$*" = --version ] && exit 1
 {
+  echo "wake:${KOTO_WAKE_WATCHER-unset}"
+  echo "wake-on:${KOTO_WAKE_WATCHER_ON-unset}"
   for a in "$@"; do printf 'arg:%s\n' "$a"; done
   if [ -f "$RESUME_STUB_MAPPING" ]; then echo mapping:yes; else echo mapping:no; fi
   echo "env:$RESUME_TEST_ANCHOR"

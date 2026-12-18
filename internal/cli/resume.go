@@ -737,6 +737,10 @@ func runResume(cmd *cobra.Command, args []string) error {
 		undoLaunch()
 		return refuse(resumeRefusal(verbResume, arg, "writing the session mapping: %v", err))
 	}
+	// A mapped session is one a wake pass may have to end a wait for. A
+	// resume that is undone below leaves the stamp, which only starts a wake
+	// daemon that finds nothing and exits.
+	touchWakeNeeded(cmd.ErrOrStderr(), "niwa resume")
 
 	// A prompt goes into the transcript labelled like a person's typing, so
 	// it is recorded in the session-state ledger first, and a prompt that
@@ -1371,6 +1375,17 @@ func checkResumeEnv(env map[string]string, allowed func(string) bool, profile di
 			if _, ok := env[config.KotoDispatcherAnchorEnv]; !ok {
 				return fmt.Errorf("environment variable %s is set, but %s isn't", n, config.KotoDispatcherAnchorEnv)
 			}
+		case n == config.KotoWakeWatcherEnv:
+			if v != config.KotoWakeWatcherNiwa {
+				return fmt.Errorf("environment variable %s is %q; niwa sets it only to %q", n, v, config.KotoWakeWatcherNiwa)
+			}
+		case n == config.KotoWakeWatcherOnEnv:
+			if !recordedWakeWatcherOnShape(v) {
+				return fmt.Errorf("environment variable %s isn't the absolute path of a wake switch marker (.niwa/wake/on)", n)
+			}
+			if env[config.KotoWakeWatcherEnv] != config.KotoWakeWatcherNiwa {
+				return fmt.Errorf("environment variable %s is set, but %s isn't %q", n, config.KotoWakeWatcherEnv, config.KotoWakeWatcherNiwa)
+			}
 		case n == config.DispatchPurposeEnv:
 			if !lineage.ValidPurpose(v) {
 				return fmt.Errorf("environment variable %s is %q, which is neither %q nor %q", n, v, lineage.PurposeDelivery, lineage.PurposeEvaluation)
@@ -1635,6 +1650,19 @@ func displayMode(m string) string {
 	return m
 }
 
+// recordedWakeWatcherOnShape reports whether v has the shape of the
+// KOTO_WAKE_WATCHER_ON value a launch sets: an absolute, clean path koto
+// would record, ending in .niwa/wake/on. Its home isn't compared with the one
+// a resume runs under, for the reason recordedSessionStateDirShape gives: the
+// record is relaunched as written, and its settings carry the same value.
+func recordedWakeWatcherOnShape(v string) bool {
+	if !config.ValidWakeWatcherOn(v) || filepath.Base(v) != "on" {
+		return false
+	}
+	wake := filepath.Dir(v)
+	return filepath.Base(wake) == "wake" && filepath.Base(filepath.Dir(wake)) == ".niwa"
+}
+
 // resumeEnv is the resumed worker's environment: the parent's, less the
 // workspace's unset names, the reap key and an inherited compaction window,
 // with the recorded names set to their recorded values. A recorded window
@@ -1645,7 +1673,7 @@ func displayMode(m string) string {
 // and a record that names none (or, written before dispatch set the prefix,
 // names the anchor alone) gets nothing from the shell that resumes it.
 func resumeEnv(base, unset []string, recorded map[string]string) []string {
-	return resumeEnvShaped(base, launchEnvShape{Unset: unset, KotoDispatcher: true}, recorded)
+	return resumeEnvShaped(base, launchEnvShape{Unset: unset, KotoDispatcher: true, WakeWatcherOn: wakeWatcherOnPath()}, recorded)
 }
 
 // resumeEnvShaped is resumeEnv with the shaping of base given whole, for a
