@@ -71,11 +71,19 @@ func TestCheckReportsTheLivePassableSet(t *testing.T) {
 	}
 }
 
+// The check decides from the root copy, so a right written into the
+// instance copy alone changes nothing: the answer is the one a carrier with
+// no right anywhere gets, with no pass_on member.
 func TestCheckReadsARightInTheInstanceCopyOnlyAsNone(t *testing.T) {
+	_, plain := passOnCarrier(t, false, false)
+	want, _ := checkJSON(t, plain)
 	_, inst := passOnCarrier(t, true, false)
-	out, doc := checkJSON(t, inst)
-	if got, _ := json.Marshal(doc["pass_on"]); string(got) != `[]` {
-		t.Errorf("pass_on = %s, want []\n%s", got, out)
+	out, _ := checkJSON(t, inst)
+	if out != want {
+		t.Errorf("check with the right in the instance copy only =\n%s\nwant the answer with no right\n%s", out, want)
+	}
+	if strings.Contains(out, "pass_on") {
+		t.Errorf("a right in the instance copy only reads a pass_on member\n%s", out)
 	}
 	if strings.Contains(out, "may_pass_on") {
 		t.Errorf("a point carries may_pass_on\n%s", out)
