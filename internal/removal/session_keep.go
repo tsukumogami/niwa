@@ -25,6 +25,11 @@ const (
 	// activity keep is never shown due; one with a time it can't trust (see
 	// activityKeeps and datedKeep) has no date and is due at once.
 	ActivityWindow = 72 * time.Hour
+	// AnswerReview is how long after a workspace's mode command answered
+	// for a session (or couldn't) a keep that answer gave is looked at
+	// again. The answer is asked afresh at every removal, so the date only
+	// says when the reading that kept the unit is stale.
+	AnswerReview = time.Hour
 	// futureSlack is how far past Now a recorded time may sit before it is
 	// read as untrustworthy rather than as clock skew.
 	futureSlack = 5 * time.Minute
@@ -94,7 +99,38 @@ type SessionMode struct {
 	// Unreadable is true when the record that holds the mode is there but
 	// can't be read. Value is then empty.
 	Unreadable bool
+	// Answer is what the workspace's mode command said about the session,
+	// nil when the workspace configures none. When it is set, it is the
+	// session's mode and niwa's own record above keeps nothing.
+	Answer *ModeAnswer
 }
+
+// ModeAnswer is a workspace mode command's answer about a session, asked
+// when the removal read the session's facts.
+type ModeAnswer struct {
+	// Mode is "interactive" or "auto"; empty when CantTell is set.
+	Mode string
+	// Basis is why the command answered so, empty when it gave none.
+	// "lease" (someone holds the session) and "no-record" (the command's
+	// backend holds no record) are read here; any other basis keeps as the
+	// mode answered does.
+	Basis string
+	// Holder names who holds the session, empty when the answer gave none.
+	Holder string
+	// Command is the command, as a line names it.
+	Command string
+	// CantTell says why the command couldn't answer: a reason word, then
+	// its detail. Empty when it answered.
+	CantTell string
+	// At is when it was asked.
+	At time.Time
+}
+
+// The mode answer's bases this package reads.
+const (
+	modeBasisLease    = "lease"
+	modeBasisNoRecord = "no-record"
+)
 
 // SessionWait is a session's wait record: a session waiting on a person.
 type SessionWait struct {
@@ -127,7 +163,9 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 // record, one a person was active in within ActivityWindow, one with an
 // unattributed turn within it, one whose unattributed turn can't be told
 // apart from the turns around it, and one whose mode or wait record can't be
-// read.
+// read. When the workspace configures a mode command, its answer
+// (SessionMode.Answer) takes the place of niwa's own mode record in the same
+// mode check (see answerKeep), and niwa's record isn't read for it.
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
@@ -140,7 +178,13 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		// A fact that can't be read found nothing, so its keep doesn't
 		// say "held by".
 		unread := "session " + s.ID + ": "
-		if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
+		if a := s.Mode.Answer; a != nil {
+			// A workspace's mode command answers for the session: its
+			// answer is the mode, in place of niwa's own record.
+			if k, ok := answerKeep(s.ID, a, p.Now); ok {
+				keeps = append(keeps, k)
+			}
+		} else if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
 			keeps = append(keeps, datedKeep(held+"mode interactive, "+modeSetter(m), m.SetAt, KeepReview, p.Now))
 		}
 		if w := s.Wait; w.Present {
@@ -155,7 +199,7 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		if s.UnattributedUnreadable {
 			keeps = append(keeps, undatedKeep(unread+"its unattributed turn can't be read"))
 		}
-		if s.Mode.Unreadable {
+		if s.Mode.Unreadable && s.Mode.Answer == nil {
 			keeps = append(keeps, undatedKeep(unread+"its mode record can't be read"))
 		}
 		if s.Wait.Unreadable {
@@ -163,6 +207,45 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		}
 	}
 	return keeps
+}
+
+// answerKeep is the mode keep a workspace mode command's answer gives, ok
+// false when it gives none. A command that couldn't answer keeps, since
+// niwa can't tell the session's mode, dated AnswerReview after the ask. An
+// interactive answer keeps, except one whose basis is no-record alone: the
+// command's backend holds no record, which reads interactive for a dialog but
+// isn't a reason to keep a unit. A live lease keeps until AnswerReview after
+// the ask; a lease that has lapsed isn't answered as a lease, so it keeps
+// nothing on its own. Every other basis keeps as niwa's own interactive mode
+// does, for KeepReview. An auto answer keeps nothing.
+func answerKeep(id string, a *ModeAnswer, now time.Time) (Check, bool) {
+	source := "the mode command " + strconv.Quote(a.Command)
+	if a.CantTell != "" {
+		c := datedKeep("session "+id+": can't tell its mode: "+source+" couldn't answer ("+a.CantTell+")", a.At, AnswerReview, now)
+		c.Class = KeepCouldNotCheck
+		return c, true
+	}
+	if a.Mode != modeInteractive {
+		return Check{}, false
+	}
+	held := "held by session " + id + ": mode interactive, answered by " + source
+	switch a.Basis {
+	case modeBasisNoRecord:
+		return Check{}, false
+	case modeBasisLease:
+		ev := held + " (a live lease"
+		if a.Holder != "" {
+			ev += " held by " + a.Holder
+		}
+		return datedKeep(ev+")", a.At, AnswerReview, now), true
+	case "":
+		return datedKeep(held, a.At, KeepReview, now), true
+	}
+	ev := held + " (basis " + a.Basis
+	if a.Holder != "" {
+		ev += ", holder " + a.Holder
+	}
+	return datedKeep(ev+")", a.At, KeepReview, now), true
 }
 
 // modeSetter says who set a mode, for a keep line: the agent session an
