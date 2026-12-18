@@ -716,7 +716,10 @@ reaches a turn. The second is pull-request references a session wrote into a
 `checks` item. Only a strictly parsed GitHub pull-request URL is accepted,
 and its coordinates are validated as niwa's other forge reads validate them.
 A crafted `ref` can at most make the pass read a public pull request's checks
-and wake the session that named it, which the session could do for itself.
+and wake the session that named it, which the session could do for itself. If the
+`ref` names a private repository the person's token can read, the only thing
+that reaches anyone is whether its checks have completed, and that reaches
+only the session that named it.
 The third is the session's transcript and job state. These are read through
 the parsers `retaskCore` already uses, and they're advisory, because
 `retaskCore` reads them again under its lock.
@@ -749,9 +752,15 @@ reviews.
 turn per wait id. Each wake also passes `retaskCore`'s own checks and the
 15-minute quiet period, and the pass budget bounds the time one session's
 reads can take. A dead daemon wakes nothing, and the next niwa command starts
-it again. A failed read never wakes and never removes a unit. The residual
-risk is the one the owner accepts per host by turning the switch on: niwa
-resuming an unsandboxed session on its own.
+it again. A failed read never wakes and never removes a unit.
+
+**Residual risk.** The first is the one the owner accepts per host by turning
+the switch on: niwa resuming an unsandboxed session on its own. The second is
+that every session runs as the same user as the person. A session could write
+`~/.niwa/wake/on` itself, or set `KOTO_WAKE_WATCHER` on a process it launches.
+The marker records who set it, but like the observer's armed marker it can't
+stop code running as that person. `niwa wake status` shows who set the switch
+and when, so a switch nobody remembers turning on is visible.
 
 ## Consequences
 
