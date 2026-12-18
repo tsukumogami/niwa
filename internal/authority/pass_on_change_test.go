@@ -222,3 +222,60 @@ func TestCheckBounds_AGrantAndARightTogether(t *testing.T) {
 		t.Errorf("a grant and a right inside their bounds: %v", err)
 	}
 }
+
+// A grant addition may name what the changer and the target's dispatcher
+// pass on without holding; past both lists it is refused, the refusal
+// naming what the share may pass on.
+func TestCheckBounds_AGrantAdditionCountsWhatTheSharesPassOn(t *testing.T) {
+	none := []Authority{}
+	b := ChangeBounds{
+		Ceiling: []Authority{MergePR, CloseIssue, CutRelease}, CeilingSource: LayerWorkspace,
+		LevelCeiling: Autonomous, LevelCeilingSource: LayerBuiltIn,
+		Changer:         &ShareBound{Held: none, PassOn: []Authority{MergePR}, Level: Autonomous, Who: "the carrier"},
+		Dispatcher:      ShareBound{Held: none, PassOn: []Authority{MergePR}, Level: Autonomous, Who: "the dispatcher"},
+		RightDispatcher: ShareBound{Held: none, Level: Autonomous, Who: "the dispatcher"},
+	}
+	if err := CheckBounds([]Authority{MergePR}, nil, nil, b); err != nil {
+		t.Errorf("an addition the carrier passes on was refused: %v", err)
+	}
+	var be *BoundError
+	err := CheckBounds([]Authority{CloseIssue}, nil, nil, b)
+	if !errors.As(err, &be) || be.Bound != BoundChanger || !strings.Contains(be.Detail, "the carrier holds (none) or may pass on (merge-pr)") {
+		t.Errorf("err = %v, want past-changer naming what the carrier may pass on", err)
+	}
+	b.Changer.PassOn = nil
+	err = CheckBounds([]Authority{MergePR}, nil, nil, b)
+	if !errors.As(err, &be) || be.Bound != BoundChanger || !strings.Contains(be.Detail, "authority merge-pr is past what the carrier holds (none)") {
+		t.Errorf("err = %v, want past-changer for a changer without the right", err)
+	}
+	b.Changer = nil
+	if err := CheckBounds([]Authority{MergePR}, nil, nil, b); err != nil {
+		t.Errorf("a person's addition of what the dispatcher passes on was refused: %v", err)
+	}
+}
+
+// An addition is recorded with the source a dispatch would give it: a
+// pass-on source for what the dispatchers only pass on or hold only through
+// one, dispatch otherwise.
+func TestApply_RecordsAnAdditionWithItsPassOnSource(t *testing.T) {
+	share := ShareBound{Held: []Authority{CloseIssue, CutRelease}, Derived: []Authority{CutRelease}, PassOn: []Authority{MergePR}}
+	sources := AdditionSources([]Authority{MergePR, CloseIssue, CutRelease}, share)
+	if want := map[Authority]Source{MergePR: SourcePassOnDispatcher, CutRelease: SourcePassOnLineage}; !reflect.DeepEqual(sources, want) {
+		t.Errorf("AdditionSources = %v, want %v", sources, want)
+	}
+	if got := AdditionSources([]Authority{CloseIssue}, share); got != nil {
+		t.Errorf("AdditionSources for a held authority = %v, want none", got)
+	}
+	rec := emptyCarrier()
+	if _, err := Apply(&rec, ChangeRequest{Add: []Authority{MergePR, CloseIssue, CutRelease}, AddSources: sources}, changeAt, personAtTerminal); err != nil {
+		t.Fatal(err)
+	}
+	want := []GrantEntry{
+		{Authority: MergePR, Sources: []Source{SourcePassOnDispatcher}},
+		{Authority: CloseIssue, Sources: []Source{SourceDispatch}},
+		{Authority: CutRelease, Sources: []Source{SourcePassOnLineage}},
+	}
+	if !reflect.DeepEqual(rec.Grant, want) {
+		t.Errorf("grant = %+v, want %+v", rec.Grant, want)
+	}
+}

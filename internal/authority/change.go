@@ -131,6 +131,10 @@ type ChangeRequest struct {
 	// record's pass_on member). Either is a change on its own.
 	AddPassOn    []Authority
 	RemovePassOn []Authority
+	// AddSources is the source an addition is recorded with, from
+	// AdditionSources; an authority it doesn't name is recorded with the
+	// dispatch source.
+	AddSources map[Authority]Source
 
 	// Held is what the session holds now, as the live resolver reads it
 	// (CurrentGrant under the policy and the dispatcher caps). When it is
@@ -238,7 +242,11 @@ func Apply(rec *Record, req ChangeRequest, at time.Time, by Actor) (HistoryEntry
 	}
 	for _, a := range added {
 		c.Withheld = removeAuthority(c.Withheld, a)
-		rec.Grant = mergeDispatchSource(rec.Grant, a)
+		src := SourceDispatch
+		if s, ok := req.AddSources[a]; ok && isPassOnSource(s) {
+			src = s
+		}
+		rec.Grant = mergeSource(rec.Grant, a, src)
 	}
 	for _, a := range removed {
 		c.Withheld = addAuthority(c.Withheld, a)
@@ -344,15 +352,74 @@ const (
 // ShareBound is a share a change may not reach past: the authorities it
 // holds and its level. Who names it in a refusal, such as "the dispatching
 // session <id> (dispatch <id>)" or "the root share (default)".
+//
+// PassOn is what the share may pass on to the target without holding it
+// (the dispatcher's live pass-on right, none of it in Held), and Derived the
+// part of Held it holds only through pass-on sources. A grant addition may
+// name an authority in Held or PassOn; the source it is recorded with comes
+// from the same two lists (AdditionSources), the way a dispatch would mark
+// it. Both are empty for a share with no right anywhere in its lineage, and
+// for the bound a pass-on right is held to.
 type ShareBound struct {
-	Held  []Authority
-	Level Level
-	Who   string
+	Held    []Authority
+	PassOn  []Authority
+	Derived []Authority
+	Level   Level
+	Who     string
+}
+
+// allows says whether a grant addition of a stays inside s: s holds a, or
+// may pass it on.
+func (s ShareBound) allows(a Authority) bool {
+	return containsAuthority(s.Held, a) || containsAuthority(s.PassOn, a)
+}
+
+// holdsText is how a refusal names what s allows: what it holds, and what it
+// may pass on when it may pass anything on.
+func (s ShareBound) holdsText() string {
+	if len(s.PassOn) == 0 {
+		return fmt.Sprintf("holds (%s)", authorityListOrNone(s.Held))
+	}
+	return fmt.Sprintf("holds (%s) or may pass on (%s)", authorityListOrNone(s.Held), joinAuthorities(s.PassOn))
+}
+
+// AdditionSources is the source each authority in added is recorded with
+// when a change adds it to a session whose dispatchers' share is s:
+// pass-on:dispatcher for one s only passes on, pass-on:lineage for one s
+// holds only through pass-on sources. An authority s holds outright is left
+// out, and Apply records it with the dispatch source as before. So an
+// addition is held exactly as long as the same authority would be had the
+// dispatcher granted it at dispatch (CapByDispatcher marks it the same way).
+func AdditionSources(added []Authority, s ShareBound) map[Authority]Source {
+	var out map[Authority]Source
+	for _, a := range added {
+		var src Source
+		switch {
+		case containsAuthority(s.Held, a) && containsAuthority(s.Derived, a):
+			src = SourcePassOnLineage
+		case containsAuthority(s.Held, a):
+			continue
+		case containsAuthority(s.PassOn, a):
+			src = SourcePassOnDispatcher
+		default:
+			continue
+		}
+		if out == nil {
+			out = map[Authority]Source{}
+		}
+		out[a] = src
+	}
+	return out
 }
 
 // ChangeBounds are the limits CheckBounds holds a change to. Changer is nil
 // for a person, who is bounded by the ceilings and the target's dispatcher
 // only.
+//
+// Changer and Dispatcher bound a grant addition by what each holds and what
+// each may pass on to the target (ShareBound.PassOn), so a carrier, or a
+// person, may add to a carrier's child an authority the carrier only passes
+// on, as a dispatch from the carrier could grant it.
 //
 // RightDispatcher bounds a pass-on right the change gives: what the target's
 // dispatcher holds itself, or the root share for a session no other session
@@ -420,8 +487,8 @@ func CheckBounds(added []Authority, move *LevelMove, rightAdded []Authority, b C
 	share := func(s ShareBound) []string {
 		var lines []string
 		for _, a := range added {
-			if !containsAuthority(s.Held, a) {
-				lines = append(lines, fmt.Sprintf("authority %s is past what %s holds (%s)", a, s.Who, authorityListOrNone(s.Held)))
+			if !s.allows(a) {
+				lines = append(lines, fmt.Sprintf("authority %s is past what %s %s", a, s.Who, s.holdsText()))
 			}
 		}
 		if wider != nil && *wider < s.Level {
@@ -517,21 +584,22 @@ func project(rec *Record) {
 	rec.Grant = grant
 }
 
-// mergeDispatchSource gives a a dispatch source: merged into its entry when
-// the grant has one (dispatch first, as knownSources orders sources), or as
-// a new entry in R3 order.
-func mergeDispatchSource(grant []GrantEntry, a Authority) []GrantEntry {
+// mergeSource gives a the source src: merged into its entry when the grant
+// has one (in the order knownSources keeps sources), or as a new entry in R3
+// order. src is the dispatch source, or a pass-on source for an addition the
+// target's dispatchers allow only through the pass-on right.
+func mergeSource(grant []GrantEntry, a Authority, src Source) []GrantEntry {
 	for i, g := range grant {
 		if g.Authority != a {
 			continue
 		}
 		for _, s := range g.Sources {
-			if s == SourceDispatch {
+			if s == src {
 				return grant
 			}
 		}
 		raw := make([]string, 0, len(g.Sources)+1)
-		raw = append(raw, string(SourceDispatch))
+		raw = append(raw, string(src))
 		for _, s := range g.Sources {
 			raw = append(raw, string(s))
 		}
@@ -542,13 +610,13 @@ func mergeDispatchSource(grant []GrantEntry, a Authority) []GrantEntry {
 	placed := false
 	for _, g := range grant {
 		if !placed && g.Authority.rank() > a.rank() {
-			out = append(out, GrantEntry{Authority: a, Sources: []Source{SourceDispatch}})
+			out = append(out, GrantEntry{Authority: a, Sources: []Source{src}})
 			placed = true
 		}
 		out = append(out, g)
 	}
 	if !placed {
-		out = append(out, GrantEntry{Authority: a, Sources: []Source{SourceDispatch}})
+		out = append(out, GrantEntry{Authority: a, Sources: []Source{src}})
 	}
 	return out
 }

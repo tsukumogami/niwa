@@ -92,7 +92,12 @@ An addition, or a move to a wider level, is held to three bounds, checked in
 this order: the workspace's grant and level ceilings (past-ceiling), what a
 dispatcher making the change holds and its level (past-changer), and what the
 target's dispatcher holds and its level, or the root share for a session no
-other session dispatched (past-dispatcher). A pass-on right given is held
+other session dispatched (past-dispatcher). An authority the changer or the
+target's dispatcher may pass on to the target without holding it counts as
+one it may give: a carrier may add it to a session it dispatched, and a
+person may add it to a carrier's child. Such an addition is recorded with a
+pass-on source and held only while the dispatcher still passes it on, as if
+the dispatcher had granted it at dispatch. A pass-on right given is held
 to the grant ceiling (past-ceiling) and to what the target's dispatcher
 holds itself, never what it only passes on, or the root share
 (past-dispatcher). A removal, a right taken away and a move to a narrower
@@ -384,9 +389,14 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 				return waitRefuse(authorityChangeCommand, clidoc.ReasonConfigUnreadable,
 					"the workspace's authority policy can't be read (%v), so an addition, a pass-on right or a wider level can't be held to its ceiling; nothing changed", perr)
 			}
-			if err := authority.CheckBounds(added, move, passAdded, changeBounds(grants, changer, *rec)); err != nil {
+			bounds := changeBounds(grants, changer, *rec)
+			if err := authority.CheckBounds(added, move, passAdded, bounds); err != nil {
 				return boundRefusal(err)
 			}
+			// An addition the target's dispatchers allow only through
+			// the pass-on right is recorded with a pass-on source, so it
+			// is held only while they still allow it, as at dispatch.
+			r.AddSources = authority.AdditionSources(added, bounds.Dispatcher)
 		}
 		var aerr error
 		entry, aerr = authority.Apply(rec, r, authorityChangeNow(), by)
@@ -526,22 +536,23 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 // changeBounds are the limits a change to rec is held to: the ceilings in
 // force now, the changer's own share when a session makes it, and the
 // target's dispatcher's share, or the root share for a session no other
-// session dispatched. A pass-on right given is held to the same
-// dispatcher's share: dispatcherShare reads what the dispatcher holds
-// itself, never what it only passes on, so the right stays one hop.
+// session dispatched. A grant addition's two shares count what the changer
+// and the target's dispatchers pass on to rec without holding, so a carrier
+// may add what it passes on. A pass-on right given is held to what the
+// target's dispatchers hold themselves (rightDispatcherShare), never what
+// they only pass on, so the right stays one hop.
 func changeBounds(grants grantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
 	e := authority.EffectivePolicy(grants.policy)
-	dispatcher := grants.dispatcherShare(rec)
 	b := authority.ChangeBounds{
 		Ceiling:            e.GrantCeiling,
 		CeilingSource:      e.GrantCeilingSource,
 		LevelCeiling:       e.LevelCeiling,
 		LevelCeilingSource: e.LevelCeilingSource,
-		Dispatcher:         dispatcher,
-		RightDispatcher:    dispatcher,
+		Dispatcher:         grants.dispatcherShare(rec),
+		RightDispatcher:    grants.rightDispatcherShare(rec),
 	}
 	if changer != nil {
-		share := grants.changerShare(changer.sessionID, changer.dispatchID)
+		share := grants.changerShare(changer.sessionID, changer.dispatchID, rec)
 		b.Changer = &share
 	}
 	return b

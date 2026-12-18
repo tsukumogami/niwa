@@ -30,6 +30,11 @@ func registerAuthorityPassOnSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I run the dispatch "([^"]*)" at a terminal$`, iRunTheDispatchAtATerminal)
 	ctx.Step(`^the check may pass on exactly "([^"]*)" with point "([^"]*)" marked$`, theCheckMayPassOnExactly)
 	ctx.Step(`^the check may pass on nothing and marks no point$`, theCheckMayPassOnNothing)
+	ctx.Step(`^I run the check "([^"]*)" naming kept dispatches$`, iRunTheCheckNamingKeptDispatches)
+	ctx.Step(`^I run the dispatch "([^"]*)" naming kept instances as the session of "([^"]*)"$`, iRunTheDispatchNamingKeptInstancesAsTheSessionOf)
+	ctx.Step(`^I note the authority records of "([^"]*)" and "([^"]*)"$`, iNoteTheAuthorityRecordsOfBoth)
+	ctx.Step(`^the noted authority records are unchanged$`, theNotedAuthorityRecordsAreUnchanged)
+	ctx.Step(`^the check carries no right to pass anything on$`, theCheckCarriesNoRight)
 }
 
 // iRunTheDispatchAtATerminal runs a dispatch from the workspace root at a
@@ -420,4 +425,108 @@ func theLastDispatchsLineageEntryCantBeRead(ctx context.Context) error {
 		return err
 	}
 	return rewriteFile(path, []byte("not a lineage entry\n"))
+}
+
+// expandKeptPaths fills {<name>.path} with a kept dispatch's instance path,
+// for a flag such as -C or --parent-from that takes one; expandKept fills
+// the rest.
+func expandKeptPaths(s *testState, text string) string {
+	for name, k := range treeState(s).kept {
+		text = strings.ReplaceAll(text, "{"+name+".path}", k.instance)
+	}
+	return expandKept(s, text)
+}
+
+// iRunTheCheckNamingKeptDispatches runs a check the way "I run the check"
+// does, with kept dispatches' {<name>.session} and {<name>.path} filled.
+func iRunTheCheckNamingKeptDispatches(ctx context.Context, command string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	return iRunTheCheck(ctx, expandKeptPaths(s, command))
+}
+
+// iRunTheDispatchNamingKeptInstancesAsTheSessionOf runs a dispatch from the
+// workspace root as the session of a kept dispatch, its caller key set,
+// with {<name>.path} filled, so --parent-from can name another kept
+// dispatch's instance: the child then has two dispatchers.
+func iRunTheDispatchNamingKeptInstancesAsTheSessionOf(ctx context.Context, command, name string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	return iRunTheChangeAsTheSessionOf(ctx, expandKeptPaths(s, command), name)
+}
+
+// iNoteTheAuthorityRecordsOfBoth notes both copies of two kept dispatches'
+// records, for theNotedAuthorityRecordsAreUnchanged.
+func iNoteTheAuthorityRecordsOfBoth(ctx context.Context, first, second string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	noted := map[string][]byte{}
+	for _, name := range []string{first, second} {
+		k, err := kept(s, name)
+		if err != nil {
+			return err
+		}
+		for _, p := range keptRecordPaths(s, k) {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			noted[p] = data
+		}
+	}
+	s.authorityChangeNoted = noted
+	return nil
+}
+
+// theNotedAuthorityRecordsAreUnchanged compares the noted record files
+// byte for byte. Unlike the refusal step, it doesn't ask that nothing was
+// woken: a change to another session may wake that session.
+func theNotedAuthorityRecordsAreUnchanged(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	if len(s.authorityChangeNoted) == 0 {
+		return fmt.Errorf("no records were noted")
+	}
+	for p, before := range s.authorityChangeNoted {
+		after, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(before, after) {
+			return fmt.Errorf("%s changed:\nbefore %s\nafter  %s", p, before, after)
+		}
+	}
+	return nil
+}
+
+// theCheckCarriesNoRight checks that the last check says its session may
+// pass nothing on: no pass_on member, or an empty one, and no point marked
+// may_pass_on. A session no person gave the right reads this way, whatever
+// it holds through someone else's right.
+func theCheckCarriesNoRight(ctx context.Context) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	doc, err := lastCheckDoc(s)
+	if err != nil {
+		return err
+	}
+	if doc.PassOn != nil && len(*doc.PassOn) != 0 {
+		return fmt.Errorf("want no pass_on member, or an empty one\n%s", s.stdout)
+	}
+	for _, p := range doc.Points {
+		if p.MayPassOn {
+			return fmt.Errorf("point %s is marked may_pass_on\n%s", p.Point, s.stdout)
+		}
+	}
+	return nil
 }

@@ -256,3 +256,123 @@ Feature: a person can give a session the right to pass an authority on without h
     When I run the check "niwa authority show -C {first-instance}"
     Then the exit code is 0
     And the output does not contain "May pass on"
+
+  @critical @pass-on
+  Scenario: a worker gives a passed authority onward, and taking the carrier's right reaches both with nothing written
+    Given the copy-rule claude stub is on PATH
+    When I run the dispatch "niwa dispatch hello-task --detach --pass-on merge-pr" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "K"
+    When I dispatch with "--grant merge-pr" from inside the instance of "K"
+    Then the exit code is 0
+    Given I keep the dispatch as "W"
+    When I dispatch with "--grant merge-pr" from inside the instance of "W"
+    Then the exit code is 0
+    Given I keep the dispatch as "G"
+    When I run the check "niwa authority check --json --session {G.session} -C {G.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with "merge-pr" granted from exactly "pass-on:lineage" and point "merge-pr" decided by "session"
+    When I run the check "niwa authority check --json --session {W.session} -C {W.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with "merge-pr" granted from exactly "pass-on:dispatcher" and point "merge-pr" decided by "session"
+    And the check carries no right to pass anything on
+    Given I note the authority records of "W" and "G"
+    When I run the change "niwa authority change --session {K.session} --remove-pass-on merge-pr" naming kept dispatches at a terminal
+    Then the exit code is 0
+    And the output contains "pass-on removed merge-pr"
+    When I run the check "niwa authority check --json --session {W.session} -C {W.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with an empty grant and point "merge-pr" decided by "person" with author exclusion "on" and a source ending in "needs merge-pr"
+    When I run the check "niwa authority check --json --session {G.session} -C {G.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with an empty grant and point "merge-pr" decided by "person" with author exclusion "on" and a source ending in "needs merge-pr"
+    And the noted authority records are unchanged
+    When I run the check "niwa authority show -C {W.path}" naming kept dispatches
+    Then the exit code is 0
+    And the output contains "held now: none"
+    When I run the check "niwa authority show -C {G.path}" naming kept dispatches
+    Then the exit code is 0
+    And the output contains "held now: none"
+
+  @pass-on
+  Scenario: a session whose two dispatchers are one holding merge-pr and one carrying the right holds it
+    Given the copy-rule claude stub is on PATH
+    When I run the dispatch "niwa dispatch hello-task --detach --pass-on merge-pr" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "K"
+    When I run the dispatch "niwa dispatch hello-task --detach --grant merge-pr" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "H"
+    And the session of "H" holds caller key "abababababababababababababababababababababababababababababababab"
+    When I run the dispatch "niwa dispatch hello-task --detach --grant merge-pr --parent-from {K.path}" naming kept instances as the session of "H"
+    Then the exit code is 0
+    Given I keep the dispatch as "C"
+    When I run the check "niwa authority check --json --session {C.session} -C {C.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with "merge-pr" granted from exactly "pass-on:dispatcher" and point "merge-pr" decided by "session"
+
+  @pass-on
+  Scenario Outline: a session whose two dispatchers don't both allow merge-pr is refused it
+    Given the copy-rule claude stub is on PATH
+    When I run the dispatch "niwa dispatch hello-task --detach <anchor flags>" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "K"
+    When I run the dispatch "niwa dispatch hello-task --detach <caller flags>" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "H"
+    And the session of "H" holds caller key "abababababababababababababababababababababababababababababababab"
+    And I remember the workspace before the next dispatch
+    When I run the dispatch "niwa dispatch hello-task --detach --grant merge-pr --parent-from {K.path}" naming kept instances as the session of "H"
+    Then the dispatch was refused at authority resolution with "authority merge-pr (requested by --grant) is wider than the dispatcher's grant"
+
+    Examples:
+      | anchor flags        | caller flags        |
+      | --pass-on merge-pr  | --grant close-issue |
+      | --grant close-issue | --grant merge-pr    |
+
+  @critical @pass-on
+  Scenario: a carrier adds the authority it passes on to its running child, and a dispatcher without the right can't
+    Given the copy-rule claude stub is on PATH
+    When I run the dispatch "niwa dispatch hello-task --detach --pass-on merge-pr" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "K"
+    When I dispatch with "" from inside the instance of "K"
+    Then the exit code is 0
+    Given I keep the dispatch as "W"
+    And the session of "K" holds caller key "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    And I note the authority records of "W"
+    When I run the change "niwa authority change --session {W.session} --add close-issue" as the session of "K"
+    Then the exit code is 1
+    And the error output contains "past-changer"
+    And the noted authority records are unchanged and nothing was woken
+    When I run the change "niwa authority change --session {W.session} --add merge-pr" as the session of "K"
+    Then the exit code is 0
+    And the last change to "W" was made by the session of "K" adding "merge-pr"
+    When I run the check "niwa authority check --json --session {W.session} -C {W.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with "merge-pr" granted from exactly "pass-on:dispatcher" and point "merge-pr" decided by "session"
+    When I run the dispatch "niwa dispatch hello-task --detach" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "P"
+    When I dispatch with "" from inside the instance of "P"
+    Then the exit code is 0
+    Given I keep the dispatch as "C"
+    And the session of "P" holds caller key "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    And I note the authority records of "C"
+    When I run the change "niwa authority change --session {C.session} --add merge-pr" as the session of "P"
+    Then the exit code is 1
+    And the error output contains "past-changer"
+    And the noted authority records are unchanged and nothing was woken
+
+  @pass-on
+  Scenario: a person adds the authority a carrier passes on to the carrier's running child
+    Given the copy-rule claude stub is on PATH
+    When I run the dispatch "niwa dispatch hello-task --detach --pass-on merge-pr" at a terminal
+    Then the exit code is 0
+    Given I keep the dispatch as "K"
+    When I dispatch with "" from inside the instance of "K"
+    Then the exit code is 0
+    Given I keep the dispatch as "W"
+    And I note the authority records of "W"
+    When I run the change "niwa authority change --session {W.session} --add close-issue" naming kept dispatches at a terminal
+    Then the exit code is 1
+    And the error output contains "past-dispatcher"
+    And the noted authority records are unchanged and nothing was woken
+    When I run the change "niwa authority change --session {W.session} --add merge-pr" naming kept dispatches at a terminal
+    Then the exit code is 0
+    When I run the check "niwa authority check --json --session {W.session} -C {W.path} --point merge-pr" naming kept dispatches
+    Then the check is bound with "merge-pr" granted from exactly "pass-on:dispatcher" and point "merge-pr" decided by "session"
