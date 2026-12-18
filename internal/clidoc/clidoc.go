@@ -242,6 +242,25 @@ type ModeFact struct {
 	Unverified  bool                     `json:"unverified,omitempty"`
 	Reason      string                   `json:"reason,omitempty"`
 	Unreadable  bool                     `json:"unreadable,omitempty"`
+	// Answered is the last answer the workspace's mode command gave about
+	// the session, as the observer kept it. It is left out when the
+	// workspace configures no mode command or no answer is kept.
+	Answered *ModeAnswered `json:"answered,omitempty"`
+}
+
+// ModeAnswered is the last answer a workspace's mode command gave about a
+// session: the answer (interactive or auto), its basis and holder when it gave
+// them, the command as its source, and when it was asked (RFC 3339). When the
+// command couldn't answer, Answer is left out and CantTell holds the reason
+// word, with Detail quoting why.
+type ModeAnswered struct {
+	Answer   string `json:"answer,omitempty"`
+	Basis    string `json:"basis,omitempty"`
+	Holder   string `json:"holder,omitempty"`
+	Source   string `json:"source"`
+	At       string `json:"at"`
+	CantTell string `json:"cant_tell,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // Activity is when a person was last active in a session. At is set with State

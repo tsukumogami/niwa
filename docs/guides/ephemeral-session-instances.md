@@ -446,7 +446,17 @@ keeps the unit for any of these:
   agent <session id>` for an agent's change, and `set by person, unverified`
   for a person's change recorded before niwa placed its caller. The keep is
   reviewed 14 days after the mode was set. A session with no recorded mode (`not-recorded`) isn't
-  kept for its mode.
+  kept for its mode. When the workspace configures a mode command
+  (`[session.answers.mode]`, see the session watcher guide), its answer
+  takes the place of niwa's record in this check: a live lease keeps the
+  unit for an hour after the ask, `no-record` alone keeps nothing, and a
+  command that can't answer keeps the unit with a could-not-check keep that
+  says `can't tell its mode`, names the session and looks again an hour
+  later. An answer of `own-record` leaves niwa's record to decide, a mode
+  a person set by hand stands against any answer whose basis isn't `hand`
+  (one an agent set doesn't), and a
+  mode record niwa can't read still keeps the unit unless the answer has a
+  basis of its own (`hand`, `lease` or `activity`).
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
   set.

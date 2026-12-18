@@ -279,6 +279,8 @@ var factReaderUses = map[string]string{
 	"sessions_cmd.go:listWorkspaceSessions:sessionModeFact":  "niwa sessions rows",
 	"sessions_cmd.go:listWorkspaceSessions:sessionActivity":  "niwa sessions rows",
 	"observe.go:observerFacts:buildSessionFacts":             "the observer's per-session record",
+	"answers_mode.go:modeOwnFacts:sessionModeFact":           "the workspace mode command's request carries niwa's own record",
+	"answers_mode.go:modeOwnFacts:sessionActivity":           "the workspace mode command's request carries a person's activity",
 	"stop.go:stopCommand:sessionHold":                        "niwa stop reports a wait record it leaves in place",
 	"resume.go:runResume:sessionHold":                        "niwa resume reports a wait record",
 }

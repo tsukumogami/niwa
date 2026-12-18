@@ -938,7 +938,7 @@ Three questions about a dialog can each have a command:
 
 | Table | Asks | Words |
 |-------|------|-------|
-| `mode` | should niwa treat this session as attended? | `interactive`, `auto`, `undecided` |
+| `mode` | should niwa treat this session as attended? | `interactive`, `auto`, `own-record`, `undecided` |
 | `leave_standing` | should this dialog be left standing? | `leave`, `go`, `undecided` |
 | `reason_gone` | has the reason for an earlier leave gone? | `gone`, `standing`, `undecided` |
 
@@ -989,7 +989,8 @@ without time by the one before the stop.
  "hold":null}
 ```
 
-`question` is `mode`, `leave-standing` or `reason-gone`. `dialog.kind` is
+`question` is `mode`, `leave-standing` or `reason-gone`; the `mode` request
+carries more, described under [The mode command](#the-mode-command). `dialog.kind` is
 `permission` or `question`, and `call_id` is the open call's id, or `""` when
 the transcript couldn't show it. `hold` is the earlier leave
 (`question`, `command`, `reason`) when `reason-gone` asks about one, and
@@ -1083,6 +1084,163 @@ lasts only until the next refresh.
 A command runs with the person's own account and the environment above, so
 treat it as code that person runs: review changes to it, and don't point it
 at a file a dispatched session can write.
+
+### The mode command
+
+With `[session.answers.mode]` configured, its answer is the session's mode
+for the removal rule's keep check (see the ephemeral session instances
+guide), in both directions. For a dialog it does what it always has: it's
+asked in the order above, only about a session niwa's own table would get
+moving, and it can only hold that session back (`interactive` holds it with
+`workspace-held`); it never gets moving a session niwa would leave. Without
+the table nothing here runs, and niwa's own record decides exactly as
+before. A `workspace.toml` that can't be read may configure a mode command,
+so a removal can't tell the mode: it keeps the unit as below, with
+`answers-config-unreadable`.
+
+**A mode set by hand.** When niwa's own record says a person set the mode
+by hand (`niwa mode set`, origin `hand` and `set_by` `person` in the
+request), the removal rule keeps to that record whatever the command answers, in either
+direction, unless the answer's `basis` is `hand`: a later set by hand in the
+command's backend, which then wins. A hand-set `interactive` keeps the unit
+with its usual keep even when the command answers `auto`. A person's set
+niwa recorded before it placed callers (shown as unverified) is treated the
+same. A set an agent made gets no such protection, whether its setter or its
+attribution says agent: an agent that switches itself to auto still reads
+interactive when the command says someone's there, so the answer stands.
+
+A pass that asks keeps the last answer in the session's kept state. `niwa sessions <target>` shows it, under `--json` as
+`mode.answered` (`answer`, `basis`, `holder`, `source` (the command), `at`,
+and `cant_tell` with `detail` when it couldn't answer), and in text as an
+`answered:` line under `mode:`. A removal asks afresh for each session of the
+unit it judges, sharing one 20s budget.
+
+**The request.** Beside the common fields, the `mode` request carries
+niwa's own mode record and the latest person activity:
+
+```json
+{"schema":"niwa.session.question/v1","question":"mode",
+ "session_id":"…","dispatch_id":"…","workspace_root":"…","instance":"…",
+ "dialog":{"kind":"permission","call_id":"toolu_…","first_seen":"…"},"hold":null,
+ "record":{"mode":"interactive","origin":"launch","set_by":"person",
+           "set_at":"2026-12-17T20:00:00Z","label":"dispatch"},
+ "activity":{"at":"2026-12-17T20:04:10Z","label":"transcript"}}
+```
+
+- `dialog` is `null` when the removal rule asks.
+- `record` is the mode niwa recorded. A session's dispatch mode (`niwa
+  dispatch --interactive` or `auto`) is `origin` `launch`, `set_by` the
+  dispatcher as niwa placed them (`person`, `agent`, or `unknown`), `set_at`
+  the dispatch time and `label` `dispatch`. A later `niwa mode set` is
+  `origin` `hand`, `set_by` `person` or `agent`, `label` `mode-set`. It's
+  `null` when niwa recorded no mode, and `null` with `record_unreadable:
+  true` when niwa's record is there but can't be read.
+- `activity` is when a person last typed in the session or answered one of
+  its prompts, `label` `transcript`, or `null` when niwa read none. It is
+  read with the same ledger niwa uses to tell its own prompts from a
+  person's, so a prompt niwa delivered (dispatch's first prompt, a retask, a
+  continuation, a resume with a prompt, an observer wake) is never reported,
+  and neither is a turn niwa can't attribute.
+
+**The answer.** As for the other questions, with two optional fields:
+
+```json
+{"schema":"niwa.session.answer/v1","question":"mode","session_id":"…",
+ "call_id":"toolu_…","answer":"interactive","basis":"lease","holder":"dispatch"}
+```
+
+`basis` says why the command answered as it did, and `holder` who holds the
+session; each, when it's given, is 1 to 64 characters from `A-Z a-z 0-9 . _ : -`
+(an empty value is unreadable), and an answer without them stays valid. Two bases mean something to
+niwa. `lease` is a live lease someone holds: it keeps the unit, looked at
+again an hour after the ask. `no-record` says the command's backend holds no
+record of the session: it reads `interactive` for a dialog, but on its own
+keeps no unit. The lease lives in the command's backend, so one that has lapsed
+reaches niwa only as an answer with another basis (`auto` from the
+record, say), and is no reason to keep anything on its own. A mode record
+niwa can't read still keeps the unit (`its mode record can't be read`)
+unless the answer has a basis of its own: `hand`, `lease` or `activity`. A
+read fault never lets a unit go. Any other basis goes through the rule
+for the mode answered: `interactive` keeps the unit for 14 days, as niwa's
+own interactive mode does, and `auto` keeps nothing for the mode. The
+decision line carries `basis` and `holder`.
+
+**Deferring to niwa.** The `mode` question takes a fourth word,
+`own-record`: the command's backend isn't there, so niwa should use its own
+record. For that session in that pass niwa does exactly what it does with no
+mode command configured: for a dialog the answer holds nothing back, as
+`auto` doesn't, and the removal rule's mode keep reads niwa's own record. No
+can't tell is written and nothing is logged as an error. The decision line
+names the question and the command, with `mode=own-record` in its answers,
+and the
+facts view shows `own-record` with the command as its source, so it's
+visible that the command deferred. Only `mode` takes the word; on another
+question it's an unreadable answer. A backend that's there but can't answer
+should exit non-zero or answer `undecided`, which stay can't tell.
+
+**When the mode command can't answer.** For a dialog, its failures read as
+any question's do (see above): `answer-failed`, `answer-timeout`,
+`answer-undecided`, and `answer-unreadable` for output niwa can't read,
+among it an answer about another session and a `basis` or `holder` that's
+given but isn't 1 to 64 label characters (an empty one included). The
+removal rule can't tell the mode, so it keeps the unit with a
+could-not-check keep that says `can't tell its mode` and names the session
+and the reason word, looked at again an hour after the ask, as its listing
+shows.
+
+**An example adapter.** This command answers from a session-mode store
+when one is installed, and answers `own-record` otherwise, so niwa's own record
+decides with no error. It uses koto's
+`koto session mode get` as the store: it passes niwa's record and activity
+as the caller's values, maps `interactive` to the answer, `because` to the
+basis and the deciding lease's holder to the holder, and exits non-zero when
+koto does. A dispatch made `--interactive` reaches koto as a launch record,
+which starts koto's launch lease. It needs `jq`; koto requires a setter of
+`person` or `agent`, so an `unknown` dispatcher is passed as `agent`.
+
+```toml
+[session.answers.mode]
+command = ".niwa/answers/mode.sh"
+```
+
+```sh
+#!/bin/sh
+# .niwa/answers/mode.sh: answer niwa's mode question from koto, or from
+# niwa's own record (own-record) when koto isn't installed.
+set -eu
+req=$(cat)
+field() { printf '%s' "$req" | jq -r "$1"; }
+session=$(field .session_id)
+call=$(field '.dialog.call_id // ""')
+answer() {
+  jq -cn --arg s "$session" --arg c "$call" --arg a "$1" --arg b "$2" --arg h "$3" \
+    '{schema:"niwa.session.answer/v1",question:"mode",session_id:$s,call_id:$c,answer:$a}
+     + (if $b == "" then {} else {basis:$b} end) + (if $h == "" then {} else {holder:$h} end)'
+}
+if ! command -v koto >/dev/null 2>&1; then
+  answer own-record "" ""
+  exit 0
+fi
+set -- koto session mode get "$session"
+if [ "$(field '.record != null')" = true ]; then
+  by=$(field .record.set_by); [ "$by" = unknown ] && by=agent
+  set -- "$@" --caller-mode "$(field .record.mode)" --caller-origin "$(field .record.origin)" \
+    --caller-by "$by" --caller-at "$(field .record.set_at)" --caller-label "$(field .record.label)"
+fi
+if [ "$(field '.activity != null')" = true ]; then
+  set -- "$@" --caller-active-at "$(field .activity.at)" --caller-active-label "$(field .activity.label)"
+fi
+out=$("$@") || exit 1
+word=$(printf '%s' "$out" | jq -r 'if .interactive then "interactive" else "auto" end')
+basis=$(printf '%s' "$out" | jq -r '.because // ""')
+holder=$(printf '%s' "$out" | jq -r 'if .because == "lease" then .leases[0].holder // "" else "" end')
+answer "$word" "$basis" "$holder"
+```
+
+The adapter is the workspace's own code; niwa ships none, and niwa itself
+never calls koto. A command that can write a session's activity can make a
+session read as attended; the adapter runs as the person, so the same trust
+rule as every answer command applies.
 
 ## Idle workers whose parent is gone
 

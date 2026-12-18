@@ -159,6 +159,7 @@ func sessionFactsCommand(out io.Writer, jsonOut, lastMsg, wsSet bool, wsValue, t
 	}
 	now := time.Now()
 	facts := buildSessionFacts(c, now)
+	facts.Mode.Answered = modeAnswered(userHomeDir(), workspaceModeCommand(c.WorkspaceRoot), c.SessionID)
 	if jsonOut {
 		return clidoc.Encode(out, facts)
 	}
@@ -182,6 +183,9 @@ func printSessionFacts(out io.Writer, c sessionCandidate, f clidoc.SessionFacts,
 		fmt.Fprintf(out, "  instance: %s\n", s.InstanceName)
 	}
 	fmt.Fprintf(out, "  mode:     %s\n", modeLine(c, f.Mode))
+	if f.Mode.Answered != nil {
+		fmt.Fprintf(out, "  answered: %s\n", modeAnsweredLine(f.Mode.Answered))
+	}
 	if f.Wait == nil {
 		fmt.Fprintln(out, "  wait:     none")
 	} else {
