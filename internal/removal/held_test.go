@@ -500,10 +500,38 @@ func TestHeldKeepsWhenTheStoreIsTamperedWith(t *testing.T) {
 // TestHeldRehashesTheObjectsTheAncestryWalkReads plants, in the scratch store
 // right after niwa lays it out, a forged object under the id of the proof
 // remote's tip whose parent is the unit's unpushed commit, and that commit
-// itself. A fetch never overwrites an object the store already holds, so the
-// walk reads the forgery; the commit must still keep, because every object
-// the walk rests on is re-hashed and the forgery doesn't hash to its name.
+// itself. A fetch of every object, which a git older than
+// partialFetchVersion makes, unpacks a small pack loose and never overwrites
+// an object the store already holds, so the walk reads the forgery; the
+// commit must still keep, because every object the walk rests on is
+// re-hashed and the forgery doesn't hash to its name. The commits-only fetch
+// always indexes its pack, and index-pack refuses an object that collides
+// with the forgery, so the fetch fails and the commit keeps, unchecked.
 func TestHeldRehashesTheObjectsTheAncestryWalkReads(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		older bool
+		guard string
+	}{
+		{"every object", true, "does not hash to its id"},
+		{"commits only", false, "fetching its history"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := forgedAncestryVerdict(t, c.older)
+			ck := keepWith(t, v, "couldn't be checked against the clone URL", "branch feature")
+			if ck.Held() {
+				t.Errorf("keep %+v; a store read that failed is could-not-check", ck)
+			}
+			keepWith(t, v, c.guard)
+		})
+	}
+}
+
+// forgedAncestryVerdict is TestHeldRehashesTheObjectsTheAncestryWalkReads's
+// evaluation, with git taken as older than partialFetchVersion when older is
+// set.
+func forgedAncestryVerdict(t *testing.T, older bool) Verdict {
+	t.Helper()
 	h := newHeldFixture(t)
 	gitRun(t, h.clone, "checkout", "-q", "-b", "feature")
 	unpushed := commitFile(t, h.clone, "feature.txt", "f\n", "feature work")
@@ -539,12 +567,11 @@ func TestHeldRehashesTheObjectsTheAncestryWalkReads(t *testing.T) {
 		writeObjectIn(t, objects, inner, forged)
 	}
 	t.Cleanup(func() { afterStoreLayout = nil })
-	v := Evaluate(context.Background(), h.unit(), h.policy(t))
-	c := keepWith(t, v, "couldn't be checked against the clone URL", "branch feature")
-	if c.Held() {
-		t.Errorf("keep %+v; a store read that failed is could-not-check", c)
+	p := h.policy(t)
+	if older {
+		p.Env.gitVersion = gitVersion{partialFetchVersion.major, partialFetchVersion.minor - 1}
 	}
-	keepWith(t, v, "does not hash to its id")
+	return Evaluate(context.Background(), h.unit(), p)
 }
 
 // TestMergedByContentNeverPassesOnAMergeBaseError pins that a merge-base

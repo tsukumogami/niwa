@@ -331,19 +331,20 @@ func (e *Env) remoteRefs(ctx context.Context, st *store, url string) (lsRemoteRe
 	}), nil
 }
 
-// heldInStore runs the checks that read objects, all of them in the scratch
-// store: it fetches every proof remote's tips into the store, holds each
-// pending commit that is an ancestor of one, then brings the rest in from
-// the unit as a pack and holds each one merge-tree finds merged by content.
+// heldInStore runs the checks that read objects, all of them in scratch
+// stores: it fetches the commits of every proof remote's tips into st, holds
+// each pending commit that is an ancestor of one, then, for the rest, fetches
+// each default branch whole into a second store, brings the rest in from the
+// unit as a pack and holds each one merge-tree finds merged by content.
 // It returns the commits it found held and why any step couldn't run, which
 // keeps.
 func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOpts, answers []proofAnswer, pending []string) (map[string]bool, []string) {
 	held := map[string]bool{}
 	var errs []string
 	for _, a := range answers {
-		err := st.fetch(ctx, a.pr.url, wantsOf(a.refs))
+		err := st.fetchCommits(ctx, a.pr.url, wantsOf(a.refs))
 		switch {
-		case errors.Is(err, errStoreCap):
+		case errors.Is(err, errStoreCap), errors.Is(err, errStoreUnusable):
 			// The fetch was killed; nothing the store holds is trusted to
 			// be complete, so nothing is held through it.
 			return map[string]bool{}, append(errs, "scratch store unusable: "+err.Error())
@@ -396,12 +397,37 @@ func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOp
 		// No default branch is known, so nothing can be merged by content.
 		return held, errs
 	}
-	if err := e.packInto(ctx, st, t, o, rest, defaults); err != nil {
+	// The ancestry store holds no trees, and merge-tree needs them, so the
+	// merge by content runs in a second store that holds each default
+	// branch's whole history and nothing else: the only history merge-tree
+	// reads besides the unit's own commits, which packInto brings in. It is
+	// fetched only now, when some commit is left that ancestry didn't hold.
+	cst, err := e.newStore()
+	if err != nil {
+		return held, append(errs, "scratch store unusable: "+err.Error())
+	}
+	defer cst.remove()
+	for _, a := range answers {
+		var want []string
+		for _, r := range a.refs {
+			if r.Name == "HEAD" && types[r.OID] == "commit" {
+				want = append(want, r.OID)
+			}
+		}
+		err := cst.fetch(ctx, a.pr.url, want)
+		switch {
+		case errors.Is(err, errStoreCap):
+			return held, append(errs, "scratch store unusable: "+err.Error())
+		case err != nil:
+			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
+		}
+	}
+	if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
 		return held, append(errs, "scratch store unusable: "+err.Error())
 	}
 	for _, c := range rest {
 		for _, d := range defaults {
-			merged, err := st.mergedByContent(ctx, d, c)
+			merged, err := cst.mergedByContent(ctx, d, c)
 			if err != nil {
 				errs = append(errs, "scratch store unusable: "+err.Error())
 				break
@@ -492,16 +518,60 @@ func (st *store) fetch(ctx context.Context, url string, wants []string) error {
 		return nil
 	}
 	// A caller that gave its own deadline (the scan's, which is the one
-	// bound its network calls share) is not cut short by the constant.
+	// bound its network calls share) is not cut short by the constant
+	// (fetchWith).
+	return st.fetchWith(ctx, url, wants)
+}
+
+// fetchCommits is fetch for a store that only answers ancestry: it asks the
+// remote for the commits and tags of wants' history and none of their trees
+// or blobs (--filter=tree:0), which is a small part of what fetch brings for
+// a repository with a long history. Every commit that arrives is still
+// hashed by index-pack, and the ancestry walk and its re-hash read commits
+// only. For the fetch alone the store declares url its promisor remote, the
+// one config git accepts a filtered fetch under; storeConfig is back before
+// it returns, so no later call can fetch a missing object on its own. A git
+// older than partialFetchVersion, or a url the config can't name, gets fetch
+// instead, and so does a remote that doesn't filter: git then sends every
+// object, as fetch would have.
+func (st *store) fetchCommits(ctx context.Context, url string, wants []string) error {
+	if len(wants) == 0 {
+		return nil
+	}
+	cfg, ok := promisorConfig(url)
+	if !ok || !st.e.gitVersion.atLeast(partialFetchVersion.major, partialFetchVersion.minor) {
+		return st.fetch(ctx, url, wants)
+	}
+	// The plain config is checked before it is replaced, so a change made to
+	// it since the last call still keeps.
+	if _, err := st.use(); err != nil {
+		return fmt.Errorf("%w: %v", errStoreUnusable, err)
+	}
+	if err := st.writeConfig(cfg, cfg); err != nil {
+		return fmt.Errorf("%w: %v", errStoreUnusable, err)
+	}
+	fetchErr := st.fetchWith(ctx, url, wants, "--filter=tree:0")
+	if err := st.writeConfig(storeConfig, nil); err != nil {
+		return fmt.Errorf("%w: %v", errStoreUnusable, err)
+	}
+	return fetchErr
+}
+
+// errStoreUnusable is a store that failed a check or couldn't be set up for
+// a call, as against a remote that couldn't be read.
+var errStoreUnusable = errors.New("the scratch store failed its check")
+
+// fetchWith is fetch with extra arguments before the url.
+func (st *store) fetchWith(ctx context.Context, url string, wants []string, extra ...string) error {
 	if _, bounded := ctx.Deadline(); !bounded {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, networkTimeout)
 		defer cancel()
 	}
 	ctx, stop := st.capped(ctx)
-	cmd, err := st.storeCall(ctx, true, callOpts{config: st.e.networkConfig()},
-		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
-		"--no-recurse-submodules", "--stdin", "--", url)
+	args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+		"--no-recurse-submodules", "--stdin"}, extra...)
+	cmd, err := st.storeCall(ctx, true, callOpts{config: st.e.networkConfig()}, append(args, "--", url)...)
 	if err != nil {
 		stop()
 		return err
