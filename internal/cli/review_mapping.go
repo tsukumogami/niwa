@@ -66,6 +66,9 @@ func writeReviewMapping(out io.Writer, root string, rec watch.StagedRecord) {
 	}
 	want := reviewMapping(rec)
 	existing, err := workspace.ReadSessionMapping(root, rec.SessionID)
+	// hadMapping is true when a mapping was read: the switch below returns
+	// on every other read error, so past it the only other case is none.
+	hadMapping := err == nil
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
@@ -87,7 +90,7 @@ func writeReviewMapping(out io.Writer, root string, rec watch.StagedRecord) {
 	// A hook mapping that named an instance of its own leaves that instance
 	// with no mapping once replaced; the reap can't tell it is anyone's, so
 	// it is named for the person to remove.
-	if err == nil && existing.Origin == "" && existing.InstancePath != "" &&
+	if hadMapping && existing.Origin == "" && existing.InstancePath != "" &&
 		filepath.Clean(existing.InstancePath) != filepath.Clean(rec.InstancePath) {
 		if _, statErr := os.Lstat(existing.InstancePath); statErr == nil {
 			fmt.Fprintf(out, "niwa watch: the staged review for %s (handle %s) now has a watch mapping; instance %s, which a SessionStart hook made for its session, is no longer mapped, and niwa destroy %s removes it\n",

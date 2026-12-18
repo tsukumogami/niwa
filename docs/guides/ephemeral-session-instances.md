@@ -596,8 +596,8 @@ the session watcher writes no marker for it, and `niwa sessions` lists the
 review once, from its staged record. Because the mapping names the review's
 session, `niwa destroy` on a review instance whose Claude Code session is
 still running refuses with the session named, as it does for a dispatched
-instance. Once the session is deleted it goes on to the review-clone checks. The reap never settles a `watch`
-mapping; `niwa watch discard` removes it just before the staged record, and
+instance. Once the session is deleted it goes on to the review-clone checks.
+The reap never settles a `watch` mapping; `niwa watch discard` removes it just before the staged record, and
 a pass drops one whose record and instance are both gone.
 
 ### Previewing the over command's answers
