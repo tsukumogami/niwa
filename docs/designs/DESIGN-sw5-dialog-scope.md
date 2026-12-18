@@ -17,7 +17,8 @@ rationale: |
   Reading the inputs before the table lets them move sessions as well as hold
   them back, without splitting one rule across two mechanisms. niwa's own
   matching makes each line's case show what niwa saw. A workspace with
-  neither input only sees answer failures and `no-authority` record `cant-tell`.
+  neither input sees one change: answer failures and `no-authority` record
+  `cant-tell`.
 upstream: docs/prds/PRD-sw5-dialog-scope.md
 ---
 
