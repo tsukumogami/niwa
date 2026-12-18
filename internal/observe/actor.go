@@ -342,9 +342,11 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 	in.StateOK = true
 	in.FirstSeen = pw.StoppedAt.Add(-DialogWait)
 	in.Attempts, in.Wakes = st.Attempts, st.Wakes
-	// With a needs read configured, niwa's wait record no longer decides a
-	// dialog, and the dialog the stop ended has no case left to read.
-	in.NeedsConnected = w.cfg.NeedsConnected != nil && w.cfg.NeedsConnected(m)
+	// The dialog the stop ended has no case left to read, so a finishing wake
+	// keeps the held rule even where a needs read is configured: the act's
+	// re-check before the wake and retask's hold check apply the same rule,
+	// so a wake the table lets through isn't refused after the stop.
+	in.NeedsConnected = false
 	line.Decision, line.Reason = Decide(in)
 	if line.Decision == DecisionAct {
 		req := UnstickRequest{Class: dialog, Finish: true, StoppedAt: pw.StoppedAt, TurnID: pw.TurnID}

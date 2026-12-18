@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/observe"
@@ -150,6 +151,43 @@ func TestObserverActNeeds(t *testing.T) {
 	})
 }
 
+// A finishing wake keeps the held rule in the act as in the table, needs read
+// or not: a held session on a question dialog is refused held-for-person
+// (which the observer settles as leave held), with no wake
+// sent and no needs read run, and one not held is woken. The table's half is
+// TestAFinishingWakeKeepsTheHeldRuleWithNeedsConnected in package observe.
+func TestObserverFinishingWakeKeepsTheHeldRule(t *testing.T) {
+	doc := needsWaitDoc(resumeTestSessionID, needEntry("n-2", "review", false))
+	for _, held := range []bool{true, false} {
+		t.Run(map[bool]string{true: "held", false: "not held"}[held], func(t *testing.T) {
+			rf := newRetaskFixture(t, stoppedWorker)
+			withAuthority(t, rf, authority.Autonomous)
+			withFacts(t, autoFacts)
+			if held {
+				writeHoldRecord(t, rf.root, resumeTestSessionID, "waiting on review", holdTestSetAt)
+			}
+			withNeedsRead(t, rf, doc, "")
+			req := observe.UnstickRequest{Class: observe.ClassQuestionDialog, StillArmed: armedNow, Finish: true, StoppedAt: time.Now(), TurnID: lastTurn(t, rf)}
+			res := observerUnstick(context.Background(), unstickMarker(rf), req)
+			if held {
+				// held-for-person with no reason is what the observer
+				// settles as leave held, the table's own line.
+				if res.State != retaskHeldForPerson || res.Reason != "" || res.Sent {
+					t.Fatalf("result = %+v, want held-for-person with no wake", res)
+				}
+				if _, _, wakes := actionCount(rf.stubCalls(t)); wakes != 0 {
+					t.Errorf("a held finishing wake made %d wake calls", wakes)
+				}
+			} else if res.State != observe.OutcomeDelivered {
+				t.Fatalf("result = %+v, want delivered", res)
+			}
+			if n := needsRuns(t, rf); n != "" {
+				t.Errorf("a finishing wake ran the needs read %s times", n)
+			}
+		})
+	}
+}
+
 // observerAdmitHeld: without a needs read, today's rule; with one, the read
 // decides, and a read or open calls that can't be used refuse hold-unreadable.
 func TestObserverAdmitHeld(t *testing.T) {
@@ -199,6 +237,8 @@ func TestObserverAdmitHeld(t *testing.T) {
 			{"a blocking question", dialog, []sources.PendingCall{q("pick [need n-1]")}, nil, holdVerdict{Reason: string(observe.WhyBlockingNeed)}},
 			{"a prompt beside a blocking question", prompt, []sources.PendingCall{bash, q("pick [need n-1]")}, nil, holdVerdict{Reason: string(observe.WhyBlockingNeed)}},
 			{"calls that can't be read", dialog, nil, errors.New("gone"), holdVerdict{Reason: retaskHoldUnreadable}},
+			{"a question dialog with no question call", dialog, []sources.PendingCall{bash}, nil, holdVerdict{Reason: retaskHoldUnreadable}},
+			{"a question dialog with no pending call", dialog, nil, nil, holdVerdict{Reason: retaskHoldUnreadable}},
 			{"a finishing wake keeps today's rule", observe.UnstickRequest{Class: observe.ClassQuestionDialog, Finish: true}, []sources.PendingCall{q("which?")}, nil, holdVerdict{}},
 		} {
 			if v := observerAdmitHeld(m, c.req)(c.open, c.err); v != c.want {

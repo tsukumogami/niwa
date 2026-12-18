@@ -47,6 +47,10 @@ func TestDialogCase(t *testing.T) {
 		{"the calls unreadable", ClassQuestionDialog, nil, errors.New("gone"), needs, CaseUnreadable},
 		{"a question input that isn't JSON", ClassQuestionDialog, []sources.PendingCall{{ID: "q", Name: "AskUserQuestion", Input: json.RawMessage(`{`)}}, nil, needs, CaseUnreadable},
 		{"a broken shell input is never read", ClassPermissionPrompt, []sources.PendingCall{{ID: "b", Name: "Bash", Input: json.RawMessage(`{`)}}, nil, needs, CaseUntagged},
+		{"a question dialog with no question call", ClassQuestionDialog, nil, nil, needs, CaseUnreadable},
+		{"a question dialog with only a shell call", ClassQuestionDialog, []sources.PendingCall{bash}, nil, needs, CaseUnreadable},
+		{"a question dialog whose question call has no input", ClassQuestionDialog, []sources.PendingCall{{ID: "q", Name: "AskUserQuestion"}}, nil, needs, CaseUnreadable},
+		{"a question dialog with no question call and nothing listed", ClassQuestionDialog, nil, nil, Needs{Configured: true}, CaseUnreadable},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

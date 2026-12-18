@@ -37,7 +37,8 @@ const (
 	// permission-prompt kind is open. It stands.
 	CaseBlocking NeedsCase = "blocking"
 	// CaseUnreadable is a dialog whose case couldn't be told: the read
-	// couldn't be used, or the dialog's pending calls couldn't be read.
+	// couldn't be used, the dialog's pending calls couldn't be read, or a
+	// question dialog left no question text to match.
 	CaseUnreadable NeedsCase = "unreadable"
 )
 
@@ -46,10 +47,10 @@ const (
 // and blocking stands with no tag to match, and nothing in the prompt's call
 // input is read for it.
 //
-// TODO(WO15): the field name and value that mark this kind are set by the
-// waiting-on-owner work. No kind the needs read lists today names a
-// permission prompt (its kinds are ask, action, check and review), so this
-// value matches nothing until that lands; replace it with the agreed one.
+// TODO: the permission-prompt need kind is not yet defined upstream. No kind
+// the needs read lists today names a permission prompt (its kinds are ask,
+// action, check and review), so this value matches nothing until one is
+// defined; replace it with that value then.
 const NeedKindPermissionPrompt = "permission-prompt"
 
 // Need is one open need a needs read lists. Tag is the exact text a dialog
@@ -82,13 +83,19 @@ type Needs struct {
 // DialogCase is the case a session standing on class's dialog is in by the
 // needs n, given the calls its transcript leaves pending (callsErr non-nil
 // when they couldn't be read). Only the input of calls to the question tool is
-// matched, each tag as an exact substring of one of its strings.
+// matched, each tag as an exact substring of one of its strings. A question
+// dialog whose pending calls leave no question text to match is unreadable,
+// not untagged: niwa can't see what is being asked, so it can't say no listed
+// need is.
 func DialogCase(class Class, calls []sources.PendingCall, callsErr error, n Needs) NeedsCase {
 	if n.Unreadable || callsErr != nil {
 		return CaseUnreadable
 	}
 	texts, ok := questionTexts(calls)
 	if !ok {
+		return CaseUnreadable
+	}
+	if class == ClassQuestionDialog && len(texts) == 0 {
 		return CaseUnreadable
 	}
 	out := CaseUntagged

@@ -315,8 +315,10 @@ also refuses without --guard-reads-wake-record, your statement that
 shirabe's question guard on this host reads niwa's wake record. niwa
 doesn't verify that statement. Don't arm before the guard reads the wake
 record, and disarm if it stops reading it: a woken worker could otherwise
-open a question the guard lets through as a typed turn. Don't arm a host
-whose dispatched workers run without sandbox write restrictions either.
+open a question the guard lets through as a typed turn. On a host whose
+dispatched workers run without sandbox write restrictions, a worker can
+rewrite the wake ledger and clear its own limit history; arm doesn't
+refuse such a host, so decide whether that risk is acceptable first.
 
 When the record and the flag pass, arm shows a code on the controlling
 terminal and goes on only once you type it. Then it writes

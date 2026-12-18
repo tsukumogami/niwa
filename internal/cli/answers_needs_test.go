@@ -152,6 +152,28 @@ func TestNeedsReadCases(t *testing.T) {
 		}
 	})
 
+	// A question dialog with no question text to match can't be told: the
+	// blocking need may be what it asks, so it reads unreadable and stands,
+	// never untagged.
+	noText := []struct{ name, calls string }{
+		{"no question call", `{"type":"tool_use","id":"toolu_01shell","name":"Bash","input":{"command":"ls"}}`},
+		{"a question call with empty input", `{"type":"tool_use","id":"` + answerTestCall + `","name":"AskUserQuestion","input":{}}`},
+	}
+	for _, c := range noText {
+		t.Run("a question dialog with "+c.name+" stands", func(t *testing.T) {
+			f := newAnswerFixture(t, "")
+			f.facts.Wait.Value = true
+			cmd := f.needsScript(t, needsWaitDoc(answerTestSession, needEntry("n-1", "ask", true)))
+			f.writeConfig(t, answersTable("needs", cmd))
+			f.setCalls(t, c.calls)
+			before := f.state(t)
+			wantLine(t, f.pass(t), map[string]any{"decision": "cant-tell", "reason": "needs-unreadable", "case": "unreadable", "attempts": 0})
+			if st := f.state(t); st.Attempts != 0 || !st.InFlight.IsZero() || !st.FirstSeen.Equal(before.FirstSeen) {
+				t.Errorf("the kept state moved: %+v", st)
+			}
+		})
+	}
+
 	t.Run("without the needs read the hold decides", func(t *testing.T) {
 		f := newAnswerFixture(t, "")
 		f.facts.Wait.Value = true

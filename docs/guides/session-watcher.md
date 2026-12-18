@@ -638,7 +638,7 @@ own state word instead of a word listed here.
 | `unattributed-unreadable` | `cant-tell` | the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's |
 | `age-unknown` | `cant-tell` | the kept state holds no first-seen time for the dialog |
 | `interactive` | `leave` | the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command that has `final_say`, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them and `mode_source: workspace`) |
-| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place |
+| `held` | `leave` | the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls; only where the workspace configures no `needs` read, whose rows below take this one's place, or on a finishing wake, which reads no case |
 | `needs-unreadable` | `cant-tell` | the workspace configures a `needs` read and it couldn't be used: the command failed, ran past its time limit, or printed a document niwa can't read (an unknown `v`, an error object, a document for another session, a tag that isn't `[need <identity>]` for its own entry), or the dialog's pending calls couldn't be read; the line carries `case: unreadable`, and a failed read never reads as no needs |
 | `blocking-need` | `leave` | the workspace configures a `needs` read, and the dialog asks a need the read marks blocking: a blocking need's `[need <identity>]` tag is in the input of a pending question-tool call, or the session stands on a permission prompt while a blocking need of the permission-prompt kind is open; the line carries `case: blocking` |
 | `attempts-used` | `leave` | the session's attempt count has reached 3 |
@@ -1413,12 +1413,22 @@ a file's contents) the agent writes freely, so a tag in it never counts.
 | `untagged` | no listed need's tag appears, or the read lists no needs | the table goes on; a wait record doesn't hold the dialog |
 | `non-blocking` | only non-blocking needs' tags appear | the table goes on; a wait record doesn't hold the dialog |
 | `blocking` | a blocking need's tag appears | `leave`, `blocking-need` |
-| `unreadable` | the read couldn't be used, or the dialog's pending calls (or a question call's input) couldn't be read | `cant-tell`, `needs-unreadable` |
+| `unreadable` | the read couldn't be used, the dialog's pending calls (or a question call's input) couldn't be read, or a question dialog leaves no question text to match | `cant-tell`, `needs-unreadable` |
 
 A permission prompt also stands as `blocking`, with no tag, while a blocking
 need of the permission-prompt kind is open. No needs read lists that kind
 yet, so today a permission prompt stands only for a tagged question call
 pending beside it.
+
+A question dialog whose pending calls leave no question text to match (no
+question call, or one whose input holds no strings) is `unreadable`, not
+`untagged`: niwa can't see what is being asked, so it can't say that no
+blocking need is.
+
+A finishing wake, the wake a pass owes a session it already stopped, reads
+no case. It keeps the `held` row even where a needs read is configured, and
+the act's re-check before the wake and retask's hold check apply the same
+rule, so a held session on a question dialog is left `held` there.
 
 The decision line carries `case`. A `needs-unreadable` line also names the
 question `needs`, the command and the detail. Like every can't tell, it
@@ -1447,6 +1457,13 @@ set -eu
 session=$(jq -r .session_id)
 exec koto wait show --harness-session "$session" --format v1
 ```
+
+A session koto holds no anchor for gets koto's `no_anchor` error object
+(exit 1), which niwa reads as unreadable, so that session's dialogs record
+`cant-tell` `needs-unreadable` and stand. The wrapper passes the error on
+rather than printing an empty list in its place: koto documents every error
+from this read as "can't tell", and an empty list would let a dialog move
+on a read that said nothing.
 
 As with the mode adapter, the wrapper is the workspace's own code, and niwa
 never calls koto itself.
