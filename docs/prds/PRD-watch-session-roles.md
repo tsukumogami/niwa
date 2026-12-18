@@ -210,7 +210,10 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
     withdraw the review's need, or to record its wait (R37), failed for any
     reason (no Claude session id, koto missing or refusing, the store not
     writable); otherwise `open`
-    when a `review` need is open for it and `none` when none is. A review
+    when a `review` need was open for it at the last pass and `none` when
+    none was. The listing reads this from the staged record, which each
+    pass updates from koto, and asks koto nothing itself (R35), so a need
+    the person settles reads `open` until the next pass. A review
     for which niwa hasn't yet tried, because no draft has been finished,
     reads `none`.
     `unavailable` wins over the other two;
@@ -864,7 +867,8 @@ same for the needs read, and returns what the test gives it.
   --source github --yes` discards a review, no unsignalled wait for the
   session remains. A review whose session id wasn't captured has no need
   and no wait. Settling the need with koto as the person marks its wait
-  signalled; the next pass over the same draft leaves that wait in place
+  signalled, and the row's `review.need` reads `open` until the next pass
+  and `none` after it; the next pass over the same draft leaves that wait in place
   and raises no new need, and a pass over a changed draft raises one new
   need with its own wait.
 - [ ] **AC48.** After a pass stages a review, `.niwa/sessions/` holds one
