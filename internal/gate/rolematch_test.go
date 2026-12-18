@@ -107,6 +107,29 @@ func TestRoleCommandLiftsExactLineOnly(t *testing.T) {
 		"(( path[0]=1 )); claude plugin list",
 		"while :; do claude plugin list; ((PATH=1)); done",
 		"for x in a b; do claude plugin list; let PATH=1; done",
+		"read P\\ATH; claude plugin list",
+		"read 'PA'TH; claude plugin list",
+		"declare -n p=PA\"TH\"; p=/tmp; claude plugin list",
+		"x=PA; read ${x}TH; claude plugin list",
+		"read \"$x$y\"; claude plugin list",
+		"declare \"${x}TH=1\"; claude plugin list",
+		"read $'P\\x41TH'; claude plugin list",
+		"read P{,}ATH; claude plugin list",
+		"true; claude plugin list",
+		"echo hi && claude plugin list",
+		"false || claude plugin list",
+		"echo | claude plugin list",
+		"sleep 1 & claude plugin list",
+		"(claude plugin list)",
+		"{ claude plugin list; }",
+		"if true; then claude plugin list; fi",
+		"while true; do claude plugin list; done",
+		"f() { claude plugin list; }; f",
+		"time claude plugin list",
+		"claude plugin list > $(echo out)",
+		"claude plugin list <<< $(echo x)",
+		"echo $(claude plugin list)",
+		"x=1; claude plugin list",
 		"claude plugin list && claude mcp list",
 	} {
 		v := decideCmd(line, p, b, ModeUnknown)
@@ -116,12 +139,24 @@ func TestRoleCommandLiftsExactLineOnly(t *testing.T) {
 	}
 }
 
-// A command after the lifted one may change directory or PATH without
-// taking the lift away: only what comes before the command rebinds it.
-func TestRoleCommandLaterRebindingKeepsLift(t *testing.T) {
+// The line's first command lifts when nothing runs before it, whatever
+// comes after: later commands are decided on their own.
+func TestRoleCommandFirstCommandLifts(t *testing.T) {
 	p, _ := mustPolicy(t, roleAskTable(nil, nil), nil)
 	b := withRoles(bound(authority.Autonomous, "default"), "upkeep: claude plugin list")
-	wantRule(t, "cd after", decideCmd("claude plugin list; cd /tmp", p, b, ModeUnknown), VerdictNone, "role:upkeep")
+	for _, line := range []string{
+		"claude plugin list",
+		"claude plugin list; cd /tmp",
+		"claude plugin list; echo done",
+		"claude plugin list && echo ok",
+		"claude plugin list || echo failed",
+		"claude plugin list | head",
+		"claude plugin list > out.txt",
+		"claude plugin list; read PATH",
+		"claude plugin list &",
+	} {
+		wantRule(t, line, decideCmd(line, p, b, ModeUnknown), VerdictNone, "role:upkeep")
+	}
 }
 
 // Each command of a compound line is decided on its own and the most
