@@ -162,6 +162,57 @@ func TestCleanupRefusesCallersThatMayNotCleanUp(t *testing.T) {
 	}
 }
 
+// personOutsideSessions is what a refusal says about the person who runs the
+// command instead: a `!` command typed in a Claude Code session runs in that
+// session, so niwa reads it as the session's and the person's own route is a
+// terminal outside every agent session.
+const personOutsideSessions = "from a terminal outside any agent session"
+
+// A person who types niwa cleanup as a `!` command in an agent session that
+// niwa can't place is refused as that session, since the command runs with
+// the session's environment and under its process. The refusal says the
+// person runs it from a terminal outside any agent session, and that a `!`
+// command counts as the session's.
+func TestCleanupBangCommandRefusalSendsThePersonOutside(t *testing.T) {
+	f := cleanupLineageFixture(t)
+	cleanupPlace = func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Agent, Evidence: "CLAUDECODE is set"}
+	}
+	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertCleanupLineageRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonUnboundSession)
+	for _, want := range []string{personOutsideSessions, "a ! command"} {
+		if !strings.Contains(wr.Detail, want) {
+			t.Errorf("refusal %q doesn't say %q", wr.Detail, want)
+		}
+	}
+}
+
+// A worker dispatched before dispatch recorded its parent is in no
+// session's subtree: niwa holds nothing made at dispatch time that says who
+// dispatched it, so the manager that did is refused, and a person removes
+// it, from a terminal outside any agent session.
+func TestCleanupAPreParentRecordWorkerIsAPersonsToRemove(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtBeta)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	cleanupPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	withoutAgentVariables(t)
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+	out, _, err := f.run(t, "--json", tgtBeta.sessionID)
+	if err == nil {
+		t.Fatalf("manager B removed a worker niwa holds no dispatcher record for; output %s", out)
+	}
+	wr, _ := assertCleanupRefused(t, out, err, tgtBeta.sessionID, clidoc.ReasonSessionContext)
+	for _, want := range []string{"niwa holds no verified record of which session dispatched it", personOutsideSessions} {
+		if !strings.Contains(wr.Detail, want) {
+			t.Errorf("refusal %q doesn't say %q", wr.Detail, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(f.root, tgtBeta.instanceName)); err != nil {
+		t.Errorf("the worker's instance is gone: %v", err)
+	}
+}
+
 // An identified manager cleans up a finished worker it dispatched.
 func TestCleanupAKeyedManagerCleansUpItsSubtree(t *testing.T) {
 	f := newCleanupFixture(t)
