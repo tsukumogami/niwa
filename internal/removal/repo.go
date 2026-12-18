@@ -739,6 +739,7 @@ func (t repoTarget) workTreeChecks(ctx context.Context, e *Env, opts callOpts, r
 	if indexErr != nil {
 		keepAt(&w.errs, indexErr.Error(), nil)
 	}
+	entries = dropCaseTwinEntries(t.Dirs.WorkTree, entries, index, indexErr)
 	w.status, w.index = entries, index
 	w.read = statusErr == nil && warn == "" && indexErr == nil
 

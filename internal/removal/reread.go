@@ -255,7 +255,6 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		if warn != "" {
 			return nil, fmt.Errorf("the status read reported a problem: %s", warn)
 		}
-		st.status = statusKeys(entries)
 		if len(r.prints) > 0 {
 			paths := make([]string, 0, len(r.prints))
 			for p := range r.prints {
@@ -274,6 +273,9 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 			return nil, err
 		}
 		st.index = indexKeys(index)
+		// The same filter the first read applied, so a tracked file whose
+		// case differs only on disk is no difference between the two.
+		st.status = statusKeys(dropCaseTwinEntries(dirs.WorkTree, entries, index, nil))
 	}
 	if r.prunable {
 		staged, err := e.readPrunedIndex(ctx, dirs.GitDir)

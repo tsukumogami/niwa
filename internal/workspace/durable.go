@@ -106,6 +106,9 @@ type scanConfig struct {
 	// included: nothing in the scan starts git any other way. It is the only
 	// field of its kind here.
 	git GitCommandFunc
+	// caseTwins, when set, drops from a status's untracked paths the ones
+	// that are a tracked file under a name whose case differs only on disk.
+	caseTwins CaseTwinFunc
 	// walk, when set (WithRepositoryWalk), names the repositories the scan
 	// reads in place of its own search for .git directories. It is not a
 	// builder: it returns no command.
@@ -142,6 +145,20 @@ type RemoteFetchFunc func(ctx context.Context, dir, remote string, ids []string)
 // remote's default branch is never judged.
 func WithRemoteFetch(fn RemoteFetchFunc) ScanOption {
 	return func(c *scanConfig) { c.fetch = fn }
+}
+
+// CaseTwinFunc drops from untracked, the paths a status printed as untracked
+// in the work tree at workTree (a directory with a trailing slash), the ones
+// that are a tracked file, from the index paths tracked, under a name whose
+// case differs only on disk. It returns what is left.
+type CaseTwinFunc func(workTree string, tracked, untracked []string) []string
+
+// WithCaseTwins gives a scan made WithGitCommand its way to tell a tracked
+// file whose case differs only on disk from an untracked one. A builder that
+// makes status ignore core.ignorecase needs it: without, such a file is
+// listed as untracked. An index the scan can't read drops nothing.
+func WithCaseTwins(fn CaseTwinFunc) ScanOption {
+	return func(c *scanConfig) { c.caseTwins = fn }
 }
 
 // GitCommandFunc builds one git call the scan makes: git run in the working

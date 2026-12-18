@@ -1,0 +1,180 @@
+package removal
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Tracked files whose case differs only on disk.
+//
+// The status reads pass core.ignorecase=false so that a directory named .Git
+// or .GIT is not mistaken for a git directory. On a case-insensitive disk that
+// has a cost: a tracked file whose name on disk differs from its index entry
+// only in case (README.md on disk, Readme.md in the index, as a checkout
+// across a case-only rename can leave) is also reported as untracked, though
+// it is the tracked file itself. Its content is still judged, because git
+// finds the tracked entry through the same case-insensitive lookup and
+// compares it as usual.
+//
+// The reads that carry the override (the rule's status, the re-read, the
+// linked-worktree status, the workspace scan and reset's check) each drop such
+// an untracked path through DropCaseTwins. A path is dropped
+// only when it names the same file on disk as a tracked entry: same name once
+// folded, and os.SameFile on the two lstats. On a case-sensitive disk the two
+// names are two files, so nothing is dropped. A directory is dropped only when
+// every entry under it is such a file; anything else under it (a file with no
+// tracked twin, a .Git directory, an entry that can't be read) keeps it.
+
+// maxCaseFoldEntries bounds the walk of one case-differing directory; a
+// directory with more entries is kept.
+const maxCaseFoldEntries = 4096
+
+// DropCaseTwins returns untracked without the paths that are a tracked file
+// under a name whose case differs only on disk. untracked holds the paths
+// git status printed, relative to workTree and slash-separated, a directory
+// with a trailing slash; tracked holds every path in the index, as
+// git ls-files -z prints them. Only untracked paths are ever passed in, so a
+// modified, deleted or renamed entry is never dropped. With no tracked paths
+// nothing is dropped, which is also what a caller whose index read failed
+// should pass.
+func DropCaseTwins(workTree string, tracked, untracked []string) []string {
+	if len(tracked) == 0 || len(untracked) == 0 {
+		return untracked
+	}
+	c := newCaseFoldIndex(tracked)
+	out := make([]string, 0, len(untracked))
+	for _, u := range untracked {
+		p := strings.TrimSuffix(u, "/")
+		if c.sameAsTracked(workTree, p, p != u) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// ParseTrackedPaths splits git ls-files -z output into its paths.
+func ParseTrackedPaths(out string) []string {
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// dropCaseTwinEntries is DropCaseTwins over status entries: only untracked
+// entries are candidates, and an index that wasn't read drops nothing.
+func dropCaseTwinEntries(workTree string, entries []statusEntry, index []indexEntry, indexErr error) []statusEntry {
+	if indexErr != nil || len(index) == 0 {
+		return entries
+	}
+	var untracked []string
+	for _, en := range entries {
+		if en.Kind == "untracked" {
+			untracked = append(untracked, en.Path)
+		}
+	}
+	if len(untracked) == 0 {
+		return entries
+	}
+	tracked := make([]string, len(index))
+	for i, ie := range index {
+		tracked[i] = ie.Path
+	}
+	keep := map[string]bool{}
+	for _, u := range DropCaseTwins(workTree, tracked, untracked) {
+		keep[u] = true
+	}
+	out := make([]statusEntry, 0, len(entries))
+	for _, en := range entries {
+		if en.Kind == "untracked" && !keep[en.Path] {
+			continue
+		}
+		out = append(out, en)
+	}
+	return out
+}
+
+// caseFoldIndex maps each tracked path, folded, to its index spellings, and
+// each folded directory prefix of a tracked path to true.
+type caseFoldIndex struct {
+	files map[string][]string
+	dirs  map[string]bool
+}
+
+func newCaseFoldIndex(tracked []string) caseFoldIndex {
+	c := caseFoldIndex{files: map[string][]string{}, dirs: map[string]bool{}}
+	for _, tp := range tracked {
+		f := strings.ToLower(tp)
+		c.files[f] = append(c.files[f], tp)
+		for i := strings.LastIndexByte(f, '/'); i > 0; i = strings.LastIndexByte(f[:i], '/') {
+			c.dirs[f[:i]] = true
+		}
+	}
+	return c
+}
+
+// sameAsTracked reports whether p (relative to workTree, slash-separated, no
+// trailing slash) is a tracked file, or a directory holding only tracked
+// files, whose name on disk differs from the index only in case.
+func (c caseFoldIndex) sameAsTracked(workTree, p string, isDir bool) bool {
+	if len(c.files) == 0 {
+		return false
+	}
+	if !isDir {
+		return c.sameFile(workTree, p)
+	}
+	if !c.dirs[strings.ToLower(p)] {
+		return false
+	}
+	root := filepath.Join(workTree, filepath.FromSlash(p))
+	n := 0
+	ok := true
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return fs.SkipAll
+		}
+		if n++; n > maxCaseFoldEntries {
+			ok = false
+			return fs.SkipAll
+		}
+		if path == root || d.IsDir() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(workTree, path)
+		if rerr != nil || !c.sameFile(workTree, filepath.ToSlash(rel)) {
+			ok = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && ok && n > 1
+}
+
+// sameFile reports whether the file at p is the file at a tracked entry
+// whose name folds to the same, under a name that differs. A p that is
+// itself tracked is never a twin.
+func (c caseFoldIndex) sameFile(workTree, p string) bool {
+	names := c.files[strings.ToLower(p)]
+	for _, tp := range names {
+		if tp == p {
+			return false
+		}
+	}
+	a, err := os.Lstat(filepath.Join(workTree, filepath.FromSlash(p)))
+	if err != nil {
+		return false
+	}
+	for _, tp := range names {
+		b, err := os.Lstat(filepath.Join(workTree, filepath.FromSlash(tp)))
+		if err == nil && os.SameFile(a, b) {
+			return true
+		}
+	}
+	return false
+}

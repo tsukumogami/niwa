@@ -154,12 +154,11 @@ func TestCompareSnapshotsSeesAnInPlaceRewrite(t *testing.T) {
 // with no writer on the other end; /dev/null stands in for a device node,
 // which a test can't make without root.
 //
-// Accepted residuals, recorded in the commit message that carries the fix:
-// on a case-insensitive disk a tracked file whose on-disk case differs from
-// its index case shows as a deletion plus an untracked file, which adds a
-// hold and never removes one, so the instance stays; and a file above
-// maxRecordHashBytes rewritten to the same size and modification time is not
-// seen.
+// One accepted residual: a file above maxRecordHashBytes rewritten to the
+// same size and modification time is not seen. A tracked file whose on-disk
+// case differs from its index case is not a residual: the status reads drop
+// it as the tracked file itself (see casefold.go), so it neither adds a hold
+// nor hides one.
 func TestFingerprintKinds(t *testing.T) {
 	dir := t.TempDir()
 	writeLoose(t, filepath.Join(dir, "reg"), "hello\n")
