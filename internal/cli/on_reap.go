@@ -214,7 +214,7 @@ func (s *onReapStep) warnNext(sessionID, reason, next string) {
 	}
 	s.lastWarning = scrubOnReapText(reason, maxOnReapReasonBytes)
 	fmt.Fprintf(s.out, "niwa: warning: on-reap for session %s: %s%s\n",
-		scrubOnReapText(sessionID, 80), s.lastWarning, next)
+		scrubOnReapText(sessionID, 80), scrubOnReapText(reason, maxOnReapReasonBytes), next)
 }
 
 // onReapOutcome is how one on-reap run went, as settle needs to know it.
