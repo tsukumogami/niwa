@@ -23,9 +23,6 @@ func rootCopyWorkspace(t *testing.T, level authority.Level, grants ...authority.
 	inst := w.instance(t, "ws-1")
 	rec := showRecord(showDispatchA, level, authority.LayerWorkspace, grants...)
 	writeShowRecord(t, inst, rec)
-	if err := workspace.WriteAuthorityCopy(w.root, rec); err != nil {
-		t.Fatal(err)
-	}
 	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
 	return w, inst
 }
@@ -40,7 +37,7 @@ func TestGateIgnoresAnEditedInstanceCopy(t *testing.T) {
 	wantVerdict(t, "before the edit", bash(t, inst, showSessionA, "gh pr merge 12", "bypassPermissions"),
 		gate.VerdictDeny, "holds none", "needs merge-pr")
 
-	writeShowRecord(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
+	writeInstanceCopy(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
 
 	doc := bash(t, inst, showSessionA, "gh pr merge 12", "bypassPermissions")
 	if doc.Verdict != gate.VerdictDeny {
@@ -62,5 +59,35 @@ func TestGateIgnoresAnEditedInstanceCopy(t *testing.T) {
 	if check.State != string(authority.StateBound) || check.Level != "strict" || len(check.Grant) != 0 {
 		t.Errorf("%s: check answered state %q, level %q, grant %v; want bound, strict, no grant",
 			editedInstanceCopy, check.State, check.Level, check.Grant)
+	}
+}
+
+// A dispatch an older niwa made wrote its record only into the instance,
+// where its session can reach it. With no root copy to decide from, the
+// gate refuses the merge and check reports the record unusable.
+func TestGateRefusesAnInstanceOnlyRecord(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, checkPolicy)
+	inst := w.instance(t, "ws-1")
+	writeInstanceCopy(t, inst, showRecord(showDispatchA, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
+	checkMapping(t, w.root, showSessionA, inst, "dispatch", showDispatchA)
+	if _, found, err := workspace.ReadAuthorityCopy(w.root, showDispatchA); err != nil || found {
+		t.Fatalf("a root copy exists (found %v, err %v)", found, err)
+	}
+
+	wantVerdict(t, "merge", bash(t, inst, showSessionA, "gh pr merge 12", "bypassPermissions"),
+		gate.VerdictDeny, "record unusable", "root-copy-missing")
+
+	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustSucceed(t)
+	var check struct {
+		State  string `json:"state"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &check); err != nil {
+		t.Fatalf("%v\n%s", err, r.stdout)
+	}
+	if check.State != string(authority.StateRecordUnusable) || check.Reason != authority.ReasonRootCopyMissing {
+		t.Errorf("check answered state %q reason %q, want %q %q\n%s",
+			check.State, check.Reason, authority.StateRecordUnusable, authority.ReasonRootCopyMissing, r.stdout)
 	}
 }
