@@ -65,12 +65,18 @@ func readReviewKeeps(root string, mappings []workspace.SessionMapping) reviewKee
 		if rec.IsDocument() {
 			continue
 		}
+		// A review record that names no absolute instance can't say which
+		// instance it keeps: it fails closed like an unreadable one, and
+		// its session counts as unrecorded so its watch mapping keeps too.
+		if rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
+			if k.unreadable == "" {
+				k.unreadable = fmt.Sprintf("staged review record %s names no absolute instance path, so niwa can't tell which review instance it names; niwa watch discard removes a review", h)
+			}
+			continue
+		}
 		recorded[h] = true
 		if workspace.ValidSessionID(rec.SessionID) {
 			recorded[rec.SessionID] = true
-		}
-		if rec.InstancePath == "" || !filepath.IsAbs(rec.InstancePath) {
-			continue
 		}
 		k.byPath[filepath.Clean(rec.InstancePath)] = reviewKeep{
 			Reason: fmt.Sprintf("it is the staged review for %s (handle %s); niwa watch discard %s removes it", stagedReviewLabel(rec), rec.Handle, rec.Handle),

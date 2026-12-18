@@ -263,6 +263,21 @@ func TestReviewKeeps(t *testing.T) {
 			t.Errorf("keep %+v %v; want could-not-check naming the unreadable record", keep, ok)
 		}
 	})
+	t.Run("a record naming no absolute instance keeps every review instance", func(t *testing.T) {
+		root := t.TempDir()
+		inst := makeReapInstance(t, root, "test-ws+watch-acme-widget-7-0a1b2c3d")
+		if err := watch.SaveStagedRecord(root, watch.StagedRecord{
+			Handle: "watch-acme-widget-7", Owner: "acme", Repo: "widget", Number: 7,
+			SessionID: reviewMapSession, InstancePath: "test-ws+watch-acme-widget-7-0a1b2c3d",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		mappings := []workspace.SessionMapping{{SessionID: reviewMapSession, InstancePath: inst, Origin: workspace.MappingOriginWatch}}
+		keep, ok := readReviewKeeps(root, mappings).keeps(inst)
+		if !ok || keep.Answer != clidoc.AnswerCouldNotCheck || !strings.Contains(keep.Reason, "names no absolute instance path") {
+			t.Errorf("keep %+v %v; want could-not-check naming the record's missing path", keep, ok)
+		}
+	})
 	t.Run("an instance no review names isn't kept", func(t *testing.T) {
 		root := t.TempDir()
 		inst := makeReapInstance(t, root, "test-ws+other-0a1b2c3d")
