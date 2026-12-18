@@ -2149,11 +2149,14 @@ member.
 
 `machine` is this host's identity and the instance's created time, the two
 values an `[[instance_roles]]` entry has to match. Only a `not-dispatched`
-answer carries it: a dispatched worker's answer, `bound` or
-`record-unusable`, has no `machine` member and prints no `Machine:` line, so
-the host identity doesn't reach a worker. Each key is left out when it can't
-be read: a host with no identity has no `identity`, and with neither there's
-no `machine` member.
+answer in an instance with no dispatch marker carries it: a `bound` or
+`record-unusable` answer has none, and neither does any answer in an
+instance the gate's dispatch marker names (`NIWA_DISPATCH_MODE` set, or an
+authority record in the instance), whatever session `--session` names. Such
+an answer prints no `Machine:` line either. That keeps a worker's context
+small; the identity isn't a secret on the host. Each key is left out when
+it can't be read: a host with no identity has no `identity`, and with
+neither there's no `machine` member.
 
 `root_session` is only for a `not-dispatched` answer whose
 `CLAUDE_PROJECT_DIR` resolves to the instance root, the place the gate looks
