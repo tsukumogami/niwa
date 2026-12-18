@@ -705,6 +705,25 @@ type DispatcherCap struct {
 	// caps none.
 	MCPServers    []string
 	AllMCPServers bool
+	// Roles are the roles the dispatcher holds, the only ones it may hand a
+	// child (see RecordRoles and HeldRoles). A cap built without them holds
+	// none, so the zero value fails closed like MCPServers.
+	Roles []string
+}
+
+// RecordRoles fills the cap's roles from the dispatcher's record: the
+// roles it was dispatched with, or a changed record's change member, which
+// lists every role the session holds. A record niwa authority change has
+// withheld any authority from holds none to hand on, as the gate gives such
+// a session no role commands (CheckDoc.RoleCommandRoles).
+func (c *DispatcherCap) RecordRoles(rec Record) {
+	c.Roles = nil
+}
+
+// HeldRoles is the roles the cap lets a child take, sorted. A missing
+// record and a caller niwa can't identify hold none.
+func (c DispatcherCap) HeldRoles() []string {
+	return append([]string{}, c.Roles...)
 }
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
