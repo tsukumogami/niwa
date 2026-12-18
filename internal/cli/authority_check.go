@@ -111,9 +111,11 @@ The answer names the roles the session holds and where it holds each from:
 "launch record" for a dispatched session's, "machine setting" for the
 session a person bound at the instance root with niwa authority bind-root.
 Each role lists the commands it lets past an ask rule now, or none, marked
-withheld, once niwa authority change has withheld an authority. The answer
-also gives this host's machine identity and the instance's created time,
-the two values a machine config's [[instance_roles]] entry names, and, for
+withheld, once niwa authority change has withheld an authority. For a
+session niwa didn't dispatch, in an instance with no dispatch marker, the
+answer also gives this host's machine identity and the instance's created
+time, the two values a machine config's [[instance_roles]] entry names,
+and, for
 a session niwa didn't dispatch whose project directory is the instance
 root, the session's own id from its Claude Code session record and whether
 the root binding names it.
@@ -218,8 +220,12 @@ func checkSessionIn(sessionID, dir string, points []string) (authority.CheckDoc,
 // authority). A session niwa didn't dispatch gets the roles the machine
 // config gives sessionID as the session bound at the instance root, decided
 // as the gate decides them for a payload naming sessionID with this
-// process's CLAUDE_PROJECT_DIR and dispatch marker. Every answer gets this
-// host's identity and the instance's created time, when they can be read.
+// process's CLAUDE_PROJECT_DIR and dispatch marker. A not-dispatched answer
+// gets this host's identity and the instance's created time, when they can
+// be read, unless the instance carries the gate's dispatch marker
+// (checkDispatchMarker): an answer there, whatever session it names, is
+// read from a worker's context, and the facts are left out to keep that
+// context small. The identity isn't a secret on the host.
 // A session niwa didn't dispatch whose project directory is the instance
 // root, and whose nearest claude process's session record names it, gets
 // its own id and whether the root binding names it (rootSessionFact).
@@ -248,6 +254,9 @@ func addRoleFacts(doc *authority.CheckDoc, sessionID string, found workspace.Fou
 		if id, bound, ok := rootSessionFact(found.Instance); ok {
 			doc.SetRootSession(id, bound)
 		}
+	}
+	if checkDispatchMarker(found.Instance) {
+		return
 	}
 	identity, err := machineIdentity()
 	if err != nil {
