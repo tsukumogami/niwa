@@ -8,8 +8,14 @@ import (
 	"github.com/tsukumogami/niwa/internal/gate"
 )
 
-// dryRunSafeAnnotation marks a niwa command whose --dry-run writes nothing,
-// so the gate lets that dry run through unasked. dryRunUnsafeAnnotation
+// dryRunSafeAnnotation marks a niwa command whose --dry-run writes nothing
+// and installs nothing, so the gate lets that dry run through unasked.
+// "Writes nothing" is about the command's own run. A marked dry run still
+// goes through the root's pre-run, which starts the session watcher (niwa
+// observe run, detached) when a dispatched session's marker has none
+// running, and may print the watch failure notice. It may also read and
+// probe whatever the command reads before its dry-run return; each marked
+// command's comment and the gate-policy guide say exactly what. dryRunUnsafeAnnotation
 // marks one whose dry run isn't trusted. TestDryRunCommandsAreMarked fails
 // for a command that defines --dry-run with neither, and
 // TestMarkedDryRunsChangeNothing runs every safe one against a temporary

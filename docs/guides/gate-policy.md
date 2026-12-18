@@ -315,11 +315,25 @@ knows which flags take a value and which subcommands exist:
   --instance --help` (where `--help` is the instance name), `niwa apply --
   --help` and `niwa apply --help=x` are.
 - `--dry-run` is a help form only on a command marked as having a dry run
-  that writes nothing. Today that's `niwa watch schedule install`: its dry
-  run writes no file and installs no timer, but it still probes the OS
-  scheduler (`systemctl` or `crontab` listing) and runs `gh` to check the
-  token, which reaches GitHub. `--dry-run=false`, `--dry-run=true` and a
-  `--dry-run` on any other command are decided as before.
+  that writes nothing. Today that's `niwa watch schedule install`. Its dry
+  run writes no file, installs no timer and skips the `gh auth token`
+  check. It still does the following:
+  - On Linux it runs the scheduler probe, `systemctl --user
+    show-environment`. On macOS it runs nothing to pick launchd.
+  - It reads the global config, the workspace and the environment it
+    would capture, and looks `niwa` and `gh` up on `PATH`.
+  - Like every niwa command but the gate, it passes through niwa's start-up
+    check. That check starts the session watcher (`niwa observe run`,
+    detached) when a dispatched session's marker has no watcher running, and
+    may print the watch failure notice. A help form doesn't, since `--help`
+    is answered before that check runs.
+
+  A `--dry-run` on any other command is decided as before.
+- A line that gives the help or dry-run flag a value (`--help=`, `-h=` or
+  `--dry-run=`, in any position) or names it twice (`--help --help`, `-h
+  --help`, `--dry-run --dry-run`) is no help form. The flag parser keeps the
+  last value it sees, so `niwa apply --help --help=false` would run `niwa
+  apply` itself; the gate doesn't work the final value out.
 - The subcommand is read from the words right after `niwa`. A flag before a
   subcommand word, any argument to a command that has subcommands, an
   unknown flag, a cluster of short flags (`-ji`), and a command that parses

@@ -81,8 +81,11 @@ when systemctl --user answers, and a marked block in your crontab otherwise.`,
 
 var watchScheduleInstallCmd = &cobra.Command{
 	Use: "install",
-	// Its dry run returns before anything is written or installed; the
-	// scheduler probe and the gh token check still run.
+	// Its dry run returns before anything is written or installed, and
+	// skips the gh token check. It still runs the scheduler probe (on
+	// Linux, systemctl --user show-environment), reads the global config,
+	// the workspace and the environment it would capture, and looks niwa
+	// and gh up on PATH. The root pre-run may start the session watcher.
 	Annotations: map[string]string{dryRunSafeAnnotation: "true"},
 	Short:       "Install (or replace) this workspace's schedule and run its first pass",
 	Long: `Install the schedule for the workspace you are in, or replace the one
@@ -292,8 +295,13 @@ func runScheduleInstall(cmd *cobra.Command, _ []string) error {
 	if mode == "off" && !scheduleAllowUncontained {
 		return installRefusal("watch_sandbox is off, so scheduled reviews of untrusted pull requests would run uncontained with nobody watching; set watch_sandbox back to required, or pass --allow-uncontained to accept that")
 	}
-	if err := checkScheduleToken(ctx, binaryPath(binaries, "gh")); err != nil {
-		return installRefusal("%v", err)
+	// The token check runs gh, which reads a credential and may reach
+	// GitHub, so a dry run (marked as writing nothing and running unasked)
+	// skips it; the installed schedule still needs the token.
+	if !scheduleDryRun {
+		if err := checkScheduleToken(ctx, binaryPath(binaries, "gh")); err != nil {
+			return installRefusal("%v", err)
+		}
 	}
 
 	spec := scheduler.Spec{

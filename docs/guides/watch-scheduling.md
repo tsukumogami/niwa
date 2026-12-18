@@ -35,7 +35,8 @@ Install does its checks first and refuses, writing nothing, when one fails:
   checks them.
 - It asks `gh auth token` for a token with `GITHUB_TOKEN` and `GH_TOKEN`
   taken out of its environment, since a scheduled pass has neither. When gh
-  can't answer, run `gh auth login` and install again.
+  can't answer, run `gh auth login` and install again. A dry run skips this
+  check.
 - When `watch_sandbox` is `off`, it refuses unless you pass
   `--allow-uncontained`: scheduled reviews of untrusted pull requests would
   run uncontained with nobody watching.
@@ -90,7 +91,10 @@ agent's first pass starts.
 
 `--dry-run` prints every file install would write, with its content and
 mode, the crontab block it would add, and every command it would run, in
-order. It changes nothing:
+order. It changes nothing, and it doesn't ask `gh` for the token, so a
+missing token shows only at the real install. It still runs the scheduler
+probe and the other checks above. The gate lets a plain `--dry-run` of it
+run without asking (see the help forms in the gate policy guide):
 
 ```
 niwa watch schedule install --dry-run
