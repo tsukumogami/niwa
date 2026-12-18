@@ -119,14 +119,20 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
 - **Handle.** The name niwa gives a staged review, the one `niwa watch
   staged` prints and `niwa watch open` takes (for example
   `watch_acme_widgets_42`).
+- **Naming a review.** Where a command takes a review by name, the name is
+  its handle, its Claude session id or its short id. A name that matches no
+  review, or matches more than one, is refused before anything is done:
+  the command names the problem and exits 2.
 - **Session role.** The new field, `session_role`, saying what a session is
   for. Its words are `pr-reviewer` and `none`.
 - **Draft.** The review text the session writes to its draft file in its
   instance.
 - **Finished draft.** A draft whose session is idle with no turn in flight
   and whose draft file is non-empty. Idle is the activity `niwa sessions`
-  already reports for a session; a session whose process has exited counts
-  as idle.
+  already reports for a session. A session whose process has exited counts
+  as idle, so a crashed session with a non-empty draft has a finished
+  draft and the person is asked to look at it; that is intended, since the
+  person reads the draft before using it.
 - **Draft digest.** The SHA-256 of the draft file's bytes. A draft is new
   when its digest differs from the one the open need names.
 - **The person's list.** The list of what waits on the person, which reads
@@ -183,13 +189,16 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   - `title`: the pull request's title (R8);
   - `handle`: the review's handle;
   - `state`: `fresh`, `stale` or `halted`, the words `niwa watch staged`
-    reports;
+    reports today (`fresh`: the draft is for the head the last pass saw;
+    `stale`: that head has moved past `drafted_commit`; `halted`: the
+    pass stopped resuming the review, as it does today);
   - `drafted_commit`: the commit the session last reviewed;
   - `has_draft`: whether the draft file is non-empty;
-  - `need`: `open` when a `review` need is open for it, `none` when none is,
-    and `unavailable` when the last attempt to raise one failed for any
-    reason (no Claude session id, koto missing or refusing, the store not
-    writable);
+  - `need`: `unavailable` when niwa's last attempt to raise, replace or
+    withdraw the review's need failed for any reason (no Claude session id,
+    koto missing or refusing, the store not writable); otherwise `open`
+    when a `review` need is open for it and `none` when none is.
+    `unavailable` wins over the other two;
   - `need_reason`: why, present only when `need` is `unavailable`;
   - `koto_session`: the koto session its need is raised under (R15), empty
     when its Claude session id isn't known.
@@ -224,8 +233,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   session hasn't written a draft yet, it says so and exits 1, and with
   `--json` prints the same fields with the text empty and `has_draft` false.
   When the head the last watch pass saw has moved past `drafted_commit`,
-  the output, text and JSON, says the draft is out of date and names both
-  commits. The command makes no network call (R35), so out of date means as
+  the text output prints a line beginning `draft is out of date:` that
+  names both commits, and the JSON carries `state` `stale` and
+  `head_commit` set to that head (`head_commit` is present in every case). The command makes no network call (R35), so out of date means as
   of the last pass, the same fact the staged record's `stale` state holds.
 - **R12. The draft is session-written text.** The draft comes from a session
   that read pull-request author content. `niwa watch draft` prints it
@@ -285,7 +295,10 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   names the current draft. After a resume on new commits the
   `drafted_commit` changes; after a follow-up it stays the same and only the
   digest changes. A finished draft whose digest matches the open need's
-  raises nothing. Discarding the review (R22) withdraws its need, so it
+  raises nothing. niwa raises the new need before it withdraws the old one,
+  so a failure part-way leaves at most the old need or both open, never
+  none; the row then reads `unavailable` and the next pass finishes the
+  replacement. Discarding the review (R22) withdraws its need, so it
   leaves the person's list. Withdrawn means koto no longer lists it in
   `koto decisions open` for the person.
 - **R19. No notification of its own.** niwa sends no notification, sound or
@@ -330,8 +343,11 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   unpushed work is kept. A review it can't discard for any of those reasons
   (another holder of either lock, a failed handle or path check, unpushed
   work, or a need koto won't withdraw) is kept whole, named with the
-  reason, and the command exits 1. With `--source`, the command exits 1 when
-  any review is kept and 0 when none is.
+  reason, and the command exits 1.
+
+  The existing per-source form, `niwa watch discard --source <source>`,
+  withdraws the need of each review it discards, and exits 1 when it keeps
+  any review and 0 when it keeps none.
 - **R23. Confirmation and output.** On a terminal, `niwa watch discard
   <name>` asks once before discarding, naming the review's handle, request
   and title and saying whether it has a draft (`has_draft`); `--yes` skips the
@@ -341,9 +357,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   each kept with its reason, and implies no question. A name and `--source`
   together is a usage error.
 - **R24. No half-removed review.** `niwa cleanup` given a review session
-  refuses, names `niwa watch discard <handle>`, and changes nothing. No niwa
-  command removes a review session and leaves its staged record, or removes
-  the record and leaves the session.
+  refuses, names `niwa watch discard <handle>`, and changes nothing. The
+  same holds for `niwa retire` and `niwa reap`: neither removes a review
+  session's instance while its staged record is in place, as today.
 
 ### Containment
 
@@ -388,8 +404,8 @@ builds them.
   out of date. A review session whose `review` need is open (R15) appears
   in Waiting on you, read through the same koto read bunki uses for every
   other need. Until bunki's list reads only records, a finished review may
-  also appear there by its state (Known Limitations); that doesn't break
-  this requirement, which is about the need's route.
+  also appear there by its state, as Known Limitations says. This
+  requirement is about the need's route only, and AC38 checks it.
 - **R30. Follow-up and discard from bunki.** bunki sends a follow-up with
   `niwa retask` (R20) and shows the reply and the updated draft. It discards
   a review with `niwa watch discard <name>` (R22), one or several, each by
@@ -398,7 +414,7 @@ builds them.
   discard, not `niwa cleanup`.
 - **R31. An Integrations button.** bunki's window has an Integrations button
   that opens the Integrations screen, where the review source is looked
-  after. What that screen shows and does is specified by the source-setup
+  after, in the same window in place of the session view. What that screen shows and does is specified by the source-setup
   requirements (`PRD-watch-source-setup.md`), not here.
 - **R32. bunki holds no copy.** Everything bunki shows for a review session
   comes from a niwa or koto command a terminal user can run, read when
@@ -477,9 +493,10 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC7.** A staged review whose session id wasn't captured is listed
   by its handle with `exists` false and an empty `review.koto_session`.
 - [ ] **AC8.** A pull request titled `\x1b[31mfix\r\tit` is listed with
-  the title `fixit`, in text and JSON. A 2048-byte title of multi-byte characters is listed cut to at most
-  1024 bytes of valid UTF-8. The title is a sentinel string, and a test
-  asserts it is absent from the review's prompt, its launch settings file,
+  the title `fixit`, in text and JSON. In a separate case, a 2048-byte title
+  of multi-byte characters is listed cut to at most 1024 bytes of valid
+  UTF-8. In a third, the title is a sentinel string, and a test asserts it
+  is absent from the review's prompt, its launch settings file,
   its staged record and the arguments of every process the pass starts, and
   that `niwa watch staged` lists the same order with and without it.
 - [ ] **AC9.** In a workspace where no review was ever staged,
@@ -513,9 +530,12 @@ same for the needs read, and returns what the test gives it.
   exits 1 and prints the fields with empty text and `has_draft` false.
 - [ ] **AC15.** The fake forge reports a new head and a pass runs. While the
   resumed session's turn is still open (the stub agent keeps it open until
-  the test releases it), `niwa watch draft <handle>` says the draft is out
-  of date and names the drafted commit and the new head, in text and in
-  JSON, and the row's `review.state` reads `stale`.
+  the test releases it), `niwa watch draft <handle>` prints a line
+  beginning `draft is out of date:` naming the drafted commit and the new
+  head; with `--json` it carries `state` `stale`, the old `drafted_commit`
+  and `head_commit` equal to the new head; and the row's `review.state`
+  reads `stale`. A review that isn't out of date has `head_commit` equal to
+  `drafted_commit` and no such line.
 - [ ] **AC16.** A draft file holding `a\x1b[1mb\r\nc\td` is printed as
   `ab`, a newline, then `c`, a tab and `d`. A draft holding a sentinel string is followed by a pass and a
   follow-up, and the sentinel is absent from every prompt, launch settings
@@ -565,8 +585,8 @@ same for the needs read, and returns what the test gives it.
   each file that differs under the workspace's `.niwa` directory is the
   review's staged record, and each file that differs anywhere else is in
   the person's koto store under the review's koto session. No process other
-  than `koto` is started by the pass to signal the draft, and none is
-  started that sends a notification.
+  than `koto` is started in the first pass that isn't also started in the
+  second.
 
 ### Follow-up
 
@@ -603,7 +623,8 @@ same for the needs read, and returns what the test gives it.
   discard <short id> --yes` each discard the one review they name.
 - [ ] **AC29.** On a terminal, `niwa watch discard <handle>` asks once,
   naming the review's handle, request and title and saying whether it has a
-  draft; answering no discards nothing. With `--json` and no `--yes` it
+  draft; answering no discards nothing. `niwa watch discard nosuch --yes`
+  and `niwa retask nosuch hi` each exit 2 and change nothing. With `--json` and no `--yes` it
   asks nothing. With standard input not a terminal and neither `--yes` nor
   `--json`, it discards nothing and exits 2.
 - [ ] **AC30.** `niwa watch discard <handle> --json` prints the discarded
@@ -683,7 +704,8 @@ same for the needs read, and returns what the test gives it.
   and they pass.
 - [ ] **AC45.** With the network disabled for the process (no route to any
   host), `niwa sessions`, `niwa sessions --session-role pr-reviewer` and
-  `niwa watch draft <handle>` succeed with the same output as with it.
+  `niwa watch draft <handle>` succeed, and their output equals the output
+  of the same commands run with the network enabled.
 - [ ] **AC46.** `docs/guides/program-results.md` documents every item R36
   lists, its page test checks that the documented words of `session_role`
   are exactly `pr-reviewer` and `none`, and neither of the two passages R36
