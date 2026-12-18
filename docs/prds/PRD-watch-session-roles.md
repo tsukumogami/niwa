@@ -311,8 +311,10 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   the current `drafted_commit` and digest, so exactly one is open and it
   names the current draft. After a resume on new commits the
   `drafted_commit` changes; after a follow-up it stays the same and only the
-  digest changes. A finished draft whose digest matches the open need's
-  raises nothing. niwa raises the new need before it withdraws the old one,
+  digest changes. A finished draft whose digest matches the digest of the
+  last need niwa raised for the review, whether that need is still open or
+  was settled, raises nothing: a settled draft gets no second need until
+  the draft changes. niwa raises the new need before it withdraws the old one,
   so a failure part-way leaves at most the old need or both open, never
   none; the row then reads `unavailable` and the next pass finishes the
   replacement. Discarding the review (R22) withdraws its need, so it
@@ -357,7 +359,10 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   every check passes does it withdraw the review's `review` need, and only
   once the need is withdrawn does it remove the need's wait (R37), stop and
   remove the session, and remove its instance, staged record and `watch`
-  mapping (R38), never passing a force option. It
+  mapping (R38), never passing a force option. If any of those removals
+  fails after the need is withdrawn, the command names what's left and
+  exits 1, and running it again on the same handle removes the rest; the
+  per-source form does the same for each review it discards. It
   keeps the pull request recorded as handled at the head the last pass
   recorded for it, so the next pass doesn't stage it again. A review that
   fails a check (another holder of either lock, a failed handle or path
@@ -473,19 +478,22 @@ builds them.
   need, koto holds exactly one wait for the review session, of kind `need`,
   naming that need, under the review's koto session. niwa writes it from
   the host in the same pass that raises the need (R15, R18), right after
-  the need. If koto records the need but refuses the wait, niwa withdraws
-  that need again, the row's `review.need` reads `unavailable` with a
-  `need_reason` naming the wait, and the next pass tries both. When niwa
+  the need. If koto records the need but refuses the wait, the need stays
+  open, the row's `review.need` reads `unavailable` with a `need_reason`
+  naming the wait, and each later pass records the missing wait before
+  doing anything else for that review. When niwa
   replaces a need (R18), it raises the new need and its wait before it
   withdraws the old need and then removes the old need's wait, so a failure
   part-way leaves every open need with its wait. On discard (R22), niwa
   removes the wait only after koto has withdrawn the need; a review kept
   because koto won't withdraw the need keeps its wait as well. Settling the
-  need, by whoever settles it, signals the wait; a signalled wait is left to
-  koto and isn't removed by niwa. The review session can't write, change or
-  remove the wait, as R17 says of the need. A review with no open need holds
-  no wait, and its stop is unarmed, which is what a check for unarmed stops
-  should report for it.
+  need, by whoever settles it, signals the wait; niwa doesn't remove a
+  signalled wait, which stays in koto's record as signalled. The review
+  session can't write, change or remove the wait, as R17 says of the need.
+  A review with no open need holds no unsignalled wait, so its stop is
+  unarmed; that's the case before its first need is raised, while its need
+  reads `unavailable` with none open, and after its need is settled and
+  before a new draft raises another.
 - **R38. Findable by the wake, without being dispatched.** When niwa stages
   a review session, it also writes a session mapping for it in the
   workspace's `.niwa/sessions/` store, as dispatch does for its sessions,
@@ -801,12 +809,17 @@ same for the needs read, and returns what the test gives it.
   need, one wait names the new need and none names the old one. With koto
   replaced by a stand-in that fails the old need's withdrawal, both needs
   are open and each has its wait. With a stand-in that records the need
-  and refuses the wait, the pass leaves no need and no wait open, and the
-  row's `review.need` reads `unavailable` with a `need_reason` naming the
-  wait. After `niwa watch discard <handle> --yes`, no wait for the session
-  remains. A review whose session id wasn't captured has no need and no
-  wait. Settling the need with koto as the person marks its wait
-  signalled, and the next pass leaves that wait in place.
+  and refuses the wait, the need is open with no wait and the row's
+  `review.need` reads `unavailable` with a `need_reason` naming the wait;
+  with the real koto back, the next pass records the wait and the row reads
+  `open`. A second pass over an unchanged draft records no second wait.
+  After `niwa watch discard <handle> --yes`, and after `niwa watch discard
+  --source github --yes` discards a review, no unsignalled wait for the
+  session remains. A review whose session id wasn't captured has no need
+  and no wait. Settling the need with koto as the person marks its wait
+  signalled; the next pass over the same draft leaves that wait in place
+  and raises no new need, and a pass over a changed draft raises one new
+  need with its own wait.
 - [ ] **AC48.** After a pass stages a review, `.niwa/sessions/` holds one
   mapping for its session with origin `watch`, the reap key its staged
   record holds, and no dispatch id. A staged record written before this
@@ -818,14 +831,14 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC49.** With one review staged and its session live (stub agent),
   the session watcher's marker directory holds no marker for the review's
   session, including after `niwa observe run` starts and fills in markers
-  for live sessions. `niwa authority check`, run with the review session's
-  id, reports it unbound. `niwa reap` and `niwa retire <handle>` run in
+  for live sessions. `niwa authority check --json`, run as the review
+  session, reports `state` `not-dispatched`. `niwa reap` and `niwa retire <handle>` run in
   that workspace leave the review's instance, staged record and mapping in
   place.
 - [ ] **AC50.** Under the operator-approval posture, a review staged with
   this feature records mode `auto` (AC17) and the settings niwa writes for
-  its session are byte-for-byte those a review staged without this feature
-  gets, so the out-of-instance write still reaches a permission prompt
+  its session are byte-for-byte those the same pass writes on the base
+  commit this feature branches from, so the out-of-instance write still reaches a permission prompt
   (AC22a).
 
 ## Out of Scope
