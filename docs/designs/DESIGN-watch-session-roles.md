@@ -89,9 +89,9 @@ Four existing facts shape the technical problem:
 4. **bunki runs only allowlisted commands.** bunki's core may start niwa and
    koto only through typed runner functions with exact argument shapes,
    enforced by its `readonlycheck` tool. Its koto needs read is built from
-   an anchor derived from a Claude session id, so it can't read a review's
-   koto session today, and it has no runner for `niwa watch draft` or
-   `niwa watch discard`.
+   an anchor derived from a Claude session id, so it reaches a koto session
+   only when that session is the anchor of a session id bunki already
+   holds. It has no runner for `niwa watch draft` or `niwa watch discard`.
 
 ## Decision Drivers
 
@@ -189,16 +189,19 @@ Key assumptions:
 staged record with `Kind == ""` under `<root>/.niwa/watch/` yields one row,
 whether or not it has a session id. A record with no session id is listed by
 handle, with its identity fields empty and `exists` false. Mappings with
-origin `watch` (Decision 4) are skipped in the mapping loop, so a review
+origin `watch` (Decision 4) are skipped in the mapping loop. So is a
+mapping with no origin whose session id a staged record names, which covers
+a hook-written mapping that a pass hasn't replaced yet. A review therefore
 never yields two rows. The staged record gains host-written fields, each
 `omitempty` so older records still load:
 
 - `session_role`, written as `pr-reviewer` at staging. A review record
   without it reads `pr-reviewer`. Mapping-sourced rows always report `none`.
 - `title`, taken from the fetch that staging and continuation already make.
-  It is sanitized of every control character, with escape sequences deleted
-  whole, then cut to 1024 bytes on a UTF-8 boundary with no marker
-  appended. It stays empty on an older record until a pass resumes it.
+  It goes through the one review text cleaner, `watch.CleanTitle`. The
+  cleaner deletes escape sequences whole and removes every C0 and C1
+  control character, bidi mark and zero-width character. It then cuts the
+  text to 1024 bytes on a UTF-8 boundary, with no marker appended. It stays empty on an older record until a pass resumes it.
 - `drafted_commit`, the head the session was last started or resumed on. A
   continuation that delivers moves it; a follow-up doesn't. Older records
   read `dispatched_sha`.
@@ -292,10 +295,15 @@ Key assumptions:
 #### Chosen: the review's own anchor session, raised into and waited on from the host
 
 **The session.** `review.koto_session` is `anchor-<claude session id>`, the
-review session's own koto anchor. It is empty when the id isn't known. The
-first pass that has the id opens the anchor with `koto session anchor open
---source other --observed-key <reap key>`, before the review session could
-touch koto. Every need niwa raises for the review is recorded against that
+review session's own koto anchor. It is empty when the id isn't known.
+Before any koto call, niwa checks that the session id is a UUID and that
+`koto_session` is exactly `anchor-<that id>`. A record that fails the check
+gets `need: unavailable` and no koto call. The first pass that has the id
+opens the anchor with `koto session anchor open --source other
+--observed-key <reap key>`. If the anchor already exists, the pass reads its
+observed key. When the key isn't the review's reap key, the pass raises
+nothing and sets `need: unavailable` with reason `anchor-foreign`. Every
+need niwa raises for the review is recorded against that
 session, so koto records the review session as the need's raiser, and its
 one wait lives there too. bunki's existing needs read, `koto decisions open
 --person owner --at anchor-<session id>`, already reads that session.
@@ -310,7 +318,9 @@ one wait lives there too. bunki's existing needs read, `koto decisions open
 - never `KOTO_ANCHOR`.
 
 The review session has no koto binary or store path in its sandbox, so it
-has no write path to its own needs or wait.
+has no write path to its own needs or wait. An acceptance test checks this
+from inside a staged review's sandbox: koto isn't on its `PATH`, and the
+person's `KOTO_HOME` can't be read there.
 
 **The calls.**
 
@@ -326,9 +336,15 @@ has no write path to its own needs or wait.
   as open for the review,
   of either lane (`review` and permission-prompt), plus any other item the
   other lane's rule asks the session to wait on. When none are left, `koto
-  wait clear <anchor>` is used instead. niwa is the only writer of this
-  wait, so the permission-prompt lane hands its open needs to the same
-  step rather than calling `set` itself.
+  wait clear <anchor>` is used instead. One function, `reconcileWait`,
+  writes this wait. The permission-prompt lane raises its need on the same
+  anchor through the same runner. Under the instance lock it appends `{lane:
+  prompt, identity}` to the record's `needs` and calls `reconcileWait`. It
+  never calls `set` itself. The review lane keeps at most two needs open:
+  the newest, and during a replacement the one it replaces. A pass raises
+  at most one. If the open needs ever exceed koto's 64 identities per item,
+  `reconcileWait` writes nothing and sets `need: unavailable` with reason
+  `too-many-needs`.
 - **Withdraw.** `koto decisions answer <anchor> <id> --outcome withdrawn`
   with a fixed reason.
 - **Read**, at the start of each pass for a review. `koto decisions raised
@@ -337,7 +353,11 @@ has no write path to its own needs or wait.
 
 **The pass.** The pass works on a review under the pass lock and the
 review's instance lock. It first reconciles the staged record with what koto
-reported, then runs R37's repair order:
+reported. koto wins any disagreement, since the record's koto fields only
+cache what koto said for the listing to read. Whether the session is idle
+comes from the same activity reader the listing uses for dispatched rows,
+read here by the pass on the host. The listing itself still asks koto
+nothing. Then the pass runs R37's repair order:
 
 1. When the session is idle and the newest open `review` need isn't named
    in the wait in effect, `set` the wait with every open need. This is the
@@ -356,10 +376,9 @@ the old one included. Only after that `set` succeeds does it withdraw the
 old need and `set` again without it. A matching digest does nothing.
 
 A need the person settles has already rung the review session through
-koto's answer path. The next `set` leaves it out, and niwa never `clear`s a
-wait while a settled need is the only thing it names, so nothing ends the
-signalled wait early. The replaced record stays in koto's log as the
-record of that wait.
+koto's answer path. The next `set` leaves it out, or the wait is cleared
+when nothing open is left. The record of the signalled wait stays in koto's
+log either way.
 
 **Clear before any turn.** Whenever niwa sends the review back to work, it
 ends the review's wait first with `koto wait clear <anchor>`. That covers a
@@ -378,6 +397,15 @@ follow-up against a review with an open need and checks that `koto wait show
 It then checks that the wait names the need again after the pass that finds
 the session idle.
 
+**A turn niwa didn't start.** Review sessions already refuse messages from
+other sessions (the `niwa watch` exclusion and its deny hook), and niwa has
+no other way to send one a turn. A person can still type into a review,
+through Agent View or a resumed terminal. Each pass that finds a review
+working while a wait is in effect clears the wait, so such a turn reads
+armed for at most one pass interval. The instance lock, which every
+niwa-started turn takes, closes the window between the idle check and the
+`set` for niwa's own turns. Only a person's turn can fall in it.
+
 **Crash safety.** Before the escalate, the pass saves `pending_raise{digest}`
 to the staged record. After a crash the next pass finds, in `decisions
 raised`, an open `review` need whose subject carries that digest, and
@@ -390,7 +418,13 @@ adopts it rather than raising a second one.
   identity, state (open|settled|withdrawn)}`;
 - `wait_names`, the identities the last successful `set` named;
 - `pending_raise`;
-- `need` and `need_reason`;
+- `need`, the PRD's three words: `unavailable` when the last attempt
+  failed, `open` when a `review` need was open at the last pass, `none`
+  otherwise, with `unavailable` winning;
+- `need_reason`, present only with `unavailable`. Its words are
+  `no-session-id`, `koto-version`, `anchor-foreign`, `invalid-record`,
+  `too-many-needs`, and `raise-failed`, `withdraw-failed`, `wait-failed`
+  or `clear-failed`, each with koto's message cleaned and cut;
 - `last_attempt {at, outcome}`.
 
 `niwa sessions` reads only these. A raise, withdrawal or wait write that
@@ -470,17 +504,27 @@ Key assumptions:
     `launch_options_digest`, recorded at staging;
   - the instance's settings differ from `settings_digest`.
 
-  preWake re-applies the settings as a continuation does, and first clears
-  the review's koto wait (Decision 2); a failed clear refuses the follow-up
-  with nothing sent. postCommit leaves
+  These are the PRD's five cases, each with its own word:
+  `review-locked`, `review-working`, `no-session-id`, `options-drift` and
+  `settings-drift`. preWake re-applies the settings as a continuation does.
+  Before that, it clears the review's koto wait (Decision 2). A failed clear
+  is a sixth refusal, `wait-clear-failed`, again with nothing sent. It
+  applies only once the need path is on. postCommit leaves
   `drafted_commit` and `dispatched_sha` alone. A review staged before this
   feature has no `launch_options_digest`, so the follow-up refuses it with
   `invalid-record` until a pass records one.
-- **Draft reader.** `niwa watch draft <name> [--json]` opens the draft at
-  the record's instance path without following links and reads at most
-  1 MiB. It removes every control character except newline and tab, then
-  prints. With no draft it exits 1. The JSON carries request, url, title,
-  drafted_commit, head_commit, state and has_draft.
+- **Draft reader.** `niwa watch draft <name> [--json]` opens the draft
+  under the record's instance path with every path component opened
+  without following links (`openat2` with `RESOLVE_BENEATH` and
+  `RESOLVE_NO_SYMLINKS` on Linux, and a per-component `O_NOFOLLOW` walk
+  elsewhere). It opens non-blocking, checks on the open handle that the
+  target is a regular file, and reads at most 1 MiB from that same
+  handle, so a swapped directory, a FIFO or a race between check and read
+  gets nothing. The text goes through `watch.CleanDraft`, the same cleaner
+  as the title without the length cut, keeping newline and tab. With no
+  draft it exits 1. The JSON carries request, url, title, drafted_commit,
+  head_commit, state, has_draft and text. `has_draft` in the listing uses
+  the same open.
 - **Discard.** `discardWhy` becomes a fixed list of steps, each with a probe
   for whether its target is still there:
   1. Checks: the pass lock, the instance lock, the handle and path checks,
@@ -503,6 +547,14 @@ Key assumptions:
   prints each review discarded or kept, with the reason for each one kept.
 - **cleanup.** `niwa cleanup` given a review refuses, names `niwa watch
   discard <handle>`, and changes nothing.
+- **Gates and authority.** A follow-up is a `retask` and discard is a
+  `watch discard`, so each goes through the operation the gate already
+  holds for those commands, with the caller's own answer from `niwa
+  authority check`. `niwa watch draft` is a read and runs under the same
+  gate as `niwa sessions`. A review's sandbox denies the workspace root's
+  `.niwa/` and `~/.niwa/`. A niwa run inside it can't read or change any
+  review's record, so a review can't steer or discard itself or another
+  review. The sandbox acceptance test in Decision 2 checks this too.
 
 The continuation path already holds the containment checks a follow-up
 needs. A second resume path would give those checks a second place to drift.
@@ -565,7 +617,11 @@ Key assumptions:
   instead check whether a staged review record names the instance, through
   the existing `watchReviewNames` and `IsReviewInstance` routes, before they
   judge. They keep it with today's wording, including after the Claude
-  session is deleted.
+  session is deleted. The keep fails closed in two cases: a staged record
+  that can't be read or decoded, and a `watch` mapping whose staged record
+  is missing. Both keep the instance, and the reap names the reason. The
+  move lands before any `watch` mapping is written (Implementation Approach,
+  Phase 2).
 
 The mapping store is what the wake's coverage and `reapKeyFor` already read,
 so a mapping there is the smallest change that makes a review findable. Every
@@ -663,9 +719,10 @@ promotion. The typed runners are what bunki's guard requires.
 
 ### Decision 6: Shipping before koto's release
 
-Found while writing the Implementation Approach. The need path depends on
-a koto release that isn't out, but the listing, the mapping, naming,
-follow-up and discard don't.
+Resolved inline.
+
+The need path depends on a koto release that isn't out. The listing, the
+mapping, naming, follow-up and discard don't.
 
 #### Chosen: ship the rest first, with the need path behind a version check
 
@@ -739,25 +796,41 @@ paths that already stop, check and resume contained sessions.
 ### Components
 
 - **Staged record** (`internal/watch/state.go`, `StagedRecord`). New
-  `omitempty` fields: `title`, `drafted_commit`, `head_commit`, `mode`,
-  `mode_set_by`, `launch_options_digest`, `koto_session`, `needs`,
-  `wait_names`, `pending_raise`, `need`, `need_reason` and `last_attempt`.
-  A record without them reads as before, so a review staged before this
-  feature gets them from its next pass.
+  `omitempty` fields: `session_role`, `title`, `drafted_commit`,
+  `head_commit`, `mode`, `mode_set_by`, `launch_options_digest`,
+  `koto_session`, `needs`, `wait_names`, `pending_raise`, `need`,
+  `need_reason` and `last_attempt`. A record without them reads as before,
+  so a review staged before this feature gets them from its next pass.
+  `launch_options_digest` is the `sha256:` of the saved launch options in
+  the canonical form `savedOptionsDrift` already compares.
+- **Review text cleaner** (`watch.CleanTitle`, `watch.CleanDraft`, new,
+  built on the `scrub` helpers). These are the only cleaners for review text
+  in niwa.
 - **Review listing** (`internal/cli/sessions_cmd.go`). `listWorkspaceSessions`
-  adds one row per staged record with `Kind == ""`, and skips any mapping
-  whose origin is `watch` so a review never lists twice. The row carries
+  adds one row per staged record with `Kind == ""`. It skips any mapping
+  whose origin is `watch`, and any mapping with no origin whose session id a
+  staged record names, so a review never lists twice. The row carries
   `session_role: "pr-reviewer"`, `dispatch_role: "none"` and a `review`
   object. `--session-role <word>` filters rows, and the table gains a ROLE
   column.
 - **Review resolver** (`resolveReview`, new, beside `resolveSessionTarget`).
   It matches a handle, a session id or a short id against staged records
   only, and refuses an ambiguous name, listing the candidates.
+  `resolveDispatchedSession` stops refusing reviews, so `--last-message`
+  reaches them.
 - **Need reconciler** (`internal/cli/watch_need.go`, new). It runs once per
   review per pass, after the freshness check, through `runKotoFixed`. It
   reads koto, repairs in R37's order, raises or replaces the `review` need,
-  and rewrites or clears the wait. It owns every koto write for a review,
-  including the permission-prompt lane's entries in the wait.
+  and calls `reconcileWait`, the one writer of the wait. The
+  permission-prompt lane hands its needs over through `reconcileWait`
+  (Decision 2).
+- **clidoc words** (`internal/clidoc`). The new words are `pr-reviewer`,
+  `watch` for `mode_set_by`, `watch-mapping`, the `need_reason` words, and
+  the six follow-up refusal words. The new documents are
+  `niwa.watch.draft/v1` and `niwa.watch.discard/v1`, and the page test pins
+  them against `program-results.md`.
+- **cleanup** (`internal/cli/cleanup.go`). It refuses a review and names
+  `niwa watch discard`.
 - **koto calls** (`internal/watch/kotoneed.go`, new). These are typed
   wrappers for `koto session anchor open`, `decisions record` (attempt and
   escalate), `decisions answer --outcome withdrawn`, `decisions raised`,
@@ -771,9 +844,10 @@ paths that already stop, check and resume contained sessions.
 - **Follow-up** (`internal/cli/retask.go`). A new caller kind,
   `review-followup`, reuses the continuation's preStop, preWake and
   postCommit hooks. preWake clears the koto wait first.
-- **Draft reader** (`niwa watch draft`, new). It reads the draft at the
-  record's instance path, with no symlink follow, a 1 MiB cap and controls
-  removed.
+- **Draft reader** (`niwa watch draft`, new). It opens the draft beneath
+  the record's instance path with no link followed at any component,
+  requires a regular file on the open handle, and reads at most 1 MiB
+  through `watch.CleanDraft`.
 - **Discard** (`internal/cli/watch_discard.go`). `discardWhy` becomes the
   eight probed steps of Decision 3, adds a single-review target, and adds
   `--json`.
@@ -785,9 +859,11 @@ paths that already stop, check and resume contained sessions.
 
 ### Key Interfaces
 
-- **`niwa.session.list/v1` row additions** (all `omitempty`):
-  `session_role` (`pr-reviewer`), `title`, and `review {handle, url, state,
-  drafted_commit, head_commit, has_draft, need, need_reason, koto_session}`.
+- **`niwa.session.list/v1` row additions**: `session_role` on every row
+  (`pr-reviewer` or `none`), and on review rows only `review {request, url,
+  title, handle, state, drafted_commit, head_commit, has_draft, need,
+  need_reason, koto_session}`. `head_commit` is the one key this design adds
+  to the PRD's object. `state` is `halted`, `stale` or `fresh` (Decision 1).
   `mode` and `mode_set_by` (`watch`) are read from the staged record.
 - **`niwa watch draft [--json] -- <name>`**: `niwa.watch.draft/v1` with
   `request`, `url`, `title`, `drafted_commit`, `head_commit`, `state`,
@@ -796,8 +872,12 @@ paths that already stop, check and resume contained sessions.
   `niwa.watch.discard/v1` document listing each review as `discarded` or
   `kept`, with the step that stopped it.
 - **`niwa retask -- <review> <text>`**: the existing `niwa.retask/v1`, plus
-  new refusal words for a held instance lock, a working session, no session
-  id, launch options drift, settings drift and a failed wait clear.
+  the PRD's five refusals (`review-locked`, `review-working`,
+  `no-session-id`, `options-drift`, `settings-drift`) and the design's
+  sixth, `wait-clear-failed`.
+- **`reconcileWait(record)`**: the one entry point that writes a review's
+  koto wait from the record's open `needs` of both lanes. It is called under
+  the instance lock.
 - **Staged record `needs` entry**: `{lane, digest, drafted_commit, identity,
   state}`, with `wait_names` holding the identities of the last successful
   `set`.
@@ -831,9 +911,9 @@ actions
                       -> delete mapping -> delete staged record
 ```
 
-The review's state words stay those of `RecordState` (`working`, `idle`,
-`stale`, `halted` and the rest). `stale` now means the pull request's head
-differs from `drafted_commit`.
+`review.state` is derived for the row as Decision 1 says: `halted`, then
+`stale` when `head_commit` differs from `drafted_commit`, else `fresh`.
+`RecordState`'s own words for the watch pass are unchanged.
 
 ## Implementation Approach
 
@@ -841,98 +921,145 @@ The niwa work comes first. Within it, record fields come before the readers
 that use them, and the koto need work waits on koto's release. bunki's
 work starts once niwa's listing ships.
 
+Each phase builds and tests on its own. A phase that adds a user-facing
+command adds its functional scenario and its guide text in the same phase.
+
 ### Phase 1: Record fields and the review row
 
-This adds the staged record fields, fills them at staging and on each pass,
-and adds the review row, `--session-role`, the ROLE column and the
-program-results documentation. Nothing else depends on koto.
+This phase adds the staged record fields, the review text cleaner and
+`KotoReviewNeedMinVersion`. Until Phase 5 the constant names a version no
+koto has, so every review's `need` reads `unavailable` with reason
+`koto-version`. The phase fills the fields at staging and on each pass,
+and adds the review row, `--session-role`, the ROLE column, the clidoc
+words and the program-results text. Nothing here calls koto.
 Deliverables:
-- `internal/watch/state.go` fields and their tests
+- `internal/watch/state.go` fields, the cleaners and their tests
 - `internal/cli/watch.go` staging writes for title, commits, mode and
-  launch options digest
-- `internal/cli/sessions_cmd.go` review rows and filter
-- `docs/guides/program-results.md` session list and refusal words
+  launch options digest; the fake forge gains `title`
+- `internal/cli/sessions_cmd.go` review rows and filter, with a functional
+  scenario
+- `docs/guides/program-results.md` session list and words
 
 ### Phase 2: The watch mapping
 
-This writes the `watch` mapping at staging and backfills it each pass. It
-also adds `reap_key`, the from-hook stop, the authority reason and the
-reap's keep on the staged record. It covers #1211.
+This phase first moves the reap's keep onto the staged record, failing
+closed. Only then does it write the `watch` mapping at staging and backfill
+it each pass, so no reap ever judges a review by its mapping. It also adds
+`reap_key`, the from-hook stop and the authority reason. It covers #1211.
 Deliverables:
-- `internal/workspace/session_map.go`, `on_reap.go`,
-  `instance_from_hook.go`, `authority/bind.go`, removal facts
+- the reap keep in removal facts, `on_reap.go`, retire and their tests
+- `internal/workspace/session_map.go`, `instance_from_hook.go`,
+  `authority/bind.go`
 - functional scenarios for a hook-written mapping replaced by a `watch` one
+  and for a reap keeping a review with a mapping
+- `docs/guides/authority-grants.md` and `ephemeral-session-instances.md`
+  updates
 
 ### Phase 3: Naming, draft reader and follow-up
 
-This adds `resolveReview`, `niwa watch draft` and the `review-followup`
-retask caller with its five refusals. The wait clear in preWake goes in
-behind a no-op until Phase 5.
+This phase adds `resolveReview`, `niwa watch draft` and the
+`review-followup` retask caller with the PRD's five refusals. The wait clear
+in preWake is added in Phase 5.
 Deliverables:
 - `internal/cli/watch_draft.go`, `internal/cli/retask.go`, resolver tests
+- functional scenarios for draft, follow-up and each refusal
+- `docs/guides/program-results.md` draft document and refusal words
 
 ### Phase 4: Ordered discard
 
-This rebuilds `discardWhy` as probed steps, with a single-review target and
-`--json`. The koto steps call the Phase 5 wrappers and are skipped when the
-record has no `koto_session`.
+This phase rebuilds `discardWhy` as the probed steps without the koto ones,
+with a single-review target, `--json`, and the `cleanup` refusal. Phase 5
+inserts the koto steps.
 Deliverables:
-- `internal/cli/watch_discard.go` and rerun tests
+- `internal/cli/watch_discard.go`, `cleanup.go` and rerun tests
+- functional scenarios for single discard, rerun and the `cleanup` refusal
+- `docs/guides/program-results.md` discard document
 
 ### Phase 5: The review need and its wait
 
 This phase is gated on a koto release that carries `koto wait` and
-koto#1028's `--ended-by-host`. It adds `KotoReviewNeedMinVersion`, the koto
-wrappers, the anchor open at staging, the reconciler with its repair order
-and crash adoption, and the wait clear in preWake. Tests cover the raiser
-check and the clear-before-turn check against a real koto in a temporary
-`HOME`.
+koto#1028's `--ended-by-host`. It sets `KotoReviewNeedMinVersion` to that
+release. It adds the koto wrappers, the anchor open with its observed-key
+check, the reconciler with its repair order and crash adoption,
+`reconcileWait`, the wait clear in preWake with `wait-clear-failed`, and
+discard's withdraw and clear steps. Tests run against a real koto in a
+temporary `HOME`. They cover the raiser check, the clear-before-turn check,
+the sandbox check and the clear on a turn niwa didn't start.
 Deliverables:
 - `internal/watch/kotoneed.go`, `internal/cli/watch_need.go`
-- acceptance tests for the raiser and the clear before a turn
+- the acceptance tests above
+- `docs/guides/session-watcher.md` note that reviews carry a host-attested
+  wait
 
 ### Phase 6: bunki
 
 - **Integrations button.** It can land first.
-- **Row field and review view.** This covers the `session_role` row field,
-  the `review` block in `schema/bunki.task-list.v1.json`, the core listing
-  and `ui/src/types.ts`. It also covers the draft panel through
-  `niwarun.WatchDraft`, discard through `niwarun.WatchDiscard`, and the
-  readonlycheck shapes. It needs Phase 1, and Phase 3 or 4 for each
-  runner.
+- **Row field.** This adds the `session_role` field and the `review` block
+  in `schema/bunki.task-list.v1.json`, the core listing and
+  `ui/src/types.ts`. It needs niwa Phase 1.
+- **Review view.** This adds the draft panel through `niwarun.WatchDraft`,
+  which needs niwa Phase 3, and discard through `niwarun.WatchDiscard`,
+  which needs niwa Phase 4. Each runner gets its readonlycheck shape.
 - **Label and filter.** These are blocked on bunki's window-mode and
   window-waits builds (bunki#176 and bunki#179).
-- **Needs read.** It needs Phase 5.
+- **Needs read.** It needs niwa Phase 5.
 
 ## Security Considerations
 
 **Untrusted text reaches new readers.**
 
-- *The pull request title.* It comes from the forge. Before it is saved
-  to the staged record, it is capped at 1024 bytes and its bidi marks and
-  control characters are removed. Display sanitizing runs again when it is
-  printed.
-- *The draft.* The contained review session writes it, so its content is
-  as untrusted as the pull request. `niwa watch draft` opens the path
-  from the record without following links, reads at most 1 MiB, and
-  removes every control character except newline and tab. bunki renders
-  it as plain text, labelled as written by the review.
-- *`review.koto_session`.* bunki uses it only when it equals
-  `anchor-<the row's own session id>`, so a tampered record can't redirect
-  the needs read to another session.
+- *The pull request title.* It comes from the forge. `watch.CleanTitle`
+  runs on it before it is saved. The cleaner deletes escape sequences whole
+  and removes C0 and C1 controls, bidi marks and zero-width characters,
+  then cuts the text to 1024 bytes. The same title appears in the listing,
+  the draft document and discard's confirmation prompt. Display sanitizing
+  runs again when it is printed.
+- *The draft.* The contained review session writes it, in a directory that
+  session can change, so its content and its path are as untrusted as the
+  pull request. `niwa watch draft` resolves every path component beneath
+  the instance without following a link. It opens non-blocking, requires a
+  regular file on the open handle, reads at most 1 MiB from that handle,
+  and cleans the text with `watch.CleanDraft`. A swapped directory, a FIFO
+  or a file replaced between check and read gets nothing. bunki renders
+  the draft as plain text, labelled as written by the review.
+- *The URL.* `review.url` is shown only when it is the `https://` forge
+  URL of the record's own owner, repo and number. Otherwise the row
+  carries the URL niwa builds from those three.
+- *The record's koto names.* niwa and bunki both use `review.koto_session`
+  only when it is exactly `anchor-<the record's own session id>` and the
+  id is a UUID. A tampered record therefore can't point any koto write,
+  withdraw or clear, or bunki's needs read, at another session.
 
 **koto writes are host-only.** Every need and wait write goes through the
 fixed runner: an absolute binary, an environment of `HOME`, `KOTO_HOME` and
 `KOTO_WORKFLOWS_DIR`, and no `KOTO_ANCHOR`. The review sandbox has no koto
-binary or store path, so the review can't raise, settle, withdraw or
-rewrite its own needs or wait. Needs carry structural fields only: the
-handle, `owner/repo#n`, the drafted commit and a `sha256:` digest. No title
-or draft text enters koto's store.
+binary or store path, and it denies the workspace's `.niwa/` and
+`~/.niwa/`. An acceptance test checks all three from inside a staged
+review, so the review can't raise, settle, withdraw or rewrite its own
+needs or wait, or reach any review's record. niwa opens the anchor at the
+first pass with a session id. If another writer opened the anchor first
+with a different observed key, niwa raises nothing and says so. Needs carry
+structural fields only: the handle, `owner/repo#n`, the drafted commit and
+a `sha256:` digest. No title or draft text enters koto's store.
+
+**Bounds.** The review lane keeps at most two needs open and raises at most
+one per pass. A changing draft therefore can't grow the needs list. More
+than 64 open needs stops the wait write and reads `unavailable`.
 
 **The host attestation is a promise niwa keeps.** Recording the wait with
 `--ended-by-host niwa` tells every koto reader to trust it as armed. niwa
-keeps that promise by clearing the wait in the shared preWake hook before
-any turn, and a failed clear refuses the turn.
+keeps the promise two ways. Every niwa-started turn passes the shared
+preWake hook, which clears the wait first, and a failed clear refuses the
+turn. Every pass also clears the wait of a review it finds working, which
+covers a turn a person types into the session.
+
+**Gates and authority.** A review follow-up and a review discard go through
+the gate operations that already hold `retask` and `watch discard`. The
+draft reader is a read under the same gate as `niwa sessions`.
+
+**The reap fails closed.** An unreadable staged record, or a `watch`
+mapping whose record is missing, keeps the instance. The keep moves onto
+the staged record before any `watch` mapping is written.
 
 **A review is never dispatched.** Its mapping's origin is `watch`, and
 `bindSession` reads it as not dispatched (reason `watch-mapping`), so it
@@ -954,9 +1081,13 @@ exact argv shapes in readonlycheck and nothing broader.
 
 - A draft can carry persuasive text meant to steer the person, and no
   filter removes that. The label says who wrote it.
-- A future code path that sends a turn without going through preWake would
-  show a working review as armed. Reviewers of turn-delivery changes should
-  check for the clear.
+- A turn a person types into a review reads armed until the next pass
+  clears it, at most one pass interval. A future niwa path that sends a
+  turn without preWake would read armed the same way, so reviewers of
+  turn-delivery changes should check for the clear.
+- koto trusts `--ended-by-host` as niwa's word and doesn't check it. That
+  contract belongs to koto#1028 and its release, which this design depends
+  on. It is raised with the lane that owns that change, not settled here.
 
 ## Consequences
 
