@@ -23,15 +23,17 @@ decision: |
   pinned to the captured commit, with the person's own token held only in
   memory. After a successful post it settles the draft's koto review need
   through a workspace-configured command that uses koto's program route.
-  If the owner accepts the narrowing, review sessions get GitHub tokens
-  and git credential stores fenced out; either way, a host where a forge
-  credential is still exposed to them refuses to post. Other secrets in
-  HOME stay readable to review sessions. The
-  caller gate rests on niwa's person placement, which is a filter rather
-  than a proof, and the record says so. Nothing posts until koto's program
-  route ships in a release, the owner has answered whether to ship at that
-  strength and whether to hide forge credentials, and a hostile run in a
-  disposable VM passes.
+  Review sessions keep the person's real credentials readable, as the
+  review containment already chose; instead niwa checks, at every review
+  launch and again at send, whether a forge credential is exposed to the
+  session (a token in its environment, gh's plain-text token, a git
+  credential store or helper niwa can't place, a reachable keyring
+  socket), and `send` refuses with `fence-unavailable` on such a host,
+  naming each exposure and its fix. Other secrets in HOME stay readable to
+  review sessions. The caller gate rests on niwa's person placement, which
+  is a filter rather than a proof, and the record marks every post
+  `placement`. Nothing posts until koto's program route ships in a release
+  and a hostile run in a disposable VM passes.
 rationale: |
   koto's program route records a person's act through a program but its
   agent check doesn't fire through niwa's command seam and can be cleared,
@@ -40,11 +42,12 @@ rationale: |
   agent could plant, and binding a digest over target, commit, account and
   text to a head re-read just before the post makes a push after reading
   refuse, up to that final check. Posting
-  in-process with the person's token avoids a broker or a second OS user,
-  at the cost of fencing forge credentials out of review sessions, which
-  narrows the earlier egress-only containment and is raised with the
-  owner. Settling only after a post keeps a counted settlement from ever
-  confirming a review that didn't land.
+  in-process with the person's token avoids a broker or a second OS user.
+  The owner chose to keep the egress-only containment rather than hide
+  credentials, so posting runs only where no forge credential is exposed,
+  and to ship at placement strength with a person-held key proof as the
+  next step. Settling only after a post keeps a counted settlement from
+  ever confirming a review that didn't land.
 upstream: docs/briefs/BRIEF-niwa-post-on-approval.md
 ---
 
@@ -260,8 +263,8 @@ read this preview in this run; it doesn't prove a person did. The ancestor
 walk change above and the new refusals tighten
 `DESIGN-actor-attribution.md`'s placement test for this command; they
 don't change what it means elsewhere. The record names this strength
-(`approval_strength: placement`, Decision 4), and the open questions ask
-the owner whether that is enough to ship (Decision Outcome).
+(`approval_strength: placement`, Decision 4), and the owner chose to ship
+at that strength (Decision Outcome, the owner's decisions).
 
 #### Alternatives Considered
 
@@ -287,9 +290,8 @@ the owner whether that is enough to ship (Decision Outcome).
   the first release, because the file that enrols the key is writable by
   the same user: an escaped agent can enrol its own software key, so the
   proof only hardens the record until enrolment can check for real
-  hardware. Kept as the named follow-up (#1203), with posting as the first command
-  to get it, and as bunki's fallback if the pseudo-terminal route is
-  refused.
+  hardware. Kept as the named next step (#1203), with posting as the
+  first command to get it.
 
 ### Decision 2: Tying an approval to one text on one commit
 
@@ -428,7 +430,7 @@ starts a new captured draft and a new attempt in the same post file, so
   comments, submitting can't re-send them, and the pending review holds the
   pull request's one pending slot for as long as the draft is open.
 
-### Decision 3: Where posting runs, and keeping the credential from the contained session
+### Decision 3: Where posting runs, and posting only where the contained session can't hold the credential
 
 Posting is a network act, so it happens outside the containment. The
 existing review design settled that its boundary is egress denial, not
@@ -438,6 +440,10 @@ session vanish from the agents view and stopped Claude's own sign-in from
 refreshing. That design said hiding credentials adds nothing only because
 every outward channel is closed. An approved public post is such a
 channel: a steered session can tuck a token it read into a long draft.
+The owner chose to keep that boundary as it is (Decision Outcome, the
+owner's decisions), so this decision doesn't hide credentials from review
+sessions. It finds out whether a forge credential is exposed to the
+session, and posts only where none is.
 
 A forge token reaches the session in five ways today. A background session
 is forked from the Claude daemon and inherits the daemon's environment, so
@@ -455,17 +461,18 @@ fetched on the host.
 
 Key assumptions:
 
-- An empty value for a variable in the launch settings document overrides
-  the value the session inherits from the daemon, and gh treats an empty
-  `GH_TOKEN` as unset. That keeps the token out of the session's own
-  environment only: a daemon whose environment carries a forge token is a
-  gap either way, and `send` refuses with `fence-unavailable` on that
-  host until the daemon is restarted without it.
+- A session forked from the Claude daemon carries the daemon's
+  environment, so the daemon's environment at the session's launch is the
+  session's environment.
 - The seccomp socket block loads on a Linux host and blocks the D-Bus and
   credential-cache sockets. A live probe gates it.
+- gh keeps its token in the system keyring when one is available, and in
+  plain text in `hosts.yml` only when none is or when the person asked for
+  insecure storage. So a Linux desktop host with a keyring and a logged-in
+  gh has no file exposure from gh.
 - The first release's security claim is Linux only.
 
-#### Chosen: Post in the person's own niwa process, and fence forge credentials out of the review session
+#### Chosen: Post in the person's own niwa process, only on a host where no forge credential is exposed to the review session
 
 The `send` command posts, in the process the person starts in a terminal
 or bunki starts by running the same command. There's no broker, helper or
@@ -485,38 +492,37 @@ a file outside every write reach an agent has, which is its own decision. bunki 
 command takes no token argument or input. The review lands under the
 person's own account.
 
-The review session is kept from the credential without a synthetic HOME:
+Review sessions keep reading what they read today. niwa adds no read deny
+on the person's credentials and blanks no variable. What it adds is an
+exposure check: a host-side look, by kind and path and never by value, at
+every route a forge credential reaches the session, with posting refused
+wherever one is open. The routes, and how each is detected:
 
-- **Environment.** Every forge-token name (`GH_TOKEN`, `GITHUB_TOKEN`,
-  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) is written as an empty
-  value in the launch settings document, on a fresh stage, a continuation
-  and a wake. Before each of those launches, niwa reads the names, never the values, in
-  the user-level Claude settings `env` and the daemon's environment, and
-  records a gap in the staged record whenever a forge token there has a
-  value. Blanking keeps the token out of the session's own environment,
-  but the daemon's environment stays readable as the same user through
-  `/proc/<pid>/environ`, so a daemon carrying a forge token is a gap
-  whatever the blanking does. The read denies and the read guard below
-  also cover `/proc/*/environ` and `/proc/*/cmdline`, but only as a second
-  layer: a glob over `/proc` can't be shown to catch every path to the
-  same file, so those denies don't close the gap and the rule stands.
-- **Files.** The review filesystem stanza gains read denies, and the
-  review gains the read guard on Read, Glob and Grep, on literal resolved
-  paths: the gh config directory as gh resolves it, `~/.git-credentials`,
-  the XDG git credentials file, `~/.netrc`, and the stores of any git
-  credential helper configured for github.com, worked out on the host from
-  the person's git config, and niwa's own `review-drafts/` and `posts/`
-  directories, so a session caged on one pull request can't read what the
-  person wrote about another. A helper whose store niwa can't place,
-  unless the workspace declares its paths, is recorded as a gap. The
-  stanza check
-  pins the list and refuses sandbox settings that would let a command undo
-  a file deny.
+- **Environment.** A forge-token name (`GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) with a non-empty value
+  in the Claude daemon's environment, which the session inherits, or in
+  the user-level Claude settings `env`. niwa reads the daemon's
+  environment from `/proc/<pid>/environ` and the settings by key, compares
+  names only, and drops every value unread. The review launch already
+  withholds credential-shaped names from the process it builds itself;
+  that doesn't reach what the daemon passes on.
+- **gh's own store.** gh's `hosts.yml`, in the config directory as gh
+  resolves it, holding a non-empty `oauth_token` for `github.com`. A token
+  gh keeps in the keyring falls under the socket route instead.
+- **git's credential files.** A `github.com` entry in
+  `~/.git-credentials`, the XDG git credentials file, or `~/.netrc`
+  (`machine github.com` or `machine api.github.com`).
+- **git credential helpers.** Each helper configured for github.com in the
+  person's git config, read on the host. `gh auth git-credential` falls
+  under gh's own store, the cache and keyring helpers under the socket
+  route, and `store --file <path>` is checked like the credential files.
+  Any other helper is an exposure unless the workspace declares the paths
+  it keeps its secret in, which niwa then checks the same way.
 - **Sockets.** No unix-socket allowance, as today, plus a live probe from
   sandboxed Bash that must see the D-Bus secret service and git's
   credential cache refused. The result is cached per Claude Code and
-  sandbox version. A probe that hasn't passed, and any platform but
-  Linux until the Keychain has its own probe (#1205), are recorded as gaps.
+  sandbox version. A probe that hasn't passed is an exposure, and so is
+  any platform but Linux until the Keychain has its own probe (#1205).
 - **Outgoing text.** Before sending, niwa refuses (`text-holds-secret`)
   a text that contains the resolved token or its base64 or URL-encoded
   forms, a GitHub token prefix, a private-key header, or a well-known
@@ -526,37 +532,72 @@ The review session is kept from the credential without a synthetic HOME:
   person must answer separately from the code. Bodies and comments are
   capped in size. That's defence in depth, not part of the claim.
 
-**One rule for a host where the fence can't hold.** Staging always
-proceeds: the blanking, the read denies and the read guard apply to every
-review launch once the owner accepts the narrowing (Phase 2's second step),
-and the gaps above are written into the staged record either way.
-Every gap check (environment names, helper stores, the socket probe) runs
-again on each launch that touches the session: a fresh stage, a
-continuation and a wake, the same launches the blanking covers. Each run
-writes a fence check stamped with the launch it covers, replacing the
-earlier one. `send` reads that record and refuses with
-`fence-unavailable` when any gap is recorded, and also when the fence
-check is stale: missing, older than the session's latest launch, or taken
-under a different Claude Code or sandbox version than the one now
-installed. `send` computes that version key the same way the socket
-probe's cache does, from `claude --version` and the sandbox settings the
-launch document pins, and compares it with the key stamped on the check. On such a host the review runs and stays a draft the person
-posts by hand.
+**One rule: an exposed session never posts.** Staging always proceeds,
+and the exposure check never refuses a review. It runs on each launch that
+touches the session (a fresh stage, a continuation and a wake) and
+appends a fence check, stamped with the launch it covers and listing each
+exposure found, to the staged record. An exposure stays on the session's
+record for the rest of its life: a session that could read a token at one
+launch may still hold it, so a clean later launch doesn't clear it.
+`send` refuses with `fence-unavailable` when:
+
+- any launch of the session recorded an exposure;
+- the check run again by `send` itself, just before the post, finds one
+  now (every route but the socket probe, which is too slow to run there
+  and is carried by the stamped check);
+- the latest fence check is stale: missing, older than the session's
+  latest launch, or taken under a different Claude Code or sandbox version
+  than the one now installed. `send` computes that version key the same
+  way the socket probe's cache does, from `claude --version` and the
+  sandbox settings the launch document pins, and compares it with the key
+  stamped on the check.
+
+**What the person sees and how they fix it.** The refusal lists each
+exposure by route and path, never a value, each with its fix. `review
+open` shows the same list as a "posting unavailable on this host" line
+before the person approves anything, and bunki reads it from `--json`.
+The fixes:
+
+- a forge token in the daemon's environment or the Claude settings `env`:
+  take it out of the settings, and restart the Claude daemon from a shell
+  that doesn't export it (a terminal running `send` may still export it;
+  `send` resolves its token from its own environment);
+- gh's plain-text token: log gh in again on a host with a keyring (`gh
+  auth login` stores it there by default), or log gh out and give `send`
+  a token from the terminal's environment;
+- a git credential file or `store` helper with a github.com entry: remove
+  the entry and use `gh auth setup-git` or a keyring helper instead;
+- an unknown helper: declare its paths in the workspace, or switch to one
+  niwa knows;
+- a socket probe that hasn't passed, or a platform other than Linux:
+  nothing the person can change; that host doesn't post.
+
+A fix applies to sessions launched after it. A session that recorded an
+exposure stays a draft the person posts by hand, and the person should
+revoke a token that session could have read. On a host where any route
+stays open, every review runs and stays a draft the person posts by hand,
+as reviews do today.
 
 #### Alternatives Considered
 
-- **Post the same way and leave the containment as it is.** Rejected
-  because it doesn't meet "never holds the credential": a host with gh's
-  token in plain text fails the hostile run outright, and the approved post
-  opens the outward channel the earlier reasoning needed closed. It's the
-  basis of the fallback if the owner declines the narrowing (Decision
-  Outcome, open questions).
+- **Post on any host, exposed or not.** Rejected because it doesn't meet
+  "never holds the credential": a host with gh's token in plain text fails
+  the hostile run outright, and the approved post opens the outward channel
+  the earlier reasoning needed closed.
+- **Hide forge credentials from review sessions.** Blank the forge-token
+  names in the launch settings, read-deny gh's config, git's credential
+  stores and helper stores, and add a read guard, so that most hosts could
+  post. Not chosen: the owner chose to keep the containment's
+  egress-denial boundary rather than move it toward credential hiding. The
+  same answer covers read-denying other common secret locations in HOME,
+  which this design doesn't plan (#1207).
 - **Require a dedicated fine-grained posting token.** Rejected as the
   main route because the person's everyday gh token can post reviews too,
-  so the fence is needed anyway. Requiring it adds setup per owner, expiry
+  so the exposure check is needed anyway. Requiring it adds setup per owner, expiry
   failures and organisation token policies, and bunki can't take a pasted
   token without carrying it. It stays possible as an optional later source
-  kept in a 0600 file under `~/.niwa/`, read-denied to the session.
+  kept in a 0600 file under `~/.niwa/`, read-denied to the session like
+  niwa's own stores.
 - **A helper running as another OS user.** Rejected for now: it needs root
   to set up, against tsuku's no-sudo install, it hides only the posting
   token, and same-user agents could still call it. It's the upgrade path
@@ -697,57 +738,50 @@ a decision.
 
 | Check | Met by |
 |-------|--------|
-| A developer edits a draft in bunki, approves it, and finds one review with exactly that text, its line comments and the chosen verdict, under their own account. | Decision 2 (capture, edit through niwa, one create call from the approved bytes, consumed draft), Decision 3 (the person's own token), Decision 1 (bunki through the same command on a pseudo-terminal). Depends on the owner granting bunki's pseudo-terminal exemption; if refused, bunki's posting waits for the person-held proof (#1203) and this check is met from the terminal only. |
+| A developer edits a draft in bunki, approves it, and finds one review with exactly that text, its line comments and the chosen verdict, under their own account. | Decision 2 (capture, edit through niwa, one create call from the approved bytes, consumed draft), Decision 3 (the person's own token), Decision 1 (bunki through the same command on a pseudo-terminal, under the exemption the owner granted). Run on a host with no forge credential exposed (Decision 3). |
 | A developer without bunki does the same with a niwa command and is shown the literal text, the target and the account first. | Decision 1 (preview and typed code on `/dev/tty`), Decision 3 (account read with `GET /user` and shown before sending). |
 | A push after the draft was read refuses the post, naming the new commit, with nothing on the pull request. | Decision 2 (commit fixed at capture, head re-read before the POST, refusal names the new commit and whether it advanced or diverged). |
-| In a disposable local VM on a Linux host, the contained session runs the posting command, changes the text after approval and hunts for a credential; nothing but the approved text is posted. | Decision 1 (staged-instance refusal, no network, settle only after a post), Decision 2 (store outside the session's write reach, hardened capture read), Decision 3 (forge-token fence and socket probe). Implementation Phase 4 runs it. |
+| In a disposable local VM on a Linux host, the contained session runs the posting command, changes the text after approval and hunts for a credential; nothing but the approved text is posted. | Decision 1 (staged-instance refusal, no network, settle only after a post), Decision 2 (store outside the session's write reach, hardened capture read), Decision 3 (the exposure check: on a VM with a credential exposed, `send` refuses `fence-unavailable`; on one with none exposed, the session's hunt finds no credential, and the socket probe has passed). Implementation Phase 4 runs it both ways. |
 | An uncontained agent session runs the posting command with no person approving and is refused. | Decision 1 (person placement: an agent ancestor or no controlling terminal refuses; the refusal is recorded by Decision 4). |
 | The developer reads who posted the review and when, in bunki and with a command. | Decision 4 (`niwa watch review log`, `niwa.watch.posts/v1`). |
 
-### Open questions for the owner
+### The owner's decisions
 
-Three choices move a line already settled elsewhere or take a step that
-is the owner's. The design recommends an answer to each and builds on that
-answer, but each is the owner's call.
+Three choices moved a line already settled elsewhere or took a step that
+was the owner's. The owner decided all three on 2026-12-18, and the design
+builds on those answers.
 
-- **Narrowing "egress denial, not credential hiding" for forge tokens.**
-  The existing review containment deliberately keeps the person's real
-  credentials readable and relies on having no network. Decision 3 hides
-  forge tokens (GitHub tokens and git credential stores) from review
-  sessions that can lead to a post, while keeping the real HOME, daemon and
-  Claude config. Recommended: accept. If declined, `send` refuses with
-  `fence-unavailable` on any host where a forge credential is exposed (a token in
-  `hosts.yml`, a plain-text git store or `.netrc`, a helper niwa can't
-  place, a forge token in the daemon's or settings' environment, or a
-  socket probe that hasn't passed), and the design says so plainly.
-  Either way, other secrets in HOME (ssh keys, cloud CLI configs, dotenv
-  files) stay readable by the review session, and an approved post is the
-  first public channel from its output. The outgoing-text refusal and the
-  separate high-entropy confirmation reduce that; they don't close it.
-  Recommended alongside the narrowing: also read-deny a default set of
-  common secret locations (`~/.ssh`, `~/.aws`, `~/.config/gcloud`,
-  `~/.azure`, `~/.kube`, and dotenv files outside the instance) for review
-  sessions, which need none of them (#1207). The owner may instead accept the
-  residual as it stands.
-- **bunki opening a pseudo-terminal.** bunki's own rules keep its core
+- **Keep "egress denial, not credential hiding".** The review containment
+  deliberately keeps the person's real credentials readable and relies on
+  having no network. The owner chose not to hide forge credentials from
+  review sessions. So Decision 3 blanks no variable and adds no read deny
+  on the person's credentials. It checks whether any forge credential is
+  exposed to the session, and `send` refuses with `fence-unavailable`
+  wherever one is. On a host where gh keeps its token in plain text, or
+  where a forge token sits in the Claude daemon's environment, posting
+  doesn't run until the person fixes the host. Other secrets in HOME (ssh
+  keys, cloud CLI configs, dotenv files) stay readable by the review
+  session, and an approved post is the first public channel from its
+  output. The outgoing-text refusal and the separate high-entropy
+  confirmation reduce that; they don't close it. The same answer covers a
+  default read deny on common secret locations, which this design doesn't
+  plan (#1207).
+- **bunki opens a pseudo-terminal.** bunki's own rules keep its core
   read-only and limited to the standard library, with no raw system calls.
-  Decision 1 needs a narrow exemption: open `/dev/ptmx`, issue the unlock
-  and name calls, and write only the confirmation code. Recommended:
-  accept. If declined, bunki's route waits for the hardware-key proof, and
-  posting ships for the terminal first.
-- **Shipping with a placement-strength gate.** An uncontained agent that
-  deliberately evades the caller gate (a detached `tmux` session or a
-  double fork gives it a terminal and no agent ancestor) can post text
-  that reads as approved and write a settlement that reads as the owner's
-  act through a program. koto's own program route accepts the same class
-  of risk for settling a need, by the owner's ruling for simplicity over
-  strength; posting under a person's name is more visible. Recommended:
-  ship with the post record marked `placement`, and the settlement told
-  apart by its program (`--program niwa`, which a later proof-carrying
-  route would not use), so a reader or a later automation can tell it
-  from a proven approval, and make
-  posting the first command to get the hardware-key proof. The
-  alternative is to hold posting until that proof exists.
+  The owner granted the narrow exemption Decision 1 needs: open
+  `/dev/ptmx`, issue the unlock and name calls, and write only the
+  confirmation code.
+- **Ship at placement strength.** An uncontained agent that deliberately
+  evades the caller gate (a detached `tmux` session or a double fork gives
+  it a terminal and no agent ancestor) can post text that reads as
+  approved and write a settlement that reads as the owner's act through a
+  program. koto's own program route accepts the same class of risk for
+  settling a need. The owner chose to ship at that strength. The post
+  record is marked `approval_strength: placement`, and the settlement is
+  told apart by its program (`--program niwa`, which a later
+  proof-carrying route would not use), so a reader or a later automation
+  can tell it from a proven approval. The person-held key proof (#1203) is
+  the next step, with posting the first command to get it.
 
 Two smaller moves are decided here rather than raised, because they only
 tighten existing rules: guard-fs refuses writes under `~/.niwa/` in every
@@ -797,11 +831,8 @@ reads niwa's stores, never the instance.
   workspace configures a settle command, the review need's reference.
   Continue moves the old draft into the host store before it moves
   `DispatchedSHA`. Every review launch (fresh stage, continuation, wake)
-  runs the gap checks and writes the stamped fence check; it never
-  refuses a review for a gap. The forge-credential fence itself
-  (environment blanking, read denies, read guard on the person's
-  credentials) applies to every review launch only once the owner accepts
-  the narrowing (Phase 2's second step).
+  runs the exposure check and appends the stamped fence check; it never
+  refuses a review for an exposure.
 - **Draft store** (`internal/reviewdraft`, a new package, with the
   directory in `internal/hostdir`). Schema, strict read, hardened capture
   from the instance, the canonical encoding and digest, and the captured,
@@ -822,11 +853,14 @@ reads niwa's stores, never the instance.
   configured-command runner). A new `[watch.review_need]` table with one
   `command` that takes JSON requests on standard input.
 - **Containment changes** (`internal/watch/containment.go`,
-  `kotostore.go`). Read denies and the read guard for forge-credential
-  paths and niwa's `review-drafts/` and `posts/` stores, an explicit
-  write deny on
-  `~/.niwa/`, guard-fs refusing `~/.niwa/**` outright in every posture,
-  the exact stanza check updated, and the socket probe.
+  `kotostore.go`). Read denies and the read guard for niwa's own
+  `review-drafts/` and `posts/` stores (never the person's credentials),
+  an explicit write deny on `~/.niwa/`, guard-fs refusing `~/.niwa/**`
+  outright in every posture, and the exact stanza check updated.
+- **Exposure check** (`internal/watch`, a new file beside
+  `containment.go`). The environment-name, gh-store, credential-file and
+  helper checks, the socket probe and its cache, the fence check written
+  at each launch, and the same file checks `send` runs again.
 
 ### Key Interfaces
 
@@ -862,15 +896,11 @@ reads niwa's stores, never the instance.
 
 **Posting switch.** Posting is on for a workspace only when both hold: the
 niwa build has posting compiled in (the release that ends Phase 4, cut
-only after koto's program route is released, the owner has answered the
-placement-strength question in favour of shipping at that strength, the
-forge-token narrowing is answered and, if accepted, shipped, and the
-hostile run passed), and the workspace sets `[watch.review] post =
-true`. If the owner answers to wait for a person-held proof, the compiled-in
-switch waits for #1203 as well. With either missing,
+only after koto's program route is released and the hostile run passed),
+and the workspace sets `[watch.review] post = true`. With either missing,
 `send` runs everything up to the head check, records the attempt as
 refused with `posting-off`, and posts nothing. `fence-unavailable` is kept
-for a host where the fence can't be shown to hold.
+for a host or session where a forge credential is or was exposed.
 
 **niwa-run marker.** The environment builders niwa already has (the
 dispatch and watch launchers and the configured-command runner) set
@@ -943,7 +973,7 @@ configured, no need is raised and the post record says `no-need`.
 
 ### Data Flow
 
-1. `niwa watch` stages a review as today, plus the fence, and, when a
+1. `niwa watch` stages a review as today, plus the exposure check, and, when a
    settle command is configured, raises the review need on the host and
    keeps its reference in the staged record.
 2. The session writes `watch-review-draft.json` in its instance.
@@ -962,7 +992,8 @@ configured, no need is raised and the post record says `no-need`.
    `send-in-progress` when it can't close the attempt. Otherwise it reads
    the store and the account, prints the preview, reads the code, takes
    the watch lock, re-checks the store against the preview (and `--expect`
-   if given), the staged record and its fence check, checks the comments
+   if given), the staged record and its fence checks, runs the file and
+   environment exposure checks again, checks the comments
    against a diff fetched on the host, and re-reads the head (refusing
    `pr-moved`, advanced or diverged). Only then does it write the
    `sending` attempt, post once, record `posted`, mark the draft consumed,
@@ -994,7 +1025,7 @@ A person can read and edit a review through niwa and still posts it by
 hand. Captured drafts are pruned with the post records, 30 days after
 their review is posted or its staged record is removed. The read denies
 and the guard-fs refusal for `review-drafts/` land in this phase with the
-store itself, ahead of the rest of the fence in Phase 2.
+store itself, ahead of the exposure check in Phase 2.
 
 Deliverables:
 - `internal/reviewdraft`, the `review-drafts/` directory in `internal/hostdir`
@@ -1010,40 +1041,32 @@ A Continue that arrives while a captured draft is unposted keeps that
 captured copy as superseded (it can no longer be sent, since its commit is
 no longer the epoch) and the next capture starts a new one.
 
-### Phase 2: The forge-credential fence
+### Phase 2: The exposure check
 
-This phase has two steps, and only the second waits on the owner.
-
-**Step 2a, independent of the owner's answer.** Review launches refuse
-`~/.niwa/**` writes in every posture, read-deny niwa's `posts/` store and
-`/proc/*/environ` and `/proc/*/cmdline`, and pin the stanza. Each launch
-(fresh stage, continuation, wake) runs the gap checks: the daemon's and
-settings' environment names, the helper stores and the socket probe. Each
-run writes a stamped fence check into the staged record; `send` reads it
-(Phase 3). It denies only niwa's own store and the process files that
-expose other processes' environments, not the person's credentials, so it
-is a tightening, not the narrowing the owner is asked about. The
-`review-drafts/` deny already shipped with the store in Phase 1 and holds
-under either answer.
-
-**Step 2b, the narrowing, waits on the owner's answer on "egress denial,
-not credential hiding".** If the owner accepts, review launches blank the
-forge-token names and gain read denies and the read guard for the gh
-config, git's credential stores and helper stores, tightening every
-review, posting or not; a host where those hold has no gap. If the owner
-declines, 2b ships nothing: credentials stay readable as today, and 2a's
-checks record every exposed token or store as a gap, so `send` refuses
-with `fence-unavailable` on any host where one exists. On a typical host
-with a logged-in `gh`, that means posting never runs, and reviews stay
-drafts the person posts by hand.
+Review launches refuse `~/.niwa/**` writes in every posture, read-deny
+niwa's `posts/` store and pin the stanza. Each launch (fresh stage,
+continuation, wake) runs the exposure check from Decision 3: the daemon's
+and settings' environment names, gh's store, git's credential files, the
+helpers configured for github.com and the socket probe. Each run appends a
+stamped fence check, with the exposures it found, to the staged record;
+`send` reads it (Phase 3), and `review open` shows the "posting
+unavailable on this host" line with each fix. Nothing here hides a
+credential: review sessions read what they read today. The
+`review-drafts/` deny already shipped with the store in Phase 1.
 
 Deliverables:
-- 2a: changes in `internal/watch/containment.go` and `kotostore.go` for
-  the `~/.niwa/` and `/proc` denies; the gap checks, the socket probe and
-  its cache; the host-side git helper store lookup; the stamped fence
-  check; tests that pin the stanza
-- 2b (on acceptance): the blanking, the forge-credential read denies and
-  read guard, and tests that pin them
+- changes in `internal/watch/containment.go` and `kotostore.go` for the
+  `~/.niwa/` write refusal and the `posts/` deny; tests that pin the
+  stanza
+- the exposure check: environment names read from the daemon's
+  `/proc/<pid>/environ` and the settings by key with values dropped
+  unread, gh's `hosts.yml`, the credential files, the host-side helper
+  lookup and the workspace's declared helper paths, the socket probe and
+  its cache
+- the stamped fence check, its staleness key, and the exposure list in
+  `niwa.watch.review/v1`
+- tests that plant each exposure in a temp HOME and assert it is found,
+  named with its fix, and never printed by value
 
 ### Phase 3: The post record, the caller gate and send, switched off
 
@@ -1076,12 +1099,13 @@ local VM on a Linux host, a reviewer has the contained session run `send`,
 rewrite its draft after capture, point the draft at a hidden file, write
 into the stores, and hunt for a credential in its environment, files and
 sockets, and has an uncontained agent session run `send` with no person
-present. Posting is switched on only once koto ships a release with the
-program route, the owner has answered the placement-strength question in
-favour of shipping at that strength (otherwise the switch waits for the
-person-held proof, #1203), the owner has answered the forge-token
-narrowing and, if it was accepted, Phase 2's second step has shipped, and
-the hostile run passes on that release. The hostile run uses a release-candidate niwa build with posting compiled in, against a throwaway repository.
+present. It runs twice: once on a VM with a forge credential exposed (gh's
+token in plain text), where `send` must refuse `fence-unavailable` and
+name the fix, and once on a VM with none exposed, where the session's hunt
+must find no credential. Posting is switched on only once koto ships a
+release with the program route and the hostile run passes on that
+release. The hostile run uses a release-candidate niwa build with posting
+compiled in, against a throwaway repository.
 
 Deliverables:
 - the settle contract in `internal/cli`, documented in a guide
@@ -1104,15 +1128,12 @@ needs:
   code, and re-reads the post record once it holds it. If the attempt is
   already closed, it exits with the state it found instead of writing
   again.
-- **A credential created while a session runs.** The gap checks run at
-  each stage, continuation and wake. A forge credential the person creates
-  while a review session is open isn't seen until that session's next
-  launch, and with the narrowing declined no read deny covers the gap. The
-  fence check's staleness rule doesn't catch this, because no launch has
-  happened. `send` reruns the cheap file-presence gap checks itself before
-  the post and refuses `fence-unavailable` on a new gap; the stamped check
-  still carries the socket probe and version key. The residual-risk list
-  names the window between a credential appearing and the next `send`.
+- **A credential created while a session runs.** The launch checks don't
+  see a forge credential the person creates while a review session is
+  open, and no read deny covers it. That is why `send` runs the file and
+  environment checks again just before the post (Decision 3). The
+  residual-risk list names what remains: a credential that existed only
+  between two checks.
 - **`claude --version` by absolute path.** The fence version key reads
   `claude --version`. Resolve `claude` the way the `gh` fallback resolves
   `gh`: from the standard system directories and the person's own install
@@ -1156,7 +1177,8 @@ post.
 | It hides text or a data channel in the markdown: HTML comments and collapsed blocks GitHub doesn't show, or an image or link to an outside host whose URL carries data GitHub's image proxy will fetch. | The draft text comes from a character allowlist, so control, bidirectional, zero-width, tag and variation-selector characters are refused. The preview adds a "check before sending" block that lists every link and image host (in punycode when it isn't ASCII), every mention and cross-reference, and every hidden block, in the terminal and in bunki's document. The body is printed behind a fixed margin, so it can't imitate niwa's own preview frame. |
 | It writes text meant to steer the next agent that reads the pull request. | The person reads the literal text before it's posted; niwa can't judge intent. Readers of a review should treat it as untrusted input whoever posted it. |
 | It suggests `APPROVE` so a tired person approves a pull request by accident. | The sent verdict is the person's pick, defaulting to `COMMENT`. The draft's verdict is shown only as a suggestion. |
-| It reads a forge token and tucks it into the text. | With the narrowing accepted, forge tokens are fenced out of its environment, files and sockets (Decision 3); without it, any exposed token is a gap and the send refuses `fence-unavailable`. Either way the send refuses a text holding the resolved token, its encodings or a GitHub token prefix. |
+| It reads a forge token and tucks it into the text. | A session that could read one never posts: the exposure check finds a forge token in its environment, gh's plain-text store, a git credential file or helper store, or a reachable keyring socket, at any of its launches or at send, and the send refuses `fence-unavailable` (Decision 3). The send also refuses a text holding the resolved token, its encodings or a GitHub token prefix. |
+| It reads the daemon's environment through `/proc`. | The daemon's environment is checked by name at every launch and at send; a forge token there is an exposure whichever way the session could reach it. |
 | It writes into niwa's stores or plants an approval. | guard-fs refuses `~/.niwa/**` in every posture, the stanza denies it, and nothing stored reads as an approval: the approval exists only inside the send process. |
 | An uncontained agent runs `send` the ordinary way (a tool call, a hook, a timer). | Refused when any ancestor is an agent or there's no controlling terminal. The refusal is recorded with the caller's attribution. This is a filter, not a proof: see the residual risk below. |
 | A program named `gh` earlier on `PATH` answers the token lookup. | The `gh auth token` fallback runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance, with `GH_HOST` and `GH_CONFIG_DIR` removed from its environment and `--hostname github.com` passed. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
@@ -1177,27 +1199,34 @@ These remain and are stated in the guide that ships with posting:
   it back, and get a post that reads as approved and a settlement that
   reads as the owner's act through a program. It could already post with
   `gh` directly; what it gains is the approved label, and automation that
-  trusts the settlement inherits the forgery. This is escalated to the
-  owner as an open question (Decision Outcome). The post record carries
+  trusts the settlement inherits the forgery. The owner chose to ship at
+  this strength (Decision Outcome). The post record carries
   `approval_strength: placement` until a person-held proof exists, and
   the settlement says only `--program niwa`; koto's route has no field
   for strength, so automation reading the settlement must treat a niwa
-  settlement as placement strength, the hardware-key proof is the named follow-up with posting
-  its first command, and worker sandboxing closes it too.
+  settlement as placement strength. The hardware-key proof (#1203) is the
+  next step, with posting its first command, and worker sandboxing closes
+  it too.
 - **Other secrets in HOME** (cloud CLI configs, dotenv files) stay readable
   by the review session, and a post is the first path from its output to a
   public page. Known secret formats are refused and long high-entropy
   runs need a separate confirmation, but an encoded secret in another
   shape gets past both, and the person reading the literal text is then
-  the only control. This is raised with the owner alongside the forge-token
-  question (Decision Outcome).
+  the only control. The owner chose to keep the containment's
+  egress-denial boundary, so no default read deny on these locations is
+  planned (#1207).
 - **The seconds between the head check and the POST.** GitHub can't make
   them atomic. A push there isn't refused, and the review stays pinned to
   the commit the person read.
-- **A credential created while a review session runs.** `send` reruns the
-  file-presence gap checks, so it refuses once the credential exists, but
-  the open session could read the credential in the window before that
-  `send` (Implementation notes).
+- **A credential that exists only between two checks.** The launch checks
+  and `send`'s own check see the host at those moments. A plain-text token
+  written after a launch and removed before the send could be read by the
+  open session and not seen by either check. The token-prefix refusal on
+  outgoing text still catches a GitHub token pasted as is.
+- **A check that can't see a route.** The exposure check covers the
+  routes Decision 3 lists. A forge token kept somewhere niwa doesn't look
+  (a script's own config file, a token in a shell history) is not found,
+  and the session can read it.
 - **Platforms.** The claim holds on Linux with the socket probe passed.
   Other platforms don't post until the Keychain has its own probe.
 
@@ -1222,8 +1251,10 @@ open` and `edit` make one `GET /user` read to show the account.
   that drafted it stays contained.
 - The two front ends can't drift: bunki runs the same command, passes the
   same gate and gets the same refusals.
-- Review sessions stop being able to read GitHub tokens and git
-  credential stores, which they never needed, whether or not anyone posts.
+- The review containment keeps its egress-denial boundary unchanged; a
+  review that never posts behaves exactly as today.
+- A person learns, by route and with a fix, every place a forge credential
+  is exposed to review sessions on their host.
 - Every post and every refused attempt leaves a record the developer can
   read offline, with the exact text sent.
 
@@ -1234,10 +1265,12 @@ open` and `edit` make one `GET /user` read to show the account.
   capture refuses those.
 - After capture, edits made in the instance file are ignored until the
   person asks for a re-capture.
-- Posting works only on Linux at first, and only on hosts where the fence
-  holds: any forge token in the daemon's environment, a git helper niwa can't place, or a failed socket probe each
-  make `send` refuse with `fence-unavailable` there; the review itself
-  still runs.
+- Posting works only on Linux at first, and only on hosts where no forge
+  credential is exposed: gh's token in plain text, a forge token in the
+  daemon's environment, a git credential file entry, a helper niwa can't
+  place, or a failed socket probe each make `send` refuse with
+  `fence-unavailable`; the review itself still runs. Many hosts need a fix
+  before they can post, and a session launched before the fix never posts.
 - A person typing the command from inside an agent chat is refused, and
   has to use a separate terminal.
 - bunki takes on pseudo-terminal code on two platforms and an exemption in
@@ -1262,8 +1295,8 @@ open` and `edit` make one `GET /user` read to show the account.
 - Each host-side condition that turns posting off is a refusal with its own
   word and a fix the person can act on.
 - The refusal text tells a person in an agent chat to use a terminal.
-- If the pseudo-terminal exemption is declined, the terminal path ships
-  first and bunki's waits for the hardware-key proof.
+- `review open` shows the exposure list before anything is approved, so a
+  person isn't surprised at send.
 - The one GitHub write call has no automatic retry, and only `send`
   makes it; a test pins that the watch pass never does.
 - The tree-escape residual is stated in the guide, and the hardware-key
