@@ -527,8 +527,10 @@ That second bound keeps the right one hop. A carrier, the session holding
 the right, can't give the right on, and a worker it dispatched carries none
 of its own. What does travel is the authority: a worker the carrier
 dispatches with `--grant merge-pr` holds `merge-pr`, recorded with the source
-`pass-on:dispatcher`, and that worker can grant it one level further, where
-the grandchild holds it from `pass-on:lineage`. A worker given the authority
+`pass-on:dispatcher`, and that worker can grant it further down, where the
+grandchild holds it from `pass-on:lineage`, and so on, each level holding it
+only while the level above does. The one-hop limit is on the right, not on
+the authority. A worker given the authority
 in place by its carrier holds it the same way.
 
 The carrier holds nothing it passes on. Its own `niwa authority check`
@@ -536,8 +538,9 @@ answers a point covered by a passed authority with decider `person`, as for
 any authority a session doesn't hold, so a carrier of `merge-pr` can't merge.
 
 The right is read only from the workspace-root copy of the carrier's record,
-under `.niwa-lineage-authority/`, the same copy the change command and the
-dispatcher walk read. The `pass_on` member in the copy inside the carrier's
+under `.niwa-lineage-authority/`, the copy the change command reads and the
+one the dispatcher walk takes the right and the parent link from. The
+`pass_on` member in the copy inside the carrier's
 instance is never counted, so a session that edits its own instance copy
 gains nothing: it can't give itself the right, and it can't widen what its
 children may hold.
@@ -562,9 +565,14 @@ A carrier may also add an authority it may pass on to a running child it
 dispatched, with `niwa authority change --session <child> --add merge-pr`.
 The entry is recorded with a `pass-on:` source, as a dispatch would record
 it, and the history entry names the carrier as the one who made the change.
-A session with two dispatchers (a dispatch with `--parent-from` from outside
-every instance, under a session whose own mapping names a dispatch) may hold an authority when one dispatcher holds it and the
-other only passes it on.
+A session with two dispatchers, its parent link and the calling session
+that dispatched it, may hold an authority when one dispatcher holds it and
+the other only passes it on, as long as the carrier is the one its parent
+link names: dispatch the worker with `--parent-from` a directory in the
+carrier's instance. A right is counted only for a child whose workspace-root
+copy and lineage entry both name the carrier as its parent, so a carrier
+that is only the calling session lets the worker launch but passes it
+nothing on its next read.
 
 #### The level a carrier needs
 
@@ -1532,11 +1540,15 @@ what this niwa reads:
 - **A carrier** reads as valid, holding and passing on nothing. v0.60.0
   ignores the `pass_on` member, so it refuses the carrier's child any
   authority the carrier only passes on.
-- **A passed entry**, sourced `pass-on:dispatcher` or `pass-on:lineage`, is a
-  source v0.60.0 doesn't know, so it keeps the entry as an unknown grant and
-  never holds it: a worker or grandchild loses the passed authority under the
-  older binary. If v0.60.0 rewrites a worker's record, the passed entry moves
-  to `unknown_grant` and stays there.
+- **A passed entry**, sourced only `pass-on:dispatcher` or `pass-on:lineage`,
+  has sources v0.60.0 doesn't know, so it keeps the entry as an unknown grant
+  and never holds it: a worker or grandchild loses the passed authority under
+  the older binary. An entry that also carries `dispatch`, such as a person's
+  in-place `--add` to a worker, is held by v0.60.0 where this niwa holds it.
+  If v0.60.0 rewrites a worker's record, the passed entry moves to
+  `unknown_grant` and stays there: this niwa reads `unknown_grant` as never
+  held too, so the worker doesn't get the authority back when the host is
+  updated, only when it's granted again.
 - **A rewrite of a carrier** by v0.60.0 keeps `pass_on` byte for byte, with
   the rest of the record.
 
