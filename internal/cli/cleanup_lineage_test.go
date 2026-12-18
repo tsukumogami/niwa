@@ -232,9 +232,9 @@ func TestCleanupAKeyedManagerCleansUpItsSubtree(t *testing.T) {
 }
 
 // The unpushed-work refusal names the way out, niwa cleanup
-// --discard-unpushed, as what the session that dispatched the worker, or a
-// person, runs, in the text whether or not
-// a terminal is attached and in the document's detail.
+// --discard-unpushed, as what a session above it in its dispatch lineage,
+// or a person from a terminal outside any agent session, runs, in the text
+// whether or not a terminal is attached and in the document's detail.
 func TestCleanupUnpushedRefusalNamesTheDiscardASessionAboveOrAPersonRuns(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)

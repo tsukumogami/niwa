@@ -67,10 +67,11 @@ func TestDestroyRefusalEndsWithTheForceLineOnlyAtATerminal(t *testing.T) {
 	}
 }
 
-// Cleanup's refusal ends with one line naming --discard-unpushed as what the
-// session that dispatched the worker, or a person, runs, at a terminal or
-// not: a dispatched session reading it has no
-// terminal, and runs that step itself or hands it on.
+// Cleanup's refusal ends with one line naming --discard-unpushed as what a
+// session above it in its dispatch lineage, or a person from a terminal
+// outside any agent session, runs, at a terminal or not: a dispatched
+// session reading it has no terminal, and runs that step itself or hands it
+// on.
 func TestCleanupRefusalEndsWithTheDiscardLineASessionAboveOrAPersonRuns(t *testing.T) {
 	for _, tty := range []bool{true, false} {
 		f := newCleanupFixture(t)
