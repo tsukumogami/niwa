@@ -666,8 +666,11 @@ A review `niwa watch` launches carries no right: its record has no
 The right is as advisory as the rest of the record (see [What the record
 does and doesn't guarantee](#what-the-record-does-and-doesnt-guarantee)).
 The workspace-root copies under `.niwa-lineage-authority/` and the lineage
-store aren't on the agent write deny list (see [The record and the agent
-write deny list](#the-record-and-the-agent-write-deny-list)). A session that
+store under `.niwa-lineage/` are gate-write paths, so the gate refuses a
+session's tool call that writes either, but they aren't on the agent write
+deny list (see [The record and the agent write deny list](#the-record-and-the-agent-write-deny-list)),
+so a write the gate doesn't see, such as one from inside an interpreter,
+still reaches them. A session that
 edits a carrier's root copy can widen what that carrier's children may hold,
 and a session that edits its own root-copy parent link and its own lineage
 entry together can attach itself to a carrier and get what the carrier
@@ -988,7 +991,17 @@ What each placement may do:
 - An identified agent acts on its own session and on its dispatch subtree:
   the sessions it dispatched through a link niwa verified (a lineage entry
   whose parent source is `keyed` or `observed`), the ones they dispatched,
-  and so on. A `handed`, `mapped` or `unverified` link isn't followed. Its
+  and so on. A `handed`, `mapped` or `unverified` link isn't followed. The
+  walk is over dispatch ids read from every lineage entry, so it goes
+  through a dispatcher that has ended: a reap removes that session's
+  mapping but not its lineage entry, and the sessions it dispatched stay in
+  the subtree of whoever dispatched it. A dispatch id survives the
+  session's id changing on a compaction or `niwa resume`, so for a caller
+  its caller key identifies, the subtree does too. A manager dispatched
+  before caller keys is placed by its Claude Code session record instead,
+  and that placement needs the session id its mapping holds, so once its id
+  changes it's an unidentified agent and acts on nothing until a person
+  runs the command. Only sessions still mapped are in it. Its
   changes are recorded under its own session. Naming a session outside the
   subtree refuses with `session-context`, and releasing what a person asked
   for refuses with `person-set`.
@@ -1009,8 +1022,11 @@ an agent there.
 A refusal addressed to an agent tells it to ask a person. Some cases a person
 runs into:
 
-- `! niwa retire` typed into a Claude Code chat runs under `claude`, so it's
-  placed as that chat's agent. Run it from a separate terminal.
+- `! niwa retire` (or `! niwa stop`, `! niwa cleanup`) typed into a Claude
+  Code chat runs under `claude`, with the session's environment, so niwa
+  can't tell it from the agent's own command and places it as that chat's
+  agent. Run it from a terminal outside any agent session. Every refusal
+  that sends the command to a person says so.
 - A call with no controlling terminal is unknown and refused.
 - On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
   the processes above your shell that belong to root (`sshd` and `init`
@@ -1078,21 +1094,31 @@ keyless manager, keeps that manager's dispatch id in the worker's launch
 record (`record_parent_dispatch`). The subtree follows that link only when
 the worker's lineage entry names no other parent dispatch and the manager's
 mapping holds no key hash, so it never reaches a keyed session's workers and
-never overrides a parent the lineage names. It doesn't change the lineage
+never overrides a parent the lineage names. An entry an older dispatch
+wrote with a `mapped` link naming the manager's own dispatch names no other
+parent, so the record's link is followed beside it. The link holds after
+the worker ends, since its lineage entry and launch record stay, so the
+sessions it dispatched stay in the manager's subtree. It doesn't change the lineage
 entry, the worker's authority or the cap on what it may be granted.
 
 A worker such a manager dispatched from the root before `niwa dispatch`
 kept that link has no record of who dispatched it, so no session's subtree
 holds it. niwa doesn't match such a worker to its dispatcher by the process
 id an older launch record names: a process id can be reused after a restart,
-so a match proves nothing. The refusal says niwa holds no verified record of
+so a match proves nothing. Its mapping's `parent_session_id` is the
+dispatcher's own word, which any process of the same user could have
+written, so it places the worker in no subtree either. Nothing made at
+dispatch time names its dispatcher, and no session can be verified as that
+dispatcher afterwards, so removing such a worker is a person's job, and
+stays one. The refusal says niwa holds no verified record of
 which session dispatched it and never matches a dispatcher by process id,
 and sends the command to a person, since the session refused may be the one
 that dispatched it. It says the same for a worker whose only
 link is one its dispatcher claimed (`handed`, `mapped` or `unverified`). A
 worker that does have a verified dispatcher, outside the caller's subtree,
-is refused with "the session that dispatched it, or a person" as who runs
-the command.
+is refused with "a session above it in its dispatch lineage, or a person
+from a terminal outside any agent session" as who runs the command, since
+the session that dispatched it may have ended.
 
 The record is a file the same user can write, as is every store niwa keeps.
 An agent that rewrites `~/.claude/sessions`, or plants a record there for a

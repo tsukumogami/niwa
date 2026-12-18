@@ -90,12 +90,14 @@ registry name.
 
 A person at a terminal may clean up any session. A dispatched session may
 clean up only a session in its own dispatch subtree: itself, one it
-dispatched, or one dispatched through those (its own session is refused
+dispatched, or one dispatched through those, even after the session
+between them has ended (its own session is refused
 while it runs, like any running session). A session dispatched before
 caller keys is matched by its Claude Code session record, as niwa stop
 matches it. Any other caller, a script or cron job with no terminal
 included, is refused before anything else is checked, and the refusal names
-the cleanup a person runs.
+the cleanup a person runs, from a terminal outside any agent session: a
+niwa cleanup typed after ! in an agent session runs as that session.
 
 Every check runs before anything is removed. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be
@@ -388,13 +390,14 @@ type cleanupPlan struct {
 // pass run before their first removal. A variable so a test can stub it.
 var cleanupVetFunc = vetBeforeRemoval
 
-// cleanupWayOut is the way out of the unpushed-work refusal of target. The
-// session that dispatched the worker decides what happens to its work, as a
-// person may, so it names --discard-unpushed as what either runs, in a form a
-// dispatched session can run or hand on as it is. Cleanup's caller check
-// already limits a session to its own dispatch subtree.
+// cleanupWayOut is the way out of the unpushed-work refusal of target. A
+// session above the worker in its dispatch lineage decides what happens to
+// its work, as a person may, so it names --discard-unpushed as what either
+// runs, in a form a dispatched session can run or hand on as it is. It names
+// no single dispatcher, which may have ended. Cleanup's caller check already
+// limits a session to its own dispatch subtree.
 func cleanupWayOut(target string) string {
-	return fmt.Sprintf("to let this work go, the session that dispatched it, or a person, runs niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
+	return fmt.Sprintf("to let this work go, %s niwa cleanup --%s %s from the workspace root, which removes the instance anyway and deletes the work", aboveOrPersonRuns, cleanupDiscardUnpushedFlag, removal.ScrubEvidence(target, 80))
 }
 
 // cleanupPlace places the caller of niwa cleanup against the workspace at
