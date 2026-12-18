@@ -248,6 +248,13 @@ type Unit struct {
 	// helper and doesn't keep a unit whose session is gone or stopped; it
 	// changes nothing for a session that is working.
 	Helpers []PidRecord
+	// Discarded are instance-relative, slash-separated paths of files a
+	// person asked to discard with this removal, after being told they are
+	// there: niwa watch discard names a review's draft in its list and in
+	// its output. The outside check counts a regular file at one of these
+	// paths as disposable. A link, a directory or anything else there is
+	// judged like any other path. None changes nothing.
+	Discarded []string
 }
 
 // Policy is what the workspace and the pass give the rule.

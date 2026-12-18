@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 )
 
@@ -99,5 +100,104 @@ func TestWatchDiscard1209_SetupScriptOutputDoesNotKeepTheInstance(t *testing.T) 
 	}
 	if !slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("instance wasn't destroyed: %v\n%s", *d.destroyed, out)
+	}
+}
+
+// TestWatchDiscard1209_AChangedSetupScriptFileKeepsTheInstance: once
+// something changes a file provisioning delivered, it is no longer niwa's
+// delivery, and the instance is kept on it.
+func TestWatchDiscard1209_AChangedSetupScriptFileKeepsTheInstance(t *testing.T) {
+	d, rec := setupScriptReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, filepath.FromSlash(setupScriptToolRel)), "#!/bin/sh\necho changed by the session\n")
+
+	assertDiscardKept(t, d, rec, setupScriptToolRel)
+}
+
+// TestWatchDiscard1209_AFileAddedAfterProvisioningKeepsTheInstance: a file
+// written beside the delivered ones after provisioning returned was never
+// recorded, and keeps the instance.
+func TestWatchDiscard1209_AFileAddedAfterProvisioningKeepsTheInstance(t *testing.T) {
+	d, rec := setupScriptReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, ".claude", "bin", "another-tool"), "#!/bin/sh\n")
+
+	out := assertDiscardKept(t, d, rec, ".claude/bin/another-tool")
+	if strings.Contains(out, setupScriptToolRel) {
+		t.Errorf("the kept line names the delivered file too:\n%s", out)
+	}
+}
+
+// TestWatchDiscard1209_TheReviewDraftGoesWithTheInstanceAndIsNamed: the
+// review's draft at its fixed path is the review flow's output, and the
+// person discarding the review is told it goes: discard removes the
+// instance and names the draft, with --yes too.
+func TestWatchDiscard1209_TheReviewDraftGoesWithTheInstanceAndIsNamed(t *testing.T) {
+	d, rec := setupScriptReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+
+	out, err := runDiscard(t, "github", true, "")
+	if err != nil {
+		t.Fatalf("discard: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "the removal rule kept its instance") {
+		t.Fatalf("the rule kept the instance on the review's draft:\n%s", out)
+	}
+	if !slices.Contains(*d.destroyed, rec.InstancePath) {
+		t.Fatalf("instance wasn't destroyed: %v\n%s", *d.destroyed, out)
+	}
+	want := "niwa watch: removed review draft " + watch.DefaultDraftRelPath + " with the instance of "
+	if !strings.Contains(out, want) {
+		t.Errorf("discard doesn't name the draft it removed (want %q):\n%s", want, out)
+	}
+}
+
+// TestWatchDiscard1209_ADraftBesideOtherWorkStillKeeps: the draft counts as
+// discarded, nothing else does. Another file the session wrote keeps the
+// instance, the kept line names that file alone, and no draft is reported
+// removed.
+func TestWatchDiscard1209_ADraftBesideOtherWorkStillKeeps(t *testing.T) {
+	d, rec := setupScriptReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	writeTestFile(t, filepath.Join(rec.InstancePath, "agent-notes.txt"), "a note\n")
+
+	out := assertDiscardKept(t, d, rec, "agent-notes.txt")
+	if strings.Contains(out, "removed review draft") {
+		t.Errorf("a draft in a kept instance was reported removed:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)); err != nil {
+		t.Errorf("the kept instance lost its draft: %v", err)
+	}
+}
+
+// TestWatchDiscard1209_ADraftDirectoryKeepsTheInstance: only a regular file
+// at the draft's path is the review's draft. A directory there is judged
+// like any other path and keeps the instance.
+func TestWatchDiscard1209_ADraftDirectoryKeepsTheInstance(t *testing.T) {
+	d, rec := setupScriptReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath, "inner.md"), "a note\n")
+
+	assertDiscardKept(t, d, rec, watch.DefaultDraftRelPath)
+}
+
+// TestKeptByRule1209_TheDraftKeepsOutsideDiscard: only discard names the
+// draft to the person, so every other caller of the rule (a pass's prune, a
+// rollback) still keeps an instance on it.
+func TestKeptByRule1209_TheDraftKeepsOutsideDiscard(t *testing.T) {
+	_, rec := setupScriptReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+
+	root := filepath.Dir(rec.InstancePath)
+	var out strings.Builder
+	if !keptByRule(&out, root, rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}) {
+		t.Fatalf("the rule passed an instance holding a draft nobody discarded:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), watch.DefaultDraftRelPath) {
+		t.Errorf("the kept line doesn't name the draft:\n%s", out.String())
+	}
+
+	// The same instance, with the draft named as discarded, passes: the
+	// draft is all that kept it.
+	out.Reset()
+	if keptByRule(&out, root, rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, Discarded: []string{watch.DefaultDraftRelPath}}) {
+		t.Fatalf("the rule kept the instance with its draft discarded:\n%s", out.String())
 	}
 }

@@ -360,19 +360,23 @@ session mapping, and removes a mapped instance only when all three hold:
 - its session is **deleted** by the liveness rule, and
 - the removal rule finds nothing in the unit that exists nowhere else.
 
-Files niwa wrote into the instance don't count as work. That includes the
+Files niwa wrote into the instance don't count as work. That includes every
+file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
-root while niwa provisions it. Right after `niwa dispatch` or the
-session-start hook provisions an instance, before anything else writes there
-and before a session works in it, niwa records the file in the instance's
-managed files with the hash of its bytes. The rule passes the file only while
-it still holds those bytes, so a copy a session changed, or a link put in its
-place, keeps the instance like any other file the session wrote. The same
-record lets a failed dispatch's rollback remove an instance that holds
-nothing else. A later `niwa apply` in the instance keeps the record while the
-file still holds those bytes and never deletes the file; once the file has
-changed, the record goes and the rule keeps the instance on it. If niwa
-can't record the file, it warns that the rule will keep the instance on it.
+root, and whatever the workspace's setup scripts write there. Right after
+`niwa dispatch` or the session-start hook provisions an instance, before
+anything else writes there and before a session works in it, niwa records
+each of those files in the instance's managed files with the hash of its
+bytes, its size and its modification time. The rule passes such a file only
+while it still holds those bytes, so a copy a session changed, a file added
+later, or a link put in a file's place keeps the instance like any other
+file the session wrote. The same record lets a failed dispatch's rollback
+remove an instance that holds nothing else. A later `niwa apply` in the
+instance keeps each record while its file still holds those bytes and never
+deletes the file; once a file has changed, its record goes and the rule
+keeps the instance on it. If niwa can't record every file (the record is
+bounded in time and in file count), it warns that the rule will keep the
+instance on any file left unrecorded.
 
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the

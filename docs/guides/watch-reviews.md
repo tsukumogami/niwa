@@ -515,7 +515,8 @@ $ niwa watch discard --source github --yes
 niwa watch: 2 staged reviews from github, in the order niwa watch staged shows:
   acme/api#12  watch_acme_api_12  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
   acme/api#7   watch_acme_api_7   draft, opened 2026-12-01T08:00:00Z
-niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard; the removal rule kept its instance
+niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard
+niwa watch: removed review draft watch-review-draft.md with the instance of staged review for acme/api#12 (handle watch_acme_api_12)
 niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7): discarded by niwa watch discard
 niwa watch: discarded 2 of 2 staged reviews from github
 ```
@@ -575,23 +576,35 @@ Discard's removal rule leaves out the review's `pr-clone/` as
 PR with no remote, so its commits would always read as unpushed. Every other
 repository and file in the instance is still checked.
 
-Files niwa wrote into the instance don't count as work. That includes the
+Files niwa wrote into the instance don't count as work. That includes every
+file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
-root while niwa provisions it: right after provisioning, before the stage
-writes anything or a session starts, niwa records the file in the
-instance's managed files with the hash of its bytes. The rule passes it only
-while it still holds those bytes, so a copy the session changed, or a link
-put in its place, keeps the instance like any other file the session wrote.
-If niwa can't record the file, it warns that the rule will keep the instance
-on it. Document sessions are provisioned the same way, so the same holds for
+root, and whatever the workspace's setup scripts write there, such as a
+tool they build under `.claude/bin`. Right after provisioning, before the
+stage writes anything or a session starts, niwa records each of those files
+in the instance's managed files with the hash of its bytes, its size and
+its modification time. The rule passes such a file only while it still
+holds those bytes, so a copy the session changed, a file added after
+provisioning, or a link put in a file's place keeps the instance like any
+other file the session wrote. If niwa can't record every file (the record
+is bounded in time and in file count), it warns that the rule will keep the
+instance on any file left unrecorded. Document sessions are provisioned the same way, so the same holds for
 a failed document stage's rollback and for `niwa watch discard --source
 documents`.
+
+The review's draft, `watch-review-draft.md` at the instance root, goes with
+the instance: you asked to discard the review, and the list above names a
+draft that holds anything. Once the instance is removed, discard prints a
+line naming the draft it removed, with `--yes` too. Copy anything you want
+from the draft before you discard. Only a regular file at that exact path
+counts this way, and only in discard: a link or a directory there keeps the
+instance, and a pass that retires a review, or a reap, still keeps an
+instance on its draft.
 
 When niwa's removal rule keeps an instance, the session is already gone, so
 the record is still deleted and the review counts as discarded; the line
 says the rule kept its instance, and the instance waits for the normal
-lifecycle to reap it. A review draft in the instance is enough for the rule
-to keep it, so copy anything you want from the draft before you discard.
+lifecycle to reap it.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again. Once it gets a new head, a pass

@@ -458,9 +458,9 @@ func TestWatchDiscard_KeepsARecordWhoseInstanceAnotherCommandHolds(t *testing.T)
 func TestWatchDiscard_ARuleKeptInstanceStillRemovesTheRecord(t *testing.T) {
 	d := newDiscardEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
 	rec := d.recordFor(t, 1)
-	// A review draft is a file outside every repository, which the removal
+	// A file the session wrote outside every repository, which the removal
 	// rule keeps the instance for.
-	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	writeTestFile(t, filepath.Join(rec.InstancePath, "agent-notes.txt"), keptRestageDraft)
 
 	out, err := runDiscard(t, "github", true, "")
 	if err != nil {

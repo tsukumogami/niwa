@@ -8,111 +8,224 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // ProvisionedLocalSettingsRel is the Claude Code settings file niwa's plugin
 // pre-warm writes at the root of an instance it provisions with
 // workspace-declared plugins: `claude plugin install --scope local` records
-// the plugins' enablement there. The pipeline never writes it; the commands
-// that provision an instance record it in managed_files right after
-// provisioning (RecordProvisionedSettings), with the hash of the bytes the
-// pre-warm left, so the removal rule counts it as niwa's own while it still
-// holds them.
+// the plugins' enablement there. The pipeline never writes it. It is one of
+// the files RecordProvisionedFiles records right after provisioning, and the
+// one an apply carries even from a state written before records were
+// flagged as provisioned.
 const ProvisionedLocalSettingsRel = ".claude/settings.local.json"
 
-// maxProvisionedSettingsBytes bounds the read of the pre-warmed settings
-// file. A larger file is not recorded, so the removal rule keeps the
-// instance on it, as it did before the file was recorded at all.
-const maxProvisionedSettingsBytes = 1 << 20
+// maxProvisionedFileBytes bounds the read of one provisioned file. It is the
+// removal rule's own cap on hashing a managed file, so every file recorded
+// here is one the rule can judge. A larger file is not recorded, and the
+// rule keeps the instance on it, as it did before.
+const maxProvisionedFileBytes = 16 << 20
 
-// RecordProvisionedSettings records the instance-root
-// .claude/settings.local.json as one of the instance's managed files, with
-// the hash of the bytes it holds now (RecordManagedFile). The removal rule
-// then counts the file as niwa's own for as long as it holds those bytes, so
-// a discarded, rolled-back or reaped instance that holds nothing else is
-// removed. A byte changed after this call (an edit by the session, or by a
-// person) makes the hash differ, and the rule keeps the instance on the file
-// as before. A later niwa apply carries the record while the bytes still
-// match and never deletes the file (carryProvisionedSettings).
+// maxProvisionedFiles bounds how many files one provisioning records.
+// Provisioning normally delivers a handful outside the repositories; past
+// the cap the record stops, and the rule keeps the instance on any file left
+// out.
+const maxProvisionedFiles = 4096
+
+// provisionedRecordBound bounds the walk and the hashing of one
+// provisioning's record. A variable so a test can watch it run out. When it
+// runs out, what was recorded stays recorded and the rest is left out, so
+// the rule keeps the instance on what the record never reached.
+var provisionedRecordBound = 20 * time.Second
+
+// RecordProvisionedFiles records, as the instance's own managed files, every
+// file outside the repositories and outside .niwa that provisioning left in
+// the instance: the pre-warmed .claude/settings.local.json, and whatever the
+// workspace's setup scripts wrote at the instance root, such as a tool they
+// build under .claude. Each record holds the hash of the bytes the file holds
+// now, with its size and modification time, and is flagged as provisioned.
+// The removal rule then counts the file as niwa's own for as long as it
+// holds those bytes, so a discarded, rolled-back or reaped instance that
+// holds nothing else is removed. A byte changed after this call (an edit by
+// the session, or by a person) makes the record stop matching, and the rule
+// keeps the instance on the file as before. A later niwa apply carries the
+// records while the bytes still match and never deletes the files
+// (carryProvisionedFiles).
 //
 // It is called right after an instance is provisioned (by watch, dispatch
 // and the session-start hook), before the command writes anything of its
-// own there and before any session works in it, when the only writer the
-// file can have had is niwa's provisioning and its plugin pre-warm. That
-// moment is what makes the bytes niwa's, so it must not be called later. The
-// comparison is by content, not by name: a file of this name written after
-// the call is never recorded, and one niwa recorded and something else then
-// changed stops matching.
+// own there and before any session works in it, when the only writers the
+// instance can have had are niwa's provisioning, its plugin pre-warm and the
+// setup scripts it ran. That moment is what makes the bytes niwa's, so it
+// must not be called later. A file written after the call is never recorded
+// and keeps the instance.
 //
-// No file records nothing. A file that is a link or not a regular file, or
-// one over the size cap, is not recorded and returns no error: the rule keeps
-// the instance on it, which loses nothing. An instance with no state records
-// nothing.
-func RecordProvisionedSettings(instancePath string) error {
-	path := filepath.Join(instancePath, filepath.FromSlash(ProvisionedLocalSettingsRel))
-	data, ok, err := readProvisionedSettings(path)
+// A repository (a directory holding a .git entry) is left to the rule's
+// repository check and not walked. A link, anything that is not a regular
+// file, and a file over the size cap are not recorded. A file a managed
+// entry already records at its current bytes is left as it is; one an entry
+// records at other bytes is recorded anew, since at this moment its bytes
+// are niwa's whatever an earlier state said. An instance with no state
+// records nothing.
+//
+// The walk is bounded by a file count and a time limit. When either runs
+// out, the files recorded so far are saved and the error says the record is
+// incomplete: every file it never reached stays unrecorded, and the rule
+// keeps the instance on it, which loses nothing.
+func RecordProvisionedFiles(instancePath string) error {
+	root, err := filepath.Abs(instancePath)
 	if err != nil {
-		return fmt.Errorf("recording %s: %w", ProvisionedLocalSettingsRel, err)
+		return fmt.Errorf("recording provisioned files: %w", err)
 	}
-	if !ok {
+	state, err := LoadState(root)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	// The file is new to the instance as niwa provisioned it, so it is
-	// recorded as niwa's whatever entry an earlier state held for the path.
-	if err := RecordManagedFile(instancePath, path, nil, false, data); err != nil {
-		return fmt.Errorf("recording %s: %w", ProvisionedLocalSettingsRel, err)
+	if err != nil {
+		return fmt.Errorf("recording provisioned files: %w", err)
+	}
+	at := map[string][]int{}
+	for i, mf := range state.ManagedFiles {
+		p := filepath.Clean(mf.Path)
+		at[p] = append(at[p], i)
+	}
+
+	deadline := time.Now().Add(provisionedRecordBound)
+	recorded, changed := 0, false
+	var stopped error
+	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			// An entry the walk can't read is left unrecorded; the rule
+			// judges it on its own walk.
+			if d != nil && d.IsDir() && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if time.Now().After(deadline) {
+			stopped = fmt.Errorf("the walk ran past %s", provisionedRecordBound)
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if path == root {
+				return nil
+			}
+			if filepath.Dir(path) == root && d.Name() == StateDir {
+				return filepath.SkipDir
+			}
+			if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		if recorded >= maxProvisionedFiles {
+			stopped = fmt.Errorf("more than %d files are outside the repositories", maxProvisionedFiles)
+			return filepath.SkipAll
+		}
+		data, st, ok, err := readProvisionedFile(path)
+		if err != nil || !ok {
+			return nil
+		}
+		hash := HashBytes(data)
+		idx := at[path]
+		if len(idx) > 0 && allHash(state.ManagedFiles, idx, hash) {
+			return nil
+		}
+		now := time.Now()
+		for _, i := range idx {
+			state.ManagedFiles[i].ContentHash = hash
+			state.ManagedFiles[i].Generated = now
+			state.ManagedFiles[i].Provisioned = true
+			state.ManagedFiles[i].Stat = st
+		}
+		if len(idx) == 0 {
+			state.ManagedFiles = append(state.ManagedFiles, ManagedFile{Path: path, ContentHash: hash, Generated: now, Provisioned: true, Stat: st})
+		}
+		recorded++
+		changed = true
+		return nil
+	})
+	if changed {
+		if err := SaveState(root, state); err != nil {
+			return fmt.Errorf("recording provisioned files: %w", err)
+		}
+	}
+	if walkErr != nil {
+		return fmt.Errorf("recording provisioned files: %w", walkErr)
+	}
+	if stopped != nil {
+		return fmt.Errorf("recording provisioned files: stopped after %d: %w", recorded, stopped)
 	}
 	return nil
 }
 
-// readProvisionedSettings reads the file at path without following a link
+// allHash reports whether every managed entry at idx holds hash.
+func allHash(files []ManagedFile, idx []int, hash string) bool {
+	for _, i := range idx {
+		if files[i].ContentHash != hash {
+			return false
+		}
+	}
+	return true
+}
+
+// readProvisionedFile reads the file at path without following a link
 // there. It opens the path once, refusing a link at the last component, and
 // checks and reads that one descriptor, so what it returns is the content of
 // the regular file the open found, never of a link's target swapped in after
-// a check by name. ok is false, with no error, when the file is absent, is a
-// link, is not a regular file, or is over maxProvisionedSettingsBytes.
-func readProvisionedSettings(path string) (data []byte, ok bool, err error) {
+// a check by name, with that descriptor's size and modification time. ok is
+// false, with no error, when the file is absent, is a link, is not a regular
+// file, or is over maxProvisionedFileBytes.
+func readProvisionedFile(path string) (data []byte, st *FileStat, ok bool, err error) {
 	// O_NONBLOCK keeps the open from waiting on a FIFO put at the path; the
 	// regular-file check below then refuses it.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxProvisionedSettingsBytes {
-		return nil, false, nil
+	if !info.Mode().IsRegular() || info.Size() > maxProvisionedFileBytes {
+		return nil, nil, false, nil
 	}
-	data, err = io.ReadAll(io.LimitReader(f, maxProvisionedSettingsBytes+1))
+	data, err = io.ReadAll(io.LimitReader(f, maxProvisionedFileBytes+1))
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	if len(data) > maxProvisionedSettingsBytes {
-		return nil, false, nil
+	if int64(len(data)) != info.Size() {
+		// The file changed while it was read: nothing here can vouch for
+		// its bytes.
+		return nil, nil, false, nil
 	}
-	return data, true, nil
+	return data, &FileStat{Size: info.Size(), MtimeNS: info.ModTime().UnixNano()}, true, nil
 }
 
-// carryProvisionedSettings keeps the provisioning record of the instance-root
-// .claude/settings.local.json through an apply. The pipeline doesn't produce
-// that file, so without this cleanRemovedFiles would delete it, right after
-// the apply's own pre-warm wrote it again, and the record would be lost.
+// carryProvisionedFiles keeps the provisioning records through an apply. The
+// pipeline doesn't produce those files, so without this cleanRemovedFiles
+// would delete them (the settings file right after the apply's own pre-warm
+// wrote it again) and the records would be lost.
 //
-// The file itself is never deleted: its path joins result.exemptPaths. The
-// record is carried into result.managedFiles, with the hash provisioning
-// recorded, only while the file is still a regular file holding those bytes.
-// A file changed since (by a session, a person, or a pre-warm that enabled a
-// new plugin) or replaced by a link loses the record, and the removal rule
-// keeps the instance on it, as it did before the file was recorded at all.
-// The apply never records the file anew: only the moment right after
-// provisioning makes its bytes niwa's.
-func carryProvisionedSettings(instanceRoot string, existing *InstanceState, result *pipelineResult) {
+// A record is carried when it is flagged as provisioned, or when it names
+// the instance-root .claude/settings.local.json, which states written before
+// the flag recorded without it. A path the pipeline produced this run is the
+// pipeline's and is left to it. The file itself is never deleted: its path
+// joins result.exemptPaths. The record is carried into result.managedFiles,
+// with the hash provisioning recorded, only while the file is still a
+// regular file holding those bytes. A file changed since (by a session, a
+// person, a setup script that ran again, or a pre-warm that enabled a new
+// plugin) or replaced by a link loses the record, and the removal rule keeps
+// the instance on it. The apply never records a file anew: only the moment
+// right after provisioning makes its bytes niwa's.
+func carryProvisionedFiles(instanceRoot string, existing *InstanceState, result *pipelineResult) {
 	if existing == nil {
 		return
 	}
@@ -120,31 +233,45 @@ func carryProvisionedSettings(instanceRoot string, existing *InstanceState, resu
 	if err != nil {
 		return
 	}
-	path := filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel))
+	settings := filepath.Join(root, filepath.FromSlash(ProvisionedLocalSettingsRel))
+	produced := map[string]bool{}
 	for _, mf := range result.managedFiles {
-		if filepath.Clean(mf.Path) == path {
-			return
-		}
+		produced[filepath.Clean(mf.Path)] = true
 	}
+	carried := map[string]bool{}
 	for _, mf := range existing.ManagedFiles {
-		if filepath.Clean(mf.Path) != path {
+		path := filepath.Clean(mf.Path)
+		if !mf.Provisioned && path != settings {
 			continue
 		}
+		if produced[path] || carried[path] {
+			continue
+		}
+		carried[path] = true
 		result.exemptPaths = append(result.exemptPaths, mf.Path)
-		if provisionedSettingsUnchanged(path, mf.ContentHash) {
+		if st, ok := provisionedFileUnchanged(path, mf.ContentHash); ok {
+			// The bytes are the ones provisioning recorded, so the size and
+			// time they are read at now go with them: a file written again
+			// with the same bytes keeps passing the rule's first look.
+			if mf.Stat != nil {
+				mf.Stat = st
+			}
 			result.managedFiles = append(result.managedFiles, mf)
 		}
-		return
 	}
 }
 
-// provisionedSettingsUnchanged reports whether path is a regular file, not a
+// provisionedFileUnchanged reports whether path is a regular file, not a
 // link, whose content hashes to want. The file is opened once, without
 // following a link, and the hash is of the bytes read from that open
-// descriptor (readProvisionedSettings), so a link swapped in for the file
-// is never hashed in its place. A file over the record cap can't hold
-// recorded bytes and reports false.
-func provisionedSettingsUnchanged(path, want string) bool {
-	data, ok, err := readProvisionedSettings(path)
-	return err == nil && ok && HashBytes(data) == want
+// descriptor (readProvisionedFile), so a link swapped in for the file is
+// never hashed in its place. A file over the record cap can't hold recorded
+// bytes and reports false. It returns the size and time the bytes were read
+// at.
+func provisionedFileUnchanged(path, want string) (*FileStat, bool) {
+	data, st, ok, err := readProvisionedFile(path)
+	if err != nil || !ok || HashBytes(data) != want {
+		return nil, false
+	}
+	return st, true
 }

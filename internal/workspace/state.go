@@ -348,6 +348,23 @@ type ManagedFile struct {
 	SourceFingerprint string        `json:"source_fingerprint,omitempty"`
 	Sources           []SourceEntry `json:"sources,omitempty"`
 	Generated         time.Time     `json:"generated"`
+	// Provisioned marks a file recorded right after the instance was
+	// provisioned (RecordProvisionedFiles), not one the apply pipeline
+	// produces: an apply carries its record while the file still holds the
+	// recorded bytes, and never deletes the file.
+	Provisioned bool `json:"provisioned,omitempty"`
+	// Stat is the file's size and modification time as they were when its
+	// hash was recorded, or nil. The removal rule compares them first and
+	// hashes the file only when both still match, so a changed file is
+	// told apart without reading it.
+	Stat *FileStat `json:"stat,omitempty"`
+}
+
+// FileStat is a managed file's size and modification time, in nanoseconds
+// since the Unix epoch, as recorded with its hash.
+type FileStat struct {
+	Size    int64 `json:"size"`
+	MtimeNS int64 `json:"mtime_ns"`
 }
 
 // SourceEntry describes one input that contributed to a materialized

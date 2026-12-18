@@ -122,6 +122,12 @@ func (s *evalState) generated(instance string) func(rel string) bool {
 		if !ok {
 			return false
 		}
+		if mf.stat != nil && !statMatches(filepath.Join(mf.base, filepath.FromSlash(mf.rel)), *mf.stat) {
+			// The size or the time differs from the record's, so the bytes
+			// can't be the ones recorded: not generated, without reading
+			// the file.
+			return false
+		}
 		b, err := s.readManagedFile(mf)
 		if err != nil {
 			m.refuse(key, err)
@@ -252,10 +258,28 @@ func (m *managedRead) refuse(rel string, err error) {
 const instanceStateRecord = "instance.json"
 
 // managedFile is one managed_files entry that ResolveRecorded accepted: the
-// hash niwa recorded, the instance path it was resolved under, and its path
-// relative to that, slash separated.
+// hash niwa recorded, the instance path it was resolved under, its path
+// relative to that, slash separated, and the size and time recorded with the
+// hash, when there are any.
 type managedFile struct {
 	hash, base, rel string
+	stat            *managedStat
+}
+
+// managedStat is the size and modification time, in nanoseconds since the
+// Unix epoch, recorded with a managed file's hash.
+type managedStat struct {
+	Size    int64 `json:"size"`
+	MtimeNS int64 `json:"mtime_ns"`
+}
+
+// statMatches reports whether the file at p, not following a link there,
+// has the size and modification time st records. A match only lets the
+// hash be read; it never makes a file generated on its own, since a time can
+// be set by hand.
+func statMatches(p string, st managedStat) bool {
+	info, err := os.Lstat(p)
+	return err == nil && info.Mode().IsRegular() && info.Size() == st.Size && info.ModTime().UnixNano() == st.MtimeNS
 }
 
 // managedRead is what one evaluation read of managed_files: each entry
@@ -315,8 +339,9 @@ func (s *evalState) readManaged(instance string) *managedRead {
 	out := m.files
 	var st struct {
 		ManagedFiles []struct {
-			Path string `json:"path"`
-			Hash string `json:"hash"`
+			Path string       `json:"path"`
+			Hash string       `json:"hash"`
+			Stat *managedStat `json:"stat"`
 		} `json:"managed_files"`
 	}
 	if json.Unmarshal(b, &st) != nil {
@@ -348,7 +373,7 @@ func (s *evalState) readManaged(instance string) *managedRead {
 		}
 		// The hash is read later, from a descriptor for base, not through
 		// the path ResolveRecorded checked: see readManagedFile.
-		out[rel] = managedFile{hash: mf.Hash, base: base, rel: strings.TrimSuffix(rel, "/")}
+		out[rel] = managedFile{hash: mf.Hash, base: base, rel: strings.TrimSuffix(rel, "/"), stat: mf.Stat}
 	}
 	return m
 }
@@ -378,6 +403,10 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
+	discarded := map[string]bool{}
+	for _, d := range u.Discarded {
+		discarded[path.Clean(d)] = true
+	}
 	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
 	// A non-nil list, even an empty one, marks a hand caller that judged the
@@ -529,6 +558,10 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			return nil
 		}
 		switch {
+		case discarded[slash] && d.Type().IsRegular():
+			// A file the person asked to discard by name. A link at the
+			// path is not d.Type().IsRegular() and falls through.
+			s.classes.add(slash, ClassDisposable, "")
 		case matchAny(pats, slash, false):
 			s.classes.add(slash, ClassDisposable, "")
 		case gen(slash):
