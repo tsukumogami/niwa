@@ -297,8 +297,16 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   a prompt, such as the out-of-instance write (AC22a), is raised as a
   need addressed to the person that the session waits on until the
   person settles it, of the kind those requirements give a permission
-  prompt, under the review's koto session; the step isn't declined. With the
-  rule off, the prompt is handled as it is today (AC50). The session
+  prompt, under the review's koto session; the step isn't declined. Under
+  the hard-deny posture, which denies the out-of-instance write without a
+  prompt, the rule changes nothing for a review, as for any auto session:
+  the step is denied and no need is raised. With the
+  rule off, the prompt is handled as it is today (AC50). Discarding a
+  review (R22) also withdraws any such prompt need still open under its
+  koto session, and removes that need's wait, in the same order and with
+  the same failure handling R22 and R37 give a `review` need, so a
+  prompt need koto won't withdraw keeps the review just as an open
+  `review` need does. The session
   watcher never acts on a review session: it doesn't stop, wake, retask or
   answer one, or write a marker for it, because its scope is sessions
   `niwa dispatch` starts and R39 keeps review sessions out of that scope.
@@ -385,7 +393,8 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   work, since it never asks Claude Code to discard unpushed work. Only when
   every check passes does it withdraw each `review` need koto lists as open
   for the review (two after a replacement left part-way, R18; a settled
-  need is left as settled). Only once koto lists none open does it record
+  need is left as settled), and each permission-prompt need open under the
+  review's koto session (R40). Only once koto lists none open does it record
   the pull request as handled at the head the last pass recorded for it,
   so the next pass doesn't stage it again, and then remove each of the
   review's waits that's still unsignalled (a signalled wait stays in
@@ -975,7 +984,13 @@ same for the needs read, and returns what the test gives it.
   Pre-release check: with the rule switched on, the same pass writes the
   same rule settings for a review session as for a dispatched auto session
   under the same posture, and no setting niwa writes for a review names its
-  role. In both the live run and the pre-release check, with `niwa observe run` running and its acting side
+  role. Under the hard-deny posture with the rule on, the same attempt is
+  denied with no prompt and koto lists no need for it, for the review as
+  for the dispatched session. With a prompt need open for a review,
+  `niwa watch discard <handle> --yes` leaves koto listing no open need
+  and no unsignalled wait under the review's koto session; with the
+  stand-in `koto` refusing that need's withdrawal, the review is kept
+  whole, as in AC30. In both the live run and the pre-release check, with `niwa observe run` running and its acting side
   armed (`niwa observe arm`), the session watcher's marker directory holds
   no marker for the review's session, its log has no line naming that
   session, and the session isn't stopped, woken or retasked.
@@ -1016,9 +1031,12 @@ this document doesn't decide it.
    asks of bunki is proposed to bunki's own plan: the role label, the role
    filter and the Integrations button (R26, R27, R31), which that plan
    today has no place for, since its role tags cover only who coordinates
-   a session; and the review row and draft view (R29), follow-up and
-   discard from bunki (R30), and the list that reads only records, which
-   the first Known Limitation waits on. If bunki declines any of them, this
+   a session; the needs count that ignores the filter (R28), the review
+   row and draft view (R29), follow-up and discard from bunki (R30),
+   reading everything from niwa and koto commands (R32), bunki's behaviour
+   against a niwa without this feature (AC43, resting on R34's additive
+   output), and the list that reads only records, which the first Known
+   Limitation waits on. If bunki declines any of them, this
    feature can't close on its niwa half alone, because every capability is
    to be met from bunki and from a command. The niwa half is built and
    usable either way. The choice between taking them and an exception to
