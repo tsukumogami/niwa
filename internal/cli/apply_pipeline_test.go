@@ -2,12 +2,12 @@ package cli
 
 import (
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -24,16 +24,19 @@ var applyPipelineSinks = map[string]bool{"NewApplier": true, "ReconcileAndReload
 
 const workspacePkgPath = "github.com/tsukumogami/niwa/internal/workspace"
 
-// pipelineGraph is a call and reference graph of the cli package, built
-// from type information. A node is a cli package-level function, variable
-// or method. A node's edges are every such object its body, initializer or
-// any value assigned to it refers to, calls or not, so passing a function
-// as a value counts. A call through an interface method reaches every cli
-// method of that name whose type implements the interface. Counting every
-// reference as a call can only say a command reaches the pipeline when it
-// doesn't, never the other way round. A call into another package isn't
-// followed; TestApplyPipelineSinksCalledOnlyFromCLI keeps the sinks out of
-// every other package.
+// pipelineGraph is a call and reference graph of one package, built from
+// type information. A node is a package-level function, variable or method,
+// or a field of a struct type the package declares. A node's edges are
+// every such object its body, initializer or any value assigned to it
+// refers to, calls or not, so passing a function as a value counts. A call
+// through an interface method reaches every method of that name in the
+// package whose type implements the interface. Counting every reference as
+// a call can only say a command reaches the pipeline when it doesn't, never
+// the other way round. Inside the workspace package the same graph finds
+// the functions that reach a sink (workspaceReachers), and the cli walk
+// counts a use of one as a use of the sink. Calls into any other package
+// aren't followed; TestApplyPipelineSinksCalledOnlyFromCLI keeps the sinks
+// and the reachers out of every other package.
 type pipelineGraph struct {
 	info     *types.Info
 	pkg      *types.Package
@@ -93,20 +96,38 @@ func newPipelineGraph(t *testing.T, fset *token.FileSet, files []*ast.File, pkgP
 		}
 	}
 	// A value assigned to a package-level variable anywhere (a hook swapped
-	// in an init, say) is part of what calling the variable runs.
+	// in an init, say) is part of what calling the variable runs. A struct
+	// field of a type declared in the package is a node too: every value
+	// assigned to it (x.f = v) or given for it in a literal (T{f: v}) is part
+	// of what calling the field runs, whichever value of the type holds it.
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
-			as, ok := n.(*ast.AssignStmt)
-			if !ok || len(as.Lhs) != len(as.Rhs) {
-				return true
-			}
-			for i, lhs := range as.Lhs {
-				id, ok := lhs.(*ast.Ident)
-				if !ok {
-					continue
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if len(n.Lhs) != len(n.Rhs) {
+					return true
 				}
-				if v, ok := info.Uses[id].(*types.Var); ok && v.Parent() == pkg.Scope() && !isCommandLit(as.Rhs[i]) {
-					g.bodies[v] = append(g.bodies[v], as.Rhs[i])
+				for i, lhs := range n.Lhs {
+					var v *types.Var
+					switch l := lhs.(type) {
+					case *ast.Ident:
+						if u, ok := info.Uses[l].(*types.Var); ok && u.Parent() == pkg.Scope() {
+							v = u
+						}
+					case *ast.SelectorExpr:
+						if u, ok := info.Uses[l.Sel].(*types.Var); ok && u.IsField() && u.Pkg() == pkg {
+							v = u
+						}
+					}
+					if v != nil && !isCommandLit(n.Rhs[i]) {
+						g.bodies[v] = append(g.bodies[v], n.Rhs[i])
+					}
+				}
+			case *ast.KeyValueExpr:
+				if k, ok := n.Key.(*ast.Ident); ok {
+					if v, ok := info.Uses[k].(*types.Var); ok && v.IsField() && v.Pkg() == pkg {
+						g.bodies[v] = append(g.bodies[v], n.Value)
+					}
 				}
 			}
 			return true
@@ -131,12 +152,13 @@ func isCommandLit(e ast.Expr) bool {
 }
 
 // targets returns the nodes a use of obj can run: obj itself when it is a
-// cli function, method or package-level variable, and for an interface
-// method every cli method of that name whose type implements the interface.
+// function, method, package-level variable or struct field of the package,
+// and for an interface method every method of that name in the package whose
+// type implements the interface.
 func (g *pipelineGraph) targets(obj types.Object) []types.Object {
 	switch o := obj.(type) {
 	case *types.Var:
-		if o.Pkg() == g.pkg && o.Parent() == g.pkg.Scope() {
+		if o.Pkg() == g.pkg && (o.Parent() == g.pkg.Scope() || o.IsField()) {
 			return []types.Object{o}
 		}
 	case *types.Func:
@@ -164,9 +186,15 @@ func (g *pipelineGraph) targets(obj types.Object) []types.Object {
 	return nil
 }
 
+// isSink reports whether obj is a pipeline entry point, or a workspace
+// function or method that reaches one inside the workspace package.
 func (g *pipelineGraph) isSink(obj types.Object) bool {
 	fn, ok := obj.(*types.Func)
-	return ok && fn.Pkg() != nil && fn.Pkg().Path() == workspacePkgPath && applyPipelineSinks[fn.Name()]
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != workspacePkgPath {
+		return false
+	}
+	isFunc := fn.Type().(*types.Signature).Recv() == nil
+	return isFunc && applyPipelineSinks[fn.Name()] || g.reachers[fn.FullName()]
 }
 
 // reachesNode reports whether n refers to a pipeline sink directly or
@@ -252,18 +280,20 @@ func (g *pipelineGraph) path(first string) string {
 	return strings.Join(out, " -> ")
 }
 
-// parseGoFiles parses the non-test Go files directly in dir.
+// parseGoFiles parses the non-test Go files directly in dir that a build
+// for this platform compiles, or none when dir holds no package.
 func parseGoFiles(t *testing.T, fset *token.FileSet, dir string) []*ast.File {
 	t.Helper()
-	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	bp, err := build.ImportDir(dir, 0)
 	if err != nil {
+		if _, none := err.(*build.NoGoError); none {
+			return nil
+		}
 		t.Fatal(err)
 	}
 	var files []*ast.File
-	for _, name := range names {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
+	for _, base := range bp.GoFiles {
+		name := filepath.Join(dir, base)
 		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatal(err)
@@ -325,32 +355,35 @@ func TestApplyPipelineReachersAreAnnotated(t *testing.T) {
 // can reach a sink, as "<use> (<file>:<line>)", and those of them that lack
 // the pipeline annotation, with the path to the sink.
 func pipelineCommands(fset *token.FileSet, files []*ast.File, g *pipelineGraph) (reaching, missing []string) {
+	later := commandAssignments(files, g.info)
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			cl, ok := n.(*ast.CompositeLit)
 			if !ok || !isCommandLit(cl) {
 				return true
 			}
-			runs, annotated, via := false, false, ""
+			fields := later[cl]
 			for _, elt := range cl.Elts {
 				kv, ok := elt.(*ast.KeyValueExpr)
 				if !ok {
 					continue
 				}
-				k, ok := kv.Key.(*ast.Ident)
-				if !ok {
-					continue
+				if k, ok := kv.Key.(*ast.Ident); ok {
+					fields = append(fields, commandField{k.Name, kv.Value})
 				}
+			}
+			runs, annotated, via := false, false, ""
+			for _, fl := range fields {
 				switch {
-				case k.Name == "Annotations":
-					ast.Inspect(kv.Value, func(x ast.Node) bool {
+				case fl.name == "Annotations":
+					ast.Inspect(fl.value, func(x ast.Node) bool {
 						if id, ok := x.(*ast.Ident); ok && id.Name == "applyPipelineAnnotation" {
 							annotated = true
 						}
 						return true
 					})
-				case strings.HasSuffix(k.Name, "Run") || strings.HasSuffix(k.Name, "RunE"):
-					if ok, first := g.reachesNode(kv.Value); ok && !runs {
+				case strings.HasSuffix(fl.name, "Run") || strings.HasSuffix(fl.name, "RunE"):
+					if ok, first := g.reachesNode(fl.value); ok && !runs {
 						runs, via = true, first
 					}
 				}
@@ -370,61 +403,90 @@ func pipelineCommands(fset *token.FileSet, files []*ast.File, g *pipelineGraph) 
 	return reaching, missing
 }
 
-// workspaceReachers returns the functions and methods of the workspace
-// package, parsed in files, that reach a sink, by types.Func.FullName.
-func workspaceReachers(t *testing.T, fset *token.FileSet, files []*ast.File) map[string]bool {
-	t.Helper()
-	return map[string]bool{}
+// commandField is one field a command literal sets, in the literal or later.
+type commandField struct {
+	name  string
+	value ast.Node
 }
 
-// The walk above follows calls inside the cli package and, through the
-// workspace reachers, inside the workspace package. No other package uses
-// the pipeline entry points or a workspace function that reaches them, so
-// no command reaches them through another package; this fails when one
-// starts to.
-func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
-	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		dir := filepath.Dir(path)
-		if dir == "." || dir == filepath.Join("..", "cli") || dir == filepath.Join("..", "workspace") {
-			return nil
-		}
-		src, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		for _, use := range sinkUses(t, nil, "", []*ast.File{f}, nil) {
-			t.Errorf("%s uses %s; the annotation walk only follows calls inside internal/cli and internal/workspace", path, use)
-		}
+// commandLit returns the cobra.Command literal e is, or is the address of.
+func commandLit(e ast.Expr) *ast.CompositeLit {
+	if !isCommandLit(e) {
 		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
+	if u, ok := e.(*ast.UnaryExpr); ok {
+		e = u.X
+	}
+	return e.(*ast.CompositeLit)
 }
 
-// sinkUses type-checks files as the package at pkgPath and returns every
-// use of a pipeline sink or of a workspace reacher in them, by name.
-func sinkUses(t *testing.T, fset *token.FileSet, pkgPath string, files []*ast.File, reachers map[string]bool) []string {
-	t.Helper()
-	var out []string
+// commandAssignments finds the fields set on a command after its literal:
+// cmd.RunE = ..., cmd.Annotations = ... and cmd.Annotations[k] = ..., where
+// cmd is a package variable or a local holding the literal. An index
+// assignment is recorded as an Annotations field holding the key.
+func commandAssignments(files []*ast.File, info *types.Info) map[*ast.CompositeLit][]commandField {
+	holds := map[types.Object]*ast.CompositeLit{}
+	hold := func(id *ast.Ident, e ast.Expr) {
+		cl := commandLit(e)
+		if cl == nil {
+			return
+		}
+		if obj := info.Defs[id]; obj != nil {
+			holds[obj] = cl
+		} else if obj := info.Uses[id]; obj != nil {
+			holds[obj] = cl
+		}
+	}
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || !applyPipelineSinks[sel.Sel.Name] {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				for i, id := range n.Names {
+					if i < len(n.Values) {
+						hold(id, n.Values[i])
+					}
+				}
+			case *ast.AssignStmt:
+				if len(n.Lhs) == len(n.Rhs) {
+					for i, lhs := range n.Lhs {
+						if id, ok := lhs.(*ast.Ident); ok {
+							hold(id, n.Rhs[i])
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	// cmd.F, returning the literal cmd holds.
+	field := func(e ast.Expr) (*ast.CompositeLit, string) {
+		sel, ok := e.(*ast.SelectorExpr)
+		if !ok {
+			return nil, ""
+		}
+		x, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return nil, ""
+		}
+		return holds[info.Uses[x]], sel.Sel.Name
+	}
+	out := map[*ast.CompositeLit][]commandField{}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			as, ok := n.(*ast.AssignStmt)
+			if !ok || len(as.Lhs) != len(as.Rhs) {
 				return true
 			}
-			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "workspace" {
-				out = append(out, "workspace."+sel.Sel.Name)
+			for i, lhs := range as.Lhs {
+				if ix, ok := lhs.(*ast.IndexExpr); ok {
+					if cl, name := field(ix.X); cl != nil && name == "Annotations" {
+						out[cl] = append(out[cl], commandField{name, ix.Index})
+					}
+					continue
+				}
+				if cl, name := field(lhs); cl != nil {
+					out[cl] = append(out[cl], commandField{name, as.Rhs[i]})
+				}
 			}
 			return true
 		})
@@ -432,10 +494,126 @@ func sinkUses(t *testing.T, fset *token.FileSet, pkgPath string, files []*ast.Fi
 	return out
 }
 
+// workspaceReachers returns the functions and methods of the workspace
+// package, parsed in files, that reach a sink, by types.Func.FullName; the
+// sinks are among them.
+func workspaceReachers(t *testing.T, fset *token.FileSet, files []*ast.File) map[string]bool {
+	t.Helper()
+	g := newPipelineGraph(t, fset, files, workspacePkgPath, nil)
+	out := map[string]bool{}
+	for obj := range g.bodies {
+		fn, ok := obj.(*types.Func)
+		if !ok {
+			continue
+		}
+		if g.isSink(fn) || g.reaches(fn, map[types.Object]bool{}) {
+			out[fn.FullName()] = true
+		}
+	}
+	return out
+}
+
+// The walk above follows calls inside the cli package and, through the
+// workspace reachers, inside the workspace package. No other package uses
+// the pipeline entry points or a workspace function that reaches them, so
+// no command reaches them through another package; this fails when one
+// starts to. Each package is type-checked, so an aliased or dot import is
+// seen as the workspace package it is.
+func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
+	fset := token.NewFileSet()
+	reachers := workspaceReachers(t, fset, parseGoFiles(t, fset, filepath.Join("..", "workspace")))
+	moduleRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, root := range []string{"..", filepath.Join("..", "..", "cmd")} {
+		err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !d.IsDir() {
+				return nil
+			}
+			if d.Name() == "testdata" {
+				return filepath.SkipDir
+			}
+			if dir == "." || dir == filepath.Join("..", "cli") || dir == filepath.Join("..", "workspace") {
+				return nil
+			}
+			files := parseGoFiles(t, fset, dir)
+			if len(files) == 0 {
+				return nil
+			}
+			abs, err := filepath.Abs(dir)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(moduleRoot, abs)
+			if err != nil {
+				return err
+			}
+			pkgPath := "github.com/tsukumogami/niwa/" + filepath.ToSlash(rel)
+			checked++
+			for _, use := range sinkUses(t, fset, pkgPath, files, reachers) {
+				t.Errorf("%s uses %s; the annotation walk only follows calls inside internal/cli and internal/workspace", pkgPath, use)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The tree holds dozens of packages; a walk that finds a handful has
+	// stopped looking.
+	if checked < 40 {
+		t.Errorf("type-checked %d packages, want every package under internal/ and cmd/", checked)
+	}
+}
+
+// sourceImporters keeps one source importer per file set, so the packages
+// the companion check type-checks share their dependencies' checks.
+var sourceImporters = map[*token.FileSet]types.Importer{}
+
+// sinkUses type-checks files as the package at pkgPath and returns every
+// use of a pipeline sink or of a workspace reacher in them, by name, sorted.
+func sinkUses(t *testing.T, fset *token.FileSet, pkgPath string, files []*ast.File, reachers map[string]bool) []string {
+	t.Helper()
+	imp := sourceImporters[fset]
+	if imp == nil {
+		imp = importer.ForCompiler(fset, "source", nil)
+		sourceImporters[fset] = imp
+	}
+	info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+	conf := types.Config{Importer: imp}
+	if _, err := conf.Check(pkgPath, fset, files, info); err != nil {
+		t.Fatalf("type-checking %s: %v", pkgPath, err)
+	}
+	g := &pipelineGraph{reachers: reachers}
+	var out []string
+	for _, obj := range info.Uses {
+		if g.isSink(obj) {
+			out = append(out, "workspace."+obj.Name())
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // unannotatedBuiltins returns the names on the built-in pipeline list that
 // no annotated command is called.
 func unannotatedBuiltins(builtins, annotated []string) []string {
-	return nil
+	have := map[string]bool{}
+	for _, n := range annotated {
+		have[n] = true
+	}
+	var out []string
+	for _, n := range builtins {
+		if !have[n] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // Every name on config's built-in pipeline list is an annotated command, so

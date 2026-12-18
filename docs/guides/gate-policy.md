@@ -251,7 +251,12 @@ four apply commands, since each can provision an instance. The check reads an
 annotation on niwa's own commands. A test type-checks the cli package, walks
 what each command's run calls, and fails when a command that can reach the
 pipeline's entry points lacks the annotation, so a new command can't slip
-past it. The check matches the command's name as any word after `niwa`, so it
+past it. The walk follows functions kept in struct fields, a run assigned
+after the command is declared, and workspace functions that call the entry
+points themselves. A second test type-checks every other package and fails
+when one uses an entry point, under any import name, and a third fails when
+the built-in list above names a command that doesn't carry the annotation.
+The check matches the command's name as any word after `niwa`, so it
 also drops an entry that only mentions one of those words; that errs on the
 side of asking.
 
