@@ -397,8 +397,10 @@ commit, body and comments that digest covers. A record pointing at a
 review the person posted by hand has no such attempt, so it can't earn a
 settlement; anything short of that refuses with `already-posted`. A run that finds
 an open sending attempt recovers first: it lists the pull request's
-reviews and matches on account, commit, exact body and comments. Recovery
-never resends; a resend needs a new approval. When recovery finds the
+reviews and matches on account, commit, exact body and comments, taken
+from the captured draft's own bytes in `review-drafts/` (and only when
+their digest equals the attempt's digest), never from the attempt record
+alone. Recovery never resends; a resend needs a new approval. When recovery finds the
 review, it records `posted` as a normal send would. When it finds none, it
 closes the attempt as `failed` with `sent: unknown` and the draft stays
 captured, so a new `send` (with a new approval) can post it. A Continue on
@@ -794,10 +796,12 @@ reads niwa's stores, never the instance.
   `reviewed_commit`. The staged record gains `DraftEpochSHA` and, when the
   workspace configures a settle command, the review need's reference.
   Continue moves the old draft into the host store before it moves
-  `DispatchedSHA`. Launching a review applies the forge-credential fence
-  (environment blanking, read denies, read guard) on every review and
-  records any gap where the fence can't be shown to hold; it never
-  refuses a review for that.
+  `DispatchedSHA`. Every review launch (fresh stage, continuation, wake)
+  runs the gap checks and writes the stamped fence check; it never
+  refuses a review for a gap. The forge-credential fence itself
+  (environment blanking, read denies, read guard on the person's
+  credentials) applies to every review launch only once the owner accepts
+  the narrowing (Phase 2's second step).
 - **Draft store** (`internal/reviewdraft`, a new package, with the
   directory in `internal/hostdir`). Schema, strict read, hardened capture
   from the instance, the canonical encoding and digest, and the captured,
@@ -1047,7 +1051,7 @@ Deliverables:
 check with the sandbox rule in the ancestor walk, the
 GitHub write calls and `niwa watch review send`. The two land together
 because `send` is the only writer of the post record. Until posting is
-switched on, `send` runs the gate, the preview, the code and the head
+switched on, `send` runs every step of Data Flow step 5, in that order, up to the head
 check, then records the attempt as refused with `posting-off` and
 posts nothing, so bunki's reading path is tested against real records.
 A live check against GitHub (#1204) settles the undocumented behaviours Decision
@@ -1127,11 +1131,11 @@ post.
 | It reads a forge token and tucks it into the text. | With the narrowing accepted, forge tokens are fenced out of its environment, files and sockets (Decision 3); without it, any exposed token is a gap and the send refuses `fence-unavailable`. Either way the send refuses a text holding the resolved token, its encodings or a GitHub token prefix. |
 | It writes into niwa's stores or plants an approval. | guard-fs refuses `~/.niwa/**` in every posture, the stanza denies it, and nothing stored reads as an approval: the approval exists only inside the send process. |
 | An uncontained agent runs `send` the ordinary way (a tool call, a hook, a timer). | Refused when any ancestor is an agent or there's no controlling terminal. The refusal is recorded with the caller's attribution. This is a filter, not a proof: see the residual risk below. |
-| A program named `gh` earlier on `PATH` answers the token lookup. | The `gh auth token` fallback runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
+| A program named `gh` earlier on `PATH` answers the token lookup. | The `gh auth token` fallback runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance, with `GH_HOST` and `GH_CONFIG_DIR` removed from its environment and `--hostname github.com` passed. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
 | An uncontained agent settles the review need itself, or plants a post record. | The send never reads the settlement as an approval. A forged settlement shows in the preview and doesn't block. A planted record can't cause a post. A settlement-only run settles only when the post record holds a `posted` attempt whose digest equals the consumed draft's digest, and the review re-read on GitHub by that attempt's id matches the account, commit, body and comments the digest covers. A planted "settlement owed" record pointing at a review that doesn't exist, or at one the person posted by hand, can't earn a settlement. The stores sit under the read and write denies, so a contained session can't plant one. An uncontained same-user agent can write `~/.niwa/` without leaving its process tree; to earn a settlement it would still need a real review on GitHub whose text matches a digest it wrote, which it can only get by posting itself (with `gh` or by passing the gate), so this falls inside the uncontained-agent residual below. |
 | An uncontained agent edits the captured draft between open and send. | The terminal preview shows the store's current bytes, and those are what's sent; bunki's `--expect` refuses a mismatch. |
 | The author pushes after the draft was read. | The head is re-read just before the POST and must equal the captured commit; the refusal names the new commit. |
-| A variable or a config file redirects the API client to another host. | The posting client's base URL is `https://api.github.com`, compiled in; it reads neither `NIWA_GITHUB_API_URL` nor any configuration file. It also ignores proxy and trust-store variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) and uses the system roots, so a variable can't route the token through a host that terminates TLS. |
+| A variable or a config file redirects the API client to another host. | The posting client's base URL is `https://api.github.com`, compiled in; it reads neither `NIWA_GITHUB_API_URL` nor any configuration file. It also ignores proxy and trust-store variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`), which Go reads by default, so the client sets no proxy function and loads roots from the system's fixed paths, with a test that pins both; a variable can't route the token through a host that terminates TLS. |
 | The token leaks through the settle command or bunki. | Neither ever receives it. The settle request carries no credential, and the command runner passes no forge-token variable. |
 
 ### Residual risk

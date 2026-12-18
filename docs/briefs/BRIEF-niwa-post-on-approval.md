@@ -48,11 +48,14 @@ and posting is where a stale or altered review slips through.
 Closing that gap means something outside the containment has to post. That
 is a security boundary, not a convenience. The post goes out under the
 person's name with the person's credential, on a host where agent sessions
-run as the same user. Any approach has to keep the drafting session, and
-every other agent session on the host, from posting, from changing the
-approved text, from choosing the target, and from reaching the credential.
-Without that, "approve and post" becomes a way for an agent to speak as the
-developer.
+run as the same user. Any approach has to keep the drafting session from
+posting, from changing the approved text, from choosing the target, and
+from reaching the credential, and has to refuse other agent sessions that
+run the posting command. Without that, "approve and post" becomes a way
+for an agent to speak as the developer. An uncontained agent running as
+the same user can already post with the person's own tools, so against it
+the feature can only refuse the ordinary route and say how strong that
+refusal is, not prevent the post.
 
 ## User Outcome
 
@@ -152,7 +155,8 @@ them or by hand, and when. They read it from bunki or with a command.
 - Hosts other than Linux in the first version.
 - Shipping any posting before the identity work it depends on is released,
   or before the owner has decided whether to ship at the strength the
-  person check gives.
+  person check gives and whether to hide forge credentials from review
+  sessions.
 
 ## Downstream Artifacts
 
