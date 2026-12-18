@@ -150,7 +150,27 @@ Walking skeleton. Step 1 runs one real case end to end: a person dispatches a co
 
 ### Step 7: the authority guide explains the pass-on right
 
-docs/guides/authority-grants.md covers who gives the right, its bounds, one hop, removal, show and check output, the level a coordinator needs, mixed-version hosts and the root-copy exposure.
+**Goal**: A person reading `docs/guides/authority-grants.md` learns what the pass-on right is and how to use it, from the behaviour steps 1 to 6 landed, with nothing in the guide contradicting what niwa does. The guide gains one section on the right and updates the places that now say less than the truth. Nothing in the CLI changes; this step is documentation and the guide's existing tests.
+
+**Acceptance Criteria**:
+
+- [ ] A new section in `docs/guides/authority-grants.md` (beside "Never wider than the dispatcher" or "Changing a running session's authority") says who gives the right (a person at a terminal only, through `niwa dispatch --pass-on <a,...>` or `niwa authority change --add-pass-on`), and that a session asking is refused with `person-only` and an unplaceable caller with `caller-unplaced`.
+- [ ] It states the bounds: the grant ceiling (`past-ceiling` in place, the outside-the-grant-ceiling refusal naming `--pass-on` at dispatch), and what the dispatcher (or the root share) holds itself (`past-dispatcher`), so the right is one hop: a carrier can't give the right on, and a worker it dispatched carries none, while an authority it passed travels down as `pass-on:dispatcher` on the worker and `pass-on:lineage` one level further.
+- [ ] It says the carrier holds nothing it passes on (its check answers the point decider `person`), that the right is read only from the workspace-root copy of the carrier's record, and what a session editing its own instance copy can and can't gain (nothing: the instance copy's `pass_on` is never counted).
+- [ ] It says what removal does at each level: `--remove-pass-on` (a person, or the target's direct dispatcher) takes the right away, and on their next read the worker and grandchild stop holding what came through it, with no record of theirs rewritten.
+- [ ] It covers the read-back: `niwa authority show`'s `May pass on:` line and `may_pass_on` JSON member, `check`'s per-point `may_pass_on` mark and passable set, the `held now` line following the carrier's right, and the change notice naming the passable set; and that a session with no right sees output unchanged.
+- [ ] It covers in-place additions: a carrier may `--add` an authority it may pass on to a running child it dispatched (recorded with a `pass-on:` source, history naming the carrier), and a session with two dispatchers, one holding an authority and one passing it on, is allowed it.
+- [ ] It names the level a coordinator needs: a worker decides a passed authority's point itself only at level `autonomous`, and a child runs no wider than its dispatcher's level, so the carrier has to run at `autonomous` for its worker to decide `merge-pr`; the guide says so in the terms the dispatch path's level cap uses.
+- [ ] "A host that also runs an older niwa" gains the pass-on case, naming v0.60.0 (the latest release before the right) as the older reader: a carrier reads as holding and passing nothing; a passed entry is kept as an unknown grant and never held, so the worker loses it under the older binary; if v0.60.0 rewrites a worker's record the passed entry moves to `unknown_grant` and stays there; v0.60.0 rewriting a carrier keeps `pass_on` byte for byte; and the compatibility tests run against the frozen copy under `internal/authority/testdata/v0600`.
+- [ ] "Changing a running session's authority" lists `--add-pass-on` and `--remove-pass-on` in its synopsis, and its "At least one of the three is needed" sentence counts all five change flags.
+- [ ] `niwa watch`'s review sessions are noted as carrying no right.
+- [ ] Next to the right, the guide says in plain terms what the record does not protect: the workspace-root copies under `.niwa-lineage-authority/` and the lineage store aren't on the agent write deny list, so a session that edits a carrier's root copy can widen that carrier's children, and one that edits its own root-copy parent link and lineage entry together can attach itself to a carrier and get what the carrier passes on. The record stays advisory, closing this needs those paths on the deny list, and removing the right doesn't recall an action a child already queued or a check it already passed.
+
+**Check**: `go test ./internal/authority/ ./internal/clidoc/ ./internal/cli/` passes (the guide tests in `internal/authority/guide_test.go` and the CLI docs checks), and every flag, refusal reason, JSON member and line the section quotes is found by `grep` in the code (`internal/cli/dispatch.go`, `internal/cli/authority_change.go`, `internal/clidoc/reasons.go`, `internal/authority/recordtext.go`, `internal/authority/record.go`, `internal/authority/check.go`) or in `docs/guides/program-results.md`.
+
+**Dependencies**: Step 6
+
+**Files**: `docs/guides/authority-grants.md`
 
 ## Implementation Sequence
 
