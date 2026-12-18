@@ -55,8 +55,9 @@ var (
 )
 
 var applyCmd = &cobra.Command{
-	Use:   "apply [workspace-name]",
-	Short: "Apply workspace configuration",
+	Use:         "apply [workspace-name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Apply workspace configuration",
 	Long: `Apply converges the subtree rooted at the current scope. It discovers the
 workspace configuration and converges everything at or below where you run it,
 never climbing above the current scope or touching siblings. The workspace root

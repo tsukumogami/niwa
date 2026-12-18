@@ -248,11 +248,11 @@ func TestAuthorityPolicy_Warnings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Count(stderr, "[authority.roles]") != 1 {
-			t.Errorf("stderr = %q", stderr)
+		if strings.Contains(stderr, "[authority.roles]") {
+			t.Errorf("stderr = %q, want no overlay roles tombstone", stderr)
 		}
-		if strings.Contains(out, `"name": "x"`) {
-			t.Errorf("the overlay role took effect:\n%s", out)
+		if !strings.Contains(out, `"name": "x"`) || !strings.Contains(out, `"layer": "overlay"`) {
+			t.Errorf("the overlay's new role is missing:\n%s", out)
 		}
 	})
 	t.Run("unknown names dropped", func(t *testing.T) {

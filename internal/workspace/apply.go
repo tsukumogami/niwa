@@ -1382,6 +1382,9 @@ func (a *Applier) runPipeline(ctx context.Context, cfg *config.WorkspaceConfig, 
 			if parseErr != nil {
 				return nil, fmt.Errorf("parsing global config override: %w", parseErr)
 			}
+			for _, w := range parsed.Warnings {
+				a.Reporter.Warn("%s", w)
+			}
 			globalOverride = parsed
 		} else if !os.IsNotExist(readErr) {
 			return nil, fmt.Errorf("reading global config override: %w", readErr)

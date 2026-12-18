@@ -21,8 +21,9 @@ func init() {
 var resetForce bool
 
 var resetCmd = &cobra.Command{
-	Use:   "reset [instance]",
-	Short: "Reset a workspace instance",
+	Use:         "reset [instance]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Reset a workspace instance",
 	Long: `Reset destroys and recreates a workspace instance from its configuration.
 
 If no instance name is given, the current directory is used to discover the

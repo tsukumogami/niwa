@@ -14,11 +14,11 @@ import (
 type RawLayer struct {
 	Level   any // nil when the key is absent
 	Ceiling any // nil when the key is absent; a list when set
-	// Roles is the base layer's [authority.roles] table: role name to a
-	// table holding `authorities`, an optional `commands` list and an
-	// optional `reason`. ValidateConfig reads it from the base
-	// layer only; an overlay's roles are a tombstone the config package
-	// reports, and the machine layer has none.
+	// Roles is the layer's [authority.roles] table: role name to a table
+	// holding `authorities`, an optional `commands` list and an optional
+	// `reason`. ValidateConfig reads it from the base layer and the
+	// overlay, where only names the base doesn't declare are added; the
+	// machine layer has none.
 	Roles any
 	// Root is the base layer's [authority.root] table: the root share, with
 	// an optional level and grant list. ValidateConfig reads it from the
@@ -51,6 +51,9 @@ type Policy struct {
 	// its command entries, by role name. Roles keeps the authority map for
 	// existing callers; the gate reads a held role's commands from here.
 	ResolvedRoles map[string]ResolvedRole
+	// RoleDiagnostics reports every role entry, role or role_liftable list
+	// the load dropped, and why. None of them fails the load.
+	RoleDiagnostics []RoleDiagnostic
 	// RootDeclared is true when the base config has an [authority.root]
 	// table. RootLevel and RootGrant are its keys, each nil when absent; a
 	// declared grant list is non-nil even when empty.
@@ -105,7 +108,7 @@ var (
 	}
 	overlayNames = layerNames{
 		table: "overlay [authority]", level: "overlay [authority] level", ceiling: "overlay [authority] ceiling",
-		accepted: "level, ceiling",
+		accepted: "level, ceiling, roles",
 	}
 	machineNames = layerNames{
 		table: "[global]", level: "[global] authority_level", ceiling: "[global] authority_ceiling",
@@ -142,7 +145,8 @@ func ValidateConfig(base, overlay, machine RawLayer) (Policy, []string, error) {
 	p.BaseCeiling = v.list(base.Ceiling, baseNames.ceiling)
 	p.OverlayCeiling = v.list(overlay.Ceiling, overlayNames.ceiling)
 	p.MachineCeiling = v.list(machine.Ceiling, machineNames.ceiling)
-	p.Roles, p.RoleReasons, p.ResolvedRoles = v.roles(base.Roles)
+	p.Roles, p.RoleReasons, p.ResolvedRoles = v.roles(base.Roles, RoleLayerBase)
+	p.RoleDiagnostics = mergeOverlayRoles(&p, v, overlay.Roles)
 	p.RootDeclared, p.RootLevel, p.RootGrant = v.root(base.Root)
 	v.unknownKeys(base.UnknownKeys, baseNames)
 	v.unknownKeys(overlay.UnknownKeys, overlayNames)
@@ -247,16 +251,44 @@ func (v *validator) list(raw any, key string) *[]Authority {
 	return &out
 }
 
-func (v *validator) roles(raw any) (map[string][]Authority, map[string]map[Authority]string, map[string]ResolvedRole) {
+// mergeOverlayRoles validates the overlay's [authority.roles] table and adds
+// each role whose name the base config doesn't declare to p, with layer
+// overlay. A role the base declares is ignored whole, with a
+// base-role-redefined warning. It returns p's role diagnostics so far.
+func mergeOverlayRoles(p *Policy, v *validator, raw any) []RoleDiagnostic {
+	var diags []RoleDiagnostic
+	roles, reasons, resolved := v.roles(raw, RoleLayerOverlay)
+	for _, name := range sortedRoleNames(resolved) {
+		if _, ok := p.ResolvedRoles[name]; ok {
+			diags = append(diags, RoleDiagnostic{Severity: SeverityWarning, Layer: RoleLayerOverlay, Role: name, Reason: ReasonBaseRoleRedefined})
+			continue
+		}
+		p.Roles[name] = roles[name]
+		p.ResolvedRoles[name] = resolved[name]
+		if r, ok := reasons[name]; ok {
+			if p.RoleReasons == nil {
+				p.RoleReasons = map[string]map[Authority]string{}
+			}
+			p.RoleReasons[name] = r
+		}
+	}
+	return diags
+}
+
+func (v *validator) roles(raw any, layer string) (map[string][]Authority, map[string]map[Authority]string, map[string]ResolvedRole) {
 	out := map[string][]Authority{}
 	reasons := map[string]map[Authority]string{}
 	resolved := map[string]ResolvedRole{}
 	if raw == nil {
 		return out, reasons, resolved
 	}
+	tableKey := "[authority.roles"
+	if layer == RoleLayerOverlay {
+		tableKey = "overlay [authority.roles"
+	}
 	table, ok := raw.(map[string]any)
 	if !ok {
-		v.invalid("[authority.roles]", render(raw), "a table of roles, each with an authorities list")
+		v.invalid(tableKey+"]", render(raw), "a table of roles, each with an authorities list")
 		return out, reasons, resolved
 	}
 	names := make([]string, 0, len(table))
@@ -266,10 +298,10 @@ func (v *validator) roles(raw any) (map[string][]Authority, map[string]map[Autho
 	sort.Strings(names)
 	for _, name := range names {
 		if !ValidName(name) {
-			v.invalid("[authority.roles] role name", name, "names matching "+NamePatternText)
+			v.invalid(tableKey+"] role name", name, "names matching "+NamePatternText)
 			continue
 		}
-		roleKey := "[authority.roles." + name + "]"
+		roleKey := tableKey + "." + name + "]"
 		body, ok := table[name].(map[string]any)
 		if !ok {
 			v.invalid(roleKey, render(table[name]), "a table with an authorities list")
@@ -289,11 +321,11 @@ func (v *validator) roles(raw any) (map[string][]Authority, map[string]map[Autho
 		list := v.list(body["authorities"], roleKey+" authorities")
 		if list == nil {
 			out[name] = []Authority{}
-			resolved[name] = ResolvedRole{Name: name, Layer: RoleLayerBase, Authorities: []Authority{}, Commands: commands}
+			resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: []Authority{}, Commands: commands}
 			continue
 		}
 		out[name] = *list
-		resolved[name] = ResolvedRole{Name: name, Layer: RoleLayerBase, Authorities: append([]Authority{}, *list...), Commands: commands}
+		resolved[name] = ResolvedRole{Name: name, Layer: layer, Authorities: append([]Authority{}, *list...), Commands: commands}
 		if text := v.roleReason(body["reason"], roleKey); text != "" && len(*list) > 0 {
 			reasons[name] = make(map[Authority]string, len(*list))
 			for _, a := range *list {

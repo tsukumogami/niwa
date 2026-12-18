@@ -95,7 +95,7 @@ func TestRoleResolverDiagnostics(t *testing.T) {
 		t.Fatalf("AuthorityPolicy: %v", err)
 	}
 	const (
-		e, w    = authority.SeverityError, authority.SeverityWarning
+		e, w     = authority.SeverityError, authority.SeverityWarning
 		base, o_ = authority.RoleLayerBase, authority.RoleLayerOverlay
 	)
 	want := []authority.RoleDiagnostic{

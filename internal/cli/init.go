@@ -392,8 +392,9 @@ func displayConflict(c *workspace.InitConflictError) error {
 }
 
 var initCmd = &cobra.Command{
-	Use:   "init [name]",
-	Short: "Initialize a new workspace",
+	Use:         "init [name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Initialize a new workspace",
 	Long: `Initialize a new niwa workspace.
 
 Three modes:

@@ -126,9 +126,13 @@ A workspace overlay may set `level` and `ceiling` under its own
 `[authority]` table, and both only narrow: the level ceiling is the narrower
 of the base and overlay levels, and the grant ceiling is the authorities in
 both lists. An overlay ceiling naming an authority the base lacks doesn't add
-it; `niwa authority policy` and `niwa apply` warn about it. An overlay can't
-declare or change a role. An `[authority.roles]` table in an overlay is
-ignored, and every command that loads the overlay says so.
+it; `niwa authority policy` and `niwa apply` warn about it. An overlay may
+add roles under its own `[authority.roles]` table, but it can't change a base
+role: an overlay role with a base role's name is ignored whole, with a
+warning. An overlay role's authorities still answer to the grant ceiling, and
+its command entries lift only when the base config's `role_liftable` list
+names them (see the gate guide's
+[overlay roles](gate-policy.md#overlay-roles-and-role_liftable)).
 
 Declaring an overlay `ceiling` opts every workspace the overlay applies to
 into grant gating, even one whose base config has no ceiling. Sessions

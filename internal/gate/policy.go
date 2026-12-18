@@ -214,6 +214,13 @@ type Policy struct {
 	Operations map[shellops.Kind]Decision
 	// Commands holds the plain command rules.
 	Commands Commands
+	// RoleLiftable is the base config's [gate.commands] role_liftable list
+	// as written: the command lines an overlay role may carry. The
+	// authority policy's role filter reads it; the gate never does.
+	RoleLiftable []string
+	// OverlayRoleLiftable is set when the overlay sets role_liftable, which
+	// only the base config may; the overlay's list is never read.
+	OverlayRoleLiftable bool
 	// Scripts lists script entry-point file names by the authority a run of
 	// one needs.
 	Scripts map[authority.Authority][]string
