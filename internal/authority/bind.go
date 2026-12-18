@@ -52,7 +52,14 @@ type BindReader interface {
 	SessionMapping(root, sessionID, instance string) (m BindMapping, found bool, err error)
 	// Record reads the instance's authority record: present is false when
 	// it doesn't exist, and err is set when it exists but can't be used.
+	// The instance copy is only evidence here: it names a candidate
+	// dispatch for the lineage lookup and narrows a not-dispatched answer,
+	// and never decides a bound session's grant or level.
 	Record(instance string) (rec Record, present bool, err error)
+	// RootRecord reads the copy of dispatchID's record that dispatch keeps
+	// at the workspace root, the copy a bound session's answer is decided
+	// from, with Record's results.
+	RootRecord(root, dispatchID string) (rec Record, present bool, err error)
 	// CapturePending reads the instance's capture-pending file. ok is false
 	// when it is missing or can't be read.
 	CapturePending(instance string) (p BindPending, ok bool)
@@ -287,8 +294,11 @@ func bindNotDispatched(reason string, inst Instance, points []string, r BindRead
 }
 
 // bindToRecord answers for the dispatched session of dispatchID once some
-// evidence has tied the session to it: bound when the instance's record is
-// usable and names that dispatch, record-unusable otherwise. A bound
+// evidence has tied the session to it: bound when the root copy of its
+// record is usable and names that dispatch, record-unusable otherwise. The
+// instance copy never decides the answer, so a session that edits it changes
+// nothing here; a dispatch with no root copy but an instance copy reads as
+// root-copy-missing. A bound
 // session's grant is resolved against the policy as it stands now, so a
 // policy that can't be loaded fails the lookup rather than answering from a
 // list the policy may have narrowed since.
@@ -300,13 +310,18 @@ func bindNotDispatched(reason string, inst Instance, points []string, r BindRead
 // level and source stand unchanged. Only the level moves: a point named
 // after a grant the session lacks keeps its holds/needs answer.
 func bindToRecord(binding Binding, dispatchID string, inst Instance, points []string, r BindReader) (CheckDoc, error) {
-	rec, present, err := r.Record(inst.Path)
+	rec, present, err := r.RootRecord(inst.WorkspaceRoot, dispatchID)
 	switch {
 	case err != nil:
 		// Every class of unreadable record is one reason here: each fails
 		// the same way, holding nothing.
 		return CheckRecordUnusable(dispatchID, ReasonRecordMalformed, points), nil
 	case !present:
+		// A dispatch an older niwa made may have only the instance copy,
+		// which the session itself can reach, so it holds nothing.
+		if irec, ipresent, ierr := r.Record(inst.Path); ierr == nil && ipresent && irec.DispatchID == dispatchID {
+			return CheckRecordUnusable(dispatchID, ReasonRootCopyMissing, points), nil
+		}
 		return CheckRecordUnusable(dispatchID, ReasonRecordMissing, points), nil
 	case rec.DispatchID != dispatchID:
 		return CheckRecordUnusable(dispatchID, ReasonRecordOtherDispatch, points), nil

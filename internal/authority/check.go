@@ -59,6 +59,11 @@ const (
 	ReasonRecordMissing       = "record-missing"
 	ReasonRecordMalformed     = "record-malformed"
 	ReasonRecordOtherDispatch = "record-other-dispatch"
+	// ReasonRootCopyMissing is a dispatch whose record exists only in its
+	// instance, with no copy at the workspace root (one an older niwa
+	// made): the instance copy is within the session's reach, so it holds
+	// nothing.
+	ReasonRootCopyMissing = "root-copy-missing"
 )
 
 // CheckParent is the dispatcher seat above a bound session: the session that
@@ -159,6 +164,11 @@ type CheckPoint struct {
 	AuthorExclusion string `json:"author_exclusion"`
 	Source          string `json:"source"`
 	Refused         bool   `json:"refused,omitempty"`
+	// MayPassOn says the point's authority is in the session's live
+	// passable set (SetPassOn): it may grant it to the sessions it
+	// dispatches. It never changes the decider or the source, which stay
+	// those of a session without the right.
+	MayPassOn bool `json:"may_pass_on,omitempty"`
 }
 
 // CheckOperation is one gate operation under a point: an operation the
@@ -251,16 +261,21 @@ type CheckSession struct {
 // declared in the order the document writes them; the omitempty ones are
 // present only for the states that carry them.
 type CheckDoc struct {
-	Schema      string          `json:"schema"`
-	State       CheckState      `json:"state"`
-	Reason      string          `json:"reason,omitempty"`
-	Binding     Binding         `json:"binding,omitempty"`
-	DispatchID  string          `json:"dispatch_id,omitempty"`
-	Session     *CheckSession   `json:"session,omitempty"`
-	Parent      *CheckParent    `json:"parent,omitempty"`
-	Grant       []checkGrantDoc `json:"grant"`
-	Level       string          `json:"level,omitempty"`
-	LevelSource string          `json:"level_source,omitempty"`
+	Schema     string          `json:"schema"`
+	State      CheckState      `json:"state"`
+	Reason     string          `json:"reason,omitempty"`
+	Binding    Binding         `json:"binding,omitempty"`
+	DispatchID string          `json:"dispatch_id,omitempty"`
+	Session    *CheckSession   `json:"session,omitempty"`
+	Parent     *CheckParent    `json:"parent,omitempty"`
+	Grant      []checkGrantDoc `json:"grant"`
+	// PassOn is a bound session's live passable set (SetPassOn): what it
+	// may pass on to the sessions it dispatches without holding it. It is
+	// written only when the record carries a pass_on member or the set is
+	// not empty, so a session with no right reads as before.
+	PassOn      *[]string `json:"pass_on,omitempty"`
+	Level       string    `json:"level,omitempty"`
+	LevelSource string    `json:"level_source,omitempty"`
 	// LevelSince and LevelSinceAtOrBefore say since when a bound session's
 	// record has held its level (see sinceTime).
 	LevelSince           string `json:"level_since,omitempty"`
@@ -295,6 +310,10 @@ type CheckDoc struct {
 	// changed says the bound record carries a change member, so the plain
 	// answer says since when (Text).
 	changed bool
+
+	// passOnMember says the bound record carries a pass_on member, so
+	// SetPassOn writes the live set even when it is empty.
+	passOnMember bool
 
 	mcpText string
 	// dispatchLine is the bound record's dispatch line as show prints it
@@ -446,6 +465,7 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		d.MCPServers = &servers
 	}
 	d.changed = rec.Change != nil
+	d.passOnMember = rec.PassOn != nil
 	d.LevelSince, d.LevelSinceAtOrBefore = sinceTime(rec, perm.DispatchedAt, func(e HistoryEntry) bool { return e.Level != nil })
 	for _, g := range rec.Grant {
 		gd := newGrantDoc(g)
@@ -509,6 +529,29 @@ func sinceLineText(since string, atOrBefore bool) string {
 		return "since " + since + " or earlier"
 	}
 	return "since " + since
+}
+
+// SetPassOn records a bound answer's live passable set: the authorities the
+// session may pass on to the sessions it dispatches without holding them, as
+// the resolver reads them from the workspace-root copy, never the record's
+// stored pass_on member. The set is written as pass_on when the record
+// carries a pass_on member or the set is not empty, and each point whose
+// authority is in it is marked MayPassOn; its decider and source stay as they
+// were. An answer that isn't bound is left as it is.
+func (d *CheckDoc) SetPassOn(passable []Authority) {
+	if d.State != StateBound || (!d.passOnMember && len(passable) == 0) {
+		return
+	}
+	names := make([]string, 0, len(passable))
+	for _, a := range passable {
+		names = append(names, string(a))
+	}
+	d.PassOn = &names
+	for i, p := range d.Points {
+		if a, ok := PointAuthority(p.Point); ok && slices.Contains(passable, a) {
+			d.Points[i].MayPassOn = true
+		}
+	}
 }
 
 // Held lists the known authorities the document's grant holds, in grant
@@ -614,8 +657,23 @@ func (d CheckDoc) Text() string {
 	}
 	for i, p := range d.Points {
 		b.WriteString(d.pointLine(i, p))
+		b.WriteString(d.passOnLine(p))
 	}
 	return b.String()
+}
+
+// passOnLine is the plain answer's line for a point the session may pass
+// on, empty for any other: it may pass the authority on to the sessions it
+// dispatches, and, unless its grant holds it too, doesn't hold it.
+func (d CheckDoc) passOnLine(p CheckPoint) string {
+	if !p.MayPassOn {
+		return ""
+	}
+	a, _ := PointAuthority(p.Point)
+	if slices.Contains(d.Held(), a) {
+		return fmt.Sprintf("point %s: may pass %s on to the sessions it dispatches\n", p.Point, a)
+	}
+	return fmt.Sprintf("point %s: may pass %s on to the sessions it dispatches, and doesn't hold it\n", p.Point, a)
 }
 
 // pointLine is the plain answer's one line for the point at index i: its
@@ -659,6 +717,14 @@ type DispatcherCap struct {
 	// mapping names it.
 	DispatchID string
 	Held       []Authority
+	// PassOn are the authorities the dispatcher may pass on to a child
+	// without holding them (its pass-on right, live), none of them in Held.
+	// A child given one records it with the source pass-on:dispatcher.
+	PassOn []Authority
+	// Derived is the part of Held the dispatcher holds only through pass-on
+	// sources of its own. A child given one records it with the source
+	// pass-on:lineage.
+	Derived []Authority
 	// Level is the dispatcher's level, from its record (see CapLevel). A
 	// child may run at it or narrower. It is a pointer so that a cap built
 	// without it fails closed: the zero Level is autonomous, the widest, so
@@ -705,6 +771,38 @@ type DispatcherCap struct {
 	// caps none.
 	MCPServers    []string
 	AllMCPServers bool
+	// Roles are the roles the dispatcher holds, the only ones it may hand a
+	// child (see RecordRoles and HeldRoles). A cap built without them holds
+	// none, so the zero value fails closed like MCPServers.
+	Roles []string
+}
+
+// RecordRoles fills the cap's roles from the dispatcher's record: the
+// roles it was dispatched with, or a changed record's change member, which
+// lists every role the session holds. A record niwa authority change has
+// withheld any authority from holds none to hand on, as the gate gives such
+// a session no role commands (CheckDoc.RoleCommandRoles).
+func (c *DispatcherCap) RecordRoles(rec Record) {
+	roles := rec.Roles
+	if rec.Change != nil {
+		roles = rec.Change.Roles
+		if len(rec.Change.Withheld) > 0 {
+			roles = nil
+		}
+	}
+	c.Roles = nil
+	if len(roles) > 0 {
+		c.Roles = dedupSorted(roles)
+	}
+}
+
+// HeldRoles is the roles the cap lets a child take, sorted. A missing
+// record and a caller niwa can't identify hold none.
+func (c DispatcherCap) HeldRoles() []string {
+	if c.Missing || c.Stripped != "" {
+		return []string{}
+	}
+	return append([]string{}, dedupSorted(c.Roles)...)
 }
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
@@ -786,7 +884,9 @@ type WiderThanDispatcherError struct {
 	// MCPServers are the --mcp-server names the dispatcher's share
 	// doesn't hold.
 	MCPServers []string
-	Cap        DispatcherCap
+	// Roles are the --role names the dispatcher doesn't hold.
+	Roles []string
+	Cap   DispatcherCap
 }
 
 func (e *WiderThanDispatcherError) Error() string {
@@ -819,12 +919,34 @@ func (e *WiderThanDispatcherError) Error() string {
 	for _, n := range e.MCPServers {
 		lines = append(lines, mcpOffenderLine(n, e.Cap))
 	}
+	for _, r := range e.Roles {
+		lines = append(lines, fmt.Sprintf("role %s is wider than the dispatcher's roles: %s", r, e.heldRolesText()))
+	}
 	return strings.Join(lines, "\n")
+}
+
+// heldRolesText says which roles the dispatcher holds, for a role refusal.
+func (e *WiderThanDispatcherError) heldRolesText() string {
+	switch {
+	case e.Cap.Stripped != "":
+		return "the dispatcher holds no role: " + e.Cap.Stripped
+	case e.Cap.Missing:
+		return fmt.Sprintf("the dispatcher's record is missing or can't be used, so it holds no role (dispatch %s)", e.Cap.DispatchID)
+	}
+	held := e.Cap.HeldRoles()
+	if len(held) == 0 {
+		return fmt.Sprintf("the dispatcher holds no role (dispatch %s)", e.Cap.DispatchID)
+	}
+	return fmt.Sprintf("the dispatcher holds roles %s (dispatch %s)", strings.Join(held, ", "), e.Cap.DispatchID)
 }
 
 // CapByDispatcher applies the dispatcher's share to a resolved child: a
 // requested level wider than the dispatcher's, and every grant entry whose
-// authority the cap doesn't hold, refuse it with *WiderThanDispatcherError.
+// authority the cap neither holds nor passes on, refuse it with
+// *WiderThanDispatcherError. An entry the cap only passes on is recorded
+// with the one source pass-on:dispatcher, and an entry the cap holds only
+// through a passed grant (Derived) with the one source pass-on:lineage, so
+// the child holds each only while its lineage still allows it.
 // With no --level, a dispatcher narrower than the resolved level sets the
 // level, with source dispatcher, so a child given no level never runs wider
 // than its dispatcher. A dispatcher whose share leaves out dispatching
@@ -832,7 +954,8 @@ func (e *WiderThanDispatcherError) Error() string {
 // any other dispatcher holds dispatching only when the cap does
 // (HeldDispatch), unless --no-dispatch left it out, with source dispatcher.
 // A --mcp-server the dispatcher's share doesn't hold refuses it too, in the
-// same error; with no --mcp-server the child takes the dispatcher's tool
+// same error, and so does every role the child asks for that the dispatcher
+// doesn't hold (HeldRoles), whatever the role grants; with no --mcp-server the child takes the dispatcher's tool
 // servers, with source dispatcher. A nil cap is a dispatch with no dispatcher record to compare against,
 // which it returns unchanged: the root share caps that one (CapByRootShare).
 func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, error) {
@@ -849,12 +972,27 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		l := *req.Level
 		refusal.Level = &l
 	}
-	held := map[Authority]bool{}
+	held, passOn, derived := map[Authority]bool{}, map[Authority]bool{}, map[Authority]bool{}
 	for _, a := range cap.Held {
 		held[a] = true
 	}
-	for _, g := range resolved.Grant {
-		if held[g.Authority] {
+	for _, a := range cap.PassOn {
+		passOn[a] = true
+	}
+	for _, a := range cap.Derived {
+		derived[a] = true
+	}
+	marked := make([]GrantEntry, len(resolved.Grant))
+	for i, g := range resolved.Grant {
+		marked[i] = g
+		switch {
+		case held[g.Authority] && derived[g.Authority]:
+			marked[i].Sources = []Source{SourcePassOnLineage}
+			continue
+		case held[g.Authority]:
+			continue
+		case passOn[g.Authority]:
+			marked[i].Sources = []Source{SourcePassOnDispatcher}
 			continue
 		}
 		routes := make([]string, len(g.Sources))
@@ -863,10 +1001,20 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		}
 		refusal.Offenders = append(refusal.Offenders, Offender{Authority: g.Authority, Routes: routes})
 	}
+	heldRoles := map[string]bool{}
+	for _, r := range cap.HeldRoles() {
+		heldRoles[r] = true
+	}
+	for _, r := range resolved.Roles {
+		if !heldRoles[r] {
+			refusal.Roles = append(refusal.Roles, r)
+		}
+	}
 	out := resolved
+	out.Grant = marked
 	out.MCPServers = append([]string{}, resolved.MCPServers...)
 	refusal.MCPServers = capMCPServers(&out, req, *cap)
-	if refusal.Level != nil || len(refusal.Offenders) > 0 || len(refusal.MCPServers) > 0 {
+	if refusal.Level != nil || len(refusal.Offenders) > 0 || len(refusal.MCPServers) > 0 || len(refusal.Roles) > 0 {
 		refusal.Cap = *cap
 		return Record{}, &refusal
 	}
@@ -877,6 +1025,42 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		out.MayDispatch, out.DispatchSource = cap.HeldDispatch(), LayerDispatcher
 	}
 	return out, nil
+}
+
+// CombineShares is what a child of two dispatchers may hold, by what each
+// allows rather than set by set: an authority is allowed when each has it in
+// Held or PassOn; it is held when both hold it and passed on otherwise; and
+// it is derived when it is held and either holds it only as Derived.
+//
+// A plain intersection of Held, as before the pass-on right, would drop
+// PassOn whenever a dispatch combines two caps, as a dispatch from inside an
+// instance combines the session's cap with the instance's (narrowerCap):
+// the coordinator's right would vanish and its --grant would be refused.
+func CombineShares(a, b DispatcherCap) (held, passOn, derived []Authority) {
+	set := func(list []Authority) map[Authority]bool {
+		m := map[Authority]bool{}
+		for _, x := range list {
+			m[x] = true
+		}
+		return m
+	}
+	aHeld, aPass, aDer := set(a.Held), set(a.PassOn), set(a.Derived)
+	bHeld, bPass, bDer := set(b.Held), set(b.PassOn), set(b.Derived)
+	held, passOn, derived = []Authority{}, nil, nil
+	for _, x := range knownAuthorities {
+		if !(aHeld[x] || aPass[x]) || !(bHeld[x] || bPass[x]) {
+			continue
+		}
+		if aHeld[x] && bHeld[x] {
+			held = append(held, x)
+			if aDer[x] || bDer[x] {
+				derived = append(derived, x)
+			}
+			continue
+		}
+		passOn = append(passOn, x)
+	}
+	return held, passOn, derived
 }
 
 // sourceRoute names how a grant source was asked for, the way Resolve's

@@ -113,6 +113,12 @@ const (
 	ReasonPastDispatcher = "past-dispatcher"
 )
 
+// ReasonPersonOnly is the reason niwa dispatch --pass-on and niwa authority
+// change --add-pass-on give a dispatched session asking to give the pass-on
+// right: only a person at a terminal gives it. niwa authority change checks
+// it after self-change and not-dispatcher and before the three bounds.
+const ReasonPersonOnly = "person-only"
+
 // ReasonTargetUnusable is the reason niwa authority change gives when the
 // session it names has no authority record it can change: no usable dispatch
 // id or instance, a copy that is missing, unreadable or malformed, one a
@@ -235,13 +241,14 @@ var reasons = []Reason{
 	{ReasonHasDependants, "Sessions this one dispatched are still listed, so it hands its question up instead of holding."},
 	{ReasonReasonInvalid, "The hold's reason is empty, over 512 bytes, or holds a control, line-break or format character."},
 	{ReasonSessionContext, "An agent session named a session outside its dispatch subtree: not itself and not one it dispatched, directly or through the sessions it dispatched; for niwa retire, also an agent that asked for --override-not-over, which only a person may give."},
-	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies."},
+	{ReasonCallerUnplaced, "niwa can't place the caller: nothing marks it an agent, but an ancestor couldn't be read or it has no controlling terminal, so the act is refused; for niwa authority change and niwa dispatch --pass-on, any caller niwa can place neither as a person at a terminal nor as a dispatched session its caller key identifies."},
 	{ReasonTargetUnusable, "The session has no authority record niwa authority change can change: its records name no usable dispatch id or instance, the workspace root's copy is missing, unreadable or malformed, a later niwa wrote it, or the change would take it past the size limit; nothing changed."},
 	{ReasonSelfChange, "A session asked niwa authority change to change its own authority, adding or removing alike; nothing changed."},
 	{ReasonNotDispatcher, "A session asked niwa authority change to change a session it didn't dispatch directly, as the parent dispatch id in the target's record at the workspace root names it: a grandchild, a sibling's child or a session a person started; nothing changed."},
 	{ReasonPastCeiling, "niwa authority change was asked to add an authority outside the workspace's grant ceiling, or to move a session to a level wider than the level ceiling; the detail names each and the ceiling's source, and nothing changed."},
 	{ReasonPastChanger, "A dispatcher session asked niwa authority change to add an authority it doesn't hold, or to move its child to a level wider than its own; the detail names each, and nothing changed."},
-	{ReasonPastDispatcher, "niwa authority change was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; the detail names the dispatcher's session, and nothing changed."},
+	{ReasonPastDispatcher, "niwa authority change was asked to add an authority the target's dispatcher doesn't hold, or to move it to a level wider than that dispatcher's, or past the root share for a session no other session dispatched; or niwa dispatch --pass-on or niwa authority change --add-pass-on was asked to give a pass-on right the dispatcher (or the root share) doesn't hold; the detail names the dispatcher's session, and nothing changed or launched."},
+	{ReasonPersonOnly, "A session asked to give the pass-on right, which only a person at a terminal gives; nothing was written or launched."},
 	{ReasonPersonTurnRequired, "No command gives it now. An earlier niwa mode set gave it for a switch to interactive inside a session in a turn niwa couldn't tell a person typed; it stays in the set so documents from that niwa still parse."},
 	{ReasonPersonSet, "An agent tried to release what a person asked for: to switch a session to auto off an interactive mode a person asked for, or to lift a hold a person asked for. A mode or hold with no record of who set it reads as a person's. Only a person can release it."},
 

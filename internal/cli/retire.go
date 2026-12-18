@@ -221,18 +221,18 @@ func retireCallerRefusal(root, name string, place attribution.Attribution, sessi
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); a person runs niwa retire %s; no mark was written", name, place.Evidence, name)
+		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); %s; no mark was written", name, place.Evidence, personRuns("retire "+name))
 	case !place.Identified():
-		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa retire %s; no mark was written", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, name)
+		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; no mark was written", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns("retire "+name))
 	}
 	links, err := callerplace.ReadLinks(root)
 	if err != nil {
-		return retireRefuse(retaskStateUnknown, "cannot retire %s: the session mappings can't be read, so niwa can't tell which sessions %s dispatched (%v); no mark was written", name, place.Session, err)
+		return retireRefuse(retaskStateUnknown, "cannot retire %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions %s dispatched (%v); no mark was written", name, place.Session, err)
 	}
 	subtree := links.Subtree(place.Session)
 	for _, m := range sessions {
 		if !subtree[m.SessionID] {
-			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; %s niwa retire %s; no mark was written", name, place.Session, outsideSubtreeRoute(links, m.SessionID), name)
+			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; %s; no mark was written", name, place.Session, outsideSubtreeRoute(links, m.SessionID, "retire "+name))
 		}
 	}
 	return nil

@@ -336,6 +336,19 @@ type Activity struct {
 	UnattributedReason string `json:"unattributed_reason,omitempty"`
 }
 
+// WakeFact is a dispatched session's wake record as a listing row shows it:
+// the record's state, the wait it names and since when it has been in that
+// state. A record that can't be read shows State "unknown" and nothing else.
+type WakeFact struct {
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	WaitID string `json:"wait_id,omitempty"`
+	Since  string `json:"since,omitempty"`
+}
+
+// WakeStateUnknown is a WakeFact's state when the record can't be read.
+const WakeStateUnknown = "unknown"
+
 // SessionFacts is the niwa.session.facts/v1 document. Wait is the session's
 // hold, null when it has none; the member is always present.
 type SessionFacts struct {

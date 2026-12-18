@@ -72,7 +72,7 @@ func (f *dispatcherFixture) writeChild(t *testing.T, root, inst authority.Record
 	if err := workspace.WriteAuthorityCopy(f.root, root); err != nil {
 		t.Fatal(err)
 	}
-	writeShowRecord(t, f.instance, inst)
+	writeInstanceCopy(t, f.instance, inst)
 }
 
 // as makes the change command place its caller as a.
@@ -276,7 +276,7 @@ func TestCheckBoundsOrder(t *testing.T) {
 		{"nothing added", []authority.Authority{}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := authority.CheckBounds(tc.added, tc.move, b)
+			err := authority.CheckBounds(tc.added, tc.move, nil, b)
 			var be *authority.BoundError
 			switch {
 			case tc.bound == "" && err != nil:
@@ -289,7 +289,7 @@ func TestCheckBoundsOrder(t *testing.T) {
 	// A person has no changer bound: the dispatcher's is next.
 	b.Changer = nil
 	var be *authority.BoundError
-	if err := authority.CheckBounds([]authority.Authority{authority.CloseIssue}, nil, b); !errors.As(err, &be) || be.Bound != authority.BoundDispatcher {
+	if err := authority.CheckBounds([]authority.Authority{authority.CloseIssue}, nil, nil, b); !errors.As(err, &be) || be.Bound != authority.BoundDispatcher {
 		t.Errorf("person: err = %v, want the dispatcher bound", err)
 	}
 }

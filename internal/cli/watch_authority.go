@@ -20,9 +20,9 @@ var writeWatchAuthorityRecordFunc = writeWatchAuthorityRecord
 // resolves it, and the record carries the root share's level and grant,
 // each with a source naming it, and root_share applied by watch. The record
 // gets a dispatch id of its own; it has no parent links and no lineage
-// entry. workspace.WriteAuthorityRecord writes it through the rewrite
-// helper's write path; a review has no root copy, so nothing rewrites it
-// later.
+// entry. workspace.WriteAuthorityRecord writes it, and
+// workspace.WriteAuthorityCopy writes the copy at the workspace root that the
+// gate and check read, both through the rewrite helper's write path.
 //
 // A policy that can't be resolved (an invalid [authority] value, an
 // unreadable config) fails the stage rather than launching a session with no
@@ -44,6 +44,13 @@ func writeWatchAuthorityRecord(w io.Writer, root, instancePath string) error {
 	rec.ParentSessionSource = "none"
 	if err := workspace.WriteAuthorityRecord(instancePath, rec); err != nil {
 		return fmt.Errorf("writing the review's authority record: %w", err)
+	}
+	// The gate and check decide from the copy at the workspace root, which
+	// the review's session can't reach, so the review gets one as a
+	// dispatch does. A failure fails the stage, whose rollback removes the
+	// instance.
+	if err := workspace.WriteAuthorityCopy(root, rec); err != nil {
+		return fmt.Errorf("writing the copy of the review's authority record: %w", err)
 	}
 	return nil
 }

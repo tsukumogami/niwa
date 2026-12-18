@@ -35,8 +35,9 @@ func registerObserveArmSteps(ctx *godog.ScenarioContext) {
 // confirmation code the command shows there. A command that refuses before
 // showing a code gets nothing typed.
 
-// armCodePrompt is the line niwa observe arm shows before it reads the code.
-var armCodePrompt = regexp.MustCompile(`type ([a-z0-9]+) to arm the session watcher: `)
+// armCodePrompt is the line niwa observe arm, and niwa wake on, show before
+// they read the code.
+var armCodePrompt = regexp.MustCompile(`type ([a-z0-9]+) to (?:arm the session watcher|turn the wake pass on): `)
 
 // armCodeWait bounds how long the feed waits for the code to be shown.
 const armCodeWait = 30 * time.Second

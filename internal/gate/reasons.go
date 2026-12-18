@@ -88,6 +88,7 @@ var knownCheckReasons = map[string]bool{
 	authority.ReasonRecordMissing:       true,
 	authority.ReasonRecordMalformed:     true,
 	authority.ReasonRecordOtherDispatch: true,
+	authority.ReasonRootCopyMissing:     true,
 }
 
 // vocab returns s when ok holds, else "unknown": a value from outside a

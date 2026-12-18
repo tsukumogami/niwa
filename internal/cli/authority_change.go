@@ -22,6 +22,8 @@ const (
 	authorityChangeSessionFlag   = "session"
 	authorityChangeAddFlag       = "add"
 	authorityChangeRemoveFlag    = "remove"
+	authorityChangeAddPassOnFlag = "add-pass-on"
+	authorityChangeRmPassOnFlag  = "remove-pass-on"
 	authorityChangeLevelFlag     = "level"
 	authorityChangeReasonFlag    = "reason"
 	authorityChangeWorkspaceFlag = "workspace"
@@ -43,7 +45,7 @@ func init() {
 // command with its own flag state, so a test can run it more than once.
 func newAuthorityChangeCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "change --session <target> [--add <authority,...>] [--remove <authority,...>] [--level <level>] [--reason <text>] [--workspace <root-or-name>] [--json]",
+		Use:   "change --session <target> [--add <authority,...>] [--remove <authority,...>] [--add-pass-on <authority,...>] [--remove-pass-on <authority,...>] [--level <level>] [--reason <text>] [--workspace <root-or-name>] [--json]",
 		Short: "Change a running dispatched session's authority and tell it",
 		Long: `Add or remove authorities, or move the level, of a dispatched session while
 it runs, and tell the session in its own transcript.
@@ -54,9 +56,18 @@ workspace --workspace names or the working directory's. Only a session niwa
 dispatch started has an authority record; any other is refused with
 not-dispatched. --add and --remove each take an authority name, or a comma
 list of them, and may be given more than once; --level takes autonomous,
-supervised or strict. At least one of the three is required, and naming one
-authority both to add and to remove is a usage error. --reason is one line of
-at most 200 characters, shown to the session as the changer's words.
+supervised or strict. --add-pass-on and --remove-pass-on take authorities the
+same way and give or take away the pass-on right: the right to grant an
+authority to the sessions this session dispatches, without holding it. At
+least one of the five is required, and naming one authority both to add and
+to remove (or both to --add-pass-on and to --remove-pass-on) is a usage
+error. --reason is one line of at most 200 characters, shown to the session
+as the changer's words.
+
+The pass-on right counts only as the workspace root's copy of the record
+carries it, and it is read live: taking it away reaches every session this
+one dispatched with the authority on that session's next read, with nothing
+written to it.
 
 A removal holds against every source: the --grant the session was dispatched
 with, a role, the root share or an earlier change. A later config edit that
@@ -71,14 +82,26 @@ session. A dispatched session its caller key identifies may change only the
 sessions it dispatched itself: changing itself is refused with self-change,
 and any other session (a grandchild, a sibling's child, a session a person
 started) with not-dispatcher, read from the target's record at the workspace
-root. Any other caller is refused with caller-unplaced.
+root. Any other caller is refused with caller-unplaced. Only a person gives
+the pass-on right: a session running --add-pass-on is refused with
+person-only, after self-change and not-dispatcher. --remove-pass-on keeps
+the removal rule, so a session may take the right away from a session it
+dispatched.
 
 An addition, or a move to a wider level, is held to three bounds, checked in
 this order: the workspace's grant and level ceilings (past-ceiling), what a
 dispatcher making the change holds and its level (past-changer), and what the
 target's dispatcher holds and its level, or the root share for a session no
-other session dispatched (past-dispatcher). A removal and a move to a
-narrower level are never bounded. A request that changes nothing is
+other session dispatched (past-dispatcher). An authority the changer or the
+target's dispatcher may pass on to the target without holding it counts as
+one it may give: a carrier may add it to a session it dispatched, and a
+person may add it to a carrier's child. Such an addition is recorded with a
+pass-on source and held only while the dispatcher still passes it on, as if
+the dispatcher had granted it at dispatch. A pass-on right given is held
+to the grant ceiling (past-ceiling) and to what the target's dispatcher
+holds itself, never what it only passes on, or the root share
+(past-dispatcher). A removal, a right taken away and a move to a narrower
+level are never bounded. A request that changes nothing is
 answered "no change" before any bound is read. A refusal writes nothing and
 wakes nothing.
 
@@ -116,6 +139,8 @@ delivered; 1 a refusal; 2 usage.`,
 	cmd.Flags().String(authorityChangeSessionFlag, "", "the session whose authority to change")
 	cmd.Flags().StringArray(authorityChangeAddFlag, nil, "an authority to add, or a comma list of them; repeatable")
 	cmd.Flags().StringArray(authorityChangeRemoveFlag, nil, "an authority to remove, or a comma list of them; repeatable")
+	cmd.Flags().StringArray(authorityChangeAddPassOnFlag, nil, "an authority the session may grant to the sessions it dispatches without holding it, or a comma list of them; repeatable")
+	cmd.Flags().StringArray(authorityChangeRmPassOnFlag, nil, "an authority whose pass-on right to take away, or a comma list of them; repeatable")
 	cmd.Flags().String(authorityChangeLevelFlag, "", "the level to move the session to: autonomous, supervised or strict")
 	cmd.Flags().String(authorityChangeReasonFlag, "", "why, in one line the session is shown")
 	cmd.Flags().StringP(authorityChangeWorkspaceFlag, "w", "", "the workspace, by its root path or its registry name")
@@ -193,6 +218,10 @@ func printInstanceCopy(out io.Writer, d *instanceCopyDoc) {
 type authorityChangedDoc struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
+	// PassOnAdded and PassOnRemoved are left out when the change gave or
+	// took away no pass-on right.
+	PassOnAdded   []string `json:"pass_on_added,omitempty"`
+	PassOnRemoved []string `json:"pass_on_removed,omitempty"`
 	// LevelFrom and LevelTo are left out when the level didn't move.
 	LevelFrom string `json:"level_from,omitempty"`
 	LevelTo   string `json:"level_to,omitempty"`
@@ -242,6 +271,14 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 	if len(flags.removes) > 0 {
 		request[authorityChangeRemoveFlag] = fmt.Sprint(flags.removes)
 	}
+	flags.addPassOn, _ = cmd.Flags().GetStringArray(authorityChangeAddPassOnFlag)
+	if len(flags.addPassOn) > 0 {
+		request[authorityChangeAddPassOnFlag] = fmt.Sprint(flags.addPassOn)
+	}
+	flags.removePassOn, _ = cmd.Flags().GetStringArray(authorityChangeRmPassOnFlag)
+	if len(flags.removePassOn) > 0 {
+		request[authorityChangeRmPassOnFlag] = fmt.Sprint(flags.removePassOn)
+	}
 	flags.level, _ = cmd.Flags().GetString(authorityChangeLevelFlag)
 	flags.levelSet = cmd.Flags().Changed(authorityChangeLevelFlag)
 	if flags.levelSet {
@@ -263,10 +300,11 @@ func runAuthorityChange(cmd *cobra.Command, _ []string) error {
 
 // authorityChangeFlags is what the command line asks to change, as given.
 type authorityChangeFlags struct {
-	adds, removes []string
-	level         string
-	levelSet      bool
-	reason        string
+	adds, removes           []string
+	addPassOn, removePassOn []string
+	level                   string
+	levelSet                bool
+	reason                  string
 }
 
 func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, targetSet bool, target string, flags authorityChangeFlags, wsSet bool, wsValue string) error {
@@ -329,22 +367,36 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		if err := changer.checkTarget(c.SessionID, *rec); err != nil {
 			return err
 		}
+		// Only a person gives the pass-on right. A session asking is
+		// refused after the caller checks above and before any bound, and
+		// before the no-change test, so a request for a right the target
+		// already carries is refused the same way.
+		if changer != nil && len(req.AddPassOn) > 0 {
+			return waitRefuse(authorityChangeCommand, clidoc.ReasonPersonOnly,
+				"a session asked to give the pass-on right, which only a person at a terminal gives, so nothing changed")
+		}
 		r := req
 		if perr == nil {
 			r.Held = authority.HeldAuthorities(grants.grant(*rec))
 		}
 		added, removed, move := authority.Delta(*rec, r)
-		if len(added) == 0 && len(removed) == 0 && move == nil {
+		passAdded, passRemoved := authority.PassOnDelta(*rec, r)
+		if len(added) == 0 && len(removed) == 0 && move == nil && len(passAdded) == 0 && len(passRemoved) == 0 {
 			return authority.ErrNoChange
 		}
-		if len(added) > 0 || (move != nil && move.To < move.From) {
+		if len(added) > 0 || (move != nil && move.To < move.From) || len(passAdded) > 0 {
 			if perr != nil {
 				return waitRefuse(authorityChangeCommand, clidoc.ReasonConfigUnreadable,
-					"the workspace's authority policy can't be read (%v), so an addition or a wider level can't be held to its ceiling; nothing changed", perr)
+					"the workspace's authority policy can't be read (%v), so an addition, a pass-on right or a wider level can't be held to its ceiling; nothing changed", perr)
 			}
-			if err := authority.CheckBounds(added, move, changeBounds(grants, changer, *rec)); err != nil {
+			bounds := changeBounds(grants, changer, *rec)
+			if err := authority.CheckBounds(added, move, passAdded, bounds); err != nil {
 				return boundRefusal(err)
 			}
+			// An addition the target's dispatchers allow only through
+			// the pass-on right is recorded with a pass-on source, so it
+			// is held only while they still allow it, as at dispatch.
+			r.AddSources = authority.AdditionSources(added, bounds.Dispatcher)
 		}
 		var aerr error
 		entry, aerr = authority.Apply(rec, r, authorityChangeNow(), by)
@@ -394,6 +446,12 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 
 	added, removed := authorityNameList(entry.Added), authorityNameList(entry.Removed)
 	doc.Changed = &authorityChangedDoc{Added: added, Removed: removed}
+	if len(entry.PassOnAdded) > 0 {
+		doc.Changed.PassOnAdded = authorityNameList(entry.PassOnAdded)
+	}
+	if len(entry.PassOnRemoved) > 0 {
+		doc.Changed.PassOnRemoved = authorityNameList(entry.PassOnRemoved)
+	}
 	if entry.Level != nil {
 		doc.Changed.LevelFrom, doc.Changed.LevelTo = entry.Level.From.String(), entry.Level.To.String()
 	}
@@ -406,6 +464,12 @@ func authorityChange(ctx context.Context, out, stderr io.Writer, jsonOut, target
 		}
 		for _, x := range removed {
 			fmt.Fprintf(out, "removed %s\n", x)
+		}
+		for _, x := range doc.Changed.PassOnAdded {
+			fmt.Fprintf(out, "pass-on added %s\n", x)
+		}
+		for _, x := range doc.Changed.PassOnRemoved {
+			fmt.Fprintf(out, "pass-on removed %s\n", x)
 		}
 		if entry.Level != nil {
 			fmt.Fprintf(out, "level %s -> %s\n", entry.Level.From, entry.Level.To)
@@ -472,7 +536,11 @@ func (ch *authorityChanger) checkTarget(targetSession string, rec authority.Reco
 // changeBounds are the limits a change to rec is held to: the ceilings in
 // force now, the changer's own share when a session makes it, and the
 // target's dispatcher's share, or the root share for a session no other
-// session dispatched.
+// session dispatched. A grant addition's two shares count what the changer
+// and the target's dispatchers pass on to rec without holding, so a carrier
+// may add what it passes on. A pass-on right given is held to what the
+// target's dispatchers hold themselves (rightDispatcherShare), never what
+// they only pass on, so the right stays one hop.
 func changeBounds(grants grantResolver, changer *authorityChanger, rec authority.Record) authority.ChangeBounds {
 	e := authority.EffectivePolicy(grants.policy)
 	b := authority.ChangeBounds{
@@ -481,9 +549,10 @@ func changeBounds(grants grantResolver, changer *authorityChanger, rec authority
 		LevelCeiling:       e.LevelCeiling,
 		LevelCeilingSource: e.LevelCeilingSource,
 		Dispatcher:         grants.dispatcherShare(rec),
+		RightDispatcher:    grants.rightDispatcherShare(rec),
 	}
 	if changer != nil {
-		share := grants.changerShare(changer.sessionID, changer.dispatchID)
+		share := grants.changerShare(changer.sessionID, changer.dispatchID, rec)
 		b.Changer = &share
 	}
 	return b
@@ -519,8 +588,8 @@ func parseAuthorityChangeFlags(targetSet bool, target string, flags authorityCha
 	if wsSet && wsValue == "" {
 		return req, usage("--%s needs a workspace root or name", authorityChangeWorkspaceFlag)
 	}
-	if len(flags.adds) == 0 && len(flags.removes) == 0 && !flags.levelSet {
-		return req, usage("one of --%s, --%s or --%s is required", authorityChangeAddFlag, authorityChangeRemoveFlag, authorityChangeLevelFlag)
+	if len(flags.adds) == 0 && len(flags.removes) == 0 && len(flags.addPassOn) == 0 && len(flags.removePassOn) == 0 && !flags.levelSet {
+		return req, usage("one of --%s, --%s, --%s, --%s or --%s is required", authorityChangeAddFlag, authorityChangeRemoveFlag, authorityChangeAddPassOnFlag, authorityChangeRmPassOnFlag, authorityChangeLevelFlag)
 	}
 	parse := func(flag string, raw []string) ([]authority.Authority, error) {
 		if len(raw) == 0 {
@@ -547,10 +616,23 @@ func parseAuthorityChangeFlags(targetSet bool, target string, flags authorityCha
 	if req.Remove, err = parse(authorityChangeRemoveFlag, flags.removes); err != nil {
 		return req, err
 	}
+	if req.AddPassOn, err = parse(authorityChangeAddPassOnFlag, flags.addPassOn); err != nil {
+		return req, err
+	}
+	if req.RemovePassOn, err = parse(authorityChangeRmPassOnFlag, flags.removePassOn); err != nil {
+		return req, err
+	}
 	for _, a := range req.Add {
 		for _, r := range req.Remove {
 			if a == r {
 				return req, usage("authority %s is named both to --%s and to --%s", a, authorityChangeAddFlag, authorityChangeRemoveFlag)
+			}
+		}
+	}
+	for _, a := range req.AddPassOn {
+		for _, r := range req.RemovePassOn {
+			if a == r {
+				return req, usage("authority %s is named both to --%s and to --%s", a, authorityChangeAddPassOnFlag, authorityChangeRmPassOnFlag)
 			}
 		}
 	}

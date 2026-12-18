@@ -1234,7 +1234,12 @@ var shellTextWrappers = map[string]bool{"watch": true, "script": true, "su": tru
 var writers = map[string]bool{
 	"tee": true, "cp": true, "install": true, "ln": true, "chmod": true, "chown": true, "chgrp": true,
 	"truncate": true, "dd": true, "mv": true, "rm": true, "rmdir": true, "unlink": true,
+	"link": true, "gcp": true, "gln": true,
 }
+
+// gnuWriterNames are the names coreutils installs its programs under on
+// macOS (Homebrew's g prefix), mapped to the program they run.
+var gnuWriterNames = map[string]string{"gcp": "cp", "gln": "ln"}
 
 // dispatch decides what a command word runs.
 func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int, via string, in *stdin) {
@@ -2819,11 +2824,40 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 	return strings.Join(parts, sep), true
 }
 
+// cpLinks reports whether a cp's arguments ask for hard links: -l, or l
+// among combined short options (-al), or --link or an abbreviation of it
+// down to --l, anywhere before a -- (GNU cp reads options after its
+// operands too). Its sources then share an inode with the new names, so a
+// later write through a link writes the source, and the sources count as
+// written, as ln's do. A non-literal argument before a -- may expand to -l,
+// so it counts as one.
+func cpLinks(rest []arg) bool {
+	for _, a := range rest {
+		if !a.literal {
+			return true
+		}
+		switch {
+		case a.val == "--":
+			return false
+		case strings.HasPrefix(a.val, "--"):
+			if name, _, _ := strings.Cut(a.val, "="); len(name) >= 3 && strings.HasPrefix("--link", name) {
+				return true
+			}
+		case strings.HasPrefix(a.val, "-") && len(a.val) > 1 && strings.ContainsRune(a.val[1:], 'l'):
+			return true
+		}
+	}
+	return false
+}
+
 // writer records the literal targets of a write-capable command. Every
 // target goes to writes; a target whose content the command produces goes
 // to contentWrites too (tee, dd of=, and a cp, install, mv or ln whose
 // source is content the line made: see contentSource).
 func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
+	if name, ok := gnuWriterNames[base]; ok {
+		base = name
+	}
 	var operands []arg
 	valueOpts := map[string]bool{}
 	switch base {
@@ -2836,6 +2870,11 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		valueOpts = opts("--reference")
 	}
 	target, targetSet, targetLit := "", false, false
+	// link is a cp that makes hard links (-l, --link, or -l among combined
+	// short options such as -al): its sources then share their inode with
+	// the destination, so a later write through the link writes the
+	// source, and the sources count as written, as ln's do.
+	link := base == "cp" && cpLinks(rest)
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
@@ -2863,13 +2902,21 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 				c.addContentWrite(o.val, sc, via)
 			}
 		}
-	case "mv", "rm", "rmdir", "ln", "unlink", "truncate":
+	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate":
 		for _, o := range operands {
 			if o.literal {
 				c.addWrite(o.val, sc, via)
 			}
 		}
 	case "cp", "install":
+		if link {
+			for _, o := range operands {
+				if o.literal {
+					c.addWrite(o.val, sc, via)
+				}
+			}
+			break
+		}
 		if !targetSet && len(operands) > 0 {
 			if o := operands[len(operands)-1]; o.literal {
 				c.addWrite(o.val, sc, via)

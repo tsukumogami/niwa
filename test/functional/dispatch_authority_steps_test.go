@@ -575,8 +575,19 @@ func theDispatchInstancesAuthorityRecordIsReplacedWith(ctx context.Context, body
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
 	}
-	path := filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json")
-	return ctx, os.WriteFile(path, []byte(body), 0o600)
+	if s.lastDispatchInstancePath == "" {
+		return ctx, fmt.Errorf("no dispatch instance recorded")
+	}
+	paths, err := dispatchRecordPaths(s)
+	if err != nil {
+		return ctx, err
+	}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
 }
 
 // theWorkspaceRootsConfigBecomes rewrites the workspace root's own config

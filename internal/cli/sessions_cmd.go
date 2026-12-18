@@ -162,6 +162,9 @@ type sessionListRow struct {
 	// record holds and no activity. Every other row has neither.
 	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
 	Activity *clidoc.Activity `json:"activity,omitempty"`
+	// Wake is a dispatched session's wake record (sessionWakeFact), left
+	// out when the session has none.
+	Wake *clidoc.WakeFact `json:"wake,omitempty"`
 	// Review is a review row's review object; every other row has none.
 	Review *clidoc.Review `json:"review,omitempty"`
 }
@@ -316,6 +319,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			mode.Answered = modeAnswered(userHomeDir(), modeCmd, c.SessionID)
 			act := sessionActivity(c, now)
 			row.Mode, row.Activity = &mode, &act
+			row.Wake = sessionWakeFact(userHomeDir(), c.SessionID)
 		}
 		if c.InstancePath != "" {
 			if _, err := os.Lstat(c.InstancePath); err == nil {

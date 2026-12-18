@@ -112,13 +112,14 @@ func validInstanceName(name string) bool {
 
 // dispatchPlace places niwa dispatch's caller for the launch record, so the
 // dispatch mode records who chose it as a later change records its setter,
-// and so a manager dispatched before caller keys is recorded as the session
-// that dispatched the worker (launchRecordParentDispatch). It places the
-// caller as niwa stop and niwa cleanup do, by caller key or, for a keyless
-// dispatched session, by its Claude Code session record. It only records:
-// dispatch's own rules, the lineage links and the authority cap among them,
-// read the walk and the caller key directly and don't change with it. A
-// variable so tests can fix the placement.
+// and for --pass-on, which only a person may give, and so a manager
+// dispatched before caller keys is recorded as the session that dispatched
+// the worker (launchRecordParentDispatch). It places the caller as niwa stop
+// and niwa cleanup do, by caller key or, for a keyless dispatched session, by
+// its Claude Code session record. Beyond that, dispatch's own rules, the
+// lineage links and the authority cap among them, read the walk and the
+// caller key directly and don't change with it. A variable so tests can fix
+// the placement.
 var dispatchPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // evidenceUnrecordablePlacement is the evidence dispatch records when its

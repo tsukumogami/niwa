@@ -65,6 +65,7 @@ func init() {
 	dispatchCmd.Flags().StringArrayVar(&dispatchGrants, "grant", nil, dispatchGrantFlagUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchGrantReasons, "grant-reason", nil, dispatchGrantReasonUsage)
 	dispatchCmd.Flags().StringArrayVar(&dispatchRoles, "role", nil, dispatchRoleFlagUsage)
+	dispatchCmd.Flags().StringArrayVar(&dispatchPassOn, "pass-on", nil, dispatchPassOnFlagUsage)
 	dispatchCmd.Flags().Var(optionalStringValue{&dispatchParentFrom, &dispatchParentFromSet}, "parent-from", dispatchParentFromHelp)
 	dispatchCmd.Flags().BoolVar(&dispatchNoDispatch, "no-dispatch", false, dispatchNoDispatchHelp)
 	dispatchCmd.Flags().StringArrayVar(&dispatchMCPServers, "mcp-server", nil, dispatchMCPServerUsage)
@@ -914,6 +915,15 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// copy first and the instance's second.
 	if err := workspace.WriteAuthorityCopy(workspaceRoot, authRecord); err != nil {
 		return fmt.Errorf("niwa: error: writing the copy of the dispatch's authority record: %w", err)
+	}
+	// The pass-on right, when --pass-on gave one, is added to both copies
+	// through the rewrite helper, the one writer of a record after its first
+	// write, before anything launches. A failure refuses the dispatch and
+	// the rollback removes the instance and both copies.
+	if len(auth.passOn) > 0 {
+		if err := writeDispatchPassOn(workspaceRoot, instancePath, dispatchID, auth.passOn, time.Now()); err != nil {
+			return fmt.Errorf("niwa: error: recording the dispatch's pass-on right: %w", err)
+		}
 	}
 	// Right after the record, the dispatch's lineage entry goes into the
 	// workspace root's store, outside the instance, so it outlives it. A

@@ -87,8 +87,10 @@ func TestCallerCap(t *testing.T) {
 		{"variable alone names a mapped session", w.root, "", callerSession{Var: showSessionB, Marker: "CLAUDECODE"}, true, nil, false, ""},
 		{"record outside the record root", w.root, "", callerSession{Marker: "CLAUDE_JOB_DIR", RecordDir: "/tmp/forged", RecordElsewhere: true, RecordsRoot: "/home/u/.claude/jobs"}, true, nil, false, ""},
 		{"record root unknown", w.root, "", callerSession{Marker: "CLAUDE_JOB_DIR", RecordDir: "/tmp/forged", RecordElsewhere: true}, true, nil, false, ""},
-		// Inside an instance, the instance's record is the dispatcher, as before.
-		{"unverified variable inside a granted instance", wide, "", callerSession{Var: unmapped, Marker: "CLAUDECODE"}, false, both, false, showDispatchB},
+		// Inside an instance, an agent session with no key that no session
+		// record verifies as dispatched into it holds none: the instance's
+		// record caps only a pre-key session dispatched there.
+		{"unverified variable inside a granted instance", wide, "", callerSession{Var: unmapped, Marker: "CLAUDECODE"}, true, nil, false, ""},
 		// A plain terminal is the operator's own, as before.
 		{"plain terminal, variable mapped", w.root, "", callerSession{Var: showSessionA}, false, mergeOnly, false, showDispatchA},
 		{"plain terminal, variable unmapped", w.root, "", callerSession{Var: unmapped}, false, nil, true, ""},

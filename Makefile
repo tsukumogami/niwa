@@ -78,7 +78,7 @@ test-functional-plugin-release-hold: build-test
 # of this target (go test -race ./... still runs it); name it to match or
 # extend the pattern.
 AUTHORITY_UNIT_TESTS := Authority|FindInstance|SelectDispatch|^TestShow|^TestDecide|^TestCheck|CapturePending|CaptureWindow|DispatcherCap|CapByDispatcher
-AUTHORITY_FEATURES := features/authority-policy.feature:features/dispatch-authority.feature:features/authority-read.feature:features/authority-gate-contract.feature:features/authority-check.feature:features/authority-check-capture.feature:features/authority-never-wider.feature
+AUTHORITY_FEATURES := features/authority-policy.feature:features/dispatch-authority.feature:features/authority-read.feature:features/authority-gate-contract.feature:features/authority-check.feature:features/authority-check-capture.feature:features/authority-never-wider.feature:features/authority-pass-on.feature
 # The two tests that run the niwa binary. Without NIWA_TEST_BINARY they fail
 # under CI and skip elsewhere, so the unit step leaves them out by name; the
 # TestFeatures step after it runs the authority scenarios with the binary.

@@ -386,6 +386,18 @@ makes nothing invalid.
 how a workspace pulls the fix. `niwa gate` treats a policy that can't load
 as a failure for any call that could be gated (below).
 
+The gate reads the whole `workspace.toml`, not only `[gate]`, so a problem
+anywhere in the file that stops it loading fails the policy too. One kind of
+problem doesn't: an unknown key in a table where `niwa apply` refuses unknown
+keys only to protect another command (`[session.answers]` and the document
+source's layout under `[watch]`). The gate, `niwa authority check` and
+`niwa authority policy` take such a key as a warning, because a key this niwa
+doesn't know can't change a verdict it decides. That keeps an instance whose
+settings pin an older niwa (`NIWA_BIN`) working after the workspace config
+gains a key a newer niwa added. An unknown key under `[gate]` or
+`[authority]` still fails, since it may be a narrowing the older niwa can't
+read.
+
 ## The operation catalog
 
 | Operation | What it is | Floor mapping | Undispatched default |
@@ -430,7 +442,15 @@ instance is missed:
   cache under `~/.claude/plugins/`;
 - every `.niwa/` directory under the workspace root, except the checkouts
   under `.niwa/worktrees/` and the briefs under `.niwa/dispatch-briefs/`,
-  every `.niwa-launch/` directory, `~/.niwa/` (the verdict log included) and
+  every `.niwa-launch/` directory, every `.niwa-lineage-authority/`
+  directory (where the workspace root keeps the copy of each dispatch's
+  launch record: `check` and the gate decide a bound session from it, and
+  `niwa resume` and `niwa reset` restore it, so a session can't add a role
+  to either), every `.niwa-lineage/` directory (the workspace root's lineage
+  store, which `niwa stop`, `niwa cleanup` and `niwa retire` walk the
+  dispatch subtree from and the grant resolver reads, so a session can't
+  rewrite an entry to move another dispatch's sessions into its own subtree;
+  niwa writes the entries itself), `~/.niwa/` (the verdict log included) and
   `~/.config/niwa/`;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
@@ -451,9 +471,24 @@ a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
 `dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir` and
-`ln`. Paths are compared after resolving `..` and every symlink, and an
-existing file also by device and inode. A non-literal target (`> "$F"`)
-isn't treated as a gate write.
+`ln` and `link`, and of a `cp` that makes hard links (`-l` or `l` among
+combined short options such as `-al`, anywhere before a `--`, `--link` or
+an abbreviation of it, or any non-literal argument before a `--`, which may
+expand to `-l`), since its sources then share an inode with the new name.
+`gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
+`cp` and `ln`. Paths are compared after resolving `..` and every symlink,
+and an existing file with more than one link also by device and inode
+against the protected files that exist: the settings files, the instance's
+and workspace root's `authority.json` and `workspace.toml`, the niwa
+binaries on `PATH` and the files in the protected trees under the home
+directory, up to 2,000 files; and, on a budget of their own (100,000
+entries each), the launch record copies under `.niwa-lineage-authority/`
+and the lineage entries under `.niwa-lineage/` that
+have more than one link, so a workspace with many of them doesn't push the
+home trees past the bound. Past that budget niwa can't tell which copy a
+file shares its inode with, so any existing file with more than one link
+counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
+write.
 
 ## `niwa gate hook`
 
@@ -494,6 +529,7 @@ niwa binds the session to its dispatch only when an operation needs it.
 | `reason` | Built only from niwa's own vocabularies (operation and authority names, the matched entry), never from the command's text; at most 300 bytes |
 | `operations` | The operation kinds found, sorted |
 | `failure` | Present only on a failure document: `timeout`, `panic`, `internal`, `policy`, `payload` or `bind` |
+| `cause` | Present only on a `policy` failure: the error that stopped the policy loading, which names the key (and, for a load error, the file). Control characters are replaced and it's at most 1 KiB |
 
 `none` adds no restriction: Claude Code's own permissions decide. The hook
 script should never answer allow for it; printing nothing leaves Claude Code
@@ -527,6 +563,7 @@ wants to know whether a step needs a person.
 | `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
+| `results[].cause` | On a `policy` failure only, as in the hook document |
 
 In `argv`, a word only known at run time is a NUL character. `via` says how
 an operation was found when it wasn't a plain command word: through an
@@ -793,7 +830,7 @@ why:
 | `timeout` | The decision ran past the 1.5 s watchdog (a stalled read, a slow disk) |
 | `panic` | The decision panicked; stderr gets a fixed line, never the panic's text |
 | `internal` | The decision returned an error, such as a verdict it couldn't encode |
-| `policy` | The `[gate]` policy can't load and the call could be gated |
+| `policy` | The `[gate]` policy can't load and the call could be gated; `cause` says why |
 | `payload` | The payload is over 1 MiB, isn't a JSON object, has no `tool_name`, or its `tool_input` isn't an object; the payload or its `tool_input` repeats a key, or has a key that differs from a field the gate reads only by case (`TOOL_NAME` beside `tool_name`, `Command` beside `command`); a Bash or Monitor call's `command` is missing, null or not a string; or an edit tool's path (`notebook_path` for NotebookEdit, `file_path` for the others) is missing, empty or not a string, or the other key is present with a different value |
 | `bind` | The call needed the session's binding and it failed: a `session_id` that isn't a session id, a session mapping that exists but can't be read, or an `[authority]` table that can't load for a session that is bound or carries a dispatch marker |
 
@@ -808,6 +845,32 @@ that holds an unresolved operation, any `mcp__` call, and any write to a
 protected path. Everything else gets `none`. A binding that fails likewise
 fails only the calls that needed it; a call that needed no binding keeps its
 verdict.
+
+### While the policy can't load
+
+A dispatched session sees every call that could be gated denied, `git
+status`, `gh issue list`, `find` and `python3` among them, until the policy
+loads again. The gate can't tell those apart from gated calls without the
+policy: a `[gate.commands]` rule can gate any command, `git` and `gh` carry
+recognised operations under most subcommands, and an interpreter or `find
+-exec` can run anything. So it doesn't guess which ones the broken table
+meant to leave alone.
+
+Two commands get through anyway, so a blocked session can read why:
+`niwa version` and `niwa gate explain ...`. Each must be the line's first
+command, with nothing run before it, no assignment prefix, every word
+literal, and the command word either the bare `niwa` or the `NIWA_BIN` the
+gate itself runs as. Filters after it that couldn't be gated themselves are
+fine (`| jq .results`, `2>&1 | head`); a line that writes a file, or that
+runs anything gateable before or after, still fails. `explain` reports the
+same failure with its `cause` on each result.
+
+To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
+policy line carries it), fix the config it names, and run `niwa apply` from
+the workspace root, which pulls the fix. A cause naming a key the workspace
+config does declare, in a niwa older than the config, means the instance's
+settings pin that older niwa through `NIWA_BIN`. Putting a niwa that knows
+the key at that path restores the instance without an apply.
 
 Denying every session never widens anything. What the hook script does with a
 failure for a session niwa didn't dispatch is its own choice: dot-niwa's shim
@@ -835,9 +898,12 @@ call. A `none` from the hook isn't logged.
 | `tool` | The tool name; empty for an `explain` of commands only |
 | `verdict`, `rule`, `reason`, `operations` | As in the documents; an `explain` line carries its most restrictive result |
 | `failure` | On a failure line only |
+| `cause` | On a `policy` failure line only, as in the hook document |
 
 The log never holds command text or arguments: `rule` and `reason` come from
 closed vocabularies, and the free-form fields are capped at 128 bytes each.
+`cause` is niwa's own config error, never the command; it can quote a value
+from the config file it names, and is capped at 1 KiB.
 Each line is under 4 KiB and goes out in a single append, so lines from hooks
 running in parallel don't interleave. The file is created with mode 0600.
 When it reaches 4 MiB it's renamed to `gate.log.1`, replacing the previous

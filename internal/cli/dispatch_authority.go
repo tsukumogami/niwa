@@ -10,9 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -41,6 +44,7 @@ var (
 	dispatchNoDispatch    bool
 	dispatchMCPServers    []string
 	dispatchNoMCPServer   bool
+	dispatchPassOn        []string
 )
 
 const (
@@ -51,6 +55,7 @@ const (
 	dispatchNoMCPServerUsage = "hold no tool server in this dispatch's share: the launch approves none and disables every server the instance approves. It can't be combined with --mcp-server"
 	dispatchNoDispatchHelp   = "leave dispatching out of this dispatch's share: the session it launches, and any session started from it, can't dispatch"
 	dispatchMCPServerUsage   = "narrow this dispatch's tool servers to a server the workspace declares in [mcp.servers]; repeatable, and a comma list splits. Without it a dispatch holds every declared server, or its dispatcher's when another session dispatches it, and a server the dispatcher lacks is refused"
+	dispatchPassOnFlagUsage  = "give this dispatch the right to grant a named authority (merge-pr, close-issue, cut-release) to the sessions it dispatches, without holding it itself; repeatable, and a comma list splits. Only a person at a terminal gives it, inside the grant ceiling and what the dispatcher holds, or nothing launches"
 	dispatchParentFromHelp   = "absolute path inside the dispatching instance, to record it as this dispatch's parent when dispatch runs from somewhere else (the workspace root, say)"
 )
 
@@ -85,7 +90,11 @@ var writeAuthorityRecordFunc = workspace.WriteAuthorityRecord
 // links, the principal, and the purpose, which (2e) resolves beside the
 // principal from the same parent entry.
 type dispatchAuthority struct {
-	request   authority.Request
+	request authority.Request
+	// passOn is the pass-on right --pass-on asked for, in R3 order, empty
+	// without the flag. Dispatch adds it to the child's record through
+	// workspace.RewriteAuthorityRecord before launch.
+	passOn    []authority.Authority
 	policy    authority.Policy
 	overlay   *config.WorkspaceOverlay
 	resolved  authority.Record
@@ -205,6 +214,136 @@ func parseDispatchRequest(level string, levelSet bool, grants, roles, reasonValu
 	return req, nil
 }
 
+// parsePassOn reads the --pass-on values the way --grant's are split: each
+// a named authority, or a comma list of them. An entry that isn't an
+// authority this niwa knows is a usage error. The result is in R3 order with
+// no duplicates.
+func parsePassOn(values []string) ([]authority.Authority, error) {
+	names, err := authority.ParseNameList(values)
+	if err != nil {
+		return nil, dispatchUsage(refuse("--pass-on: %v", err))
+	}
+	seen := map[authority.Authority]bool{}
+	for _, name := range names {
+		a, err := authority.ParseAuthority(name)
+		if err != nil {
+			var uv *authority.UnknownValueError
+			if errors.As(err, &uv) {
+				uv.Key = "--pass-on"
+			}
+			return nil, dispatchUsage(authorityRefusal{err})
+		}
+		seen[a] = true
+	}
+	var out []authority.Authority
+	for _, a := range authority.Authorities() {
+		if seen[a] {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// passOnCaller refuses a --pass-on dispatch whose caller isn't a person at a
+// terminal: a dispatched session its caller key identifies with
+// person-only, and any other caller (unplaced, or an agent niwa can't
+// identify) with caller-unplaced, the words niwa authority change gives for
+// the same callers.
+func passOnCaller(a attribution.Attribution) error {
+	switch {
+	case a.Kind == attribution.Person:
+		return nil
+	case a.Identified():
+		const detail = "a session asked to give the pass-on right, which only a person at a terminal gives; nothing was created or launched"
+		return &dispatchRefusal{err: refuse("%s: %s", clidoc.ReasonPersonOnly, detail), reason: clidoc.ReasonPersonOnly, detail: detail}
+	}
+	const detail = "only a person at a terminal gives the pass-on right, and niwa can place this caller neither as a person nor as a dispatched session its caller key identifies; nothing was created or launched"
+	return &dispatchRefusal{err: refuse("%s: %s", clidoc.ReasonCallerUnplaced, detail), reason: clidoc.ReasonCallerUnplaced, detail: detail}
+}
+
+// passOnCeiling refuses a right outside the grant ceiling with the
+// outside-the-grant-ceiling refusal --grant gets, naming --pass-on as the
+// route that asked for it.
+func passOnCeiling(policy authority.Policy, passOn []authority.Authority) error {
+	e := authority.EffectivePolicy(policy)
+	var offenders []authority.Offender
+	for _, a := range passOn {
+		if !slices.Contains(e.GrantCeiling, a) {
+			offenders = append(offenders, authority.Offender{Authority: a, Routes: []string{"--pass-on"}})
+		}
+	}
+	if len(offenders) == 0 {
+		return nil
+	}
+	return authorityRefusal{&authority.OutsideCeilingError{Offenders: offenders, Ceiling: e.GrantCeiling, CeilingSource: e.GrantCeilingSource}}
+}
+
+// passOnDispatcher refuses a right the dispatcher doesn't hold itself with
+// past-dispatcher. cap is the dispatch's dispatcher cap: its Held, never its
+// PassOn, bounds the right, so a carrier can't pass the right itself on. A
+// nil cap is a dispatch no other session dispatched, bounded by the root
+// share.
+func passOnDispatcher(root string, policy authority.Policy, cap *authority.DispatcherCap, passOn []authority.Authority) error {
+	if len(passOn) == 0 {
+		return nil
+	}
+	var held []authority.Authority
+	var who string
+	if cap == nil {
+		share := authority.EffectiveRootShare(policy)
+		held = share.Grant
+		who = fmt.Sprintf("the root share (%s), which bounds a dispatch no other session dispatched", share.Source)
+	} else {
+		held = cap.Held
+		who = "the dispatcher"
+		if cap.DispatchID != "" {
+			if e, ok := readLineage(root, cap.DispatchID); ok && e.DispatchID == cap.DispatchID && e.SessionID != "" {
+				who += " session " + e.SessionID
+			}
+			who += fmt.Sprintf(" (dispatch %s)", cap.DispatchID)
+		}
+	}
+	var lines []string
+	for _, a := range passOn {
+		if !slices.Contains(held, a) {
+			list := "none"
+			if len(held) > 0 {
+				names := make([]string, len(held))
+				for i, h := range held {
+					names[i] = string(h)
+				}
+				list = strings.Join(names, ", ")
+			}
+			lines = append(lines, fmt.Sprintf("the right to pass on %s is past what %s holds (%s)", a, who, list))
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	detail := strings.Join(lines, "; ") + "; nothing was created or launched"
+	return &dispatchRefusal{err: refuse("%s: %s", clidoc.ReasonPastDispatcher, detail), reason: clidoc.ReasonPastDispatcher, detail: detail}
+}
+
+// passOnEntries is the pass_on member for the authorities given, all since
+// at.
+func passOnEntries(list []authority.Authority, at time.Time) []authority.PassOnEntry {
+	out := make([]authority.PassOnEntry, len(list))
+	for i, a := range list {
+		out[i] = authority.PassOnEntry{Authority: a, Since: at.UTC().Format(time.RFC3339)}
+	}
+	return out
+}
+
+// writeDispatchPassOn adds the pass-on right to a new dispatch's record,
+// root copy and instance copy, through workspace.RewriteAuthorityRecord.
+func writeDispatchPassOn(root, instancePath, dispatchID string, list []authority.Authority, at time.Time) error {
+	entries := passOnEntries(list, at)
+	return workspace.RewriteAuthorityRecord(root, instancePath, dispatchID, func(rec *authority.Record) error {
+		rec.PassOn = entries
+		return nil
+	})
+}
+
 // parseGrantReasons reads the --grant-reason values, each <authority>=<text>
 // split at the first '='. A reason pairs with a --grant on the same
 // dispatch: one naming an authority this dispatch doesn't --grant (a role's
@@ -299,6 +438,10 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		return nil, err
 	}
 	req.NoDispatch = dispatchNoDispatch
+	passOn, err := parsePassOn(dispatchPassOn)
+	if err != nil {
+		return nil, err
+	}
 	if req.MCPServers, req.MCPServersSet, err = parseMCPServerFlags(dispatchMCPServers); err != nil {
 		return nil, err
 	}
@@ -308,15 +451,27 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		}
 		req.MCPServers, req.MCPServersSet = []string{}, true
 	}
+	// Only a person gives the pass-on right: the caller is placed before any
+	// bound is read, so a session asking is refused with person-only
+	// whatever else its request holds.
+	if len(passOn) > 0 {
+		if err := passOnCaller(dispatchPlace(workspaceRoot)); err != nil {
+			return nil, err
+		}
+	}
 	resolved, err := authority.Resolve(policy, req)
 	if err != nil {
 		return nil, authorityRefusal{err}
+	}
+	if err := passOnCeiling(policy, passOn); err != nil {
+		return nil, err
 	}
 	parent, parentSrc, cwdInstance, cwdInInstance, err := dispatchParent(cwd, workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
 	auth := &dispatchAuthority{
+		passOn:    passOn,
 		request:   req,
 		policy:    policy,
 		overlay:   overlay,
@@ -344,6 +499,11 @@ func resolveDispatchAuthority(warn io.Writer, cwd, workspaceRoot, wsConfigPath s
 		if auth.resolved, err = authority.CapByRootShare(resolved, req, authority.EffectiveRootShare(policy)); err != nil {
 			return nil, authorityRefusal{err}
 		}
+	}
+	// The right is held to what the dispatcher holds itself, never what it
+	// only passes on, or to the root share for a dispatch with none.
+	if err := passOnDispatcher(workspaceRoot, policy, auth.cap, passOn); err != nil {
+		return nil, err
 	}
 	auth.reasons = grantReasons(policy, req, auth.resolved.Grant)
 	// A caller whose session isn't verified holds none, and its parent
@@ -562,13 +722,63 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // which sets no agent variable and has no agent above it, is the operator's
 // own dispatch and keeps the session variable's cap or none.
 //
-// Inside an instance the instance's record is the dispatcher, and a stripped
+// Inside an instance the instance's record caps the dispatch, and a stripped
 // caller holds none: it runs in an agent session that can't be identified.
 // A stripped caller in, or anchored to, an instance whose record leaves
 // dispatching out is still refused: the record is the instance's, not the
 // caller's, so unsetting the session variable never turns a refusal into a
-// launch.
+// launch. The working directory alone never chooses the cap, so the caller
+// is placed there too (inInstance): a session its caller key identifies is
+// capped by the narrower of the instance's record and its own dispatch, and
+// an agent session nothing identifies, in an instance no dispatch made,
+// holds none, as it would at the workspace root.
 func callerCap(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+	if !cwdInInstance || caller.Stripped() {
+		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)
+	}
+	anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance)
+	placed := caller
+	if !placed.rooted {
+		placed = placed.atRoot(grants.root)
+	}
+	if !placed.RootAgent {
+		return anchored
+	}
+	// holdsNone keeps an anchored instance's withheld-dispatch note, as
+	// callerCapAt's does, so that refusal still wins.
+	holdsNone := func(reason string) *authority.DispatcherCap {
+		none := &authority.DispatcherCap{Stripped: reason}
+		if anchored != nil && anchored.WithheldBy != "" {
+			none.WithheldBy, none.WithheldSource, none.WithheldByInstance, none.WithheldWord = anchored.WithheldBy, anchored.WithheldSource, true, anchored.WithheldWord
+		}
+		return none
+	}
+	switch {
+	case placed.KeySession != "":
+		if own := sessionCap(grants, placed.KeySession); own != nil {
+			return narrowerCap(anchored, own)
+		}
+		return holdsNone("the session the caller key matches has no dispatch-written mapping under its own id, so niwa can't read which dispatch caps it")
+	case placed.Key != "":
+		// A key that matches no session identifies nobody, here as at the
+		// workspace root.
+		return holdsNone(placed.RootReason)
+	}
+	// An agent session with no caller key holds none in any instance, as at
+	// the root. Its session record and variables are values another worker
+	// can set (a keyed worker can point its record directory at a pre-key
+	// sibling's), so they can't vouch for it; a session dispatched before
+	// caller keys gets the restart advice through RootReason.
+	reason := placed.RootReason
+	if reason == "" {
+		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
+	}
+	return holdsNone(reason)
+}
+
+// callerCapAt is callerCap outside every instance, and for a stripped caller
+// anywhere.
+func callerCapAt(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	// holdsNone is the cap of a caller that can't be identified: no named
 	// authority and no tool server. It carries an anchored instance's
 	// withheld-dispatch note, so that refusal still wins.
@@ -643,7 +853,7 @@ func (c callerSession) atRoot(root string) callerSession {
 		case legacy == "":
 			c.RootReason = why
 		case mappingHasNoKey(root, legacy):
-			c.RootReason = legacySessionReason(root, legacy)
+			c.RootReason = legacySessionReason(legacy)
 		default:
 			_, reason := callerplace.KeySession(root, "")
 			c.RootReason = reason + "; " + callerWayOut
@@ -664,15 +874,9 @@ func mappingHasNoKey(root, sessionID string) bool {
 }
 
 // legacySessionReason says why sessionID, dispatched before the binding,
-// holds none at the root, and the ways out. Inside an instance the
-// instance's own record caps a dispatch, with no caller key involved, so
-// when its mapping names one the reason points there first.
-func legacySessionReason(root, sessionID string) string {
-	inside := ""
-	if m, err := workspace.ReadSessionMapping(root, sessionID); err == nil && m.InstancePath != "" && filepath.IsAbs(m.InstancePath) {
-		inside = fmt.Sprintf("run niwa dispatch from inside its instance %s, where that instance's record caps the child, ", m.InstancePath)
-	}
-	return fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it at the workspace root; %srestart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", sessionID, inside)
+// holds none, at the root or in any instance, and the ways out.
+func legacySessionReason(sessionID string) string {
+	return fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it, at the workspace root or inside any instance; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", sessionID)
 }
 
 // verifiedCallerSession is the session a keyless caller's session record
@@ -732,10 +936,11 @@ func (c callerSession) resumedAs(id string) bool {
 // and nil for an instance nothing dispatched or no instance at all.
 func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	if parent != nil {
-		cap := &authority.DispatcherCap{DispatchID: parent.DispatchID, Held: authority.HeldAuthorities(grants.grant(*parent)), Level: authority.CapLevel(parent.Level)}
+		cap := grants.recordShare(*parent)
 		cap.RecordDispatch(*parent)
 		cap.WithheldByInstance = cap.WithheldBy != ""
 		cap.RecordMCPServers(*parent)
+		cap.RecordRoles(*parent)
 		return cap
 	}
 	instance := ""
@@ -751,10 +956,33 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	if instance == "" {
 		return nil
 	}
-	if m, ok := dispatchMappingNaming(grants.root, instance); ok {
+	m, ok, err := dispatchMappingNaming(grants.root, instance)
+	if err != nil {
+		return &authority.DispatcherCap{Stripped: fmt.Sprintf("niwa can't list the workspace's session mappings (%v), so it can't tell whether a dispatch made this instance", err)}
+	}
+	if ok {
 		return &authority.DispatcherCap{DispatchID: m.DispatchID, Missing: true}
 	}
 	return nil
+}
+
+// recordShare is the share of the dispatch rec records, for its child: what
+// it holds now and the part it holds only through pass-on sources, what it
+// may pass on without holding (from its workspace-root copy, see
+// grantResolver.passable), and its level.
+func (r grantResolver) recordShare(rec authority.Record) *authority.DispatcherCap {
+	grant := r.grant(rec)
+	cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grant), Derived: authority.DerivedAuthorities(grant), Level: authority.CapLevel(rec.Level)}
+	inHeld := map[authority.Authority]bool{}
+	for _, a := range cap.Held {
+		inHeld[a] = true
+	}
+	for _, a := range r.passable(rec.DispatchID, map[string]bool{}) {
+		if !inHeld[a] {
+			cap.PassOn = append(cap.PassOn, a)
+		}
+	}
+	return cap
 }
 
 // sessionCap is the cap of the dispatch the session id variable's
@@ -773,9 +1001,10 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 		if found, ok, err := workspace.FindInstance(m.InstancePath); err == nil && ok {
 			rec, present, err := workspace.ReadAuthorityRecord(found.Instance)
 			if err == nil && present && rec.DispatchID == m.DispatchID {
-				cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
+				cap := grants.recordShare(rec)
 				cap.RecordDispatch(rec)
 				cap.RecordMCPServers(rec)
+				cap.RecordRoles(rec)
 				return cap
 			}
 		}
@@ -789,6 +1018,13 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 // that is the one the dispatch can't escape. A share that leaves out
 // dispatching refuses the dispatch whichever cap carries it, the session's
 // first, even beside a missing record.
+//
+// A pass-on right counts only from the dispatch the child's parent link
+// names, which here is the anchored one: the resolver reads a right only
+// through that link, so a calling session that only carries an authority
+// would let the child launch with a grant it holds nothing of on its next
+// read. Its right is dropped unless it is the anchored dispatch, and the
+// grant is refused as wider than the dispatcher instead.
 func narrowerCap(anchored, session *authority.DispatcherCap) *authority.DispatcherCap {
 	switch {
 	case anchored == nil:
@@ -805,16 +1041,11 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 			WithheldWord: withheld.WithheldWord}
 	}
-	inAnchored := map[authority.Authority]bool{}
-	for _, a := range anchored.Held {
-		inAnchored[a] = true
+	sessionShare := *session
+	if sessionShare.DispatchID != anchored.DispatchID {
+		sessionShare.PassOn = nil
 	}
-	held := []authority.Authority{}
-	for _, a := range session.Held {
-		if inAnchored[a] {
-			held = append(held, a)
-		}
-	}
+	held, passOn, derived := authority.CombineShares(sessionShare, *anchored)
 	// HeldLevel holds a cap with no level to strict; a larger Level is
 	// narrower, so the narrower of the two is the larger.
 	level := session.HeldLevel()
@@ -822,11 +1053,28 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 		level = l
 	}
 	servers, allServers := narrowerMCPServers(anchored, session)
-	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, Level: authority.CapLevel(level),
+	return &authority.DispatcherCap{DispatchID: session.DispatchID, Held: held, PassOn: passOn, Derived: derived, Level: authority.CapLevel(level),
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
 		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 		WithheldWord: withheld.WithheldWord,
-		MCPServers:   servers, AllMCPServers: allServers}
+		MCPServers:   servers, AllMCPServers: allServers,
+		Roles: narrowerRoles(anchored, session)}
+}
+
+// narrowerRoles is the roles both caps hold: a child may take a role only
+// when both its dispatchers could hand it out.
+func narrowerRoles(anchored, session *authority.DispatcherCap) []string {
+	inAnchored := map[string]bool{}
+	for _, r := range anchored.HeldRoles() {
+		inAnchored[r] = true
+	}
+	var out []string
+	for _, r := range session.HeldRoles() {
+		if inAnchored[r] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // narrowerMCPServers is the tool servers both caps hold: a cap that caps no
@@ -857,19 +1105,19 @@ func narrowerMCPServers(anchored, session *authority.DispatcherCap) ([]string, b
 }
 
 // dispatchMappingNaming finds a dispatch-written session mapping whose
-// instance is instance, symlinks resolved. A store that can't be listed
-// names nothing.
-func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMapping, bool) {
+// instance is instance, symlinks resolved. A store that can't be listed is
+// an error, never "no dispatch made it".
+func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMapping, bool, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
-		return workspace.SessionMapping{}, false
+		return workspace.SessionMapping{}, false, err
 	}
 	for _, m := range mappings {
 		if m.Origin == workspace.MappingOriginDispatch && mappingNamesInstance(m, instance) {
-			return m, true
+			return m, true, nil
 		}
 	}
-	return workspace.SessionMapping{}, false
+	return workspace.SessionMapping{}, false, nil
 }
 
 // checkParentFrom applies --parent-from's checks: the same as `niwa authority

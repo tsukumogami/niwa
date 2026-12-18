@@ -234,16 +234,9 @@ func TestInstanceContextRecordUnusable(t *testing.T) {
 		name  string
 		spoil func(t *testing.T, inst string)
 	}{
-		{"malformed", func(t *testing.T, inst string) {
-			if err := os.WriteFile(workspace.AuthorityRecordPath(inst), []byte("{broken"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{"missing", func(t *testing.T, inst string) {
-			if err := os.Remove(workspace.AuthorityRecordPath(inst)); err != nil {
-				t.Fatal(err)
-			}
-		}},
+		// Each spoils both copies, the root copy check reads among them.
+		{"malformed", func(t *testing.T, inst string) { writeRawRecord(t, inst, "{broken") }},
+		{"missing", func(t *testing.T, inst string) { removeRecord(t, inst) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, inst, _ := hookDispatch(t, r8aExample)

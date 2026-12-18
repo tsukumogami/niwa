@@ -21,6 +21,10 @@ const (
 	// dialog (needs.go). Its answer is a list niwa matches itself, not an
 	// answer word.
 	QuestionNeeds = "needs"
+	// QuestionWaits asks for a session's koto wait, koto's wait show v1
+	// document (internal/wake.ReadWaits). The wake pass asks it, not the
+	// observer.
+	QuestionWaits = "waits"
 )
 
 // The dialog kinds a request names.

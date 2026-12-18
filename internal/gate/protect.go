@@ -25,6 +25,11 @@ type PathEnv struct {
 	Cwd             string
 }
 
+// maxRecordCopies bounds the entries read from a launch record copy
+// directory for the hard-link check, apart from maxAnchorFiles. Only a copy
+// with more than one link is compared. A variable so a test can lower it.
+var maxRecordCopies = 100000
+
 // Work bounds, counted so a verdict doesn't depend on the host's speed.
 const (
 	// MaxGlobMatches and MaxGlobEntries bound a literal glob's expansion;
@@ -126,6 +131,7 @@ var globWriters = map[string]bool{
 	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
 	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
 	"cp": true, "install": true,
+	"link": false, "gln": false, "gcp": true,
 }
 
 // GlobWrites returns write targets for the glob operands of write-capable
@@ -186,13 +192,26 @@ var (
 	fWorktrees  = foldKey("worktrees")
 	fBriefs     = foldKey("dispatch-briefs")
 	fNiwaLaunch = foldKey(".niwa-launch")
-	fMCP        = foldKey(".mcp.json")
-	fGit        = foldKey(".git")
-	fHooks      = foldKey("hooks")
-	fConfig     = foldKey("config")
-	fSettings   = foldKey("settings")
-	fJSON       = foldKey(".json")
-	fNiwaBin    = foldKey("niwa")
+	// fRecordCopies is the workspace root's directory of launch record
+	// copies (workspace.AuthorityCopyDirName), which niwa resume and niwa
+	// reset restore into an instance, and which the gate's binding and the
+	// grant resolver read.
+	fRecordCopies = foldKey(".niwa-lineage-authority")
+	// fLineage is the workspace root's lineage store
+	// (workspace.LineageDirName). niwa stop, cleanup and retire walk the
+	// dispatch subtree from every entry in it, ended dispatches included,
+	// and the grant resolver reads it to find a session's dispatcher, so a
+	// rewritten entry could move another dispatch's sessions into a caller's
+	// subtree or hand a session another dispatcher. niwa writes the entries
+	// itself.
+	fLineage  = foldKey(".niwa-lineage")
+	fMCP      = foldKey(".mcp.json")
+	fGit      = foldKey(".git")
+	fHooks    = foldKey("hooks")
+	fConfig   = foldKey("config")
+	fSettings = foldKey("settings")
+	fJSON     = foldKey(".json")
+	fNiwaBin  = foldKey("niwa")
 )
 
 func isClaudeDir(c string) bool {
@@ -211,7 +230,11 @@ func isSettings(c string) bool {
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
-// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every .mcp.json; and a
+// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every
+// .niwa-lineage-authority directory, where the workspace root keeps the
+// launch record copies a resume or reset restores and the gate binds from;
+// every .niwa-lineage directory, the lineage store the dispatch subtree is
+// walked from; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -229,7 +252,7 @@ func patternProtected(cs []string) bool {
 			if i == last || !openNiwaDir(cs[i+1]) || i+1 == last {
 				return true
 			}
-		case fNiwaLaunch:
+		case fNiwaLaunch, fRecordCopies, fLineage:
 			return true
 		case fMCP:
 			if i == last {
@@ -264,6 +287,12 @@ type anchors struct {
 	niwaDirs []string
 	// files are single protected files.
 	files []string
+	// copyDirs are the workspace root's launch record copy directory and
+	// its lineage store, flat directories nothing prunes.
+	// Their names protect them (patternProtected); for the hard-link check
+	// they're read on their own budget (maxRecordCopies), not the trees',
+	// since nothing removes copies and they would crowd the trees out.
+	copyDirs []string
 	// settingsDirs are directories whose settings*.json are protected
 	// (Claude Code's user directory when it isn't named .claude).
 	settingsDirs []string
@@ -283,6 +312,9 @@ func newAnchors(env PathEnv) *anchors {
 		if base != "" && filepath.IsAbs(base) {
 			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
 		}
+	}
+	if r := env.WorkspaceRoot; r != "" && filepath.IsAbs(r) {
+		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority"), filepath.Join(r, ".niwa-lineage")})
 	}
 	h := env.Home
 	addTree(h, ".niwa")
@@ -417,7 +449,7 @@ func holdsProtected(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".mcp.json", ".git"} {
+	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"} {
 		if exists(filepath.Join(dir, n)) {
 			return true
 		}
@@ -440,6 +472,43 @@ func (a *anchors) sameFile(p string) bool {
 	for _, f := range a.concreteFiles() {
 		if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
 			return true
+		}
+	}
+	return a.linkedCopy(info)
+}
+
+// linkedCopy reports whether info is one of the launch record copies under
+// another name. Each copy directory is flat: its entries are read on their
+// own budget, and only a regular file with more than one link is compared.
+// Past the budget niwa can't tell which copy a multiply-linked target
+// shares its inode with, so such a target counts as one (fails closed); a
+// target with one link is no copy's other name.
+func (a *anchors) linkedCopy(info os.FileInfo) bool {
+	for _, d := range a.copyDirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		if len(entries) > maxRecordCopies {
+			if n, ok := linkCount(info); !ok || n > 1 {
+				return true
+			}
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if n, ok := linkCount(fi); ok && n < 2 {
+				continue
+			}
+			if os.SameFile(info, fi) {
+				return true
+			}
 		}
 	}
 	return false
