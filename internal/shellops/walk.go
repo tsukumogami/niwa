@@ -760,6 +760,15 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 	if s == nil || !c.step() {
 		return
 	}
+	// A statement that mentions PATH or path anywhere in its parse tree
+	// (a word, an assignment, an arithmetic expression, a parameter
+	// expansion, a subscript, a here-document) may rebind the lookup, so
+	// it and everything after it on the line are marked rebound. The
+	// whole statement is checked before it is walked, so a loop whose
+	// body changes PATH after a command marks that command too.
+	if nodeMentionsPath(s) {
+		c.rebound = true
+	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
 	c.sweep(s, sc, depth, via)
@@ -1442,22 +1451,6 @@ func (c *classifier) walkDecl(d *syntax.DeclClause, sc *scope, depth int, via st
 	for _, a := range d.Assigns {
 		if a.Name != nil && a.Name.Value == "IFS" {
 			c.ifsSet = true
-		}
-	}
-	// A declaration whose words name PATH or path (export {PATH,X}=...,
-	// readonly PATH, declare -n p=PATH) can rebind the lookup for what
-	// follows; see mentionsPath.
-	for _, a := range d.Args {
-		ws := []string{}
-		if a.Name != nil {
-			ws = append(ws, a.Name.Value)
-		}
-		if a.Value != nil {
-			v, _ := c.wordValue(a.Value, sc)
-			ws = append(ws, v)
-		}
-		if mentionsPath(ws) {
-			c.rebound = true
 		}
 	}
 	// Under -i, -a or -A a value is evaluated as arithmetic or as a
@@ -2469,4 +2462,21 @@ func pickVia(outer, inner string) string {
 		return outer
 	}
 	return inner
+}
+
+// nodeMentionsPath reports whether any literal in n's parse tree, of any
+// node type, contains PATH or path.
+func nodeMentionsPath(n syntax.Node) bool {
+	found := false
+	syntax.Walk(n, func(n syntax.Node) bool {
+		if found {
+			return false
+		}
+		if l, ok := n.(*syntax.Lit); ok && (strings.Contains(l.Value, "PATH") || strings.Contains(l.Value, "path")) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }

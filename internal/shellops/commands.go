@@ -1262,14 +1262,6 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		// bracket matches only itself in bash and zsh.
 		w.glob, w.literal, w.qual, w.hasQual = false, true, "", false
 	}
-	// A command whose words name PATH or path can rebind the lookup for
-	// what follows (read PATH, printf -v PATH, mapfile, getopts, a
-	// nameref, unset PATH and the rest), so everything after it on the
-	// line is marked rebound. A word that merely contains the letters
-	// costs a later command its role lift, never a verdict.
-	if mentionsPath(words(argv)) {
-		defer func() { c.rebound = true }()
-	}
 	nameVia := pickVia(via, w.via)
 	name := w.val
 	if !w.literal {
@@ -3497,15 +3489,4 @@ func (c *classifier) probe(argv []arg, sc *scope) []Kind {
 		set[TagPush] = true
 	}
 	return sortedKinds(set)
-}
-
-// mentionsPath reports whether any word contains PATH or path, the
-// variables a command can rebind to change what a bare name runs.
-func mentionsPath(ws []string) bool {
-	for _, w := range ws {
-		if strings.Contains(w, "PATH") || strings.Contains(w, "path") {
-			return true
-		}
-	}
-	return false
 }

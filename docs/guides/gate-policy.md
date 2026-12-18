@@ -179,11 +179,16 @@ under `claude` is still asked:
 A role entry matches only the whole command line it names. It never matches
 through a word the shell expands, a word `xargs` adds, an alias, a shell
 function, or a line that sets `PATH`, runs `hash`, `source` or `.`, or changes
-directory before the command. Any word before the command that holds `PATH`
-or `path` counts as setting it, so `read PATH`, `printf -v PATH`,
-`mapfile -t PATH`, `getopts a PATH`, `declare -n p=PATH`,
-`export {PATH,X}=...` and `unset PATH` all take the lift away; so does an
-unrelated word such as `cat mypath.txt`, which costs only a prompt. In a compound line each command is decided on
+directory before the command. Any statement that mentions `PATH` or `path`
+anywhere, in a word, an arithmetic expression, a parameter expansion or a
+subscript, counts as setting it, and so does a loop whose body mentions it
+anywhere. So `read PATH`, `printf -v PATH`, `unset PATH`, `let PATH=1`,
+`((PATH=1))`, `: ${PATH=/tmp}` and `a[PATH=1]=x` all take the lift away
+from the commands after them, and so does an unrelated word such as
+`cat mypath.txt`, which costs only a prompt. The rule covers `PATH` and
+`path` only: it doesn't cover `NODE_OPTIONS`, `BASH_ENV`, `ENV` or other
+variables that change what a program loads, so don't name a command whose
+behavior one of them can change. In a compound line each command is decided on
 its own and the most restrictive verdict wins, so
 `claude plugin list && curl x` is still asked (or denied) for `curl`.
 
