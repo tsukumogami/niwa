@@ -816,6 +816,23 @@ type RepoContentEntry struct {
 // has run there, Load waits for the lock and reads once more. It never creates
 // a lock file, and a second miss is reported as the plain not-exist error.
 func Load(path string) (*ParseResult, error) {
+	return load(path, false)
+}
+
+// LoadForPolicy is Load for a reader that takes only the gate and authority
+// policies from the config: the gate, niwa authority check and niwa
+// authority policy. It refuses what Load refuses with one difference: an
+// unknown key in a table whose unknown keys Load refuses only to protect
+// another command ([session.answers] and the document source's layout under
+// [watch]) is a warning. A key a newer niwa added there can't change a
+// verdict this one decides, so a workspace config written for a newer niwa
+// doesn't fail the gate of an instance still pinned to this one. An unknown
+// key under [gate] or [authority] still fails, since it may narrow.
+func LoadForPolicy(path string) (*ParseResult, error) {
+	return load(path, true)
+}
+
+func load(path string, policyOnly bool) (*ParseResult, error) {
 	data, err := os.ReadFile(path)
 	if err != nil && errors.Is(err, fs.ErrNotExist) {
 		data, err = readAfterSnapshotSwap(path, err)
@@ -824,7 +841,7 @@ func Load(path string) (*ParseResult, error) {
 		return nil, fmt.Errorf("reading config: %w", err)
 	}
 
-	res, err := Parse(data)
+	res, err := parse(data, policyOnly)
 	var admissionErr *AdmissionSettingsError
 	if errors.As(err, &admissionErr) {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -852,6 +869,12 @@ func readAfterSnapshotSwap(path string, missErr error) ([]byte, error) {
 // Returns warnings for unknown fields (forward-compatibility) and for the
 // deprecated [content] path.
 func Parse(data []byte) (*ParseResult, error) {
+	return parse(data, false)
+}
+
+// parse is Parse; policyOnly turns the unknown keys Load refuses outside
+// [gate] and [authority] into warnings (see LoadForPolicy).
+func parse(data []byte, policyOnly bool) (*ParseResult, error) {
 	var cfg WorkspaceConfig
 	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
@@ -945,6 +968,9 @@ func Parse(data []byte) (*ParseResult, error) {
 	// about: a misspelt question or key would otherwise leave a command the
 	// owner meant to run silently unconfigured.
 	for _, key := range undecoded {
+		if policyOnly {
+			break
+		}
 		if k := key.String(); strings.HasPrefix(k, "session.answers.") || k == "session.answers" {
 			return nil, fmt.Errorf("unknown key %s: [session.answers] takes the tables mode, leave_standing, reason_gone, question_owner and needs, each with command, timeout, path, env and secrets (mode also takes final_say)", k)
 		}
