@@ -334,7 +334,24 @@ type unitTake struct {
 func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	name := reapTargetName(t.reapTarget)
 	out := unitTake{outcome: unitOutcome{Name: name, InstancePath: t.InstancePath, Kind: outcomeUnreached, SessionID: t.SessionID}}
-	if !a.lockHeld {
+	if a.verdictOnly && (a.vover == nil || a.vover.seam == nil) && !a.lockHeld {
+		// The question reads the instance's lock and never takes it: it
+		// writes nothing, so another command's hold is read, not waited on
+		// or disturbed. A held lock, or one that can't be read, is a check
+		// that couldn't run. The one exception is a workspace that
+		// configures [session.over]: its command is asked under the lock,
+		// as an acting pass asks it, so that unit's judgment takes the lock.
+		held, holder, err := readInstanceLock(t.InstancePath)
+		if err != nil || held {
+			item := lockCheck(holder)
+			if err != nil {
+				item.Evidence = "the instance's lock couldn't be read: " + removal.ScrubEvidence(err.Error(), 200)
+			}
+			out.outcome.Kind, out.outcome.Reason, out.outcome.NoRecord = outcomeKept, instanceLockReason(workspace.ErrLockHeld), true
+			out.judged = &unitVerdict{Name: name, Reached: true, Verdict: removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{item}}}
+			return out
+		}
+	} else if !a.lockHeld {
 		release, err := takeInstanceLock(t.InstancePath, a.lockHolder)
 		if err != nil {
 			// The pass prints the line with its other kept lines, from
@@ -452,7 +469,12 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// for it.
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
-	verdict := evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
+	var verdict removal.Verdict
+	if a.verdictOnly {
+		verdict = a.askQuestion(t, unit)
+	} else {
+		verdict = evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
+	}
 	if a.verdictOnly {
 		// A verdict-only pass runs no prelude and removes nothing: staged
 		// remains of an earlier removal keep the unit, as a check that

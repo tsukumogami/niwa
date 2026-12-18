@@ -1,0 +1,213 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// The one removal question: can this instance go, and if not, what keeps it?
+//
+// niwa destroy (unforced), niwa cleanup and niwa reap --verdict-only each
+// answer it. They share the stages and the words, so a fixture one of them
+// refuses is refused by the others for the same named reasons:
+//
+//  1. the workspace's before_remove command (the gate), asked once;
+//  2. the running-session listing;
+//  3. the linked-worktree scan, and
+//  4. the instance scan, with the forge's findings;
+//  5. the rule's checks: the hand rule's, or with liveness on, the whole
+//     rule's.
+//
+// Every reason is an item: the check that made it, its paths, its evidence
+// and whether it holds something (held) or couldn't be checked
+// (could-not-check). The answer is the items' answer together, held beating
+// could-not-check, and removed when there are none.
+
+// questionItems is the named items an instance's refusal holds beyond the
+// rule's own checks: what the scan found in its repositories and what the
+// linked-worktree scan found. A loss about a branch's forge state (a pull
+// request that merged or closed without its commits landing, or one niwa
+// couldn't verify) is a forge item; the rest is a scan item.
+func (r *handRefusal) questionItems() []removal.Check {
+	var items []removal.Check
+	scrub := func(s string) string { return removal.ScrubEvidence(s, verdictEvidenceMax) }
+	for _, repo := range r.scan.Repos {
+		if repo.Skipped != "" {
+			items = append(items, removal.Check{
+				Name:     removal.CheckScan,
+				Paths:    []string{repo.Name},
+				Evidence: scrub(repo.Name + ": " + repo.Skipped),
+				Class:    removal.KeepCouldNotCheck,
+			})
+		}
+		for _, l := range repo.Losses {
+			name := removal.CheckScan
+			if l.Kind == workspace.LossUnlanded || l.Kind == workspace.LossUnverified {
+				name = removal.CheckForge
+			}
+			class := removal.KeepHeld
+			if l.Kind.CouldNotCheck() {
+				class = removal.KeepCouldNotCheck
+			}
+			one := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: repo.Name, Losses: []workspace.Loss{l}}}}
+			lines := one.LossLines()
+			evidence := repo.Name
+			if len(lines) > 0 {
+				evidence = lines[0]
+			}
+			items = append(items, removal.Check{
+				Name:     name,
+				Paths:    []string{repo.Name},
+				Evidence: scrub(evidence),
+				Class:    class,
+			})
+		}
+	}
+	for _, f := range r.worktrees {
+		class := removal.KeepHeld
+		if strings.HasPrefix(f.Skipped, worktreeStatusUnread) || f.Skipped == "" {
+			class = removal.KeepCouldNotCheck
+		}
+		evidence := f.Name + ": " + f.Skipped
+		if f.Skipped == "" {
+			evidence = f.Name + ": " + cleanupScanErrorDetail
+		}
+		items = append(items, removal.Check{
+			Name:     removal.CheckScan,
+			Paths:    []string{f.Name},
+			Evidence: scrub(evidence),
+			Class:    class,
+		})
+	}
+	return items
+}
+
+// preflightChecks is the preflight's reasons as items: the gate's and the
+// session listing's, each with its own answer.
+func preflightChecks(kept []destroyKept) []removal.Check {
+	var items []removal.Check
+	for _, k := range kept {
+		for _, it := range k.Items {
+			class := removal.KeepHeld
+			if it.Answer == clidoc.AnswerCouldNotCheck {
+				class = removal.KeepCouldNotCheck
+			}
+			items = append(items, removal.Check{
+				Name:     it.Check,
+				Evidence: removal.ScrubEvidence(it.Reason, verdictEvidenceMax),
+				Class:    class,
+			})
+		}
+	}
+	return items
+}
+
+// lockCheck is the item for an instance another niwa command holds the
+// lock of: the question never takes the lock, so it can't say what the
+// instance holds while it is changed.
+func lockCheck(holder string) removal.Check {
+	evidence := "the instance is being changed"
+	if holder != "" {
+		evidence += " (" + removal.ScrubEvidence(holder, 120) + ")"
+	}
+	return removal.Check{Name: removal.CheckLock, Evidence: evidence, Class: removal.KeepCouldNotCheck}
+}
+
+// readInstanceLock reads the instance's lock without taking it. held is
+// true when another process holds it; err means the lock couldn't be read,
+// which keeps the unit the same way.
+func readInstanceLock(instancePath string) (held bool, holder string, err error) {
+	held, holder, err = workspace.ProbeFileLock(workspace.InstanceLockPath(userHomeDir(), instancePath))
+	if errors.Is(err, workspace.ErrLockUnsupported) {
+		return false, "", nil
+	}
+	return held, holder, err
+}
+
+// askQuestion runs the question's stages 1 to 5 on one unit of a verdict-only
+// pass, in the order above, and returns the rule's verdict with every item
+// the other stages found added to its checks. A verdict that keeps for any
+// item is a keep. The deadline of the pass's context ends a stage the way it
+// ends the rule: the caller reads ctx's error after, and a unit it cut short
+// is never answered removed.
+func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
+	dir := t.InstancePath
+	var preflight []removal.Check
+	listing := func(context.Context) ([]claudeSessionRow, error) { return a.claudeListing() }
+	run := preflightRun{
+		root:     a.root,
+		dirs:     []string{dir},
+		step:     removeStepDestroy,
+		list:     listing,
+		sessions: true,
+		out:      io.Discard,
+	}
+	if d, ok := a.ctx.Deadline(); ok {
+		run.deadline = d
+	}
+	preflight = preflightChecks(preflightKept(run))
+
+	var scanItems []removal.Check
+	policy := a.unitPolicy(dir)
+	if a.ctx.Err() == nil {
+		worktrees := newDestroyWorktrees(a.ctx, a.root, dir, false)
+		defer worktrees.close()
+		res := runDestroyScan(a.ctx, a.env, a.root, dir, worktrees, unit.Releases, false)
+		if res.judging != nil && res.judging != worktrees {
+			defer res.judging.close()
+		}
+		if res.err != nil {
+			scanItems = append(scanItems, removal.Check{
+				Name:     removal.CheckScan,
+				Evidence: removal.ScrubEvidence(res.err.Error(), verdictEvidenceMax),
+				Class:    removal.KeepCouldNotCheck,
+			})
+		} else if res.judging != nil {
+			scanItems = newHandRefusal(filepath.Base(dir), res.scan, removal.Verdict{}).
+				withWorktrees(res.findings, res.judging.listed).questionItems()
+		}
+	}
+
+	verdict := evaluateFunc(a.ctx, unit, policy)
+	extra := append(preflight, scanItems...)
+	if len(extra) == 0 {
+		return verdict
+	}
+	if verdict.Kind == removal.Reap {
+		verdict.Kind = removal.Keep
+	}
+	verdict.Checks = append(append([]removal.Check{}, verdict.Checks...), extra...)
+	return verdict
+}
+
+// lockedVerdict is the verdict of a unit another command holds the lock of:
+// one could-not-check item and nothing else, since nothing was read.
+func lockedVerdict(holder string) removal.Verdict {
+	return removal.Verdict{Kind: removal.Keep, Checks: []removal.Check{lockCheck(holder)}}
+}
+
+// answerOfChecks is the removal answer the items give together.
+func answerOfChecks(checks []removal.Check) string {
+	if len(checks) == 0 {
+		return clidoc.AnswerRemoved
+	}
+	held, failed := removal.ChecksHeldFailed(checks)
+	return clidoc.Combine(held || !failed, failed)
+}
+
+// describeItems is a one-line account of items, for a test's failure message.
+func describeItems(checks []removal.Check) string {
+	var parts []string
+	for _, c := range checks {
+		parts = append(parts, fmt.Sprintf("%s(%t)", c.Name, c.Held()))
+	}
+	return strings.Join(parts, ",")
+}

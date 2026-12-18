@@ -382,10 +382,12 @@ func TestPassVerdictOnlyRemovesNothing(t *testing.T) {
 			t.Errorf("mapping %s is gone: %v", id, err)
 		}
 	}
-	for _, m := range []string{"on-reap", "gate"} {
-		if _, err := os.Stat(filepath.Join(markers, m)); err == nil {
-			t.Errorf("the %s command ran in a verdict-only pass", m)
-		}
+	// The question asks the pre-removal command, never the on-reap one.
+	if _, err := os.Stat(filepath.Join(markers, "on-reap")); err == nil {
+		t.Errorf("the on-reap command ran in a verdict-only pass")
+	}
+	if _, err := os.Stat(filepath.Join(markers, "gate")); err != nil {
+		t.Errorf("the pre-removal command was never asked: %v", err)
 	}
 	if len(res.Verdicts) != 2 || len(res.Kept) != 0 {
 		t.Fatalf("verdicts %+v, kept %+v; want two verdicts and no kept line", res.Verdicts, res.Kept)
@@ -439,25 +441,28 @@ func TestPassVerdictOnlyMarksUnitsPastTheDeadlineNotReached(t *testing.T) {
 	}
 }
 
-func TestPassVerdictOnlyMarksAUnitWhoseLockIsHeldNotReached(t *testing.T) {
+func TestPassVerdictOnlyReadsAHeldLockAsACheckThatCouldNotRun(t *testing.T) {
 	f := newPassFixture(t)
-	prev := tryInstanceLockFunc
-	tryInstanceLockFunc = func(string, string) (func(), error) {
-		return nil, workspace.ErrLockHeld
+	t.Setenv("HOME", t.TempDir())
+	release, err := takeInstanceLock(f.inst, "other")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { tryInstanceLockFunc = prev })
+	defer release()
 
 	res := runVerdictPass(t, f, "")
-	if len(res.Verdicts) != 1 || res.Verdicts[0].Reached {
-		t.Fatalf("verdicts %+v; want the unit listed, not reached", res.Verdicts)
+	if len(res.Verdicts) != 1 || !res.Verdicts[0].Reached || res.Verdicts[0].Verdict.Kind != removal.Keep {
+		t.Fatalf("verdicts %+v; want the unit listed and kept", res.Verdicts)
 	}
-	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: another niwa command") {
-		t.Errorf("output %q; want the held lock named", f.stderr.String())
+	checks := res.Verdicts[0].Verdict.Checks
+	if len(checks) != 1 || checks[0].Name != removal.CheckLock || checks[0].Held() {
+		t.Fatalf("checks %s; want one could-not-check lock item", describeItems(checks))
 	}
 }
 
-func TestPassVerdictOnlyTakesTheLockAsAVerdictOnlyReap(t *testing.T) {
+func TestPassVerdictOnlyNeverTakesTheLock(t *testing.T) {
 	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
 	var holders []string
 	prev := tryInstanceLockFunc
 	tryInstanceLockFunc = func(_ string, holder string) (func(), error) {
@@ -467,8 +472,8 @@ func TestPassVerdictOnlyTakesTheLockAsAVerdictOnlyReap(t *testing.T) {
 	t.Cleanup(func() { tryInstanceLockFunc = prev })
 
 	runVerdictPass(t, f, "")
-	if len(holders) != 1 || !strings.HasPrefix(holders[0], "niwa reap --verdict-only (pid ") {
-		t.Fatalf("lock holders %q; want one verdict-only reap", holders)
+	if len(holders) != 0 {
+		t.Fatalf("lock holders %q; the question reads the lock and never takes it", holders)
 	}
 }
 

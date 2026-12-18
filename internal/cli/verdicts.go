@@ -86,9 +86,19 @@ func printVerdictsText(w io.Writer, vs []unitVerdict) {
 
 // verdictsDoc is the niwa.verdicts/v1 document.
 type verdictsDoc struct {
-	Schema string            `json:"schema"`
-	Units  []verdictUnitJSON `json:"units"`
+	Schema string `json:"schema"`
+	// Judgment names the families of checks the document's units were judged
+	// with. A reader that needs every one of them checks the list; one that
+	// doesn't read it ignores it.
+	Judgment []string          `json:"judgment"`
+	Units    []verdictUnitJSON `json:"units"`
 }
+
+// verdictJudgment is the families of checks a verdict-only pass judges every
+// unit with, in the order the document names them: the instance scan, the
+// hand rule's checks, the before_remove gate, the running-session listing
+// and, only for the question, liveness.
+var verdictJudgment = []string{"scan", "hand", "gate", "session", "liveness"}
 
 // verdictUnitJSON is one unit of a niwa.verdicts/v1 document. Over is null
 // for a unit the over question doesn't apply to.
@@ -103,7 +113,7 @@ type verdictUnitJSON struct {
 	Over     *clidoc.VerdictOver `json:"over"`
 	// RemovalAnswer is removed when the rule would let the unit go, held
 	// when a check found an item, could-not-check when only checks that
-	// couldn't run kept it; left out for a unit the pass didn't reach.
+	// couldn't run kept it, and for a unit the pass didn't reach.
 	RemovalAnswer string `json:"removal_answer,omitempty"`
 	// Released is every item a release let go in the rule's judgement,
 	// which a reap of the unit would record; left out when there is none.
@@ -124,8 +134,11 @@ type verdictCheckJSON struct {
 	Check    string   `json:"check"`
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
-	Review   string   `json:"review,omitempty"`
-	Due      bool     `json:"due"`
+	// Answer is held for a check that found an item and could-not-check for
+	// one that couldn't run.
+	Answer string `json:"answer"`
+	Review string `json:"review,omitempty"`
+	Due    bool   `json:"due"`
 }
 
 type verdictPathJSON struct {
@@ -139,7 +152,7 @@ type verdictPathJSON struct {
 // pass didn't reach carries verdict "keep", since nothing removes it, and
 // reached false.
 func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
-	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Units: []verdictUnitJSON{}}
+	doc := verdictsDoc{Schema: clidoc.KindVerdicts, Judgment: append([]string(nil), verdictJudgment...), Units: []verdictUnitJSON{}}
 	for _, u := range vs {
 		out := verdictUnitJSON{
 			Instance: removal.ScrubEvidence(u.Name, verdictNameMax),
@@ -149,6 +162,10 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 			Paths:    []verdictPathJSON{},
 			Trim:     []string{},
 			TrimKept: []verdictTrimJSON{},
+		}
+		if !u.Reached {
+			// A unit the pass didn't finish judging is never removable.
+			out.RemovalAnswer = clidoc.AnswerCouldNotCheck
 		}
 		if u.Reached {
 			out.Verdict = u.Verdict.Kind.String()
@@ -160,6 +177,10 @@ func printVerdictsJSON(w io.Writer, vs []unitVerdict) error {
 					Paths:    []string{},
 					Evidence: removal.ScrubEvidence(c.Evidence, verdictEvidenceMax),
 					Due:      c.Due,
+					Answer:   clidoc.AnswerHeld,
+				}
+				if !c.Held() {
+					jc.Answer = clidoc.AnswerCouldNotCheck
 				}
 				if !c.Review.IsZero() {
 					jc.Review = c.Review.UTC().Format(time.RFC3339)

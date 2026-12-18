@@ -217,8 +217,9 @@ func TestPrintVerdictsTextScrubsEveryUnitString(t *testing.T) {
 
 // verdictsDocMirror is what a consumer of niwa.verdicts/v1 decodes into.
 type verdictsDocMirror struct {
-	Schema string `json:"schema"`
-	Units  []struct {
+	Schema   string   `json:"schema"`
+	Judgment []string `json:"judgment"`
+	Units    []struct {
 		Instance string `json:"instance"`
 		Verdict  string `json:"verdict"`
 		Reached  bool   `json:"reached"`
@@ -227,6 +228,7 @@ type verdictsDocMirror struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Answer   string   `json:"answer"`
 			Review   string   `json:"review"`
 			Due      bool     `json:"due"`
 		} `json:"checks"`

@@ -31,6 +31,12 @@ func TryFileLockShared(path string) (func(), error) {
 	return filelock.TryFileLockShared(path)
 }
 
+// ProbeFileLock reports whether another holder has the lock at path without
+// taking it or writing anything; see filelock.ProbeFileLock for the contract.
+func ProbeFileLock(path string) (held bool, holder string, err error) {
+	return filelock.ProbeFileLock(path)
+}
+
 // TombstoneLockPath returns the workspace's tombstone lock, in niwa's own
 // lock directory under home: ~/.niwa/locks/t-<32 hex>.lock, where the hex
 // is the 32 digits hostdir.WorkspaceKey puts after its "w-". Recovery of a

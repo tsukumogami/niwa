@@ -1,0 +1,459 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
+)
+
+func checksNamed(v removal.Verdict, name removal.CheckName) []removal.Check {
+	var out []removal.Check
+	for _, c := range v.Checks {
+		if c.Name == name {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// treeHashes lists every entry under dir, with a content hash for files.
+func treeHashes(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		if d.IsDir() {
+			out[rel] = "dir"
+			return nil
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		out[rel] = string(sha256.New().Sum(b))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sameHashes(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for k, v := range before {
+		if after[k] != v {
+			t.Errorf("%s changed or vanished", k)
+		}
+	}
+	for k := range after {
+		if _, ok := before[k]; !ok {
+			t.Errorf("%s appeared", k)
+		}
+	}
+}
+
+// TestQuestionNamesEveryReasonAsAnItem pins that the question lists a
+// repository's unpushed branch as a named scan item with its own answer, and
+// that a clean instance is removable.
+func TestQuestionNamesEveryReasonAsAnItem(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
+
+	res := runVerdictPass(t, f, "")
+	clean := verdictByName(t, res.Verdicts, "test-ws-pass")
+	if !clean.Reached || clean.Verdict.Kind != removal.Reap || verdictAnswer(clean.Verdict) != clidoc.AnswerRemoved {
+		t.Fatalf("clean unit %+v; want removable", clean)
+	}
+	kept := verdictByName(t, res.Verdicts, "test-ws-kept")
+	if kept.Verdict.Kind != removal.Keep || len(checksNamed(kept.Verdict, removal.CheckRepository)) == 0 {
+		t.Fatalf("kept unit checks %s; want a repository keep", describeItems(kept.Verdict.Checks))
+	}
+	if len(checksNamed(kept.Verdict, removal.CheckScan)) == 0 {
+		t.Errorf("kept unit checks %s; want a scan item for the unpushed branch", describeItems(kept.Verdict.Checks))
+	}
+	if verdictAnswer(kept.Verdict) != clidoc.AnswerHeld {
+		t.Errorf("answer %s; want held", verdictAnswer(kept.Verdict))
+	}
+}
+
+// TestQuestionGateIsAskedOnceAndItsFailuresAreItems pins stage 1: the
+// before_remove command runs once for the unit, and each way it can fail to
+// answer is a gate item of its own class.
+func TestQuestionGateIsAskedOnceAndItsFailuresAreItems(t *testing.T) {
+	cases := []struct {
+		name    string
+		command string
+		timeout string
+		held    bool
+		want    string
+	}{
+		{"refusal", "echo 'no thanks'; exit 1", "", true, "no thanks"},
+		{"timeout", "sleep 5", `timeout = "1s"`, false, "timed out"},
+		{"crash", "kill -9 $$", "", false, "signal"},
+		{"missing", "/no/such/program-niwa-test", "", false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPassFixture(t)
+			t.Setenv("HOME", t.TempDir())
+			counter := filepath.Join(t.TempDir(), "runs")
+			cmd := "echo x >> " + counter + "; " + c.command
+			f.appendConfig(t, "\n[session.before_remove]\ncommand = \""+strings.ReplaceAll(cmd, `"`, `\"`)+"\"\n"+c.timeout+"\n")
+			res := runVerdictPass(t, f, "")
+			u := verdictByName(t, res.Verdicts, "test-ws-pass")
+			items := checksNamed(u.Verdict, removal.CheckGate)
+			if len(items) != 1 {
+				t.Fatalf("checks %s; want one gate item", describeItems(u.Verdict.Checks))
+			}
+			if items[0].Held() != c.held {
+				t.Errorf("held = %t, want %t (%s)", items[0].Held(), c.held, items[0].Evidence)
+			}
+			if c.want != "" && !strings.Contains(items[0].Evidence, c.want) {
+				t.Errorf("evidence %q lacks %q", items[0].Evidence, c.want)
+			}
+			if u.Verdict.Kind != removal.Keep {
+				t.Errorf("verdict %v; a gate that didn't allow is never removable", u.Verdict.Kind)
+			}
+			b, _ := os.ReadFile(counter)
+			if n := strings.Count(string(b), "x"); n != 1 {
+				t.Errorf("the gate ran %d times; want once", n)
+			}
+		})
+	}
+}
+
+// TestQuestionReadsTheLockAndNeverTakesIt pins that a lock another process
+// holds is a could-not-check item, and that the question leaves the lock
+// file and everything under the instance as it was.
+func TestQuestionReadsTheLockAndNeverTakesIt(t *testing.T) {
+	f := newPassFixture(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// A free lock: nothing is created by the question. The first pass
+	// makes the claude scratch directory every pass makes; the lock file and
+	// everything else is what the second compares.
+	runVerdictPass(t, f, "")
+	snapHome := treeHashes(t, home)
+	snapInst := treeHashes(t, f.inst)
+	res := runVerdictPass(t, f, "")
+	u := verdictByName(t, res.Verdicts, "test-ws-pass")
+	if len(checksNamed(u.Verdict, removal.CheckLock)) != 0 || u.Verdict.Kind != removal.Reap {
+		t.Fatalf("free lock: checks %s; want removable", describeItems(u.Verdict.Checks))
+	}
+	sameHashes(t, snapHome, treeHashes(t, home))
+
+	// A held lock: a could-not-check item, files unchanged.
+	release, err := takeInstanceLock(f.inst, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapHome = treeHashes(t, home)
+	res = runVerdictPass(t, f, "")
+	afterHeld := treeHashes(t, home)
+	release()
+	u = verdictByName(t, res.Verdicts, "test-ws-pass")
+	items := checksNamed(u.Verdict, removal.CheckLock)
+	if len(items) != 1 || items[0].Held() || !strings.Contains(items[0].Evidence, "the instance is being changed") {
+		t.Fatalf("held lock: checks %s; want one could-not-check lock item", describeItems(u.Verdict.Checks))
+	}
+	if verdictAnswer(u.Verdict) != clidoc.AnswerCouldNotCheck {
+		t.Errorf("answer %s; want could-not-check", verdictAnswer(u.Verdict))
+	}
+	sameHashes(t, snapHome, afterHeld)
+	sameHashes(t, snapInst, treeHashes(t, f.inst))
+}
+
+// TestQuestionCutByTheDeadlineIsNeverRemovable pins that a unit the deadline
+// cut short answers could-not-check in the document.
+func TestQuestionCutByTheDeadlineIsNeverRemovable(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	prev := passDeadline
+	passDeadline = 0
+	t.Cleanup(func() { passDeadline = prev })
+	res := runVerdictPass(t, f, "")
+	var out bytes.Buffer
+	if err := printVerdictsJSON(&out, res.Verdicts); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Units []struct {
+			Reached       bool   `json:"reached"`
+			Verdict       string `json:"verdict"`
+			RemovalAnswer string `json:"removal_answer"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Units) != 1 || doc.Units[0].Reached || doc.Units[0].Verdict != "keep" || doc.Units[0].RemovalAnswer != clidoc.AnswerCouldNotCheck {
+		t.Fatalf("units %+v; want one unreached keep answering could-not-check", doc.Units)
+	}
+}
+
+// TestVerdictsDocumentCarriesAnswersAndJudgment pins the document's new
+// members and that a reader written for the old document still reads it.
+func TestVerdictsDocumentCarriesAnswersAndJudgment(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
+	f.appendConfig(t, "\n[session.before_remove]\ncommand = \"/no/such/program-niwa-test\"\n")
+	res := runVerdictPass(t, f, "test-ws-kept")
+	var out bytes.Buffer
+	if err := printVerdictsJSON(&out, res.Verdicts); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Schema   string   `json:"schema"`
+		Judgment []string `json:"judgment"`
+		Units    []struct {
+			Instance      string `json:"instance"`
+			Verdict       string `json:"verdict"`
+			RemovalAnswer string `json:"removal_answer"`
+			Checks        []struct {
+				Check  string `json:"check"`
+				Answer string `json:"answer"`
+			} `json:"checks"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Schema != "niwa.verdicts/v1" {
+		t.Errorf("schema %q", doc.Schema)
+	}
+	if strings.Join(doc.Judgment, ",") != "scan,hand,gate,session,liveness" {
+		t.Errorf("judgment %v", doc.Judgment)
+	}
+	if len(doc.Units) != 1 {
+		t.Fatalf("units %+v", doc.Units)
+	}
+	answers := map[string]string{}
+	for _, c := range doc.Units[0].Checks {
+		if c.Answer != clidoc.AnswerHeld && c.Answer != clidoc.AnswerCouldNotCheck {
+			t.Errorf("check %s answer %q", c.Check, c.Answer)
+		}
+		answers[c.Check] = c.Answer
+	}
+	if answers["gate"] != clidoc.AnswerCouldNotCheck || answers["repository"] != clidoc.AnswerHeld {
+		t.Errorf("answers %v; want gate could-not-check and repository held", answers)
+	}
+	// held beats could-not-check
+	if doc.Units[0].RemovalAnswer != clidoc.AnswerHeld {
+		t.Errorf("removal_answer %q; want held for a unit with both", doc.Units[0].RemovalAnswer)
+	}
+
+	// An old reader knows only these members and ignores the rest.
+	var old struct {
+		Schema string `json:"schema"`
+		Units  []struct {
+			Instance string `json:"instance"`
+			Verdict  string `json:"verdict"`
+			Reached  bool   `json:"reached"`
+		} `json:"units"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &old); err != nil || len(old.Units) != 1 || old.Units[0].Verdict != "keep" {
+		t.Errorf("old reader: %v %+v", err, old)
+	}
+}
+
+func TestAnswerOfChecksHeldBeatsCouldNotCheck(t *testing.T) {
+	held := removal.Check{Name: removal.CheckScan, Class: removal.KeepHeld}
+	failed := removal.Check{Name: removal.CheckGate, Class: removal.KeepCouldNotCheck}
+	for _, c := range []struct {
+		checks []removal.Check
+		want   string
+	}{
+		{nil, clidoc.AnswerRemoved},
+		{[]removal.Check{failed}, clidoc.AnswerCouldNotCheck},
+		{[]removal.Check{failed, held}, clidoc.AnswerHeld},
+		{[]removal.Check{held}, clidoc.AnswerHeld},
+	} {
+		if got := answerOfChecks(c.checks); got != c.want {
+			t.Errorf("%s: got %s, want %s", describeItems(c.checks), got, c.want)
+		}
+	}
+}
+
+// TestReapVerdictOnlyExitCodes pins the exit-code contract: 0 for any
+// printed document, the no-document code when none could be produced, and
+// the usage code for a usage error.
+func TestReapVerdictOnlyExitCodes(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	f.addKeptUnit(t, "test-ws-kept", "unpushed-work")
+
+	// A document with a keep in it is still exit 0.
+	out, _, err := runReapCommand(t, f.root, "--verdict-only", "--json")
+	if err != nil || out == "" {
+		t.Fatalf("a printed document: err %v, out %q; want exit 0", err, out)
+	}
+
+	// A usage error keeps the usage code.
+	_, _, err = runReapCommand(t, f.root, "--verdict-only", "no/such")
+	var ece *sessionattach.ExitCodeError
+	if err == nil || errors.As(err, &ece) {
+		t.Errorf("usage error %v; want a plain error (exit %d)", err, reapVerdictsUsageExit)
+	}
+
+	// No document: invalid settings.
+	f.appendConfig(t, "build_trees = [\"x\"]\n")
+	out, _, err = runReapCommand(t, f.root, "--verdict-only")
+	if !errors.As(err, &ece) || ece.Code != reapVerdictsNoDocumentExit || out != "" {
+		t.Errorf("invalid settings: err %v, out %q; want exit %d and no document", err, out, reapVerdictsNoDocumentExit)
+	}
+}
+
+// TestQuestionKeepsGateWithinTheDeadline pins that the gate's wait is bounded
+// by the pass's remaining time: a pass given little time leaves the unit
+// could-not-check, never removable.
+func TestQuestionKeepsGateWithinTheDeadline(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", t.TempDir())
+	f.appendConfig(t, "\n[session.before_remove]\ncommand = \"sleep 20\"\ntimeout = \"60s\"\n")
+	prev := passDeadline
+	passDeadline = 2 * time.Second
+	t.Cleanup(func() { passDeadline = prev })
+	start := time.Now()
+	res, err := runPass(context.Background(), f.root, passVerdictOnly, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("the pass took %s past its 2s deadline", time.Since(start))
+	}
+	u := verdictByName(t, res.Verdicts, "test-ws-pass")
+	if u.Verdict.Kind == removal.Reap && u.Reached {
+		t.Fatalf("a unit whose gate was cut off was answered removable")
+	}
+	if verdictAnswer(u.Verdict) == clidoc.AnswerRemoved && u.Reached {
+		t.Fatalf("answered removed")
+	}
+}
+
+func questionOver(t *testing.T, root string) []unitVerdict {
+	t.Helper()
+	res, err := runPass(context.Background(), root, passVerdictOnly, passScope{JobsDir: t.TempDir(), Now: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Verdicts
+}
+
+// TestQuestionAndDestroyNameTheSameReasons runs an unforced destroy and the
+// question on one instance a running session and the gate both keep: each
+// reason destroy refuses with is an item of the question, under its check's
+// name, in the same words.
+func TestQuestionAndDestroyNameTheSameReasons(t *testing.T) {
+	root := destroyTestSetup(t, []string{"alpha"})
+	t.Setenv("HOME", t.TempDir())
+	instance := filepath.Join(root, "alpha")
+	mapNamedSession(t, root, ownerSID, instance, "fix-thing")
+	declareLoggingGate(t, root, "/alpha")
+	fake := fakeClaudeSessions{rows: []claudeSessionRow{runningRow(ownerSID)}}
+	installFakeClaudeSessions(t, &fake)
+	chdirTo(t, root)
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	if err := runDestroy(destroyCmd, []string{"alpha"}); err == nil {
+		t.Fatal("destroy succeeded")
+	}
+	refusal := stderr.String()
+
+	u := verdictByName(t, questionOver(t, root), "alpha")
+	if u.Verdict.Kind != removal.Keep {
+		t.Fatalf("the question let go what destroy refused: %s", describeItems(u.Verdict.Checks))
+	}
+	for name, want := range map[removal.CheckName]string{
+		removal.CheckSession: "Claude session 11111111 (fix-thing) is still running",
+		removal.CheckGate:    `reason from before_remove: "kept by test"`,
+	} {
+		items := checksNamed(u.Verdict, name)
+		if len(items) != 1 || !strings.Contains(items[0].Evidence, want) {
+			t.Errorf("%s items %+v; want one naming %q", name, items, want)
+		}
+		if !strings.Contains(refusal, want) {
+			t.Errorf("destroy's refusal lacks %q", want)
+		}
+	}
+}
+
+// TestQuestionHoldsOnLivenessWhereUnforcedDestroyDoesNot pins the one
+// difference: an instance no session is mapped to is held by the question's
+// liveness check alone, and an unforced destroy removes it.
+func TestQuestionHoldsOnLivenessWhereUnforcedDestroyDoesNot(t *testing.T) {
+	root := destroyTestSetup(t, []string{"beta"})
+	t.Setenv("HOME", t.TempDir())
+	u := verdictByName(t, questionOver(t, root), "beta")
+	if u.Verdict.Kind != removal.Keep || len(u.Verdict.Checks) != 1 || u.Verdict.Checks[0].Name != removal.CheckLiveness {
+		t.Fatalf("question checks %s; want liveness alone", describeItems(u.Verdict.Checks))
+	}
+	chdirTo(t, root)
+	quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	if err := runDestroy(destroyCmd, []string{"beta"}); err != nil {
+		t.Fatalf("unforced destroy refused an instance the question holds only on liveness: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "beta")); err == nil {
+		t.Error("beta is still there")
+	}
+}
+
+// TestIgnoredFilesSettingFlipsTheQuestionAndDestroyTogether pins that the one
+// removal setting that decides an ignored file reaches both: with the
+// default the file is disposable and the instance is removable, with
+// ignored_files = "unique" both hold it, naming the file.
+func TestIgnoredFilesSettingFlipsTheQuestionAndDestroyTogether(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	passGit(t, f.clone, "config", "core.excludesFile", "/dev/null")
+	writeTestFile(t, filepath.Join(f.clone, ".git", "info", "exclude"), "*.cache\n")
+	writeTestFile(t, filepath.Join(f.clone, "scratch.cache"), "x\n")
+
+	u := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	if u.Verdict.Kind != removal.Reap {
+		t.Fatalf("default setting: %s; want removable", describeItems(u.Verdict.Checks))
+	}
+
+	f.appendConfig(t, "\n[session.removal]\nignored_files = \"unique\"\n")
+	u = verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	if u.Verdict.Kind != removal.Keep || !strings.Contains(describeEvidence(u.Verdict.Checks), "scratch.cache") {
+		t.Fatalf("unique setting: %s %q; want held naming scratch.cache", describeItems(u.Verdict.Checks), describeEvidence(u.Verdict.Checks))
+	}
+
+	chdirTo(t, f.root)
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err == nil {
+		t.Fatalf("unforced destroy removed an instance the setting holds:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(f.inst); err != nil {
+		t.Fatalf("the instance is gone after the refusal: %v", err)
+	}
+}
+
+func describeEvidence(checks []removal.Check) string {
+	var parts []string
+	for _, c := range checks {
+		parts = append(parts, c.Evidence+" "+strings.Join(c.Paths, " "))
+	}
+	return strings.Join(parts, "; ")
+}

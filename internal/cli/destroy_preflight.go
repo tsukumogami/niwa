@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -19,6 +21,17 @@ type destroyKept struct {
 	// Answer is the removal answer the reasons give together: held when a
 	// session is running or the gate refused, could-not-check when only a
 	// listing or the gate's own answer failed.
+	Answer string
+	// Items is the same reasons as named items: each says which check made
+	// it (the gate or the session listing) and its own answer.
+	Items []preflightItem
+}
+
+// preflightItem is one reason the preflight keeps an instance: the check that
+// found it, its words and its own removal answer.
+type preflightItem struct {
+	Check  removal.CheckName
+	Reason string
 	Answer string
 }
 
@@ -37,53 +50,90 @@ type destroyKept struct {
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
-	reasons := make(map[string][]string, len(instanceDirs))
-	answers := make(map[string][]string, len(instanceDirs))
+	return preflightKept(preflightRun{root: workspaceRoot, dirs: instanceDirs, step: step, list: list, sessions: true})
+}
 
-	owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
-	if len(owners) > 0 {
-		rows, err := list(context.Background())
-		if err != nil {
-			seen := map[string]bool{}
-			for _, m := range owners {
-				dir := filepath.Clean(m.InstancePath)
-				if seen[dir] {
-					continue
-				}
-				seen[dir] = true
-				reasons[dir] = append(reasons[dir], fmt.Sprintf("could not list Claude Code's sessions to check whether its session is running (%v)", err))
-				answers[dir] = append(answers[dir], clidoc.AnswerCouldNotCheck)
-			}
-		} else {
-			byID := make(map[string]claudeSessionRow, len(rows))
-			for _, r := range rows {
-				if r.SessionID != "" {
-					byID[r.SessionID] = r
-				}
-			}
-			for _, m := range owners {
-				row, listed := byID[m.SessionID]
-				if !listed || !row.running() {
-					continue
-				}
-				dir := filepath.Clean(m.InstancePath)
-				reasons[dir] = append(reasons[dir], runningSessionReason(row, m))
-				answers[dir] = append(answers[dir], clidoc.AnswerHeld)
-			}
-		}
+// preflightRun is what one preflight reads: the instances, the gate's step,
+// the session listing (nil leaves the session check out) and, for a caller
+// that sets them, the pass's deadline, the ids the gate is told and the
+// writer its spare lines go to.
+type preflightRun struct {
+	root     string
+	dirs     []string
+	step     string
+	list     claudeSessionLister
+	sessions bool
+	deadline time.Time
+	ids      map[string][]string
+	out      io.Writer
+}
+
+// preflightKept is destroyPreflight over a preflightRun.
+func preflightKept(r preflightRun) []destroyKept {
+	items := make(map[string][]preflightItem, len(r.dirs))
+	workspaceRoot, instanceDirs := r.root, r.dirs
+
+	// The gate is asked first, as destroy's order has it; its reasons are
+	// listed after the session's, as a refusal has always printed them.
+	gateItems := make(map[string][]preflightItem, len(r.dirs))
+	out := r.out
+	if out == nil {
+		out = io.Discard
 	}
-
-	gate := newRemovalGate(workspaceRoot, step, io.Discard)
+	gate := newRemovalGate(workspaceRoot, r.step, out)
+	gate.deadline = r.deadline
 	if gate.active() {
 		ids := map[string][]string{}
-		for path, sids := range sessionIDsByInstance(workspaceRoot) {
-			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
+		if r.ids != nil {
+			for path, sids := range r.ids {
+				ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
+			}
+		} else {
+			for path, sids := range sessionIDsByInstance(workspaceRoot) {
+				ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
+			}
 		}
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
 			if allowed, reason := gate.check(dir, ids[dir]); !allowed {
-				reasons[dir] = append(reasons[dir], reason)
-				answers[dir] = append(answers[dir], gateAnswerOf(gate))
+				gateItems[dir] = append(gateItems[dir], preflightItem{Check: removal.CheckGate, Reason: reason, Answer: gateAnswerOf(gate)})
+			}
+		}
+	}
+
+	if r.sessions && r.list != nil {
+		owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
+		if len(owners) > 0 {
+			rows, err := r.list(context.Background())
+			if err != nil {
+				seen := map[string]bool{}
+				for _, m := range owners {
+					dir := filepath.Clean(m.InstancePath)
+					if seen[dir] {
+						continue
+					}
+					seen[dir] = true
+					items[dir] = append(items[dir], preflightItem{
+						Check:  removal.CheckSession,
+						Reason: fmt.Sprintf("could not list Claude Code's sessions to check whether its session is running (%v)", err),
+						Answer: clidoc.AnswerCouldNotCheck,
+					})
+				}
+			} else {
+				byID := make(map[string]claudeSessionRow, len(rows))
+				for _, row := range rows {
+					if row.SessionID != "" {
+						byID[row.SessionID] = row
+					}
+				}
+				for _, m := range owners {
+					row, listed := byID[m.SessionID]
+					if !listed || !row.running() {
+						continue
+					}
+					dir := filepath.Clean(m.InstancePath)
+					items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(row, m), Answer: clidoc.AnswerHeld})
+				}
 			}
 		}
 	}
@@ -91,9 +141,18 @@ func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, 
 	var kept []destroyKept
 	for _, d := range instanceDirs {
 		dir := filepath.Clean(d)
-		if len(reasons[dir]) > 0 {
-			kept = append(kept, destroyKept{Instance: dir, Reasons: reasons[dir], Answer: combineAnswers(answers[dir]...)})
+		items[dir] = append(items[dir], gateItems[dir]...)
+		if len(items[dir]) == 0 {
+			continue
 		}
+		k := destroyKept{Instance: dir, Items: items[dir]}
+		answers := make([]string, 0, len(items[dir]))
+		for _, it := range items[dir] {
+			k.Reasons = append(k.Reasons, it.Reason)
+			answers = append(answers, it.Answer)
+		}
+		k.Answer = combineAnswers(answers...)
+		kept = append(kept, k)
 	}
 	return kept
 }

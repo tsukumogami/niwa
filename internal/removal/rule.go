@@ -43,6 +43,28 @@ const (
 	CheckNamedFiles CheckName = "named files"
 )
 
+// The names of the items the removal question adds beside the rule's checks:
+// what only the commands that judge an instance (niwa destroy, niwa cleanup
+// and niwa reap --verdict-only) read. They are never run by Evaluate; the one
+// judgment function in the cli package makes them.
+const (
+	// CheckGate is the workspace's before_remove command refusing, or not
+	// being able to answer.
+	CheckGate CheckName = "gate"
+	// CheckSession is a Claude Code session of the instance that is running,
+	// or a session listing that couldn't be read.
+	CheckSession CheckName = "session"
+	// CheckForge is a branch whose work did not land (its pull request
+	// merged or closed without its commits reaching the default branch) or
+	// whose result could not be verified with the forge.
+	CheckForge CheckName = "forge"
+	// CheckScan is every other finding of the instance scan: work in a
+	// repository or a linked worktree, or a scan that couldn't finish.
+	CheckScan CheckName = "scan"
+	// CheckLock is another niwa command holding the instance's lock.
+	CheckLock CheckName = "lock"
+)
+
 // checkOrder is the order Evaluate runs the checks in.
 var checkOrder = []CheckName{
 	CheckLiveness,

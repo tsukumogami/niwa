@@ -315,7 +315,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 
 	// The pass's deadline bounds the commands it runs too: neither the gate
 	// nor the on-reap command gets more time than the pass has left. A
-	// verdict-only pass sets up neither: no unit goes on to them.
+	// verdict-only pass sets up neither for acting: no unit goes on to them.
+	// Its question asks the pre-removal command itself (askQuestion), within
+	// the same deadline.
 	deadline, _ := ctx.Deadline()
 	var onReap *onReapStep
 	var steps unitSteps
@@ -367,8 +369,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// target is left exactly as it was, mapping and on-reap failure count
 		// included.
 		//
-		// A verdict-only pass takes the same lock and makes the same re-read
-		// and evaluation, records the verdict, and stops there.
+		// A verdict-only pass makes the same re-read and evaluation, reading
+		// the lock without taking it (except for a workspace with an over
+		// command), records the verdict, and stops there.
 		take := a.takeUnit(t, steps)
 		reclaimed, kept, judged := take.reaped, take.kept, take.judged
 		res.Trimmed += take.trimmed

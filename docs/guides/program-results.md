@@ -1065,6 +1065,7 @@ stays empty.
 | Field | Value |
 |---|---|
 | `schema` | `niwa.verdicts/v1` |
+| `judgment` | The families of checks every unit was judged with, in this order: `scan`, `hand`, `gate`, `session`, `liveness`. A reader that needs all five checks the list is whole; one that doesn't ignores it |
 | `units` | One object per instance the preview judged, each with the fields below |
 
 Each unit:
@@ -1074,7 +1075,7 @@ Each unit:
 | `instance` | The instance's directory name |
 | `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
 | `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
-| `removal_answer` | Present for a unit the preview reached: `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held` |
+| `removal_answer` | `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held`. A unit the preview didn't reach, or one the deadline cut short, is `could-not-check`: it is never answered removable |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |
 | `released` | For a reached unit, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
@@ -1109,7 +1110,8 @@ Each check:
 
 | Field | Value |
 |---|---|
-| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside` or `named files` |
+| `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside`, `named files`, or one of the five the removal question adds: `gate` (the workspace's before_remove command refused, or never answered: it timed out, was ended by a signal, couldn't be found or run, or ran out of the pass's time), `session` (a running Claude Code session of the instance, or a session listing that couldn't be read), `forge` (a branch whose pull request merged or closed without its commits landing, or whose result couldn't be verified), `scan` (any other finding of the instance scan or of a linked worktree) and `lock` (another niwa command holds the instance's lock) |
+| `answer` | `held` for a check that found something, `could-not-check` for one that couldn't run. The unit's `removal_answer` combines them: `held` when any check is `held` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `evidence` | What it saw, as human text. Show it to a person; never parse it |
 | `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts can have one; left out when the keep has no date |
@@ -1122,9 +1124,25 @@ or an agent, keeps the unit; its `evidence` names the session id and says
 set. A mode niwa didn't record (`not-recorded`) never keeps. A unit kept for
 two sessions carries one `hold` check for each, ordered by session id.
 
-The preview takes the same locks and reads the same records a `niwa reap`
-would at that moment, and writes nothing. Settings it can't read print no
-document; the message goes to standard error and the exit code is non-zero.
+The preview answers the same question `niwa destroy` (unforced) and `niwa
+cleanup` answer, with the same checks in the same order: the before_remove
+command (asked once for each unit, within the pass's remaining time), the
+running-session listing, the linked-worktree scan, the instance scan with its
+forge findings, then the rule's checks. It adds liveness, which destroy
+doesn't read, so a unit with no session mapped to it is held by `liveness`
+alone where an unforced destroy removes it.
+
+It reads the instance's lock and never takes it: an instance another niwa
+command holds is a `lock` check, `could-not-check`, "the instance is being
+changed", and the preview reads nothing else in it. The one exception is a
+workspace that configures `[session.over]`, whose command is asked under the
+lock as a reap asks it. The preview writes nothing.
+
+Exit codes of `niwa reap --verdict-only`: `0` whenever a document is printed,
+whatever its verdicts say (a keep is an answer, not a failure); `3` when no
+document could be produced, such as removal settings it can't read, with the
+message on standard error and nothing on standard output; `1` for a usage
+error, as for every niwa command.
 
 ### The unit object in niwa list --json
 

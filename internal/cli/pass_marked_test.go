@@ -607,8 +607,10 @@ func TestPassMarked_VerdictOnlyJudgesAMarkedUnitAndWritesNothing(t *testing.T) {
 		t.Fatalf("verdicts %+v; want one", res.Verdicts)
 	}
 	v := res.Verdicts[0]
-	if !v.Reached || v.Verdict.Kind != removal.Reap {
-		t.Fatalf("verdict %+v; want the marked unit judged reapable", v)
+	// The rule lets the marked unit go; the only keep is the before_remove
+	// command's refusal, which the question asks as destroy does.
+	if !v.Reached || v.Verdict.Kind != removal.Keep || len(v.Verdict.Checks) != 1 || v.Verdict.Checks[0].Name != removal.CheckGate {
+		t.Fatalf("verdict %+v; want the marked unit kept by the gate alone", v)
 	}
 	if f.overAsked() != asked || len(f.fake.removed) != 0 || len(*f.removed) != 0 {
 		t.Fatalf("the verdict-only pass acted: over runs %d->%d, claude rm %v, removed %v", asked, f.overAsked(), f.fake.removed, *f.removed)

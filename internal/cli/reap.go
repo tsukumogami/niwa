@@ -246,8 +246,9 @@ runs no pre-removal or on-reap command,
 settles no session record and sweeps no worktree; one it doesn't reach
 within the 30 seconds is printed as not reached. --json prints the same as a
 niwa.verdicts/v1 document. When the workspace's removal settings are
-invalid it says so on stderr, prints no verdict in either form and exits
-non-zero. An <instance> argument and --json are accepted only with
+invalid, or the pass can't run, it says so on stderr, prints no verdict in
+either form and exits 3. Whenever it prints a document, in either form, it
+exits 0 whatever the verdicts say; a usage error exits 1. An <instance> argument and --json are accepted only with
 --verdict-only.`,
 	Args:          reapArgs,
 	SilenceErrors: true,
@@ -355,6 +356,18 @@ func runReap(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// The exit codes of niwa reap --verdict-only. A printed document, whatever
+// its verdicts say, is exit 0: a keep is an answer, not a failure. When no
+// document could be produced (the removal settings are invalid, or the pass
+// couldn't run) nothing is printed to standard output and the exit code is
+// reapVerdictsNoDocumentExit. A usage error (an unknown flag, a bad or
+// unknown instance argument, a directory outside a workspace) keeps the exit
+// code every niwa usage error has, reapVerdictsUsageExit.
+const (
+	reapVerdictsUsageExit      = 1
+	reapVerdictsNoDocumentExit = 3
+)
+
 // runReapVerdicts is `niwa reap --verdict-only`: one verdict-only pass over
 // the workspace's instances, or the one named, printed to the command's
 // output as text or, with --json, as a niwa.verdicts/v1 document. It runs
@@ -381,13 +394,14 @@ func runReapVerdicts(cmd *cobra.Command, workspaceRoot, instance string) error {
 	res, err := runPass(context.Background(), workspaceRoot, passVerdictOnly,
 		passScope{JobsDir: jobsDir, JobsErr: jobsErr, Now: time.Now(), Instance: instance})
 	if err != nil {
-		return err
+		// No document could be produced: nothing went to stdout.
+		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit, Msg: err.Error()}
 	}
 	if res.SettingsInvalid {
 		// The pass printed why on stderr and judged nothing. Nothing goes
 		// to stdout in either form: an empty document would read as a
 		// workspace with no instances. The exit status says it failed.
-		return &sessionattach.ExitCodeError{Code: 1}
+		return &sessionattach.ExitCodeError{Code: reapVerdictsNoDocumentExit}
 	}
 	if reapJSON {
 		return printVerdictsJSON(cmd.OutOrStdout(), res.Verdicts)
