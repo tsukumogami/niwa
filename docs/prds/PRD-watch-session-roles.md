@@ -195,7 +195,8 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   - `request`: `owner/repo#number`;
   - `url`: the pull request's link;
   - `title`: the pull request's title (R8), which niwa writes into the
-    staged record when it stages or resumes the review, from the fetch it
+    staged record's own title field, already sanitized and capped, when it
+    stages or resumes the review, from the fetch it
     already makes; empty for a record staged before this feature until
     the next pass that resumes it;
   - `handle`: the review's handle;
@@ -347,19 +348,20 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
 ### Discard
 
 - **R22. Discard one review.** `niwa watch discard <name>` discards exactly
-  one review session, named by its handle, session id or short id. It stops
-  and removes the session, removes its instance and its staged record,
-  withdraws its `review` need, and keeps the pull request recorded as
-  handled at the head the last pass recorded for it, so the next pass doesn't stage it again. It
-  keeps every guarantee the per-source discard has today: it takes the pass
-  lock and the review's instance lock; before removing anything it checks
-  that the record's handle is one niwa issues and that its instance path is
-  one of the workspace's own instances; it never passes a force option; and
-  it never asks Claude Code to discard unpushed work, so a session holding
-  unpushed work is kept. A review it can't discard for any of those reasons
-  (another holder of either lock, a failed handle or path check, unpushed
-  work, or a need koto won't withdraw) is kept whole, named with the
-  reason, and the command exits 1.
+  one review session, named by its handle, session id or short id. It
+  keeps every guarantee the per-source discard has today, and runs its
+  checks first: it takes the pass lock and the review's instance lock,
+  checks that the record's handle is one niwa issues and that its instance
+  path is one of the workspace's own instances, and checks for unpushed
+  work, since it never asks Claude Code to discard unpushed work. Only when
+  every check passes does it withdraw the review's `review` need, and only
+  once the need is withdrawn does it stop and remove the session and
+  remove its instance and staged record, never passing a force option. It
+  keeps the pull request recorded as handled at the head the last pass
+  recorded for it, so the next pass doesn't stage it again. A review that
+  fails a check (another holder of either lock, a failed handle or path
+  check, unpushed work), or whose need koto won't withdraw, is kept whole,
+  need included, named with the reason, and the command exits 1.
 
   The existing per-source form, `niwa watch discard --source <source>`,
   withdraws the need of each review it discards, and exits 1 when it keeps
@@ -489,7 +491,10 @@ same for the needs read, and returns what the test gives it.
   forge offers two requests and the same rows are asserted.
 - [ ] **AC2.** In the same workspace, a session started with `niwa dispatch
   --dispatch-role manager` has a row with `session_role` `none`,
-  `dispatch_role` `manager`, and no `review` key.
+  `dispatch_role` `manager`, and no `review` key. A test that changes that
+  session's recorded `dispatch_role` to `worker` sees `session_role` stay
+  `none`, and one that changes a review's recorded `dispatch_role` sees
+  `session_role` stay `pr-reviewer`.
 - [ ] **AC3.** `niwa sessions --session-role pr-reviewer --json` lists
   exactly the two review rows from AC1 and not the dispatched session.
   `niwa sessions --session-role none` lists the dispatched session and
@@ -517,9 +522,10 @@ same for the needs read, and returns what the test gives it.
   the title `fixit`, in text and JSON. In a separate case, a 2048-byte title
   of multi-byte characters is listed cut to at most 1024 bytes of valid
   UTF-8. In a third, the title is a sentinel string, and a test asserts it
-  is absent from the review's prompt, its launch settings file,
-  its staged record and the arguments of every process the pass starts, and
-  that `niwa watch staged` lists the same order with and without it.
+  is absent from the review's prompt, its launch settings file and the
+  arguments of every process the pass starts, appears in the staged record
+  only as the value of its title field, and `niwa watch staged` lists the
+  same order with and without it.
 - [ ] **AC9.** In a workspace where no review was ever staged,
   `niwa sessions --json` has no row with `session_role` `pr-reviewer`, and
   `niwa sessions --session-role pr-reviewer` prints an empty list and exits
@@ -596,18 +602,22 @@ same for the needs read, and returns what the test gives it.
   need as it is.
 - [ ] **AC22.** Under the hard-deny posture, the review session's attempt
   to create a file in the directory of the person's koto store is refused
-  with no prompt. Under the operator-approval posture the same attempt
-  shows a permission prompt; the test declines it and the write doesn't
-  happen, and no setting niwa writes for the session pre-approves it. In
-  both, the store is unchanged.
+  with no prompt, and the store is unchanged. Under the operator-approval
+  posture, the settings niwa writes for the session hold no allow rule
+  that covers the store's directory.
+- [ ] **AC22a [live].** Under the operator-approval posture, the same
+  attempt shows a permission prompt; declining it leaves the store
+  unchanged. Pre-release check: the settings check in AC22.
 - [ ] **AC23.** Two otherwise identical passes are compared, one in which a
   draft is finished and one in which it isn't. Leaving out the files every
   pass writes whatever the draft (its lock, its log and its outcome record),
   each file that differs under the workspace's `.niwa` directory is the
   review's staged record, and each file that differs anywhere else is in
-  the person's koto store under the review's koto session. No process other
-  than `koto` is started in the first pass that isn't also started in the
-  second.
+  the person's koto store under the review's koto session. Processes are
+  observed through stand-ins placed first on the pass's `PATH` that log
+  their name and arguments: the first pass's log holds nothing the
+  second's doesn't, apart from `koto` calls. This is also the check for
+  R19: a notification niwa sent would show up as a difference.
 
 ### Follow-up
 
@@ -644,7 +654,9 @@ same for the needs read, and returns what the test gives it.
   discard <short id> --yes` each discard the one review they name.
 - [ ] **AC29.** On a terminal, `niwa watch discard <handle>` asks once,
   naming the review's handle, request and title and saying whether it has a
-  draft; answering no discards nothing. `niwa watch discard nosuch --yes`
+  draft; answering no discards nothing. With standard error not a terminal
+  and standard input a terminal, it asks nothing, discards nothing and
+  exits 2. `niwa watch discard nosuch --yes`
   and `niwa retask nosuch hi` each exit 2 and change nothing. With `--json` and no `--yes` it
   asks nothing. With standard input not a terminal and neither `--yes` nor
   `--json`, it discards nothing and exits 2.
@@ -725,8 +737,8 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC44.** A CI job runs every unmarked criterion and every [live]
   criterion's pre-release check on a runner where bunki is not installed,
   and they pass.
-- [ ] **AC45.** With the network disabled for the process (no route to any
-  host), `niwa sessions`, `niwa sessions --session-role pr-reviewer` and
+- [ ] **AC45.** Run in a network namespace with no interface but loopback
+  (for example under `unshare -n`), `niwa sessions`, `niwa sessions --session-role pr-reviewer` and
   `niwa watch draft <handle>` succeed, and their output equals the output
   of the same commands run with the network enabled.
 - [ ] **AC46.** `docs/guides/program-results.md` documents every item R36
