@@ -274,6 +274,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "authority recheck", wording: "niwa: error: re-reading <the workspace config> after provisioning: ...; the instance was removed", why: "needs the workspace config to change between the authority check and its recheck"},
 	{where: "authority record", wording: "niwa: error: writing the dispatch's authority record: %w", golden: "authority_record_write_failed"},
 	{where: "authority record copy", wording: "niwa: error: writing the copy of the dispatch's authority record: %w", why: "needs a write under the workspace's .niwa to fail, which no seam reaches"},
+	{where: "pass-on right", wording: "niwa: error: recording the dispatch's pass-on right: %w", why: "needs a rewrite of a record just written to fail, which no seam reaches"},
 	{where: "lineage entry", wording: "niwa: error: writing the dispatch's lineage entry: %w", golden: "lineage_entry_write_failed"},
 	{where: "declared plugins", wording: "niwa: error: declared plugins: ...", why: "under [claude] leave_user_config, the launch plugin list's and its copies' checks, built in dispatch_environment.go after the instance exists; the rollback removes it, and the leave-user-config unit tests and functional scenarios pin each one"},
 	{where: "first read guard", wording: "niwa: error: locating niwa for the first-read guard: %w", why: "needs os.Executable to fail"},

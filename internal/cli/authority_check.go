@@ -179,12 +179,33 @@ func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, e
 	if !ok {
 		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
-	doc, err := bindFound(sessionID, found, points, newCLIBindReader())
+	r := newCLIBindReader()
+	doc, err := bindFound(sessionID, found, points, r)
 	if err != nil {
 		return authority.CheckDoc{}, err
 	}
+	addPassOn(&doc, found.WorkspaceRoot, r)
 	addGateOperations(&doc, found.Instance)
 	return doc, nil
+}
+
+// addPassOn records a bound answer's live passable set (CheckDoc.SetPassOn):
+// what grantResolver.passable reads for its dispatch from the workspace-root
+// copy, bounded by the ceiling and the dispatchers, under the policy the
+// grant was resolved with. The record's stored pass_on member is never the
+// answer, so a right written into the instance copy alone reads as none.
+func addPassOn(doc *authority.CheckDoc, root string, r cliBindReader) {
+	if doc.State != authority.StateBound {
+		return
+	}
+	policy, _, err := r.loadPolicy(root)
+	if err != nil {
+		// The grant was resolved under this load, so a bound answer has a
+		// policy; this only keeps a failed load from widening anything.
+		doc.SetPassOn(nil)
+		return
+	}
+	doc.SetPassOn(grantResolver{root: root, policy: policy}.passable(doc.DispatchID, map[string]bool{}))
 }
 
 // checkGatePolicy loads the workspace's gate policy the way the gate does

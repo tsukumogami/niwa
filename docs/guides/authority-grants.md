@@ -226,7 +226,7 @@ each with `level`, `grant` and `source` (`workspace`, `default` or
 
 ## Dispatching with a level and a grant
 
-`niwa dispatch` takes five authority flags:
+`niwa dispatch` takes six authority flags:
 
 | Flag | Meaning |
 |------|---------|
@@ -235,6 +235,7 @@ each with `level`, `grant` and `source` (`workspace`, `default` or
 | `--grant-reason <authority>=<text>` | the reason for an authority `--grant` names on the same dispatch; optional, once per authority, and not split on commas, so a comma stays in the text (see [Where a reason is written](#where-a-reason-is-written)) |
 | `--role <name>` | grant every authority the role names; repeatable |
 | `--parent-from <abs dir>` | name the dispatcher's instance when dispatch runs from somewhere else |
+| `--pass-on <authority>` | give the dispatch the right to grant an authority to the sessions it dispatches, without holding it itself; repeatable, a person only (see [Passing on an authority without holding it](#passing-on-an-authority-without-holding-it)) |
 
 `--grant` and `--role` take comma lists too: `--grant merge-pr,close-issue`
 equals two `--grant` flags, and an empty entry (`--grant merge-pr,`) is
@@ -491,6 +492,142 @@ telemetry resource attributes beside niwa's lineage attributes,
 authorities joined with `/`, or `none`). They're recorded, not enforced
 either, best-effort, and aren't the record. A Codex worker gets neither, and
 its record carries the same values.
+
+### Passing on an authority without holding it
+
+A coordinator often shouldn't merge anything itself, yet the workers it
+dispatches should. The pass-on right covers that: a person gives a session
+the right to grant a named authority to the sessions it dispatches, and the
+session doesn't hold that authority itself.
+
+Only a person at a terminal gives the right, in one of two ways:
+
+```sh
+niwa dispatch --pass-on merge-pr "<task>"
+niwa authority change --session <target> --add-pass-on merge-pr
+```
+
+Both take authority names, comma-separated and repeatable, the way `--grant`
+does. A dispatched session asking for either is refused with `person-only`,
+and a caller niwa can place neither as a person nor as a dispatched session
+its caller key identifies is refused with `caller-unplaced` (see [Placing the
+caller](#placing-the-caller)). A refused dispatch creates and launches
+nothing; a refused change writes nothing.
+
+The right has two bounds, checked when it's given:
+
+- **The grant ceiling.** A right outside it is refused. At dispatch that's
+  the outside-the-grant-ceiling refusal `--grant` gets, naming `--pass-on`
+  as the route, such as
+  `authority cut-release (requested by --pass-on) is outside the grant ceiling: the grant ceiling is merge-pr from workspace`;
+  in place it's `past-ceiling`.
+- **What the dispatcher holds itself.** A right to pass on an authority the
+  session's dispatcher doesn't hold is refused with `past-dispatcher`, and
+  the detail names the dispatcher's session. A session no other session
+  dispatched is bounded by the root share instead. Only what the dispatcher
+  holds counts, never what it only passes on.
+
+That second bound keeps the right one hop. A carrier, the session holding
+the right, can't give the right on, and a worker it dispatched carries none
+of its own. What does travel is the authority: a worker the carrier
+dispatches with `--grant merge-pr` holds `merge-pr`, recorded with the source
+`pass-on:dispatcher`, and that worker can grant it further down, where the
+grandchild holds it from `pass-on:lineage`, and so on, each level holding it
+only while the level above does. The one-hop limit is on the right, not on
+the authority. A worker given the authority
+in place by its carrier holds it the same way.
+
+The carrier holds nothing it passes on. Its own `niwa authority check`
+answers a point covered by a passed authority with decider `person`, as for
+any authority a session doesn't hold, so a carrier of `merge-pr` can't merge.
+
+The right is read only from the workspace-root copy of the carrier's record,
+under `.niwa-lineage-authority/`, the copy the change command reads and the
+one the dispatcher walk takes the right and the parent link from. The
+`pass_on` member in the copy inside the carrier's
+instance is never counted, so a session that edits its own instance copy
+gains nothing: it can't give itself the right, and it can't widen what its
+children may hold.
+
+Each passed authority is re-read live, as every grant is (see [When a role
+or the ceiling changes](#when-a-role-or-the-ceiling-changes)): a worker
+holds a `pass-on:dispatcher` entry only while its carrier still may pass the
+authority on, and a grandchild holds a `pass-on:lineage` entry only while
+the worker above it holds it. Taking the right away is a change too:
+
+```sh
+niwa authority change --session <carrier> --remove-pass-on merge-pr
+```
+
+A person may remove it, or the carrier's own direct dispatcher, the same
+rule as any removal. Once it's gone, the worker and the grandchild stop
+holding what came through it on their next read, and no record of theirs is
+rewritten. Removing the right doesn't recall an action a worker already
+queued or started, and it doesn't undo a check a worker already passed.
+
+A carrier may also add an authority it may pass on to a running child it
+dispatched, with `niwa authority change --session <child> --add merge-pr`.
+The entry is recorded with a `pass-on:` source, as a dispatch would record
+it, and the history entry names the carrier as the one who made the change.
+A session with two dispatchers, its parent link and the calling session
+that dispatched it, may hold an authority when one dispatcher holds it and
+the other only passes it on, as long as the carrier is the one its parent
+link names: dispatch the worker with `--parent-from` a directory in the
+carrier's instance. A right is counted only for a child whose workspace-root
+copy and lineage entry both name the carrier as its parent. When the carrier
+is only the calling session, its right doesn't count at dispatch either, so
+the dispatch is refused as wider than the dispatcher's grant and nothing
+launches.
+
+#### The level a carrier needs
+
+The right moves an authority, not a level. A worker settles a passed
+authority's point itself only at level `autonomous`; at `supervised` the
+point goes to the dispatcher and at `strict` to the person, whatever the
+grant holds. A child can't run at a level wider than its dispatcher's (see
+[Never wider than the dispatcher](#never-wider-than-the-dispatcher)), so for
+a worker to decide `merge-pr` itself, the carrier has to run at
+`autonomous` too. Dispatch the carrier with `--level autonomous`, or with no
+`--level` where the workspace level is `autonomous`; a worker dispatched with
+`--level autonomous` under a carrier at `supervised` is refused with
+`is wider than the dispatcher's level:`.
+
+#### Reading it back
+
+`niwa authority show` for a carrier prints a `May pass on:` line naming what
+it may pass on now, and `show --json` carries the same set as a
+`may_pass_on` member. `niwa authority check` marks each `--point` whose
+authority the session may pass on with `may_pass_on`, adds the passable set
+as `pass_on`, and in plain output prints a line per such point, such as
+`point merge-pr: may pass merge-pr on to the sessions it dispatches, and doesn't hold it`.
+Both read the set live, from the workspace-root copy, within the grant
+ceiling and what the carrier's dispatchers hold now, never from the stored
+member alone.
+
+A worker holding a passed authority gets a `held now` line in `show`, and it
+follows the carrier's right: once the right is removed, the line no longer
+names the authority. When a change gives or takes away the right, the notice
+the session gets names everything it may pass on afterwards, in a line
+starting `May pass on now, to the sessions you dispatch, without holding:`.
+A session with no right, and every session nothing passes to, sees `show`,
+`check` and the notice exactly as before.
+
+A review `niwa watch` launches carries no right: its record has no
+`pass_on`, and `show` in its instance names nothing it may pass on.
+
+#### What the record doesn't protect
+
+The right is as advisory as the rest of the record (see [What the record
+does and doesn't guarantee](#what-the-record-does-and-doesnt-guarantee)).
+The workspace-root copies under `.niwa-lineage-authority/` and the lineage
+store aren't on the agent write deny list (see [The record and the agent
+write deny list](#the-record-and-the-agent-write-deny-list)). A session that
+edits a carrier's root copy can widen what that carrier's children may hold,
+and a session that edits its own root-copy parent link and its own lineage
+entry together can attach itself to a carrier and get what the carrier
+passes on. Closing that needs those paths on the deny list. And, as above,
+removing the right doesn't recall an action a child already queued or a
+check it already passed.
 
 ### Leaving out dispatching
 
@@ -1318,14 +1455,19 @@ change what a dispatched session holds while it runs, without stopping it:
 
 ```text
 niwa authority change --session <target> [--add <a,...>] [--remove <a,...>]
+                      [--add-pass-on <a,...>] [--remove-pass-on <a,...>]
                       [--level <level>] [--reason <text>] [--json]
 ```
 
 `--session` names the session the way `niwa stop` does. `--add` and
 `--remove` take authority names, comma-separated and repeatable, checked as
 `--grant` checks them; `--level` takes `autonomous`, `supervised` or
-`strict`. At least one of the three is needed, and naming an authority both
-to add and to remove is a usage error. `--reason` is one line of at most 200
+`strict`. `--add-pass-on` and `--remove-pass-on` give and take away the
+pass-on right, with the bounds and callers [Passing on an authority without
+holding it](#passing-on-an-authority-without-holding-it) describes. At least
+one of the five is needed, and naming an authority both to add and to
+remove, or both to `--add-pass-on` and to `--remove-pass-on`, is a usage
+error. `--reason` is one line of at most 200
 characters, recorded with the change and shown to the session as the
 changer's words.
 
@@ -1488,6 +1630,28 @@ niwa's `change` member when a build without it rewrites through the same
 path, come through byte for byte. The compatibility tests in
 `internal/authority` and `internal/workspace` check all of this against a
 copy of v0.56.0's reader.
+
+The pass-on right came after v0.60.0, the latest release without it, so
+v0.60.0 is the older reader for it. What v0.60.0 sees is never wider than
+what this niwa reads:
+
+- **A carrier** reads as valid, holding and passing on nothing. v0.60.0
+  ignores the `pass_on` member, so it refuses the carrier's child any
+  authority the carrier only passes on.
+- **A passed entry**, sourced only `pass-on:dispatcher` or `pass-on:lineage`,
+  has sources v0.60.0 doesn't know, so it keeps the entry as an unknown grant
+  and never holds it: a worker or grandchild loses the passed authority under
+  the older binary. An entry that also carries `dispatch` is held by v0.60.0
+  where this niwa holds it.
+  If v0.60.0 rewrites a worker's record, the passed entry moves to
+  `unknown_grant` and stays there: this niwa reads `unknown_grant` as never
+  held too, so the worker doesn't get the authority back when the host is
+  updated, only when it's granted again.
+- **A rewrite of a carrier** by v0.60.0 keeps `pass_on` byte for byte, with
+  the rest of the record.
+
+The compatibility tests for these cases run against a frozen copy of
+v0.60.0's reader under `internal/authority/testdata/v0600`.
 
 ## Reading it back
 

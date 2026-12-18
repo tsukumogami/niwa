@@ -449,3 +449,231 @@ func TestDispatchRollbackRemovesTheCopy(t *testing.T) {
 		t.Errorf("the rollback left %d copies behind", len(entries))
 	}
 }
+
+func TestPassableIsEmptyWhenTheCarriersDispatcherIsGone(t *testing.T) {
+	// A dispatched B with --pass-on merge-pr; A's instance is gone with no
+	// copy kept and no dispatchers of its own, so nothing bounds B's right:
+	// B passes nothing on, and reading it doesn't fail.
+	w := newShowWorkspace(t, policyBefore)
+	writeEntry(t, w.root, dispatchA, "ws-a", noLink, noLink)
+	writeEntry(t, w.root, dispatchB, "ws-b", noLink, lineage.Link{ID: dispatchA, Source: lineage.SourceHanded})
+	inst := w.instance(t, "ws-b")
+	b := showRecord(dispatchB, authority.Autonomous, authority.LayerWorkspace)
+	b.ParentDispatchID, b.ParentDispatchSource = dispatchA, authority.ParentSourceAnchor
+	b.PassOn = []authority.PassOnEntry{{Authority: authority.MergePR, Since: "2026-12-16T00:00:00Z"}}
+	writeShowRecord(t, inst, b)
+	writeCopy(t, w.root, b)
+	policy, _, err := loadAuthorityPolicy(w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := grantResolver{root: w.root, policy: policy}
+	if _, ok := r.held(dispatchA, map[string]bool{}); !ok {
+		t.Skip("held no longer reads a gone dispatcher as found")
+	}
+	if got := r.passable(dispatchB, map[string]bool{}); len(got) != 0 {
+		t.Errorf("passable = %v, want nothing while the dispatcher's share can't be read", got)
+	}
+}
+
+// The dispatches of a pass-on lineage: a carrier K, its worker, the worker's
+// grandchild, and a holder that holds merge-pr outright.
+const (
+	dispatchK      = "d0d0d0d0-d0d0-4d0d-8d0d-d0d0d0d0d0d0"
+	dispatchW      = "e0e0e0e0-e0e0-4e0e-8e0e-e0e0e0e0e0e0"
+	dispatchG      = "f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0"
+	dispatchH      = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"
+	sessionH       = "a2a2a2a2-a2a2-4a2a-8a2a-a2a2a2a2a2a2"
+	passOnSinceFix = "2026-12-16T00:00:00Z"
+)
+
+// passOnDispatch writes dispatch id's record in instance inst and its copy
+// at the root, with its lineage entry: parent is its parent dispatch ("" for
+// none, linked as observed), grant the authorities it was granted with the
+// source given, and passOn the right it carries.
+func passOnDispatch(t *testing.T, w *showWorkspace, id, inst, parent string, src authority.Source, grant []authority.Authority, passOn ...authority.Authority) authority.Record {
+	t.Helper()
+	rec := showRecord(id, authority.Autonomous, authority.LayerWorkspace)
+	link := noLink
+	if parent != "" {
+		rec.ParentDispatchID, rec.ParentDispatchSource = parent, authority.ParentSourceCwd
+		link = lineage.Link{ID: parent, Source: lineage.SourceObserved}
+	}
+	for _, a := range grant {
+		rec.Grant = append(rec.Grant, authority.GrantEntry{Authority: a, Sources: []authority.Source{src}})
+	}
+	for _, a := range passOn {
+		rec.PassOn = append(rec.PassOn, authority.PassOnEntry{Authority: a, Since: passOnSinceFix})
+	}
+	writeShowRecord(t, w.instance(t, inst), rec)
+	writeCopy(t, w.root, rec)
+	writeEntry(t, w.root, id, inst, noLink, link)
+	return rec
+}
+
+func passOnResolver(t *testing.T, w *showWorkspace) grantResolver {
+	t.Helper()
+	policy, _, err := loadAuthorityPolicy(w.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return grantResolver{root: w.root, policy: policy}
+}
+
+// grantSources is what the resolver says rec's dispatch holds, as
+// "authority(source,source)" items.
+func grantSources(r grantResolver, rec authority.Record) []string {
+	var out []string
+	for _, g := range r.grant(rec) {
+		s := string(g.Authority) + "("
+		for i, src := range g.Sources {
+			if i > 0 {
+				s += ","
+			}
+			s += string(src)
+		}
+		out = append(out, s+")")
+	}
+	return out
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestPassedAuthorityReachesTheGrandchildThroughTheLineage(t *testing.T) {
+	// K carries the right to pass merge-pr on and holds nothing; W, its
+	// worker, holds merge-pr through the right; G, W's child, was given it
+	// onward. G holds it as pass-on:lineage, and W carries no right itself.
+	w := newShowWorkspace(t, policyBefore)
+	passOnDispatch(t, w, dispatchK, "ws-k", "", authority.SourceDispatch, nil, authority.MergePR)
+	worker := passOnDispatch(t, w, dispatchW, "ws-w", dispatchK, authority.SourcePassOnDispatcher, []authority.Authority{authority.MergePR})
+	grandchild := passOnDispatch(t, w, dispatchG, "ws-g", dispatchW, authority.SourcePassOnLineage, []authority.Authority{authority.MergePR})
+	r := passOnResolver(t, w)
+
+	if got, want := grantSources(r, worker), []string{"merge-pr(pass-on:dispatcher)"}; !sameStrings(got, want) {
+		t.Errorf("the worker holds %v, want %v", got, want)
+	}
+	if got, want := grantSources(r, grandchild), []string{"merge-pr(pass-on:lineage)"}; !sameStrings(got, want) {
+		t.Errorf("the grandchild holds %v, want %v", got, want)
+	}
+	if got := r.passable(dispatchW, map[string]bool{}); len(got) != 0 {
+		t.Errorf("the worker may pass on %v, want nothing: the right is one hop", got)
+	}
+	share, ok := r.childShare(dispatchW, map[string]bool{})
+	if !ok || share == nil || len(share.PassOn) != 0 || !sameStrings(authorityStrings(share.Derived), []string{"merge-pr"}) {
+		t.Errorf("the worker's share for its child is %+v (ok %v), want merge-pr held as derived and nothing passed on", share, ok)
+	}
+
+	// The carrier's root copy loses the right: neither holds merge-pr on
+	// the next read, and nothing is written to either.
+	k, _, err := workspace.ReadAuthorityCopy(w.root, dispatchK)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.PassOn = []authority.PassOnEntry{}
+	writeCopy(t, w.root, k)
+	if got := grantSources(r, worker); len(got) != 0 {
+		t.Errorf("the worker still holds %v after the carrier lost the right", got)
+	}
+	if got := grantSources(r, grandchild); len(got) != 0 {
+		t.Errorf("the grandchild still holds %v after the carrier lost the right", got)
+	}
+}
+
+func TestTwoDispatchersHoldingAndPassingOnAllowTheAuthority(t *testing.T) {
+	// The child C was dispatched with --parent-from K's instance by the
+	// session of H: K (its parent link) carries the right to pass merge-pr
+	// on, H holds merge-pr outright. Together they allow it, as passed.
+	for _, tc := range []struct {
+		name          string
+		kPassOn       []authority.Authority
+		hGrant        []authority.Authority
+		want          []string
+		wantPassOnCap []string
+	}{
+		{"one holds and one carries", []authority.Authority{authority.MergePR}, []authority.Authority{authority.MergePR}, []string{"merge-pr(pass-on:dispatcher)"}, []string{"merge-pr"}},
+		{"the carrier alone, the holder lacking it", []authority.Authority{authority.MergePR}, nil, nil, nil},
+		{"the holder alone, the carrier lacking the right", nil, []authority.Authority{authority.MergePR}, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newShowWorkspace(t, policyBefore)
+			passOnDispatch(t, w, dispatchK, "ws-k", "", authority.SourceDispatch, nil, tc.kPassOn...)
+			h := passOnDispatch(t, w, dispatchH, "ws-h", "", authority.SourceDispatch, tc.hGrant)
+			checkMapping(t, w.root, sessionH, filepath.Join(w.root, "ws-h"), workspace.MappingOriginDispatch, h.DispatchID)
+
+			rec := showRecord(dispatchC, authority.Autonomous, authority.LayerWorkspace)
+			rec.ParentDispatchID, rec.ParentDispatchSource = dispatchK, authority.ParentSourceAnchor
+			rec.ParentSessionID = sessionH
+			rec.Grant = []authority.GrantEntry{{Authority: authority.MergePR, Sources: []authority.Source{authority.SourcePassOnDispatcher}}}
+			writeShowRecord(t, w.instance(t, "ws-c"), rec)
+			writeCopy(t, w.root, rec)
+			writeEntry(t, w.root, dispatchC, "ws-c", lineage.Link{ID: sessionH, Source: lineage.SourceHanded}, lineage.Link{ID: dispatchK, Source: lineage.SourceObserved})
+			r := passOnResolver(t, w)
+
+			if got := grantSources(r, rec); !sameStrings(got, tc.want) {
+				t.Errorf("the child holds %v, want %v", got, tc.want)
+			}
+			cap, ok := r.dispatchersCap(dispatchC, &rec, map[string]bool{})
+			if !ok || cap == nil {
+				t.Fatalf("dispatchersCap = %+v, %v", cap, ok)
+			}
+			if got := authorityStrings(cap.PassOn); !sameStrings(got, tc.wantPassOnCap) {
+				t.Errorf("the combined cap passes on %v, want %v", got, tc.wantPassOnCap)
+			}
+			if len(cap.Held) != 0 {
+				t.Errorf("the combined cap holds %v, want nothing: only one dispatcher holds merge-pr", cap.Held)
+			}
+		})
+	}
+}
+
+func TestChangeBoundsCountWhatTheDispatcherPassesOn(t *testing.T) {
+	// K carries the right to pass merge-pr on and holds nothing; W is its
+	// child with no grant. A grant addition is bounded by what K holds or
+	// passes on to W; a right given is bounded by what K holds itself.
+	w := newShowWorkspace(t, policyBefore)
+	passOnDispatch(t, w, dispatchK, "ws-k", "", authority.SourceDispatch, nil, authority.MergePR)
+	worker := passOnDispatch(t, w, dispatchW, "ws-w", dispatchK, authority.SourceDispatch, nil)
+	r := passOnResolver(t, w)
+
+	d := r.dispatcherShare(worker)
+	if len(d.Held) != 0 || !sameStrings(authorityStrings(d.PassOn), []string{"merge-pr"}) {
+		t.Errorf("dispatcherShare = held %v, passes on %v; want nothing held and merge-pr passed on", d.Held, d.PassOn)
+	}
+	right := r.rightDispatcherShare(worker)
+	if len(right.Held) != 0 || len(right.PassOn) != 0 {
+		t.Errorf("rightDispatcherShare = held %v, passes on %v; want nothing: the right never bounds itself", right.Held, right.PassOn)
+	}
+	c := r.changerShare("k-session", dispatchK, worker)
+	if len(c.Held) != 0 || !sameStrings(authorityStrings(c.PassOn), []string{"merge-pr"}) {
+		t.Errorf("changerShare = held %v, passes on %v; want merge-pr passed on", c.Held, c.PassOn)
+	}
+	if got := authority.AdditionSources([]authority.Authority{authority.MergePR}, d); got[authority.MergePR] != authority.SourcePassOnDispatcher {
+		t.Errorf("an addition of merge-pr is recorded as %v, want pass-on:dispatcher", got)
+	}
+
+	// A session whose parent link doesn't name K takes nothing K passes on.
+	other := worker
+	other.DispatchID = dispatchG
+	other.ParentDispatchID = dispatchH
+	if c := r.changerShare("k-session", dispatchK, other); len(c.PassOn) != 0 {
+		t.Errorf("changerShare for a session K didn't dispatch passes on %v, want nothing", c.PassOn)
+	}
+}
+
+func authorityStrings(list []authority.Authority) []string {
+	var out []string
+	for _, a := range list {
+		out = append(out, string(a))
+	}
+	return out
+}

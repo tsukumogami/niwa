@@ -14,6 +14,9 @@ import (
 	// The authority package of niwa v0.56.0, the release before niwa
 	// authority change, copied unchanged (see its frozen.go).
 	old "github.com/tsukumogami/niwa/internal/authority/testdata/v0560"
+	// The authority package of niwa v0.60.0, the latest release before the
+	// pass-on right, copied unchanged (see its frozen.go).
+	v060 "github.com/tsukumogami/niwa/internal/authority/testdata/v0600"
 )
 
 const rewriteDispatchID = "3c803591-4c01-486f-a927-f96ec399d6a7"
@@ -655,5 +658,96 @@ func TestAnOlderBuildReadsARestoredRecordAsNoWider(t *testing.T) {
 		if !found {
 			t.Errorf("the older build holds %s and this one doesn't (this one holds %v)", a, newer)
 		}
+	}
+}
+
+// passOnCarrierFixture writes a carrier of merge-pr as niwa dispatch
+// --pass-on does: the dispatched record to both copies through the launch
+// writers, then the pass_on member through RewriteAuthorityRecord, as
+// writeDispatchPassOn adds it. It returns the root and the instance.
+func passOnCarrierFixture(t *testing.T) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	inst := authorityInstance(t)
+	rec := goldenLaunchRecord(t)
+	rec.Roles, rec.Grant = []string{}, []authority.GrantEntry{}
+	if err := WriteAuthorityRecord(inst, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAuthorityCopy(root, rec); err != nil {
+		t.Fatal(err)
+	}
+	since := time.Date(2026, 12, 16, 21, 4, 0, 0, time.UTC).Format(time.RFC3339)
+	if err := RewriteAuthorityRecord(root, inst, rewriteDispatchID, func(rec *authority.Record) error {
+		rec.PassOn = []authority.PassOnEntry{{Authority: authority.MergePR, Since: since}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return root, inst
+}
+
+func member(t *testing.T, data []byte, key string) []byte {
+	t.Helper()
+	members, err := objectMembers(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range members {
+		if m.key == key {
+			return m.value
+		}
+	}
+	t.Fatalf("no %s member in\n%s", key, data)
+	return nil
+}
+
+// v0.60.0 has no pass_on member, so when it rewrites a carrier's record its
+// marshal leaves the member out and the merge keeps it as stored: run twice,
+// the rewrite leaves pass_on byte for byte, and v0.60.0 reads the carrier as
+// holding nothing each time.
+func TestAnOlderBuildsRewriteKeepsThePassOnRight(t *testing.T) {
+	root, inst := passOnCarrierFixture(t)
+	c, i := readBoth(t, root, inst)
+	if c != i {
+		t.Fatalf("the two copies differ:\n%s\n---\n%s", c, i)
+	}
+	stored := []byte(c)
+	passOn := member(t, stored, "pass_on")
+	if !bytes.Contains(passOn, []byte(`"merge-pr"`)) {
+		t.Fatalf("the carrier's pass_on is %s", passOn)
+	}
+	data := stored
+	for n := 1; n <= 2; n++ {
+		orec, err := v060.ParseRecord(data)
+		if err != nil {
+			t.Fatalf("rewrite %d: v0.60.0 reads the record as %v", n, err)
+		}
+		if held := v060.RecordedHeld(v060.Policy{}, orec); len(held) != 0 {
+			t.Errorf("rewrite %d: v0.60.0 holds %v for the carrier", n, held)
+		}
+		typed, err := orec.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(typed, []byte(`"pass_on"`)) {
+			t.Fatal("v0.60.0's marshal writes pass_on; the test no longer stands for a build that predates it")
+		}
+		if data, err = mergeMarshaled(data, typed); err != nil {
+			t.Fatal(err)
+		}
+		if got := member(t, data, "pass_on"); !bytes.Equal(got, passOn) {
+			t.Fatalf("rewrite %d changed pass_on:\n%s\nwas\n%s", n, got, passOn)
+		}
+		if !bytes.Equal(data, stored) {
+			t.Fatalf("rewrite %d changed the record:\n%s\nwas\n%s", n, data, stored)
+		}
+	}
+	rec, err := authority.ParseRecord(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(authority.PassOnAuthorities(rec.PassOn), []authority.Authority{authority.MergePR}) {
+		t.Errorf("after v0.60.0's rewrites this build reads the right as %v", rec.PassOn)
 	}
 }

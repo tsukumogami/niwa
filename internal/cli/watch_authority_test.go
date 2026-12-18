@@ -159,3 +159,48 @@ func TestWatchStage_RecordWriteFailureFailsStage(t *testing.T) {
 		t.Error("a record exists after the write failed")
 	}
 }
+
+// A review niwa watch stages carries no pass-on right, even when the root
+// share grants every authority the ceiling allows: its record has no
+// pass_on member in the instance copy or at the workspace root, and `niwa
+// authority show` names nothing it may pass on, in text or JSON.
+func TestWatchStage_ReviewCarriesNoPassOnRight(t *testing.T) {
+	root, inst, _ := stageWatchReview(t, `
+[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.root]
+level = "autonomous"
+grant = ["merge-pr", "close-issue", "cut-release"]
+`)
+	rec := readReviewRecord(t, inst)
+	if rec.PassOn != nil {
+		t.Errorf("the review's record carries the right %v", rec.PassOn)
+	}
+	data, err := os.ReadFile(workspace.AuthorityRecordPath(inst))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "pass_on") {
+		t.Errorf("the review's instance record has a pass_on member:\n%s", data)
+	}
+	// A review has no parent and no lineage entry; when a root copy is
+	// there at all, it carries no right either.
+	if copyData, err := os.ReadFile(workspace.AuthorityCopyPath(root, rec.DispatchID)); err == nil {
+		if strings.Contains(string(copyData), "pass_on") {
+			t.Errorf("the review's root copy has a pass_on member:\n%s", copyData)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+
+	show := runAuthorityCmd(t, inst, "show").mustSucceed(t)
+	if strings.Contains(show.stdout, "May pass on:") {
+		t.Errorf("niwa authority show names something the review may pass on:\n%s", show.stdout)
+	}
+	js := runAuthorityCmd(t, inst, "show", "--json").mustSucceed(t)
+	if strings.Contains(js.stdout, "pass_on") {
+		t.Errorf("niwa authority show --json carries a pass-on member:\n%s", js.stdout)
+	}
+}

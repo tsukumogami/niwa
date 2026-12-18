@@ -240,6 +240,41 @@ func TestNarrowerCapDispatch(t *testing.T) {
 	}
 }
 
+// narrowerCap counts a pass-on right only from the anchored dispatch, the
+// one the child's parent link names. A calling session that only carries the
+// right beside an anchor holding the authority allows nothing, so dispatch
+// refuses the grant as wider than the dispatcher rather than launching a
+// worker that holds nothing on its next read.
+func TestNarrowerCapPassOnOnlyFromTheAnchor(t *testing.T) {
+	const other = "22222222-2222-4222-8222-222222222222"
+	merge := []authority.Authority{authority.MergePR}
+	holds := func(id string) *authority.DispatcherCap {
+		return &authority.DispatcherCap{DispatchID: id, Held: merge}
+	}
+	carries := func(id string) *authority.DispatcherCap {
+		return &authority.DispatcherCap{DispatchID: id, Held: []authority.Authority{}, PassOn: merge}
+	}
+	for _, tc := range []struct {
+		name              string
+		anchored, session *authority.DispatcherCap
+		wantPassOn        []string
+	}{
+		{"anchor carries, caller holds", carries(parentDispatchID), holds(other), []string{"merge-pr"}},
+		{"anchor holds, caller carries", holds(parentDispatchID), carries(other), nil},
+		{"caller is the anchor", holds(parentDispatchID), carries(parentDispatchID), []string{"merge-pr"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := narrowerCap(tc.anchored, tc.session)
+			if len(got.Held) != 0 {
+				t.Errorf("held %v, want none", got.Held)
+			}
+			if p := authorityStrings(got.PassOn); !sameStrings(p, tc.wantPassOn) {
+				t.Errorf("narrowerCap counts the calling session pass-on set when the caller is not the parent link: passes on %v, want %v", p, tc.wantPassOn)
+			}
+		})
+	}
+}
+
 // A dispatcher whose record is gone, or a caller that can't be identified,
 // isn't refused, but its child gets no dispatching.
 func TestDispatchShare_MissingDispatcherGivesNone(t *testing.T) {

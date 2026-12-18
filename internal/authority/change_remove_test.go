@@ -300,7 +300,7 @@ func TestNotice_NamesWhatARoleGrants(t *testing.T) {
 	}
 	// The record alone lost close-issue's role source; the live answer,
 	// which the caller passes, still holds it.
-	text := Notice(rec, HeldAuthorities(CurrentGrant(p, rec, nil)))
+	text := Notice(rec, HeldAuthorities(CurrentGrant(p, rec, nil)), nil)
 	for _, want := range []string{
 		"Roles: closer, reviewer\n",
 		"Authorities held now: close-issue, cut-release\n",

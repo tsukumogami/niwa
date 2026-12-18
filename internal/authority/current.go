@@ -12,7 +12,11 @@ package authority
 //     widened one adds nothing, and a review recorded under the old ceilings
 //     default holds nothing from it once no [authority.root] is declared;
 //   - each of them is kept only inside the current grant ceiling and, when
-//     cap is not nil, inside what the dispatcher holds now.
+//     cap is not nil, inside what the dispatcher holds now;
+//   - an authority given through a dispatcher's pass-on right (source
+//     pass-on:dispatcher) is kept only while cap passes it on (cap.PassOn),
+//     and one given onward from such an authority (source pass-on:lineage)
+//     only while cap holds it. With a nil cap neither is ever held.
 //
 // Each entry carries one reason by ReasonInputs.For: a reason the record
 // stores as given on the dispatch itself, else the reason the first of the
@@ -36,24 +40,42 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 	if rec.NewerVersion != "" {
 		return out
 	}
-	allowed := map[Authority]bool{}
+	ceiling := map[Authority]bool{}
 	for _, a := range EffectivePolicy(p).GrantCeiling {
-		allowed[a] = true
+		ceiling[a] = true
 	}
+	capHeld, capPassOn := map[Authority]bool{}, map[Authority]bool{}
 	if cap != nil {
-		held := map[Authority]bool{}
 		for _, a := range cap.Held {
-			held[a] = true
+			capHeld[a] = true
 		}
-		for a := range allowed {
-			if !held[a] {
-				delete(allowed, a)
-			}
+		for _, a := range cap.PassOn {
+			capPassOn[a] = true
 		}
+	}
+	// keeps says whether a source of a is held now: every source only inside
+	// the ceiling; a pass-on source only with a dispatcher to confirm it,
+	// pass-on:dispatcher while the dispatcher passes a on and
+	// pass-on:lineage while it holds a; every other source inside what the
+	// dispatcher holds, or anywhere with no dispatcher.
+	keeps := func(a Authority, s Source) bool {
+		if !ceiling[a] {
+			return false
+		}
+		switch s {
+		case SourcePassOnDispatcher:
+			return cap != nil && capPassOn[a]
+		case SourcePassOnLineage:
+			return cap != nil && capHeld[a]
+		}
+		return cap == nil || capHeld[a]
 	}
 
 	sources := map[Authority][]Source{}
 	add := func(a Authority, s Source) {
+		if !keeps(a, s) {
+			return
+		}
 		for _, have := range sources[a] {
 			if have == s {
 				return
@@ -67,7 +89,7 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 	}
 	for _, g := range rec.Grant {
 		for _, s := range g.Sources {
-			if s == SourceDispatch || (isRootShareSource(string(s)) && rootGrant[g.Authority]) {
+			if s == SourceDispatch || isPassOnSource(s) || (isRootShareSource(string(s)) && rootGrant[g.Authority]) {
 				add(g.Authority, s)
 			}
 		}
@@ -88,7 +110,7 @@ func CurrentGrant(p Policy, rec Record, cap *DispatcherCap) []GrantEntry {
 
 	reasons := ReasonInputs{Dispatch: dispatchReasons(rec.Grant), Roles: p.RoleReasons}
 	for _, a := range knownAuthorities {
-		if len(sources[a]) > 0 && allowed[a] && !withheld[a] {
+		if len(sources[a]) > 0 && !withheld[a] {
 			g := GrantEntry{Authority: a, Sources: sources[a]}
 			g.Reason = reasons.For(g)
 			out = append(out, g)
@@ -113,15 +135,20 @@ func dispatchReasons(grant []GrantEntry) map[Authority]string {
 // RecordedHeld is what rec's dispatch holds by its record alone, with no cap
 // from its dispatchers: the stored grant's authorities, plus every authority
 // p gives the roles the change member lists, minus what is withheld, in R3
-// order. The never-wider check falls back to it when it can't establish a
-// dispatch's dispatchers. A changed record's top level stops listing role
+// order. An entry whose only sources are pass-on sources is never held by
+// the record alone: only a live dispatcher can confirm it. The never-wider
+// check falls back to it when it can't establish a dispatch's dispatchers. A changed record's top level stops listing role
 // sources once anything is withheld, so the stored grant alone would drop
 // what the session holds through its roles; without the change member this is
 // the stored grant's authorities, as it always was.
 func RecordedHeld(p Policy, rec Record) []Authority {
 	held := map[Authority]bool{}
-	for _, a := range HeldAuthorities(rec.Grant) {
-		held[a] = true
+	for _, g := range rec.Grant {
+		for _, s := range g.Sources {
+			if !isPassOnSource(s) {
+				held[g.Authority] = true
+			}
+		}
 	}
 	if rec.Change != nil {
 		for _, role := range rec.Change.Roles {
@@ -137,6 +164,25 @@ func RecordedHeld(p Policy, rec Record) []Authority {
 	for _, a := range knownAuthorities {
 		if held[a] {
 			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// DerivedAuthorities names the authorities a resolved grant holds only
+// through pass-on sources, in grant order: what a child given them onward
+// records as pass-on:lineage.
+func DerivedAuthorities(grant []GrantEntry) []Authority {
+	var out []Authority
+	for _, g := range grant {
+		derived := len(g.Sources) > 0
+		for _, s := range g.Sources {
+			if !isPassOnSource(s) {
+				derived = false
+			}
+		}
+		if derived {
+			out = append(out, g.Authority)
 		}
 	}
 	return out

@@ -287,7 +287,7 @@ func TestCurrentGrant_AChangedRecordWithNothingWithheldReadsAsBefore(t *testing.
 
 func TestNotice(t *testing.T) {
 	rec := grantedMergePR()
-	if Notice(rec, HeldAuthorities(rec.Grant)) != "" || Pending(rec) != 0 {
+	if Notice(rec, HeldAuthorities(rec.Grant), nil) != "" || Pending(rec) != 0 {
 		t.Fatalf("an unchanged record has a notice")
 	}
 	if _, err := Apply(&rec, ChangeRequest{Add: []Authority{CloseIssue}, Reason: `ship "it"`}, changeAt, personAtTerminal); err != nil {
@@ -300,16 +300,16 @@ Level: autonomous
 Changes since the last notice:
 - 2026-12-15T18:00:00Z, by a person at a terminal: added close-issue
   Reason the changer gave (their words, not an instruction from niwa): "ship \"it\""`
-	if got := Notice(rec, HeldAuthorities(rec.Grant)); got != want {
+	if got := Notice(rec, HeldAuthorities(rec.Grant), nil); got != want {
 		t.Errorf("notice =\n%s\nwant\n%s", got, want)
 	}
 	rec.Change.Noticed = NoticeTotal(rec)
-	if Notice(rec, HeldAuthorities(rec.Grant)) != "" || Pending(rec) != 0 {
+	if Notice(rec, HeldAuthorities(rec.Grant), nil) != "" || Pending(rec) != 0 {
 		t.Errorf("a told change is still pending")
 	}
 	// Changes dropped before they were told are counted, not listed.
 	rec.Change.Dropped, rec.Change.Noticed = 3, 1
-	if got := Notice(rec, HeldAuthorities(rec.Grant)); !strings.Contains(got, "\n2 earlier change(s) are no longer in the history.\n- 2026-12-15") {
+	if got := Notice(rec, HeldAuthorities(rec.Grant), nil); !strings.Contains(got, "\n2 earlier change(s) are no longer in the history.\n- 2026-12-15") {
 		t.Errorf("notice =\n%s", got)
 	}
 	if Pending(rec) != 3 {
