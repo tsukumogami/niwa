@@ -135,6 +135,12 @@ const (
 // from the agent's own and reads it as the session's.
 const personTerminal = "from a terminal outside any agent session, since a ! command typed in an agent session runs as that session"
 
+// aboveOrPersonRuns names who runs a command on a session that has a
+// verified dispatcher: any session above it in its dispatch lineage, whose
+// subtree holds it even when the session that dispatched it has ended, or a
+// person from a terminal outside any agent session. The command follows it.
+const aboveOrPersonRuns = "a session above it in its dispatch lineage, or a person from a terminal outside any agent session, runs"
+
 // personRuns is the clause that sends a person to run niwa <run> from a
 // terminal outside any agent session.
 func personRuns(run string) string {
@@ -187,9 +193,11 @@ func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target s
 const outsideSubtreeNoDispatcher = "niwa holds no verified record of which session dispatched it, and it never matches a dispatcher by process id, since a process id can be reused; so no session can show it may act on it, and "
 
 // outsideSubtreeRoute says who runs niwa <run> on session, outside the
-// caller's subtree, in place of the caller. A session a followed link places under a dispatcher is in that
-// dispatcher's subtree, and the caller is neither it nor above it, so that
-// session or a person runs it. A session with no such link has no
+// caller's subtree, in place of the caller. A session a followed link
+// places under a dispatcher is in the subtree of every session above it, and
+// the caller is none of them, so one of those sessions or a person runs it;
+// the text names no single dispatcher, since that one may have ended. A
+// session with no such link has no
 // dispatcher niwa can name: a manager with no caller key dispatched it before
 // niwa recorded such a dispatcher, its only link is one the dispatcher
 // claimed, or no dispatch started it. The caller may then be the session
@@ -197,7 +205,7 @@ const outsideSubtreeNoDispatcher = "niwa holds no verified record of which sessi
 // person runs the command.
 func outsideSubtreeRoute(links callerplace.Links, session, run string) string {
 	if links.HasDispatcher(session) {
-		return "the session that dispatched it, or a person, runs niwa " + run + ", the person " + personTerminal
+		return aboveOrPersonRuns + " niwa " + run + ", since a ! command typed in an agent session runs as that session"
 	}
 	return outsideSubtreeNoDispatcher + personRuns(run)
 }

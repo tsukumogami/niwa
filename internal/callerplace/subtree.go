@@ -29,9 +29,11 @@ import (
 // the dispatching caller by its Claude Code session record
 // (LaunchRecord.RecordParentDispatch). That caller is a manager dispatched
 // before caller keys, which niwa stop, cleanup and retire already place by
-// the same record, while its workers' lineage entries say stripped or none.
-// It is followed only for a worker whose lineage entry is readable and names
-// no other parent dispatch, and only to a session whose mapping is
+// the same record, while its workers' lineage entries say stripped or none,
+// or, from an older dispatch, mapped with the manager's own dispatch. It is
+// followed only for a worker whose lineage entry is readable and names no
+// other parent dispatch, whether or not the worker is still mapped, and only
+// to a session whose mapping is
 // dispatch-written and holds no caller key hash: a keyed session is placed by
 // its key alone, so a record never links one. The trust limit is the
 // session record's (see PlaceWithSessionRecord): a process running as the
@@ -73,23 +75,32 @@ func ReadLinks(root string) (Links, error) {
 		return Links{}, err
 	}
 	l := Links{dispatchOf: map[string]string{}, sessionsOf: map[string][]string{}, children: map[string][]string{}, named: map[string][]string{}, linked: map[string]bool{}}
-	// parentOf is each readable lineage entry's followed parent dispatch,
-	// and unrecorded each readable entry that names none.
-	parentOf := map[string]string{}
-	unrecorded := map[string]bool{}
+	// linkedDispatch is each dispatch a followed link places under a
+	// dispatcher.
+	linkedDispatch := map[string]bool{}
+	// unlinked is each readable entry whose parent link isn't followed, in
+	// file-name order, with the parent dispatch it claims ("" for none): the
+	// only dispatches a launch record's link may place. Its session need not
+	// be mapped, so a record-linked worker that has ended still links the
+	// sessions it dispatched.
+	type candidate struct{ dispatch, claimed string }
+	var unlinked []candidate
 	for _, r := range entries {
 		if r.Err != nil || r.Entry.Parsed.LaterVersion {
 			continue
 		}
 		parent := r.Entry.Parsed.Entry.ParentDispatch
-		if parent.ID == "" {
-			unrecorded[r.DispatchID] = true
+		if parent.ID == r.DispatchID {
 			continue
 		}
-		if !followedSource(parent.Source) || !authority.ValidDispatchID(parent.ID) || parent.ID == r.DispatchID {
+		if parent.ID != "" && !authority.ValidDispatchID(parent.ID) {
 			continue
 		}
-		parentOf[r.DispatchID] = parent.ID
+		if parent.ID == "" || !followedSource(parent.Source) {
+			unlinked = append(unlinked, candidate{r.DispatchID, parent.ID})
+			continue
+		}
+		linkedDispatch[r.DispatchID] = true
 		l.children[parent.ID] = append(l.children[parent.ID], r.DispatchID)
 	}
 	// keyless maps each dispatch id a dispatch-written mapping with no caller
@@ -97,10 +108,6 @@ func ReadLinks(root string) (Links, error) {
 	// record's link may name. cli.launchRecordParentDispatch applies the same
 	// rule when dispatch writes the link; change the two together.
 	keyless := map[string]string{}
-	// unlinked is each mapping whose lineage entry is readable and names no
-	// parent dispatch, in mapping order: the only workers a launch record's
-	// link may place.
-	var unlinked []workspace.SessionMapping
 	for _, m := range mappings {
 		// Mapping files are writable by any process of the same user, so each
 		// id is checked before it is used.
@@ -118,28 +125,31 @@ func ReadLinks(root string) (Links, error) {
 		if m.Origin == workspace.MappingOriginDispatch && m.CallerKeySHA256 == "" {
 			keyless[m.DispatchID] = m.SessionID
 		}
-		if _, ok := parentOf[m.DispatchID]; ok {
-			l.linked[m.SessionID] = true
-		} else if unrecorded[m.DispatchID] {
-			unlinked = append(unlinked, m)
-		}
 	}
-	for _, m := range unlinked {
-		rec, err := workspace.ReadLaunchRecordChecked(root, m.DispatchID)
+	for _, c := range unlinked {
+		rec, err := workspace.ReadLaunchRecordChecked(root, c.dispatch)
 		if err != nil {
 			continue
 		}
 		p := rec.RecordParentDispatch
 		// The record's placement must name the session whose mapping holds
-		// the dispatch it links to, as dispatch wrote them together.
+		// the dispatch it links to, as dispatch wrote them together, and the
+		// entry must name no other parent: an unfollowed link naming the same
+		// dispatch (a mapped link an older dispatch wrote from the manager's
+		// own mapping) only repeats it.
 		parentSession, ok := keyless[p]
-		if p == "" || p == m.DispatchID || !ok || rec.Attribution == nil ||
+		if p == "" || p == c.dispatch || !ok || (c.claimed != "" && c.claimed != p) || rec.Attribution == nil ||
 			rec.Attribution.Session != parentSession ||
 			!strings.HasPrefix(rec.Attribution.Evidence, EvidenceSessionRecordPrefix) {
 			continue
 		}
-		l.children[p] = append(l.children[p], m.DispatchID)
-		l.linked[m.SessionID] = true
+		linkedDispatch[c.dispatch] = true
+		l.children[p] = append(l.children[p], c.dispatch)
+	}
+	for d := range linkedDispatch {
+		for _, s := range l.sessionsOf[d] {
+			l.linked[s] = true
+		}
 	}
 	return l, nil
 }
