@@ -279,18 +279,23 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   before this feature reports mode `auto` with `set_by` `not-recorded`
   until a pass resumes it, which records `watch`. Recording the mode
   sets no Claude permission mode and leaves the review's launch options and
-  containment settings byte-for-byte unchanged. How a permission prompt in
-  an auto review session is handled is decided by its containment posture,
-  not by this mode (R40).
+  containment settings byte-for-byte unchanged. The `auto` mode is what
+  puts a review under the rule for permission prompts in auto sessions;
+  what that rule does with a given prompt is decided by the containment
+  posture, not by the review's role (R40).
 - **R40. The posture, not the role, decides a review's permission
   prompts.** A permission prompt in an auto review session is handled by
   the rule for permission prompts in auto sessions, which the requirements
   for what waits on the person own, exactly as for any other auto session
   niwa starts: `session_role` `pr-reviewer` neither exempts a review from
-  that rule nor adds a case to it. With that rule switched on, under the
-  operator-approval posture, a prompt in a review session for a step a
-  person approves is raised as a blocking need addressed to the person,
-  under the review's koto session, and the step isn't declined. With the
+  that rule nor adds a case to it. The rule, its kinds of need and the
+  switch that turns it on are defined by those requirements, not here.
+  With it switched on, under the operator-approval posture, a permission
+  prompt for a step that posture neither allows nor denies but leaves to
+  a prompt, such as the out-of-instance write (AC22a), is raised as a
+  need addressed to the person that the session waits on until the
+  person settles it, of the kind those requirements give a permission
+  prompt, under the review's koto session; the step isn't declined. With the
   rule off, the prompt is handled as it is today (AC50). The session
   watcher never acts on a review session: it doesn't stop, wake, retask or
   answer one, or write a marker for it, because its scope is sessions
@@ -946,22 +951,28 @@ same for the needs read, and returns what the test gives it.
   origin word before this feature reads in `niwa authority check --json`
   with the same `state` a build from the base commit reports for it, and
   a mapping with origin `dispatch` still reads as dispatched.
-- [ ] **AC50.** With no rule for permission prompts in auto sessions
-  switched on, and under the operator-approval posture, a review staged with
+- [ ] **AC50.** With the rule for permission prompts in auto sessions
+  switched off (its switch as the requirements for what waits on the
+  person define it, or absent from the build), and under the operator-approval posture, a review staged with
   this feature records mode `auto` (AC17) and the settings niwa writes for
   its session are byte-for-byte those the same pass writes on the base
   commit this feature branches from, so the out-of-instance write still reaches a permission prompt
   (AC22a).
-- [ ] **AC51.** With the rule for permission prompts in auto sessions
-  switched on, under the operator-approval posture, a review session (stub
-  agent) that reaches the out-of-instance write's permission prompt leaves
-  koto listing an open blocking need addressed to the person, under the
-  review's koto session, naming that prompt; the stub agent records no
-  denial and is still at the prompt. The same holds for a dispatched auto
-  session given the same prompt, so the review gets no case of its own.
-  With `niwa observe run` running and its acting side armed, the session
-  watcher writes no marker and no decision line for the review's session
-  and doesn't stop, wake or retask it.
+- [ ] **AC51 [live].** With the rule for permission prompts in auto
+  sessions switched on by the switch the requirements for what waits on the
+  person define, under the operator-approval posture, the attempt AC22a
+  makes in a review session shows its permission prompt and leaves koto
+  listing an open need addressed to the person, under the review's koto
+  session, naming that prompt, of the kind those requirements give a
+  permission prompt; the prompt isn't declined, and the session is still at
+  it. The same attempt in a dispatched auto session gets the same outcome.
+  Pre-release check: with the rule switched on, the same pass writes the
+  same rule settings for a review session as for a dispatched auto session
+  under the same posture, and no setting niwa writes for a review names its
+  role. In every case, with `niwa observe run` running and its acting side
+  armed (`niwa observe arm`), the session watcher's marker directory holds
+  no marker for the review's session, its log has no line naming that
+  session, and the session isn't stopped, woken or retasked.
 
 ## Out of Scope
 
