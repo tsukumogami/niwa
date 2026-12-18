@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -77,8 +78,17 @@ the same values niwa sessions <target> --json reports, as mode and activity in
 its --json row. The text listing shows them in MODE and ACTIVE columns, only
 when some row has them: MODE is the mode, marked (not recorded) when dispatch
 didn't record one, or unreadable; ACTIVE is when a person was last active,
-none or unknown. Other rows, niwa watch reviews among them, show a dash. A row
-whose files can't be read affects only that row.
+none or unknown. Other rows show a dash, except that a review row shows its
+mode. A row whose files can't be read affects only that row.
+
+Each review niwa watch staged is its own row, built from its staged record:
+the record the watch pass writes, never a session record, so a review lists
+once. Its --json row carries session_role pr-reviewer and a review object
+with the request, its URL, the pull request's title, the handle, the state,
+the drafted and head commits, whether a draft is on disk and what the review
+needs from a person. Every other row carries session_role none and no review
+object. The text listing shows a review's request and title in NAME. Reading
+a review makes no koto call and no network call.
 
 The listing reads the registry and the disk only. It writes nothing, takes no
 lock and repairs nothing. A workspace whose session records can't be read is
@@ -144,13 +154,19 @@ type sessionListRow struct {
 	// clidoc.DispatchRoles(), on every row: none when dispatch recorded no
 	// role (sessionDispatchRole).
 	DispatchRole string `json:"dispatch_role"`
+	// SessionRole is one of clidoc.SessionRoles() on every row: pr-reviewer
+	// for a review niwa watch staged, none for every other row.
+	SessionRole string `json:"session_role"`
 	// Mode and Activity are a dispatched session's, the values niwa sessions
-	// <target> --json reports for it. Every other row has neither.
+	// <target> --json reports for it. A review row has the mode its staged
+	// record holds and no activity. Every other row has neither.
 	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
 	Activity *clidoc.Activity `json:"activity,omitempty"`
 	// Wake is a dispatched session's wake record (sessionWakeFact), left
 	// out when the session has none.
 	Wake *clidoc.WakeFact `json:"wake,omitempty"`
+	// Review is a review row's review object; every other row has none.
+	Review *clidoc.Review `json:"review,omitempty"`
 }
 
 func runSessions(cmd *cobra.Command, args []string) error {
@@ -248,10 +264,37 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 	if err != nil {
 		return nil, err
 	}
-	if len(mappings) == 0 {
+	// Each review niwa watch staged is one row, built from its staged record.
+	// A mapping with no origin, as the SessionStart hook writes, that stands
+	// for the same session is left out, so a review never lists twice: one
+	// naming a review's session id, and, for a review whose session id wasn't
+	// captured, one whose instance is the review's instance. A review
+	// instance holds only that review's session.
+	reviews := stagedReviewRecords(root)
+	if len(mappings) == 0 && len(reviews) == 0 {
 		return nil, nil
 	}
-	candidates := joinSessionCandidates(root, mappings, checkedLaunchRecords(root))
+	reviewIDs := map[string]bool{}
+	reviewInstances := map[string]bool{}
+	for _, rec := range reviews {
+		if workspace.ValidSessionID(rec.SessionID) {
+			reviewIDs[rec.SessionID] = true
+		} else if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
+			// A review with no session id is matched by its instance instead.
+			reviewInstances[filepath.Clean(rec.InstancePath)] = true
+		}
+	}
+	var kept []workspace.SessionMapping
+	for _, m := range mappings {
+		if m.Origin == "" && (reviewIDs[m.SessionID] || (m.InstancePath != "" && reviewInstances[filepath.Clean(m.InstancePath)])) {
+			continue
+		}
+		kept = append(kept, m)
+	}
+	var candidates []sessionCandidate
+	if len(kept) > 0 {
+		candidates = joinSessionCandidates(root, kept, checkedLaunchRecords(root))
+	}
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].SessionID < candidates[j].SessionID })
 
 	var rows []sessionListRow
@@ -265,6 +308,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			Session:      sessionIdentity(c),
 			Exists:       sessionExists(*c.Mapping, now),
 			DispatchRole: sessionDispatchRole(*c.Mapping),
+			SessionRole:  clidoc.SessionRoleNone,
 		}
 		row.Session.CurrentName = sessionCurrentName(*c.Mapping)
 		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
@@ -286,6 +330,9 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			row.Created = c.Mapping.Created.UTC().Format(time.RFC3339)
 		}
 		rows = append(rows, row)
+	}
+	for _, rec := range reviews {
+		rows = append(rows, reviewSessionRow(root, rec, now))
 	}
 	return rows, nil
 }
@@ -437,7 +484,7 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 			onDisk = "yes"
 		}
 		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s",
-			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), sessionsDash(r.Session.SessionName))
+			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), listNameCell(r))
 		if anyRenamed {
 			line += "\t" + listCurrentNameCell(r.Session)
 		}
@@ -458,6 +505,18 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
+}
+
+// listNameCell is the NAME cell: a review's request and title, or the
+// session's dispatch name.
+func listNameCell(r sessionListRow) string {
+	if r.Review != nil {
+		if r.Review.Title == "" {
+			return r.Review.Request
+		}
+		return r.Review.Request + " " + r.Review.Title
+	}
+	return sessionsDash(r.Session.SessionName)
 }
 
 // listCurrentNameCell is the CURRENT NAME cell: the session's current name

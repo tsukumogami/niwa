@@ -148,6 +148,60 @@ func DispatchRoles() []string {
 	return []string{DispatchRoleDirector, DispatchRoleManager, DispatchRoleWorker, DispatchRoleNone}
 }
 
+// The words a niwa.session.list/v1 row's session_role takes: SessionRolePRReviewer
+// for a review niwa watch staged, read from its staged record, and
+// SessionRoleNone for every other row.
+const (
+	SessionRolePRReviewer = "pr-reviewer"
+	SessionRoleNone       = "none"
+)
+
+// SessionRoles lists every word session_role takes, the page test's
+// reference.
+func SessionRoles() []string {
+	return []string{SessionRolePRReviewer, SessionRoleNone}
+}
+
+// The words a review row's need takes, and the reasons an unavailable need
+// gives.
+const (
+	ReviewNeedNone        = "none"
+	ReviewNeedUnavailable = "unavailable"
+
+	ReviewNeedReasonKotoVersion = "koto-version"
+	ReviewNeedReasonNoSessionID = "no-session-id"
+	// ReviewNeedReasonUnknown: the record holds an unavailable need with a
+	// reason this niwa doesn't know, so the row says the reason is unknown
+	// rather than print the record's word or none.
+	ReviewNeedReasonUnknown = "unknown"
+)
+
+// The words a review row's state takes.
+const (
+	ReviewStateFresh  = "fresh"
+	ReviewStateStale  = "stale"
+	ReviewStateHalted = "halted"
+)
+
+// Review is the review object of a niwa.session.list/v1 row whose
+// session_role is pr-reviewer. Every member is read from the review's staged
+// record, which only the watch pass writes, except HasDraft, which is read
+// from the draft file. URL is built from the record's owner, repository and
+// number, never copied from the record. Title passed watch.CleanTitle when
+// the pass stored it, and Clean when the row was built.
+type Review struct {
+	Request       string `json:"request"`
+	URL           string `json:"url"`
+	Title         string `json:"title"`
+	Handle        string `json:"handle"`
+	State         string `json:"state"`
+	DraftedCommit string `json:"drafted_commit,omitempty"`
+	HeadCommit    string `json:"head_commit,omitempty"`
+	HasDraft      bool   `json:"has_draft"`
+	Need          string `json:"need"`
+	NeedReason    string `json:"need_reason,omitempty"`
+}
+
 // ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role
 // accepts: director, manager or worker. DispatchRoleNone is not one: it is
 // what a row says when no role was given.
@@ -208,6 +262,9 @@ const (
 	ModeSetByPerson      = "person"
 	ModeSetByAgent       = "agent"
 	ModeSetByNotRecorded = "not-recorded"
+	// ModeSetByWatch: the watch pass set a review session's mode when it
+	// staged the review.
+	ModeSetByWatch = "watch"
 
 	ModeViaOutside       = "outside"
 	ModeViaInSessionTurn = "in-session-turn"

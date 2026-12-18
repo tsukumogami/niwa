@@ -552,6 +552,28 @@ func CheckKotoVersion(ctx context.Context) error {
 	return nil
 }
 
+// KotoReviewNeedMinVersion is the oldest koto a review's need can be raised
+// with: the first release whose wait takes --ended-by-host. On an older koto,
+// or none, a finished review reads NeedUnavailable with
+// NeedReasonKotoVersion, and niwa makes no other koto call for it.
+const KotoReviewNeedMinVersion = "0.56.0"
+
+// KotoMeetsReviewNeedVersion reports whether the installed koto is at least
+// KotoReviewNeedMinVersion. A koto that's missing, or whose version can't be
+// read, doesn't.
+func KotoMeetsReviewNeedVersion(ctx context.Context) bool {
+	line, err := KotoVersionFunc(ctx)
+	if err != nil {
+		return false
+	}
+	installed, ok := parseVersion(line)
+	if !ok {
+		return false
+	}
+	floor, _ := parseVersion("koto " + KotoReviewNeedMinVersion)
+	return compareVersion(installed, floor) >= 0
+}
+
 func parseVersion(line string) ([3]int, bool) {
 	m := kotoVersionLine.FindStringSubmatch(strings.TrimSpace(line))
 	if m == nil {

@@ -145,10 +145,12 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 			// The order fields as a stage writes them, matching the pass
 			// fixture's search listing, so a pass's prune finds nothing to
 			// refresh and a test that a pass leaves the record alone still
-			// sees every byte unchanged.
-			Source:    watch.SourceGitHub,
-			CreatedAt: "2026-01-01T00:00:00Z",
-			State:     watch.StateFresh,
+			// sees every byte unchanged. The head commit is the one the
+			// fixture's pull request serves, as a pass's prune records it.
+			Source:     watch.SourceGitHub,
+			CreatedAt:  "2026-01-01T00:00:00Z",
+			State:      watch.StateFresh,
+			HeadCommit: watchCharHeadSHA,
 		},
 	}
 	if mod != nil {
@@ -454,7 +456,22 @@ func TestContinueReview_KeepsSessionIDs(t *testing.T) {
 	}
 	want := before
 	want.DispatchedSHA = watchCharHeadSHA
+	want.HeadCommit = watchCharHeadSHA
 	want.ContinuationHalted = ""
+	// The fixture keeps no drafted commit, so the delivery pins it to the head
+	// the review was dispatched on: the row reads stale until the resumed turn
+	// finishes a draft.
+	want.DraftedCommit = watchCharOldSHA
+	// A delivery stamps when it was sent and the pull request's title as the
+	// pass read it, cleaned for display.
+	if _, err := time.Parse(time.RFC3339Nano, after.DeliveredAt); err != nil {
+		t.Errorf("DeliveredAt = %q, want an RFC 3339 time: %v", after.DeliveredAt, err)
+	}
+	want.DeliveredAt = after.DeliveredAt
+	if after.Title == "" || after.Title != watch.CleanTitle(after.Title) {
+		t.Errorf("Title = %q, want the pull request's cleaned title", after.Title)
+	}
+	want.Title = after.Title
 	if !reflect.DeepEqual(after, want) {
 		t.Errorf("record = %+v\nwant %+v", after, want)
 	}

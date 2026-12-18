@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -119,6 +120,13 @@ type watchContinuation struct {
 	ask       bool  // the write posture the gate resolved
 	marked    bool  // the pending marker is on disk
 	commitErr error // a record write after PreWake that failed
+
+	// draftBefore is the review's draft as it stood just before the wake:
+	// its digest and when it was read. A delivery records these, not a read
+	// taken after the wake, so a resumed turn that drafts before the record
+	// is written still reads as a new draft.
+	draftBeforeDigest string
+	draftBeforeAt     time.Time
 }
 
 // continueReview continues a live, idle review session at the PR's new head
@@ -417,6 +425,10 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	}
 	wc.rec = nr
 	wc.marked = true
+	// The last read before the wake: the time first, so a draft rewritten
+	// after the read is never older than the recorded delivery.
+	wc.draftBeforeAt = timeNow()
+	wc.draftBeforeDigest = reviewDraftDigest(nr)
 	return nil
 }
 
@@ -434,7 +446,7 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		nr := wc.rec
 		nr.ContinuationHalted = ""
-		nr.DispatchedSHA = wc.head.SHA
+		stampDelivery(&nr, wc.head.SHA, wc.prContext.Title, wc.draftBeforeAt, wc.draftBeforeDigest)
 		if err := saveStagedRecordFunc(wc.root, nr); err != nil {
 			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but its staged record couldn't be written (%w); the staged review stays halted, so dismiss it with claude rm %s",
 				wc.prName(), err, wc.rec.ShortID)
