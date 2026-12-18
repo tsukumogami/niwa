@@ -59,6 +59,11 @@ const (
 	ReasonRecordMissing       = "record-missing"
 	ReasonRecordMalformed     = "record-malformed"
 	ReasonRecordOtherDispatch = "record-other-dispatch"
+	// ReasonRootCopyMissing is a dispatch whose record exists only in its
+	// instance, with no copy at the workspace root (one an older niwa
+	// made): the instance copy is within the session's reach, so it holds
+	// nothing.
+	ReasonRootCopyMissing = "root-copy-missing"
 )
 
 // CheckParent is the dispatcher seat above a bound session: the session that

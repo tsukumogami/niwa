@@ -186,13 +186,18 @@ var (
 	fWorktrees  = foldKey("worktrees")
 	fBriefs     = foldKey("dispatch-briefs")
 	fNiwaLaunch = foldKey(".niwa-launch")
-	fMCP        = foldKey(".mcp.json")
-	fGit        = foldKey(".git")
-	fHooks      = foldKey("hooks")
-	fConfig     = foldKey("config")
-	fSettings   = foldKey("settings")
-	fJSON       = foldKey(".json")
-	fNiwaBin    = foldKey("niwa")
+	// The lineage store and the root copies of the authority records, at
+	// the workspace root: the grant resolver and the gate's binding read
+	// both, so a session that wrote either could widen a grant.
+	fNiwaLineage      = foldKey(".niwa-lineage")
+	fNiwaLineageAuthz = foldKey(".niwa-lineage-authority")
+	fMCP              = foldKey(".mcp.json")
+	fGit              = foldKey(".git")
+	fHooks            = foldKey("hooks")
+	fConfig           = foldKey("config")
+	fSettings         = foldKey("settings")
+	fJSON             = foldKey(".json")
+	fNiwaBin          = foldKey("niwa")
 )
 
 func isClaudeDir(c string) bool {
@@ -211,7 +216,8 @@ func isSettings(c string) bool {
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
-// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every .mcp.json; and a
+// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every
+// .niwa-launch, .niwa-lineage and .niwa-lineage-authority directory; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -229,7 +235,7 @@ func patternProtected(cs []string) bool {
 			if i == last || !openNiwaDir(cs[i+1]) || i+1 == last {
 				return true
 			}
-		case fNiwaLaunch:
+		case fNiwaLaunch, fNiwaLineage, fNiwaLineageAuthz:
 			return true
 		case fMCP:
 			if i == last {
