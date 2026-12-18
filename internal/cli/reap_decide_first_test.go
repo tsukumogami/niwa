@@ -267,7 +267,7 @@ func TestDecideFirst_AWalkStoppedInPlaceRestoresTheMarker(t *testing.T) {
 			swapErr = os.Symlink(out.Dir, p)
 		}
 	}))
-	keptAtActing(t, f, "wt/deep")
+	keptAtActing(t, f, "changed during the pass: wt/deep")
 	if swapped == "" || swapErr != nil {
 		t.Fatalf("the swap inside the instance didn't run (%q, %v)", swapped, swapErr)
 	}

@@ -735,8 +735,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// per-worktree refs go with its admin directory; a released detached
 	// HEAD among them keeps its removal record (see takeBack).
 	if marked {
-		if d := a.removeMarkedSessions(chosen); d != nil {
-			if len(worktrees) == 0 {
+		if gone, d := a.removeMarkedSessions(chosen); d != nil {
+			// With a worktree or a session already removed, the removal
+			// has begun and the marker stays removing.
+			if len(worktrees) == 0 && gone == 0 {
 				restoreMarker()
 			}
 			r := keepAs(clidoc.AnswerCouldNotCheck, takeBack(disagreementReason(*d)))
