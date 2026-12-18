@@ -18,7 +18,7 @@ import (
 )
 
 // realRemoval replaces the fixture's destroy stand-in with the pass's real
-// removal of the tombstone, recording the instance each removal was for.
+// removal of the instance in place, recording the instance each removal was for.
 func realRemoval(t *testing.T) *[]string {
 	t.Helper()
 	var removed []string
@@ -200,7 +200,7 @@ func TestPassAct_LinkedWorktreeIsRemovedInPlaceAfterTheCheck(t *testing.T) {
 	}
 }
 
-// A clean unit: the tombstone is removed, then the on-reap command runs,
+// A clean unit: the instance is removed in place, then the on-reap command runs,
 // once the instance is gone, and the mapping is deleted after it.
 func TestPassAct_CleanUnitRunsOnReapAfterTheRemovalAndSettlesAfter(t *testing.T) {
 	f := newPassFixture(t)
@@ -286,8 +286,7 @@ func TestPassAct_ATombstoneLockHeldElsewhereDoesNotKeepTheUnit(t *testing.T) {
 }
 
 // A symlink planted at a lock path makes that lock fail, keeps the unit and
-// leaves the link's target unchanged: at the tombstone lock and at the
-// instance lock alike.
+// leaves the link's target unchanged, at the instance lock.
 func TestPassAct_SymlinkedLockFilesKeepTheUnit(t *testing.T) {
 	plant := func(t *testing.T, lockPath string) string {
 		t.Helper()

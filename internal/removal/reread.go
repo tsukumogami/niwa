@@ -50,8 +50,8 @@ type RepoRead struct {
 
 	dirs repoDirs
 	// base is the root the walk found it under, in the form the walk used;
-	// inInstance is true when that root is the instance, so its paths move
-	// with a rename of the instance.
+	// inInstance is true when that root is the instance, as against the job
+	// directory.
 	base       string
 	inInstance bool
 	linked     bool
@@ -73,8 +73,8 @@ type RepoRead struct {
 // directory with its work tree.
 func (r RepoRead) Linked() bool { return r.linked }
 
-// InInstance reports whether the repository sits in the instance, so it
-// moves with a rename of the instance, rather than in the job directory.
+// InInstance reports whether the repository sits in the instance, rather
+// than in the job directory.
 func (r RepoRead) InInstance() bool { return r.inInstance }
 
 // Prunable reports whether the repository is a worktree whose working tree

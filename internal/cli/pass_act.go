@@ -74,8 +74,8 @@ import (
 // the prelude (removalPrelude) that runs first for every unit it takes.
 //
 // A refusal at any step keeps the unit with one "niwa: kept" line naming
-// the step and why. A keep from step 4 to step 7 removes nothing at all, and
-// a keep at step 7 puts the marker back. A failure at steps 9 and 10 (a walk
+// the step and why. A keep from step 4 to step 8 removes nothing at all, and
+// a keep at step 6, 7 or 8 puts the marker back. A failure at steps 9 and 10 (a walk
 // that stops, a removal that fails) keeps the unit half-removed for the next
 // pass to finish; what is gone by then are worktrees every read found clean
 // and pushed. No on-reap command runs for a unit any of these keeps, and a
