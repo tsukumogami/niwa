@@ -23,12 +23,15 @@ const (
 
 // classifier holds the state of one Classify call.
 type classifier struct {
-	opts   Options
-	zsh    bool // the walk is in zsh's grammar
-	ops    []Operation
-	opSeen map[string]bool
-	cmds   []Command
-	writes []WriteTarget
+	opts Options
+	zsh  bool // the walk is in zsh's grammar
+	// probing: the walk is matchWritten's probe, where a shell's -c text
+	// sees its positional parameters bound to the words after it.
+	probing bool
+	ops     []Operation
+	opSeen  map[string]bool
+	cmds    []Command
+	writes  []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -757,6 +760,9 @@ func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via s
 type stdin struct {
 	text    string
 	literal bool
+	// findPaths are the paths a find on the left of the pipe searches: the
+	// names it prints are under them (pipeOutput).
+	findPaths []arg
 }
 
 // walkStmt walks one statement. in is the standard input a pipeline feeds
@@ -1076,6 +1082,10 @@ func (c *classifier) pipeOutput(s *syntax.Stmt, sc *scope) *stdin {
 			parts = append(parts, a.val)
 		}
 		return &stdin{text: strings.ReplaceAll(strings.Join(parts, " "), `\n`, "\n"), literal: lit}
+	case "find":
+		// The names find prints are only known at run time, but they are
+		// under the paths it searches.
+		return &stdin{literal: false, findPaths: findPaths(argv[1:])}
 	case "cat":
 		if len(argv) == 1 {
 			for _, r := range s.Redirs {
