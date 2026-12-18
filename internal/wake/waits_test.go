@@ -31,6 +31,20 @@ func TestReadWaitsMetTimeItem(t *testing.T) {
 	}
 }
 
+func TestReadWaitsRecordedAt(t *testing.T) {
+	if a := ReadWaits(inEffect(`{"kind":"time","at":"2999-01-01T00:00:00Z","met":false}`), waitsSession); a.Kind != InEffect || a.RecordedAt != "2026-12-18T10:00:00Z" {
+		t.Fatalf("kind %v, recorded_at %q; want InEffect, 2026-12-18T10:00:00Z", a.Kind, a.RecordedAt)
+	}
+	// A missing recorded_at, or one of the wrong kind, leaves the wait in
+	// effect with no recorded time: the removal keep reads that as no date.
+	for _, rec := range []string{``, `"recorded_at":12,`, `"recorded_at":null,`} {
+		doc := waitsDocWith(`{"id":"w-3f9a1c2b7d4e",` + rec + `"harness_session":"sess-1","activity_hook":"seen","items":[],"ended_at":null}`)
+		if a := ReadWaits(doc, waitsSession); a.Kind != InEffect || a.RecordedAt != "" {
+			t.Errorf("recorded_at %q: kind %v (%s), recorded_at %q; want InEffect, empty", rec, a.Kind, a.Reason, a.RecordedAt)
+		}
+	}
+}
+
 func TestReadWaitsMetValues(t *testing.T) {
 	for _, tc := range []struct {
 		name, item string

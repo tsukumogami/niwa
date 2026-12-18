@@ -15,6 +15,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/stagedremove"
+	"github.com/tsukumogami/niwa/internal/wake"
 )
 
 // ResolveInstanceTarget determines the absolute path of the target instance
@@ -280,7 +281,42 @@ func (p *DestroyPlan) Remove(at string) error {
 	}
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
 	removeInstanceReleases(p.root, p.dir, p.o.reporter)
+	removeInstanceWakeRecords(p.root, p.dir, p.o.reporter)
 	return nil
+}
+
+// removeInstanceWakeRecords removes the wake record of every session mapped
+// to the instance at dir, once the directory is gone: nothing can wake into a
+// missing instance. It runs only after the directory's removal succeeded,
+// never before, so a removal that stops part way never loses a live wake; a
+// stop between the two leaves a record for a missing instance, which the
+// wake pass spends as lost if it was claimed. Every route reaches here
+// holding the instance's lock, which a record's write and removal need. The
+// mappings live under the workspace root, so they are read after the
+// directory is gone, and a path's canonical form is the same after it is
+// deleted. A failure is reported and never fails the destroy.
+func removeInstanceWakeRecords(root, dir string, r *Reporter) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	mappings, err := ListSessionMappings(root)
+	if err != nil {
+		if r != nil {
+			r.Warn("could not read the session store to remove the wake records of %s: %v", filepath.Base(dir), err)
+		}
+		return
+	}
+	want := CanonicalPath(dir)
+	lock := wake.HeldInstanceLock(dir)
+	for _, m := range mappings {
+		if m.InstancePath == "" || CanonicalPath(m.InstancePath) != want || !ValidSessionID(m.SessionID) {
+			continue
+		}
+		if err := wake.RemoveRecord(home, lock, m.SessionID); err != nil && r != nil {
+			r.Warn("could not remove the wake record of session %s: %v", m.SessionID, err)
+		}
+	}
 }
 
 // removeInOrder deletes the instance at dir in the order that leaves a

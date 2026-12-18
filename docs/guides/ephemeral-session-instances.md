@@ -464,6 +464,22 @@ keeps the unit for any of these:
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
   set.
+- **Koto wait.** When the workspace configures a waits command
+  (`[session.answers.waits]`, see [the session watcher
+  guide](session-watcher.md)), the hold check asks it about each session,
+  by the id the session runs under now, and keeps the unit while the
+  session has a koto wait in effect. The keep reads `held by session <id>:
+  waits on koto (<wait id>)`. Its look-again date is the earliest time
+  item's time when the wait has one, trusted even when it's far off;
+  otherwise it's the wait's recorded time plus `[session.removal]
+  wait_keep` (a Go duration, 336 hours by default). A time niwa can't parse
+  gives no date, due at once. A waits command that can't answer, or a
+  workspace configuration niwa can't read, keeps the unit with a
+  could-not-check keep, `session <id>: its koto wait can't be read
+  (<reason>)`, looked at again an hour after the ask. With no waits table
+  nothing is asked and nothing is kept for koto. The command is asked
+  afresh each time a unit is judged, with the pass's answer budget, never
+  from the wake pass's last read.
 - **A person's turn.** The session's transcript shows a person typed a
   prompt or answered a permission prompt within the last 72 hours. This keep
   ends with the window and is never shown due. The transcript read is
@@ -496,7 +512,9 @@ one per session in session-id order:
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waits on koto (w-0123456789ab); look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its koto wait can't be read (the waits command timed out after 5s); look again 2026-12-18T13:00:00Z
 ```
 
 An unattributed turn also voids a removal mark as a person's turn does:
@@ -553,7 +571,18 @@ read`. `niwa reap --verdict-only` shows each keep without removing anything.
 a person's direct request, and removes or resets the instance whatever its
 sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
-mode goes once the session's mode changes or the session is deleted.
+mode goes once the session's mode changes or the session is deleted. A unit
+kept for a koto wait goes once the waits command no longer reports a wait in
+effect: the wait ended in koto, or the session is deleted.
+
+Every removal route, the reap, `niwa destroy`, `niwa cleanup` and the rest,
+removes the wake record (`~/.niwa/wake/sessions/<session id>.json`, see
+[the session watcher guide](session-watcher.md)) of each session mapped to
+the instance once the instance's directory is gone. It does that under the
+instance's lock, before the on-reap command runs and before the session
+records are settled. A record is never removed while the directory is still
+there, so a removal that stops part way leaves the wake in place; a failure
+to remove one is a warning and doesn't fail the removal.
 
 ### Previewing the over command's answers
 
@@ -855,7 +884,9 @@ Bash gets past it.
   person's credential helper. An agent that can write it chooses both. The
   rest of `[session.removal]` (`disposable`, `ignored_files`, `job_scratch`)
   and each repository's `build_trees` decide which files the removal rule
-  treats as disposable rather than as work. The same file holds the
+  treats as disposable rather than as work, and its `wait_keep` dates a koto
+  wait's keep. The `[session.answers.waits]` command decides which units a
+  koto wait keeps. The same file holds the
   `[session.on_reap]` command, which a reap runs as the person after it
   removes a session's instance, and the `[session.before_remove]` command,
   whose exit status decides whether a removal goes ahead. Both run under

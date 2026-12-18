@@ -247,3 +247,37 @@ func TestSessionRemovalTrimSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionRemovalWaitKeep(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    time.Duration
+		wantErr string
+	}{
+		{name: "default", body: "", want: 336 * time.Hour},
+		{name: "set", body: "[session.removal]\nwait_keep = \"72h\"\n", want: 72 * time.Hour},
+		{name: "not a duration", body: "[session.removal]\nwait_keep = \"two weeks\"\n", wantErr: "session.removal.wait_keep"},
+		{name: "zero", body: "[session.removal]\nwait_keep = \"0s\"\n", wantErr: "session.removal.wait_keep"},
+		{name: "negative", body: "[session.removal]\nwait_keep = \"-1h\"\n", wantErr: "session.removal.wait_keep"},
+		{name: "blank", body: "[session.removal]\nwait_keep = \"  \"\n", wantErr: "session.removal.wait_keep"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := Parse([]byte(removalTestHeader + tc.body))
+			if tc.wantErr != "" {
+				var settingsErr *RemovalSettingsError
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !errors.As(err, &settingsErr) {
+					t.Fatalf("Parse error = %v, want a RemovalSettingsError naming %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := result.Config.Session.Removal.WaitKeepDuration(); got != tc.want {
+				t.Errorf("WaitKeepDuration() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
