@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: Done
 problem: |
   A removal or provision that stops partway leaves a directory niwa can't
   name or finish. A marker that goes before the clones hides the directory
@@ -21,7 +21,7 @@ upstream: docs/briefs/BRIEF-retryable-removal-and-provision.md
 
 ## Status
 
-Accepted
+Done
 
 ## Problem Statement
 
