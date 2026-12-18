@@ -338,3 +338,55 @@ func TestStopAKeyedManagerStopsItsSubtree(t *testing.T) {
 		t.Fatalf("claude stop ran %v; want one stop", f.stops)
 	}
 }
+
+// seedUnlinkedWorker gives s, already seeded, the lineage entry niwa dispatch
+// writes when a manager with no caller key dispatches it from the workspace
+// root: no key identified the manager, so neither parent link has an id.
+func seedUnlinkedWorker(t *testing.T, root string, s tgtSession) {
+	t.Helper()
+	if err := workspace.CreateLineageEntry(root, lineage.Entry{
+		DispatchID:     s.dispatchID,
+		Instance:       s.instanceName,
+		Agent:          "claude",
+		Origin:         lineage.OriginDispatch,
+		WrittenAt:      "2026-12-16T12:00:00Z",
+		SessionID:      s.sessionID,
+		ParentSession:  lineage.Link{Source: linksource.None},
+		ParentDispatch: lineage.Link{Source: linksource.None},
+		Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustNone},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unlinkedLineageFixture is stopLineageFixture with tgtAlpha's lineage entry
+// written as a keyless manager's dispatch from the workspace root writes it.
+func unlinkedLineageFixture(t *testing.T) *stopFixture {
+	t.Helper()
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedUnlinkedWorker(t, f.root, tgtAlpha)
+	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	return f
+}
+
+// A worker whose records don't say which session dispatched it is in no
+// session's subtree. The manager that ran the dispatch is refused, and the
+// refusal must not send it to "the session that dispatched it", which may be
+// the session refused: only a person can stop it.
+func TestStopAWorkerWithNoRecordedDispatcherGoesToAPerson(t *testing.T) {
+	f := unlinkedLineageFixture(t)
+	asKeylessClaude(t, lineageManagerA)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if strings.Contains(wr.Detail, "the session that dispatched it") {
+		t.Errorf("refusal names the session that dispatched it, which may be the caller: %s", wr.Detail)
+	}
+	if !strings.Contains(wr.Detail, "a person runs niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
+	}
+}
