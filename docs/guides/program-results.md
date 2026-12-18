@@ -795,6 +795,7 @@ Each `sessions` row:
 | `dispatch_role` | The role the session was dispatched in: `director`, `manager`, `worker` or `none`. Always present |
 | `mode` | Only on a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1) |
 | `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
+| `wake` | Only on a row for a session `niwa dispatch` started that has a wake record: `state`, and when the record can be read `wait_id`, `since` (RFC 3339) and `reason` when it holds one |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and
@@ -819,6 +820,16 @@ ACTIVE columns only when some row has them: MODE is the mode, `interactive
 (not recorded)` when dispatch recorded none, or `unreadable`; ACTIVE is the
 RFC 3339 time, `none` or `unknown`; a row without them shows a dash. Neither
 column prints a reason.
+
+`wake` is the session's record under `~/.niwa/wake/sessions/`, which `niwa
+wake run` writes when it gives the session a turn for a koto wait. Its
+`state` is `claimed` while a wake is in progress, `delivered` once the
+session took the turn, `sent-unconfirmed` when a wake ran and niwa couldn't
+confirm it was taken, or `unknown` when the record can't be read, and then
+the object has no other member. `wait_id` is the koto wait the record
+names: a wait whose record shows `claimed`, `delivered` or
+`sent-unconfirmed` is never woken again. A row without a record has no
+`wake` member. The read takes no lock.
 
 The session object's `current_name` is read from the same job entry as
 `exists`, so a session whose `exists` is `no` or `unknown` because its entry

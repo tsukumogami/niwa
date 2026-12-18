@@ -579,6 +579,12 @@ type SessionAnswersConfig struct {
 	// in place of niwa's own wait record. Its answer is a list, not an
 	// answer word, so Any doesn't count it.
 	Needs SessionAnswerCommand `toml:"needs,omitempty"`
+	// Waits is the waits read: a command that prints a session's koto wait,
+	// koto's wait show v1 document, asked about the session's running id.
+	// The wake pass reads koto through it alone; with no waits table the
+	// pass has nothing to act on. Its answer is a document, not an answer
+	// word, so Any doesn't count it.
+	Waits SessionAnswerCommand `toml:"waits,omitempty"`
 }
 
 // SessionAnswerCommand is one question's command. Command runs under sh -c
@@ -968,6 +974,7 @@ func ValidateHookSecrets(cfg *WorkspaceConfig) error {
 		{"session.answers.reason_gone.secrets", cfg.Session.Answers.ReasonGone.Secrets, cfg.Session.Answers.ReasonGone.Env},
 		{"session.answers.question_owner.secrets", cfg.Session.Answers.QuestionOwner.Secrets, cfg.Session.Answers.QuestionOwner.Env},
 		{"session.answers.needs.secrets", cfg.Session.Answers.Needs.Secrets, cfg.Session.Answers.Needs.Env},
+		{"session.answers.waits.secrets", cfg.Session.Answers.Waits.Secrets, cfg.Session.Answers.Waits.Env},
 	} {
 		seen := make(map[string]bool, len(list.secrets))
 		for _, name := range list.secrets {
@@ -1100,6 +1107,7 @@ func validateSessionDeclaration(s SessionConfig) error {
 		{"reason_gone", s.Answers.ReasonGone},
 		{"question_owner", s.Answers.QuestionOwner},
 		{"needs", s.Answers.Needs},
+		{"waits", s.Answers.Waits},
 	} {
 		field := "session.answers." + q.key
 		if err := checkList(field+".env", q.cmd.Env); err != nil {

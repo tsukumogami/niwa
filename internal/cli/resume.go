@@ -27,6 +27,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/lineage"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -1656,11 +1657,7 @@ func displayMode(m string) string {
 // a resume runs under, for the reason recordedSessionStateDirShape gives: the
 // record is relaunched as written, and its settings carry the same value.
 func recordedWakeWatcherOnShape(v string) bool {
-	if !config.ValidWakeWatcherOn(v) || filepath.Base(v) != "on" {
-		return false
-	}
-	wake := filepath.Dir(v)
-	return filepath.Base(wake) == "wake" && filepath.Base(filepath.Dir(wake)) == ".niwa"
+	return config.ValidWakeWatcherOn(v) && hostdir.IsWakeOnPathShape(v)
 }
 
 // resumeEnv is the resumed worker's environment: the parent's, less the

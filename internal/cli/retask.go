@@ -335,6 +335,13 @@ const (
 	// refuse a kind it doesn't know. Who made the change is in the record's
 	// history.
 	retaskCallerAuthorityChange = "authority-change"
+	// retaskCallerWake is the wake pass giving a session whose koto wait has a
+	// met item its turn (wake.go). It runs the CLI's checks for a worker
+	// with a launch record, and its hooks (wake_hooks.go) read the switch
+	// and the wait again and write the session's wake record, all under the
+	// instance lock. It never stops a live idle session, and is never given
+	// --interrupt.
+	retaskCallerWake = "wake"
 )
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
@@ -355,6 +362,8 @@ func retaskLockCommand(kind string) string {
 		return "observe"
 	case retaskCallerAuthorityChange:
 		return "authority change"
+	case retaskCallerWake:
+		return "wake"
 	}
 	return verbRetask
 }
@@ -548,10 +557,13 @@ func (c retaskCaller) lockHolder() string {
 }
 
 // runsOptionChecks reports whether the caller kind runs the saved-options and
-// policy checks before the stop and the drift check after the wake: the CLI
-// and the observer, which act on a launch record's worker.
+// policy checks before the stop and the drift check after the wake: the CLI,
+// the observer, authority change and the wake pass, which act on a launch
+// record's worker. The wake pass reaches only dispatched workers, each with a
+// launch record, so its kind alone answers here; a target with no launch
+// record (a watch review) would need the view asked too.
 func runsOptionChecks(kind string) bool {
-	return kind == retaskCallerCLI || kind == retaskCallerObserve || kind == retaskCallerAuthorityChange
+	return kind == retaskCallerCLI || kind == retaskCallerObserve || kind == retaskCallerAuthorityChange || kind == retaskCallerWake
 }
 
 // retaskOutcome is how a retask ended.
@@ -936,6 +948,13 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
+		// The wake pass never stops a session that isn't waiting on a
+		// person: a live idle one may have background work its stop would
+		// kill. Its PreStop already refuses such a session; this guard holds
+		// whatever a hook does.
+		if c.Kind == retaskCallerWake && snap.State != liveWaiting {
+			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
+		}
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.running(), v.ShortID)
@@ -1099,6 +1118,11 @@ func retaskLedgerKind(callerKind string) string {
 		return workspace.LedgerKindWatchContinue
 	case retaskCallerObserve:
 		return workspace.LedgerKindObserve
+	case retaskCallerWake:
+		// The wake pass's turn is an ordinary retask entry: an older niwa
+		// may refuse a kind it doesn't know, and where the wake came from
+		// is in the wake record and the wake log, not the ledger.
+		return workspace.LedgerKindRetask
 	}
 	return workspace.LedgerKindRetask
 }
