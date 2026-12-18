@@ -260,6 +260,29 @@ func TestWakeRetaskCoreRefusesALiveIdleWorker(t *testing.T) {
 	}
 }
 
+// A run whose wake failed returns its own error, and says the PostCommit
+// error it doesn't return on stderr rather than dropping it.
+func TestRetaskCoreSaysAPostCommitErrorAfterAFailedWake(t *testing.T) {
+	rf := newRetaskFixture(t, nil)
+	installLedgerDeliverer(t, rf, errors.New("wake failed"))
+	var errOut strings.Builder
+	old := retaskHookErrOut
+	retaskHookErrOut = &errOut
+	t.Cleanup(func() { retaskHookErrOut = old })
+	c := observeCaller()
+	c.PostCommit = func(context.Context, workerSnapshot, retaskResult) error { return errors.New("the settle failed") }
+	_, err := retaskCore(context.Background(), observeView(t, rf), c)
+	if err == nil || strings.Contains(err.Error(), "the settle failed") {
+		t.Fatalf("core error = %v, want the run's own error", err)
+	}
+	got := errOut.String()
+	for _, w := range []string{resumeTestSessionID, "caller " + retaskCallerObserve, "the settle failed"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("stderr %q doesn't name %q", got, w)
+		}
+	}
+}
+
 // retaskCore says a refused run's PostCommit error on stderr, naming the
 // session and the caller kind, and returns the refusal unchanged.
 func TestRetaskCoreSaysAPostCommitError(t *testing.T) {

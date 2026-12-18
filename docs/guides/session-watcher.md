@@ -1485,8 +1485,10 @@ only, naming your user, the principal niwa's global config declares and that
 niwa placed you as a person. A marker that doesn't record a person reads as
 off. `niwa wake off`, open to every caller, removes it.
 
-**With the switch off.** A wake that's due isn't sent; it's held. Under the
-instance's lock, the wake still reads the session's wait, and when an item is
+**With the switch off.** A wake that's due for a stopped session isn't sent;
+it's held. A session still running is refused with `running` before the
+switch is read, so nothing is held for it. Under the instance's lock, the
+wake still reads the stopped session's wait, and when an item is
 met it writes the session's record as `held`, with the reason `switch-off`,
 the wait id, the met items and `held_since`, the time it was first held. The
 wake log gets one `held` line, and a later pass that holds the same wait for

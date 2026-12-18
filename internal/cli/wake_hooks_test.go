@@ -94,6 +94,15 @@ func TestWakePreStopRefusals(t *testing.T) {
 		assertNoRecord(t, home)
 	})
 
+	t.Run("switch off with the session running holds nothing", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+		if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(liveIdle))); got != wakeReasonRunning {
+			t.Fatalf("reason = %q", got)
+		}
+		assertNoRecord(t, home)
+	})
+
 	t.Run("live idle", func(t *testing.T) {
 		w, home := wakeTestRun(t)
 		if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(liveIdle))); got != wakeReasonRunning {

@@ -218,8 +218,10 @@ func (w *wakeRun) readRecord() (*wake.Record, error) {
 	return nil, wakeRefusal(wakeReasonRecord, "the session's wake record can't be read (%v)", err)
 }
 
-// preStop runs under the lock before any stop: the record, the switch, the
-// session's state and the wait, in that order.
+// preStop runs under the lock before any stop: the record, the session's
+// state, the switch and the wait, in that order. A session that isn't
+// stopped is refused before the switch is read, so only a stopped session's
+// wake is ever held.
 func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	rec, err := w.readRecord()
 	if err != nil {
@@ -233,11 +235,11 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 			return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
 		}
 	}
-	if !w.switchOn() {
-		return w.hold(s, rec)
-	}
 	if s.State != stoppedWithEntry {
 		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)
+	}
+	if !w.switchOn() {
+		return w.hold(s, rec)
 	}
 	_, err = w.checkWait(s)
 	return err

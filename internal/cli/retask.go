@@ -1109,15 +1109,20 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		undoNotice()
 	}
 	if c.PostCommit != nil {
-		if perr := c.PostCommit(ctx, snap, res); perr != nil && err == nil {
-			return res, perr
+		if perr := c.PostCommit(ctx, snap, res); perr != nil {
+			if err == nil {
+				return res, perr
+			}
+			// The run's own error is the one returned; the hook's is said
+			// rather than dropped.
+			fmt.Fprintf(retaskHookErrOut, "niwa retask: session %s (caller %s): the PostCommit hook failed: %v\n", v.SessionID, c.Kind, perr)
 		}
 	}
 	return res, err
 }
 
-// retaskHookErrOut is where retaskCore says a refused run's PostCommit
-// error, a variable so a test can read it.
+// retaskHookErrOut is where retaskCore says a PostCommit error it doesn't
+// return, a variable so a test can read it.
 var retaskHookErrOut io.Writer = os.Stderr
 
 // retaskLedgerKind is the ledger kind of a wake for caller kind: a watch
