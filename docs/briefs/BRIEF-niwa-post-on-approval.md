@@ -134,7 +134,8 @@ them or by hand, and when. They read it from bunki or with a command.
   command, and saying how strong that check is.
 - Tying an approval to one text on one commit, refusing when the text
   changed or the pull request moved before the final check.
-- Keeping the posting credential away from the drafting session.
+- Keeping the posting credential away from the drafting session, or
+  refusing to post on a host where that can't be shown.
 - A record of each post that the developer can read back.
 - Settling the draft's review need once the review has posted.
 
@@ -149,7 +150,9 @@ them or by hand, and when. They read it from bunki or with a command.
 - The role label that marks a review session, and the screen that connects
   a source.
 - Hosts other than Linux in the first version.
-- Shipping any posting before the identity work it depends on is released.
+- Shipping any posting before the identity work it depends on is released,
+  or before the owner has decided whether to ship at the strength the
+  person check gives.
 
 ## Downstream Artifacts
 
