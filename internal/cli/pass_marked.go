@@ -406,6 +406,9 @@ type retireResult struct {
 	// MarkedBy is the attribution on the mark niwa retire wrote, nil when
 	// the mark carries none.
 	MarkedBy *attribution.Attribution
+	// Ended is the on-reap run niwa retire made for each session of a kept
+	// unit; empty when the unit was removed or no command is declared.
+	Ended []retireEnd
 }
 
 // oneUnitJobsRoot is the Claude Code jobs root a one-unit command reads: the
