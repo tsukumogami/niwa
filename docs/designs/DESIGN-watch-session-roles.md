@@ -122,12 +122,14 @@ From the PRD:
   Nothing about the role, listing, need or mapping loosens containment.
 - **Discard is ordered and resumable.** One review by handle, session id or
   short id; checks first, then needs withdrawn, then the pull request marked
-  handled, then waits removed, then session, instance, mapping and staged
+  handled, then the wait cleared, then session, instance, mapping and staged
   record, in that order, never forced; a rerun finishes the job.
-- **Settled requirements carried as given.** koto holds one wait of kind
-  `need` per open `review` need, written from the host right after the
-  need, raised before the old need is withdrawn, repaired each pass in a
-  fixed order (R37). A review gets a mapping with origin `watch` carrying
+- **Settled requirements carried as given.** koto holds one wait, naming
+  every open need, whenever the review session is idle. It is written from
+  the host right after each need, with the new need raised before the old
+  one is withdrawn, and repaired each pass in a fixed order. While a turn
+  runs, the wait is ended (R37). A review gets a mapping with origin
+  `watch` carrying
   its reap key, found by the wake through mapping and reap key (R38). A
   review is never started by or marked as dispatch, and mappings with no
   origin read as today (R39). The containment posture, not the role,
@@ -164,11 +166,539 @@ Implementation drivers:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where a review row comes from
+
+Resolved inline.
+
+The PRD wants one row per staged review in `niwa sessions`, a review whose
+Claude session id wasn't captured included. Every row must carry
+`session_role`, and a review row must carry a `review` object with the
+title, the commit the draft was written against, its staleness and the need
+state. All of that has to be readable with no network call and no koto call.
+
+Key assumptions:
+
+- The pull-request fetch that staging and continuation already make returns
+  the title (GitHub's does; the functional fake forge has to add it).
+- The activity reader `niwa sessions` uses for dispatched rows can be called
+  by Claude session id without an origin `dispatch` mapping.
+
+#### Chosen: the staged record is the row's source
+
+`listWorkspaceSessions` reads a second source beside the mappings. Every
+staged record with `Kind == ""` under `<root>/.niwa/watch/` yields one row,
+whether or not it has a session id. A record with no session id is listed by
+handle, with its identity fields empty and `exists` false. Mappings with
+origin `watch` (Decision 4) are skipped in the mapping loop, so a review
+never yields two rows. The staged record gains host-written fields, each
+`omitempty` so older records still load:
+
+- `session_role`, written as `pr-reviewer` at staging. A review record
+  without it reads `pr-reviewer`. Mapping-sourced rows always report `none`.
+- `title`, taken from the fetch that staging and continuation already make.
+  It is sanitized of every control character, with escape sequences deleted
+  whole, then cut to 1024 bytes on a UTF-8 boundary with no marker
+  appended. It stays empty on an older record until a pass resumes it.
+- `drafted_commit`, the head the session was last started or resumed on. A
+  continuation that delivers moves it; a follow-up doesn't. Older records
+  read `dispatched_sha`.
+- `head_commit`, the head the last pass's freshness check saw. `state` reads
+  `halted` when the review is halted, `stale` when `head_commit` differs
+  from `drafted_commit`, and `fresh` otherwise.
+- `mode` (`auto`) and `mode_set_by` (`watch`, a new clidoc word). Their
+  absence reads `auto` and `not-recorded`.
+- The koto fields Decision 2 defines. The listing reads them and never
+  writes them.
+
+Every row gains `session_role`. Review rows gain the `review` object, built
+from the record plus a `has_draft` check: a regular file larger than zero
+bytes, opened without following links. `--session-role` is validated before
+anything is read. It accepts `pr-reviewer` or `none`, may be repeated, must
+not be empty, and is a usage error when given with a target. The filter runs
+after the rows are built. The text listing gains a ROLE column, and a review
+row prints its request and title.
+
+The staged record already exists for every review. Only the host writes it,
+under the instance lock, and prune, open and discard already treat it as the
+review. Reading it gives exactly one row per staged record, covers reviews
+with no session id, and needs no second store to keep in step. Holding the
+title and commits there keeps the listing local and keeps author text out of
+the session-writable `pr-context/pr.json`.
+
+#### Alternatives Considered
+
+- **A launch record plus mapping per review, read by the existing
+  listing.** Rejected: launch records are dispatch's resume contract, and
+  writing one for a review invites resume and retask to treat it as
+  dispatched. It would also still miss reviews with no session id.
+- **A separate `niwa watch list`.** Rejected: the PRD's goal is one listing,
+  and bunki reads only `niwa sessions --json`.
+- **Rows built from the watch mapping (Decision 4).** Rejected: a review with
+  no session id has no mapping and would vanish from the listing.
+
+### Decision 2: The review need and its wait
+
+Delegated to /decision.
+
+Each watch pass must raise a `review` need to the person from the host, in
+the person's own store, when a draft is finished. It must replace that need
+when the draft's digest changes, raising the new one before withdrawing the
+old, and withdraw it on discard. The review's koto session must hold one
+wait, naming every open need, whenever the review session is idle,
+recorded right after each need. Settling a need rings the review.
+Withdrawing doesn't, so niwa takes a withdrawn need out of the wait itself.
+Each pass repairs a review in a fixed order:
+
+1. Record the wait where the newest open need is missing from it.
+2. Only once that holds, withdraw the older open needs and take them out
+   of the wait.
+3. Retry taking out any need that is already withdrawn.
+
+Permission-prompt needs, which another lane's rule raises for auto sessions,
+may be open under the same review. The listing reads need state only from
+the staged record.
+
+koto's declared waits, on koto's main branch, give a koto session one wait
+in effect at a time, and that is where the wake reads whether a review is
+armed. `koto wait set <session> --items <json>` records a wait whose `need`
+item lists up to 64 need identities. A new `set` ends the wait in effect
+with `wait_ended{replaced}` and then writes the new record, so the log
+reads in order. `set` refuses any identity that is already settled or
+withdrawn, or that another session raised. `koto wait show` marks each open
+need the session raised as `blocking` while the wait in effect names it.
+`koto wait clear` ends the wait as cleared. The review session therefore
+holds one wait, naming every open need, whenever it is idle, and niwa
+rewrites that wait whenever the set of open needs changes. A
+settled need has already rung its raiser, the review session, so leaving it
+out of the next `set` loses no wake.
+
+Key assumptions:
+
+- koto ships `koto wait set|clear|show` in its next release with the verb
+  shapes now on main. It is not in v0.55.0, so this is a build gate (see
+  Implementation Approach).
+- A contained review session runs no koto hook, so a wait niwa records for
+  it would read `activity_hook: unseen`, which koto's readers treat as
+  "can't tell" for `armed` and `blocking`. koto#1028 adds
+  `activity_hook: host`. A writer records it with `koto wait set ...
+  --ended-by-host <program>` and must then end the wait itself before or as
+  it sends the session back to work. Readers treat `host` like `seen` and
+  show who was trusted. The flag is refused when `KOTO_ANCHOR` is set.
+  This design depends on that release.
+- At staging, niwa opens the review's anchor before anything else does, so
+  koto's first-writer rule on the anchor's observed key records niwa's reap
+  key.
+
+#### Chosen: the review's own anchor session, raised into and waited on from the host
+
+**The session.** `review.koto_session` is `anchor-<claude session id>`, the
+review session's own koto anchor. It is empty when the id isn't known. The
+first pass that has the id opens the anchor with `koto session anchor open
+--source other --observed-key <reap key>`, before the review session could
+touch koto. Every need niwa raises for the review is recorded against that
+session, so koto records the review session as the need's raiser, and its
+one wait lives there too. bunki's existing needs read, `koto decisions open
+--person owner --at anchor-<session id>`, already reads that session.
+
+**The runner.** Every call goes through the watch path's fixed runner
+(`runKotoFixed`):
+
+- the absolute koto binary;
+- an environment of exactly `HOME`, `KOTO_HOME` (the person's store) and
+  `KOTO_WORKFLOWS_DIR`;
+- `KOTO_HOME` as the working directory;
+- never `KOTO_ANCHOR`.
+
+The review session has no koto binary or store path in its sandbox, so it
+has no write path to its own needs or wait.
+
+**The calls.**
+
+- **Raise.** `koto decisions record <anchor>` writes a judgment attempt
+  with `result=undecided`, which koto requires before a need goes to a
+  person. It then writes an escalate whose need file has `need_kind:
+  review` and cites the attempt with `--basis`. The subject fields are
+  structural only: the handle, `owner/repo#n`, the drafted commit and a
+  `sha256:` digest. The options mean confirmed, declined and overturned.
+  No title or draft text goes into the need.
+- **Rewrite the wait.** `koto wait set <anchor> --ended-by-host niwa
+  --items` with one `need` item listing every need the staged record holds
+  as open for the review,
+  of either lane (`review` and permission-prompt), plus any other item the
+  other lane's rule asks the session to wait on. When none are left, `koto
+  wait clear <anchor>` is used instead. niwa is the only writer of this
+  wait, so the permission-prompt lane hands its open needs to the same
+  step rather than calling `set` itself.
+- **Withdraw.** `koto decisions answer <anchor> <id> --outcome withdrawn`
+  with a fixed reason.
+- **Read**, at the start of each pass for a review. `koto decisions raised
+  <anchor> --format v1` gives each need's standing, and `koto wait show
+  <anchor> --format v1` gives the wait in effect and which needs it names.
+
+**The pass.** The pass works on a review under the pass lock and the
+review's instance lock. It first reconciles the staged record with what koto
+reported, then runs R37's repair order:
+
+1. When the session is idle and the newest open `review` need isn't named
+   in the wait in effect, `set` the wait with every open need. This is the
+   missing wait, recorded first. A pass that finds the session working
+   records no wait, so a working review never reads as armed.
+2. Only once step 1 holds, withdraw every older open `review` need. Then
+   `set` the wait again without them, or `clear` it when nothing is left.
+   That removes their waits.
+3. When a need is already withdrawn but the wait in effect still names it,
+   `set` without it again, or `clear`.
+
+Then, when the draft is finished and its digest differs from that of the
+last need raised (open or settled), the pass raises a new need. It
+immediately `set`s the wait with the new need and every need still open,
+the old one included. Only after that `set` succeeds does it withdraw the
+old need and `set` again without it. A matching digest does nothing.
+
+A need the person settles has already rung the review session through
+koto's answer path. The next `set` leaves it out, and niwa never `clear`s a
+wait while a settled need is the only thing it names, so nothing ends the
+signalled wait early. The replaced record stays in koto's log as the
+record of that wait.
+
+**Clear before any turn.** Whenever niwa sends the review back to work, it
+ends the review's wait first with `koto wait clear <anchor>`. That covers a
+continuation on new commits, a follow-up through `niwa retask`, and any wake
+niwa runs. The clear sits in the shared preWake hook, so no path can deliver
+a turn without it. A clear that fails refuses the turn with nothing sent, and
+the review's need and record stay as they were. Open needs stay open across
+the turn. The next pass that finds the session idle records the wait again
+(repair step 1), with the same need if the draft didn't change, or with a
+replacement under R18 if it did. So R37 holds as one wait, naming every
+open need, whenever the review session is idle, and while a turn runs, the
+wait is ended. A session is either working or stopped on a wait that will signal
+it. An acceptance check runs a
+follow-up against a review with an open need and checks that `koto wait show
+<anchor>` reads ended (`cleared`) before the turn's first transcript event.
+It then checks that the wait names the need again after the pass that finds
+the session idle.
+
+**Crash safety.** Before the escalate, the pass saves `pending_raise{digest}`
+to the staged record. After a crash the next pass finds, in `decisions
+raised`, an open `review` need whose subject carries that digest, and
+adopts it rather than raising a second one.
+
+**The staged record** gains:
+
+- `koto_session`;
+- `needs`, a list of `{lane (review|prompt), digest, drafted_commit,
+  identity, state (open|settled|withdrawn)}`;
+- `wait_names`, the identities the last successful `set` named;
+- `pending_raise`;
+- `need` and `need_reason`;
+- `last_attempt {at, outcome}`.
+
+`niwa sessions` reads only these. A raise, withdrawal or wait write that
+fails sets `need` to `unavailable` with a reason that names which of them
+failed, and the next pass retries in the order above.
+
+**The raiser check.** Because `set` refuses an identity that another
+session raised, a wait that koto accepts is itself proof that the review
+session is the raiser. An acceptance test checks it directly: after a raise,
+the need's identity begins with the anchor's koto session id, `koto
+decisions open --person owner --at <anchor>` lists it, and `koto wait show
+<anchor>` lists it as `blocking`.
+
+**The version.** A new constant, `KotoReviewNeedMinVersion`, is set to the
+first koto release that carries both `koto wait` and koto#1028's
+`--ended-by-host`, and it is checked only on this path. The document-session koto range (0.49.0 up to 0.51.1) guards that
+path's store deny list and stays as it is. The decoders refuse any `v` other
+than 1 and turn that into a `need_reason`.
+
+This keeps R37: one wait, naming every open need, whenever the review
+session is idle, on the review's own session. Settling rings the review, withdrawing is followed by a
+`set` without the need, and the repair order never leaves the newest need
+unnamed.
+
+#### Alternatives Considered
+
+- **A niwa-owned root, `niwa-review-<id>`, with one child koto session per
+  need, each holding its own wait.** Rejected: the wake reads a review's
+  armed state on the review's own session. A wait on a child doesn't arm
+  the review and the wake doesn't follow it, and the raiser would be a
+  niwa session the review can't hear.
+- **A niwa-owned root holding one composed wait.** Rejected for the same
+  raiser reason: a need settled there rings a session that isn't the
+  review's.
+- **Leaving settled and withdrawn needs in the wait.** Rejected: `set`
+  refuses closed identities, so the wait could never be rewritten again.
+
+### Decision 3: Naming, follow-up, draft and discard
+
+Resolved inline.
+
+Commands that take a review by name accept its handle, session id or short
+id, and refuse a name that matches no review or more than one. A follow-up
+through `niwa retask` has to deliver exactly the developer's text. It must
+apply the checks a continuation applies, compare the saved launch options
+with those recorded at staging, and refuse in five named cases with nothing
+sent. `niwa watch draft` prints the draft sanitized, with no network call.
+The single-review discard runs checks first and then a fixed order of steps.
+It is never forced, and a rerun finishes whatever is left.
+
+Key assumptions:
+
+- A pass holds the review's instance lock while it works on the review, so
+  a non-waiting take of that lock answers "a watch pass holds the review's
+  lock".
+- A 1 MiB read cap is enough for a draft; drafts are a few kilobytes today.
+
+#### Chosen: one resolver, the continuation's own hooks, and a probed step list
+
+- **Resolver.** `resolveReview(name)` matches staged review records by
+  handle, Claude session id or short id across every registered workspace.
+  No match, or more than one, is refused with exit 2 before anything else
+  happens, and the refusal names each candidate with its workspace. `niwa
+  sessions <target>`, `--last-message`, `niwa watch draft`, `niwa watch
+  discard <name>` and `niwa retask` all use it. `resolveDispatchedSession`
+  stops refusing reviews. The `not-dispatched` word stays for other
+  sessions that weren't dispatched.
+- **Follow-up.** When `niwa retask`'s target resolves to a review, it runs
+  `retaskCore` with a new caller kind, `review-followup`, reusing the
+  continuation's preStop, preWake and postCommit hooks. The turn is exactly
+  the given text. Before anything is sent, it refuses with its own reason
+  word in `niwa.refusal/v1` when:
+  - the review's instance lock is held;
+  - the session is working;
+  - there is no session id;
+  - the saved launch options differ from a new staged-record field,
+    `launch_options_digest`, recorded at staging;
+  - the instance's settings differ from `settings_digest`.
+
+  preWake re-applies the settings as a continuation does, and first clears
+  the review's koto wait (Decision 2); a failed clear refuses the follow-up
+  with nothing sent. postCommit leaves
+  `drafted_commit` and `dispatched_sha` alone. A review staged before this
+  feature has no `launch_options_digest`, so the follow-up refuses it with
+  `invalid-record` until a pass records one.
+- **Draft reader.** `niwa watch draft <name> [--json]` opens the draft at
+  the record's instance path without following links and reads at most
+  1 MiB. It removes every control character except newline and tab, then
+  prints. With no draft it exits 1. The JSON carries request, url, title,
+  drafted_commit, head_commit, state and has_draft.
+- **Discard.** `discardWhy` becomes a fixed list of steps, each with a probe
+  for whether its target is still there:
+  1. Checks: the pass lock, the instance lock, the handle and path checks,
+     and unpushed work.
+  2. Withdraw every open review and permission-prompt need (Decision 2).
+     When koto can't answer, the review is kept whole.
+  3. Mark the pull request handled at `head_commit`.
+  4. Clear the review's wait (`koto wait clear <anchor>`).
+  5. Stop and remove the session, never forced.
+  6. Destroy the instance, reporting any error.
+  7. Delete the mapping.
+  8. Delete the staged record.
+
+  A failed step stops the list, names what's left and exits 1. A rerun
+  probes each step and runs only what remains. `--source` runs the same
+  list for each review. On a terminal the command asks once, naming the
+  handle, request and title and saying whether the review has a draft;
+  `--yes` skips the question. Off a terminal, without `--yes` or `--json`,
+  it exits 2. A name together with `--source` is a usage error. `--json`
+  prints each review discarded or kept, with the reason for each one kept.
+- **cleanup.** `niwa cleanup` given a review refuses, names `niwa watch
+  discard <handle>`, and changes nothing.
+
+The continuation path already holds the containment checks a follow-up
+needs. A second resume path would give those checks a second place to drift.
+What the path lacks, a recorded launch-options value to compare against,
+becomes a field on the record. Rebuilding discard as a step list also fixes
+two present faults the PRD's order rules out: today the record is deleted
+even when the instance is kept, and a destroy error is ignored.
+
+#### Alternatives Considered
+
+- **A `niwa watch followup` command.** Rejected: the PRD names `niwa
+  retask`, and bunki's message route already runs it.
+- **Resuming through the launch-record path with a synthetic launch
+  record.** Rejected: it puts a review into dispatch's resume contract.
+- **Discard as one transaction with rollback.** Rejected: stopping a session
+  can't be undone, and a forward-only list with probes gives the PRD's
+  "rerun resumes" rule directly.
+
+### Decision 4: The watch mapping
+
+Resolved inline.
+
+The wake that resumes a session once its need is settled finds sessions
+through `.niwa/sessions/` mappings and their reap keys. A review needs a
+mapping there with origin `watch`, carrying the reap key its staged record
+holds. A review is never marked dispatched, and mappings with no origin read
+as they do today.
+
+Key assumptions:
+
+- The wake, specified with the waiting-on-the-person requirements, walks
+  mappings of any origin. This design only guarantees the mapping and its
+  reap key are there.
+
+#### Chosen: a new origin word and a reap-key field, with the reap's keep moved onto the staged record
+
+- `workspace.MappingOriginWatch = "watch"`, and a `reap_key` field
+  (`omitempty`) on `SessionMapping`. `reapKeyFor` returns `ReapKey` when it
+  is set, else today's dispatch id, then session id.
+- **Who writes it.** Each pass writes the mapping for every staged review
+  that has a session id, no mapping and an instance on disk, including after
+  staging. The mapping holds the session id, the instance, the reap key and
+  origin `watch`, with no dispatch id. A review with no session id gets
+  none, and so does one whose instance a discard already removed. Discard
+  deletes the mapping just before the staged record.
+- **Collisions (#1211).** Writing the review's mapping replaces a mapping
+  with no origin for the same session. A `dispatch` mapping is never
+  replaced, and the pass's status line names the conflict. `niwa instance
+  from-hook` stops early for origin `watch` as it does for `dispatch`, so a
+  hook never replaces a review mapping.
+- **Every check for origin `dispatch` stays as written.** Authority
+  binding, the session watcher's marker fill-in, removal facts, activity,
+  resume and the SessionStart correction already read any other origin as
+  not dispatched. `bindSession` gains a reason word of its own,
+  `watch-mapping`, so `niwa authority check` doesn't describe a review as a
+  hook mapping. No observer marker is written, so the session watcher never
+  acts on a review.
+- **The reap's keep rests on the staged record.** Today a review instance is
+  kept because no mapping names it. Reap, retire and the removal facts will
+  instead check whether a staged review record names the instance, through
+  the existing `watchReviewNames` and `IsReviewInstance` routes, before they
+  judge. They keep it with today's wording, including after the Claude
+  session is deleted.
+
+The mapping store is what the wake's coverage and `reapKeyFor` already read,
+so a mapping there is the smallest change that makes a review findable. Every
+behaviour reserved for dispatched sessions is gated on the literal word
+`dispatch`, so a new word is safe by default. The real work is in the two
+places that relied on a review having no mapping at all, the hook's replace
+rule and the reap's keep, and both become explicit checks.
+
+#### Alternatives Considered
+
+- **A separate review mapping store.** Rejected: the wake would need a
+  second source, and the requirement names `.niwa/sessions/`.
+- **Origin `dispatch` with a flag.** Rejected: it would mark the review
+  dispatched and pass every dispatch-gated check.
+- **Keeping the reap's "no mapping" keep and hiding watch mappings from the
+  reap.** Rejected: two readers of one store would disagree about what is
+  in it.
+
+### Decision 5: The bunki half
+
+Resolved inline.
+
+bunki shows the label, offers a role filter kept in bunki that never changes
+a needs count, shows a review's title, draft and staleness, and acts through
+`niwa retask` and `niwa watch discard`. It holds no copy of any of it. Two
+in-flight bunki builds, window mode and window waits, touch the same files
+as the label and the filter. bunki's core may only run allowlisted argument
+shapes.
+
+Key assumptions:
+
+- The owners of window waits (bunki#179, whose description calls it
+  abandoned while its code commits continued) settle its status before the
+  label work starts. The plan blocks on both builds either way.
+
+#### Chosen: a field of its own, a filter at the drawing step, and typed runners
+
+- **Data.** bunki's core listing reads `session_role` and the `review`
+  object. Its row struct already ignores unknown keys, so against an older
+  niwa they are simply absent. `tasks.Session` and `pagedata.TaskEntry`
+  gain `session_role` and a `review` block. `schemagen` adds both to
+  `schema/bunki.task-list.v1.json`, whose rows forbid additional
+  properties, and `ui/src/types.ts` mirrors them. `dispatch_role` and the
+  session-purpose field are left as they are: nothing is reused, and
+  nothing is derived from another field. Against a niwa without the field,
+  bunki shows no PR reviewer label and no PR reviewer filter choice.
+- **Label.** A row shows its `dispatch_role` word, else "PR reviewer" when
+  `session_role` is `pr-reviewer`, else nothing. The tree's role sort
+  (`byRole` in `lineage.ts`) keeps reading `dispatch_role` alone.
+- **Filter at the drawing step.** `App` keeps building one `Rail` from the
+  unfiltered list. The filter is a view setting kept in localStorage beside
+  the Tree/Flat choice and drawn as `aria-pressed` buttons in
+  `TaskListHeader`. It offers All plus each role some listed row carries.
+  The session tree, the flat list, and the band drawn in both `TaskList`
+  and `Home` skip non-matching items as they draw and say how many they hid.
+  The per-tree figures and `countsLine` keep reading the unfiltered `Rail`.
+  A test pins the PRD's example: three needs, and counts that stay the same
+  on All, on PR reviewer and on each coordination role.
+- **Needs.** For a review row, bunki reads needs at `review.koto_session`.
+  It accepts the value only when it is exactly `anchor-<session id>` for
+  the row's own session id, so the existing typed anchor name and its
+  readonlycheck shape cover it. It runs the same `koto decisions open
+  --person owner --at <anchor> --format v1` it runs for any agent session,
+  and attributes every need returned to the review's own tree. A row whose
+  `koto_session` is empty or doesn't match shows no needs, with no error.
+- **Review view.** Opening a review shows a draft panel above the
+  conversation, with an "out of date" line when `state` is `stale`. The
+  draft is read through a new `niwarun.WatchDraft`, which runs `niwa watch
+  draft --json -- <handle>`, and is rendered as plain text. The row shows
+  the title and "started by niwa".
+- **Actions.** A follow-up uses the existing message route (`niwa retask
+  --json -- <target> <text>`). Remove on a PR reviewer row runs a new
+  `niwarun.WatchDiscard` (`niwa watch discard --json --yes -- <handle>`)
+  instead of `cleanup`. It first asks bunki's own confirmation, which names
+  each review and says nothing is sent to GitHub. With several reviews it
+  runs once per review and shows each as discarded or kept, with the reason.
+- **Integrations button.** A topbar button switches App state to an
+  Integrations screen shown in place of the session view. The screen's
+  content belongs to later requirements.
+
+Keeping one `Rail` and filtering only where rows are drawn is the only shape
+in which no count is ever computed from a filtered list. A field of its own
+keeps the label out of the tree sort and out of later `dispatch_role`
+promotion. The typed runners are what bunki's guard requires.
+
+#### Alternatives Considered
+
+- **Filtering the list before `arrange`.** Rejected: it changes the band's
+  counts.
+- **Reusing `dispatch_role` or the purpose field.** Rejected: it reorders
+  the tree and lets a promotion change the label.
+- **Reading the draft file directly from bunki.** Rejected: bunki would
+  then show something a terminal user can't get from a command, and would
+  reach into the review's instance.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The staged record stays the review's single record. The watch pass is the
+only writer of everything new about a review: its title, its commits, its
+mode, its mapping, and its koto anchor, needs and wait. Every reader
+works from what the pass left. `niwa sessions` and `niwa watch draft` read
+the record and the draft file and ask nothing of koto or the network. bunki
+reads `niwa sessions --json`, `niwa watch draft --json`, and koto's needs at
+`review.koto_session`. The wake finds a review through its `watch` mapping
+and reap key.
+
+Actions go through paths that already carry the containment guarantees:
+
+- A follow-up is the continuation's own resume, with one more recorded value
+  to compare.
+- Discard is the existing teardown, rebuilt as an ordered list of probed
+  steps. The koto withdrawals and the wait's clear come before anything is
+  removed, and the staged record goes last.
+- `cleanup`, `retire` and `reap` keep their present behaviour toward a
+  review. Their keep now rests on the staged record rather than on the
+  missing mapping the new mapping replaces.
+
+Two dependencies gate the build. First, the need and wait work needs a koto
+release that carries `koto wait`. v0.55.0 doesn't, so the koto-backed
+pieces wait for it, while the listing, the draft reader, the follow-up, the
+mapping and discard without koto steps can land first. Second, the bunki
+label and filter wait on bunki's window-mode and window-waits builds.
+The bunki data plumbing and the Integrations button can go first.
+
+On the follow-up issues: #1211, the hook mapping that could block the watch
+mapping, is covered by Decision 4. #1200, several workspaces, is covered in
+part: the resolver refuses a name that is ambiguous across workspaces and
+lists the candidates. The workspace column in the listing and the note for
+an unreadable workspace stay with #1200. #1199, retire's and reap's
+wording for a review, stays a follow-up; this design keeps their present
+keep. #1201, a bound on a replacement that keeps failing, stays a follow-up.
+This design retries every pass and reports `unavailable`, which is what the
+PRD requires today.
 
 ## Solution Architecture
 
