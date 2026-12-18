@@ -522,13 +522,6 @@ func SaveState(dir string, state *InstanceState) error {
 	return nil
 }
 
-// SweepStaleStateTemps removes the temp files a killed marker write left in
-// dir's .niwa/, the ones older than the stale age. The removal routes call it
-// under the instance lock, whatever the marker reads, before they judge.
-func SweepStaleStateTemps(dir string) {
-	sweepStaleStateTemps(filepath.Join(dir, StateDir))
-}
-
 // SweepStateTempsLocked removes every temp file of a marker write in dir's
 // .niwa/, whatever its age. The caller holds the instance lock, which every
 // marker writer holds too, so a temp file found under it belongs to a write

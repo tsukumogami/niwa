@@ -170,35 +170,23 @@ var removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 	return p.Remove(at)
 }
 
-// tryTombstoneLockFunc takes the workspace's tombstone lock: shared for a
-// pass about to rename an instance to its tombstone, exclusive for the
-// recovery of a tombstone an interrupted pass left. Either take is a single
-// try that never waits. A variable so a test can watch the takes.
-var tryTombstoneLockFunc = func(workspaceRoot string, shared bool) (func(), error) {
+// tryTombstoneLockFunc takes the workspace's tombstone lock exclusively, for
+// the recovery of a tombstone an older niwa's interrupted pass left. The
+// reap pass itself takes no tombstone lock now that it removes in place. A
+// single try that never waits. A variable so a test can watch the takes.
+var tryTombstoneLockFunc = func(workspaceRoot string) (func(), error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return nil, errors.New("the home directory can't be resolved, so the tombstone lock can't be taken")
 	}
-	path := workspace.TombstoneLockPath(home, workspaceRoot)
-	if shared {
-		return workspace.TryFileLockShared(path)
-	}
-	return workspace.TryFileLock(path, instanceLockHolder("reap"))
-}
-
-// tombstoneLockReason says why the tombstone lock wasn't taken.
-func tombstoneLockReason(err error) string {
-	if errors.Is(err, workspace.ErrLockHeld) {
-		return fmt.Sprintf("the tombstone lock is held (%v); the next pass asks again", err)
-	}
-	return fmt.Sprintf("could not take the tombstone lock: %v", err)
+	return workspace.TryFileLock(workspace.TombstoneLockPath(home, workspaceRoot), instanceLockHolder("reap"))
 }
 
 // maxDifferencesNamed bounds how many differences one kept line names.
 const maxDifferencesNamed = 5
 
-// changedReason is the kept reason for the differences a re-read or a
-// tombstone check found.
+// changedReason is the kept reason for the differences a re-read or the
+// check after the flip found.
 func changedReason(diffs []string) string {
 	shown := diffs
 	suffix := ""
@@ -842,7 +830,7 @@ func (a *passActor) checkWorktrees(t passUnit, v removal.Verdict, snap removal.S
 // when the store or the listing can't be read. It starts no git. A unit
 // with no mapped Claude session asks for no listing. A session mapped after
 // this read is harmless: claudeOwners keeps only mappings at the unit's
-// original path, and nothing maps a session to a tombstone.
+// original path, which is where the unit stays until it is gone.
 func (a *passActor) lastSessionCheck(t passUnit) keepWhy {
 	mappings, err := workspace.ListSessionMappings(a.root)
 	if err != nil {
@@ -1138,7 +1126,7 @@ func recoverTombstones(workspaceRoot string, res *passResult) {
 	if err != nil || len(tombs) == 0 {
 		return
 	}
-	release, err := tryTombstoneLockFunc(workspaceRoot, false)
+	release, err := tryTombstoneLockFunc(workspaceRoot)
 	if err != nil {
 		return
 	}
