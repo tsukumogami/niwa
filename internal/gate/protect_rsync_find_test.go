@@ -268,6 +268,14 @@ func TestProtectedWriteFindRunTimeTerminatorAndBSDf(t *testing.T) {
 		{"find -f../.niwa -delete", repo},
 		{"find -sxf ../.niwa -exec rm {} +", repo},
 		{"find -Lf../.niwa -delete", repo},
+		// GNU primaries that start with f read as BSD's -f with an
+		// attached path; GNU find then searches . as well.
+		{"find -follow -delete", inst},
+		{"find -fstype apfs -delete", inst},
+		{"find -false -o -delete", inst},
+		{"find -L -follow -delete", inst},
+		{"find -fls x -delete", inst},
+		{"find -fprint x -delete", inst},
 	} {
 		ops := gateWrites(tc.cmd, tc.dir, env)
 		if len(ops) == 0 {
