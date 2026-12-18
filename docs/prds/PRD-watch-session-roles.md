@@ -321,7 +321,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   the draft changes. niwa raises the new need before it withdraws the old one,
   so a failure part-way leaves at most the old need or both open, never
   none; the row then reads `unavailable` and the next pass finishes the
-  replacement. Discarding the review (R22) withdraws its need, so it
+  replacement: whenever more than one `review` need is open for a review,
+  a pass withdraws every one except the need naming the current digest,
+  whether or not the draft changed since the last pass. Discarding the review (R22) withdraws its need, so it
   leaves the person's list. Withdrawn means koto no longer lists it in
   `koto decisions open` for the person.
 - **R19. No notification of its own.** niwa sends no notification, sound or
@@ -468,9 +470,12 @@ builds them.
 ### Non-functional
 
 - **R33. The command path stands alone.** Every requirement in R1 to R25
-  and R37 to R39 is met with bunki not installed. None depends on bunki running, and each
-  bunki requirement (R26 to R32) reaches its result through a command R1 to
-  R25 names.
+  and R37 to R39 is met with bunki not installed, through the commands
+  those requirements name; where one also names bunki (as R25 does for a
+  follow-up sent from bunki), only that bunki case needs bunki. Each bunki
+  requirement from R26 to R32 that changes or reads a session reaches its
+  result through one of those commands; R31's button only opens bunki's
+  own Integrations screen.
 - **R34. Additive output.** The `niwa sessions --json` schema gains keys and
   changes none: every existing row key and `session` object key keeps its
   name, type and meaning, and a client that ignores the new keys sees the
