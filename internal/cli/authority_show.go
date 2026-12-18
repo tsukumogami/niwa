@@ -23,6 +23,7 @@ import (
 // watchdog; tests replace them to stall a read or count the mapping reads.
 var (
 	authorityReadRecord         = workspace.ReadAuthorityRecord
+	authorityReadCopy           = workspace.ReadAuthorityCopy
 	authorityReadSessionMapping = workspace.ReadSessionMapping
 	authorityReadLaunchRecord   = workspace.ReadLaunchRecordChecked
 	authorityWatchdog           = 2 * time.Second

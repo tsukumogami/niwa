@@ -123,16 +123,16 @@ func TestCheckLineageWithAnUnusableRecord(t *testing.T) {
 		setup        func(t *testing.T, inst string)
 	}{
 		{"record deleted, capture pending", authority.ReasonRecordMissing, true, func(t *testing.T, inst string) {
-			os.Remove(workspace.AuthorityRecordPath(inst))
+			removeRecord(t, inst)
 		}},
 		{"record deleted, no capture pending", authority.ReasonRecordMissing, false, func(t *testing.T, inst string) {
-			os.Remove(workspace.AuthorityRecordPath(inst))
+			removeRecord(t, inst)
 		}},
 		{"record not JSON", authority.ReasonRecordMalformed, false, func(t *testing.T, inst string) {
 			writeRawRecord(t, inst, "{")
 		}},
 		{"record for another dispatch", authority.ReasonRecordOtherDispatch, false, func(t *testing.T, inst string) {
-			writeShowRecord(t, inst, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
+			writeRecordOver(t, inst, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestCheckRecordsWithAnUnusableRecord(t *testing.T) {
 		name, reason string
 		setup        func(t *testing.T, inst string)
 	}{
-		{"deleted", authority.ReasonRecordMissing, func(t *testing.T, inst string) { os.Remove(workspace.AuthorityRecordPath(inst)) }},
+		{"deleted", authority.ReasonRecordMissing, func(t *testing.T, inst string) { removeRecord(t, inst) }},
 		{"not JSON", authority.ReasonRecordMalformed, func(t *testing.T, inst string) { writeRawRecord(t, inst, "{") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -445,6 +445,13 @@ holds the child to `strict`, the way it passes on no authority. With two
 dispatchers (`--parent-from` from outside every instance, under a session
 whose own mapping names a dispatch), the narrower of their levels applies.
 
+Both caps read each dispatcher's record from the copy at the workspace root,
+under `.niwa-lineage-authority/`, never from the copy inside the
+dispatcher's instance, so a dispatcher that edits its instance copy can't
+widen what its children may hold. A dispatcher with no root copy (one a niwa
+older than v0.39.0 dispatched) holds none and caps its children at `strict`
+while its instance exists.
+
 - A `--level` wider than the dispatcher's is refused at the same points as
   the grant, before anything is created and again at the late re-check. The
   refusal names the level asked for, the dispatcher's level and its dispatch.
@@ -667,14 +674,16 @@ The right is as advisory as the rest of the record (see [What the record
 does and doesn't guarantee](#what-the-record-does-and-doesnt-guarantee)).
 The workspace-root copies under `.niwa-lineage-authority/` and the lineage
 store under `.niwa-lineage/` are gate-write paths, so the gate refuses a
-session's tool call that writes either, but they aren't on the agent write
-deny list (see [The record and the agent write deny list](#the-record-and-the-agent-write-deny-list)),
-so a write the gate doesn't see, such as one from inside an interpreter,
-still reaches them. A session that
-edits a carrier's root copy can widen what that carrier's children may hold,
-and a session that edits its own root-copy parent link and its own lineage
-entry together can attach itself to a carrier and get what the carrier
-passes on. Closing that needs those paths on the deny list. And, as above,
+session's tool call that writes either, a holder's included. That's what
+keeps a session from editing a carrier's root copy to widen what its
+children may hold, or editing its own root-copy parent link and lineage
+entry together to attach itself to a carrier and get what the carrier
+passes on. The gate doesn't see a write from inside an interpreter, so both
+directories belong on the agent write deny list too (see [The record and
+the agent write deny list](#the-record-and-the-agent-write-deny-list)).
+niwa doesn't apply that list itself: it holds only where the operator's
+sandbox applies it, and a process outside both, such as one of the
+operator's own, can still write those files. And, as above,
 removing the right doesn't recall an action a child already queued or a
 check it already passed.
 
@@ -1309,7 +1318,8 @@ capped by that record, not by the root share, and its record carries no
 
 Every dispatch that launches a worker writes one record into the dispatched
 instance before the worker starts, and so does every review `niwa watch`
-stages (see [How `niwa watch` applies it](#how-niwa-watch-applies-it)). It's never rewritten except by
+stages (see [How `niwa watch` applies it](#how-niwa-watch-applies-it)), each
+with a copy at the workspace root beside it. It's never rewritten except by
 [`niwa authority change`](#changing-a-running-sessions-authority) and by the
 restore described below: `niwa apply`, a config change, a resume of a live
 instance and other dispatches leave it as it was. What the
@@ -1318,6 +1328,18 @@ resolve the record's roles against the policy as it stands, as [When a role
 or the ceiling changes](#when-a-role-or-the-ceiling-changes) describes. It's removed with the instance (rollback,
 `niwa reset`, `niwa destroy`, `niwa reap`), but the copy dispatch keeps at the
 workspace root, under `.niwa-lineage-authority/`, outlives it.
+
+That root copy is the one that decides. `niwa authority check` and the gate
+read a bound session's grant and level from
+`.niwa-lineage-authority/<dispatch id>.json`, keyed by the dispatch the
+binding found, never from the instance's copy, `.niwa/authority.json`. An
+edit to the instance copy changes nothing either of them answers. The
+instance copy is still read as evidence: it names a candidate dispatch for
+the lineage lookup, and it narrows a not-dispatched session's answer (see
+[Points outside `bound`](#points-outside-bound)).
+A dispatch whose record exists only in its instance, with no root copy (one
+made by a niwa older than v0.39.0, before root copies existed), reads as
+`record-unusable` with reason `root-copy-missing` and holds nothing.
 
 When `niwa resume` restores a destroyed instance, or `niwa reset` recreates
 one, the instance's record is written back from that root copy, byte for
@@ -1631,14 +1653,14 @@ once. Under `--json` the document's `notice` carries `state` `pending` and the
 word as `reason`.
 
 When the root copy is written and the instance's copy can't be, the change
-still stands, because the root copy is the one every later change, wake and
-`niwa resume` reads. The session is still woken and told, and the output adds
-a line, `instance copy not written (<problem>)`, or `instance_copy` with
-`state` `unwritten` under `--json`. A session that can break writes to its own
-`.niwa` can't turn a removal into one that never happened this way. Until the
-instance copy is written again, though, `niwa authority check` and the gate
-read that stale copy, since both read the instance's record. Run the same
-command again: it changes nothing in the root copy, writes the root copy's
+still stands, because the root copy is the one every later change, wake,
+`niwa resume`, `niwa authority check` and the gate read. The session is still
+woken and told, and the output adds a line, `instance copy not written
+(<problem>)`, or `instance_copy` with `state` `unwritten` under `--json`. A
+session that can break writes to its own `.niwa` can't turn a removal into
+one that never happened this way. Until the instance copy is written again,
+though, `niwa authority show` prints that stale copy, since it reads the
+instance's record. Run the same command again: it changes nothing in the root copy, writes the root copy's
 bytes over the stale instance copy, and prints `instance copy repaired from
 the workspace root's copy`. Any later change that reaches the instance copy
 also writes it in full, and `niwa resume` writes it back for an instance it
@@ -1864,8 +1886,8 @@ cover](#a-point-the-grant-doesnt-cover)). The answer is one
 
 | State | Meaning | Carries |
 |-------|---------|---------|
-| `bound` | the dispatch's own session, with a usable record | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant` (each entry with its `since`, see [Since when](#since-when)), `level`, `level_source`, `level_since`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `gate_table` (only when the `[gate]` table can't be read, see [Operations the gate table denies](#operations-the-gate-table-denies)), `points` |
-| `record-unusable` | the dispatch's own session, but its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
+| `bound` | the dispatch's own session, with a usable record at the workspace root | `binding`, `dispatch_id`, `session`, `parent` when a dispatching session is linked (see [The dispatcher seat](#the-dispatcher-seat)), `grant` (each entry with its `since`, see [Since when](#since-when)), `level`, `level_source`, `level_since`, `grant_ceiling_source`, `dispatch`, `dispatch_source`, `mcp_servers` (left out for a record that caps no server), `mcp_servers_source`, `permission_mode` (left out when no launch record was read), `permission_mode_source`, `gate_table` (only when the `[gate]` table can't be read, see [Operations the gate table denies](#operations-the-gate-table-denies)), `points` |
+| `record-unusable` | the dispatch's own session, but the root copy of its record is missing (`record-missing`), can't be read or used (`record-malformed`) or names another dispatch (`record-other-dispatch`), or only the instance copy exists, as for a dispatch a niwa older than v0.39.0 made (`root-copy-missing`) | `reason`, `dispatch_id`, `session`, an empty `grant`, `points` when `--point` was given |
 | `not-dispatched` | any other session: no mapping (`no-mapping`), a mapping dispatch didn't write (`hook-mapping`), or one for another instance (`other-instance`) | `reason`, `session`, an empty `grant`, `points` when `--point` was given |
 
 `session` is in every answer: the `--session` asked about and the name of the
@@ -1903,8 +1925,10 @@ runs a tool; what the session may settle is still its `grant`, `level` and
 from <source>`, or `permission mode: unknown from unrecorded`. `show --json`
 prints the stored record, which doesn't hold the mode, so it isn't there.
 
-A session is bound when the instance's record names the dispatch that one of
-these ties the session to, checked in this order, and `binding` says which:
+A session is bound when the root copy of the record for the dispatch one of
+these ties the session to, `.niwa-lineage-authority/<dispatch id>.json` under
+the workspace root, is usable and names that dispatch. The ties are checked
+in this order, and `binding` says which:
 
 1. `mapping`: the session mapping dispatch wrote once it captured the
    worker's session id, naming this instance.
@@ -1939,6 +1963,14 @@ where the match is ambiguous and binds neither. A dispatched session whose
 record goes missing reads `record-unusable`, never `not-dispatched`, so losing
 the record can't buy it a wider answer. A record in a later schema version
 binds as usual and holds nothing at level `strict`.
+
+The instance's own copy, `.niwa/authority.json`, only helps find the
+dispatch: the dispatch it names is the first lineage entry looked up. It
+never decides the answer, so editing it can't widen a grant or a level. A
+dispatch with an instance copy and no root copy reads `record-unusable` with
+reason `root-copy-missing`, and the gate's reason reads `record unusable
+(root-copy-missing)`. Re-dispatch such a session under this niwa to give it a
+root copy.
 
 Without `--json` it prints a few lines for a session reading about itself,
 with one line per point asked, in every state:
@@ -2655,21 +2687,24 @@ that session's context a moment before, so the session isn't left without it.
 
 ### The record and the agent write deny list
 
-The block, `show` and `check` all read the instance's authority record,
-`.niwa/authority.json`, and the grant resolver reads the copy dispatch keeps
-at the workspace root under `.niwa-lineage-authority/`. As
-[What to deny the agent writes to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)
-stands today, its list names, among other places, `~/.niwa/`, the workspace
-root's `.niwa/`, every instance other than the agent's own (their `.niwa/`
-included) and the root's `.niwa-launch/session-state/`; those are a sample,
-and that section has the full list. It doesn't name the agent's own instance's
-`.niwa/authority.json`, and it doesn't name the root copies under
-`.niwa-lineage-authority/`. So a sandbox set up from that list still lets a
-session rewrite its own record, and with it the grant, level and reasons its
-next block and `check` answer show, as [What the record does and doesn't
-guarantee](#what-the-record-does-and-doesnt-guarantee) already warns.
-Adding the block and the reason fields edited no settings document, no hook
-and no deny list, so the list above is the same one it was before them.
+The block, `check`, the gate and the grant resolver all read the copy of the
+record dispatch keeps at the workspace root,
+`.niwa-lineage-authority/<dispatch id>.json`. Only `show` prints the
+instance's own copy, `.niwa/authority.json`, and an edit to that copy changes
+nothing the block, `check` or the gate answer: the session that made it sees
+it in `show` and nowhere else.
+
+The gate refuses writes to the paths those answers come from, for every
+session, a holder included: every `.niwa/` directory (the instance copy among
+them), every `.niwa-launch/` directory, every `.niwa-lineage-authority/`
+directory (the root copies) and every `.niwa-lineage/` directory (the
+lineage store). See [Protected paths](gate-policy.md#protected-paths) for the full
+list. [What to deny the agent writes to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to)
+names the same root directories for a sandbox. The gate's refusal holds only
+for what passes through the gate: a sandbox without the deny list, or one of
+the operator's own processes, can still rewrite a root copy, as [What the
+record does and doesn't guarantee](#what-the-record-does-and-doesnt-guarantee)
+warns.
 
 ### Checking re-delivery on a live worker
 
@@ -3105,9 +3140,11 @@ A release tool can make the same bounded `check` call for its own session.
 A held `cut-release` grant the session decides answers the tool's go: it
 cuts, and runs the installs that follow, without asking a person, just as a
 session holding `merge-pr` merges without asking. Any other answer leaves
-the go with a person. That read is advisory. A session runs as the
-operator and could edit its own record, so the answer can be stale or
-forged, and the gate isn't a boundary against that either. The gate still
+the go with a person. That read is advisory. The answer comes from the
+record's root copy, which the gate refuses the session's writes to, but a
+session runs as the operator and a process outside the gate could still edit
+it, so the answer can be stale or forged, and the gate isn't a boundary
+against that either. The gate still
 decides the release and the workflow dispatch it reads, so it, not the
 tool's read, stays the control.
 
@@ -3156,7 +3193,10 @@ Rule 3's `none` case holds only for gates that read by instance. A gate on
 the binding judges a bound session by its grant whatever its
 `grant_ceiling_source`, as described above. A gate that reads by instance
 also can't tell the dispatched session from one started by hand in the same
-instance, so both get the instance's grant there.
+instance, so both get the instance's grant there. And because `show` reads
+the instance's own copy, `.niwa/authority.json`, an edit to that copy reaches
+a gate that reads by instance, where it doesn't reach `niwa gate` or a gate
+on the binding, which read the root copy.
 
 A sketch, with the gate's existing verdict in `today`:
 
@@ -3266,8 +3306,14 @@ later role and ceiling changes through `check`, within its dispatchers'
 current grants, as described above; the level and an explicit `--grant` stay
 as recorded.
 
-It isn't tamper-proof. A dispatched session runs as the operator and can edit
-its own record, the workspace state that names the overlay, and its own
+It isn't tamper-proof. `check` and the gate decide from the record's root
+copy under `.niwa-lineage-authority/`, and the gate refuses a session's
+writes to it, to the lineage store and to every `.niwa/` directory, so a
+session working through the gate can't rewrite what it's answered from. An
+edit to its instance copy changes only what `show` prints. But a dispatched
+session runs as the operator, and a process outside the gate (one of the
+operator's own, or a session in a sandbox without the deny list) can still
+edit the root copy, the workspace state that names the overlay, and its own
 parent link (by dispatching from outside its instance, it records no
 parent). `parent_dispatch_id` isn't a security boundary, and later
 re-delegation work must not treat it as one. A session that corrupts its own

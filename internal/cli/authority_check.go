@@ -352,6 +352,10 @@ func (cliBindReader) Record(instance string) (authority.Record, bool, error) {
 	return authorityReadRecord(instance)
 }
 
+func (cliBindReader) RootRecord(root, dispatchID string) (authority.Record, bool, error) {
+	return authorityReadCopy(root, dispatchID)
+}
+
 func (cliBindReader) CapturePending(instance string) (authority.BindPending, bool) {
 	p, found, err := workspace.ReadCapturePending(instance)
 	if !found || err != nil {

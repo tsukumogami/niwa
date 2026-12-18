@@ -197,34 +197,31 @@ func (r grantResolver) passable(id string, seen map[string]bool) []authority.Aut
 }
 
 // held is the most a child of dispatch id may hold now: its current grant,
-// from the record in its instance or, once the instance is gone, from the
-// copy at the workspace root; and what its own dispatchers allow when the
+// from the copy of its record at the workspace root, never the instance
+// copy its session can reach; and what its own dispatchers allow when the
 // instance is gone with no copy.
 func (r grantResolver) held(id string, seen map[string]bool) (*authority.DispatcherCap, bool) {
 	entry, ok := readLineage(r.root, id)
 	if !ok || entry.DispatchID != id || entry.Instance == "." || entry.Instance == ".." || filepath.Base(entry.Instance) != entry.Instance {
 		return nil, false
 	}
-	instance := filepath.Join(r.root, entry.Instance)
-	var rec authority.Record
-	var present bool
-	_, err := os.Lstat(instance)
-	switch {
-	case err == nil:
-		rec, present, err = workspace.ReadAuthorityRecord(instance)
-	case errors.Is(err, fs.ErrNotExist):
-		rec, present, err = workspace.ReadAuthorityCopy(r.root, id)
-		if err == nil && !present {
-			// Passed over to its own dispatchers: what they pass on without
-			// holding never reaches past it, so it is no longer passable.
-			cap, ok := r.dispatchersCap(id, nil, seen)
-			if ok && cap != nil {
-				over := *cap
-				over.PassOn = nil
-				cap = &over
-			}
-			return cap, ok
+	rec, present, err := workspace.ReadAuthorityCopy(r.root, id)
+	if err == nil && !present {
+		// No root copy: a dispatch an older niwa made. While its instance
+		// exists its record there is within its session's reach, so it
+		// holds nothing; once the instance is gone it is passed over to its
+		// own dispatchers, and what they pass on without holding never
+		// reaches past it, so it is no longer passable.
+		if _, lerr := os.Lstat(filepath.Join(r.root, entry.Instance)); !errors.Is(lerr, fs.ErrNotExist) {
+			return nil, false
 		}
+		cap, ok := r.dispatchersCap(id, nil, seen)
+		if ok && cap != nil {
+			over := *cap
+			over.PassOn = nil
+			cap = &over
+		}
+		return cap, ok
 	}
 	if err != nil || !present || rec.DispatchID != id {
 		return nil, false
@@ -314,18 +311,11 @@ func intersectCaps(a, b *authority.DispatcherCap) *authority.DispatcherCap {
 }
 
 // levelOf is the level dispatch id's record holds: the workspace root's copy,
-// or the instance's record when there is no copy. A record that can't be
-// read, names another dispatch or is of a later version is held to strict,
-// the level counterpart of holding none.
+// never the instance copy its session can reach. A record that has no root
+// copy, can't be read, names another dispatch or is of a later version is
+// held to strict, the level counterpart of holding none.
 func (r grantResolver) levelOf(id string) authority.Level {
 	rec, present, err := workspace.ReadAuthorityCopy(r.root, id)
-	if err == nil && !present {
-		entry, ok := readLineage(r.root, id)
-		if !ok || entry.DispatchID != id || entry.Instance == "." || entry.Instance == ".." || filepath.Base(entry.Instance) != entry.Instance {
-			return authority.Strict
-		}
-		rec, present, err = workspace.ReadAuthorityRecord(filepath.Join(r.root, entry.Instance))
-	}
 	if err != nil || !present || rec.DispatchID != id || rec.NewerVersion != "" {
 		return authority.Strict
 	}

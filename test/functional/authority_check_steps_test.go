@@ -205,5 +205,29 @@ func theDispatchInstancesRecordIsDeleted(ctx context.Context) (context.Context, 
 	if s.lastDispatchInstancePath == "" {
 		return ctx, fmt.Errorf("no dispatch instance recorded")
 	}
-	return ctx, os.Remove(filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json"))
+	paths, err := dispatchRecordPaths(s)
+	if err != nil {
+		return ctx, err
+	}
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+// dispatchRecordPaths is the last dispatch's authority record as dispatch
+// writes it: the instance copy and the copy at the workspace root, which is
+// the one the gate and check decide from. A step that loses or spoils the
+// record does it to both, so the loss is one the gate sees.
+func dispatchRecordPaths(s *testState) ([]string, error) {
+	id, err := lastDispatchID(s)
+	if err != nil {
+		return nil, err
+	}
+	return []string{
+		filepath.Join(s.lastDispatchInstancePath, ".niwa", "authority.json"),
+		filepath.Join(s.workspaceRoot, ".niwa-lineage-authority", id+".json"),
+	}, nil
 }
