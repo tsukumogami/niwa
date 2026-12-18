@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A developer asked to review a pull request gets a contained session from
   `niwa watch` with a drafted review in it, and that session is invisible
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-watch-session-roles.md
 
 ## Status
 
-Accepted
+In Progress
 
 ## Problem Statement
 
