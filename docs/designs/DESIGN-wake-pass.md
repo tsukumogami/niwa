@@ -1148,8 +1148,8 @@ restraint.
 - The daemon reuses the observer's lifecycle helper, so the two can't drift.
 - Held wakes are logged and shown with their reason, so a host left off is
   visible.
-- The v2 gap and the window's read are named follow-ups in shirabe and in the
-  window's own repository.
+- The v2 gap and the window's read are filed as tsukumogami/shirabe#2868 and
+  tsukumogami/bunki#184.
 - A test fails if any code writes a wake record outside the instance lock.
 - A lost wake, or a session held at the wake limit, is raised over the
   session watcher's alert route when one is set, and is always shown in
