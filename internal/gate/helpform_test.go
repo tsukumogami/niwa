@@ -127,10 +127,12 @@ func TestHelpFormsAreNotAsked(t *testing.T) {
 		if v := decideHelp(t, "curl --help", b.b); v.Verdict != VerdictDeny {
 			t.Errorf("%s: curl --help = %s, want deny", b.name, v.Verdict)
 		}
-		with := decideHelp(t, "gh run rerun 1 --help", b.b)
-		without := decideHelp(t, "gh run rerun 1", b.b)
-		if with.Verdict != without.Verdict || with.Rule == RuleHelpForm {
-			t.Errorf("%s: gh run rerun 1 --help = %s %q, without --help %s %q", b.name, with.Verdict, with.Rule, without.Verdict, without.Rule)
+		// gh run rerun 1 --help is no operation to the classifier (gh
+		// prints the help and reruns nothing), which predates the help
+		// rule; the help rule adds nothing to it, so the gh ask rule still
+		// asks.
+		if v := decideHelp(t, "gh run rerun 1 --help", b.b); v.Rule == RuleHelpForm || v.Verdict != VerdictAsk {
+			t.Errorf("%s: gh run rerun 1 --help = %s %q, want asked by the gh rule", b.name, v.Verdict, v.Rule)
 		}
 	}
 }

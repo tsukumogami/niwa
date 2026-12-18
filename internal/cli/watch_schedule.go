@@ -80,8 +80,11 @@ when systemctl --user answers, and a marked block in your crontab otherwise.`,
 }
 
 var watchScheduleInstallCmd = &cobra.Command{
-	Use:   "install",
-	Short: "Install (or replace) this workspace's schedule and run its first pass",
+	Use: "install",
+	// Its dry run returns before anything is written or installed; the
+	// scheduler probe and the gh token check still run.
+	Annotations: map[string]string{dryRunSafeAnnotation: "true"},
+	Short:       "Install (or replace) this workspace's schedule and run its first pass",
 	Long: `Install the schedule for the workspace you are in, or replace the one
 already installed.
 

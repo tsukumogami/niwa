@@ -712,7 +712,7 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 // [gate.tools]. Any other tool gives no operation. With a policy that can't
 // load, a call that could be gated fails and any other gives none.
 func (g *gateContext) route(tool string, input map[string]any, cwd string) gateRoute {
-	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness}
+	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness, NiwaFlags: niwaFlagTable()}
 	env := g.pathEnv(cwd)
 	switch {
 	case gateCommandTools[tool]:

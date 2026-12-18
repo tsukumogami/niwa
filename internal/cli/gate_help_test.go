@@ -11,8 +11,38 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/tsukumogami/niwa/internal/gate"
 )
+
+// Building the flag table changes no command: cobra adds the help flag and
+// merges a parent's persistent flags in only as it runs, and a table that
+// did either would change what a later command lists or parses.
+func TestNiwaFlagTableChangesNoCommand(t *testing.T) {
+	count := func() map[string]int {
+		n := map[string]int{}
+		var walk func(c *cobra.Command)
+		walk = func(c *cobra.Command) {
+			k := 0
+			c.Flags().VisitAll(func(*pflag.Flag) { k++ })
+			n[c.CommandPath()] = k
+			for _, sub := range c.Commands() {
+				walk(sub)
+			}
+		}
+		walk(rootCmd)
+		return n
+	}
+	before := count()
+	flagSpec(destroyCmd)
+	niwaFlagTable()
+	after := count()
+	for path, k := range before {
+		if after[path] != k {
+			t.Errorf("%s had %d flags before the table was built and %d after", path, k, after[path])
+		}
+	}
+}
 
 // The flag table the gate reads comes from niwa's own command tree: which
 // flags take a value, which words mean help, and which commands have a dry
@@ -58,7 +88,9 @@ func TestDryRunCommandsAreMarked(t *testing.T) {
 	walk = func(c *cobra.Command) {
 		safe := c.Annotations[dryRunSafeAnnotation] == "true"
 		unsafe := c.Annotations[dryRunUnsafeAnnotation] == "true"
-		defines := c.LocalFlags().Lookup("dry-run") != nil
+		// Flags and PersistentFlags, not LocalFlags, which merges the
+		// parents' persistent flags into the command.
+		defines := c.Flags().Lookup("dry-run") != nil || c.PersistentFlags().Lookup("dry-run") != nil
 		switch {
 		case defines && !safe && !unsafe:
 			t.Errorf("%s defines --dry-run but carries neither %s nor %s", c.CommandPath(), dryRunSafeAnnotation, dryRunUnsafeAnnotation)
