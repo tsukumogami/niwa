@@ -250,6 +250,46 @@ func TestProtectedWriteFindExecEndAndGroupedFlags(t *testing.T) {
 	}
 }
 
+// TestProtectedWriteFindRunTimeTerminatorAndBSDf: a word only known at run
+// time may be the -exec command's end ($S for ;, or $B for {} before a +),
+// so what follows it may be find's own -delete, -exec or -fprint; and BSD
+// find takes f inside a flag group, with its path attached or as the next
+// word (-xf <path>, -f<path>). Each payload must be gate-write. None is run.
+func TestProtectedWriteFindRunTimeTerminatorAndBSDf(t *testing.T) {
+	env, inst := protectFixture(t)
+	repo := filepath.Join(inst, "repo")
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, tc := range []struct{ cmd, dir string }{
+		{"find .niwa -exec cat $B + -delete", inst},
+		{"find .niwa -exec cat {} $S -delete", inst},
+		{"find .niwa -exec cat {} $S -exec rm {} +", inst},
+		{"find repo -exec cat {} $S -fprint .niwa/authority.json", inst},
+		{"find -xf ../.niwa -delete", repo},
+		{"find -f../.niwa -delete", repo},
+		{"find -sxf ../.niwa -exec rm {} +", repo},
+		{"find -Lf../.niwa -delete", repo},
+	} {
+		ops := gateWrites(tc.cmd, tc.dir, env)
+		if len(ops) == 0 {
+			t.Errorf("%s in %s: no gate-write", tc.cmd, filepath.Base(tc.dir))
+			continue
+		}
+		for _, b := range []Binding{holder, notDispatched(false)} {
+			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
+			wantVerdict(t, tc.cmd, v, VerdictDeny)
+		}
+	}
+	for _, tc := range []struct{ cmd, dir string }{
+		{"find . -exec cat {} $S -print", repo},
+		{"find .niwa -exec cat $B + -print", inst},
+		{"find -xf . -name '*.tmp' -delete", repo},
+	} {
+		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) > 0 {
+			t.Errorf("%s in %s: gate-write %v, want none", tc.cmd, filepath.Base(tc.dir), ops)
+		}
+	}
+}
+
 // TestGateWriteReasonForEnclosingTarget: a search path or destination that
 // holds a protected path, such as . at an instance or workspace root, is
 // gate-write like rm -rf . there, and since no workspace setting lifts
@@ -279,7 +319,7 @@ func TestGateWriteReasonForEnclosingTarget(t *testing.T) {
 		if v.Rule != RuleGateWrite {
 			t.Errorf("%s: rule %q, want gate-write", tc.cmd, v.Rule)
 		}
-		if !strings.Contains(v.Reason, "holds the gate's") || !strings.Contains(v.Reason, "repository directory") {
+		if !strings.Contains(v.Reason, "holds the gate's") || !strings.Contains(v.Reason, "repository directory") || !strings.Contains(v.Reason, ".niwa-lineage") {
 			t.Errorf("%s in %s: reason %q doesn't say the path holds the gate's files and to name the repository directory", tc.cmd, filepath.Base(tc.dir), v.Reason)
 		}
 		if len(v.Reason) > MaxReason {
