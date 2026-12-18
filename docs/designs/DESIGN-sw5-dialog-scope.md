@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   The observer's decision table reads mode and the question hold only from
   niwa's own records and asks the workspace's commands after it has already
@@ -8,6 +8,16 @@ problem: |
   session's lease has lapsed, can't change the decision. Failures of those
   commands and refusals by niwa's own checks record `leave`, which hides
   doubt as a settled answer.
+decision: |
+  Both workspace inputs become facts read before the table runs, niwa matches
+  the needs read itself, and the dialog wait gains a second start time. Every
+  doubt goes to `cant-tell`, and retask's hold check admits a held session
+  whose open question isn't a blocking need. Acting stays off.
+rationale: |
+  Reading the inputs before the table lets them move sessions as well as hold
+  them back, without splitting one rule across two mechanisms. niwa's own
+  matching makes each line's case show what niwa saw. A workspace with
+  neither input only sees answer failures and `no-authority` record `cant-tell`.
 upstream: docs/prds/PRD-sw5-dialog-scope.md
 ---
 
@@ -15,7 +25,7 @@ upstream: docs/prds/PRD-sw5-dialog-scope.md
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
