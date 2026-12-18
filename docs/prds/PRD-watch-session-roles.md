@@ -542,39 +542,48 @@ does. It doesn't design bunki's screens.
 
 ### The wait and the wake
 
-- **R37. The review session waits on its need.** For each open `review`
-  need, koto holds exactly one wait for the review session, of kind `need`,
-  naming that need, under the review's koto session. niwa writes it from
-  the host in the same pass that raises the need (R15, R18), right after
-  the need. If koto records the need but refuses the wait, the need stays
-  open, the row's `review.need` reads `unavailable` with a `need_reason`
-  naming the wait, and each later pass records the missing wait first, in
-  the repair order below. When niwa
-  replaces a need (R18), it raises the new need and records its wait
-  before it withdraws the old need and then removes the old need's wait;
-  if the new need's wait is refused, the old need isn't withdrawn in that
-  pass. A failure part-way therefore leaves the old need with its wait
-  open, with or without the new one. If the old need is withdrawn but its
-  wait can't be removed, each later pass removes that wait in the repair
-  order below, and the row's `review.need` reads
-  `unavailable` with a `need_reason` naming the wait until it's gone. On discard (R22), niwa
-  removes the wait only after koto has withdrawn the need; a review kept
-  because koto won't withdraw the need keeps its wait as well. Settling the
-  need, by whoever settles it, signals the wait. Withdrawing a need doesn't
-  signal its wait: niwa removes that wait itself, as above. niwa doesn't remove a
-  signalled wait, which stays in koto's record as signalled. The review
-  session can't write, change or remove the wait, as R17 says of the need.
-  Each pass repairs a review before anything else for it, in this order:
-  first it records a missing wait for the newest open need; only once that
-  wait is held does it withdraw the older open needs and remove their
-  waits (R18); then it retries removing any wait whose need is already
-  withdrawn. If a step fails, the steps after it wait for the next pass,
-  so the newest need never loses its older companion before its own wait
-  is held. Apart from a wait whose removal failed and is being retried
-  (above, and in R22), a review with no open `review` need holds no
-  unsignalled wait for that kind of need, so its stop is unarmed; that's the case before its first need is raised, while its need
-  reads `unavailable` with none open, and after its need is settled and
-  before a new draft raises another.
+- **R37. The review session waits on its needs.** koto holds one wait,
+  naming every open need, whenever the review session is idle. The wait is
+  for the review session, of kind `need`, under the review's koto session,
+  and while a turn runs, the wait is ended. niwa writes the wait from the
+  host, ended by the host, in the same pass that raises a need (R15, R18),
+  right after the need. If koto records the need but refuses the wait, the
+  need stays open, the previous wait (if any) stays as it was, the row's
+  `review.need` reads `unavailable` with a `need_reason` naming the wait,
+  and each later pass records the missing wait first, in the repair order
+  below. When niwa replaces a need (R18), it raises the new need and
+  records the wait naming both needs before it withdraws the old need and
+  then records the wait again without it; if that wait is refused, the old
+  need isn't withdrawn in that pass. A failure part-way therefore leaves
+  the old need open and named in the wait, with or without the new one. If
+  the old need is withdrawn but the wait can't be recorded without it, each
+  later pass retries in the repair order below, and the row's `review.need`
+  reads `unavailable` with a `need_reason` naming the wait until the wait
+  no longer names it. Whenever niwa sends the review a turn (a continuation,
+  a follow-up or any wake), it ends the wait first, and a wait it can't end
+  refuses the turn with nothing sent; open needs stay open across the turn,
+  and the next pass that finds the session idle records the wait again. A
+  pass that finds the session working ends any wait in effect and records
+  none. On discard (R22), niwa ends the wait only after koto has withdrawn
+  every need; a review kept because koto won't withdraw a need keeps its
+  wait as well. Settling a need, by whoever settles it, signals the wait.
+  Withdrawing a need doesn't signal the wait: niwa records the wait again
+  without that need, as above. niwa doesn't remove a signalled wait's
+  record, which stays in koto's record as signalled. The review session
+  can't write, change or end the wait, as R17 says of the need. Each pass
+  repairs a review before anything else for it, in this order: first, when
+  the session is idle, it records the wait if the newest open need isn't
+  named in it; only once that wait is held does it withdraw the older open
+  needs and record the wait without them (R18); then it records the wait
+  again without any need that is already withdrawn. Each time the wait is
+  recorded with no open need left, it is ended instead. If a step fails,
+  the steps after it wait for the next pass, so the newest need never loses
+  its older companion before the wait names it. Apart from a wait still
+  naming a withdrawn need while its repair is retried (above, and in R22),
+  a review with no open `review` need holds no unsignalled wait for that
+  kind of need, so its stop is unarmed; that's the case before its first
+  need is raised, while its need reads `unavailable` with none open, and
+  after its need is settled and before a new draft raises another.
 - **R38. Findable by the wake, without being dispatched.** When niwa stages
   a review session, it also writes a session mapping for it in the
   workspace's `.niwa/sessions/` store, as dispatch does for its sessions,
@@ -923,34 +932,42 @@ same for the needs read, and returns what the test gives it.
 
 ### The wait and the wake
 
-- [ ] **AC47.** After a pass raises a review's need, koto holds, under the
-  review's koto session, exactly one wait for the review session, of kind
-  `need`, naming that need. After a follow-up's new draft replaces the
-  need, one wait names the new need and none names the old one. With koto
-  replaced by a stand-in that fails the old need's withdrawal, both needs
-  are open and each has its wait; with the real koto back and the draft
-  unchanged, the next pass withdraws the old need and removes its wait,
-  leaving the new need and its wait open. With a stand-in that refuses the new
-  need's wait during a replacement, the old need and its wait are still
-  open after the pass; with the stand-in still refusing the wait, the next
-  pass leaves both needs open and the old need's wait in place; with the
-  real koto back, the next pass records the new need's wait, then
-  withdraws the old need and removes its wait. With a stand-in that withdraws the old need but
-  fails its wait's removal, the row reads `unavailable` naming the wait;
-  with the real koto back, the next pass removes that wait and the row
-  reads `open`. With a stand-in that records the need
-  and refuses the wait, the need is open with no wait and the row's
-  `review.need` reads `unavailable` with a `need_reason` naming the wait;
-  with the real koto back, the next pass records the wait and the row reads
-  `open`. A second pass over an unchanged draft records no second wait.
-  After `niwa watch discard <handle> --yes`, and after `niwa watch discard
-  --source github --yes` discards a review, no unsignalled wait for the
-  session remains. A review whose session id wasn't captured has no need
-  and no wait. Settling the need with koto as the person marks its wait
-  signalled, and the row's `review.need` reads `open` until the next pass
-  and `none` after it; the next pass over the same draft leaves that wait in place
-  and raises no new need, and a pass over a changed draft raises one new
-  need with its own wait.
+- [ ] **AC47.** After a pass raises a review's need while the session is
+  idle, koto holds, under the review's koto session, one wait for the
+  review session, of kind `need`, ended by the host, naming that need.
+  After a follow-up's new draft replaces the need, the wait names the new
+  need and not the old one. With koto replaced by a stand-in that fails
+  the old need's withdrawal, both needs are open and the wait names both;
+  with the real koto back and the draft unchanged, the next pass withdraws
+  the old need and the wait names only the new one. With a stand-in that
+  refuses the wait during a replacement, the old need is still open and
+  the wait in effect still names it after the pass; with the stand-in
+  still refusing the wait, the next pass leaves both needs open and that
+  wait in place; with the real koto back, the next pass records the wait
+  naming both, then withdraws the old need and records the wait naming
+  only the new one. With a stand-in that withdraws the old need but
+  refuses the wait without it, the row reads `unavailable` naming the
+  wait; with the real koto back, the next pass records the wait without
+  the withdrawn need and the row reads `open`. With a stand-in that
+  records the need and refuses the wait, the need is open and named in no
+  wait, and the row's `review.need` reads `unavailable` with a
+  `need_reason` naming the wait; with the real koto back, the next pass
+  records the wait and the row reads `open`. A second pass over an
+  unchanged draft records the wait no second time. A follow-up sent to a
+  review with an open need finds the wait ended (`koto wait show` reads it
+  cleared) before the turn's first transcript event, and the first pass
+  that finds the session idle after the turn records the wait naming the
+  need again; a pass that finds the session working leaves no wait in
+  effect. With a stand-in that refuses to end the wait, the follow-up is
+  refused with nothing sent. After `niwa watch discard <handle> --yes`,
+  and after `niwa watch discard --source github --yes` discards a review,
+  no unsignalled wait for the session remains. A review whose session id
+  wasn't captured has no need and no wait. Settling the need with koto as
+  the person marks the wait signalled, and the row's `review.need` reads
+  `open` until the next pass and `none` after it; the next pass over the
+  same draft leaves that signalled wait's record in place and raises no
+  new need, and a pass over a changed draft raises one new need and
+  records a wait naming it.
 - [ ] **AC48.** After a pass stages a review, `.niwa/sessions/` holds one
   mapping for its session with origin `watch`, the reap key its staged
   record holds, and no dispatch id. A staged record written before this
