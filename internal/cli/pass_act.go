@@ -734,8 +734,11 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// their commits stay in the clones. Only a worktree's own HEAD and
 	// per-worktree refs go with its admin directory; a released detached
 	// HEAD among them keeps its removal record (see takeBack).
+	sessionsGone := 0
 	if marked {
-		if gone, d := a.removeMarkedSessions(chosen); d != nil {
+		gone, d := a.removeMarkedSessions(chosen)
+		sessionsGone = gone
+		if d != nil {
 			// With a worktree or a session already removed, the removal
 			// has begun and the marker stays removing.
 			if len(worktrees) == 0 && gone == 0 {
@@ -755,7 +758,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		var started *workspace.RemovalStartedError
 		if !errors.As(err, &started) {
 			reason = takeBack(reason)
-			if !removedAny {
+			if !removedAny && sessionsGone == 0 {
 				restoreMarker()
 			}
 		}

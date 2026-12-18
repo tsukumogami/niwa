@@ -883,7 +883,8 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.onDisk {
 		worktreesDue := len(worktrees.toRemove()) > 0
 		if err := worktrees.removeChecked(errOut); err != nil {
-			if !worktrees.removedAny {
+			// A claude rm that removed the entry already began the removal.
+			if !worktrees.removedAny && entry.Outcome != cleanupRemoved {
 				restoreMarker()
 			}
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
