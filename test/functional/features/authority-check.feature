@@ -57,6 +57,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
         "mcp_servers_source": "root-share",
         "permission_mode": "none",
         "permission_mode_source": "launch-record",
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -85,6 +86,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -116,6 +118,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -151,6 +154,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -186,6 +190,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -218,6 +223,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -250,6 +256,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
+        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -320,3 +327,20 @@ Feature: niwa authority check tells a dispatched session from any other session 
     Then the exit code is 0
     And the output contains " (mapping)"
     And the output contains "grant: none"
+    And the output does not contain "Roles:"
+
+  Scenario: a worker dispatched with a role reads the role and its commands back
+    Given a config repo "ws" exists with authority fixture "role-commands"
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch with session "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    When I run "niwa dispatch hello-task --detach --role upkeep" from the workspace root
+    Then the exit code is 0
+    When I run the check "niwa authority check --json --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {instance}"
+    Then the exit code is 0
+    And the output contains '"source": "launch record"'
+    And the output contains '"claude plugin list"'
+    And the output does not contain "root_session"
+    When I run the check "niwa authority check --session aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa -C {instance}"
+    Then the exit code is 0
+    And the output contains 'Roles: upkeep from launch record: "claude plugin list"'

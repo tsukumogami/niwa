@@ -297,6 +297,17 @@ type CheckDoc struct {
 	// settle. PermissionMode is left out when no launch record was read.
 	PermissionMode       string `json:"permission_mode,omitempty"`
 	PermissionModeSource string `json:"permission_mode_source,omitempty"`
+	// RoleEntries are the roles the session holds, each with where it holds
+	// it from and the command entries it gets (SetRoleCommands,
+	// SetMachineRoles). Left out when the session holds no role.
+	RoleEntries []CheckRole `json:"roles,omitempty"`
+	// Machine is this host's identity and the instance's created time, as
+	// a machine config's [[instance_roles]] entry names them (SetMachine).
+	Machine *CheckMachine `json:"machine,omitempty"`
+	// RootSession is, for a session niwa didn't dispatch at an instance
+	// root, its own id and whether the root binding names it
+	// (SetRootSession).
+	RootSession *CheckRootSession `json:"root_session,omitempty"`
 	// GateTable is GateTableUnreadable when the CLI couldn't read the
 	// workspace's [gate] table, so no point lists its operations.
 	GateTable string       `json:"gate_table,omitempty"`
@@ -333,6 +344,63 @@ type CheckDoc struct {
 	// withheld says the record's change withholds at least one authority,
 	// which takes the roles' commands away (RoleCommandRoles).
 	withheld bool
+}
+
+// CheckRole is one role a check answer's session holds: its name, where the
+// session holds it from (SourceLaunchRecord or SourceMachineSetting), and the
+// command entries the gate lets it run past an ask rule, each as its words
+// joined by one space. Withheld says niwa authority change withheld an
+// authority from the session, which keeps the role and takes its commands
+// away, so Commands is empty.
+type CheckRole struct {
+	Name     string   `json:"name"`
+	Source   string   `json:"source"`
+	Commands []string `json:"commands"`
+	Withheld bool     `json:"withheld,omitempty"`
+}
+
+// CheckMachine is what a machine config's [[instance_roles]] entry has to
+// name for the instance: this host's identity (MachineID) and the created
+// time in the instance's .niwa/instance.json, RFC 3339 in UTC. Either is
+// left out when niwa can't read it.
+type CheckMachine struct {
+	Identity        string `json:"identity,omitempty"`
+	InstanceCreated string `json:"instance_created,omitempty"`
+}
+
+// CheckRootSession is a session at an instance root that niwa didn't
+// dispatch: its own id, as its Claude Code session record names it, and
+// whether the root binding passes the reader's checks, was written on this
+// host and names that id.
+type CheckRootSession struct {
+	SessionID string `json:"session_id"`
+	Bound     bool   `json:"bound"`
+}
+
+// SetRoleCommands records a bound answer's roles: each role its record holds,
+// with source SourceLaunchRecord and its command entries as p declares them
+// now. When niwa authority change withheld an authority from the session,
+// each role is listed with no commands and marked withheld. Any other answer
+// is left as it is.
+func (d *CheckDoc) SetRoleCommands(p Policy) {
+}
+
+// SetMachineRoles records the roles a session niwa didn't dispatch holds
+// from the machine config as the session bound at its instance root, with
+// source SourceMachineSetting and their command entries as p declares them.
+// Any other answer, and an empty list, is left as it is.
+func (d *CheckDoc) SetMachineRoles(p Policy, roles []string) {
+}
+
+// SetMachine records this host's identity and the instance's created time,
+// either of which may be unknown ("" and the zero time). With neither the
+// answer carries no machine object.
+func (d *CheckDoc) SetMachine(identity string, created time.Time) {
+}
+
+// SetRootSession records, for an answer that isn't bound or record-unusable,
+// the calling session's own id and whether the root binding names it.
+func (d *CheckDoc) SetRootSession(sessionID string, bound bool) {
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
