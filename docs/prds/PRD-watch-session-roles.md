@@ -364,9 +364,11 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   so the next pass doesn't stage it again, and then remove each of the
   review's waits that's still unsignalled (a signalled wait stays in
   koto's record, as R37 says), stop and remove the session, and remove its
-  instance, staged record and `watch` mapping (R38), in that order, never
-  passing a force option. If one of those steps fails, the command names
-  what's left and exits 1. Running it again on the same handle resumes:
+  instance, `watch` mapping (R38) and staged record, in that order, never
+  passing a force option. The staged record goes last, so the review keeps
+  its handle until nothing else is left. If one of those steps fails, the
+  steps after it don't run, and the command names what's left and exits 1.
+  Running it again on the same handle resumes:
   it takes the pass lock; while the instance is still there it also takes
   the instance lock and runs the path and unpushed-work checks; it asks
   koto which needs are still open and withdraws only those; and it does
@@ -374,12 +376,16 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   prints the review as discarded and exits 0. The per-source form does the
   same for each review it discards. A review that
   fails a check (another holder of either lock, a failed handle or path
-  check, unpushed work), or whose need koto won't withdraw, is kept whole,
-  need included, named with the reason, and the command exits 1.
+  check, unpushed work) is kept whole, need included, named with the
+  reason, and the command exits 1. A review with a need koto won't
+  withdraw is kept with every need still open and every wait, session,
+  instance, mapping and record in place, named with the reason, and the
+  command exits 1; a need withdrawn before that one stays withdrawn, and a
+  rerun withdraws the rest.
 
   The existing per-source form, `niwa watch discard --source <source>`,
   withdraws the need of each review it discards, and exits 1 when it keeps
-  any review and 0 when it keeps none.
+  any review or leaves any part of one, and 0 otherwise.
 - **R23. Confirmation and output.** On a terminal, `niwa watch discard
   <name>` asks once before discarding, naming the review's handle, request
   and title and saying whether it has a draft (`has_draft`); `--yes` skips the
@@ -497,7 +503,8 @@ builds them.
   open, with or without the new one. On discard (R22), niwa
   removes the wait only after koto has withdrawn the need; a review kept
   because koto won't withdraw the need keeps its wait as well. Settling the
-  need, by whoever settles it, signals the wait; niwa doesn't remove a
+  need, by whoever settles it, signals the wait. Withdrawing a need doesn't
+  signal its wait: niwa removes that wait itself, as above. niwa doesn't remove a
   signalled wait, which stays in koto's record as signalled. The review
   session can't write, change or remove the wait, as R17 says of the need.
   A review with no open need holds no unsignalled wait, so its stop is
@@ -512,8 +519,9 @@ builds them.
   niwa starts finds it. A review whose Claude session id wasn't captured
   gets no mapping, as it gets no need (R15). A review staged before this
   feature gets its mapping from the first pass that reads its record with
-  a captured session id. Discard (R22) removes the mapping last, after
-  the staged record. When a review's need is
+  a captured session id. A review whose session id a later pass captures
+  gets its mapping in that pass. Discard (R22) removes the mapping just
+  before the staged record. When a review's need is
   settled other than by discard, that wake is what resumes the review
   session. This document makes the session findable; the wake itself, and
   what it checks before resuming a contained session, are specified with
@@ -734,14 +742,18 @@ same for the needs read, and returns what the test gives it.
   `watch` mapping, need and the need's wait are all still there.
   `niwa watch discard --source github --json` with one review discardable
   and one holding unpushed work prints both and exits 1.
-- [ ] **AC30a.** With a test seam that fails the staged record's removal,
-  `niwa watch discard <handle> --yes --json` withdraws the need, records
-  the pull request as handled, removes the wait, the session and the
-  instance, names the staged record and the mapping as left, and exits 1.
-  With the seam off, the same command makes no second withdrawal call to
-  koto (the need is no longer open), exits 0, prints the review as
-  discarded, and leaves no staged record and no mapping; the pull request
-  is still recorded as handled. With two needs open after a replacement
+- [ ] **AC30a.** With a test seam that fails the `watch` mapping's
+  removal, `niwa watch discard <handle> --yes --json` withdraws the need,
+  records the pull request as handled, removes the wait, the session and
+  the instance, names the mapping and the staged record as left, leaves
+  both in place, and exits 1; the withdrawn need's wait reads removed, not
+  signalled. With the seam off, the same command on the same handle makes
+  no second withdrawal call to koto (the need is no longer open), exits 0,
+  prints the review as discarded, and leaves no mapping and no staged
+  record; the pull request is still recorded as handled. With a stand-in
+  that refuses the second of two open needs' withdrawal, the discard exits
+  1 with the first need withdrawn, the second open, and the waits,
+  session, instance, mapping and record in place. With two needs open after a replacement
   left part-way, a discard withdraws both and leaves no unsignalled wait. For a review whose need
   the person settled before the discard, the discard exits 0, the need
   still reads settled, its wait still reads signalled, and the session,
