@@ -1598,7 +1598,7 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	return teardownStagedRecord(out, root, handle, rec, reason)
+	return teardownStagedRecord(out, root, handle, rec, reason, nil)
 }
 
 // recordSessionIDs is the session ids the pre-removal command is told about
@@ -1615,12 +1615,16 @@ func recordSessionIDs(rec watch.StagedRecord) []string {
 // deletion. niwa watch discard asks the pre-removal command itself, before it
 // touches the Claude Code session, and then calls this, so the command runs
 // once per record. Its result is discardStagedRecord's.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string) bool {
+//
+// discarded are the instance-relative paths of files a person asked to
+// discard with the instance (removal.Unit.Discarded); only niwa watch
+// discard passes any.
+func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, discarded []string) bool {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, Discarded: discarded}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -1959,13 +1963,13 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	if err != nil {
 		return "", fmt.Errorf("provisioning contained instance: %w", err)
 	}
-	// The plugin pre-warm wrote .claude/settings.local.json at the instance
-	// root, and nothing else has run there yet, so its bytes are niwa's:
-	// recorded with their hash, the removal rule doesn't keep a discarded or
-	// rolled-back session's instance on the file while it still holds them.
-	// A failure only warns: the file stays unrecorded, and the rule keeps the
-	// instance on it, which loses nothing.
-	recordProvisionedSettings(stderr, "watch", provRes.Path)
+	// Provisioning (its plugin pre-warm and the workspace's setup scripts)
+	// is all that has written into the instance yet, so the files it left
+	// outside the repositories are niwa's: recorded with their hashes, the
+	// removal rule doesn't keep a discarded or rolled-back session's
+	// instance on them while they still hold those bytes. A failure only
+	// warns: a file left unrecorded keeps the instance, which loses nothing.
+	recordProvisionedFiles(stderr, "watch", provRes.Path)
 	return provRes.Path, nil
 }
 

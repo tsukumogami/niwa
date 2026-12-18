@@ -26,12 +26,12 @@ func TestRecordProvisionedSettings_WarnsWhenRecordingFails(t *testing.T) {
 	}
 
 	var stderr bytes.Buffer
-	recordProvisionedSettings(&stderr, "dispatch", inst)
+	recordProvisionedFiles(&stderr, "dispatch", inst)
 
 	got := stderr.String()
 	for _, want := range []string{
-		"niwa dispatch: warning: recording " + workspace.ProvisionedLocalSettingsRel + ": ",
-		"; the removal rule will keep this instance on that file\n",
+		"niwa dispatch: warning: recording provisioned files: ",
+		"; the removal rule will keep this instance on any file left unrecorded\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("warning %q lacks %q", got, want)
@@ -51,7 +51,7 @@ func TestRecordProvisionedSettings_SilentWhenRecorded(t *testing.T) {
 	writePrewarmLocalSettings(t, inst)
 
 	var stderr bytes.Buffer
-	recordProvisionedSettings(&stderr, "dispatch", inst)
+	recordProvisionedFiles(&stderr, "dispatch", inst)
 
 	if stderr.Len() != 0 {
 		t.Errorf("a recorded file printed %q", stderr.String())

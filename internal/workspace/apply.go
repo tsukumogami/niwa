@@ -605,8 +605,8 @@ type pipelineResult struct {
 	// niwa did not write occupies them. They are deliberately not in
 	// managedFiles: the state must stop claiming niwa owns them. Only the
 	// deletion is exempted, which is what cleanRemovedFiles reads them for.
-	// Apply also adds the instance-root settings.local.json provisioning
-	// recorded (carryProvisionedSettings), a file the pipeline never writes.
+	// Apply also adds each file provisioning recorded outside the
+	// repositories (carryProvisionedFiles), files the pipeline never writes.
 	exemptPaths []string
 	// failed names the repositories whose clone failed in a keepGoing run,
 	// in the order their clones finished. Their repoStates entries say
@@ -1048,9 +1048,9 @@ func (a *Applier) Apply(ctx context.Context, cfg *config.WorkspaceConfig, config
 	// Rotation AC.
 	emitRotatedFiles(existingState, result, a.Reporter.Writer())
 
-	// The instance-root settings.local.json provisioning recorded is not the
-	// pipeline's, so it is carried rather than cleaned up below.
-	carryProvisionedSettings(instanceRoot, existingState, result)
+	// The files provisioning recorded are not the pipeline's, so they are
+	// carried rather than cleaned up below.
+	carryProvisionedFiles(instanceRoot, existingState, result)
 
 	// Clean up managed files from previous state that are no longer produced.
 	a.cleanRemovedFiles(existingState, result)

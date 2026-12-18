@@ -225,7 +225,7 @@ func TestProvisionedSettingsUnchanged_ALinkSwappedInIsNeverJudgedNiwas(t *testin
 	checks := 0
 	for time.Now().Before(deadline) {
 		checks++
-		if provisionedSettingsUnchanged(path, want) {
+		if _, ok := provisionedFileUnchanged(path, want); ok {
 			stop.Store(true)
 			wg.Wait()
 			t.Fatalf("a link swapped in for the pre-warmed file was judged niwa's (check %d, %d swaps)", checks, swaps.Load())

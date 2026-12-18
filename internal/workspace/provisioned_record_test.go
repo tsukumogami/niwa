@@ -55,8 +55,8 @@ func TestRecordProvisionedSettings_RecordsTheBytesItHoldsNow(t *testing.T) {
 	p := writeProvisionedSettings(t, inst, provisionedTestSettings)
 
 	for i := 0; i < 2; i++ {
-		if err := RecordProvisionedSettings(inst); err != nil {
-			t.Fatalf("RecordProvisionedSettings: %v", err)
+		if err := RecordProvisionedFiles(inst); err != nil {
+			t.Fatalf("RecordProvisionedFiles: %v", err)
 		}
 		got := provisionedEntries(t, inst, p)
 		if len(got) != 1 || got[0].ContentHash != HashBytes([]byte(provisionedTestSettings)) {
@@ -80,8 +80,8 @@ func TestRecordProvisionedSettings_TakesTheNewInstancesBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := RecordProvisionedSettings(inst); err != nil {
-		t.Fatalf("RecordProvisionedSettings: %v", err)
+	if err := RecordProvisionedFiles(inst); err != nil {
+		t.Fatalf("RecordProvisionedFiles: %v", err)
 	}
 	got := provisionedEntries(t, inst, p)
 	if len(got) != 1 || got[0].ContentHash != HashBytes([]byte(provisionedTestSettings)) {
@@ -96,8 +96,8 @@ func TestRecordProvisionedSettings_TakesTheNewInstancesBytes(t *testing.T) {
 func TestRecordProvisionedSettings_RecordsNothingItCantVouchFor(t *testing.T) {
 	t.Run("absent", func(t *testing.T) {
 		inst := provisionedInstance(t)
-		if err := RecordProvisionedSettings(inst); err != nil {
-			t.Fatalf("RecordProvisionedSettings: %v", err)
+		if err := RecordProvisionedFiles(inst); err != nil {
+			t.Fatalf("RecordProvisionedFiles: %v", err)
 		}
 		state, err := LoadState(inst)
 		if err != nil {
@@ -120,8 +120,8 @@ func TestRecordProvisionedSettings_RecordsNothingItCantVouchFor(t *testing.T) {
 		if err := os.Symlink(target, p); err != nil {
 			t.Fatal(err)
 		}
-		if err := RecordProvisionedSettings(inst); err != nil {
-			t.Fatalf("RecordProvisionedSettings: %v", err)
+		if err := RecordProvisionedFiles(inst); err != nil {
+			t.Fatalf("RecordProvisionedFiles: %v", err)
 		}
 		if got := provisionedEntries(t, inst, p); len(got) != 0 {
 			t.Errorf("a link was recorded: %+v", got)
@@ -133,8 +133,8 @@ func TestRecordProvisionedSettings_RecordsNothingItCantVouchFor(t *testing.T) {
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := RecordProvisionedSettings(inst); err != nil {
-			t.Fatalf("RecordProvisionedSettings: %v", err)
+		if err := RecordProvisionedFiles(inst); err != nil {
+			t.Fatalf("RecordProvisionedFiles: %v", err)
 		}
 		if got := provisionedEntries(t, inst, p); len(got) != 0 {
 			t.Errorf("a directory was recorded: %+v", got)
@@ -142,13 +142,13 @@ func TestRecordProvisionedSettings_RecordsNothingItCantVouchFor(t *testing.T) {
 	})
 	t.Run("over the cap", func(t *testing.T) {
 		inst := provisionedInstance(t)
-		big := make([]byte, maxProvisionedSettingsBytes+1)
+		big := make([]byte, maxProvisionedFileBytes+1)
 		for i := range big {
 			big[i] = ' '
 		}
 		p := writeProvisionedSettings(t, inst, string(big))
-		if err := RecordProvisionedSettings(inst); err != nil {
-			t.Fatalf("RecordProvisionedSettings: %v", err)
+		if err := RecordProvisionedFiles(inst); err != nil {
+			t.Fatalf("RecordProvisionedFiles: %v", err)
 		}
 		if got := provisionedEntries(t, inst, p); len(got) != 0 {
 			t.Errorf("a file over the cap was recorded: %+v", got)
@@ -157,8 +157,8 @@ func TestRecordProvisionedSettings_RecordsNothingItCantVouchFor(t *testing.T) {
 	t.Run("no state", func(t *testing.T) {
 		inst := t.TempDir()
 		writeProvisionedSettings(t, inst, provisionedTestSettings)
-		if err := RecordProvisionedSettings(inst); err != nil {
-			t.Fatalf("RecordProvisionedSettings: %v", err)
+		if err := RecordProvisionedFiles(inst); err != nil {
+			t.Fatalf("RecordProvisionedFiles: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(inst, ".niwa")); !os.IsNotExist(err) {
 			t.Errorf("an instance with no state got a state written (stat err %v)", err)

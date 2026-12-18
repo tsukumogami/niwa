@@ -291,6 +291,14 @@ func hasReviewDraft(rec watch.StagedRecord) bool {
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
 }
 
+// reviewDraftFile reports whether the review's draft path in its instance
+// is a regular file, not a link, whatever it holds. The path is built from
+// the checked instance path, not read from the record.
+func reviewDraftFile(rec watch.StagedRecord) bool {
+	fi, err := os.Lstat(filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath))
+	return err == nil && fi.Mode().IsRegular()
+}
+
 // discarder runs discard's per-record steps for one command.
 type discarder struct {
 	ctx    context.Context
@@ -373,7 +381,25 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	}
 	// A person asked for this removal, so a review instance's pull-request
 	// clone is left out of the rule as niwa destroy leaves it out.
-	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard") {
+	//
+	// The review's draft is the review flow's output, at the one path niwa
+	// names in the review's prompt. The person asked to discard the review,
+	// the list above names a draft that holds anything, and the line below
+	// names the draft once it is removed, with --yes too. So a regular file
+	// at that path goes with the instance. A link there, or anything else
+	// that isn't a regular file, is judged like any other file and keeps the
+	// instance. A document session has no review draft, so its record never
+	// names one. An empty draft goes too: the list doesn't name it, but it
+	// holds nothing to lose.
+	var discarded []string
+	draft := !rec.IsDocument() && reviewDraftFile(rec)
+	if draft {
+		discarded = []string{watch.DefaultDraftRelPath}
+	}
+	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard", discarded) {
+		if draft {
+			fmt.Fprintf(d.out, "niwa watch: removed review draft %s with the instance of %s (handle %s)\n", watch.DefaultDraftRelPath, stagedLabel(rec), row.handle)
+		}
 		reapDiscardedReview(d.onReap, d.root, rec)
 	}
 	if handles, err := watch.ListStagedHandles(d.root); err != nil || slices.Contains(handles, row.handle) {
