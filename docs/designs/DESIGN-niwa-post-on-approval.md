@@ -521,7 +521,7 @@ wherever one is open. The routes, and how each is detected:
   A forge-token variable is any name that, split on `_`, has a word `GH`
   or `GITHUB` and a word `TOKEN`, `PAT` or `KEY` (so `GH_TOKEN`, `GITHUB_TOKEN`,
   `GITHUB_PERSONAL_ACCESS_TOKEN`, the Enterprise names and the like, but
-  not `LIGHTHOUSE_KEY`), and
+  not `LIGHTHOUSE_KEY`; matched without regard to case), and
   any variable whose value starts with a GitHub token prefix (`ghp_`,
   `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`). Values are compared in
   memory and dropped; only the variable name and the process's command
@@ -531,7 +531,8 @@ wherever one is open. The routes, and how each is detected:
   on its files) is ignored: it holds nothing any more. Only a live process
   whose environment niwa can't read for another reason counts as an
   exposure, so the check fails closed, and the refusal names the process
-  with the fix "restart it from a shell that doesn't export a token". `send`
+  with the fix "restart it from a shell that doesn't export a token, or
+  stop it while posting". `send`
   makes itself non-dumpable (`PR_SET_DUMPABLE` 0) before it resolves the
   token, so neither its memory nor its environment is readable through
   `/proc` or ptrace. The config scan follows git's `include.path` targets
@@ -569,11 +570,22 @@ wherever one is open. The routes, and how each is detected:
   stanza's own sandbox settings, Bash as its only tool and a fixed probe
   script niwa ships, which tries both sockets and writes what happened to
   a file in a fresh temporary directory; niwa reads that file and removes
-  the directory. The cache, `~/.niwa/watch/socket-probe.json`, written only
-  by niwa, holds the version key (from `claude --version` and the sandbox
-  settings the launch document pins), the outcome and its time. A new
+  the directory. The directory has an unpredictable name, mode 0700, and
+  lies outside every review stanza's write allowance, so a concurrent
+  review session can't plant a result; a missing, malformed or late result
+  is not a pass. The script records a refused connection and an absent
+  socket separately. An absent socket holds nothing to reach, so it
+  doesn't fail the probe, but which sockets were present is part of the
+  version key: when one appears later (a keyring daemon starts), the key
+  changes, `send` sees the check as stale, and the next launch probes
+  again. The cache, `~/.niwa/watch/socket-probe.json`, written only
+  by niwa, holds the version key (from `claude --version`, the sandbox
+  settings the launch document pins and which of the probed sockets
+  exist), the outcome and its time. A new
   Claude Code or sandbox setting changes the key, so the next launch
-  probes again. A probe that hasn't passed, can't run or times out is an
+  probes again. Only a pass is cached; a failure is probed again at the
+  next launch. The probe has a 60-second limit. A probe that hasn't
+  passed, can't run or times out is an
   exposure, and so is any platform but Linux until the Keychain has its
   own probe (#1205). Since every post depends on it, the probe's first
   run after an upgrade adds one short headless launch to that review's
@@ -608,8 +620,9 @@ refusal echoes a matched value or a line's content.
 - the latest fence check is stale: missing, older than the session's
   latest launch, or taken under a different Claude Code or sandbox version
   than the one now installed. `send` computes that version key the same
-  way the socket probe's cache does, from `claude --version` and the
-  sandbox settings the launch document pins, and compares it with the key
+  way the socket probe's cache does, from `claude --version`, the
+  sandbox settings the launch document pins and which probed sockets
+  exist now, and compares it with the key
   stamped on the check.
 
 **What the person sees and how they fix it.** The refusal lists each
@@ -650,8 +663,11 @@ pointing to the guide section below.
 
 #### Getting a host ready to post
 
-This is the section the posting guide carries and every
-`fence-unavailable` refusal points to. On a typical host:
+This is the section the posting guide
+(`docs/guides/watch-review-posting.md`) carries and every
+`fence-unavailable` refusal points to. It covers the exposures a typical
+host has; every other route's fix is in the refusal's own list above. On
+a typical host:
 
 - Posting always refuses while `GH_TOKEN` or `GITHUB_TOKEN` is exported
   anywhere the user's processes inherit it, or while gh keeps its token
@@ -684,8 +700,9 @@ This is the section the posting guide carries and every
   so the exposure check is needed anyway. Requiring it adds setup per owner, expiry
   failures and organisation token policies, and bunki can't take a pasted
   token without carrying it. A token file under `~/.niwa/` wouldn't change
-  that: review sessions can read it, so the exposure check would count it
-  as an exposure and refuse like any other.
+  that: keeping it from review sessions would need a read deny on the
+  person's credential, which the owner declined, so `send` keeps no secret
+  on disk and reads a token only from gh's keyring.
 - **A helper running as another OS user.** Rejected for now: it needs root
   to set up, against tsuku's no-sudo install, it hides only the posting
   token, and same-user agents could still call it. It's the upgrade path
@@ -1144,11 +1161,12 @@ niwa's `posts/` store and pin the stanza. Each launch (fresh stage,
 continuation, wake) runs the exposure check from Decision 3: every
 user process's environment and the settings `env`, the known config
 files, gh's store, git's credential files, the helpers configured for
-github.com and the socket probe. Each run appends a
+github.com, and the socket probe's cached outcome (probing first on a
+cache miss). Each run appends a
 stamped fence check, with the exposures it found, to the staged record;
 `send` reads it (Phase 3), and `review open` shows the "posting
 unavailable on this host" line with each fix. Nothing here hides a
-credential: review sessions read what they read today. The
+credential: review sessions read what they read today, niwa's own stores aside. The
 `review-drafts/` deny already shipped with the store in Phase 1.
 
 Deliverables:
@@ -1164,6 +1182,9 @@ Deliverables:
   `~/.niwa/watch/socket-probe.json`
 - the stamped fence check, its staleness key, and the exposure list in
   `niwa.watch.review/v1`
+- the posting guide, `docs/guides/watch-review-posting.md`, with its
+  "Getting a host ready to post" section, which `review open` and the
+  refusal point to from this phase on
 - tests that plant each exposure in a temp HOME and assert it is found,
   named with its fix, and never printed by value
 
@@ -1332,12 +1353,16 @@ These remain and are stated in the guide that ships with posting:
   `.mcp.json` outside the instance) is not found, and the session can read
   it and the post goes ahead. Within the checked routes, an old 40-hex
   token has no prefix, so only a matching variable name catches it in an
-  environment and nothing catches it in a scanned file; and a variable a
+  environment (one with `_`-separated GH or GITHUB and TOKEN, PAT or KEY
+  words, so not `GHTOKEN`) and nothing catches it in a scanned file; an
+  MCP server's stored token is found by its prefix only; and a variable a
   process sets after it starts doesn't show in `/proc/<pid>/environ`. The outgoing-text prefix refusal still stops a
   GitHub token pasted as is, not an encoded one. So "a session that could
   read a forge credential never posts" holds for the routes niwa checks,
   not for every file in HOME.
 - **Platforms.** The claim holds on Linux with the socket probe passed.
+  The probe proves the sandbox of its own launch, made with the same
+  settings as review launches, not each review launch separately.
   Other platforms don't post until the Keychain has its own probe.
 
 ### Data exposure
