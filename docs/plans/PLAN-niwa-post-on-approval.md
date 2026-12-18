@@ -117,7 +117,7 @@ Which build can call create-review, step by step:
 | 1 to 7 | none | - |
 | 8, 9 | test-tag build in tests only | the functional tests' fake forge |
 | 10 | the release candidate, posting tag | real GitHub, throwaway repository, inside the VM |
-| 11 | a hand-started `_test.go` live test under the test tag, after step 10 passed | real GitHub: a throwaway repository and a throwaway account's token |
+| 11 | a hand-started `_test.go` live test under the test tag, after step 10 passed | real GitHub: a throwaway repository the check creates and deletes, under a throwaway account; no other repository |
 | 12 | the release build, posting tag | a person's pull requests |
 
 Nothing calls a real forge before the hostile run in step 10. The settle
@@ -939,15 +939,28 @@ posting can be switched on.
 **Acceptance Criteria**:
 
 - [ ] A hand-started live test, opted in by a variable outside the
-  `NIWA_` namespace and skipped otherwise, runs against a throwaway
-  repository with a throwaway account's token, and answers three
-  questions with evidence: whether a create whose line comment doesn't
+  `NIWA_` namespace and skipped otherwise, runs with a throwaway
+  account's token against the repository it creates (below), and answers
+  three questions with evidence: whether a create whose line comment doesn't
   resolve at `commit_id` fails whole with a 422 and publishes nothing; how
   soon a created review is listed; and whether an existing pending review
   makes a create fail.
-- [ ] The test never runs `niwa watch review send`, never reads a
-  person's gh store, and leaves no review it created on the throwaway
-  pull request. It calls the GitHub client directly with the base URL
+- [ ] The check is non-hostile: it plants no canary, runs no contained
+  session, and only creates the reviews its three questions need.
+- [ ] The test creates its own throwaway repository under the throwaway
+  account at the start, with a name it generates and records, plus the
+  branch and pull request it needs there, and deletes that repository
+  when it finishes. Apart from the create call itself, every API call it
+  makes names that repository; it never reads, writes or lists any other
+  repository, real or existing, and refuses to start if the generated
+  name already exists.
+- [ ] The delete runs on every exit path: a passing run, a failed
+  assertion, a panic, an API error mid-run and an interrupt (a deferred
+  cleanup plus `t.Cleanup`, and a signal handler for an interrupt). When
+  the delete itself fails, the test fails, prints the repository name and
+  the one command that removes it, and exits non-zero.
+- [ ] The test never runs `niwa watch review send` and never reads a
+  person's gh store. It calls the GitHub client directly with the base URL
   `https://api.github.com` passed in by the test, from a `_test.go` file
   built only under the test tag, so no niwa binary gains a real-forge call
   from this step.
@@ -973,8 +986,14 @@ posting can be switched on.
 - [ ] Recovery's wait before it lists reviews is set from the measured
   listing delay.
 
-**Check**: Run the live test by hand with the throwaway repository and
-token, read its three answers in the output, and attach them to #1204. Run
+**Check**: Run the live test by hand with the throwaway account's token,
+read its three answers in the output, and attach them to #1204. List the
+throwaway account's repositories after the run and see none left. Run it
+once more with a forced failure part way (an injected assertion failure
+after the repository exists) and see the repository deleted and the test
+failing. Run it with the delete made to fail (a token without delete
+scope on a second throwaway account) and see the name and the removal
+command printed and a non-zero exit; remove that repository by hand. Run
 `go test ./...` with the live variable unset and see the test skipped.
 Run `make test-functional` and see the measured-behaviour scenario and
 steps 8 and 9's scenarios pass.
