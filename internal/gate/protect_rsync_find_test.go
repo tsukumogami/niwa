@@ -61,14 +61,14 @@ func TestProtectedWriteRsyncFind(t *testing.T) {
 		{"find .. -name authority.json -delete", repo},
 		{"find -L .niwa -delete", inst},
 		// find -exec and -execdir running a removal or a write.
-		{"find .niwa/authority.json -exec rm {} \\;",inst},
+		{"find .niwa/authority.json -exec rm {} \\;", inst},
 		{"find .niwa-lineage -exec rm -f {} +", root},
-		{"find .niwa -execdir rm -rf {} \\;",inst},
+		{"find .niwa -execdir rm -rf {} \\;", inst},
 		{"find .. -name '*.json' -exec rm {} +", repo},
-		{"find .niwa -name authority.json -exec cp payload.json {} \\;",inst},
-		{"find " + entry + " -exec truncate -s 0 {} \\;",root},
-		{"find .niwa -ok rm {} \\;",inst},
-		{"find .niwa -okdir rm {} \\;",inst},
+		{"find .niwa -name authority.json -exec cp payload.json {} \\;", inst},
+		{"find " + entry + " -exec truncate -s 0 {} \\;", root},
+		{"find .niwa -ok rm {} \\;", inst},
+		{"find .niwa -okdir rm {} \\;", inst},
 	} {
 		ops := gateWrites(tc.cmd, tc.dir, env)
 		if len(ops) == 0 {
@@ -92,7 +92,7 @@ func TestProtectedWriteRsyncFind(t *testing.T) {
 		{"rsync -a src/ dst/", repo},
 		{"rsync -av ../.niwa/ host:backup/", repo},
 		{"find .niwa -name authority.json", inst},
-		{"find .niwa -exec cat {} \\;",inst},
+		{"find .niwa -exec cat {} \\;", inst},
 		{"find .niwa -type f -print", inst},
 		{"find . -name '*.tmp' -delete", repo},
 		{"find . -name '*.tmp' -exec rm {} +", repo},

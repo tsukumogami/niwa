@@ -1390,6 +1390,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.sed(rest, argvW, sc, nameVia)
 	case execSlotPrograms[base] != "":
 		c.execSlots(execSlotPrograms[base], rest, sc, depth, nameVia)
+		if execSlotPrograms[base] == "rsync" {
+			c.rsyncWrites(rest, sc, nameVia)
+		}
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
 		// Decided by command rules on Commands.
 	case packageRunners[base]:
@@ -2173,8 +2176,16 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		c.dispatch(cmd, nil, sc, depth, via, &stdin{literal: false})
 	case "find":
+		// -delete, and an -exec, -execdir, -ok or -okdir running a
+		// command that removes or writes, act on what find matches, which
+		// is anywhere under the paths it searches: those paths are write
+		// targets. A match's own name is only known at run time.
+		writes := false
 		for i := 0; i < len(rest); i++ {
 			v := rest[i].val
+			if v == "-delete" && rest[i].literal {
+				writes = true
+			}
 			if v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir" {
 				j := i + 1
 				var cmd []arg
@@ -2189,12 +2200,20 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					}
 				}
 				if len(cmd) > 0 {
+					if findExecWrites(cmd) {
+						writes = true
+					}
 					c.dispatch(cmd, nil, sc, depth, via, nil)
 				}
 				i = j
 			}
-			// -delete, -fprint, -fprintf and -fls write the files find
-			// matches: not literal targets.
+		}
+		if writes {
+			for _, p := range findPaths(rest) {
+				if p.literal {
+					c.addWrite(p.val, sc, via)
+				}
+			}
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -2242,6 +2261,129 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
 	}
+}
+
+// findPaths returns the paths find searches: the words after its leading
+// options (-H, -L, -P, BSD's -E, -X, -s, -x and -d, GNU's -D <debug> and
+// -O<level>, and BSD's -f <path>, which names one) up to the first word of
+// its expression, a word starting with - or (, ! or ,. With none, find
+// searches the current directory.
+func findPaths(rest []arg) []arg {
+	var paths []arg
+	i := 0
+leading:
+	for ; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			break
+		}
+		switch v := a.val; {
+		case v == "-H" || v == "-L" || v == "-P" || v == "-E" || v == "-X" || v == "-s" || v == "-x" || v == "-d" || strings.HasPrefix(v, "-O"):
+		case v == "-D" && i+1 < len(rest):
+			i++
+		case v == "-f" && i+1 < len(rest):
+			i++
+			paths = append(paths, rest[i])
+		case v == "--":
+			i++
+			break leading
+		default:
+			break leading
+		}
+	}
+	for ; i < len(rest); i++ {
+		a := rest[i]
+		if a.literal && (strings.HasPrefix(a.val, "-") || a.val == "(" || a.val == "!" || a.val == ",") {
+			break
+		}
+		paths = append(paths, a)
+	}
+	if len(paths) == 0 {
+		paths = []arg{{val: ".", literal: true}}
+	}
+	return paths
+}
+
+// findExecWrites reports whether a find -exec (or -execdir, -ok, -okdir)
+// command removes or writes the files it is given: a write-capable command
+// (writers), or a sed editing in place.
+func findExecWrites(cmd []arg) bool {
+	if len(cmd) == 0 || !cmd[0].literal {
+		return false
+	}
+	base := foldName(path.Base(cmd[0].val))
+	if name, ok := gnuWriterNames[base]; ok {
+		base = name
+	}
+	if writers[base] {
+		return true
+	}
+	if base == "sed" || base == "gsed" {
+		for _, a := range cmd[1:] {
+			if a.literal && (strings.HasPrefix(a.val, "-i") || strings.HasPrefix(a.val, "--in-place")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rsyncValue are rsync's options that take the next word as their value.
+var rsyncValue = opts("-e", "--rsh", "--rsync-path", "-f", "--filter", "--exclude", "--include",
+	"--exclude-from", "--include-from", "--files-from", "-T", "--temp-dir", "--partial-dir",
+	"--backup-dir", "--suffix", "--chmod", "--chown", "-B", "--block-size", "--bwlimit",
+	"--log-file", "--log-file-format", "--password-file", "-M", "--remote-option",
+	"--compare-dest", "--copy-dest", "--link-dest", "--timeout", "--contimeout", "--port",
+	"--address", "--sockopts", "--out-format", "--max-size", "--min-size", "--max-delete",
+	"--modify-window", "--iconv", "--compress-level", "--compress-choice", "--zc",
+	"--checksum-choice", "--cc", "--skip-compress", "--usermap", "--groupmap", "--info",
+	"--debug", "--protocol", "--outbuf", "--stop-after", "--stop-at", "--write-batch",
+	"--read-batch", "--only-write-batch", "--early-input", "--max-alloc", "--checksum-seed")
+
+// rsyncWrites records rsync's write targets: its last positional argument,
+// which it writes whether it names a file or a directory, and, with
+// --remove-source-files, the sources it deletes once copied. A remote path
+// (host:path, rsync://) is another machine's, and isn't one.
+func (c *classifier) rsyncWrites(rest []arg, sc *scope, via string) {
+	var operands []arg
+	removeSources, options := false, true
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if options && a.literal && a.val == "--" {
+			options = false
+			continue
+		}
+		if options && a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" {
+			if a.val == "--remove-source-files" || a.val == "--remove-sent-files" {
+				removeSources = true
+			}
+			if rsyncValue[a.val] {
+				i++
+			}
+			continue
+		}
+		operands = append(operands, a)
+	}
+	if len(operands) < 2 {
+		// One operand lists it; rsync writes nothing.
+		return
+	}
+	last := len(operands) - 1
+	for k, o := range operands {
+		if (k == last || removeSources) && o.literal && !rsyncRemote(o.val) {
+			c.addWrite(o.val, sc, via)
+		}
+	}
+}
+
+// rsyncRemote reports an rsync path on another machine: rsync:// or a
+// colon before any slash (host:path, host::module).
+func rsyncRemote(p string) bool {
+	if strings.HasPrefix(p, "rsync://") {
+		return true
+	}
+	i := strings.IndexByte(p, ':')
+	return i >= 0 && !strings.Contains(p[:i], "/")
 }
 
 // remote reads the words a command runs on another machine or in a
