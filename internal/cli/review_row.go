@@ -227,7 +227,9 @@ func stagedReviewRecords(root string) []watch.StagedRecord {
 }
 
 // reviewSessionRow is the niwa sessions row of one staged review, built from
-// its record and a look at its draft file.
+// its record and a look at its draft file. Its agent is observedAgent: niwa
+// watch reads a review's liveness from that agent's job state, the same read
+// the session watcher makes, so the row names the agent that read is for.
 func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessionListRow {
 	row := sessionListRow{
 		Exists:       sessionExistsUnknown,
@@ -238,7 +240,7 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 		row.Session.SessionID = rec.SessionID
 		row.Exists = sessionExists(workspace.SessionMapping{
 			SessionID:    rec.SessionID,
-			Agent:        watchReviewAgent,
+			Agent:        observedAgent,
 			InstancePath: rec.InstancePath,
 		}, now)
 	}
@@ -260,7 +262,7 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 	if cleaned, ok := clidoc.Clean(root); ok {
 		row.Session.WorkspaceRoot = cleaned
 	}
-	row.Session.Agent = watchReviewAgent
+	row.Session.Agent = observedAgent
 	row.Mode = &clidoc.ModeFact{Value: watch.RecordMode(rec), SetBy: watch.RecordModeSetBy(rec)}
 
 	review := &clidoc.Review{
