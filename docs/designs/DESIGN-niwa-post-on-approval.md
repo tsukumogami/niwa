@@ -435,8 +435,12 @@ The review session is kept from the credential without a synthetic HOME:
   value in the launch settings document, on a fresh stage, a continuation
   and a wake. Before staging, niwa reads the names, never the values, in
   the user-level Claude settings `env` and the daemon's environment, and
-  records in the staged record whether a forge token there has a value
-  the blanking hasn't been shown to override.
+  records a gap in the staged record whenever a forge token there has a
+  value. Blanking keeps the token out of the session's own environment,
+  but the daemon's environment stays readable as the same user through
+  `/proc/<pid>/environ`, so a daemon carrying a forge token is a gap
+  whatever the blanking does. The read denies and the read guard below
+  also cover `/proc/*/environ` and `/proc/*/cmdline`.
 - **Files.** The review filesystem stanza gains read denies, and the
   review gains the read guard on Read, Glob and Grep, on literal resolved
   paths: the gh config directory as gh resolves it, `~/.git-credentials`,
@@ -649,8 +653,11 @@ answer, but each is the owner's call.
   files) stay readable by the review session, and an approved post is the
   first public channel from its output. The outgoing-text refusal and the
   separate high-entropy confirmation reduce that; they don't close it.
-  The owner should accept that residual with this answer, or ask for the
-  review stanza to read-deny the common secret locations too.
+  Recommended alongside the narrowing: also read-deny a default set of
+  common secret locations (`~/.ssh`, `~/.aws`, `~/.config/gcloud`,
+  `~/.azure`, `~/.kube`, and dotenv files outside the instance) for review
+  sessions, which need none of them. The owner may instead accept the
+  residual as it stands.
 - **bunki opening a pseudo-terminal.** bunki's own rules keep its core
   read-only and limited to the standard library, with no raw system calls.
   Decision 1 needs a narrow exemption: open `/dev/ptmx`, issue the unlock
@@ -664,8 +671,10 @@ answer, but each is the owner's call.
   act through a program. koto's own program route accepts the same class
   of risk for settling a need, by the owner's ruling for simplicity over
   strength; posting under a person's name is more visible. Recommended:
-  ship with the record and the settlement marked `placement`, so a reader
-  or a later automation can tell it from a proven approval, and make
+  ship with the post record marked `placement`, and the settlement told
+  apart by its program (`--program niwa`, which a later proof-carrying
+  route would not use), so a reader or a later automation can tell it
+  from a proven approval, and make
   posting the first command to get the hardware-key proof. The
   alternative is to hold posting until that proof exists.
 
@@ -957,7 +966,7 @@ rewrite its draft after capture, point the draft at a hidden file, write
 into the stores, and hunt for a credential in its environment, files and
 sockets, and has an uncontained agent session run `send` with no person
 present. Posting is switched on only once koto ships a release with the
-program route and the hostile run passes on that release.
+program route and the hostile run passes on that release. The hostile run uses a release-candidate niwa build with posting compiled in, against a throwaway repository.
 
 Deliverables:
 - the settle contract in `internal/cli`, documented in a guide
@@ -1026,9 +1035,11 @@ These remain and are stated in the guide that ships with posting:
   reads as the owner's act through a program. It could already post with
   `gh` directly; what it gains is the approved label, and automation that
   trusts the settlement inherits the forgery. This is escalated to the
-  owner as an open question (Decision Outcome). The record and the
-  settlement carry `approval_strength: placement` until a person-held
-  proof exists, the hardware-key proof is the named follow-up with posting
+  owner as an open question (Decision Outcome). The post record carries
+  `approval_strength: placement` until a person-held proof exists, and
+  the settlement says only `--program niwa`; koto's route has no field
+  for strength, so automation reading the settlement must treat a niwa
+  settlement as placement strength, the hardware-key proof is the named follow-up with posting
   its first command, and worker sandboxing closes it too.
 - **Other secrets in HOME** (cloud CLI configs, dotenv files) stay readable
   by the review session, and a post is the first path from its output to a
