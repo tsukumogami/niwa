@@ -193,7 +193,7 @@ func isGateCall(fun ast.Expr) bool {
 }
 
 // isRemovalCall reports whether fun is destroyInstanceFunc,
-// removeTombstoneFunc (the reap's removal of a unit through its tombstone),
+// removeInstanceFunc (the reap's removal of a unit through its tombstone),
 // worktree.DestroySession, or one of the workspace removals they and niwa
 // destroy reach: workspace.DestroyInstance and workspace.DestroyWorkspace.
 // teardownStagedRecord counts too: it destroys a staged review's instance
@@ -201,7 +201,7 @@ func isGateCall(fun ast.Expr) bool {
 func isRemovalCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "destroyInstanceFunc" || f.Name == "removeTombstoneFunc" || f.Name == "teardownStagedRecord"
+		return f.Name == "destroyInstanceFunc" || f.Name == "removeInstanceFunc" || f.Name == "teardownStagedRecord"
 	case *ast.SelectorExpr:
 		pkg, ok := f.X.(*ast.Ident)
 		if !ok {

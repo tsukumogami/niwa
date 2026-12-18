@@ -203,11 +203,10 @@ func DestroyInstance(workspaceRoot, dir string, opts ...DestroyOption) error {
 }
 
 // DestroyPlan is a destroy checked and resolved while the instance is still
-// at its own path, so the directory removal can run after the instance was
-// renamed to a tombstone. The plugin-record prune and the Claude trust
-// withdrawal key on the instance's original path: the records and grants
-// name it, so on the tombstone's path both would match nothing. Every trust
-// key that needs the path to exist is resolved here, before the rename.
+// whole, before the first deletion. The plugin-record prune and the Claude
+// trust withdrawal key on the instance's path: the records and grants name
+// it. Every trust key that needs the path to exist is resolved here, before
+// anything is removed.
 type DestroyPlan struct {
 	root  string
 	dir   string
@@ -249,8 +248,8 @@ func (p *DestroyPlan) Root() string { return p.root }
 
 // Remove prunes the plugin records and withdraws the trust grants the plan
 // resolved for the instance's original path, then removes the directory at
-// at: the instance's own path, or the tombstone it was renamed to. at must
-// be a real directory directly under the workspace root, still holding an
+// at: the instance's own path, which is the only path the pass passes now.
+// at must be a real directory directly under the workspace root, still holding an
 // instance, and the same directory the plan checked (the same device and
 // inode); anything else is refused and nothing is deleted.
 func (p *DestroyPlan) Remove(at string) error {

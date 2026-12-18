@@ -508,8 +508,8 @@ func TestRemovalReap_AStopMidCloneIsFinishedByTheNextPass(t *testing.T) {
 	installFakeClaudeSessions(t, &fakeClaudeSessions{rows: []claudeSessionRow{unrelatedRow()}})
 	locked := false
 	realRemoval(t)
-	inner := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+	inner := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		if !locked {
 			locked = true
 			lockedDirIn(t, filepath.Join(f.clone, ".git"))

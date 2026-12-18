@@ -21,7 +21,7 @@ import (
 // dispatch line, reap's counts and the next pass's order read it back
 // through removal.ReadUnit, so they read nothing else and nothing off the
 // machine. The record is written only after the unit's take is over, so
-// the rule's own re-read and tombstone check never see it change.
+// the rule's own re-read and the check after the flip never see it change.
 
 // Bounds on what one record stores from a verdict, so it stays well under
 // the record cap: the first keeping checks in rule order, and the first

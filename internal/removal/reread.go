@@ -18,30 +18,29 @@ import (
 	"github.com/tsukumogami/niwa/internal/testhook"
 )
 
-// The re-read before removal and the check on the tombstone.
+// The re-read before removal and the check after the flip.
 //
 // The rule's verdict is read once, early in a pass, and a unit is removed
 // seconds later: after the gate, the reads of each worktree inside the
-// instance, the rename to its tombstone and the checks there. A writer that
-// arrives in between could change a repository or a record and have that
-// change deleted unseen. So after the gate allows a removal the pass reads
-// every repository the walk found again (a fresh configuration check, git
-// status, the index flags and a prunable worktree's staged entries),
-// compares that with what the rule read, and records a snapshot of each
-// repository's refs, HEADs and stashes and a hash of every record under
-// .niwa. On the tombstone it takes the same snapshot again, reading each
-// worktree by explicit --git-dir and --work-tree on its tombstone paths, and
-// compares the two. Any difference keeps the unit, and nothing is removed
-// before that check has passed. The on-reap command runs last, once the
-// tombstone is gone.
+// instance, the flip of the instance's marker to removing and the checks
+// after it. A writer that arrives in between could change a repository or a
+// record and have that change deleted unseen. So after the gate allows a
+// removal the pass reads every repository the walk found again (a fresh
+// configuration check, git status, the index flags and a prunable
+// worktree's staged entries), compares that with what the rule read, and
+// records a snapshot of each repository's refs, HEADs and stashes and a hash
+// of every record under .niwa. After the flip it takes the same snapshot
+// again, with the marker's own change to instance.json left out of the hash,
+// and compares the two. Any difference keeps the unit and puts the marker
+// back, and nothing is removed before that check has passed. The on-reap
+// command runs last, once the instance is gone.
 //
 // Every entry is keyed by its path relative to the instance root, or
-// "job:"-prefixed in the job directory, so the same repository read under
-// <root>/<instance> and under the tombstone compares as one. Every git call
-// goes through gitCommand.
+// "job:"-prefixed in the job directory. Every git call goes through
+// gitCommand.
 
 // RepoRead is one repository the walk found and what the rule read in it,
-// carried on the verdict so the re-read and the tombstone check read the
+// carried on the verdict so the re-read and the check after the flip read the
 // same repositories without a second walk.
 type RepoRead struct {
 	// Rel names the repository: its work tree, or its git directory when
@@ -57,9 +56,9 @@ type RepoRead struct {
 	inInstance bool
 	linked     bool
 	prunable   bool
-	// wtInfo and gitInfo are what the walk saw at its directories; a rename
-	// keeps both, so a read on the tombstone checks the directories are
-	// still the ones the walk found.
+	// wtInfo and gitInfo are what the walk saw at its directories; the
+	// check after the flip compares them, so it reads the directories the
+	// walk found.
 	wtInfo, gitInfo fs.FileInfo
 
 	// read is true when every read below ran without an error: a
@@ -124,7 +123,7 @@ const maxRecordEntries = 4096
 
 // TakeSnapshot reads the unit the verdict v describes, with the instance
 // that was at instancePath when the rule ran now found at at: the instance's
-// own path for the re-read, or its tombstone. Each repository in v.Repos
+// own path for the re-read and for the check after the flip. Each repository in v.Repos
 // whose Rel is in skip is left out; the worktrees a pass removes in between
 // are named there. Repositories in the job directory are read where they
 // are.
@@ -136,59 +135,25 @@ const maxRecordEntries = 4096
 // every ref for-each-ref lists, each worktree's HEAD from git worktree list
 // and the stash list. It hashes every record under .niwa at at.
 func (e *Env) TakeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {
-	return e.takeSnapshot(ctx, v, instancePath, at, skip, nil)
+	return e.takeSnapshot(ctx, v, instancePath, at, skip)
 }
 
-// TakeMovedSnapshot is TakeSnapshot on the instance renamed from
-// instancePath to at, its tombstone, for a pass that read each linked
-// worktree in checked (by its Rel) on the instance's own path right before
-// the rename. Every git call already names its directories by an explicit
-// --git-dir and --work-tree, so a worktree in checked is read at its
-// tombstone paths like any other repository: its HEAD, refs, status, index
-// and stashes. The one finding the rename itself makes, git listing the
-// worktree as prunable because its admin directory names the old path of
-// its work tree, is accepted for the worktrees in checked and for no other;
-// a linked worktree not in checked counts as changed, as in TakeSnapshot.
-func (e *Env) TakeMovedSnapshot(ctx context.Context, v Verdict, instancePath, at string, checked []string) Snapshot {
-	return e.takeSnapshot(ctx, v, instancePath, at, nil, checked)
-}
-
-// takeSnapshot is TakeSnapshot and TakeMovedSnapshot.
-func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip, checked []string) Snapshot {
+// takeSnapshot is TakeSnapshot.
+func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at string, skip []string) Snapshot {
 	s := Snapshot{repos: map[string]*repoState{}}
 	skipped := map[string]bool{}
 	for _, rel := range skip {
 		skipped[rel] = true
 	}
-	read := map[string]bool{}
-	for _, rel := range checked {
-		read[rel] = true
-	}
 	lab := newSnapshotLabeler(v, instancePath, at)
-	moved := filepath.Clean(instancePath) != filepath.Clean(at)
 	for _, r := range v.Repos {
 		if skipped[r.Rel] {
-			continue
-		}
-		if moved && r.inInstance && r.linked && !r.prunable && !read[r.Rel] {
-			// A linked worktree's .git file names its admin directory by
-			// absolute path, which the rename moved. A worktree the pass
-			// didn't read right before the rename can't be told apart from
-			// one that changed, so it counts as changed.
-			s.failed = append(s.failed, r.Rel+": a linked worktree names its admin directory by a path the rename moved")
 			continue
 		}
 		st, err := e.readRepoState(ctx, r, instancePath, at, lab)
 		if err != nil {
 			s.failed = append(s.failed, r.Rel+": "+err.Error())
 			continue
-		}
-		if moved {
-			for rel := range read {
-				if val, ok := st.worktrees[rel]; ok {
-					st.worktrees[rel] = withoutMovedPath(val)
-				}
-			}
 		}
 		s.repos[r.Rel] = st
 	}
@@ -199,21 +164,6 @@ func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at stri
 		s.records = records
 	}
 	return s
-}
-
-// withoutMovedPath drops the prunable field from one worktree's record in a
-// git worktree list read on a tombstone: git marks a worktree prunable when
-// its admin directory names a work tree that isn't there, which is what the
-// rename does to every linked worktree inside the instance.
-func withoutMovedPath(record string) string {
-	var kept []string
-	for _, field := range strings.Split(record, "; ") {
-		if field == "prunable" || strings.HasPrefix(field, "prunable ") {
-			continue
-		}
-		kept = append(kept, field)
-	}
-	return strings.Join(kept, "; ")
 }
 
 // rebase moves p from under from to under to, when it sits under from.
@@ -497,7 +447,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 // lost names the repositories a caller removed in between; their entries
 // may be gone from the later snapshot, as repositories and as entries in
 // another repository's worktree listing. The pass removes nothing before
-// its check on the tombstone, so it passes none.
+// its check after the flip, so it passes none.
 func CompareSnapshots(before, after Snapshot, lost []string) []string {
 	gone := map[string]bool{}
 	for _, rel := range lost {

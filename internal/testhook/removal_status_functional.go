@@ -33,9 +33,11 @@ func RemovalBeforeStatus(stage, gitDir, workTree string) {
 }
 
 // RemovalAtTombstoneLock runs the plant command when NIWA_TEST_REMOVAL_PLANT_AT
-// names StageTombstoneLock: only in the test build. The pass calls it right
-// before it takes the shared tombstone lock, after the re-read and before the
-// rename, so a scenario can stand in for a writer that lands in that window.
+// names StageTombstoneLock: only in the test build. The name is the stage a
+// functional scenario plants a command at, kept from when the pass renamed an
+// instance to a tombstone. The pass calls it after the re-read and before the
+// flip of the marker to removing, so a scenario can stand in for a writer
+// that lands in that window.
 func RemovalAtTombstoneLock(instancePath string) {
 	cmdText := os.Getenv(removalPlantCmdEnv)
 	if cmdText == "" || os.Getenv(removalPlantAtEnv) != StageTombstoneLock {

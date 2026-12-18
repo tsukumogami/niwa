@@ -212,12 +212,12 @@ func TestDecideFirst_TheInPlaceWalkCallsNoGit(t *testing.T) {
 		return prevRm.RemoveWorktree(instance, tree, admin)
 	})
 	t.Cleanup(func() { worktreeRemover = prevRm })
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+	prev := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		end = lines()
 		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { removeInstanceFunc = prev })
 
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {

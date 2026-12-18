@@ -85,12 +85,6 @@ import (
 // destroy: the removal package's no-follow walk.
 var worktreeRemover worktree.WorktreeRemover = removal.NoFollowRemover
 
-// removeMovedWorktreeFunc removes a linked worktree inside a unit's
-// tombstone for the pass, its .git file matched against the admin directory
-// under the instance's original paths: the removal package's no-follow walk.
-// A variable so a test can watch the removals.
-var removeMovedWorktreeFunc = removal.RemoveMovedWorktree
-
 // writeRemovalRecordFunc writes a removal record in niwa's host store and
 // returns its name. A variable so a test can make the write fail.
 var writeRemovalRecordFunc = func(root string, r release.Removal) (string, error) {
@@ -167,11 +161,13 @@ func takeBackRemovalRecord(w io.Writer, root, name string) {
 	}
 }
 
-// removeTombstoneFunc removes a unit's tombstone through the destroy the
-// pass prepared on the instance's own path. A variable so a test can stand
-// in for the removal.
-var removeTombstoneFunc = func(p *workspace.DestroyPlan, tombstone string) error {
-	return p.Remove(tombstone)
+// removeInstanceFunc removes a unit's instance, in place, through the destroy
+// the pass prepared on the instance's own path: the instance's marker has
+// been flipped to removing by then, and a stop leaves a half-removed
+// instance the next pass finishes. A variable so a test can stand in for
+// the removal.
+var removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
+	return p.Remove(at)
 }
 
 // tryTombstoneLockFunc takes the workspace's tombstone lock: shared for a
@@ -589,11 +585,9 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	}
 
 	// The re-read. The unit's registered helpers are read again first and
-	// apply to the re-read's fresh process listing and to the tombstone's:
-	// read here, on the instance's own path, since its ledger can't be
-	// matched with the tombstone. A pid record that changes after this read
-	// changes the snapshot of the records under .niwa, which the tombstone
-	// check compares.
+	// apply to the re-read's fresh process listing and to the check after the
+	// flip. A pid record that changes after this read changes the snapshot of
+	// the records under .niwa, which the check after the flip compares.
 	helpers := a.unitHelpers(t.InstancePath)
 	reread, diffs, unread := a.reread(t, v, marked, helpers)
 	if len(diffs) > 0 {
@@ -763,7 +757,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 		}
 	}
 
-	if err := removeTombstoneFunc(plan, t.InstancePath); err != nil {
+	if err := removeInstanceFunc(plan, t.InstancePath); err != nil {
 		reason := "removing it failed: " + err.Error()
 		// A removal that began may have taken some of the instance with
 		// it, so its record stays; one refused before it began removed
@@ -875,8 +869,8 @@ func worktreeConfigReason(w removal.Worktree, reason string) string {
 // with the current time (the session, its job entry and both rooted-worker
 // guards; the two guards alone for a backstop unit), takes a fresh process
 // listing, and reads every repository the walk found again, comparing what
-// it reads with what the rule read. It returns the snapshot the tombstone
-// check compares with, and every difference it found. A unit on its mark must
+// it reads with what the rule read. It returns the snapshot the check after
+// the flip compares with, and every difference it found. A unit on its mark must
 // still read stopped, and its mark must still be valid. A process in the
 // fresh listing that one of helpers matches by pid and start time is the
 // unit's own helper and isn't a difference.
@@ -1220,7 +1214,7 @@ func finishLeftover(workspaceRoot, dir string, res *passResult) {
 		keep("the destroy of a half-removed directory was refused: " + err.Error())
 		return
 	}
-	if err := removeTombstoneFunc(plan, dir); err != nil {
+	if err := removeInstanceFunc(plan, dir); err != nil {
 		keep("finishing a half-removed directory failed: " + err.Error())
 	}
 }

@@ -22,12 +22,12 @@ import (
 func realRemoval(t *testing.T) *[]string {
 	t.Helper()
 	var removed []string
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+	prev := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		removed = append(removed, p.Dir())
 		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { removeInstanceFunc = prev })
 	return &removed
 }
 
@@ -165,8 +165,8 @@ func TestPassAct_LinkedWorktreeIsRemovedInPlaceAfterTheCheck(t *testing.T) {
 		}
 	})
 	var removed []string
-	prevRemove := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+	prevRemove := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		if at != f.inst {
 			t.Errorf("the removal was at %s; want the instance's own path %s", at, f.inst)
 		}
@@ -179,7 +179,7 @@ func TestPassAct_LinkedWorktreeIsRemovedInPlaceAfterTheCheck(t *testing.T) {
 		removed = append(removed, p.Dir())
 		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prevRemove })
+	t.Cleanup(func() { removeInstanceFunc = prevRemove })
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
@@ -618,14 +618,14 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 	t.Cleanup(func() { reapStderr = prevStderr })
 	var mu sync.Mutex
 	var removed []string
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, tomb string) error {
+	prev := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, tomb string) error {
 		mu.Lock()
 		removed = append(removed, p.Dir())
 		mu.Unlock()
 		return p.Remove(tomb)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { removeInstanceFunc = prev })
 
 	var wg sync.WaitGroup
 	var errs [2]error

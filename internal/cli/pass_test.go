@@ -620,11 +620,11 @@ func TestPass_KeptLineCarriesNoCredentialHelperUserinfo(t *testing.T) {
 
 func TestPass_ReclaimedAndReapingWarningLinesAreScrubbed(t *testing.T) {
 	f := newPassFixture(t)
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(*workspace.DestroyPlan, string) error {
+	prev := removeInstanceFunc
+	removeInstanceFunc = func(*workspace.DestroyPlan, string) error {
 		return errors.New("rm failed for https://user:hunter2@example.com/x \x1b[31m")
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { removeInstanceFunc = prev })
 	var err error
 	stderr := captureOSStderr(t, func() {
 		_, err = runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})

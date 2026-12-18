@@ -95,14 +95,14 @@ func stubDestroyAll(t *testing.T) *[]string {
 		destroyed = append(destroyed, path)
 		return nil
 	}
-	prevTomb := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+	prevTomb := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		destroyed = append(destroyed, p.Dir())
 		return nil
 	}
 	t.Cleanup(func() {
 		destroyInstanceFunc = prev
-		removeTombstoneFunc = prevTomb
+		removeInstanceFunc = prevTomb
 	})
 	stubProcessListing(t)
 	return &destroyed

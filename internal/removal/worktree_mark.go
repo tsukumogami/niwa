@@ -323,7 +323,7 @@ func finishMarked(rootFd int, instance, adminRel string) error {
 				if wParent != rootFd {
 					unix.Close(wParent)
 				}
-				return removeWorktreeAt(rootFd, instance, nil, nil, wtRel, adminRel, true, false)
+				return removeWorktreeAt(rootFd, instance, nil, wtRel, adminRel, true, false)
 			}
 			// No .git file: the tree's own contents were removed first and
 			// the file last, so what is left is at most an empty directory.

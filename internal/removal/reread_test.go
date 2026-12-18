@@ -216,38 +216,6 @@ func TestCompareSnapshotsNamesWhatChangedOnTheTombstone(t *testing.T) {
 	}
 }
 
-// A linked worktree inside the instance names its admin directory by
-// absolute path, which the rename moves, so until worktrees are removed
-// before the rename the check on the tombstone counts it as changed.
-func TestTombstoneSnapshotCountsALinkedWorktreeAsChanged(t *testing.T) {
-	f := newFixture(t)
-	checkoutMain(t, f)
-	gitRun(t, f.clone, "worktree", "add", "-q", filepath.Join(f.instance, "wt"), "-b", "wt-branch", "main")
-	gitRun(t, f.clone, "push", "-q", "origin", "wt-branch")
-	p := f.policy(t)
-	v := Evaluate(context.Background(), f.unit(), p)
-	if v.Kind != Reap {
-		t.Fatalf("verdict %s, checks %+v; want reap", v.Kind, v.Checks)
-	}
-	before := p.Env.TakeSnapshot(context.Background(), v, f.instance, f.instance, nil)
-	if d := before.RuleDifferences(v); len(d) != 0 {
-		t.Fatalf("re-read differences: %v", d)
-	}
-	tomb := renameToTombstone(t, f)
-	after := p.Env.TakeSnapshot(context.Background(), v, f.instance, tomb, nil)
-	d := CompareSnapshots(before, after, nil)
-	if !containsPart(d, "wt: a linked worktree names its admin directory by a path the rename moved") {
-		t.Fatalf("differences %v; want the linked worktree counted as changed", d)
-	}
-
-	// A worktree the pass removed before the rename is named as lost: its
-	// entries may be gone, and nothing else changed.
-	after = p.Env.TakeSnapshot(context.Background(), v, f.instance, tomb, []string{"wt"})
-	if d := CompareSnapshots(before, after, []string{"wt"}); containsPart(d, "wt: gone") || containsPart(d, "linked worktree") {
-		t.Fatalf("differences %v; want the lost worktree's own entries allowed to be gone", d)
-	}
-}
-
 func TestRecordHashesNoteLinksAndOtherOwners(t *testing.T) {
 	dir := t.TempDir()
 	niwa := filepath.Join(dir, ".niwa")

@@ -51,15 +51,15 @@ func TestTombstoneMapping_AMappingWrittenWhileTheUnitIsBeingRemovedIsLeftAlone(t
 	installListingFake(t, fake)
 	destroyed := realRemoval(t)
 	var written bool
-	prevRemove := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+	prevRemove := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		if !written {
 			written = true
 			mapEphemeral(t, f.root, lateOriginalSID, f.inst, true)
 		}
 		return prevRemove(p, at)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prevRemove })
+	t.Cleanup(func() { removeInstanceFunc = prevRemove })
 
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {

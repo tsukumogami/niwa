@@ -368,10 +368,8 @@ func (a *passActor) removeMarkedSessions(chosen []claudeSessionRow) *removal.Dis
 
 // recordDisagreement records d against the unit's mark and returns it with
 // its time. It runs only once the instance is back at its own path: the
-// ledger is matched with the instance there, and one read while the
-// instance is away would be dropped. A ledger that can't be written, or an
-// instance left at its tombstone, leaves the ledger as it was; the kept line
-// still names the step.
+// ledger is matched with the instance there. A ledger that can't be written
+// leaves the ledger as it was; the kept line still names the step.
 func (a *passActor) recordDisagreement(instancePath string, d removal.Disagreement) *removal.Disagreement {
 	d.At = time.Now().UTC()
 	if _, err := os.Lstat(instancePath); err == nil {
@@ -419,7 +417,7 @@ var oneUnitJobsRoot = func() (string, error) {
 // all-unit pass, for a command that names the unit itself. It reads the unit
 // as stopped and marked, or as a deleted session's, makes the same
 // launch-record check, asks the gate under step, vets each session's job
-// directory, and moves the instance to its tombstone and removes it, its
+// directory, and flips the instance to removing and removes it, its
 // worktrees first, exactly as the pass does. It has no all-unit deadline:
 // each step keeps its own bound (the gate's budget, the vet's ten seconds,
 // claude's timeouts). When lockHeld is true the caller holds the instance's
