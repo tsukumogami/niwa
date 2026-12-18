@@ -216,6 +216,13 @@ func TestLinks_NamedChildren(t *testing.T) {
 // with evidence.
 func addRecordWorker(t *testing.T, root, name, parentSource, parentID, recordParent, evidence string) string {
 	t.Helper()
+	return addRecordWorkerPlacedOn(t, root, name, parentSource, parentID, recordParent, recordParent, evidence)
+}
+
+// addRecordWorkerPlacedOn is addRecordWorker with the launch record's
+// placement naming placedOn's session rather than recordParent's.
+func addRecordWorkerPlacedOn(t *testing.T, root, name, parentSource, parentID, recordParent, placedOn, evidence string) string {
+	t.Helper()
 	session := sessionOf(name)
 	if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{SessionID: session, Origin: workspace.MappingOriginDispatch, DispatchID: dispatchOf(name)}); err != nil {
 		t.Fatal(err)
@@ -242,7 +249,7 @@ func addRecordWorker(t *testing.T, root, name, parentSource, parentID, recordPar
 		SessionID:    session,
 		Agent:        "claude",
 		InstanceName: "ws-" + name,
-		Attribution:  &attribution.Attribution{Kind: attribution.Agent, Session: sessionOf(recordParent), Evidence: evidence},
+		Attribution:  &attribution.Attribution{Kind: attribution.Agent, Session: sessionOf(placedOn), Evidence: evidence},
 	}
 	if recordParent != "" {
 		rec.RecordParentDispatch = dispatchOf(recordParent)
@@ -276,6 +283,9 @@ func TestLinks_RecordParent(t *testing.T) {
 	claimsOther := addRecordWorker(t, root, "claims-other", linksource.Handed, "someone", "manager", byRecord)
 	pre := addRecordWorker(t, root, "pre-fix", linksource.None, "", "", byRecord)
 	grandchild := addRecordWorker(t, root, "grandchild", linksource.None, "", "linked", byRecord)
+	// The record links the manager's dispatch, but its placement names
+	// another session: the two disagree, so the link isn't followed.
+	mismatched := addRecordWorkerPlacedOn(t, root, "mismatched", linksource.None, "", "manager", "someone-else", byRecord)
 
 	l, err := ReadLinks(root)
 	if err != nil {
@@ -297,7 +307,7 @@ func TestLinks_RecordParent(t *testing.T) {
 			t.Errorf("%s: HasDispatcher = false, want true", name)
 		}
 	}
-	for name, s := range map[string]string{"under-keyed": underKeyed, "by-key": byKey, "claims-other": claimsOther, "pre-fix": pre, "manager": manager} {
+	for name, s := range map[string]string{"under-keyed": underKeyed, "by-key": byKey, "claims-other": claimsOther, "pre-fix": pre, "mismatched": mismatched, "manager": manager} {
 		if l.HasDispatcher(s) {
 			t.Errorf("%s: HasDispatcher = true, want false", name)
 		}

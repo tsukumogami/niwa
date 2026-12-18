@@ -59,9 +59,11 @@ func ReadLinks(root string) (Links, error) {
 		return Links{}, err
 	}
 	l := Links{dispatchOf: map[string]string{}, children: map[string][]string{}, named: map[string][]string{}, linked: map[string]bool{}}
-	// keyless is each dispatch id a dispatch-written mapping with no caller
-	// key hash names: the only sessions a launch record's link may name.
-	keyless := map[string]bool{}
+	// keyless maps each dispatch id a dispatch-written mapping with no caller
+	// key hash names to that mapping's session: the only sessions a launch
+	// record's link may name. cli.launchRecordParentDispatch applies the same
+	// rule when dispatch writes the link; change the two together.
+	keyless := map[string]string{}
 	// unlinked is each mapping whose lineage entry is readable and names no
 	// parent dispatch, in mapping order: the only workers a launch record's
 	// link may place.
@@ -80,7 +82,7 @@ func ReadLinks(root string) (Links, error) {
 		}
 		l.dispatchOf[m.SessionID] = m.DispatchID
 		if m.Origin == workspace.MappingOriginDispatch && m.CallerKeySHA256 == "" {
-			keyless[m.DispatchID] = true
+			keyless[m.DispatchID] = m.SessionID
 		}
 		stored, found, err := workspace.ReadLineageEntry(root, m.DispatchID)
 		if err != nil || !found || stored.Parsed.LaterVersion {
@@ -103,7 +105,11 @@ func ReadLinks(root string) (Links, error) {
 			continue
 		}
 		p := rec.RecordParentDispatch
-		if p == "" || p == m.DispatchID || !keyless[p] || rec.Attribution == nil ||
+		// The record's placement must name the session whose mapping holds
+		// the dispatch it links to, as dispatch wrote them together.
+		parentSession, ok := keyless[p]
+		if p == "" || p == m.DispatchID || !ok || rec.Attribution == nil ||
+			rec.Attribution.Session != parentSession ||
 			!strings.HasPrefix(rec.Attribution.Evidence, EvidenceSessionRecordPrefix) {
 			continue
 		}

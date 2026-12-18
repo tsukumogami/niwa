@@ -138,14 +138,15 @@ func launchRecordAttribution(root string) *attribution.Attribution {
 }
 
 // launchRecordParentDispatch is the dispatch id the launch record keeps as
-// the dispatching session's, for a caller placed as a by its Claude Code
-// session record, or "" for any other caller. Such a caller is a keyless
+// the dispatching session's, for a caller placed by its Claude Code session
+// record, or "" for any other caller. Such a caller is a keyless
 // manager niwa dispatched: its lineage links are recorded as stripped or
 // none, since no caller key identified it, so without this nothing ties the
 // worker to it, and niwa stop, cleanup and retire would refuse the manager
 // its own worker. The id comes from the manager's session mapping, which
 // must be dispatch-written, hold no caller key hash and name a dispatch
-// other than self, the worker's own.
+// other than self, the worker's own. callerplace.ReadLinks applies the same
+// rule when it follows the link; change the two together.
 func launchRecordParentDispatch(root, self string, a *attribution.Attribution) string {
 	if a == nil || a.Kind != attribution.Agent || a.Session == "" ||
 		!strings.HasPrefix(a.Evidence, callerplace.EvidenceSessionRecordPrefix) {
