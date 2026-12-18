@@ -147,8 +147,16 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   approves it; nothing in niwa or the session approves it for them.
 - **Sanitized.** A terminal escape sequence (CSI, OSC and every other
   sequence starting with ESC) is deleted whole, not just its ESC byte, and
-  each control character being removed is deleted, not replaced. For
-  example the title `\x1b[31mfix\r\tit` is sanitized to `fixit`.
+  each control character being removed is deleted, not replaced. Control
+  characters are the Unicode category Cc (U+0000 to U+001F, U+007F and
+  U+0080 to U+009F) plus the bidirectional controls U+200E, U+200F and
+  U+202A to U+202E and U+2066 to U+2069. For example the title
+  `\x1b[31mfix\r\tit` is sanitized to `fixit`.
+- **On a terminal.** Standard input and standard error are both terminals.
+- **Waiting on you and the needs band.** Two parts of bunki's window:
+  Waiting on you is the list of sessions waiting on the person; the needs
+  band is the count of open needs shown per session tree. The role filter
+  applies to the first and never to the second (R28).
 
 ### The role
 
@@ -186,10 +194,13 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   row. It holds:
   - `request`: `owner/repo#number`;
   - `url`: the pull request's link;
-  - `title`: the pull request's title (R8);
+  - `title`: the pull request's title (R8), which niwa writes into the
+    staged record when it stages or resumes the review, from the fetch it
+    already makes; empty for a record staged before this feature until
+    the next pass that resumes it;
   - `handle`: the review's handle;
   - `state`: `fresh`, `stale` or `halted`, the words `niwa watch staged`
-    reports today (`fresh`: the draft is for the head the last pass saw;
+    reports today, with `halted` taking precedence over `stale` (`fresh`: the draft is for the head the last pass saw;
     `stale`: that head has moved past `drafted_commit`; `halted`: the
     pass stopped resuming the review, as it does today);
   - `drafted_commit`: the commit the session last reviewed;
@@ -197,7 +208,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   - `need`: `unavailable` when niwa's last attempt to raise, replace or
     withdraw the review's need failed for any reason (no Claude session id,
     koto missing or refusing, the store not writable); otherwise `open`
-    when a `review` need is open for it and `none` when none is.
+    when a `review` need is open for it and `none` when none is. A review
+    for which niwa hasn't yet tried, because no draft has been finished,
+    reads `none`.
     `unavailable` wins over the other two;
   - `need_reason`: why, present only when `need` is `unavailable`;
   - `koto_session`: the koto session its need is raised under (R15), empty
@@ -232,7 +245,8 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   title, `drafted_commit`, and staged state as R7 names them. When the
   session hasn't written a draft yet, it says so and exits 1, and with
   `--json` prints the same fields with the text empty and `has_draft` false.
-  When the head the last watch pass saw has moved past `drafted_commit`,
+  When the review isn't halted and the head the last watch pass saw has
+  moved past `drafted_commit`,
   the text output prints a line beginning `draft is out of date:` that
   names both commits, and the JSON carries `state` `stale` and
   `head_commit` set to that head (`head_commit` is present in every case). The command makes no network call (R35), so out of date means as
@@ -256,7 +270,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   `not-recorded`, so it reads as set at launch, not by a person or an agent.
   It uses the words `auto` and `interactive` niwa already records for
   dispatched sessions. `niwa sessions --json` and `niwa sessions <target>`
-  report that mode and `set_by` for a review session. Recording the mode
+  report that mode and `set_by` for a review session. A review staged
+  before this feature reports mode `auto` with `set_by` `not-recorded`
+  until a pass resumes it, which records `watch`. Recording the mode
   sets no Claude permission mode and leaves the review's launch options and
   containment settings byte-for-byte unchanged. (Open Questions 2 and 3 ask
   how other plans treat a review session once it reads as auto; they don't
@@ -334,7 +350,7 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   one review session, named by its handle, session id or short id. It stops
   and removes the session, removes its instance and its staged record,
   withdraws its `review` need, and keeps the pull request recorded as
-  handled at its current head so the next pass doesn't stage it again. It
+  handled at the head the last pass recorded for it, so the next pass doesn't stage it again. It
   keeps every guarantee the per-source discard has today: it takes the pass
   lock and the review's instance lock; before removing anything it checks
   that the record's handle is one niwa issues and that its instance path is
@@ -408,9 +424,10 @@ builds them.
   requirement is about the need's route only, and AC38 checks it.
 - **R30. Follow-up and discard from bunki.** bunki sends a follow-up with
   `niwa retask` (R20) and shows the reply and the updated draft. It discards
-  a review with `niwa watch discard <name>` (R22), one or several, each by
-  name, after a confirmation that names each review and says nothing is sent
-  to GitHub. For a PR reviewer session, bunki's remove action uses that
+  a review with `niwa watch discard <name> --yes` (R22), one or several,
+  running the command once per review after a single confirmation of its
+  own that names each review and says nothing is sent to GitHub. It shows,
+  for each review, whether it was discarded or kept and why. For a PR reviewer session, bunki's remove action uses that
   discard, not `niwa cleanup`.
 - **R31. An Integrations button.** bunki's window has an Integrations button
   that opens the Integrations screen, where the review source is looked
@@ -487,7 +504,11 @@ same for the needs read, and returns what the test gives it.
   `pr-reviewer` on the two review rows, `manager` on the dispatched one,
   and the request and title on each review row.
 - [ ] **AC6.** A staged review record written before this feature (no role
-  in it) is listed with `session_role` `pr-reviewer`. A session mapping
+  in it) is listed with `session_role` `pr-reviewer`, an empty
+  `review.title`, and mode `auto` with `set_by` `not-recorded`; after a
+  pass resumes it, its title is filled and `set_by` reads `watch`. A
+  title with a bidirectional control U+202E is listed without it. A
+  session mapping
   written by `niwa dispatch` before this feature is listed with
   `session_role` `none`.
 - [ ] **AC7.** A staged review whose session id wasn't captured is listed
@@ -678,7 +699,9 @@ same for the needs read, and returns what the test gives it.
   that the draft is out of date. With the stand-in `koto` returning an
   open `review` need for a review session, that session is in Waiting on
   you, and bunki's recorded calls include the needs read at its
-  `review.koto_session`.
+  `review.koto_session`. The recorded call is the pass condition; this
+  criterion doesn't depend on whether the state route also lists the
+  session.
 - [ ] **AC39 [bunki].** From bunki the developer asks one review for a
   change, then reads the session's reply and the updated draft. bunki ran
   `niwa retask` naming that review.
