@@ -29,8 +29,12 @@ import (
 // the watcher taking the act and who armed the host; the acting function
 // records it with the wake.
 type UnstickRequest struct {
-	Class      Class
-	CallID     string
+	Class  Class
+	CallID string
+	// Case is the dialog's case the pass that decided the act read from the
+	// workspace's needs read, "" without one; the act's re-checks refuse
+	// with case-changed when theirs differs.
+	Case       NeedsCase
 	Finish     bool
 	StoppedAt  time.Time
 	TurnID     string
@@ -98,6 +102,11 @@ const OutcomeDelivered = "delivered"
 // because it holds a wait record for a person. The pass records it as leave,
 // with reason held.
 const OutcomeHeldForPerson = "held-for-person"
+
+// OutcomeHoldUnreadable is retask's state word for a session whose hold
+// record, or the needs and open calls its hold is checked against, couldn't
+// be read. The pass records it as cant-tell, with reason hold-unreadable.
+const OutcomeHoldUnreadable = "hold-unreadable"
 
 // actJob is one act on the actor's queue.
 type actJob struct {
@@ -333,6 +342,9 @@ func (w *Watcher) finishPending(m Marker, class Class, st *UnstickState, host **
 	in.StateOK = true
 	in.FirstSeen = pw.StoppedAt.Add(-DialogWait)
 	in.Attempts, in.Wakes = st.Attempts, st.Wakes
+	// With a needs read configured, niwa's wait record no longer decides a
+	// dialog, and the dialog the stop ended has no case left to read.
+	in.NeedsConnected = w.cfg.NeedsConnected != nil && w.cfg.NeedsConnected(m)
 	line.Decision, line.Reason = Decide(in)
 	if line.Decision == DecisionAct {
 		req := UnstickRequest{Class: dialog, Finish: true, StoppedAt: pw.StoppedAt, TurnID: pw.TurnID}
@@ -385,7 +397,7 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 	m, res := o.m, o.res
 	actor := o.req.Actor
 	line = DecisionLine{T: now, Kind: kindDecision, Session: m.SessionID, Class: o.req.Class, Outcome: res.State, Actor: &actor,
-		Question: res.Question, Command: res.Command, Detail: res.Detail, Answers: res.Answers}
+		Question: res.Question, Command: res.Command, Detail: res.Detail, Answers: res.Answers, Case: o.req.Case}
 	st, err := ReadUnstickState(w.cfg.Home, m.SessionID)
 	if err != nil {
 		w.reportSession(m.SessionID, fmt.Sprintf("the unstick state of session %s couldn't be read to record an act's outcome, which waits for a later pass: %v", m.SessionID, err))
@@ -412,6 +424,8 @@ func (w *Watcher) settleAct(o actOutcome, now time.Time) (line DecisionLine, led
 		line.Would = promptOwnerWould(line.Reason)
 	case res.State == OutcomeHeldForPerson:
 		line.Decision, line.Reason = DecisionLeave, WhyHeld
+	case res.State == OutcomeHoldUnreadable:
+		line.Decision, line.Reason = DecisionCantTell, WhyHoldUnreadable
 	default:
 		line.Decision, line.Reason = DecisionCantTell, DecisionReason(res.State)
 	}

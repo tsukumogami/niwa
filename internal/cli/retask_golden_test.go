@@ -176,6 +176,17 @@ func retaskGoldenCases() []retaskGoldenCase {
 			},
 		},
 		{
+			name: "hold-unreadable", word: retaskHoldUnreadable,
+			mod: func(t *testing.T, rf *retaskFixture, _ *retaskSetup) {
+				if err := os.MkdirAll(workspace.HoldDir(rf.root), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(workspace.HoldDir(rf.root), resumeTestSessionID+".json"), []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
 			name: "busy", word: retaskBusy,
 			mod: func(_ *testing.T, _ *retaskFixture, s *retaskSetup) {
 				s.Session.Status, s.Session.State, s.Session.Tempo = "busy", "working", "active"

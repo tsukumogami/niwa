@@ -469,11 +469,15 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		WakeLedgered: observerWakeLedgered,
 		// The workspace's answering commands (answers.go), asked only
 		// about a session the table would get moving.
-		Answers:       answers.decide,
-		Mode:          answers.mode,
-		AnswersActive: answers.active,
-		PassBegin:     answers.begin,
-		PassEnd:       answers.end,
+		Answers: answers.decide,
+		Mode:    answers.mode,
+		// The workspace's needs read, asked before the table about a
+		// session whose mode reads auto (answers_needs.go).
+		Needs:          answers.needs,
+		NeedsConnected: answers.needsConnected,
+		AnswersActive:  answers.active,
+		PassBegin:      answers.begin,
+		PassEnd:        answers.end,
 		// The orphan path's facts for an idle worker (observe_orphan.go)
 		// and the workspace's question-owner command (answers.go). They
 		// only read: the orphan path records what it would send and sends

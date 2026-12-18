@@ -161,6 +161,16 @@ type Config struct {
 	// supplies it. Nil, or an answer that isn't Configured, leaves niwa's
 	// own mode as it is.
 	Mode func(m Marker, d Dialog, now time.Time) ModeAnswer
+	// NeedsConnected reports whether m's workspace configures a needs read
+	// ([session.answers.needs]), without running it; a configuration that
+	// can't be read configures none, as for the mode command with final_say.
+	// Needs runs it and returns what it gave (needs.go). The pass asks it once
+	// per session it decides about on a dialog, only once the session's mode
+	// reads auto, and matches the dialog's pending question-tool calls against
+	// it. Package cli supplies both. Nil, or a read that isn't Configured,
+	// leaves niwa's own wait record deciding, as before.
+	NeedsConnected func(m Marker) bool
+	Needs          func(m Marker, now time.Time) Needs
 	// AnswersActive reports whether Answers can do anything for m's session
 	// but carry on: its workspace configures a command, or its configuration
 	// can't be read. The pass reads a question dialog's call from the
@@ -738,6 +748,13 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		// the mode turned auto.
 		in.AutoSince = time.Time{}
 	}
+	// The workspace's needs read is asked only once the mode reads auto: a
+	// session that reads interactive is left as interactive whatever the
+	// read would say, and its line carries no case.
+	var needs Needs
+	if !(mode.Configured && mode.Fail != "") {
+		needs = w.readCase(m, class, &in, now)
+	}
 	decision, reason := Decide(in)
 	if mode.Configured && mode.Fail != "" {
 		decision, reason = DecisionCantTell, mode.Fail
@@ -755,7 +772,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		}
 	}
 	if decision == DecisionAct {
-		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID}, &st, *host, now) {
+		if w.startAct(m, UnstickRequest{Class: class, CallID: st.CallID, Case: in.Case}, &st, *host, now) {
 			return lines
 		}
 		// The act couldn't be recorded as begun, so it doesn't start.
@@ -772,6 +789,10 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		Reason:   reason,
 		Would:    promptOwnerWould(reason),
 		Attempts: st.Attempts,
+		Case:     in.Case,
+	}
+	if reason == WhyNeedsUnreadable {
+		line.Question, line.Command, line.Detail = QuestionNeeds, needs.Command, needs.Detail
 	}
 	if mode.Configured {
 		line.Answers = slices.Clone(mode.Answers)
@@ -847,6 +868,37 @@ func (w *Watcher) decideInput(m Marker, class Class, question bool, host *hostHi
 		Class: class, PromptOwner: owner, Facts: facts, QuestionPending: question, Now: now,
 		HostOK: host.ok, HostActs: host.acts, CanAct: canAct,
 	}
+}
+
+// readCase asks m's workspace's needs read about its session, when one is
+// configured, nothing else owns the dialog and the session's mode reads auto,
+// and sets in's needs fields from what it gave and the dialog's pending calls,
+// read from the transcript now. It returns what the read gave, the zero value
+// when it wasn't asked.
+func (w *Watcher) readCase(m Marker, class Class, in *DecideInput, now time.Time) Needs {
+	if w.cfg.Needs == nil || in.PromptOwner != PromptOwnerNone || !in.Facts.Mode.OK || in.Facts.Mode.Value != ModeAuto {
+		return Needs{}
+	}
+	n := w.cfg.Needs(m, now)
+	if !n.Configured {
+		return Needs{}
+	}
+	in.NeedsConnected = true
+	calls, err := w.pendingCalls(m)
+	in.Case = DialogCase(class, calls, err, n)
+	if in.Case == CaseUnreadable && !n.Unreadable {
+		n.Detail = "the dialog's pending calls couldn't be read"
+	}
+	return n
+}
+
+// pendingCalls reads the calls m's session's transcript leaves pending.
+func (w *Watcher) pendingCalls(m Marker) ([]sources.PendingCall, error) {
+	path, err := w.transcriptPath(m)
+	if err != nil {
+		return nil, err
+	}
+	return sources.ReadPendingCalls(path)
 }
 
 // hostFor reads the host's act history once a pass, the first time a

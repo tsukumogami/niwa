@@ -198,7 +198,11 @@ func TestAnActAWorkspaceAnswerRefusedNamesTheAnswer(t *testing.T) {
 		decision Decision
 	}{
 		{WhyWorkspaceHeld, DecisionLeave},
-		{WhyAnswerFailed, DecisionLeave},
+		{WhyAnswerFailed, DecisionCantTell},
+		{WhyNeedsUnreadable, DecisionCantTell},
+		{WhyCaseChanged, DecisionCantTell},
+		{WhyBlockingNeed, DecisionLeave},
+		{WhyHoldUnreadable, DecisionCantTell},
 		{WhyAnswerUnreadable, DecisionCantTell},
 	} {
 		t.Run(string(c.reason), func(t *testing.T) {
