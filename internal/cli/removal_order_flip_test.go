@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -150,4 +151,53 @@ func TestRemovalRetry_ReapKeepsTheMarkerRemovingAfterAMarkedSessionWasRemoved(t 
 	if _, err := os.Lstat(f.inst); err != nil {
 		t.Errorf("the instance is gone: %v", err)
 	}
+}
+
+// The flip comes before the removal record on niwa cleanup: a released
+// detached HEAD makes cleanup write a record, and the marker reads removing
+// when it is written.
+func TestRemovalOrder_CleanupFlipsBeforeTheRemovalRecord(t *testing.T) {
+	f := newCleanupFixture(t)
+	f.seed(t, tgtAlpha)
+	clone := cleanupCloneInto(t, f.inst)
+	passGit(t, clone, "checkout", "-q", "--detach")
+	writeTestFile(t, filepath.Join(clone, "work.txt"), "detached work\n")
+	passGit(t, clone, "add", "work.txt")
+	passGit(t, clone, "commit", "-q", "-m", "detached work")
+	head := gitIn(t, clone, "rev-parse", "HEAD")
+	st, err := workspace.LoadState(f.inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := st.Created
+	if created.IsZero() {
+		created = time.Now().Add(-2 * time.Hour).UTC()
+		st.Created = created
+		if err := workspace.SaveState(f.inst, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := release.Put(userHomeDir(), f.root, tgtAlpha.instanceName, created, release.Release{
+		Item: release.Item{Repo: "app", Kind: release.KindDetached, Name: "app"}, Commit: head,
+		Proof: stubPriorProof, Checked: true,
+		ReleasedBy: release.Attribution{Kind: release.AttributionPerson, Evidence: []string{}}, NiwaVersion: "dev", ReleasedAt: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var atRecord string
+	prev := writeRemovalRecordFunc
+	writeRemovalRecordFunc = func(r string, rec release.Removal) (string, error) {
+		atRecord = lifecycleAt(t, f.inst)
+		return prev(r, rec)
+	}
+	t.Cleanup(func() { writeRemovalRecordFunc = prev })
+
+	if _, _, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("cleanup = %v", err)
+	}
+	if atRecord != workspace.LifecycleRemoving {
+		t.Errorf("the marker read %q when the removal record was written; want removing", atRecord)
+	}
+	assertPath(t, f.inst, false)
 }
