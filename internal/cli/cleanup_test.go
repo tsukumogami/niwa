@@ -1417,12 +1417,18 @@ func TestCleanupStopsAtAFailedRemovalStep(t *testing.T) {
 }
 
 // failInstanceRemovalAtSecondListing makes the instance stop being one at
-// the second process listing, after the scan and before claude rm, so its
-// removal fails.
+// the process listing the re-read after the flip makes, before claude rm, so
+// its removal fails.
 func failInstanceRemovalAtSecondListing(t *testing.T, f *cleanupFixture) {
 	f.procs = func(n int) *removal.Listing {
-		if n == 2 {
+		if n == 3 {
 			if err := os.Remove(filepath.Join(f.inst, ".niwa", "instance.json")); err != nil {
+				t.Error(err)
+			}
+			// With the marker gone an instance holding nothing else reads as
+			// a half-removed leftover, which the removal finishes; a file
+			// beside .niwa/ keeps it an instance whose marker is lost.
+			if err := os.WriteFile(filepath.Join(f.inst, "stray.txt"), []byte("x\n"), 0o644); err != nil {
 				t.Error(err)
 			}
 		}

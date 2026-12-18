@@ -27,6 +27,9 @@ type destroyWorktrees struct {
 	found    []removal.Worktree
 	listed   map[string][]string
 	leave    map[string]bool
+	// removedAny is set once a worktree has been removed: from then on a
+	// stopped removal can't be backed out.
+	removedAny bool
 }
 
 // newDestroyWorktrees finds the worktrees inside the instance. The removal
@@ -255,6 +258,7 @@ func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 		if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
 			return withAnswer(destroyWorktreeStop(w, err.Error()), removeStepAnswer(err))
 		}
+		d.removedAny = true
 	}
 	return nil
 }

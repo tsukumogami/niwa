@@ -710,13 +710,17 @@ stays until the session is deleted (`claude rm <id>`, or deleting it in Claude
 Code). The reap never removes a Claude session itself. A listing that fails
 keeps the unit too. The reap decides first and removes after. Every check that
 can still keep the unit runs before anything is removed: the reads of each
-worktree inside the instance, `PrepareDestroy`, the tombstone lock, the rename
-to the tombstone, the tombstone re-check, a last read of each worktree's
-repository configuration, and one last listing of Claude Code's sessions. A
-unit any of those keeps is renamed back with nothing removed: no worktree and
-no on-reap run. Only then are the worktrees removed inside the tombstone.
-Then the tombstone is removed, and the on-reap command runs last, once the
-instance is gone.
+worktree inside the instance, `PrepareDestroy` on the instance's own path, a
+last read of each worktree's repository configuration, and one last listing of
+Claude Code's sessions. The pass then flips the instance's marker to removing
+and reads again what it read before: a unit any of those keeps has its marker
+put back to ready with nothing removed: no worktree and no on-reap run. Only
+then are the worktrees removed in place, and each clone and entry moved into
+`.niwa/removing/` and deleted from there. The on-reap command runs last, once
+the instance is gone, then the session record is deleted. A reap that stops
+part way leaves a half-removed instance a later pass or `niwa destroy`
+finishes ([half-made and half-removed
+instances](half-made-and-half-removed.md)).
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -749,12 +753,12 @@ no such check.
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
 the system-binary shims.
 
-**The worktrees inside the instance.** Before the rename, the reap reads each
+**The worktrees inside the instance.** Before the flip, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's
 configuration is read again, its HEAD and refs must match what the re-read
-saw, and its `git status` must report nothing. On the tombstone it reads each
-one again by its new paths, and any difference keeps the unit. The removal
-comes after every check, inside the tombstone. It opens one directory at a
+saw, and its `git status` must report nothing. After the flip it reads each
+one again, and any difference keeps the unit. The removal comes after every
+check, in place. It opens one directory at a
 time relative to the one before it, never follows a link and runs no git, so
 a directory swapped for a link mid-removal stops it with "changed during the
 pass" and the path named, and nothing the link points to is touched. A locked
@@ -868,10 +872,10 @@ Bash gets past it.
   holds its worktree records, which the worktree sweep reads to decide a
   session has ended, and its `.niwa/dispatch-retain` hold marker. The
   removal rule still keeps an instance that holds work found nowhere else.
-- **The root's `.niwa-tombstone-*` entries.** A pass renames an instance to
-  `<root>/.niwa-tombstone-<instance>-<8 hex>`, checks it again there and only
-  then deletes it. A later pass recovers a tombstone an interrupted pass left.
-  An agent that can create or swap one controls what that recovery finds.
+- **The root's `.niwa-tombstone-*` entries.** A pass no longer renames an
+  instance to one, but a later pass still recovers a tombstone an older niwa's
+  interrupted pass left. An agent that can create or swap one controls what
+  that recovery finds.
 - **The workspace root's `.niwa-launch/session-state/`.** It holds one state
   file per dispatched session: its mode and the ledger of turns niwa itself
   put into its transcript ([The session-state

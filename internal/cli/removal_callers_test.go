@@ -29,6 +29,10 @@ var removalCallers = map[string]removalCaller{
 	// so the workspace's command gets the last word.
 	"pass_act.go:actReap": {true,
 		"the reap removes a unit through its tombstone after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found, with the step reapOneUnit is given (retire) for one named unit; a unit on its mark treats a refusal as a disagreement with the mark"},
+	// Ungated: it finishes a directory a removal already began that holds
+	// nothing but an empty .niwa/, so no work is judged and none can be lost.
+	"pass_act.go:finishLeftover": {false,
+		"the reap finishes a half-removed directory holding only an empty .niwa/ (the marker and every entry already gone), under its lock; nothing is judged, nothing a person made is there to remove"},
 	"watch.go:discardStagedRecord": {true,
 		"a pass's discard of a staged review asks with step watch-discard before teardownStagedRecord; a kept review keeps its instance and its record"},
 	"watch.go:discardDecidedDraft": {true,

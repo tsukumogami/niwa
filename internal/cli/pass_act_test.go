@@ -23,9 +23,9 @@ func realRemoval(t *testing.T) *[]string {
 	t.Helper()
 	var removed []string
 	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, tomb string) error {
+	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
 		removed = append(removed, p.Dir())
-		return p.Remove(tomb)
+		return p.Remove(at)
 	}
 	t.Cleanup(func() { removeTombstoneFunc = prev })
 	return &removed
@@ -39,6 +39,26 @@ func mappingBytes(t *testing.T, root, sid string) []byte {
 		t.Fatalf("reading the mapping for %s: %v", sid, err)
 	}
 	return b
+}
+
+// assertMarkerReads fails unless the instance's marker reads lifecycle.
+func assertMarkerReads(t *testing.T, dir, lifecycle string) {
+	t.Helper()
+	st, err := workspace.LoadState(dir)
+	if err != nil {
+		t.Fatalf("reading the marker: %v", err)
+	}
+	if got := st.EffectiveLifecycle(); got != lifecycle {
+		t.Fatalf("the marker reads %q; want %q", got, lifecycle)
+	}
+}
+
+// atFlip runs fn right before the pass's flip to removing.
+func atFlip(t *testing.T, fn func()) {
+	t.Helper()
+	prev := atFlipFunc
+	atFlipFunc = func(string) { fn() }
+	t.Cleanup(func() { atFlipFunc = prev })
 }
 
 func assertNoTombstone(t *testing.T, root string) {
@@ -76,6 +96,7 @@ func keptAtActing(t *testing.T, f passFixture, want string) {
 		t.Fatalf("the instance isn't at its own path: %v", err)
 	}
 	assertNoTombstone(t, f.root)
+	assertMarkerReads(t, f.inst, workspace.LifecycleReady)
 	if after := mappingBytes(t, f.root, passSessionID); !bytes.Equal(after, before) {
 		t.Fatalf("the mapping changed:\n%s\n->\n%s", before, after)
 	}
@@ -98,23 +119,17 @@ func TestPassAct_ReReadKeepsAFileWrittenAfterTheRule(t *testing.T) {
 	}
 }
 
-// A file written after the re-read (here when the pass takes the tombstone
-// lock, right before the rename) is found on the tombstone: the tombstone
-// is renamed back, the unit kept with the path named, and the file is still
-// under <root>/<instance>.
-func TestPassAct_TombstoneCheckRenamesBackOnAFileWrittenAfterTheReRead(t *testing.T) {
+// A file written after the re-read (here right before the flip) is found by
+// the check after the flip: the marker goes back to ready, the unit is kept
+// with the path named, and the file is still under the instance.
+func TestPassAct_PostFlipCheckRestoresTheMarkerOnAFileWrittenAfterTheReRead(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	prev := tryTombstoneLockFunc
-	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-		if shared {
-			if err := os.WriteFile(filepath.Join(f.clone, "late.txt"), []byte("late\n"), 0o644); err != nil {
-				t.Error(err)
-			}
+	atFlip(t, func() {
+		if err := os.WriteFile(filepath.Join(f.clone, "late.txt"), []byte("late\n"), 0o644); err != nil {
+			t.Error(err)
 		}
-		return prev(root, shared)
-	}
-	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	})
 	keptAtActing(t, f, "changed during the pass: tools/app/late.txt")
 	if _, err := os.Stat(filepath.Join(f.clone, "late.txt")); err != nil {
 		t.Fatalf("the late file isn't under the instance: %v", err)
@@ -122,56 +137,47 @@ func TestPassAct_TombstoneCheckRenamesBackOnAFileWrittenAfterTheReRead(t *testin
 }
 
 // A commit made after the re-read leaves git status clean; the ref snapshot
-// finds it on the tombstone and names the ref.
-func TestPassAct_TombstoneCheckNamesARefMovedAfterTheReRead(t *testing.T) {
+// after the flip finds it and names the ref.
+func TestPassAct_PostFlipCheckNamesARefMovedAfterTheReRead(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	passGit(t, f.clone, "checkout", "-q", "-B", "main", "origin/main")
-	prev := tryTombstoneLockFunc
-	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-		if shared {
-			passGit(t, f.clone, "commit", "-q", "--allow-empty", "-m", "late")
-		}
-		return prev(root, shared)
-	}
-	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	atFlip(t, func() { passGit(t, f.clone, "commit", "-q", "--allow-empty", "-m", "late") })
 	keptAtActing(t, f, "changed during the pass: ref refs/heads/main in tools/app")
 }
 
-// A linked worktree inside the instance names its admin directory by an
-// absolute path the rename moves; the check on the tombstone reads it at its
-// tombstone paths, and once every check has passed it is removed inside the
-// tombstone, before the tombstone itself, with no git call removing it.
-func TestPassAct_LinkedWorktreeIsRemovedInsideTheTombstoneAfterTheCheck(t *testing.T) {
+// A linked worktree inside the instance is read in place by the check after
+// the flip and, once every check has passed, removed in place before the
+// instance's own removal, with no git call removing it.
+func TestPassAct_LinkedWorktreeIsRemovedInPlaceAfterTheCheck(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
 	passGit(t, f.clone, "checkout", "-q", "-B", "main", "origin/main")
 	passGit(t, f.clone, "worktree", "add", "-q", filepath.Join(f.inst, "wt"), "-b", "wt-branch", "main")
 	passGit(t, f.clone, "push", "-q", "origin", "wt-branch")
 	log := gitCallLog(t)
-	var beforeRename, atRemoval []string
-	prevLock := tryTombstoneLockFunc
-	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-		if shared {
-			for _, p := range []string{filepath.Join(f.inst, "wt"), filepath.Join(f.clone, ".git", "worktrees", "wt")} {
-				if !exists(p) {
-					beforeRename = append(beforeRename, p)
-				}
+	var goneAtFlip, atRemoval []string
+	atFlip(t, func() {
+		for _, p := range []string{filepath.Join(f.inst, "wt"), filepath.Join(f.clone, ".git", "worktrees", "wt")} {
+			if !exists(p) {
+				goneAtFlip = append(goneAtFlip, p)
 			}
 		}
-		return prevLock(root, shared)
-	}
-	t.Cleanup(func() { tryTombstoneLockFunc = prevLock })
+	})
 	var removed []string
 	prevRemove := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, tomb string) error {
+	removeTombstoneFunc = func(p *workspace.DestroyPlan, at string) error {
+		if at != f.inst {
+			t.Errorf("the removal was at %s; want the instance's own path %s", at, f.inst)
+		}
 		for _, rel := range []string{"wt", filepath.Join("tools", "app", ".git", "worktrees", "wt")} {
-			if exists(filepath.Join(tomb, rel)) {
+			if exists(filepath.Join(at, rel)) {
 				atRemoval = append(atRemoval, rel)
 			}
 		}
+		assertMarkerReads(t, at, workspace.LifecycleRemoving)
 		removed = append(removed, p.Dir())
-		return p.Remove(tomb)
+		return p.Remove(at)
 	}
 	t.Cleanup(func() { removeTombstoneFunc = prevRemove })
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
@@ -181,14 +187,17 @@ func TestPassAct_LinkedWorktreeIsRemovedInsideTheTombstoneAfterTheCheck(t *testi
 	if res.Reaped != 1 || len(removed) != 1 || removed[0] != f.inst {
 		t.Fatalf("reaped %d, removed %v; want the unit reaped\nstderr:\n%s", res.Reaped, removed, f.stderr.String())
 	}
-	if len(beforeRename) != 0 {
-		t.Fatalf("gone before the rename: %v; want the worktree removed inside the tombstone", beforeRename)
+	if len(goneAtFlip) != 0 {
+		t.Fatalf("gone before the flip: %v; want the worktree removed after every check", goneAtFlip)
 	}
 	if len(atRemoval) != 0 {
-		t.Fatalf("still in the tombstone when it was removed: %v; want the worktree removed after the check", atRemoval)
+		t.Fatalf("still there when the instance was removed: %v; want the worktree removed first", atRemoval)
 	}
 	assertNoWorktreeRemoval(t, log, false)
 	assertNoTombstone(t, f.root)
+	if exists(f.inst) {
+		t.Fatalf("the instance is still there")
+	}
 }
 
 // A clean unit: the tombstone is removed, then the on-reap command runs,
@@ -241,40 +250,39 @@ func TestPassAct_FailedOnReapStillRemovesAndCountsTheFailure(t *testing.T) {
 	}
 }
 
-// The tombstone lock taken exclusively by another holder keeps the unit
-// with the reason named and nothing renamed; a shared holder doesn't, since
-// passes share it.
-func TestPassAct_TombstoneLock(t *testing.T) {
-	t.Run("held exclusively", func(t *testing.T) {
-		f := newPassFixture(t)
-		home := lockTestHome(t)
-		release, err := workspace.TryFileLock(workspace.TombstoneLockPath(home, f.root), lockTestHolder)
-		if err != nil {
-			t.Fatal(err)
+// The reap no longer takes the tombstone lock: one held by another holder,
+// exclusively or shared, doesn't keep the unit, since nothing is renamed.
+func TestPassAct_ATombstoneLockHeldElsewhereDoesNotKeepTheUnit(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		name := "exclusive"
+		if shared {
+			name = "shared"
 		}
-		t.Cleanup(release)
-		keptAtActing(t, f, "the tombstone lock is held")
-		if !strings.Contains(f.stderr.String(), lockTestHolder) {
-			t.Fatalf("the kept line doesn't name the holder:\n%s", f.stderr.String())
-		}
-	})
-	t.Run("held shared by another pass", func(t *testing.T) {
-		f := newPassFixture(t)
-		home := lockTestHome(t)
-		release, err := workspace.TryFileLockShared(workspace.TombstoneLockPath(home, f.root))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(release)
-		removed := realRemoval(t)
-		res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if res.Reaped != 1 || len(*removed) != 1 {
-			t.Fatalf("reaped %d; want the unit removed beside another shared holder\nstderr:\n%s", res.Reaped, f.stderr.String())
-		}
-	})
+		t.Run(name, func(t *testing.T) {
+			f := newPassFixture(t)
+			home := lockTestHome(t)
+			path := workspace.TombstoneLockPath(home, f.root)
+			var release func()
+			var err error
+			if shared {
+				release, err = workspace.TryFileLockShared(path)
+			} else {
+				release, err = workspace.TryFileLock(path, lockTestHolder)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(release)
+			removed := realRemoval(t)
+			res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Reaped != 1 || len(*removed) != 1 {
+				t.Fatalf("reaped %d; want the unit removed\nstderr:\n%s", res.Reaped, f.stderr.String())
+			}
+		})
+	}
 }
 
 // A symlink planted at a lock path makes that lock fail, keeps the unit and
@@ -304,13 +312,6 @@ func TestPassAct_SymlinkedLockFilesKeepTheUnit(t *testing.T) {
 			t.Fatalf("the link's target = %q (%v); want it unchanged", b, err)
 		}
 	}
-	t.Run("tombstone lock", func(t *testing.T) {
-		f := newPassFixture(t)
-		home := lockTestHome(t)
-		target := plant(t, workspace.TombstoneLockPath(home, f.root))
-		keptAtActing(t, f, "could not take the tombstone lock")
-		check(t, target)
-	})
 	t.Run("instance lock", func(t *testing.T) {
 		f := newPassFixture(t)
 		home := lockTestHome(t)
@@ -657,22 +658,22 @@ func TestPassAct_OverlappingPassesRemoveEachUnitOnce(t *testing.T) {
 	}
 }
 
-// A tombstone lock another pass holds keeps the unit as could-not-check, not
-// held: nothing in the instance was found, and the next pass tries again.
-func TestPassAct_ATombstoneLockKeepIsCouldNotCheck(t *testing.T) {
+// A flip that can't be written keeps the unit as could-not-check with nothing
+// removed and the marker as it was: nothing in the instance was found, and the
+// next pass tries again.
+func TestPassAct_AFlipThatCannotBeWrittenIsCouldNotCheck(t *testing.T) {
 	f := newPassFixture(t)
 	lockTestHome(t)
-	prev := tryTombstoneLockFunc
-	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-		if shared {
-			return nil, errors.New("another pass holds the lock")
-		}
-		return prev(root, shared)
-	}
-	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	prev := markRemovingFunc
+	markRemovingFunc = func(string) (string, error) { return "", errors.New("the marker can't be written") }
+	t.Cleanup(func() { markRemovingFunc = prev })
+	removed := realRemoval(t)
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if res.Reaped != 0 || len(*removed) != 0 {
+		t.Fatalf("reaped %d, removed %v; want nothing removed", res.Reaped, *removed)
 	}
 	if len(res.Kept) != 1 || res.Kept[0].Class != clidoc.AnswerCouldNotCheck {
 		t.Fatalf("kept %+v; want one unit kept as could-not-check\nstderr:\n%s", res.Kept, f.stderr.String())
@@ -680,6 +681,7 @@ func TestPassAct_ATombstoneLockKeepIsCouldNotCheck(t *testing.T) {
 	if !strings.Contains(f.stderr.String(), "niwa: kept test-ws-pass: could not check: ") {
 		t.Errorf("no could-not-check kept line:\n%s", f.stderr.String())
 	}
+	assertMarkerReads(t, f.inst, workspace.LifecycleReady)
 }
 
 // A configuration key that names a program, set on a linked worktree's
@@ -691,14 +693,7 @@ func TestPassAct_AProgramKeySetDuringThePassIsHeld(t *testing.T) {
 	passGit(t, f.clone, "checkout", "-q", "-B", "main", "origin/main")
 	passGit(t, f.clone, "worktree", "add", "-q", filepath.Join(f.inst, "wt"), "-b", "wt-branch", "main")
 	passGit(t, f.clone, "push", "-q", "origin", "wt-branch")
-	prev := tryTombstoneLockFunc
-	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-		if shared {
-			passGit(t, f.clone, "config", "core.fsmonitor", "/usr/bin/false")
-		}
-		return prev(root, shared)
-	}
-	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	atFlip(t, func() { passGit(t, f.clone, "config", "core.fsmonitor", "/usr/bin/false") })
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)

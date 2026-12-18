@@ -197,6 +197,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// instance's name before selection, so the pass judges it as usual.
 		// The verdict-only mode leaves it where it is.
 		recoverTombstones(workspaceRoot, &res)
+		// A directory a removal left holding nothing but an empty .niwa/ has
+		// no marker to judge; its last steps are finished here.
+		finishLeftovers(workspaceRoot, &res)
 	}
 	var targets []passUnit
 	var stored []workspace.SessionMapping

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -745,8 +746,28 @@ func hashRecordAt(dirfd int, name, key string, lst *unix.Stat_t) string {
 	if err != nil {
 		return "unreadable: " + errText(err)
 	}
+	if key == niwaDirName+"/instance.json" {
+		b = withoutLifecycle(b)
+	}
 	sum := sha256.Sum256(b)
 	return "sha256 " + hex.EncodeToString(sum[:])
+}
+
+// withoutLifecycle is the marker's bytes with its lifecycle field left out,
+// so the flip to removing, the one change a removal makes on purpose between
+// two reads, is not a difference. Everything else in the marker still counts.
+// A marker that isn't a JSON object is hashed as it is.
+func withoutLifecycle(b []byte) []byte {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil || m == nil {
+		return b
+	}
+	delete(m, "lifecycle")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return b
+	}
+	return out
 }
 
 // readDirNames lists the directory open at dirfd, sorted, without closing
