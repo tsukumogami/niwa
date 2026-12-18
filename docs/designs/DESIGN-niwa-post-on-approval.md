@@ -12,7 +12,8 @@ problem: |
   under a person's name from a machine that also runs agent sessions is a
   security boundary: the session that wrote the draft, and any other agent
   session on the host, must not be able to post, change the approved text,
-  pick the target or reach the credential.
+  pick the target, or get a post made for it while it can reach the
+  credential.
 decision: |
   One niwa command, `niwa watch review send`, run by a person from a
   terminal or by bunki through a pseudo-terminal, does the whole approval
@@ -26,11 +27,13 @@ decision: |
   Review sessions keep the person's real credentials readable, as the
   review containment already chose; instead niwa checks, at every review
   launch and again at send, whether a forge credential is exposed to the
-  session (a token in its environment, gh's plain-text token, a git
+  session on a route it knows (a token in any of the user's process
+  environments or known config files, gh's plain-text token, a git
   credential store or helper niwa can't place, a reachable keyring
   socket), and `send` refuses with `fence-unavailable` on such a host,
-  naming each exposure and its fix. Other secrets in HOME stay readable to
-  review sessions. The caller gate rests on niwa's person placement, which
+  naming each exposure and its fix. `send` takes its token only from gh's
+  keyring. A token kept where niwa doesn't look, and other secrets in
+  HOME, stay readable to review sessions. The caller gate rests on niwa's person placement, which
   is a filter rather than a proof, and the record marks every post
   `placement`. Nothing posts until koto's program route ships in a release
   and a hostile run in a disposable VM passes.
@@ -44,7 +47,8 @@ rationale: |
   refuse, up to that final check. Posting
   in-process with the person's token avoids a broker or a second OS user.
   The owner chose to keep the egress-only containment rather than hide
-  credentials, so posting runs only where no forge credential is exposed,
+  credentials, so posting runs only where niwa finds no forge credential
+  exposed on the routes it checks,
   and to ship at placement strength with a person-held key proof as the
   next step. Settling only after a post keeps a counted settlement from
   ever confirming a review that didn't land.
@@ -192,9 +196,11 @@ bunki runs niwa with none either, unless it supplies one.
 Key assumptions:
 
 - bunki can open a pseudo-terminal with the Go standard library on Linux
-  and macOS and start niwa with it as niwa's controlling terminal. If it
-  can't, bunki's fallback is the hardware-key proof named below, not a
-  mode that accepts callers with no terminal.
+  and macOS and start niwa with it as niwa's controlling terminal, under
+  the narrow exemption the owner granted. If that turns out technically
+  impossible on a platform, bunki doesn't post there until the
+  hardware-key proof named below lands; niwa never gains a mode that
+  accepts callers with no terminal.
 - niwa raises the draft's review need itself, on the host, when it stages
   the review, so the options the settlement writes are niwa's and not the
   contained session's.
@@ -478,10 +484,13 @@ The `send` command posts, in the process the person starts in a terminal
 or bunki starts by running the same command. There's no broker, helper or
 resident process. `review open` and `edit` resolve the token the same way
 for one `GET /user` read to show the account, and drop it when they exit.
-At the moment of sending niwa resolves the token with
-`resolveGitHubToken` (`GITHUB_TOKEN`, then `GH_TOKEN`, then
-`gh auth token`; gh itself prefers `GH_TOKEN`, and aligning the two is
-#1206), keeps it only in the API client's memory, shows the
+At the moment of sending niwa resolves the token through
+`gh auth token` only, from gh's keyring store. It doesn't take a token
+from its own environment: a review session can read that environment
+through `/proc` while `send` runs, so a forge-token variable there is an
+exposure (below), not a source. (niwa's other GitHub reads keep
+`resolveGitHubToken`'s order; aligning it with gh is #1206.) It keeps the
+token only in the API client's memory, shows the
 account with the text and target, and writes it nowhere. The posting
 client's API base URL is `https://api.github.com`, compiled into niwa.
 It reads no configuration file and never the `NIWA_GITHUB_API_URL`
@@ -498,14 +507,30 @@ exposure check: a host-side look, by kind and path and never by value, at
 every route a forge credential reaches the session, with posting refused
 wherever one is open. The routes, and how each is detected:
 
-- **Environment.** A forge-token name (`GH_TOKEN`, `GITHUB_TOKEN`,
-  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) with a non-empty value
-  in the Claude daemon's environment, which the session inherits, or in
-  the user-level Claude settings `env`. niwa reads the daemon's
-  environment from `/proc/<pid>/environ` and the settings by key, compares
-  names only, and drops every value unread. The review launch already
-  withholds credential-shaped names from the process it builds itself;
-  that doesn't reach what the daemon passes on.
+- **Environment.** A forge-token variable with a non-empty value in the
+  environment of any process the user runs, or in the user-level Claude
+  settings `env`. The session inherits the Claude daemon's environment,
+  and as the same user it can read any of the user's processes through
+  `/proc/<pid>/environ`, including the terminal or bunki that runs
+  `send`, and `send` itself. So niwa reads the environment of every
+  process the user owns, not only the daemon's, and the settings by key.
+  A forge-token variable is any name containing `GH` or `GITHUB` together
+  with `TOKEN`, `PAT` or `KEY` (so `GH_TOKEN`, `GITHUB_TOKEN`,
+  `GITHUB_PERSONAL_ACCESS_TOKEN`, the Enterprise names and the like), and
+  any variable whose value starts with a GitHub token prefix (`ghp_`,
+  `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`). Values are compared in
+  memory and dropped; only the variable name and the process's command
+  name are recorded. The review launch already withholds credential-shaped
+  names from the process it builds itself; that doesn't reach anything
+  else.
+- **Token-shaped strings in known config files.** The person's git config
+  (global and system, and the instance repos' own), Claude Code's user
+  config and every MCP server definition it and the instance hold, npm's
+  `~/.npmrc`, and the shell startup files (`~/.bashrc`, `~/.zshrc`,
+  `~/.profile`, `~/.bash_profile`, `~/.zprofile`), scanned for a GitHub
+  token prefix, a credential in a URL (`https://<user>:<secret>@`), or an
+  `Authorization` header in `http.extraHeader`. Matched in memory; only
+  the path and the line's key are recorded.
 - **gh's own store.** gh's `hosts.yml`, in the config directory as gh
   resolves it, holding a non-empty `oauth_token` for `github.com`. A token
   gh keeps in the keyring falls under the socket route instead.
@@ -538,7 +563,12 @@ touches the session (a fresh stage, a continuation and a wake) and
 appends a fence check, stamped with the launch it covers and listing each
 exposure found, to the staged record. An exposure stays on the session's
 record for the rest of its life: a session that could read a token at one
-launch may still hold it, so a clean later launch doesn't clear it.
+launch may still hold it, so a clean later launch doesn't clear it. The
+staged record sits in the workspace's `.niwa/watch/`, which review
+sessions can't write (guard-fs and the stanza's write deny), so a session
+can't forge a clean check; an uncontained same-user agent can, which
+falls in the uncontained-agent residual. Neither the check nor any
+refusal echoes a matched value or a line's content.
 `send` refuses with `fence-unavailable` when:
 
 - any launch of the session recorded an exposure;
@@ -558,13 +588,16 @@ open` shows the same list as a "posting unavailable on this host" line
 before the person approves anything, and bunki reads it from `--json`.
 The fixes:
 
-- a forge token in the daemon's environment or the Claude settings `env`:
-  take it out of the settings, and restart the Claude daemon from a shell
-  that doesn't export it (a terminal running `send` may still export it;
-  `send` resolves its token from its own environment);
+- a forge-token variable in any of the user's processes or the Claude
+  settings `env`: take it out of the settings and the shell startup files,
+  and restart the processes that carry it (the Claude daemon among them)
+  from a shell that doesn't export it; the refusal names each process by
+  its command name;
+- a token-shaped string in a config file: move the secret to gh's keyring
+  login and remove it from the file the refusal names;
 - gh's plain-text token: log gh in again on a host with a keyring (`gh
-  auth login` stores it there by default), or log gh out and give `send`
-  a token from the terminal's environment;
+  auth login` stores it there by default); `send` needs that keyring
+  login, since it takes no token from the environment;
 - a git credential file or `store` helper with a github.com entry: remove
   the entry and use `gh auth setup-git` or a keyring helper instead;
 - an unknown helper: declare its paths in the workspace, or switch to one
@@ -758,7 +791,7 @@ builds on those answers.
   on the person's credentials. It checks whether any forge credential is
   exposed to the session, and `send` refuses with `fence-unavailable`
   wherever one is. On a host where gh keeps its token in plain text, or
-  where a forge token sits in the Claude daemon's environment, posting
+  where a forge token sits in any of the user's process environments, posting
   doesn't run until the person fixes the host. Other secrets in HOME (ssh
   keys, cloud CLI configs, dotenv files) stay readable by the review
   session, and an approved post is the first public channel from its
@@ -869,7 +902,13 @@ reads niwa's stores, never the instance.
 
 - `niwa watch review open <handle>` captures the draft if it isn't
   captured yet and prints `niwa.watch.review/v1`: the target, commit,
-  account, verdict, body, comments and digest, and the review need's state (`unknown` until the settle command lands in Phase 4).
+  account, verdict, body, comments and digest, the review need's state (`unknown` until the settle command lands in Phase 4),
+  and `posting`: `available`, or `unavailable` with an `exposures` array.
+  Each exposure carries `route` (`environment`, `config-file`, `gh-store`,
+  `credential-file`, `helper`, `socket`, `platform`), `launch` (the
+  launch it was found at, or `send`), `where` (a path or a variable
+  name, never a value) and `fix`. The `fence-unavailable` refusal carries
+  the same `exposures` array.
   `--recapture` replaces the captured copy.
 - `niwa watch review edit <handle>` replaces the captured text: from JSON
   on standard input (bunki), or through `$EDITOR` on a private copy (a
@@ -1045,9 +1084,10 @@ no longer the epoch) and the next capture starts a new one.
 
 Review launches refuse `~/.niwa/**` writes in every posture, read-deny
 niwa's `posts/` store and pin the stanza. Each launch (fresh stage,
-continuation, wake) runs the exposure check from Decision 3: the daemon's
-and settings' environment names, gh's store, git's credential files, the
-helpers configured for github.com and the socket probe. Each run appends a
+continuation, wake) runs the exposure check from Decision 3: every
+user process's environment and the settings `env`, the known config
+files, gh's store, git's credential files, the helpers configured for
+github.com and the socket probe. Each run appends a
 stamped fence check, with the exposures it found, to the staged record;
 `send` reads it (Phase 3), and `review open` shows the "posting
 unavailable on this host" line with each fix. Nothing here hides a
@@ -1058,9 +1098,9 @@ Deliverables:
 - changes in `internal/watch/containment.go` and `kotostore.go` for the
   `~/.niwa/` write refusal and the `posts/` deny; tests that pin the
   stanza
-- the exposure check: environment names read from the daemon's
-  `/proc/<pid>/environ` and the settings by key with values dropped
-  unread, gh's `hosts.yml`, the credential files, the host-side helper
+- the exposure check: every user process's `/proc/<pid>/environ` and the
+  settings by key, matched by name and token prefix in memory with values
+  dropped, the config-file prefix scan, gh's `hosts.yml`, the credential files, the host-side helper
   lookup and the workspace's declared helper paths, the socket probe and
   its cache
 - the stamped fence check, its staleness key, and the exposure list in
@@ -1171,14 +1211,14 @@ post.
 
 | Vector | Mitigation |
 |--------|------------|
-| The contained session runs `send`. | Refused as a caller in a staged instance. It has no network and no forge credential, so even a gate failure can't post. The settlement runs only after a post. |
+| The contained session runs `send`. | Refused as a caller in a staged instance. It has no network, so even a gate failure can't post, whatever credential it can read. The settlement runs only after a post. |
 | It rewrites the draft after the person read or approved it. | The approved text is niwa's captured copy in a store the session can't write. The send posts the bytes it showed, from memory. bunki's `--expect` catches any change after bunki displayed the text. |
 | It points the draft at a hidden file (`~/.ssh`, a token file) by a symbolic or hard link. | Capture opens without following links, requires every parent inside the instance, one link, the user's ownership and a size cap, and reads through the descriptor it checked. |
 | It hides text or a data channel in the markdown: HTML comments and collapsed blocks GitHub doesn't show, or an image or link to an outside host whose URL carries data GitHub's image proxy will fetch. | The draft text comes from a character allowlist, so control, bidirectional, zero-width, tag and variation-selector characters are refused. The preview adds a "check before sending" block that lists every link and image host (in punycode when it isn't ASCII), every mention and cross-reference, and every hidden block, in the terminal and in bunki's document. The body is printed behind a fixed margin, so it can't imitate niwa's own preview frame. |
 | It writes text meant to steer the next agent that reads the pull request. | The person reads the literal text before it's posted; niwa can't judge intent. Readers of a review should treat it as untrusted input whoever posted it. |
 | It suggests `APPROVE` so a tired person approves a pull request by accident. | The sent verdict is the person's pick, defaulting to `COMMENT`. The draft's verdict is shown only as a suggestion. |
-| It reads a forge token and tucks it into the text. | A session that could read one never posts: the exposure check finds a forge token in its environment, gh's plain-text store, a git credential file or helper store, or a reachable keyring socket, at any of its launches or at send, and the send refuses `fence-unavailable` (Decision 3). The send also refuses a text holding the resolved token, its encodings or a GitHub token prefix. |
-| It reads the daemon's environment through `/proc`. | The daemon's environment is checked by name at every launch and at send; a forge token there is an exposure whichever way the session could reach it. |
+| It reads a forge token and tucks it into the text. | A session that could read one on a route niwa checks never posts: the exposure check finds a forge token in any user process's environment, a known config file, gh's plain-text store, a git credential file or helper store, or a reachable keyring socket, at any of its launches or at send, and the send refuses `fence-unavailable` (Decision 3). A token kept elsewhere is residual. The send also refuses a text holding the resolved token, its encodings or a GitHub token prefix. |
+| It reads another process's environment through `/proc`, including the terminal or bunki running `send`, or `send` itself. | Every process the user owns is checked by variable name and token prefix at every launch and at send, and `send` takes its token only from gh's keyring, never from its environment. |
 | It writes into niwa's stores or plants an approval. | guard-fs refuses `~/.niwa/**` in every posture, the stanza denies it, and nothing stored reads as an approval: the approval exists only inside the send process. |
 | An uncontained agent runs `send` the ordinary way (a tool call, a hook, a timer). | Refused when any ancestor is an agent or there's no controlling terminal. The refusal is recorded with the caller's attribution. This is a filter, not a proof: see the residual risk below. |
 | A program named `gh` earlier on `PATH` answers the token lookup. | The `gh auth token` fallback runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance, with `GH_HOST` and `GH_CONFIG_DIR` removed from its environment and `--hostname github.com` passed. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
@@ -1224,9 +1264,15 @@ These remain and are stated in the guide that ships with posting:
   open session and not seen by either check. The token-prefix refusal on
   outgoing text still catches a GitHub token pasted as is.
 - **A check that can't see a route.** The exposure check covers the
-  routes Decision 3 lists. A forge token kept somewhere niwa doesn't look
-  (a script's own config file, a token in a shell history) is not found,
-  and the session can read it.
+  routes Decision 3 lists: every process environment of the user, the
+  named config files, gh's store, git's credential files and helpers, and
+  the sockets. A forge token kept anywhere else (a script's own config
+  file, a token in a shell history, a dotenv file, a secret written into a
+  file under an unusual name) is not found, and the session can read it
+  and the post goes ahead. The outgoing-text prefix refusal still stops a
+  GitHub token pasted as is, not an encoded one. So "a session that could
+  read a forge credential never posts" holds for the routes niwa checks,
+  not for every file in HOME.
 - **Platforms.** The claim holds on Linux with the socket probe passed.
   Other platforms don't post until the Keychain has its own probe.
 
@@ -1266,9 +1312,10 @@ open` and `edit` make one `GET /user` read to show the account.
 - After capture, edits made in the instance file are ignored until the
   person asks for a re-capture.
 - Posting works only on Linux at first, and only on hosts where no forge
-  credential is exposed: gh's token in plain text, a forge token in the
-  daemon's environment, a git credential file entry, a helper niwa can't
-  place, or a failed socket probe each make `send` refuse with
+  credential is exposed on the routes niwa checks: gh's token in plain
+  text, a forge token in any of the user's process environments or a known
+  config file, a git credential file entry, a helper niwa can't place, or
+  a failed socket probe each make `send` refuse with
   `fence-unavailable`; the review itself still runs. Many hosts need a fix
   before they can post, and a session launched before the fix never posts.
 - A person typing the command from inside an agent chat is refused, and
