@@ -301,8 +301,8 @@ Every acceptance criterion in the PRD is placed on one step, or split across the
 - Step 3: AC3, AC4, AC5, AC9, AC46 (the passages, the `session_role` page test and the `niwa sessions` help).
 - Step 4: AC13, AC14, AC15, AC16 (the draft cleaning), AC17 (`niwa sessions <handle>`), AC18, AC45, AC46 (the `niwa watch draft` help).
 - Step 5: AC11 (after a follow-up), AC24 (pre-release check), AC25, AC26 (all but the discard after each refusal), AC29 (the `niwa retask` half), AC33 (pre-release check), AC46 (the `niwa retask` help).
-- Step 6: AC26 (the discard after each refusal), AC27, AC30 and AC30a (each without its koto clauses), AC28, AC29 (the `niwa watch discard` half), AC31, AC32, AC46 (the `niwa watch discard` help).
-- Step 7: AC16 (the sentinel through a pass, a follow-up and the need), AC19 (pre-release check), AC20, AC21, AC22, AC22a (pre-release check), AC23, AC27, AC30 and AC30a (their koto clauses), AC47, AC51 (pre-release check).
+- Step 6: AC26 (the discard after each refusal), AC27, AC30 and AC30a (each of the three without its koto clauses), AC28, AC29 (the `niwa watch discard` half), AC31, AC32, AC46 (the `niwa watch discard` help).
+- Step 7: AC16 (the sentinel through a pass, a follow-up and the need), AC19 (pre-release check), AC20, AC21, AC22, AC22a (pre-release check), AC23, AC27, AC30 and AC30a (the koto clauses of each of the three), AC47, AC51 (pre-release check).
 - Step 8: AC42.
 - Step 9: AC38 (the draft panel and stale note), AC39, AC40, AC41 (title and draft).
 - Step 10: AC34, AC35, AC36, AC37, AC38 (the needs read at `review.koto_session` and Waiting on you), AC41 (label and need count), AC43.
