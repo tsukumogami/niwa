@@ -104,6 +104,57 @@ func TestResolveReviewPlan(t *testing.T) {
 	}
 }
 
+// offNoteLines is the wording every sandbox refusal uses for turning the
+// sandbox off, written out here rather than read from sandboxbin.OffNote so a
+// change to the wording shows up as a test change.
+var offNoteLines = []string{
+	"  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.",
+	"  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.",
+}
+
+// assertOffApart checks that a sandbox refusal offers watch_sandbox=off only
+// in the closing note, after every choice: never on the first line (which
+// scheduled passes and the failure notice keep), never as a choice bullet or
+// beside the setup-sandbox hint, and with the note's exact wording.
+func assertOffApart(t *testing.T, msg string) {
+	t.Helper()
+	lines := strings.Split(msg, "\n")
+	if len(lines) < len(offNoteLines)+1 {
+		t.Fatalf("the refusal is too short to hold its choices and the note:\n%s", msg)
+	}
+	tail := lines[len(lines)-len(offNoteLines):]
+	for i, want := range offNoteLines {
+		if tail[i] != want {
+			t.Errorf("refusal line %d from the end = %q, want %q\nfull refusal:\n%s", len(offNoteLines)-i, tail[i], want, msg)
+		}
+	}
+	for i, line := range lines[:len(lines)-len(offNoteLines)] {
+		if strings.Contains(line, "watch_sandbox=off") {
+			t.Errorf("refusal line %d offers watch_sandbox=off outside the closing note: %q\nfull refusal:\n%s", i+1, line, msg)
+		}
+	}
+}
+
+// TestSandboxRefusalSetsOffApart: the generic preflight refusal names
+// setup-sandbox as the step to take and gives turning the sandbox off only in
+// the closing note, which says it removes the no-egress protection and is the
+// person's decision, not something a session does to get past the error.
+func TestSandboxRefusalSetsOffApart(t *testing.T) {
+	prev := sandboxCapabilityCheck
+	sandboxCapabilityCheck = func(context.Context) error { return errors.New("no netns") }
+	t.Cleanup(func() { sandboxCapabilityCheck = prev })
+
+	_, err := resolveReviewPlan(context.Background(), "required")
+	if err == nil {
+		t.Fatal("expected a refusal when the sandbox can't be enforced")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "\n  run `niwa setup-sandbox` once to enable it\n") {
+		t.Errorf("the refusal doesn't give the setup-sandbox step on a line of its own:\n%s", msg)
+	}
+	assertOffApart(t, msg)
+}
+
 func TestOwnerRepoFromGitURL(t *testing.T) {
 	cases := []struct {
 		in          string

@@ -313,6 +313,7 @@ func TestVerdictOver_TheJSONFormDecodesStrictly(t *testing.T) {
 			Instance string              `json:"instance"`
 			Verdict  string              `json:"verdict"`
 			Reached  bool                `json:"reached"`
+			Answer   string              `json:"removal_answer"`
 			Checks   json.RawMessage     `json:"checks"`
 			Paths    json.RawMessage     `json:"paths"`
 			Trim     json.RawMessage     `json:"trim"`

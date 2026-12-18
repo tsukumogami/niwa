@@ -104,7 +104,7 @@ func TestRemovalGate_RefusalSparesAndExitZeroRemoves(t *testing.T) {
 	if len(kept) != 3 {
 		t.Fatalf("spare lines = %q, want one per reap", kept)
 	}
-	want := `niwa: kept test-ws-kept: reason from before_remove: "kept by test"`
+	want := `niwa: kept test-ws-kept: held: reason from before_remove: "kept by test"`
 	if kept[0] != want {
 		t.Errorf("spare line = %q, want %q", kept[0], want)
 	}
@@ -251,7 +251,7 @@ func TestRemovalGate_ReasonIsBoundedAndSanitized(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("spare lines = %q, want one", kept)
 	}
-	reason := strings.TrimPrefix(kept[0], "niwa: kept test-ws-long: reason from before_remove: ")
+	reason := strings.TrimPrefix(kept[0], "niwa: kept test-ws-long: held: reason from before_remove: ")
 	if reason == kept[0] {
 		t.Fatalf("spare line has no quoted reason: %q", kept[0])
 	}
@@ -461,7 +461,7 @@ func TestRemovalGate_BackstopRefusalKeepsAndExitZeroRemoves(t *testing.T) {
 	if _, err := os.Stat(inst); err != nil {
 		t.Fatalf("instance gone after a refusing gate: %v", err)
 	}
-	want := `niwa: kept ` + dispInstOld + `: reason from before_remove: "kept by test"`
+	want := `niwa: kept ` + dispInstOld + `: held: reason from before_remove: "kept by test"`
 	if kept := keptLines(out.String()); len(kept) != 1 || kept[0] != want {
 		t.Errorf("spare lines = %q, want [%q]", kept, want)
 	}

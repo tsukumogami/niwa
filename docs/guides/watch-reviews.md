@@ -515,7 +515,8 @@ $ niwa watch discard --source github --yes
 niwa watch: 2 staged reviews from github, in the order niwa watch staged shows:
   acme/api#12  watch_acme_api_12  ready, opened 2026-12-02T09:00:00Z  (has an unsubmitted review draft)
   acme/api#7   watch_acme_api_7   draft, opened 2026-12-01T08:00:00Z
-niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard; the removal rule kept its instance
+niwa watch: discarding staged review for acme/api#12 (handle watch_acme_api_12): discarded by niwa watch discard
+niwa watch: removed review draft watch-review-draft.md with the instance of staged review for acme/api#12 (handle watch_acme_api_12)
 niwa watch: discarding staged review for acme/api#7 (handle watch_acme_api_7): discarded by niwa watch discard
 niwa watch: discarded 2 of 2 staged reviews from github
 ```
@@ -542,18 +543,25 @@ is kept and reported too.
 
 Before `claude rm` runs, niwa checks the session's job directory the way
 every niwa removal of a Claude Code job does: the jobs directory and the job
-directory must be yours, real directories, and not writable by group or
-others. A Claude Code daemon running under umask 0002 creates job
-directories with mode 775, and the check refuses them. Discard then keeps
-the review, says the refusal is niwa's check, not `claude rm`'s, and after
-its summary lists every session it left stopped (still listed in
-`claude agents`) and one `chmod go-w` command naming each refused directory:
+directory must be yours and real directories. A write bit for group or others
+on either one passes when a directory of yours on the way to the jobs
+directory is closed to everyone else (mode 700, or, on Linux, 710 with your own
+private group), or, on Linux, when the directory's group is your private group, one
+with no other member. Otherwise the check refuses it. A Claude Code daemon
+running under umask 0002 creates job directories with mode 775, so on a host
+where nothing above them is closed, the check refuses them. Discard then
+keeps the review as held, says the refusal is niwa's check, not `claude rm`'s,
+and after its summary lists every session it left stopped (still listed in
+`claude agents`) and one `chmod go-w` command naming each refused directory.
+A check that couldn't finish (a group file it couldn't read, a directory that
+changed, a time limit) is could-not-check, names no `chmod`, and says to run
+the command again:
 
 ```
 niwa watch: kept staged review for acme/api#12 (handle watch_acme_api_12): niwa's check before claude rm refused it: /home/me/.claude/jobs/<session id> is writable by group or others (mode 775)
 niwa watch: discarded 1 of 2 staged reviews from github
 niwa watch: left stopped, still listed in claude agents: <short id> (acme/api#12)
-niwa watch: niwa removes a Claude Code job directory only when neither it nor the jobs root is writable by group or others, and a Claude Code daemon running under umask 0002 creates them that way. If nobody else has written to them, run chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run niwa watch discard --source github again
+niwa watch: niwa removes a Claude Code job directory only when no other account can write into it, and a Claude Code daemon running under umask 0002 creates them writable by its group. If nobody else has written to it, remove that write with chmod go-w /home/me/.claude/jobs/<session id> (not recursive) and run this again.
 ```
 
 niwa never changes the mode itself: the check exists so niwa never
@@ -568,23 +576,35 @@ Discard's removal rule leaves out the review's `pr-clone/` as
 PR with no remote, so its commits would always read as unpushed. Every other
 repository and file in the instance is still checked.
 
-Files niwa wrote into the instance don't count as work. That includes the
+Files niwa wrote into the instance don't count as work. That includes every
+file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
-root while niwa provisions it: right after provisioning, before the stage
-writes anything or a session starts, niwa records the file in the
-instance's managed files with the hash of its bytes. The rule passes it only
-while it still holds those bytes, so a copy the session changed, or a link
-put in its place, keeps the instance like any other file the session wrote.
-If niwa can't record the file, it warns that the rule will keep the instance
-on it. Document sessions are provisioned the same way, so the same holds for
+root, and whatever the workspace's setup scripts write there, such as a
+tool they build under `.claude/bin`. Right after provisioning, before the
+stage writes anything or a session starts, niwa records each of those files
+in the instance's managed files with the hash of its bytes, its size and
+its modification time. The rule passes such a file only while it still
+holds those bytes, so a copy the session changed, a file added after
+provisioning, or a link put in a file's place keeps the instance like any
+other file the session wrote. If niwa can't record every file (the record
+is bounded in time and in file count), it warns that the rule will keep the
+instance on any file left unrecorded. Document sessions are provisioned the same way, so the same holds for
 a failed document stage's rollback and for `niwa watch discard --source
 documents`.
+
+The review's draft, `watch-review-draft.md` at the instance root, goes with
+the instance: you asked to discard the review, and the list above names a
+draft that holds anything. Once the instance is removed, discard prints a
+line naming the draft it removed, with `--yes` too. Copy anything you want
+from the draft before you discard. Only a regular file at that exact path
+counts this way, and only in discard: a link or a directory there keeps the
+instance, and a pass that retires a review, or a reap, still keeps an
+instance on its draft.
 
 When niwa's removal rule keeps an instance, the session is already gone, so
 the record is still deleted and the review counts as discarded; the line
 says the rule kept its instance, and the instance waits for the normal
-lifecycle to reap it. A review draft in the instance is enough for the rule
-to keep it, so copy anything you want from the draft before you discard.
+lifecycle to reap it.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again. Once it gets a new head, a pass
@@ -623,8 +643,16 @@ anything:
 
 ```
 niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cannot be enforced here: ...
-  run `niwa setup-sandbox` once to enable it, or set watch_sandbox=off (dispatch with no sandbox)
+  run `niwa setup-sandbox` once to enable it
+  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.
+  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.
 ```
+
+Every sandbox refusal ends with those two lines. Turning the sandbox off
+isn't listed among the choices, because agent sessions read these refusals
+too and a choice in the list reads as a fix to take. It stays available to
+you, but it removes the protection the refusal exists to keep, so it's your
+call, not a way past the error for a session that hits it.
 
 On a hardened Linux host, `niwa setup-sandbox` is the one-time step that
 lets bubblewrap run. Run it without sudo. It installs an AppArmor profile,
@@ -663,7 +691,8 @@ niwa watch: refusing to dispatch: watch_sandbox=required but the OS sandbox cann
   your choices:
     - run the niwa installed under /home/u/.tsuku, or any niwa whose PATH finds a bwrap matching /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap first
     - run 'niwa setup-sandbox' from here to move the profile to /srv/other/tools/bubblewrap-0.13.1/bin/bwrap: a privileged change that trusts that path instead, after which /home/u/.tsuku/tools/bubblewrap-*/bin/bwrap is no longer covered
-    - set watch_sandbox=off (dispatch with no sandbox)
+  not a fix: watch_sandbox=off dispatches with no sandbox and removes the no-egress protection.
+  Turning the sandbox off is the person's decision; a session must not set it to get past this error, and asks a person instead.
 ```
 
 `niwa setup-sandbox`, run from the other install, says the same before it

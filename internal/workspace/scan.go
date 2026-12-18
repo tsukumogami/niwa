@@ -76,6 +76,12 @@ const (
 	// repo's .git/worktrees/ will be removed when the instance is
 	// wiped, leaving it orphaned-as-a-worktree.
 	LossExternalWorktree LossKind = "external-wt"
+
+	// LossHeld: a keeping check of the removal rule, such as a hold marker
+	// or a running session, rather than a finding of this scan. The scan
+	// never reports it; a hand removal's refusal does, so it is listed here
+	// with every other word a refusal's loss kind can carry.
+	LossHeld LossKind = "held"
 )
 
 // Loss is one finding for one ref-or-state in one repo.
@@ -167,7 +173,30 @@ func ScanInstance(instanceDir string, opts ...ScanOption) (InstanceScan, error) 
 		}}
 		return scan, nil
 	}
-	scan.InstanceName = state.InstanceName
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(instanceDir)
+	}
+	return scanTree(instanceDir, state.InstanceName, cfg)
+}
+
+// ScanDirectory is ScanInstance for a directory with no instance record: an
+// unlisted directory under a workspace root. It reads no state file, so it
+// never lists the directory as an orphan instance, and goes straight to the
+// repositories in it. name is what the scan calls the directory; it has no
+// releases unless WithReleases gives some.
+func ScanDirectory(dir, name string, opts ...ScanOption) (InstanceScan, error) {
+	cfg := newScanConfig(opts)
+	if cfg.releasesFor != nil {
+		cfg.releases = cfg.releasesFor(dir)
+	}
+	return scanTree(dir, name, cfg)
+}
+
+// scanTree is the scan of instanceDir once the caller has its name and its
+// configuration.
+func scanTree(instanceDir, name string, cfg scanConfig) (InstanceScan, error) {
+	var err error
+	scan := InstanceScan{InstanceDir: instanceDir, InstanceName: name}
 
 	// With a walk, it runs before any git call and names every repository
 	// the scan reads, submodules and nested repositories each on their own;
@@ -364,7 +393,7 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 		if p := relPath(tree); p != "" {
 			name = filepath.ToSlash(p)
 		}
-		losses, released := scanWorkingTree(tree, relPath(tree), filepath.ToSlash(rel), name, remotes, cfg)
+		losses, released := scanWorkingTree(tree, relPath(tree), filepath.ToSlash(rel), name, nestedTrees(tree, trees), remotes, cfg)
 		scan.Losses = append(scan.Losses, losses...)
 		scan.Released = append(scan.Released, released...)
 	}
@@ -384,6 +413,31 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 	return scan
 }
 
+// nestedTrees is, for the working tree tree, every other tree of trees (one
+// repository's working trees, resolved) inside it, as the untracked entry
+// git's status writes for it from tree: its slash path relative to tree with
+// a trailing slash, since git lists a directory holding a .git file as one
+// entry and never reads into it. Only an entry exactly naming such a tree is
+// matched, so a file beside it, or under it in another directory, still
+// counts.
+func nestedTrees(tree string, trees []string) map[string]bool {
+	var out map[string]bool
+	for _, t := range trees {
+		if t == tree || !isInside(tree, t) {
+			continue
+		}
+		rel, err := filepath.Rel(tree, t)
+		if err != nil || rel == "." {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[filepath.ToSlash(rel)+"/"] = true
+	}
+	return out
+}
+
 // scanWorkingTree runs the per-working-tree checks for a single working tree
 // (primary or linked worktree). treePath is "" for the primary; for linked
 // worktrees it is the path relative to the instance dir. A check that can't
@@ -391,13 +445,25 @@ func scanRepo(instanceDir, primary string, cfg scanConfig) RepoScan {
 // unreadable tree never reads as clean. repo is the repository's slash path
 // inside the instance and name the worktree's, as a detached release names
 // them: a detached HEAD a release covers at its current commit comes back
-// among the released items instead of as a loss.
-func scanWorkingTree(treeDir, treePath, repo, name string, remotes []*remoteInfo, cfg scanConfig) ([]Loss, []release.Release) {
+// among the released items instead of as a loss. nested is the untracked
+// entries, as git writes them, that are other working trees of the same
+// repository inside this one (nestedTrees): each is scanned as a tree of its
+// own, so it isn't an untracked file of this one.
+func scanWorkingTree(treeDir, treePath, repo, name string, nested map[string]bool, remotes []*remoteInfo, cfg scanConfig) ([]Loss, []release.Release) {
 	var losses []Loss
 	var released []release.Release
 
 	// 1. status --porcelain: dirty + untracked.
 	dirty, untracked, err := scanStatus(cfg, treeDir)
+	if len(nested) > 0 {
+		kept := untracked[:0]
+		for _, u := range untracked {
+			if !nested[u] {
+				kept = append(kept, u)
+			}
+		}
+		untracked = kept
+	}
 	if err != nil {
 		losses = append(losses, Loss{
 			Kind:   LossScanError,

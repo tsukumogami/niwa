@@ -1,0 +1,4 @@
+exit: 1
+-- stdout --
+-- stderr --
+niwa: error: cannot retask "rs+work-0123abcd": hold-unreadable: the session's hold record $ROOT/.niwa-launch/held/11111111-2222-4333-8444-555555555555.json can't be read (the hold does not parse), so retask can't tell whether it asked not to be woken. The session lifts it with niwa wait clear; a person answers it in the session itself (short id 11111111), or lifts it with niwa wait clear --session 11111111-2222-4333-8444-555555555555.

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -247,7 +248,7 @@ func realListClaudeSessions(ctx context.Context) ([]claudeSessionRow, error) {
 	if cc := claudeCallsFrom(ctx); cc != nil {
 		c, err := cc.command(ctx, "agents", "--json", "--all")
 		if err != nil {
-			return nil, fmt.Errorf("claude agents: %w", err)
+			return nil, fmt.Errorf("listing Claude Code's sessions: %w", err)
 		}
 		cmd = c
 	} else {
@@ -260,9 +261,9 @@ func realListClaudeSessions(ctx context.Context) ([]claudeSessionRow, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("claude agents timed out after %s", claudeListTimeout)
+			return nil, fmt.Errorf("listing Claude Code's sessions timed out after %s", claudeListTimeout)
 		}
-		return nil, fmt.Errorf("claude agents: %w", err)
+		return nil, fmt.Errorf("listing Claude Code's sessions: %w", err)
 	}
 	return decodeClaudeRows(out)
 }
@@ -295,7 +296,7 @@ func decodeClaudeRows(out []byte) ([]claudeSessionRow, error) {
 			row.PID, ferr = o.Int("pid")
 		}
 		if ferr != nil {
-			return nil, fmt.Errorf("reading claude agents output: row %d: %w", i, ferr)
+			return nil, fmt.Errorf("reading Claude Code's session listing: row %d: %w", i, ferr)
 		}
 		rows = append(rows, row)
 	}
@@ -322,7 +323,7 @@ func decodeClaudeRows(out []byte) ([]claudeSessionRow, error) {
 func realRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 	cc := claudeCallsFrom(ctx)
 	if cc == nil {
-		return "", errors.New("no checked directory to run claude rm from")
+		return "", errors.New("no checked directory to run Claude Code's removal from")
 	}
 	if !watch.IsSafeHandle(id) {
 		return "", fmt.Errorf("claude reported an unusable id %q", id)
@@ -352,7 +353,7 @@ func realRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 		if ctx.Err() != nil {
 			msg = fmt.Sprintf("timed out after %s", claudeRemoveTimeout)
 		}
-		return string(out), fmt.Errorf("claude rm %s: %s", id, msg)
+		return string(out), fmt.Errorf("Claude Code's removal of session %s: %s", id, msg)
 	}
 	return string(out), nil
 }
@@ -365,11 +366,14 @@ func realRemoveClaudeSession(ctx context.Context, id string) (string, error) {
 func stoppedSessionRow(ctx context.Context, id string) (claudeSessionRow, error) {
 	want := removalSessionFrom(ctx)
 	if want == "" {
-		return claudeSessionRow{}, fmt.Errorf("Claude session %s: no full session id was given for claude rm", id)
+		return claudeSessionRow{}, fmt.Errorf("Claude session %s: no full session id was given for its removal", id)
 	}
 	rows, err := listClaudeSessionsFunc(ctx)
 	if err != nil {
-		return claudeSessionRow{}, fmt.Errorf("Claude session %s: Claude Code's sessions could not be listed right before claude rm: %v", id, err)
+		return claudeSessionRow{}, &claudeRemovalRefusal{
+			msg:   fmt.Sprintf("Claude session %s: Claude Code's sessions could not be listed right before its removal: %v", id, err),
+			cause: claudeRemovalCause(id, "listing"),
+		}
 	}
 	var found []claudeSessionRow
 	for _, r := range rows {
@@ -379,15 +383,43 @@ func stoppedSessionRow(ctx context.Context, id string) (claudeSessionRow, error)
 	}
 	switch {
 	case len(found) == 0:
-		return claudeSessionRow{}, fmt.Errorf("Claude Code no longer lists session %s right before claude rm", id)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude Code no longer lists session %s right before its removal", id), cause: claudeRemovalCause(id, "unlisted")}
 	case len(found) > 1:
-		return claudeSessionRow{}, fmt.Errorf("Claude Code lists more than one session under %s right before claude rm", id)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude Code lists more than one session under %s right before its removal", id), cause: claudeRemovalCause(id, "ambiguous")}
 	case found[0].running():
-		return claudeSessionRow{}, fmt.Errorf("Claude session %s is still running right before claude rm", id)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude session %s is still running right before its removal", id), cause: claudeRemovalCause(id, "running")}
 	case found[0].SessionID != want:
-		return claudeSessionRow{}, fmt.Errorf("Claude Code lists session %s under full id %s right before claude rm, not %s", id, found[0].SessionID, want)
+		return claudeSessionRow{}, &claudeRemovalRefusal{msg: fmt.Sprintf("Claude Code lists session %s under full id %s right before its removal, not %s", id, found[0].SessionID, want), cause: claudeRemovalCause(id, "other-id")}
 	}
 	return found[0], nil
+}
+
+// claudeRemovalRefusal is niwa declining to run Claude Code's removal of a
+// session because its own check right before the call failed. Error is the
+// message removal's callers print; cause is the same refusal in niwa's own
+// words alone, for a refusal that must not quote Claude Code.
+type claudeRemovalRefusal struct {
+	msg, cause string
+}
+
+func (e *claudeRemovalRefusal) Error() string { return e.msg }
+
+// claudeRemovalCause is, in niwa's own words, why niwa didn't run the
+// removal of short id id: kind is the check stoppedSessionRow failed
+// ("unlisted", "ambiguous", "running", "other-id"), and any other kind is a
+// listing that couldn't be read.
+func claudeRemovalCause(id, kind string) string {
+	switch kind {
+	case "unlisted":
+		return "Claude Code no longer listed the session right before its removal, so niwa didn't run the removal"
+	case "ambiguous":
+		return fmt.Sprintf("Claude Code listed more than one session under short id %s right before its removal, so niwa didn't run the removal", id)
+	case "running":
+		return fmt.Sprintf("the session was running again right before its removal, so niwa didn't run the removal; stop it first with niwa stop %s", id)
+	case "other-id":
+		return fmt.Sprintf("Claude Code listed short id %s under a different full session id right before its removal, so niwa didn't run the removal", id)
+	}
+	return "Claude Code's sessions couldn't be listed right before its removal, so niwa didn't run the removal"
 }
 
 // listedRemovals is the sessions among owners that a removal will pass to
@@ -444,6 +476,15 @@ func vetRemedy(err error) string {
 		return ". " + removal.StripControls(removal.StripBidi(r))
 	}
 	return ""
+}
+
+// vetAnswer is the removal answer a failed job-directory vet gives: held when
+// the vet found something, could-not-check when it couldn't finish.
+func vetAnswer(err error) string {
+	if removal.VetClass(err) == removal.KeepCouldNotCheck {
+		return clidoc.AnswerCouldNotCheck
+	}
+	return clidoc.AnswerHeld
 }
 
 // destroyVetRefusal is the error destroy stops with when a job directory
@@ -509,7 +550,23 @@ func vetDestroySessions(ctx context.Context, cc *claudeCalls, workspaceRoot stri
 // no-follow walk, so a session is never removed ahead of a worktree removal
 // that could still stop the destroy.
 func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string) {
-	removeOwningSessionsListed(context.Background(), reporter, workspaceRoot, instanceDirs, listClaudeSessionsFunc, false)
+	_, settle := removeOwningSessionsListed(context.Background(), reporter, workspaceRoot, instanceDirs, listClaudeSessionsFunc, false)
+	settleRemovedSessions(workspaceRoot, reporter.Writer(), settle)
+}
+
+// settleRemovedSessions runs the workspace's on-reap command for each session
+// whose agent entry is gone and then settles its record: the record is
+// deleted once the command succeeds, and a failed command keeps it for the
+// next reap. It runs after the instance's directory is removed, on every
+// route, so a command that looks at the instance's path sees it gone.
+func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping) {
+	if len(mappings) == 0 {
+		return
+	}
+	onReap := newOnReapStep(workspaceRoot, out)
+	for _, m := range mappings {
+		onReap.settle(m)
+	}
 }
 
 // removeOwningSessionsListed is removeOwningSessions reading the sessions
@@ -518,19 +575,26 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 // it runs with; a failure, the job-directory vet's included, is reported
 // with its reason scrubbed and keeps the session and its mapping.
 //
-// rootGoes says the workspace root is removed after this step (niwa destroy
-// --workspace), taking the kept mappings and the on-reap configuration with
-// it, so no later reap can run the command for a session kept here.
-func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list claudeSessionLister, rootGoes bool) {
+// The on-reap command and the record's deletion are not run here: the sessions
+// whose agent entry is gone are returned in settle, and the caller runs
+// settleRemovedSessions once the instance directory is gone.
+//
+// rootGoes says the workspace root is meant to go after this step (niwa
+// destroy --workspace), which would take the kept mappings and the on-reap
+// configuration with it. Whether it does go is known only once the root's
+// removal has run, so for a running session kept here nothing is said about
+// its on-reap command: its id is returned instead, and the caller tells
+// each one with reportKeptOnReap once it knows.
+func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list claudeSessionLister, rootGoes bool) (keptRunning []string, settle []workspace.SessionMapping) {
 	owners := owningClaudeMappings(reporter, workspaceRoot, instanceDirs)
 	if len(owners) == 0 {
-		return
+		return nil, nil
 	}
 
 	rows, err := list(ctx)
 	if err != nil {
 		reporter.Warn("could not check the Claude sessions these instances own (%v); left them in place", err)
-		return
+		return nil, nil
 	}
 	byID := make(map[string]claudeSessionRow, len(rows))
 	for _, r := range rows {
@@ -548,7 +612,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		row, listed := byID[m.SessionID]
 		if !listed {
 			// Already deleted from the agents view; only the mapping is left.
-			onReap.settle(m)
+			settle = append(settle, m)
 			continue
 		}
 		// The id comes from another program's output and becomes an argv
@@ -558,28 +622,42 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			continue
 		}
 		if row.running() {
-			reporter.Log("kept Claude session %s: it is still running; once it stops (claude stop %s), remove it with claude rm %s", row.ID, row.ID, row.ID)
+			reporter.Log("kept Claude session %s: it is still running; stop it with niwa stop %s, then remove it with niwa cleanup %s", row.ID, row.ID, row.ID)
 			// The command never runs for a live session. The mapping stays,
-			// so the first reap that finds the session removed runs it
+			// so a later reap that finds the session removed runs it
 			// (settleStoredMapping), unless the workspace root goes with
 			// this destroy; stopping first lets destroy run it.
 			switch {
 			case !onReap.declared():
 			case rootGoes:
-				reporter.Log("on-reap will not run for session %s: its record goes with the workspace root; to have destroy run it, stop the session first (claude stop %s), then destroy", row.ID, row.ID)
+				keptRunning = append(keptRunning, row.ID)
 			default:
-				reporter.Log("on-reap runs for session %s at the first niwa reap after it is removed; to have destroy run it, stop the session first (claude stop %s), then destroy", row.ID, row.ID)
+				reportKeptOnReap(reporter, row.ID, false)
 			}
 			continue
 		}
 		out, err := removeClaudeSessionFunc(withRemovalSession(ctx, row.SessionID), row.ID)
 		if err != nil {
-			reporter.Warn("could not remove Claude session %s: %s; remove it with claude rm %s", row.ID, removal.ScrubEvidence(firstLine(out, err), 400), row.ID)
+			reporter.Warn("could not remove Claude session %s: %s; niwa cleanup %s retries the removal", row.ID, removal.ScrubEvidence(firstLine(out, err), 400), row.ID)
 			continue
 		}
-		reporter.Log("removed Claude session %s; its transcript is kept: claude --resume %s", row.ID, m.SessionID)
-		onReap.settle(m)
+		reporter.Log("removed Claude session %s; its transcript is kept: niwa resume %s", row.ID, m.SessionID)
+		settle = append(settle, m)
 	}
+	return keptRunning, settle
+}
+
+// reportKeptOnReap tells when the on-reap command runs for a running session
+// destroy kept. rootGone is true only once the workspace root has actually
+// been removed, taking the session's record and the configuration with it;
+// a root that was kept leaves the record for a later reap, as any other
+// destroy does.
+func reportKeptOnReap(reporter *workspace.Reporter, id string, rootGone bool) {
+	if rootGone {
+		reporter.Log("on-reap will not run for session %s: its record went with the workspace root; to have destroy run it, stop the session first with niwa stop %s, then destroy", id, id)
+		return
+	}
+	reporter.Log("on-reap runs for session %s at a later niwa reap, once it is removed; to have destroy run it, stop the session first with niwa stop %s, then destroy", id, id)
 }
 
 // settleSessionRecord is niwa cleanup's settle of the one session record it
@@ -628,6 +706,27 @@ func claudeOwners(mappings []workspace.SessionMapping, instanceDirs []string) []
 
 // firstLine returns the first non-empty line of a command's output, falling
 // back to the error when the command printed nothing.
+// claudeRemovalFailed is, in niwa's own words, why a call to Claude Code's
+// removal failed: niwa's job-directory vet, which stopped it before any
+// call; niwa's own refusal to make the call; or the exit status the call
+// ended with. Claude Code's output and error text are never quoted, since
+// either can carry what the session held.
+func claudeRemovalFailed(err error) string {
+	var ve *removal.VetError
+	if errors.As(err, &ve) {
+		return "niwa's check of its job directory refused it, so Claude Code's removal didn't run: " + removal.ScrubEvidence(ve.Reason, 400)
+	}
+	var rr *claudeRemovalRefusal
+	if errors.As(err, &rr) {
+		return rr.cause
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() >= 0 {
+		return fmt.Sprintf("Claude Code's removal failed on it, exiting with status %d", ee.ExitCode())
+	}
+	return "Claude Code's removal failed on it"
+}
+
 func firstLine(out string, err error) string {
 	for _, l := range strings.Split(out, "\n") {
 		if l = strings.TrimSpace(l); l != "" {

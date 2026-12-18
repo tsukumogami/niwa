@@ -379,6 +379,9 @@ case "${1:-}" in
     ;;
   --bg)
     shift
+    # One line per launch or wake: the two wake variables it ran with, each
+    # "unset" when it had none.
+    printf '%s %s\n' "${KOTO_WAKE_WATCHER-unset}" "${KOTO_WAKE_WATCHER_ON-unset}" >> "$state/launch-wake-vars"
     if [ "${1:-}" = --resume ]; then
       wk_arg="${2:-}"
       shift 2

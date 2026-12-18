@@ -94,6 +94,11 @@ type classifier struct {
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
 	declAssoc bool // assign is reading a declare -A argument
+	// firstCalls are the calls that can be a line's First command, one per
+	// reading of the line (firstCall); inFirst is set while walkCall is in
+	// one of them and no Command has been recorded for it yet.
+	firstCalls map[*syntax.CallExpr]bool
+	inFirst    bool
 	// xtrace: the line turns set -x on; heldPS4 the PS4 values assigned
 	// before it did (see setXtrace).
 	xtrace  bool
@@ -138,7 +143,7 @@ func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
 		Commands: dedupe(c.cmds, func(x Command) string {
-			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via
+			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
 		}),
 		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
@@ -418,6 +423,13 @@ type scope struct {
 	// name is found (BASH_CMDS, zsh's commands and functions, ...), so no
 	// later command name means what it says (see taintLookup).
 	lookupUnknown bool
+	// ghMoved: the line wrote a name that can move gh to another repository
+	// or host (see noteWrite), ran env with any option, or ran a program
+	// that switches user (switchesUser). A written name reaches gh even
+	// unexported when it is inherited, as HOME always is, so any write
+	// counts. It is set up the chain too, so it errs toward naming no
+	// repository.
+	ghMoved bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -436,6 +448,7 @@ func (s *scope) setVar(name, v string) {
 	if s.written != nil {
 		s.written[name] = true
 	}
+	s.noteWrite(name)
 }
 
 // unsetVar forgets name's value: it is assigned, but not to a known value.
@@ -443,6 +456,28 @@ func (s *scope) unsetVar(name string) {
 	delete(s.vars, name)
 	if s.written != nil {
 		s.written[name] = true
+	}
+	s.noteWrite(name)
+}
+
+// noteWrite is where every write to a variable is seen: an assignment,
+// declare, a for loop, unset, an arithmetic target, let, and the names
+// read, printf -v and getopts fill. Writing a name that can move gh to
+// another repository or host (movesGHTarget), or one the walker can't
+// name (""), drops the target the gate would look up. An inherited name
+// reaches gh whether or not it's exported, so no write is exempt. sc may
+// be nil where a caller has no scope.
+func (s *scope) noteWrite(name string) {
+	if s != nil && (name == "" || movesGHTarget(name)) {
+		s.markGHMoved()
+	}
+}
+
+// markGHMoved sets ghMoved here and in every scope this one was copied
+// from.
+func (s *scope) markGHMoved() {
+	for p := s; p != nil; p = p.up {
+		p.ghMoved = true
 	}
 }
 
@@ -517,6 +552,7 @@ func (s *scope) spent() *scope {
 		cfgUnknown:    true,
 		exported:      map[string]bool{},
 		lookupUnknown: true,
+		ghMoved:       true,
 		up:            s,
 	}
 }
@@ -539,6 +575,7 @@ func (s *scope) clone() *scope {
 		exported:      make(map[string]bool, len(s.exported)),
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
+		ghMoved:       s.ghMoved,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -618,6 +655,18 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
+		if depth == 0 && via == "" {
+			// The line itself, not text a command runs: its first call
+			// may be First. A line holding a carriage return has none:
+			// the shells split and print it in ways the reading doesn't
+			// mirror, so a role never lifts it.
+			if call := firstCall(f); call != nil && !strings.Contains(text, "\r") {
+				if c.firstCalls == nil {
+					c.firstCalls = map[*syntax.CallExpr]bool{}
+				}
+				c.firstCalls[call] = true
+			}
+		}
 		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
@@ -937,6 +986,9 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.allexport {
 		dst.allexport = true
+	}
+	if after.ghMoved {
+		dst.ghMoved = true
 	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
@@ -1274,6 +1326,8 @@ func (c *classifier) arithTarget(t syntax.ArithmExpr, sc *scope, via string) {
 	}
 	if isName(name) {
 		c.specialAssign(name, sc, via)
+	} else {
+		sc.noteWrite("")
 	}
 }
 
@@ -2400,4 +2454,73 @@ func pickVia(outer, inner string) string {
 		return outer
 	}
 	return inner
+}
+
+// firstCall returns the call that runs first on a parsed line when nothing
+// can run before it: the leftmost call of the first statement, followed
+// through the left side of &&, || and a pipeline only. It returns nil when
+// that call has an assignment prefix or no words, when the first statement
+// or any statement on the way is a coprocess or carries a redirect whose
+// word or here-document expands (its substitution runs first), or when
+// the leftmost command is anything but a call (a loop, a group, a
+// subshell, an if, a function, time, an arithmetic command and the rest).
+func firstCall(f *syntax.File) *syntax.CallExpr {
+	if f == nil || len(f.Stmts) == 0 {
+		return nil
+	}
+	s := f.Stmts[0]
+	for {
+		if s == nil || s.Coprocess {
+			return nil
+		}
+		for _, r := range s.Redirs {
+			if !plainWord(r.Word) || !plainWord(r.Hdoc) {
+				return nil
+			}
+		}
+		switch cmd := s.Cmd.(type) {
+		case *syntax.CallExpr:
+			if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 || equalsWord(cmd.Args[0]) {
+				return nil
+			}
+			return cmd
+		case *syntax.BinaryCmd:
+			s = cmd.X
+		default:
+			return nil
+		}
+	}
+}
+
+// equalsWord reports whether w opens with a literal "=", zsh's =cmd, which
+// zsh replaces with the path it finds cmd at: the word as typed is not the
+// bare name a role entry names.
+func equalsWord(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) == 0 {
+		return false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	return ok && strings.HasPrefix(lit.Value, "=")
+}
+
+// plainWord reports whether w, when present, expands nothing: it is made
+// only of literal text, single-quoted text and double-quoted literal text.
+func plainWord(w *syntax.Word) bool {
+	if w == nil {
+		return true
+	}
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, q := range p.Parts {
+				if _, ok := q.(*syntax.Lit); !ok {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

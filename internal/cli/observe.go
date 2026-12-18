@@ -315,8 +315,10 @@ also refuses without --guard-reads-wake-record, your statement that
 shirabe's question guard on this host reads niwa's wake record. niwa
 doesn't verify that statement. Don't arm before the guard reads the wake
 record, and disarm if it stops reading it: a woken worker could otherwise
-open a question the guard lets through as a typed turn. Don't arm a host
-whose dispatched workers run without sandbox write restrictions either.
+open a question the guard lets through as a typed turn. On a host whose
+dispatched workers run without sandbox write restrictions, a worker can
+rewrite the wake ledger and clear its own limit history; arm doesn't
+refuse such a host, so decide whether that risk is acceptable first.
 
 When the record and the flag pass, arm shows a code on the controlling
 terminal and goes on only once you type it. Then it writes
@@ -442,7 +444,7 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
-	answers := &observerAnswers{home: home}
+	answers := &observerAnswers{home: home, log: log}
 	jobsDir := jobsDirFor(home)
 	orphan := newOrphanFacts(jobsDir)
 	return observe.Config{
@@ -469,10 +471,15 @@ func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 		WakeLedgered: observerWakeLedgered,
 		// The workspace's answering commands (answers.go), asked only
 		// about a session the table would get moving.
-		Answers:       answers.decide,
-		AnswersActive: answers.active,
-		PassBegin:     answers.begin,
-		PassEnd:       answers.end,
+		Answers: answers.decide,
+		Mode:    answers.mode,
+		// The workspace's needs read, asked before the table about a
+		// session whose mode reads auto (answers_needs.go).
+		Needs:          answers.needs,
+		NeedsConnected: answers.needsConnected,
+		AnswersActive:  answers.active,
+		PassBegin:      answers.begin,
+		PassEnd:        answers.end,
 		// The orphan path's facts for an idle worker (observe_orphan.go)
 		// and the workspace's question-owner command (answers.go). They
 		// only read: the orphan path records what it would send and sends

@@ -262,7 +262,7 @@ func TestResumeFailedMoveSaysWhatIsLeftRunning(t *testing.T) {
 		t.Fatal("a resume whose state move failed succeeded")
 	}
 	short := lifecycleNewID[:8]
-	for _, want := range []string{"left running", "claude stop " + short, "claude rm " + short} {
+	for _, want := range []string{"left running", "short id " + short, "a person stops and removes it in Claude Code"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal %q lacks %q", err, want)
 		}

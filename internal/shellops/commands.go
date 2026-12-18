@@ -10,6 +10,10 @@ import (
 // walkCall handles a simple command: its assignments, alias expansion, and
 // the dispatch on its command word.
 func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via string, in *stdin) {
+	// Only the first Command recorded for a First call can be First;
+	// anything the call goes on to run (a wrapper's tail) is not.
+	c.inFirst = c.firstCalls[call]
+	defer func() { c.inFirst = false }()
 	if len(call.Args) == 0 {
 		for _, a := range call.Assigns {
 			if a.Name != nil {
@@ -1283,7 +1287,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia})
+	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0})
+	c.inFirst = false
 
 	if c.scripts[base] {
 		c.addOp(Operation{Kind: Script, Script: base, Argv: argvW, Dir: sc.dirOrEmpty(), Via: nameVia})
@@ -1301,6 +1306,11 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		return
 	}
 	rest := argv[1:]
+	if switchesUser[base] {
+		// Another user has another HOME, and with it gh's config and
+		// git's; sudo -D and su - change the directory too.
+		sc.markGHMoved()
+	}
 	switch {
 	case base == "gh":
 		c.gh(rest, argvW, sc, depth, nameVia)
@@ -1873,6 +1883,11 @@ func (c *classifier) wrapper(base string, rest []arg, sc *scope, depth int, via 
 	c.wrapperFrom(base, row, rest, 0, row.positional, sc, depth, via, in, 0)
 }
 
+// switchesUser names the programs that run their command as another user,
+// or may: the repository gh acts on is read from that user's HOME.
+var switchesUser = opts("sudo", "su", "doas", "runuser", "pkexec", "sg", "newgrp", "setpriv", "chroot",
+	"machinectl", "systemd-run", "run0", "ksu", "calife", "super", "dzdo", "pfexec")
+
 func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, positional int, sc *scope, depth int, via string, in *stdin, forks int) {
 	for i < len(rest) {
 		if !c.step() {
@@ -1886,6 +1901,13 @@ func (c *classifier) wrapperFrom(base string, row wrapperRow, rest []arg, i, pos
 		if v == "--" {
 			i++
 			break
+		}
+		if base == "env" && strings.HasPrefix(v, "-") {
+			// Only NAME=value keeps the repository: an option can
+			// change the directory (-C), strip names gh and git read
+			// (-i, -u), or split more of them in (-S), and GNU env
+			// takes any unambiguous prefix of a long one (--ch=).
+			sc.markGHMoved()
 		}
 		if base == "env" && strings.Contains(v, "=") && !strings.HasPrefix(v, "-") {
 			name, val, _ := strings.Cut(v, "=")

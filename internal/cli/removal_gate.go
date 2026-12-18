@@ -85,6 +85,16 @@ type removalGate struct {
 	loaded bool
 	cfg    config.SessionBeforeRemoveConfig
 	cfgErr error
+	// wsCfg is the whole workspace config, which the secrets list resolves
+	// against.
+	wsCfg *config.WorkspaceConfig
+	// secrets holds the listed secrets once the first ask resolved them.
+	secrets stepSecrets
+
+	// lastCouldNotCheck says the last refusal check or exec gave was the gate
+	// failing to answer (time, setting or start) rather than the command
+	// refusing.
+	lastCouldNotCheck bool
 
 	started time.Time
 	// deadline, when set, is the end of the pass the gate asks within; no
@@ -108,6 +118,7 @@ func (g *removalGate) load() {
 	switch {
 	case err == nil:
 		g.cfg = cfg.Session.BeforeRemove
+		g.wsCfg = cfg
 	case errors.Is(err, fs.ErrNotExist):
 		// No configuration, so no command.
 	default:
@@ -137,10 +148,12 @@ func (g *removalGate) check(path string, sessionIDs []string) (allowed bool, rea
 // their own liveness read (sessionsEnded); every other step goes through
 // check, which passes false.
 func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (allowed bool, reason string) {
+	g.lastCouldNotCheck = false
 	if !g.active() {
 		return true, ""
 	}
 	if g.cfgErr != nil {
+		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("could not read [session.before_remove] from %s: %s",
 			scrubGateText(workspaceConfigPath(g.workspaceRoot), 400), scrubGateText(g.cfgErr.Error(), 400))
 	}
@@ -150,15 +163,32 @@ func (g *removalGate) checkEnded(path string, sessionIDs []string, ended bool) (
 	}
 	remaining := g.budget - time.Since(g.started)
 	if remaining <= 0 {
+		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("this step's %s before_remove time ran out before it could ask", g.budget)
 	}
 	if !g.deadline.IsZero() {
 		left := time.Until(g.deadline)
 		if left <= 0 {
+			g.lastCouldNotCheck = true
 			return false, "the pass's time ran out before before_remove could ask"
 		}
 		if left < remaining {
 			remaining = left
+		}
+	}
+	if len(g.cfg.Secrets) > 0 && !g.secrets.done {
+		// Resolving happens once per pass and comes out of the gate's budget,
+		// never out of the command's own timeout.
+		g.secrets.get(g.workspaceRoot, g.wsCfg, g.cfg.Secrets, remaining, "before_remove", func(line string) {
+			fmt.Fprintln(g.out, line)
+		})
+		remaining = g.budget - time.Since(g.started)
+		if !g.deadline.IsZero() {
+			remaining = min(remaining, time.Until(g.deadline))
+		}
+		if remaining <= 0 {
+			g.lastCouldNotCheck = true
+			return false, "this step's before_remove time ran out while its secrets were resolved"
 		}
 	}
 	timeout := g.cfg.TimeoutDuration()
@@ -192,10 +222,11 @@ func (g *removalGate) askEnded(path string, sessionIDs []string, ended bool) boo
 // prints. Stdin is /dev/null, and stdout and stderr share one bounded tail.
 func (g *removalGate) exec(command string, timeout time.Duration, path string, sessionIDs []string, ended bool) (bool, string) {
 	output := &tailBuffer{max: maxRemovalGateOutputBytes}
+	redact := secretsRedactor(g.secrets.secrets)
 	run := runConfiguredCommand(configuredCommand{
 		Dir:     g.workspaceRoot,
 		Command: command,
-		Env:     removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, configuredCommandPATH(g.workspaceRoot)),
+		Env:     withSecrets(removalGateEnv(g.cfg.Env, path, g.step, sessionIDs, ended, configuredCommandPATH(g.workspaceRoot)), g.secrets.secrets, g.cfg.Secrets),
 		Timeout: timeout,
 		Stdout:  output,
 		Stderr:  output,
@@ -206,6 +237,7 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 	case err == nil:
 		return true, ""
 	case run.TimedOut:
+		g.lastCouldNotCheck = true
 		return false, fmt.Sprintf("before_remove timed out after %s", timeout)
 	case exitedZeroHoldingPipe(err):
 		// The shell exited 0 and something it started kept a pipe open. The
@@ -215,12 +247,17 @@ func (g *removalGate) exec(command string, timeout time.Duration, path string, s
 		// leaves a background helper behind keep every path forever.
 		return true, ""
 	case errors.As(err, &exitErr):
-		if line := lastLine(output.String()); line != "" {
+		if line := lastLine(output.redactedString(redact)); line != "" {
 			return false, "reason from before_remove: " + strconv.Quote(scrubGateText(line, maxRemovalGateReasonBytes))
 		}
 		return false, fmt.Sprintf("before_remove exited with status %d", exitErr.ExitCode())
 	default:
-		return false, "before_remove could not start: " + scrubGateText(err.Error(), maxRemovalGateReasonBytes)
+		g.lastCouldNotCheck = true
+		msg := err.Error()
+		if redact != nil {
+			msg = redact(msg)
+		}
+		return false, "before_remove could not start: " + scrubGateText(msg, maxRemovalGateReasonBytes)
 	}
 }
 

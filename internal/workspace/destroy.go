@@ -13,6 +13,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
+	"github.com/tsukumogami/niwa/internal/stagedremove"
 )
 
 // ResolveInstanceTarget determines the absolute path of the target instance
@@ -57,6 +59,15 @@ func resolveInstanceByName(cwd, name string) (string, error) {
 			return dir, nil
 		}
 	}
+	// A directory holding only an empty .niwa/ has no marker to match: a
+	// removal stopped at its last steps. It is found by its base name.
+	if left, lerr := EnumerateLeftovers(workspaceRoot); lerr == nil {
+		for _, dir := range left {
+			if filepath.Base(dir) == name {
+				return dir, nil
+			}
+		}
+	}
 
 	// Build list of available names for the error message.
 	var available []string
@@ -78,10 +89,25 @@ func resolveInstanceByName(cwd, name string) (string, error) {
 // for destruction. It verifies that .niwa/instance.json exists (confirming it
 // is an instance) and that .niwa/workspace.toml does NOT exist (confirming it
 // is not a workspace root).
+//
+// A directory holding only an empty .niwa/ is a half-removed leftover and
+// is accepted too (IsLeftoverShape); the caller's instance lock stands in
+// for the lock test the enumerator makes. .niwa/ and instance.json are
+// read with Lstat: a symlink at either is refused, never followed.
 func ValidateInstanceDir(dir string) error {
 	instancePath := filepath.Join(dir, StateDir, StateFile)
-	if _, err := os.Stat(instancePath); err != nil {
+	if info, err := os.Lstat(filepath.Join(dir, StateDir)); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("not an instance directory: %s is a symlink, which niwa won't follow", filepath.Join(dir, StateDir))
+	}
+	info, err := os.Lstat(instancePath)
+	if err != nil {
+		if IsLeftoverShape(dir) {
+			return nil
+		}
 		return fmt.Errorf("not an instance directory: %s does not exist", instancePath)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not an instance directory: %s is not a regular file, and niwa won't follow a link", instancePath)
 	}
 
 	workspacePath := filepath.Join(dir, config.ConfigDir, config.ConfigFile)
@@ -122,9 +148,18 @@ func WithPluginRecordBaseDir(dir string) DestroyOption {
 // RemovalStartedError is a destroy whose removal of the directory began and
 // failed part way: some of the instance may be gone. Every other error
 // Remove returns comes before anything in the directory is deleted.
-type RemovalStartedError struct{ Err error }
+type RemovalStartedError struct {
+	// Step names what was being removed when it stopped: a top-level entry
+	// or clone by its path, "the contents of .niwa/", "instance.json" or
+	// "the instance directory". Empty when the caller didn't say.
+	Step string
+	Err  error
+}
 
 func (e *RemovalStartedError) Error() string {
+	if e.Step != "" {
+		return fmt.Sprintf("removing instance directory, at %s: %v", e.Step, e.Err)
+	}
 	return fmt.Sprintf("removing instance directory: %v", e.Err)
 }
 
@@ -150,15 +185,28 @@ func DestroyInstance(workspaceRoot, dir string, opts ...DestroyOption) error {
 	if err != nil {
 		return err
 	}
+	// A removal marks the marker removing before it deletes anything, so a
+	// stop leaves a directory listed as half-removed. A route that already
+	// flipped (beginRemoval) finds it so. A directory with no marker (an
+	// empty .niwa/ left by a removal) has nothing to flip.
+	// A marker that can't be read can't be flipped; the commands refuse such
+	// a directory before they get here, so a caller that gets here anyway
+	// has asked for the removal, which goes on in the same order.
+	if _, statErr := os.Lstat(statePath(dir)); statErr == nil {
+		if _, err := LoadState(dir); err == nil {
+			if _, err := MarkRemoving(dir); err != nil {
+				return fmt.Errorf("marking %s as being removed: %w", filepath.Base(dir), err)
+			}
+		}
+	}
 	return p.Remove(dir)
 }
 
 // DestroyPlan is a destroy checked and resolved while the instance is still
-// at its own path, so the directory removal can run after the instance was
-// renamed to a tombstone. The plugin-record prune and the Claude trust
-// withdrawal key on the instance's original path: the records and grants
-// name it, so on the tombstone's path both would match nothing. Every trust
-// key that needs the path to exist is resolved here, before the rename.
+// whole, before the first deletion. The plugin-record prune and the Claude
+// trust withdrawal key on the instance's path: the records and grants name
+// it. Every trust key that needs the path to exist is resolved here, before
+// anything is removed.
 type DestroyPlan struct {
 	root  string
 	dir   string
@@ -200,8 +248,8 @@ func (p *DestroyPlan) Root() string { return p.root }
 
 // Remove prunes the plugin records and withdraws the trust grants the plan
 // resolved for the instance's original path, then removes the directory at
-// at: the instance's own path, or the tombstone it was renamed to. at must
-// be a real directory directly under the workspace root, still holding an
+// at: the instance's own path, which is the only path the pass passes now.
+// at must be a real directory directly under the workspace root, still holding an
 // instance, and the same directory the plan checked (the same device and
 // inode); anything else is refused and nothing is deleted.
 func (p *DestroyPlan) Remove(at string) error {
@@ -227,11 +275,115 @@ func (p *DestroyPlan) Remove(at string) error {
 	p.trust.pruneRecords(p.dir, p.o.reporter, p.o.pluginRecordBaseDir)
 	p.trust.apply(p.o.reporter)
 
-	if err := os.RemoveAll(at); err != nil {
-		return &RemovalStartedError{Err: err}
+	if err := removeInOrder(at); err != nil {
+		return err
 	}
 	removeInstanceLedger(p.root, p.dir, p.o.reporter)
 	removeInstanceReleases(p.root, p.dir, p.o.reporter)
+	return nil
+}
+
+// removeInOrder deletes the instance at dir in the order that leaves a
+// directory a retry can finish: each clone and other top-level entry
+// through staging (renamed whole into .niwa/removing/, then deleted from
+// there), the contents of .niwa/ other than instance.json, instance.json,
+// the empty .niwa/ and the instance directory. A link is never followed.
+// Any failure is a RemovalStartedError naming the step.
+func removeInOrder(dir string) error {
+	fail := func(step string, err error) error { return &RemovalStartedError{Step: step, Err: err} }
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fail("reading the instance directory", err)
+	}
+	for _, e := range entries {
+		if e.Name() == StateDir {
+			continue
+		}
+		if err := removeTopLevel(dir, e.Name()); err != nil {
+			return err
+		}
+	}
+	niwaDir := filepath.Join(dir, StateDir)
+	if info, err := os.Lstat(niwaDir); err == nil {
+		if !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+			return fail(StateDir, errors.New(niwaDir+" is not a real directory"))
+		}
+		inner, err := os.ReadDir(niwaDir)
+		if err != nil {
+			return fail("the contents of "+StateDir+"/", err)
+		}
+		for _, e := range inner {
+			if e.Name() == StateFile {
+				continue
+			}
+			if err := stagedremove.RemoveEntry(dir, StateDir+"/"+e.Name()); err != nil {
+				return fail(StateDir+"/"+e.Name(), err)
+			}
+		}
+		if info, err := os.Lstat(statePath(dir)); err == nil {
+			if !info.Mode().IsRegular() {
+				return fail(StateFile, errors.New(statePath(dir)+" is not a regular file"))
+			}
+			if err := os.Remove(statePath(dir)); err != nil {
+				return fail(StateFile, err)
+			}
+		}
+		if err := os.Remove(niwaDir); err != nil {
+			return fail("the empty "+StateDir+"/", err)
+		}
+	}
+	if err := os.Remove(dir); err != nil {
+		return fail("the instance directory", err)
+	}
+	return nil
+}
+
+// removeTopLevel removes the top-level entry name of the instance at dir. A
+// directory that holds a .git entry is a clone and goes whole; any other
+// directory is a group, each entry in it going on its own before the group
+// directory; every other entry goes whole.
+func removeTopLevel(dir, name string) error {
+	fail := func(step string, err error) error { return &RemovalStartedError{Step: step, Err: err} }
+	path := filepath.Join(dir, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fail(name, err)
+	}
+	if info.IsDir() && info.Mode()&fs.ModeSymlink == 0 {
+		if _, gitErr := os.Lstat(filepath.Join(path, ".git")); gitErr != nil {
+			children, err := os.ReadDir(path)
+			if err != nil {
+				return fail(name, err)
+			}
+			for _, c := range children {
+				if err := stageAndRemove(dir, name+"/"+c.Name()); err != nil {
+					return err
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				return fail(name, err)
+			}
+			return nil
+		}
+	}
+	return stageAndRemove(dir, name)
+}
+
+// stageAndRemove renames the entry rel into staging and deletes it there.
+func stageAndRemove(dir, rel string) error {
+	staged, err := stagedremove.StageEntry(dir, rel)
+	if err != nil {
+		if _, lerr := os.Lstat(filepath.Join(dir, rel)); errors.Is(lerr, fs.ErrNotExist) {
+			return nil // gone since it was listed
+		}
+		return &RemovalStartedError{Step: rel, Err: err}
+	}
+	if err := stagedremove.RemoveStaged(dir, staged); err != nil {
+		return &RemovalStartedError{Step: rel, Err: err}
+	}
 	return nil
 }
 
@@ -247,6 +399,9 @@ func removeInstanceReleases(root, dir string, r *Reporter) {
 	}
 	if err := release.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
 		r.Warn("could not remove the releases of %s: %v", filepath.Base(dir), err)
+	}
+	if err := reviewhead.Remove(home, root, filepath.Base(dir)); err != nil && r != nil {
+		r.Warn("could not remove the review-head record of %s: %v", filepath.Base(dir), err)
 	}
 }
 

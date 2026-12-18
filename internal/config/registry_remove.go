@@ -35,12 +35,24 @@ type RegistryRemoval struct {
 // would drop the comments and layout a person wrote, which is too much to
 // take for one entry.
 //
-// The write is atomic (see writeGlobalConfigFile). Like every other writer of
-// this file it takes no lock, so it shares writeGlobalConfigFile's stated
-// non-goal: a niwa command that writes the config between this read and its
-// rename can lose its change, or have this one lost. A missing file, or one
-// with no matching entry, is left alone and reports nothing removed.
+// The read, the cut and the atomic write (see writeGlobalConfigFile) all
+// happen under the user config lock (LockGlobalConfig), so a niwa command
+// writing the config at the same moment neither loses its change nor has this
+// one lost. match runs under the lock and follows its leaf rule. A missing
+// file, or one with no matching entry, is left alone and reports nothing
+// removed.
 func RemoveRegistryEntriesFrom(path string, match func(name string, entry RegistryEntry) bool) (RegistryRemoval, error) {
+	// A missing config has nothing to remove: say so without creating its
+	// directory for the lock.
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return RegistryRemoval{}, nil
+	}
+	release, err := LockGlobalConfig(path)
+	if err != nil {
+		return RegistryRemoval{}, err
+	}
+	defer release()
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -136,6 +148,14 @@ func sameTOMLData(data []byte, want map[string]any) bool {
 // between the last key line and that block go with the table. Lines inside a
 // multi-line string are never read as headers.
 //
+// A comment block directly above a removed table's header goes with it too,
+// but only when it is clearly that entry's: no blank line between the block
+// and the header, and the block starts right after a blank line or right
+// after a key line (the previous table's last). The file's leading comments,
+// the ones before its first table or key, always stay, and so does a block
+// right under a header with no keys, which may describe that table or the
+// file rather than the entry below it. When in doubt the comment stays.
+//
 // The scanner knows only enough TOML to find headers; the result is a
 // candidate, and the caller's parse check is what decides whether it holds.
 func cutRegistryTables(data []byte, names []string) []byte {
@@ -144,53 +164,106 @@ func cutRegistryTables(data []byte, names []string) []byte {
 		drop[n] = true
 	}
 	lines := bytes.SplitAfter(data, []byte("\n"))
-	var out bytes.Buffer
+	var out []keptLine
 	cutting := false
 	inMulti := ""
 	// tail holds the comment block, and the blank lines after it, seen since
 	// the last key line of the table being cut.
-	var tail [][]byte
+	var tail []keptLine
 	for _, line := range lines {
 		if inMulti == "" {
 			if path, ok := tableHeaderPath(line); ok {
 				next := len(path) >= 2 && path[0] == "registry" && drop[path[1]]
 				if cutting && !next {
-					for _, t := range tail {
-						out.Write(t)
-					}
+					out = append(out, tail...)
+				}
+				if !cutting && next {
+					out = dropAttachedComment(out)
 				}
 				tail = nil
 				cutting = next
 				inMulti = multiLineState(line, inMulti)
 				if !cutting {
-					out.Write(line)
+					out = append(out, keptLine{line, lineHeader})
 				}
 				continue
 			}
 		}
 		wasMulti := inMulti != ""
 		inMulti = multiLineState(line, inMulti)
-		if !cutting {
-			out.Write(line)
-			continue
-		}
+		kind := lineKey
 		switch trimmed := bytes.TrimSpace(line); {
 		case wasMulti || inMulti != "":
-			tail = nil
+			// Part of a key's multi-line value, whatever it looks like.
 		case len(trimmed) == 0:
-			if len(tail) > 0 {
-				tail = append(tail, line)
-			}
+			kind = lineBlank
 		case trimmed[0] == '#':
-			tail = append(tail, line)
+			kind = lineComment
+		}
+		if !cutting {
+			out = append(out, keptLine{line, kind})
+			continue
+		}
+		switch kind {
+		case lineBlank:
+			if len(tail) > 0 {
+				tail = append(tail, keptLine{line, kind})
+			}
+		case lineComment:
+			tail = append(tail, keptLine{line, kind})
 		default:
 			tail = nil
 		}
 	}
-	for _, t := range tail {
-		out.Write(t)
+	out = append(out, tail...)
+	var buf bytes.Buffer
+	for _, l := range out {
+		buf.Write(l.text)
 	}
-	return out.Bytes()
+	return buf.Bytes()
+}
+
+// lineKind is what cutRegistryTables reads a line as. lineKey covers every
+// line of a key, a multi-line value's continuation lines included.
+type lineKind int
+
+const (
+	lineBlank lineKind = iota
+	lineComment
+	lineHeader
+	lineKey
+)
+
+// keptLine is one line of the output and what it was read as.
+type keptLine struct {
+	text []byte
+	kind lineKind
+}
+
+// dropAttachedComment returns out without the comment block at its end when
+// that block belongs to the header about to be removed: the block starts
+// right after a blank line or a key line, and some table or key comes before
+// it, so it isn't one of the file's leading comments. Otherwise out is
+// returned as it is.
+func dropAttachedComment(out []keptLine) []keptLine {
+	start := len(out)
+	for start > 0 && out[start-1].kind == lineComment {
+		start--
+	}
+	if start == len(out) || start == 0 {
+		return out
+	}
+	switch out[start-1].kind {
+	case lineKey:
+		return out[:start]
+	case lineBlank:
+		for _, l := range out[:start] {
+			if l.kind == lineKey || l.kind == lineHeader {
+				return out[:start]
+			}
+		}
+	}
+	return out
 }
 
 // multiLineState returns which multi-line string delimiter (three double

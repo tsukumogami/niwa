@@ -151,6 +151,8 @@ func dispatchGoldenCases() []dispatchGoldenCase {
 		{name: "bad_skill", args: []string{"--skill", "nocolon", "do a thing"}},
 		{name: "unknown_purpose", args: []string{"--purpose", "deploy", "do a thing"}},
 		{name: "empty_purpose", args: []string{"--purpose", "", "do a thing"}},
+		{name: "unknown_dispatch_role", args: []string{"--dispatch-role", "coordinator", "do a thing"}},
+		{name: "empty_dispatch_role", args: []string{"--dispatch-role", "", "do a thing"}},
 		{name: "first_read_zero", args: []string{"--first-read", "0", "do a thing"}},
 		{name: "first_read_without_brief", args: []string{"--first-read", "3", "do a thing"}},
 		{
@@ -236,6 +238,7 @@ var dispatchRefusalPaths = []dispatchRefusalPath{
 	{where: "flag parse", wording: "flag needs an argument: %s", golden: "usage_flag_missing_value"},
 	{where: "flag parse", wording: "invalid argument %q for %q flag: %v", why: "pflag's wording around the value parser's own error"},
 	{where: "dispatch purpose", wording: "niwa: error: --purpose %q is neither %s nor %s", golden: "unknown_purpose"},
+	{where: "dispatch role", wording: "niwa: error: --dispatch-role %q is not one of %s, %s or %s", golden: "unknown_dispatch_role"},
 	{where: "working directory", wording: "niwa: error: getting working directory: %w", why: "needs os.Getwd to fail, which no seam reaches"},
 	{where: "working directory", wording: "niwa: error: classifying working directory: %w", why: "needs a filesystem fault inside the workspace lookup, which no seam reaches"},
 	{where: "working directory", wording: "niwa: error: not inside a niwa workspace; run dispatch from within a workspace", golden: "outside_workspace"},

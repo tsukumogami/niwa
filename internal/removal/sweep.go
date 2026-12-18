@@ -67,18 +67,53 @@ type SweptWorktree struct {
 // SweptWorktree's git calls name the worktree as workTree does, which then
 // differs from the walk's only in the links at and above the instance.
 func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree string) (s *SweptWorktree, keep string) {
+	w, keep := e.sweepWorktree(ctx, instance, workTree, Policy{})
+	return w.swept, keep
+}
+
+// sweptMember is one repository the walk found under a swept worktree, as
+// it was opened: its target, with the walk set, and its configuration read.
+type sweptMember struct {
+	t  repoTarget
+	rc repoConfig
+}
+
+// sweptWalk is what sweepWorktree computed for one worktree that its
+// callers read: the worktree's own repository and its label in the
+// instance, each member repository (its own first) as it was opened, with
+// the instance's walk set on its target, and the SweptWorktree when nothing
+// kept it.
+type sweptWalk struct {
+	own     *foundRepo
+	wtRel   string
+	members []sweptMember
+	swept   *SweptWorktree
+	// keepClass is the class of the keep sweepWorktree returned: held when
+	// anything it names was found, could-not-check when every part of it is a
+	// read that failed.
+	keepClass KeepClass
+}
+
+// sweepWorktree is EvaluateSweptWorktree's evaluation, run with the walk
+// under p so each member's target carries the clone URL the repository
+// check would give it, and returning what it computed with the keep. The
+// returned sweptWalk's swept is set only when keep is empty.
+func (e *Env) sweepWorktree(ctx context.Context, instance, workTree string, p Policy) (w sweptWalk, keep string) {
+	// Every keep is could-not-check until a check below finds an item.
+	w.keepClass = KeepCouldNotCheck
 	if e == nil {
-		return nil, "git can't be run for this pass"
+		return w, "git can't be run for this pass"
 	}
 	if why := recordedPathRefusal(workTree); why != "" {
-		return nil, why
+		return w, why
 	}
 	// The walk runs no git; it gives the instance's spellings the path is
 	// matched against.
-	f := walkUnit(ctx, Unit{InstancePath: instance}, Policy{})
+	f := walkUnit(ctx, Unit{InstancePath: instance}, p)
 	want, ok := f.walkSpelling(workTree)
 	if !ok {
-		return nil, "the worktree path is outside the instance: " + workTree
+		w.keepClass = KeepHeld
+		return w, "the worktree path is outside the instance: " + workTree
 	}
 	var own *foundRepo
 	for i := range f.repos {
@@ -89,12 +124,15 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 		}
 	}
 	if own == nil {
-		return nil, "the walk found no linked worktree at " + workTree + " inside the instance"
+		return w, "the walk found no linked worktree at " + workTree + " inside the instance"
 	}
 	if !f.inside(own.GitDir) {
-		return nil, "the worktree's admin directory is outside the instance: " + own.GitDir
+		w.keepClass = KeepHeld
+		return w, "the worktree's admin directory is outside the instance: " + own.GitDir
 	}
+	w.own = own
 	wtRel, adminRel := f.label(own.WorkTree), f.label(own.GitDir)
+	w.wtRel = wtRel
 	under := func(path string) bool {
 		for _, base := range []string{wtRel, adminRel} {
 			if path == base || strings.HasPrefix(path, base+"/") {
@@ -104,6 +142,7 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 		return false
 	}
 	var keeps []string
+	heldKeep := false
 	for _, c := range append(append([]Check(nil), f.errs...), f.keeps...) {
 		mine := len(c.Paths) == 0
 		for _, p := range c.Paths {
@@ -112,6 +151,7 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 			}
 		}
 		if mine {
+			heldKeep = heldKeep || c.Held()
 			keeps = append(keeps, c.Evidence)
 		}
 	}
@@ -133,10 +173,15 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 	// under the worktree, and it runs on all of them before anything else.
 	var ownConfig repoConfig
 	for i, r := range members {
-		t := repoTarget{Rel: r.Rel, Base: r.Base, Dirs: r.dirs(), wtInfo: r.wtInfo, gitInfo: r.gitInfo, walk: &f, repo: r}
+		var trees []string
+		if p.BuildTrees != nil && r.Repo != "" && !r.Linked {
+			trees = p.BuildTrees(r.Repo)
+		}
+		t := repoTarget{Rel: r.Rel, Base: r.Base, Dirs: r.dirs(), URL: r.URL, BuildTrees: trees, wtInfo: r.wtInfo, gitInfo: r.gitInfo, walk: &f, repo: r}
 		rc, res, ok := e.openRepo(ctx, t)
 		if !ok {
 			for _, k := range res.keeps {
+				heldKeep = heldKeep || k.Held()
 				keeps = append(keeps, k.Evidence)
 			}
 			continue
@@ -144,12 +189,16 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 		if i == 0 {
 			ownConfig = rc
 		}
+		w.members = append(w.members, sweptMember{t: t, rc: rc})
 	}
 	if len(keeps) > 0 {
-		return nil, strings.Join(keeps, "; ")
+		if heldKeep {
+			w.keepClass = KeepHeld
+		}
+		return w, strings.Join(keeps, "; ")
 	}
 
-	s = &SweptWorktree{
+	s := &SweptWorktree{
 		env:           e,
 		instance:      instance,
 		workTree:      filepath.Clean(workTree),
@@ -165,10 +214,11 @@ func (e *Env) EvaluateSweptWorktree(ctx context.Context, instance, workTree stri
 	}
 	refs, err := s.readRefs(ctx)
 	if err != nil {
-		return nil, wtRel + ": " + err.Error()
+		return w, wtRel + ": " + err.Error()
 	}
 	s.refs = refs
-	return s, ""
+	w.swept = s
+	return w, ""
 }
 
 // recordedPathRefusal says why a worktree path read from a session record

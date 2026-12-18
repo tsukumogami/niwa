@@ -230,7 +230,7 @@ func TestSessionUnattributedUnreadableKeeps(t *testing.T) {
 		t.Fatalf("verdict %s %+v; want kept", v.Kind, v.Checks)
 	}
 	first, _ := v.First()
-	if want := "held by session s: its unattributed turn can't be read; no date to look again, due"; first.Evidence != want || !first.Due || !first.Review.IsZero() {
+	if want := "session s: its unattributed turn can't be read; no date to look again, due"; first.Evidence != want || !first.Due || !first.Review.IsZero() {
 		t.Errorf("keep %+v; want %q, undated and due", first, want)
 	}
 	at := keepNow.Add(-time.Hour)

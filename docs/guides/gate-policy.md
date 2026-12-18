@@ -135,13 +135,227 @@ With this, a release session holding `cut-release` runs
 - Only a match through literal words takes a command out of an `ask` rule.
   `claude "$X"` matches every `claude` rule, so it's still held by the
   `claude` ask. A match only through a glob word is unresolved, as for any
-  rule.
+  rule, except that a bound session holding the rule's authority gets the
+  grant's decision for it, since its grant covers the command whether or not
+  it matches. It still doesn't take the command out of an `ask` rule.
 - A session without the authority, a record-unusable one, and one whose
   point is settled by a person or the dispatcher get that column's cell, and
   the ask rule still turns an ask there to deny.
 - A session niwa didn't dispatch is asked, as the `ask` rule would.
 - The values are authority names only, never `allow`, `ask` or `deny`: the
   decision stays tied to a grant. With no table, nothing changes.
+
+### Letting a role run an exact command
+
+A role can carry exact command lines beside its authorities. A dispatched
+session holding the role runs each of those lines without being asked, even
+where an `ask` rule covers it:
+
+```toml
+[authority.roles.upkeep]
+authorities = []
+commands    = ["claude plugin list"]
+
+[gate.commands]
+ask = ["claude"]
+```
+
+A session dispatched with `niwa dispatch --role upkeep` runs
+`claude plugin list` with no prompt, and `niwa gate explain` reports it as
+`none` with rule `role:upkeep` and a reason naming the entry. Everything else
+under `claude` is still asked:
+
+| Command | Verdict | Why |
+|---|---|---|
+| `claude plugin list` | `none`, rule `role:upkeep` | the entry, word for word |
+| `claude plugin list --json` | `ask` | an extra word |
+| `claude Plugin list` | `ask` | words compare byte for byte, case included |
+| `/usr/bin/claude plugin list` | `ask` | the command word must be bare, with no path |
+| `X=1 claude plugin list` | `ask` | an environment assignment on the command |
+| `env claude plugin list`, `sh -c 'claude plugin list'` | `ask` | a wrapper or shell text decides what runs |
+| `claude plugin $X`, `claude plugin l*` | `ask` | a word known only at run time |
+| `cd /tmp && claude plugin list`, `true; claude plugin list` | `ask` | something runs before the command |
+| `claude plugin list` with a carriage return anywhere on the line | `ask` | a CR can hide what the line shows |
+| `=claude plugin list` | `ask` | zsh expands `=cmd` to a path |
+
+A role entry matches only the whole command line it names, and only when it
+is the line's first command with nothing run before it: the leftmost command
+of the first statement, reached through `&&`, `||` and the first pipeline
+stage only. A command inside a loop, a function, a subshell, a `{ }` group,
+an `if` or `time`, a later pipeline stage, a command after `;`, `&`, `&&` or
+`||`, and a command whose statement carries a redirect that expands (such as
+`> $(...)`) are asked. Whatever runs earlier on a line can change what a bare
+name runs, in more ways than any list could name, so nothing earlier is
+trusted. It never matches through a word the shell expands, a word `xargs`
+adds, an assignment prefix or a wrapper either. `claude plugin list` and
+`claude plugin list; echo done` lift the first command; `true; claude plugin
+list` doesn't. The rule is about what runs before the command on the line:
+it doesn't see what an earlier command in the session did to `PATH`, the
+working directory or variables such as `NODE_OPTIONS`, `BASH_ENV` and `ENV`
+that change what a program loads, so don't name a command whose behavior one
+of those can change. In a compound line each command is decided on
+its own and the most restrictive verdict wins, so
+`claude plugin list && curl x` is still asked (or denied) for `curl`.
+
+A role entry answers only an `ask` rule. A `deny` rule, the built-in deny
+rules, a `[gate.commands.authority]` rule, an operation such as
+`gh run rerun` or a push, and the unresolved rule decide exactly as they
+would for a session with no role.
+A session that doesn't hold the role, a session whose record can't be used,
+and a session niwa didn't dispatch get no lift. The role's commands are read
+from the current config on every call, so removing an entry takes it away
+from a running session at once. Once `niwa authority change` withholds any
+authority from a session, the session keeps its roles but none of their
+commands: the change command can't take a role away, so withholding is how a
+person narrows a running session, and the narrowing covers role commands
+too.
+
+Name only commands that read state. A lifted command still runs whatever it
+runs: an entry that starts configured processes or loads code from the
+working tree lets the session do that unasked. A niwa older than the one that
+added the `commands` key refuses a workspace config that holds it, with
+`invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
+rather than widening anything; update niwa on every host before you add one.
+
+#### Entries refused at load
+
+niwa checks every role entry once, when it loads the policy, and drops the
+ones that are unsafe or would do nothing. A dropped entry never reaches a
+session, and the rest of the policy still loads: a bad entry never makes a
+gated command fail. Each drop is a diagnostic with a severity and a reason.
+`niwa apply`, `niwa authority policy` and `niwa gate explain` print the
+diagnostics on stderr, and `niwa authority policy` also lists them in its
+output (`role_diagnostics` in `--json`):
+
+```
+warning: base role upkeep entry "gh pr view 1" dropped (error: authority-covered, rule "gh pr view")
+```
+
+| Reason | Severity | The entry |
+|---|---|---|
+| `shell-syntax` | error | holds a word outside `[A-Za-z0-9._,:=@/+-]+`, or a word starting with `~` or `#` (`echo $X`, `ls *`, `gh "pr" checks`, `cat ~/x`) |
+| `apply-pipeline` | error | starts with `niwa`, in any case, and names a command that reaches the apply pipeline (`apply`, `create`, `init`, `reset`, `dispatch`, `watch`, `from-hook`, `resume`, `make`, `retry`), as any later word |
+| `deny-covered` | error | is covered by a `deny` rule or a built-in deny rule (`niwa release add`) |
+| `authority-covered` | error | is covered by a `[gate.commands.authority]` rule; the diagnostic names the rule |
+| `not-liftable` | warning | is in an overlay role and isn't word for word a base `role_liftable` entry |
+| `uncovered` | warning | is covered by no `ask` rule, so it would change nothing |
+| `base-role-redefined` | warning | (a whole role) is an overlay role with a base role's name; the overlay's copy is ignored and the base role stands |
+| `role-liftable-in-overlay` | warning | (a whole list) is a `role_liftable` list in an overlay, which is ignored |
+| `wrong-type` | warning | (a whole role) is an overlay role with a value of the wrong type, such as `commands = 5`, or the overlay's `[authority.roles]` isn't a table; the role is ignored, the diagnostic says what was wrong, and the base roles and the overlay's other roles still load |
+
+A command that reaches the apply pipeline fetches config someone else
+controls and runs repo setup scripts, so no role may run it unasked. That
+covers `niwa dispatch`, `niwa watch`, `niwa resume`, `niwa instance
+from-hook`, `niwa workspace make` and `niwa workspace retry` as well as the
+four apply commands, since each can provision an instance. The check reads an
+annotation on niwa's own commands. A test type-checks the cli package, walks
+what each command's run calls, and fails when a command that can reach the
+pipeline's entry points lacks the annotation, so a new command can't slip
+past it. The walk follows functions kept in struct fields, a run assigned
+after the command is declared, and workspace functions that call the entry
+points themselves. A second test type-checks every other package and fails
+when one uses an entry point, under any import name, and a third fails when
+the built-in list above names a command that doesn't carry the annotation.
+The check matches the command's name as any word after `niwa`, so it
+also drops an entry that only mentions one of those words; that errs on the
+side of asking.
+
+A base role of the wrong type still fails the whole policy, as any invalid
+base value does; only an overlay role is dropped with a warning, so a broken
+overlay can't take the workspace's own roles down.
+
+#### Overlay roles and `role_liftable`
+
+An overlay may add roles of its own under `[authority.roles]`, with
+authorities and commands. It can't change a base role: an overlay role with a
+base role's name is ignored whole. An overlay role's command entries lift
+only when the base config allows them, word for word, in its
+`role_liftable` list:
+
+```toml
+# workspace.toml
+[gate.commands]
+ask           = ["claude"]
+role_liftable = ["claude mcp list", "claude doctor"]
+
+# the overlay
+[authority.roles.fleet]
+authorities = []
+commands    = ["claude mcp list", "claude MCP list"]
+```
+
+`fleet` lifts `claude mcp list`. `claude MCP list` is dropped as
+`not-liftable`, since case counts. Only the base config may set
+`role_liftable`; an overlay's list is ignored with a warning, so an overlay
+can't allow its own entries. Each `role_liftable` entry gets the error checks
+above, and an entry that fails one is dropped from the list. Base roles
+aren't limited by the list: a base role entry an `ask` rule covers lifts
+whether or not `role_liftable` names it.
+
+Role names compare exactly: `niwa dispatch --role Upkeep` is refused when the
+config declares `upkeep`. A personal config (`~/.config/niwa/config.toml`)
+can't add roles or rules: an `authority`, `gate` or `instance_roles` key under
+its `[global]` or `[workspaces.<name>]` is ignored with a warning naming the
+key.
+
+### Help forms
+
+A command an `ask` rule or a `[gate.commands.authority]` rule would stop
+isn't stopped when it is a help form, in every session, with or without
+roles. The verdict names the rule `help-form`. Deny rules, operations (a
+re-run, a push, a merge) and the unresolved rule are never lifted by one:
+`curl --help` is still denied under a `curl` deny rule.
+
+For niwa's own commands, the check reads niwa's command definitions, so it
+knows which flags take a value and which subcommands exist:
+
+- `--help` or `-h` is a help form when it's a literal word before any `--`
+  and not the value of the flag before it. `niwa apply --help`, `niwa apply
+  -h` and `niwa apply --instance x --help` aren't asked; `niwa apply
+  --instance --help` (where `--help` is the instance name), `niwa apply --
+  --help` and `niwa apply --help=x` are.
+- `--dry-run` is a help form only on a command marked as having a dry run
+  that writes nothing. Today that's `niwa watch schedule install`. Its dry
+  run writes no file, installs no timer and skips the `gh auth token`
+  check. It still does the following:
+  - On Linux it runs the scheduler probe, `systemctl --user
+    show-environment`. On macOS it runs nothing to pick launchd.
+  - It reads the global config, the workspace and the environment it
+    would capture, and looks `niwa` and `gh` up on `PATH`.
+  - Like every niwa command but the gate, it passes through niwa's start-up
+    check. That check starts the session watcher (`niwa observe run`,
+    detached) when a dispatched session's marker has no watcher running, and
+    may print the watch failure notice. A help form doesn't, since `--help`
+    is answered before that check runs.
+
+  A `--dry-run` on any other command is decided as before.
+- A line that gives the help or dry-run flag a value (`--help=`, `-h=` or
+  `--dry-run=`, in any position) or names it twice (`--help --help`, `-h
+  --help`, `--dry-run --dry-run`) is no help form. The flag parser keeps the
+  last value it sees, so `niwa apply --help --help=false` would run `niwa
+  apply` itself; the gate doesn't work the final value out.
+- The subcommand is read from the words right after `niwa`. A flag before a
+  subcommand word, any argument to a command that has subcommands, an
+  unknown flag, a cluster of short flags (`-ji`), and a command that parses
+  no flags of its own all give no help form, since cobra could run a
+  different command than the one the gate read.
+
+For any other tool, the only help form is the two-word line `<tool>
+--help`: `claude --help` isn't asked, but `claude plugin --help`, `claude
+-h`, `claude --model x --help` and `claude --help=x` are. After a positional
+word a launcher passes `--help` on to the program it starts (`docker run img
+--help`, `python x.py --help`), so that form would run the program unasked.
+
+As with a role entry, the command has to be written plainly: a bare command
+word, the first command on the line, with no prefix assignment (`X=1 niwa
+...`), wrapper (`env niwa ...`), `sh -c` text, path (`./niwa`) or word known
+only at run time (`niwa apply $H`). Any of those is decided as before.
+
+Every niwa command that defines `--dry-run` carries the
+`niwa.dry-run-safe` or `niwa.dry-run-unsafe` annotation, and a test fails,
+naming the command, when one has neither. Another test runs each safe dry run
+against a temporary home and workspace on cron, systemd and launchd, and
+fails when any file there changes or an install call is made.
 
 ### Layers
 
@@ -180,7 +394,7 @@ as a failure for any call that could be gated (below).
 | `pr-close` | `gh pr close`, a `gh api` write setting `state=closed` on a pull request, the close mutations, and deleting a remote branch (`git push --delete`, a `:<branch>` refspec, a `gh api` DELETE on `.../git/refs/heads/...`) | `close-issue` | allow |
 | `issue-close` | `gh issue close`, `gh issue transfer`, a `gh api` write setting `state=closed` on an issue, the close and transfer mutations | `close-issue` | ask |
 | `release-create` | `gh release create`, `gh release edit --draft=false`, a `gh api` POST to `.../releases` or a PATCH there setting `draft=false` | `cut-release` | ask |
-| `release-workflow` | `gh workflow run` naming a listed release workflow, a `gh api` POST to that workflow's `dispatches` endpoint | `cut-release` | ask |
+| `release-workflow` | `gh workflow run` naming a listed release workflow, a `gh api` POST to that workflow's `dispatches` endpoint, a re-run of one of its runs (see [Re-runs](#re-runs)) | `cut-release` | ask |
 | `tag-push` | any push of a tag: a `refs/tags/` refspec, `--tags`, `--follow-tags`, `--mirror`, `push.followTags`, a bare name the repository holds as a tag, a `gh api` write creating a tag ref | `cut-release` | allow |
 | `protected-push` | a push naming a `[gate.branches] protected` branch as its destination | `allow` | allow |
 | `force-push` | `--force`, `-f`, `--force-with-lease` or a `+` refspec | `ask` | ask |
@@ -310,7 +524,7 @@ wants to know whether a step needs a person.
 | `results[].command` or `.tool` | What was decided |
 | `results[].operations[]` | `kind`, `resolved`, `could_be`, `via`, `argv` and, for an unresolved operation, its `reason` |
 | `results[].verdict` | `none`, `ask` or `deny` |
-| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor` |
+| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
 
@@ -404,16 +618,169 @@ command an `ask` rule holds, map it to an authority (see
 
 Some commands can't be read for certain: `"$GH" pr merge 12`, a `gh`
 extension, `git push origin "$TAG"`, a bare-name push whose name the
-repository holds as neither a branch nor a tag, a `gh workflow run` naming an
-unlisted or numeric workflow, a wrapper no table lists, a line bash and zsh
+repository holds as neither a branch nor a tag, a `gh workflow run` naming a
+workflow by number or display name, a workflow or re-run niwa couldn't look up
+(see [Re-runs](#re-runs)), a wrapper no table lists, a line bash and zsh
 can't both parse. Each is an unresolved operation carrying `could_be`, the
 catalog operations it might be. A line that can't be parsed, or that trips
 the classifier's work limits, could be anything.
 
-An unresolved operation never takes a grant or the exemption. A dispatched
-session is denied it, and the reason names what it could be and what to
-write instead. A session niwa didn't dispatch gets `none` when every
-operation in `could_be` gets `none` for it, and ask otherwise.
+An unresolved operation never takes the exemption. A dispatched session is
+denied it, and the reason names what it could be and what to write instead,
+unless its grant covers everything the operation could be. That holds for a
+bound session when every kind in `could_be` maps to an authority it holds or
+to `allow`, with at least one held authority among them. The operation is
+then decided as those authorities would decide it, the most restrictive
+cell winning, so a point settled by a person still asks or denies. The
+reason names the grant that decided it, and `niwa gate explain` shows it
+even when the verdict is `none`:
+
+```text
+unresolved (unlisted-workflow); could be release-workflow; decided by held cut-release
+```
+
+So a session holding `cut-release` can run `gh workflow run 4242`, which
+could be a release workflow, and a session without it is refused as before. A
+candidate mapped to `ask` or `deny`, an authority the session doesn't hold,
+or a line that could be any gated operation keeps the refusal: the command
+could then be something the session may not do.
+
+The grant only decides when `could_be` is complete: it has to name every
+operation the command could turn out to be, not just the likely ones. The
+lists are built from the recogniser's own tables where they can be. A
+GraphQL query niwa can't read (`-f query=@file`, `--input`, a variable) could
+be any mutation the recogniser knows, `updateRepository` and `updateRef`
+among them, so its `could_be` is every kind those tables name plus
+`protected-push`, and a test fails if a table entry's kind is missing from
+it. Since that list holds `forge-settings`, which only `deny` can map, such
+a query is refused whatever the session holds. A ref created through
+`git/refs` or `createRef` that niwa can't read could be a tag or a branch,
+so it lists `tag-push` and `protected-push`. A `git push` word niwa can't
+read that could expand to an option (`git push $OPT origin feat`) could be
+`--force`, `--delete` or `--mirror`, so it lists every kind a push can be,
+`force-push` among them, and no grant covers it.
+
+One kind of list is deliberately not complete. Code passed to an
+interpreter (`python -c`, `node -e`) or run through an unlisted wrapper
+names only the operations its text mentions: code that mentions none
+passes, so a session holding the authority for every operation it mentions
+is decided by that grant. Code that builds a command niwa can't see in the
+text is outside what the gate reads, with or without a grant.
+
+A session niwa didn't dispatch gets `none` when every operation in
+`could_be` gets `none` for it, and ask otherwise.
+
+### Re-runs
+
+The release list names workflows by file or by display name, so the gate
+can only tell a CI workflow from a release workflow by reading the workflow
+from GitHub. `niwa gate hook` does that only for a bare `gh` command that
+names the workflow or the run exactly. It reads the workflow's file path and its own name (a run's
+title is its `run-name`, which a workflow can set to anything, so it isn't
+used) and decides from those. The forms it reads are:
+
+- `gh workflow run <file>.yml` (or `.yaml`), and a `gh api` POST to
+  `repos/<owner>/<repo>/actions/workflows/<file>.yml/dispatches`: one GET of
+  the workflow
+- `gh run rerun <id>`, with or without `--failed` or `--debug`, and a
+  `gh api` POST to `repos/<owner>/<repo>/actions/runs/<id>/rerun` or
+  `.../rerun-failed-jobs`: a GET of the run for its workflow, then of the
+  workflow
+- `gh run rerun --job <id>`, and a `gh api` POST to
+  `repos/<owner>/<repo>/actions/jobs/<id>/rerun`: a GET of the job for its
+  run first
+
+A workflow the list doesn't name, by file or by display name, is a plain CI
+workflow: any session may dispatch it or re-run its runs. A listed one is
+`release-workflow`, decided by `cut-release`. A list entry written as a path
+(`.github/workflows/release.yml`) matches its file by base name. Nobody's
+ownership of the pull request is checked.
+
+This is only as good as the list. A release workflow the list names by
+neither its file nor its display name is read as CI and let through, where
+before the lookup any unlisted workflow was refused. List every workflow
+that can publish a release, by its file. That includes a workflow whose
+other jobs are CI but which has a release job: one that runs only on a tag,
+say, or a `workflow_dispatch` input that publishes. A re-run or dispatch of
+it is read as CI unless the list names it. List by file because GitHub
+answers with the workflow as the default branch has it, while
+`gh workflow run <file> --ref <branch>` runs the file as that branch has
+it, so a display name can differ there and a file name can't.
+
+A workflow given by number or display name (`gh workflow run 4242`,
+`gh workflow run Nightly`) isn't looked up: it stays unresolved, so only a
+session holding `cut-release` runs it.
+
+Only a line that is one bare `gh` command is looked up. That means:
+
+- the line is that one command, with no other command before or after it,
+  no pipe, no `&&` or `;`, no subshell, no `!`, no `&` and no comment;
+- its first word is `gh` as typed, with no prefix assignment
+  (`HOME=/x gh ...`), no wrapper (`env`, `sudo`, `exec`, `arch` and the
+  rest) and no backslash;
+- every word is one literal, either plain text with no glob, `~`, `$` or
+  brace, or wholly single-quoted, or wholly double-quoted with nothing
+  expanded; a word mixing quoted and unquoted parts (`o/'r'`) isn't one,
+  since zsh brace-expands across quotes;
+- the only braces allowed are a whole `{owner}`, `{repo}` or `{branch}`
+  segment of a `gh api` path, which gh fills in itself;
+- a redirect either duplicates an fd (`2>&1`, `>&2`) or goes to
+  `/dev/null`. Any other redirect opens its file before gh starts, so
+  `> .git/HEAD` in a repository nested inside another could send git to
+  the outer one; `> out.txt` is refused too. A redirect naming a variable
+  (`{NAME}>`) and a here-document are refused.
+
+A bare `gh` command runs in the directory the hook payload names, with the
+session's own environment, and that's what the lookup reads. Anything around
+it could move gh to another repository or host: an assignment to `HOME`, a
+`GH_` or `GIT_` variable or `XDG_CONFIG_HOME`, arithmetic that writes one, a
+`cd`, a wrapper that changes the directory, the user or the environment. So
+every other line keeps the `unlisted-workflow` refusal it had before the
+lookup, even where it's harmless: `cd sub && gh run rerun 123` and
+`gh run rerun 123 -R o/r; echo done` are both refused for a session that
+doesn't hold `cut-release`. Run the re-run as a command of its own to have it
+looked up.
+
+Within a bare command, the run or workflow is named exactly when an id is
+literal digits, a file name is literal, and the repository is known: a
+literal `-R`/`--repo` (`OWNER/REPO` or `HOST/OWNER/REPO`), a literal owner
+and repository in the REST path (with a literal `--hostname` if there is
+one), or, with neither, the repository of the payload's directory. A REST
+path's `{owner}/{repo}` is that directory's repository too. A full
+`https://` endpoint isn't looked up.
+
+The gate also keeps its earlier checks behind that rule: a line that writes
+one of those variables, runs `env` with an option or runs a program that
+switches user drops the target even before the shape is checked.
+
+The lookup runs only when it could change the verdict. The gate decides the
+line as it stands, with every target read as CI, and with every target read
+as a release workflow; when the three agree, as for a line already refused
+for something else or one a held `cut-release` grant decides whatever the
+workflow is, it makes no `gh` call and keeps the `unlisted-workflow` reason.
+The verdict log and `niwa gate explain` then show the operation as
+unresolved.
+
+The gate reads the repository as gh would at the moment the hook runs. It
+follows `cd` but no other change a line makes before the gh call, such as
+`git remote set-url` or `gh repo set-default`, so such a line can point gh
+at another repository than the one the gate read. The directory and its git
+configuration come from the command, so treat them as the command's own
+input, not as something the gate vouches for.
+
+The lookup runs the `gh` on `PATH`, with gh's prompts and update notice
+turned off. Every lookup of one call shares a 1-second budget and at most
+six `gh` calls; past it, gh's process group is killed. A lookup that fails,
+whether gh is missing, isn't logged in, can't reach GitHub, answers with an
+error or runs out of time, keeps the command unresolved with its own reason:
+
+```text
+unresolved (run-lookup); could be release-workflow; retry once gh can read the workflow from GitHub
+```
+
+That is the same refusal the command got before the lookup existed, so a
+session holding `cut-release` is still decided by it. `niwa gate explain`
+looks workflows up the same way.
 
 ## When niwa can't decide
 

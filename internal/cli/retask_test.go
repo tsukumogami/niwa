@@ -21,6 +21,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
@@ -274,18 +275,42 @@ func (rf *retaskFixture) transcriptPrompts(t *testing.T, sessionID string) []str
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
+	for i := range got {
+		got[i] = wakeTaskOf(got[i])
+	}
 	return got
 }
 
-// wakeCalls returns the stub's wake calls.
+// wakeCalls returns the stub's wake calls, each with its prompt (the last
+// element) read as the task behind the authority block (wakeTaskOf). The
+// block a Claude wake carries is pinned by retask_authority_block_test.go;
+// these tests check the task, the argv and what travels with the task.
 func wakeCalls(calls [][]string) [][]string {
 	var out [][]string
 	for _, c := range calls {
 		if claudestub.HasPrefix(c, "--bg") {
+			c = slices.Clone(c)
+			if n := len(c); n > 0 {
+				c[n-1] = wakeTaskOf(c[n-1])
+			}
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// wakeTaskOf is a wake prompt without the authority block a Claude retask
+// wake puts at its head: what follows the block's blank line. The block holds
+// no blank line of its own. A prompt that doesn't start with the block is
+// returned whole.
+func wakeTaskOf(prompt string) string {
+	if !strings.HasPrefix(prompt, authority.BlockHeader+"\n") {
+		return prompt
+	}
+	if _, task, ok := strings.Cut(prompt, "\n\n"); ok {
+		return task
+	}
+	return prompt
 }
 
 func TestRetaskStubModelsCopyRule(t *testing.T) {
@@ -542,7 +567,7 @@ func TestRetaskStateWordsAreStable(t *testing.T) {
 	want := []string{
 		"unknown-target", "ambiguous-target", "invalid-record", "instance-gone",
 		"instance-occupied", "transcript-gone", "job-entry-gone", "state-unknown",
-		"held-for-person", "busy", "policy-tightened", "options-drift",
+		"held-for-person", "hold-unreadable", "busy", "policy-tightened", "options-drift",
 		"stray-session", "concurrency", "agent-unsupported", "build-forks",
 		"stop-failed", "settle-timeout", "copy-started", "copy-left",
 		"wake-unconfirmed", "woke-with-drift",
@@ -678,7 +703,7 @@ func TestRetaskStateWords(t *testing.T) {
 		},
 		{
 			name: "copy-left", state: retaskCopyLeft, stopped: true, acted: true,
-			contains: []string{"\nclaude stop c0de0001\n", "\nclaude rm c0de0001\n"},
+			contains: []string{"a person stops and removes it in Claude Code:", "\nshort id c0de0001"},
 			before: func(t *testing.T, rf *retaskFixture) {
 				setKnob(t, rf, "ALWAYS_COPY", "1")
 				setKnob(t, rf, "RM_FAIL", "1")
@@ -758,7 +783,7 @@ func TestRetaskStateWords(t *testing.T) {
 					}
 				}
 				if c.acted {
-					for _, w := range []string{"may already have been acted on", "niwa list", "claude logs " + retaskTestShort} {
+					for _, w := range []string{"may already have been acted on", "niwa sessions " + resumeTestInstance + " --last-message"} {
 						if !strings.Contains(msg, w) {
 							t.Errorf("refusal lacks %q: %s", w, msg)
 						}
@@ -879,9 +904,8 @@ func TestRetaskLiveIdle(t *testing.T) {
 	for _, w := range []string{
 		resumeTestSessionID,
 		rf.instancePath(),
-		"claude attach " + retaskTestShort,
-		"claude logs " + retaskTestShort,
-		"claude stop " + retaskTestShort,
+		"niwa sessions " + resumeTestInstance + " --last-message",
+		"niwa stop " + resumeTestInstance,
 	} {
 		if !strings.Contains(stdout, w) {
 			t.Errorf("stdout lacks %q:\n%s", w, stdout)
@@ -1587,7 +1611,7 @@ func TestRetaskCopyRemovalConditions(t *testing.T) {
 			r := &retaskRun{ctx: context.Background(), v: workerView{SessionID: resumeTestSessionID, ShortID: retaskTestShort, InstancePath: inst}, target: resumeTestInstance}
 			_, err := r.handleCopies([]claudeSessionRow{cp}, before)
 			msg := assertRefusal(t, err, resumeTestInstance, retaskCopyLeft)
-			if !strings.Contains(msg, "\nclaude stop ") || !strings.Contains(msg, "\nclaude rm ") {
+			if !strings.Contains(msg, "a person stops and removes it in Claude Code:") || !strings.Contains(msg, "\nshort id ") {
 				t.Errorf("copy-left lacks the manual commands: %s", msg)
 			}
 			if n := claudestub.Count(rf.stubCalls(t), "rm"); n != 0 {

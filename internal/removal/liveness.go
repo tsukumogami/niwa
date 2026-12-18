@@ -145,14 +145,15 @@ func RootedReason(guardReason string) string {
 // same evidence.
 func readTree(procs *Listing, instancePath string) (Tree, []Check) {
 	if procs == nil {
-		return TreeUnreadable, []Check{{Evidence: "no process listing was taken"}}
+		return TreeUnreadable, []Check{{Class: KeepCouldNotCheck, Evidence: "no process listing was taken"}}
 	}
 	if procs.Err != nil {
-		return TreeUnreadable, []Check{{Evidence: "the process listing failed: " + procs.Err.Error()}}
+		return TreeUnreadable, []Check{{Class: KeepCouldNotCheck, Evidence: "the process listing failed: " + procs.Err.Error()}}
 	}
 	var busy []Check
 	for _, pr := range procs.CwdWithin(instancePath) {
 		busy = append(busy, Check{
+			Class:    KeepHeld,
 			Paths:    []string{relOrSelf(instancePath, pr.Cwd)},
 			Evidence: fmt.Sprintf("a live process has its working directory in the instance: pid %d in %s", pr.PID, relOrSelf(instancePath, pr.Cwd)),
 		})

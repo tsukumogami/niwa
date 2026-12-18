@@ -211,8 +211,15 @@ func theDispatchInstanceCarriesARetireMark(ctx context.Context) error {
 	return nil
 }
 
+// theDispatchInstanceCarriesNoRetireMark serves the over-command and the
+// verdict-only over scenarios alike, so it finds the instance the way both
+// do: the recorded dispatch instance, or the one under the workspace root.
 func theDispatchInstanceCarriesNoRetireMark(ctx context.Context) error {
-	inst, err := lastDispatchInstance(ctx)
+	s := getState(ctx)
+	if s == nil {
+		return errors.New("no test state")
+	}
+	inst, err := dispatchInstanceForStep(s)
 	if err != nil {
 		return err
 	}

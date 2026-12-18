@@ -459,21 +459,28 @@ type PullByHead struct {
 }
 
 // ListPullsByHead returns every pull request, in any state, whose head is
-// branch in owner/repo (GET /repos/{owner}/{repo}/pulls?state=all&head=owner:branch).
-// Merged PRs are listed even after their head branch has been deleted.
+// branch in headOwner's repository and which is opened against repoOwner/repo
+// (GET /repos/{repoOwner}/{repo}/pulls?state=all&head=headOwner:branch). The
+// two owners differ for a fork: the pull request lives in the parent
+// repository, and its head is the fork owner's branch. Merged PRs are listed
+// even after their head branch has been deleted.
 //
 // The head filter must carry the owner prefix: GitHub silently ignores a bare
 // branch name and returns unfiltered PRs, which would attribute some other
 // PR's state to this branch. Results are also filtered on head.ref here, so an
 // ignored filter can't do that either.
-func (c *APIClient) ListPullsByHead(ctx context.Context, owner, repo, branch string) ([]PullByHead, error) {
-	if owner == "" || repo == "" || branch == "" {
-		return nil, fmt.Errorf("ListPullsByHead: invalid coordinates %q/%q head %q", owner, repo, branch)
+//
+// Each part is checked before a request is made, and the head is query-escaped
+// whole, so a branch name holding "&" or "#" is one value of the head
+// parameter and can't add or end one.
+func (c *APIClient) ListPullsByHead(ctx context.Context, repoOwner, repo, headOwner, branch string) ([]PullByHead, error) {
+	if !validAccountName(repoOwner) || !validAccountName(repo) || !validAccountName(headOwner) || !validHeadBranch(branch) {
+		return nil, fmt.Errorf("ListPullsByHead: invalid coordinates %q/%q head %q:%q", repoOwner, repo, headOwner, branch)
 	}
 	var all []PullByHead
 	for page := 1; ; page++ {
 		reqURL := fmt.Sprintf("%s/repos/%s/%s/pulls?state=all&per_page=100&page=%d&head=%s",
-			c.BaseURL, url.PathEscape(owner), url.PathEscape(repo), page, url.QueryEscape(owner+":"+branch))
+			c.BaseURL, url.PathEscape(repoOwner), url.PathEscape(repo), page, url.QueryEscape(headOwner+":"+branch))
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 		if err != nil {
 			return nil, fmt.Errorf("creating request: %w", err)
@@ -517,6 +524,37 @@ func (c *APIClient) ListPullsByHead(ctx context.Context, owner, repo, branch str
 			return all, nil
 		}
 	}
+}
+
+// validAccountName reports whether s can be a GitHub owner or repository
+// name: letters, digits, ".", "_" and "-", and not "." or "..".
+func validAccountName(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validHeadBranch reports whether s can be a branch name in a head filter:
+// non-empty, with no control character. Characters that mean something in a
+// query string are legal in a branch name and are escaped, not refused.
+func validHeadBranch(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // MaxProofResponse caps how much of one answer the proof reads (GetPullProof,

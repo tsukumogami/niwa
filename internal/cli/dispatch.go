@@ -37,6 +37,7 @@ func init() {
 	dispatchCmd.Flags().BoolVar(&dispatchNoProfile, "no-profile", false, dispatchNoProfileFlagUsage)
 	dispatchCmd.Flags().BoolVar(&dispatchMarkInteractive, "interactive", false, dispatchInteractiveFlagUsage)
 	dispatchCmd.Flags().StringVar(&dispatchPurpose, "purpose", "", dispatchPurposeFlagUsage)
+	dispatchCmd.Flags().StringVar(&dispatchRole, "dispatch-role", "", dispatchRoleUsage)
 	dispatchCmd.Flags().StringVar(&dispatchSkill, "skill", "", "the skill the brief asks the worker to run, as <plugin>:<name> in lowercase letters, digits and dashes, recorded as the dispatch's requested skill on the worker's telemetry; without it none is recorded")
 	dispatchCmd.Flags().StringVarP(&dispatchName, "name", "n", "", "optional display name for the session, sanitized into a slug. The session name is the slug plus the instance's random suffix (<slug>-<id>), and the instance is <config>+<slug>-<id>; with no name the instance is <config>+-<id> and no session name is forwarded -- '+' always marks the end of the config name. An agent with no display-name flag gets no session name, though the slug still names the instance")
 	dispatchCmd.Flags().StringVar(&dispatchModel, "model", "", dispatchModelFlagHelp())
@@ -97,6 +98,10 @@ var (
 	// given. The dispatch's purpose is resolved from it and the parent
 	// dispatch's lineage entry (lineage.ResolvePurpose).
 	dispatchPurpose string
+	// dispatchRole is --dispatch-role: director, manager or worker, "" when
+	// not given. It is recorded in the session mapping and the launch record
+	// as given, and niwa sessions --json reports it; nothing else reads it.
+	dispatchRole string
 	// dispatchBrief and dispatchSkill feed the worker's lineage resource
 	// attributes (see dispatch_lineage.go): the brief file whose content
 	// digest identifies the brief, and the skill the brief asks for.
@@ -259,8 +264,9 @@ var dispatchAttach = func(spec agentplan.LaunchSpec, handle, workdir string) err
 }
 
 var dispatchCmd = &cobra.Command{
-	Use:   "dispatch [prompt]",
-	Short: "Launch a background worker in a fresh ephemeral instance",
+	Use:         "dispatch [prompt]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Launch a background worker in a fresh ephemeral instance",
 	Long: `dispatch creates a fresh ephemeral niwa instance, launches a background
 worker rooted inside it, captures the worker's session id, and records an
 ephemeral dispatch-origin mapping so the instance is reclaimed when the session
@@ -376,6 +382,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	// empty --purpose is refused too, rather than read as not given.
 	if (cmd.Flags().Changed("purpose") || dispatchPurpose != "") && !lineage.ValidPurpose(dispatchPurpose) {
 		return dispatchUsage(fmt.Errorf("niwa: error: --purpose %q is neither %s nor %s", dispatchPurpose, lineage.PurposeDelivery, lineage.PurposeEvaluation))
+	}
+	// A --dispatch-role outside its three words, an empty one included, is
+	// refused the same way.
+	if (cmd.Flags().Changed("dispatch-role") || dispatchRole != "") && !clidoc.ValidDispatchRole(dispatchRole) {
+		return dispatchUsage(fmt.Errorf("niwa: error: --dispatch-role %q is not one of %s, %s or %s", dispatchRole, clidoc.DispatchRoleDirector, clidoc.DispatchRoleManager, clidoc.DispatchRoleWorker))
 	}
 
 	// (2) Resolve the enclosing workspace root from cwd. Inside an instance or
@@ -807,13 +818,14 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return fmt.Errorf("niwa: error: provisioning dispatch instance: %w", err)
 	}
 	instancePath := res.Path
-	// (6a) The plugin pre-warm wrote .claude/settings.local.json at the
-	// instance root, and nothing but provisioning has written there yet, so
-	// its bytes are niwa's: recorded with their hash, the removal rule the
-	// rollback at (7) asks, and a later reap, don't keep the instance on the
-	// file while it still holds them. It comes before anything below writes
-	// into the instance and before the worker launches.
-	recordProvisionedSettings(cmd.ErrOrStderr(), "dispatch", instancePath)
+	// (6a) Nothing but provisioning (its plugin pre-warm and the
+	// workspace's setup scripts) has written into the instance yet, so the
+	// files it left outside the repositories are niwa's. Recorded with their
+	// hashes, they don't keep the instance in the removal rule the rollback
+	// at (7) asks, or in a later reap, while they still hold those bytes.
+	// This comes before anything below writes into the instance and before
+	// the worker launches.
+	recordProvisionedFiles(cmd.ErrOrStderr(), "dispatch", instancePath)
 
 	// (7) Arm the deferred self-rollback IMMEDIATELY after create, before any
 	// other work. ANY early return after create -- and before success is set --
@@ -1208,6 +1220,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		SessionStateDir: workspace.SessionStateDir(workspaceRoot),
 		// The worker's own caller key; its hash goes in the mapping at (11).
 		CallerKey: mintCallerKey(cmd.ErrOrStderr()),
+		// niwa's wake pass is the program that ends this session's waits.
+		WakeWatcherOn: wakeWatcherOnPath(),
 	}
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
@@ -1427,6 +1441,18 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		return interruptedDispatchError(prepCtx, "before its worker was launched; "+instanceRemovedClause)
 	}
 
+	// (9b-own) niwa's own plugin as an agent that reads skills out of a
+	// delivered tree loads it: for Codex, the instance root's
+	// .codex/skills/niwa, a link to the tree apply extracts at
+	// .niwa/plugin/niwa. It gets the check a Claude Code worker's plugin
+	// directory gets at (9a-plugins), with the same refusal, here as the last
+	// step before the launch so the least time passes between the two. An
+	// agent with no such delivery (Claude Code) is checked for nothing. A
+	// refusal goes through the rollback, which removes the instance.
+	if err := checkDeliveredNiwaPlugin(dispatchedAgent, instancePath); err != nil {
+		return err
+	}
+
 	// (9c) Open the capture window: from here until the mapping is written, the
 	// worker may be running with nothing that ties its session id to this
 	// dispatch, so `niwa authority check` binds it through the agent's own
@@ -1573,6 +1599,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
 		Purpose:         auth.purposeValue(),
+		DispatchRole:    dispatchRole,
 		// The same boolean that gates the audit line at (12a), so the record
 		// and the line can never disagree about this session.
 		AcceptsSessionMessages: inboundApplied,
@@ -1599,6 +1626,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		return fmt.Errorf("niwa: error: writing dispatch session mapping: %w", err)
 	}
+	// A mapped session is one a wake pass may have to end a wait for.
+	touchWakeNeeded(cmd.ErrOrStderr(), "niwa dispatch")
 
 	// (11a) Record what the worker was launched with, outside the instance,
 	// so a later resume can bring it back in the same posture after the
@@ -1617,8 +1646,10 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		Env:             launchEnvValues(baseEnv, envShape),
 		DispatchProfile: profile.Name,
 		DispatchMode:    workerMode,
+		DispatchRole:    dispatchRole,
 		Attribution:     launchRecordAttribution(workspaceRoot),
 	}
+	launchRecord.RecordParentDispatch = launchRecordParentDispatch(workspaceRoot, dispatchID, launchRecord.Attribution)
 	// The record keeps each directory as the caller wrote it, and the PATH
 	// the worker would have had without them, so a resume can rebuild and
 	// check the composed PATH exactly. Its plugin directories are the merged

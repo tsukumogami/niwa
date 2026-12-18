@@ -29,14 +29,14 @@ Feature: session commands print one versioned document under --json
     When I dispatch the retask worker with "niwa dispatch --detach --json TASK-ONE"
     Then the output is one JSON document of kind "niwa.dispatch/v1"
     And the document names the worker
-    When I run "niwa stop {instance} --json" on the worker
+    When I run "niwa stop {instance} --json" on the worker under a pty
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.stop/v1"
     And the JSON field "session.session_id" is the worker's session id
     And the JSON field "prior_state" is "idle"
     And the JSON field "stop_issued" is true
     And the claude stub has recorded exactly 1 stop call for the worker
-    When I run "niwa stop {short-id} --json" on the worker
+    When I run "niwa stop {short-id} --json" on the worker under a pty
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.stop/v1"
     And the JSON field "prior_state" is "stopped"
@@ -44,7 +44,7 @@ Feature: session commands print one versioned document under --json
     And the claude stub has recorded exactly 1 stop call for the worker
     And the worker's instance directory and session record exist
     And the claude stub still lists the worker
-    When I run "niwa cleanup {session-id} --json" on the worker
+    When I run "niwa cleanup {session-id} --json" on the worker at a terminal
     Then the exit code is 0
     And the output is one JSON document of kind "niwa.cleanup/v1"
     And the JSON field "session.session_id" is the worker's session id
@@ -79,6 +79,48 @@ Feature: session commands print one versioned document under --json
     And the JSON field "request.target" is "rs+other-89abcdef"
     And the claude stub has recorded exactly 0 stop calls for the worker
 
+  # The suite's ancestry walk stops at its own process, so without a terminal
+  # niwa can place the caller neither as a person nor as a dispatched session.
+  @critical
+  Scenario: niwa stop refuses a caller it can't place, before any stop
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    When I run "niwa stop {instance} --json" on the worker
+    Then the exit code is 1
+    And the refusal reason is "caller-unplaced"
+    And the claude stub has recorded exactly 0 stop calls for the worker
+
+  # Cleanup places its caller as stop does, and refuses one it can't place
+  # before any other check, so nothing is removed.
+  @critical
+  Scenario: niwa cleanup refuses a caller it can't place, before anything is removed
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    Then the worker's instance directory and session record exist
+    When I run "niwa cleanup {instance} --json" on the worker
+    Then the exit code is 1
+    And the refusal reason is "caller-unplaced"
+    And the worker's instance directory and session record exist
+    And the claude stub has recorded no rm call
+
   # Every check runs before the first removal, so a cleanup that removed
   # anything before it saw the worker running fails here.
   @critical
@@ -95,7 +137,7 @@ Feature: session commands print one versioned document under --json
     Given the copy-rule claude stub is on PATH
     When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
     Then the worker's instance directory and session record exist
-    When I run "niwa cleanup {instance} --json" on the worker
+    When I run "niwa cleanup {instance} --json" on the worker at a terminal
     Then the exit code is 1
     And the refusal reason is "session-running"
     And the worker's instance directory and session record exist

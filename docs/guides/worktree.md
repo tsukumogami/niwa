@@ -249,16 +249,30 @@ loudly rather than falling back, so keep a single niwa on `PATH`.
 ### When a delegated create fails
 
 Creating the worktree and installing content into it are two steps, and the
-second one can fail — a missing secret, an unreadable config source. When it
-does, niwa reconciles rather than leaving the half-built worktree behind: it
-runs the same guarded teardown described below, so a failed create leaves no
-worktree and no `active` session claiming one. The agent's tool call fails with
-an error naming both the original cause and what was cleaned up.
+second one can fail: a missing secret, an unreadable config source, a
+[worktree hook](#worktree-hooks) script that exits non-zero. When it does, niwa
+asks the same question a removal asks (see
+[What keeps a worktree](#what-keeps-a-worktree)) before it rolls anything back,
+and the agent's tool call fails with an error naming the original cause and one
+of two endings:
 
-The one exception is a worktree that already holds uncommitted work, which can
-only happen when one of your own [worktree hooks](#worktree-hooks) touched
-tracked files before a later step failed. That worktree is retained and logged,
-exactly as a dirty teardown is.
+- `(the worktree was kept: <reason>)`: the worktree, its branch and its session
+  record stay, and the same reason is printed as a `niwa: kept` line on stderr.
+- `(the partially created worktree was rolled back)`: the directory and the
+  branch are removed and the record is ended.
+
+A failed setup keeps what its steps wrote. niwa fingerprints the worktree's files
+when its own installation finishes, before the first of your worktree hook
+scripts runs. If any file appeared, disappeared or changed since, whatever
+`ignored_files` says, the worktree is kept and the reason names the first changed
+path, as `setup output: out/result.txt`. A worktree only niwa touched is removed:
+that covers a failure inside niwa's own installation and a script that failed
+having changed nothing. A niwa file git doesn't ignore yet still keeps it,
+through the guard that refuses a worktree `git status` reports as dirty.
+
+If niwa can't read the worktree's files to compare them, can't read the
+workspace configuration, or the removal rule keeps the worktree for any other
+reason, the worktree is kept too.
 
 Note that `niwa worktree create` behaves differently on the same failure: it
 retains the worktree and tells you to re-sync it with `niwa worktree apply <id>`.
@@ -268,21 +282,37 @@ won't come back to it.
 
 ### Teardown: clean vs. dirty
 
-When an agent finishes and its worktree teardown fires:
+When an agent finishes and its worktree teardown fires, niwa asks the removal
+rule about that one worktree (see [What keeps a worktree](#what-keeps-a-worktree)):
 
-- A **clean** worktree (no uncommitted work) is destroyed and removed, the same
-  as a guarded `niwa worktree destroy`.
-- A worktree with **uncommitted changes** is retained, not deleted. niwa logs a
-  notice naming the session and leaves the work for you. Reclaim it once you've
-  reviewed it:
+- A worktree the rule lets go (no uncommitted work, nothing of its own to lose)
+  is destroyed and removed, the same as a guarded `niwa worktree destroy`.
+- A worktree the rule keeps stays on disk with its record active. niwa prints a
+  `niwa: kept` line naming it and leaves the work for you.
+- A worktree with **uncommitted changes** that the rule let through is still
+  retained by the dirty guard, with a notice naming the session. Reclaim it once
+  you've reviewed it:
 
   ```bash
   niwa worktree destroy <id> --force
   ```
 
   The session record persists, so the worktree still shows up in
-  `niwa worktree list` — it's a surfaced orphan you can act on, never a silent
+  `niwa worktree list`: it's a surfaced orphan you can act on, never a silent
   delete.
+
+A teardown hook never fails: a kept worktree exits 0, and so does one whose
+session record can't be read. In that case the hook prints a warning naming the
+read error, runs no git command, and leaves the worktree, its branch and the
+record as they were. A record that is already ended is a silent no-op.
+
+A worktree whose directory is confirmed gone (the directory is checked and the
+operating system answers that it doesn't exist) has nothing left to judge. Both
+`niwa worktree destroy` and the session-end hooks end its record without a git
+call and without `--force`, and leave its branch and refs alone. For destroy
+that prints the usual `session: destroyed` line. A directory that can't be read
+for any other reason, such as a permission error or an unmounted path, keeps the
+record active and prints a kept line naming the error.
 
 Before either, the teardown releases the leaving agent's attach lock, but only
 when the session record's worktree path is absolute, lies under the instance's
@@ -356,6 +386,55 @@ with `NIWA_REMOVE_STEP=worktree-sweep`, and a refusal keeps the worktree for
 that reap. Worktrees from `niwa worktree create`, hook-made ones recorded
 before the hook marked them, and those in an instance created with
 `--no-worktree-delegation` are never removed this way.
+
+### What keeps a worktree
+
+Every removal of a worktree niwa made asks the workspace's removal rule before
+anything is deleted: `niwa worktree destroy` in every target form (without
+`--force`), the `WorktreeRemove` and `SubagentStop` hooks, and the rollback of a
+failed create. The rule judges only the worktree being removed. A sibling
+worktree's files, the shared clone's other branches and the instance's own files
+never keep it. A worktree is kept when it holds:
+
+- an uncommitted change or an untracked file;
+- an ignored file niwa didn't install, when the workspace sets
+  `[session.removal] ignored_files = "unique"` (the default lets ignored files
+  go), or any file niwa installed and you have since edited;
+- a HEAD detached at a commit that no local branch, tag or remote-tracking ref
+  reaches and that the clone's remote can't vouch for. niwa makes no network call
+  for it when the clone's remote URL isn't the workspace's clone URL: an edited
+  remote keeps the worktree;
+- a stash entry made from its session branch, or from a detached HEAD.
+
+Commits on the session branch don't keep the worktree, since removal leaves the
+branch in place.
+
+The rule also keeps whenever it can't reach a verdict: the workspace
+configuration is unreadable, its removal settings are invalid, git fails for the
+worktree's repository, a file can't be read, or the verdict takes longer than 30
+seconds. Anything undecidable keeps.
+
+Each keep prints one line on stderr:
+
+```text
+niwa: kept .niwa/worktrees/myrepo-ab12cd34: repository check: <evidence>
+```
+
+The worktree is named by its path below the instance, and the evidence says what
+the rule saw: a path, a ref, a git error. A keep that comes from the rule's own
+checks, including a failed git call, has the `repository check:` form. Only a
+workspace root that can't be found, an unreadable configuration, invalid removal
+settings and a timeout print the shorter `niwa: kept <worktree>: <reason>` form,
+for example `niwa: kept .niwa/worktrees/myrepo-ab12cd34: the workspace
+configuration can't be read: <error>`. File names come from whatever wrote them,
+so niwa removes terminal control characters and credentials from the line and
+cuts it to a bounded length.
+
+`niwa worktree destroy` exits 1 when it keeps a worktree, with the record still
+active, and goes on to remove the other worktrees it was asked about. The hooks
+print the same line and exit 0. `--force` skips the rule and removes. Read the
+kept line, then either deal with what it names or reclaim the worktree with
+`niwa worktree destroy <id> --force`.
 
 ### Fallback on an older harness
 
@@ -904,7 +983,11 @@ and every worktree in one pass, run `niwa apply` in the instance instead, or
 ### `niwa worktree destroy <target> [--force]`
 
 Marks the worktree ended, removes the working directory, and deletes the branch
-when it's already merged (use `--force` to delete regardless).
+when it's already merged (use `--force` to delete regardless). Without `--force`
+it first asks the removal rule and keeps the worktree, exiting 1, when the rule
+keeps it (see [What keeps a worktree](#what-keeps-a-worktree)). A worktree whose
+directory is confirmed gone has its record ended without `--force` and without a
+git call; its branch and refs stay.
 
 `--force` applies to a single worktree only — it is a usage error with a session
 id or handle. See [Guards](#guards) for why.

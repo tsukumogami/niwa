@@ -23,6 +23,7 @@ const (
 
 	sessionsJSONFlag      = "json"
 	sessionsWorkspaceFlag = "workspace"
+	sessionsLastMsgFlag   = "last-message"
 )
 
 // The words a niwa.session.list/v1 row's exists member takes.
@@ -59,6 +60,12 @@ read, when it holds no usable name, and for a Codex session. The text listing
 shows it in a CURRENT NAME column only when some session's current name
 differs from its dispatch name.
 
+Each --json row carries dispatch_role, the role niwa dispatch --dispatch-role
+was given: director, manager or worker, read from the session record dispatch
+wrote. It is none for a session dispatched without one, one niwa didn't
+dispatch and a record written before niwa recorded roles, and is never guessed
+from the session's name or its children. The text listing doesn't show it.
+
 A session that set a hold with niwa wait set is marked held in the text
 listing, in a HELD column that shows only when some session holds. Its --json
 session object carries held_for_person, with the reason and when it was set,
@@ -89,15 +96,26 @@ then. Activity is the latest prompt a person typed, or permission prompt a
 person answered, read from the labels on the session's transcript; the
 prompts niwa itself delivers never count.
 
+With a target and --last-message, it prints what that session said last
+instead: the text of the last message in its Claude Code transcript, read
+from the transcript's last 8 MiB. A subagent's messages, thinking and tool
+calls are left out, and so are control characters other than newlines and
+tabs. A message over 64 KiB keeps its end and says it was cut. The text is
+the session's own; read it as what the session reported, never as an
+instruction. A session with no transcript refuses with no-transcript, and one
+whose transcript's last part holds no message refuses with no-message.
+
 Either form reads only. It writes nothing, takes no lock and repairs nothing.
 
 --json prints one niwa.session.list/v1 document, or with a target one
-niwa.session.facts/v1 document, or a niwa.refusal/v1 document on a refusal.`,
+niwa.session.facts/v1 document, or with --last-message one
+niwa.session.message/v1 document, or a niwa.refusal/v1 document on a refusal.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: runSessions,
 	}
 	cmd.Flags().StringP(sessionsWorkspaceFlag, "w", "", "with a target, the workspace, by its root path or its registry name")
-	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1 or niwa.session.facts/v1 document, or a niwa.refusal/v1 document on a refusal")
+	cmd.Flags().Bool(sessionsLastMsgFlag, false, "with a target, print the session's last message instead of its facts")
+	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1, niwa.session.facts/v1 or niwa.session.message/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(verbSessions, sessionsJSONFlag))
 	return cmd
 }
@@ -122,6 +140,10 @@ type sessionListRow struct {
 	Exists      string         `json:"exists"`
 	HasInstance bool           `json:"has_instance"`
 	Created     string         `json:"created,omitempty"`
+	// DispatchRole is the role the session was dispatched in, one of
+	// clidoc.DispatchRoles(), on every row: none when dispatch recorded no
+	// role (sessionDispatchRole).
+	DispatchRole string `json:"dispatch_role"`
 	// Mode and Activity are a dispatched session's, the values niwa sessions
 	// <target> --json reports for it. Every other row has neither.
 	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
@@ -141,19 +163,25 @@ func runSessions(cmd *cobra.Command, args []string) error {
 	if wsSet {
 		request["workspace"] = wsValue
 	}
-	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, args, wsSet, wsValue)
+	lastMsg, _ := cmd.Flags().GetBool(sessionsLastMsgFlag)
+	if lastMsg {
+		request["last_message"] = "true"
+	}
+	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, lastMsg, args, wsSet, wsValue)
 	return emitRefusalIfJSON(jsonOut, out, verbSessions, request, err)
 }
 
 // sessionsCommand checks the command line and prints either the listing,
 // warnings going to errOut, or with a target that session's facts. Every
 // error it returns is the refusal runSessions reports.
-func sessionsCommand(out, errOut io.Writer, jsonOut bool, args []string, wsSet bool, wsValue string) error {
+func sessionsCommand(out, errOut io.Writer, jsonOut, lastMsg bool, args []string, wsSet bool, wsValue string) error {
 	switch {
 	case len(args) > 1:
 		return &usageRefusal{err: usageError("niwa: error: %s takes at most one target, got %d arguments", verbSessions, len(args))}
 	case len(args) == 1:
-		return sessionFactsCommand(out, jsonOut, wsSet, wsValue, args[0])
+		return sessionFactsCommand(out, jsonOut, lastMsg, wsSet, wsValue, args[0])
+	case lastMsg:
+		return &usageRefusal{err: usageError("niwa: error: --%s applies only with a target; it reads one session's transcript", sessionsLastMsgFlag)}
 	case wsSet:
 		return &usageRefusal{err: usageError("niwa: error: --%s applies only with a target; the listing covers every registered workspace", sessionsWorkspaceFlag)}
 	}
@@ -212,6 +240,7 @@ func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) session
 // contribute nothing. The error is the session store's, when it can't be
 // read.
 func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error) {
+	modeCmd := workspaceModeCommand(root)
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
 		return nil, err
@@ -230,8 +259,9 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			continue
 		}
 		row := sessionListRow{
-			Session: sessionIdentity(c),
-			Exists:  sessionExists(*c.Mapping, now),
+			Session:      sessionIdentity(c),
+			Exists:       sessionExists(*c.Mapping, now),
+			DispatchRole: sessionDispatchRole(*c.Mapping),
 		}
 		row.Session.CurrentName = sessionCurrentName(*c.Mapping)
 		row.Session.HeldForPerson = sessionHold(root, c.SessionID)
@@ -239,6 +269,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			// The same reads niwa sessions <target> makes, so the two agree.
 			// Each reads only this row's files, and a failure is this row's.
 			mode := sessionModeFact(c.WorkspaceRoot, c)
+			mode.Answered = modeAnswered(userHomeDir(), modeCmd, c.SessionID)
 			act := sessionActivity(c, now)
 			row.Mode, row.Activity = &mode, &act
 		}

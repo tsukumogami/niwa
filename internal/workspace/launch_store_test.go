@@ -274,3 +274,57 @@ func TestLaunchRecordCheckedRead(t *testing.T) {
 		t.Error("a symlinked store passed")
 	}
 }
+
+// record_parent_dispatch must be another dispatch's id: a value that isn't a
+// dispatch id, or that names the record's own dispatch, is refused on write
+// and on a checked read of a file that holds it.
+func TestLaunchRecord_RecordParentDispatchMustNameAnotherDispatch(t *testing.T) {
+	const other = "1c2d3e4f-5061-4b7c-8d9e-0f1a2b3c4d5e"
+	for _, tc := range []struct {
+		name, parent string
+		ok           bool
+	}{
+		{"empty", "", true},
+		{"another dispatch", other, true},
+		{"not a dispatch id", "../escape", false},
+		{"its own dispatch", testLaunchDispatchID, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			rec := LaunchRecord{DispatchID: testLaunchDispatchID, Agent: "claude", RecordParentDispatch: tc.parent}
+			err := WriteLaunchRecord(root, rec)
+			if (err == nil) != tc.ok {
+				t.Fatalf("write error = %v, want ok %v", err, tc.ok)
+			}
+			if tc.ok {
+				got, err := ReadLaunchRecordChecked(root, testLaunchDispatchID)
+				if err != nil || got.RecordParentDispatch != tc.parent {
+					t.Fatalf("checked read = %q, %v; want %q", got.RecordParentDispatch, err, tc.parent)
+				}
+				return
+			}
+			// A file that already holds the bad value is refused on a checked read.
+			rec.RecordParentDispatch = ""
+			if err := WriteLaunchRecord(root, rec); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(LaunchDir(root), testLaunchDispatchID+".json")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(data, &m); err != nil {
+				t.Fatal(err)
+			}
+			m["record_parent_dispatch"] = tc.parent
+			data, _ = json.Marshal(m)
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadLaunchRecordChecked(root, testLaunchDispatchID); err == nil || !strings.Contains(err.Error(), "record_parent_dispatch") {
+				t.Errorf("checked read error = %v, want a record_parent_dispatch refusal", err)
+			}
+		})
+	}
+}

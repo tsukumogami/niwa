@@ -86,6 +86,7 @@ var watchCoreDeferReasons = map[string]string{
 	retaskJobEntryGone:     "the review session's job entry is gone; the record is discarded and a fresh review staged on a later pass",
 	retaskStateUnknown:     "the review session's state couldn't be read as idle",
 	retaskHeldForPerson:    "the review session set a hold to wait on a person",
+	retaskHoldUnreadable:   "the review session's hold record can't be read",
 	retaskBusy:             "the review session is in the middle of a turn",
 	retaskPolicyTightened:  "the permission policy for the review session changed",
 	retaskOptionsDrift:     "the options saved with the review session can't be read after the stop",
@@ -379,6 +380,12 @@ func (wc *watchContinuation) preWake(ctx context.Context, snap workerSnapshot) e
 	cloneURL := wc.head.CloneURL
 	if cloneURL == "" {
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", wc.pr.Owner, wc.pr.Repo)
+	}
+	// The new head goes into the review-head record before the fetch, so the
+	// clone never holds a commit the record doesn't cover; a failed write
+	// stops the continuation with nothing fetched.
+	if err := recordReviewHeadFunc(wc.root, wc.inst, wc.head.SHA); err != nil {
+		return err
 	}
 	if err := fetchPRHeadFunc(ctx, cloneURL, wc.head.SHA, filepath.Join(wc.inst, watch.DefaultCloneRelDir), wc.token); err != nil {
 		return fmt.Errorf("fetching PR head: %w", err)

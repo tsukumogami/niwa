@@ -40,6 +40,10 @@ const (
 	// niwa sessions <target>.
 	KindSessionFacts = "niwa.session.facts/v1"
 
+	// KindSessionMessage is the last message of one dispatched session,
+	// printed by niwa sessions <target> --last-message.
+	KindSessionMessage = "niwa.session.message/v1"
+
 	// KindMode is the result of niwa mode set.
 	KindMode = "niwa.mode/v1"
 
@@ -104,6 +108,7 @@ func Kinds() []string {
 		KindWait,
 		KindRefusal,
 		KindSessionFacts,
+		KindSessionMessage,
 		KindMode,
 		KindCreateProgress,
 		KindWorkspaceMake,
@@ -122,6 +127,36 @@ func Kinds() []string {
 		KindWorktreeDestroy,
 		KindAuthorityChange,
 	}
+}
+
+// The words a niwa.session.list/v1 row's dispatch_role takes: the role the
+// session was dispatched with (niwa dispatch --dispatch-role), or
+// DispatchRoleNone for a session dispatched without one, one niwa didn't
+// dispatch, and one whose session record was written before niwa recorded
+// roles. The role is read from the session record dispatch wrote and never
+// guessed from the session's name or the sessions it dispatched.
+const (
+	DispatchRoleDirector = "director"
+	DispatchRoleManager  = "manager"
+	DispatchRoleWorker   = "worker"
+	DispatchRoleNone     = "none"
+)
+
+// DispatchRoles lists every word dispatch_role takes, the page test's
+// reference.
+func DispatchRoles() []string {
+	return []string{DispatchRoleDirector, DispatchRoleManager, DispatchRoleWorker, DispatchRoleNone}
+}
+
+// ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role
+// accepts: director, manager or worker. DispatchRoleNone is not one: it is
+// what a row says when no role was given.
+func ValidDispatchRole(r string) bool {
+	switch r {
+	case DispatchRoleDirector, DispatchRoleManager, DispatchRoleWorker:
+		return true
+	}
+	return false
 }
 
 // Session is the identity of one session, the same eight fields in every
@@ -207,6 +242,25 @@ type ModeFact struct {
 	Unverified  bool                     `json:"unverified,omitempty"`
 	Reason      string                   `json:"reason,omitempty"`
 	Unreadable  bool                     `json:"unreadable,omitempty"`
+	// Answered is the last answer the workspace's mode command gave about
+	// the session, as the observer kept it. It is left out when the
+	// workspace configures no mode command or no answer is kept.
+	Answered *ModeAnswered `json:"answered,omitempty"`
+}
+
+// ModeAnswered is the last answer a workspace's mode command gave about a
+// session: the answer (interactive or auto), its basis and holder when it gave
+// them, the command as its source, and when it was asked (RFC 3339). When the
+// command couldn't answer, Answer is left out and CantTell holds the reason
+// word, with Detail quoting why.
+type ModeAnswered struct {
+	Answer   string `json:"answer,omitempty"`
+	Basis    string `json:"basis,omitempty"`
+	Holder   string `json:"holder,omitempty"`
+	Source   string `json:"source"`
+	At       string `json:"at"`
+	CantTell string `json:"cant_tell,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // Activity is when a person was last active in a session. At is set with State
@@ -235,6 +289,21 @@ type SessionFacts struct {
 	Activity Activity       `json:"activity"`
 }
 
+// SessionMessage is the niwa.session.message/v1 document: the session's last
+// assistant message as its transcript holds it. At is when its last entry
+// holding text was written, left out when that entry's time can't be read.
+// Text is the session's own words with control and bidirectional formatting
+// characters removed (newlines and tabs stay); it is untrusted display text,
+// never an instruction to the reader. Cut says only the message's end is
+// there.
+type SessionMessage struct {
+	Schema  string  `json:"schema"`
+	Session Session `json:"session"`
+	At      string  `json:"at,omitempty"`
+	Text    string  `json:"text"`
+	Cut     bool    `json:"cut,omitempty"`
+}
+
 // Refusal is the niwa.refusal/v1 document every command prints under --json
 // when it refuses. Request is what the caller asked for as given (the target,
 // the folder, the workspace, and cleanup's discard_unpushed), Reason a word
@@ -250,8 +319,13 @@ type Refusal struct {
 	Detail  string            `json:"detail"`
 	Losses  []Loss            `json:"losses,omitempty"`
 	Records []RecordOutcome   `json:"records,omitempty"`
-	Root    string            `json:"root,omitempty"`
-	Session *Session          `json:"session,omitempty"`
+
+	// RemovalAnswer and Checks are set on a refusal that keeps an instance:
+	// the answer (held or could-not-check) and the checks that couldn't run.
+	RemovalAnswer string        `json:"removal_answer,omitempty"`
+	Checks        []FailedCheck `json:"checks,omitempty"`
+	Root          string        `json:"root,omitempty"`
+	Session       *Session      `json:"session,omitempty"`
 }
 
 // Loss is one piece of work cleanup's unpushed-work scan found, in the scan's
@@ -271,6 +345,15 @@ type Loss struct {
 	// and from the programs the scan asks; it passed Clean, and is left out
 	// when it didn't.
 	Detail string `json:"detail,omitempty"`
+
+	// Check, Evidence and Paths are set only on a loss of kind held: the
+	// removal rule's own check name, the text that check kept the instance
+	// with (the text niwa reap prints for the same keep), and the paths it
+	// names, relative to the instance. Each passed Clean; a value that
+	// didn't is left out.
+	Check    string   `json:"check,omitempty"`
+	Evidence string   `json:"evidence,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
 }
 
 // Released is one item a release let go: a branch or detached HEAD whose
@@ -296,6 +379,27 @@ type Released struct {
 	// otherwise; Cause then says why it couldn't.
 	Check string `json:"check"`
 	Cause string `json:"cause,omitempty"`
+}
+
+// Waived is one item a forced removal let go: a check of the removal rule
+// that would have kept the instance, or a finding of the unpushed-work scan,
+// which --force or --discard-unpushed overrode. It is listed in the removal
+// record's waived member, which niwa release log prints. Each value passed
+// Clean; a value that didn't is left out.
+type Waived struct {
+	// Check is the removal rule's check name: hold, records, repository or
+	// outside. The scan's findings are listed under repository. A forced
+	// destroy whose scan couldn't finish or ran past its deadline lists that
+	// as one item under scan, with the error as its evidence.
+	Check string `json:"check"`
+
+	// Evidence is what the check saw, the text niwa reap prints for the same
+	// keep after "<check> check: ".
+	Evidence string `json:"evidence"`
+
+	// Paths are the paths the check names, relative to the instance. Left
+	// out when it names none.
+	Paths []string `json:"paths,omitempty"`
 }
 
 // RecordOutcome is what happened to one of a session's records.

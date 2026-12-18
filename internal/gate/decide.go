@@ -106,6 +106,10 @@ type Input struct {
 	// resolved it from the hook's environment and the configured defaults.
 	// Empty reads as claude.
 	DefaultHarness string
+	// NiwaFlags is niwa's own command tree, which the help-form check reads
+	// for niwa's --help, -h and marked --dry-run forms. Nil trusts no niwa
+	// help form.
+	NiwaFlags FlagTable
 }
 
 // Binding is what the gate needs from a session's check answer.
@@ -129,6 +133,11 @@ type Binding struct {
 	RecordedMode string
 	// Check is the check document the binding came from.
 	Check authority.CheckDoc
+	// RoleCommands are the command entries of the roles the session
+	// holds, resolved from the current policy. An entry lets exactly its
+	// command line past an ask command rule (RoleMatch); it never answers
+	// an authority rule, a deny rule, an operation or the unresolved rule.
+	RoleCommands []authority.RoleCommand
 }
 
 // BindingFromCheck builds a Binding from a check answer, the points named
@@ -192,7 +201,10 @@ type Verdict struct {
 	Reason string
 	// Rule names what produced the verdict: operation:<kind>,
 	// script:<file>, command:<prefix>, tool:<entry>, gate-write,
-	// unresolved, marker or floor. Empty for none.
+	// unresolved, marker, floor or role:<name>. Empty for none, unless a
+	// held grant decided a possible match or a held role's entry let a
+	// command through: then it is that item's rule, and Reason names the
+	// grant or the role entry.
 	Rule string
 	// Operations lists the distinct operation kinds, sorted.
 	Operations []shellops.Kind
@@ -233,6 +245,12 @@ type item struct {
 	// decide, when set, decides the item from the binding; the item needs
 	// it.
 	decide func(b Binding, s session, fromMarker bool) (severity, string, string)
+	// grant is set by decide when a held grant decided a possible match
+	// (an unresolved operation or a rule matched through a glob word).
+	// An allowed verdict takes its rule and reason from the first such
+	// item, so explain names the grant. Decide runs every decide once,
+	// before finish reads the flag.
+	grant bool
 }
 
 // Decide applies the gate's verdict table, the unresolved rule, the command
@@ -249,7 +267,7 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 		items = append(items, opItem(&in.Operations[i], p, in.Instance))
 	}
 	for i := range in.Commands {
-		items = append(items, commandItems(&in.Commands[i], in.Commands, p, in.DefaultHarness)...)
+		items = append(items, commandItems(&in.Commands[i], in.Commands, p, in.DefaultHarness, in.NiwaFlags)...)
 	}
 
 	needBind := false
@@ -303,7 +321,9 @@ func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict
 }
 
 // finish fills the verdict from the items: the most restrictive wins, and
-// the first item that reached it gives the rule and reason.
+// the first item that reached it gives the rule and reason. An allowed
+// verdict has neither, unless a held grant decided a possible match: then
+// the first such item gives them, naming the grant.
 func finish(out Verdict, items []*item) Verdict {
 	top := sevNone
 	for _, it := range items {
@@ -316,7 +336,7 @@ func finish(out Verdict, items []*item) Verdict {
 			Operation: it.op, Command: it.cmd,
 			Verdict: it.sev.String(), Rule: it.rule, Reason: capReason(it.why),
 		})
-		if top > sevNone && it.sev == top && out.Rule == "" {
+		if it.sev == top && out.Rule == "" && (top > sevNone || it.grant) {
 			out.Rule, out.Reason = it.rule, capReason(it.why)
 		}
 	}
@@ -367,6 +387,40 @@ func (p Policy) undispatchedSev(k shellops.Kind) severity {
 	return sevOf(d)
 }
 
+// coveringGrant returns the held authorities that decide an unresolved
+// operation that could be any of ks, or nil when the grant doesn't cover
+// it. It covers it only for a bound session, and only when every candidate
+// maps to an authority the session holds or to a fixed allow, with at least
+// one held authority among them. A candidate mapped to ask or deny, to an
+// authority not held, or unknown to the policy leaves it uncovered: the
+// command could then be something the session may not do.
+func (p Policy) coveringGrant(ks []shellops.Kind, b Binding, s session) []authority.Authority {
+	if s != sessBound {
+		return nil
+	}
+	var held []authority.Authority
+	for _, k := range ks {
+		d, ok := p.mapping(k)
+		if !ok {
+			return nil
+		}
+		a, isAuth := d.Authority()
+		if !isAuth {
+			if d != Allow {
+				return nil
+			}
+			continue
+		}
+		if !holds(b.Held, a) {
+			return nil
+		}
+		if !holds(held, a) {
+			held = append(held, a)
+		}
+	}
+	return held
+}
+
 // opItem decides, or prepares to decide, one operation.
 func opItem(op *shellops.Operation, p Policy, instance string) *item {
 	it := &item{op: op}
@@ -374,7 +428,21 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 	switch {
 	case !op.Resolved():
 		it.rule = RuleUnresolved
-		it.decide = func(_ Binding, s session, _ bool) (severity, string, string) {
+		it.decide = func(b Binding, s session, _ bool) (severity, string, string) {
+			if held := p.coveringGrant(op.CouldBe, b, s); len(held) > 0 {
+				// Every operation this could be is one the grant
+				// covers: decide it as the grant would, the most
+				// restrictive of the held authorities' cells.
+				it.grant = true
+				top, why := sevNone, ""
+				for _, a := range held {
+					sv, r := authorityCell(a, b, s, false, "unresolved")
+					if sv > top {
+						top, why = sv, r
+					}
+				}
+				return top, RuleUnresolved, grantReason(unresolvedReason(*op, false), held, why)
+			}
 			if s != sessNotDispatched {
 				return sevDeny, RuleUnresolved, unresolvedReason(*op, true)
 			}
@@ -467,15 +535,26 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 
 // commandItems returns an item for each command rule the command matches,
 // and for the built-in dispatch-harness rule.
-func commandItems(cmd *shellops.Command, line []shellops.Command, p Policy, defaultHarness string) []*item {
+func commandItems(cmd *shellops.Command, line []shellops.Command, p Policy, defaultHarness string, flags FlagTable) []*item {
 	var out []*item
 	for _, m := range p.MatchCommand(*cmd) {
 		rule := RuleCommandPrefix + m.Rule
 		it := &item{cmd: cmd, rule: rule}
+		if _, isAuth := m.Decision.Authority(); !m.Possible && (isAuth || m.Decision == Ask) && HelpForm(*cmd, line, flags) {
+			// A help form reads help or a marked dry run and runs nothing,
+			// so an ask or authority rule doesn't ask about it, for any
+			// session and with no role. A deny rule, an operation and the
+			// unresolved rule never reach here.
+			it.sev, it.rule, it.why, it.grant = sevNone, RuleHelpForm, helpReason(*cmd), true
+			out = append(out, it)
+			continue
+		}
 		if a, isAuth := m.Decision.Authority(); isAuth && !m.Possible {
 			// A [gate.commands.authority] rule: the grant decides, as for
 			// an operation mapped to the authority. A session niwa didn't
-			// dispatch is asked, as an ask rule would.
+			// dispatch is asked, as an ask rule would. A role never
+			// answers it: a line the config tied to an authority stays
+			// with that authority.
 			m := m
 			it.decide = func(b Binding, s session, fromMarker bool) (severity, string, string) {
 				if s == sessNotDispatched {
@@ -492,13 +571,33 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, p Policy, defa
 		}
 		if !m.Possible {
 			it.sev, it.why = sevOf(m.Decision), commandReason(m)
+			if m.Decision == Ask {
+				// An ask rule: a held role entry naming exactly this
+				// command lets it through; otherwise it asks.
+				sev, why := it.sev, it.why
+				it.decide = func(b Binding, s session, _ bool) (severity, string, string) {
+					if sv, r, w, ok := roleDecide(it, cmd, line, b, s); ok {
+						return sv, r, w
+					}
+					return sev, rule, why
+				}
+			}
 			out = append(out, it)
 			continue
 		}
 		// A rule matched only through a glob word is unresolved: a
-		// dispatched session is denied it, any other asked.
+		// dispatched session is denied it, any other asked. The exception
+		// is a [gate.commands.authority] rule whose authority a bound
+		// session holds: whether or not the command matches it, the grant
+		// already covers it, so the grant decides.
 		m := m
-		it.decide = func(_ Binding, s session, _ bool) (severity, string, string) {
+		a, isAuth := m.Decision.Authority()
+		it.decide = func(b Binding, s session, _ bool) (severity, string, string) {
+			if isAuth && s == sessBound && holds(b.Held, a) {
+				it.grant = true
+				sv, why := authorityCell(a, b, s, false, "command "+m.Rule)
+				return sv, rule, grantReason(commandReason(m), []authority.Authority{a}, why)
+			}
 			if s != sessNotDispatched {
 				return sevDeny, rule, commandReason(m)
 			}
@@ -510,4 +609,22 @@ func commandItems(cmd *shellops.Command, line []shellops.Command, p Policy, defa
 		out = append(out, &item{cmd: cmd, sev: sevAsk, rule: RuleCommandPrefix + m.Rule, why: reasonDispatchHarness})
 	}
 	return out
+}
+
+// roleDecide lets a command through when a role the session holds has an
+// entry naming it exactly (RoleMatch). It runs only inside a certain ask
+// rule's decision, so an authority rule, a deny rule, an operation and the
+// unresolved rule never reach it. A session judged record-unusable never
+// gets a role's lift. A lift is reported like a held grant deciding a
+// possible match: finish names its rule and reason on an allowed verdict.
+func roleDecide(it *item, cmd *shellops.Command, line []shellops.Command, b Binding, s session) (severity, string, string, bool) {
+	if s == sessUnusable {
+		return 0, "", "", false
+	}
+	e, ok := RoleMatch(*cmd, line, b.RoleCommands)
+	if !ok {
+		return 0, "", "", false
+	}
+	it.grant = true
+	return sevNone, RuleRolePrefix + e.Role, roleReason(e), true
 }

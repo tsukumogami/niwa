@@ -41,7 +41,7 @@ func TestRunDestroy_RefusalNamesAFailedHiddenCheck(t *testing.T) {
 	msg := err.Error()
 	for _, want := range []string{
 		".niwa/worktrees/myrepo-abc: 1 untracked file: notes.local; couldn't check which of them only your own ignore file hides",
-		"couldn't check which untracked files only your own ignore file hides, so some of them may be hidden from your own git status, and deleted by --force or a confirmed destroy:\n  .niwa/worktrees/myrepo-abc: ",
+		"couldn't check which untracked files only your own ignore file hides, so some of them may be hidden from your own git status, and deleted by a forced destroy:\n  .niwa/worktrees/myrepo-abc: ",
 		`core.excludesFile "my-ignores" isn't an absolute path`,
 	} {
 		if !strings.Contains(msg, want) {
@@ -53,22 +53,26 @@ func TestRunDestroy_RefusalNamesAFailedHiddenCheck(t *testing.T) {
 	}
 }
 
-// TestRunDestroy_PromptNamesAFailedHiddenCheck: at a terminal, the listing
-// before the prompt says the same, and a name that doesn't match still
-// keeps the instance.
+// TestRunDestroy_PromptNamesAFailedHiddenCheck: at a terminal, the refusal
+// says the same and names the waiver, and a typed name, matching or not, no
+// longer removes the instance.
 func TestRunDestroy_PromptNamesAFailedHiddenCheck(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	noSystemGitConfig(t)
 	inst, _, wt := noUpstreamFixture(t)
 	writeFileForCLITest(t, filepath.Join(userHomeDir(), ".gitconfig"), "[core]\n\texcludesFile = my-ignores\n")
 	writeFileForCLITest(t, filepath.Join(wt, "notes.local"), "scratch\n")
-	confirmDestroyAt(t, "not-alpha")
+	confirmDestroyAt(t, "alpha")
 
-	err, stderr := runDestroyQuiet(t, []string{"alpha"})
-	if err == nil || !strings.Contains(err.Error(), "did not match") {
-		t.Fatalf("destroy = %v; want the mismatched name refused", err)
+	err, _ := runDestroyQuiet(t, []string{"alpha"})
+	if err == nil || !strings.Contains(err.Error(), "nothing was destroyed") {
+		t.Fatalf("destroy = %v; want it refused though the instance name was typed", err)
 	}
-	want := "couldn't check which untracked files only your own ignore file hides, so some of them may be hidden from your own git status, and deleted by --force or a confirmed destroy:\n  .niwa/worktrees/myrepo-abc: your core.excludesFile \"my-ignores\" isn't an absolute path"
+	stderr := err.Error()
+	if !strings.Contains(stderr, "--force destroys the instance anyway") {
+		t.Errorf("at a terminal the refusal doesn't name the waiver:\n%s", stderr)
+	}
+	want := "couldn't check which untracked files only your own ignore file hides, so some of them may be hidden from your own git status, and deleted by a forced destroy:\n  .niwa/worktrees/myrepo-abc: your core.excludesFile \"my-ignores\" isn't an absolute path"
 	if !strings.Contains(stderr, want) {
 		t.Errorf("the prompt's listing doesn't say %q:\n%s", want, stderr)
 	}
@@ -111,7 +115,7 @@ func TestRunDestroy_HiddenCheckFollowsIncludesAndSystemConfig(t *testing.T) {
 			if err == nil {
 				t.Fatal("destroy removed a worktree holding a file only the person's ignore file hides")
 			}
-			want := "hidden from your own git status (only your own ignore file ignores them), and deleted by --force or a confirmed destroy:\n  .niwa/worktrees/myrepo-abc: notes.local"
+			want := "hidden from your own git status (only your own ignore file ignores them), and deleted by a forced destroy:\n  .niwa/worktrees/myrepo-abc: notes.local"
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("refusal doesn't say %q:\n%s", want, err)
 			}
@@ -122,9 +126,9 @@ func TestRunDestroy_HiddenCheckFollowsIncludesAndSystemConfig(t *testing.T) {
 	}
 }
 
-// TestDestroyWorkspace_MarksHiddenFiles: a workspace destroy lists, before
-// it confirms, the counted files the person's own git status doesn't show,
-// as an instance destroy does.
+// TestDestroyWorkspace_MarksHiddenFiles: a workspace destroy refuses an
+// instance holding a counted file the person's own git status doesn't show,
+// and says so in its refusal, as an instance destroy does.
 func TestDestroyWorkspace_MarksHiddenFiles(t *testing.T) {
 	noSystemGitConfig(t)
 	xdg := t.TempDir()
@@ -133,15 +137,15 @@ func TestDestroyWorkspace_MarksHiddenFiles(t *testing.T) {
 	root, clone := destroyScanInstance(t, nil)
 	writeFileForCLITest(t, filepath.Join(clone, "notes.local"), "scratch\n")
 	setDestroyFlags(t, false, true, "")
-	stderr := quietDestroyCmd()
+	quietDestroyCmd()
 
 	err := runDestroy(destroyCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "not a terminal") {
-		t.Fatalf("destroy --workspace = %v; want it aborted because stdin isn't a terminal", err)
+	if err == nil {
+		t.Fatal("destroy --workspace went ahead over a file only the person's ignore file hides")
 	}
-	want := "hidden from your own git status (only your own ignore file ignores them), and deleted by a confirmed workspace destroy:\n  alpha/app: notes.local"
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("the workspace listing doesn't say %q:\n%s", want, stderr.String())
+	want := "hidden from your own git status (only your own ignore file ignores them), and deleted by a confirmed workspace destroy:\n  app: notes.local"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("the workspace refusal doesn't say %q:\n%s", want, err)
 	}
 	assertInstancesExist(t, root, "alpha")
 }

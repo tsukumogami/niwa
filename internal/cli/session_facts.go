@@ -136,7 +136,7 @@ func buildSessionFacts(c sessionCandidate, now time.Time) clidoc.SessionFacts {
 
 // sessionFactsCommand prints the facts of the session target names in the
 // workspace --workspace names, or the working directory's.
-func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target string) error {
+func sessionFactsCommand(out io.Writer, jsonOut, lastMsg, wsSet bool, wsValue, target string) error {
 	// An empty or flag-like target is refused from the name alone, before any
 	// workspace is resolved, so resolveSessionTarget needs no root here.
 	if target == "" || strings.HasPrefix(target, "-") {
@@ -154,8 +154,12 @@ func sessionFactsCommand(out io.Writer, jsonOut, wsSet bool, wsValue, target str
 	if err != nil {
 		return err
 	}
+	if lastMsg {
+		return lastMessageCommand(out, jsonOut, c, target)
+	}
 	now := time.Now()
 	facts := buildSessionFacts(c, now)
+	facts.Mode.Answered = modeAnswered(userHomeDir(), workspaceModeCommand(c.WorkspaceRoot), c.SessionID)
 	if jsonOut {
 		return clidoc.Encode(out, facts)
 	}
@@ -179,6 +183,9 @@ func printSessionFacts(out io.Writer, c sessionCandidate, f clidoc.SessionFacts,
 		fmt.Fprintf(out, "  instance: %s\n", s.InstanceName)
 	}
 	fmt.Fprintf(out, "  mode:     %s\n", modeLine(c, f.Mode))
+	if f.Mode.Answered != nil {
+		fmt.Fprintf(out, "  answered: %s\n", modeAnsweredLine(f.Mode.Answered))
+	}
 	if f.Wait == nil {
 		fmt.Fprintln(out, "  wait:     none")
 	} else {

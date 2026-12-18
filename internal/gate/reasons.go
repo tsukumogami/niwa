@@ -37,6 +37,9 @@ const (
 	// ReasonForgeTool: a tool on a forge server that matches no gated and
 	// no read entry.
 	ReasonForgeTool = "forge-tool"
+	// ReasonRunLookup: a re-run or dispatch that names its run or workflow
+	// file, whose workflow the gate tried to read from GitHub and couldn't.
+	ReasonRunLookup = "run-lookup"
 )
 
 // Fixed reasons.
@@ -65,7 +68,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonGhExtension:      "use a built-in gh command",
 	shellops.ReasonGhSubcommand:     "use a gh subcommand the gate knows",
 	shellops.ReasonGitSubcommand:    "use a built-in git command, not an alias",
-	shellops.ReasonUnlistedWorkflow: "name a listed release workflow literally",
+	shellops.ReasonUnlistedWorkflow: "name the workflow file, or the run by its id and a literal --repo",
 	shellops.ReasonGraphQLInput:     "put the query inline in -f query=",
 	shellops.ReasonAPIFields:        "pass gh api fields as literal -f values",
 	shellops.ReasonRefspec:          "write the refspec literally",
@@ -73,6 +76,7 @@ var rewriteHints = map[string]string{
 	shellops.ReasonSedExec:          "drop sed's e command",
 	ReasonRef:                       "push a full refs/heads/ or refs/tags/ refspec",
 	ReasonForgeTool:                 "use a tool the gate lists",
+	ReasonRunLookup:                 "retry once gh can read the workflow from GitHub",
 }
 
 // knownCheckReasons is the closed vocabulary a record-unusable reason is
@@ -179,6 +183,21 @@ func unresolvedReason(op shellops.Operation, hint bool) string {
 			h = "run the command directly"
 		}
 		r += "; " + h
+	}
+	return r
+}
+
+// grantReason is the reason for a possible match a held grant decided:
+// what was possible, the grant that decided it and, when the grant's point
+// asks or denies, why.
+func grantReason(possible string, held []authority.Authority, why string) string {
+	names := make([]string, len(held))
+	for i, a := range held {
+		names[i] = vocab(string(a), a.Known())
+	}
+	r := possible + "; decided by held " + strings.Join(names, ",")
+	if why != "" {
+		r += "; " + why
 	}
 	return r
 }

@@ -432,11 +432,11 @@ func TestPassCountsLines(t *testing.T) {
 	if got, want := c.dispatchLine(), "niwa: 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
 		t.Errorf("dispatch line = %q, want %q", got, want)
 	}
-	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 1 build tree, kept 2; 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
+	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 1 build tree, kept 2 (0 held, 0 could not check); 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
 		t.Errorf("reap line = %q, want %q", got, want)
 	}
 	c.Trimmed = 0
-	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 0 build trees, kept 2; 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
+	if got, want := c.reapLine(), "niwa: reaped 1 unit, trimmed 0 build trees, kept 2 (0 held, 0 could not check); 3 stopped units not retired, 4.2 GiB; 0 kept-set entries due; 1 unit not reached (niwa list)"; got != want {
 		t.Errorf("reap line = %q, want %q", got, want)
 	}
 }

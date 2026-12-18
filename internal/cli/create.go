@@ -13,6 +13,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/github"
 	"github.com/tsukumogami/niwa/internal/release"
+	"github.com/tsukumogami/niwa/internal/reviewhead"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -52,8 +53,9 @@ type createResult struct {
 }
 
 var createCmd = &cobra.Command{
-	Use:   "create [workspace-name]",
-	Short: "Create a new workspace instance",
+	Use:         "create [workspace-name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Create a new workspace instance",
 	Long: `Create a new workspace instance from a workspace configuration.
 
 Without arguments, discovers .niwa/workspace.toml by walking up from the
@@ -262,10 +264,21 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	// The create holds the instance's lock from the claim until the instance
+	// is ready, so nothing else acts on the directory while it is built, and
+	// `niwa list` can tell a create that is running from one that was killed.
+	// A removal of an earlier instance of this name may still hold the lock,
+	// so the take waits a short while before it refuses.
+	instanceDir := filepath.Join(workspaceRoot, instanceName)
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "create")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
+
 	// A --name instance is not claimed: refuse one whose directory already
 	// exists. A claimed numbered directory exists because this create just
 	// made it.
-	instanceDir := filepath.Join(workspaceRoot, instanceName)
 	if !claimed {
 		if _, err := os.Stat(instanceDir); err == nil {
 			return fmt.Errorf("instance directory already exists: %s", instanceDir)
@@ -277,6 +290,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	// be removed is only warned about.
 	if err := release.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the release file a removed instance %s left couldn't be removed: %v\n", instanceName, err)
+	}
+	if err := reviewhead.Remove(userHomeDir(), workspaceRoot, instanceName); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the review-head record a removed instance %s left couldn't be removed: %v\n", instanceName, err)
 	}
 
 	// Wire the plugin auto-installer so the rank-2 overlay notice

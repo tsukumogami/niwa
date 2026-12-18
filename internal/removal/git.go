@@ -110,7 +110,8 @@ type Env struct {
 	// order they're built, with the directories the call names. It is a seam
 	// for tests, which record the calls to check their order; nothing else
 	// sets it.
-	observe func(r repoDirs, args []string)
+	observe   func(r repoDirs, args []string)
+	observeMu sync.Mutex
 
 	mu       sync.Mutex
 	lsRemote map[string]lsRemoteResult
@@ -415,7 +416,11 @@ func (e *Env) gitCommand(ctx context.Context, r repoDirs, o callOpts, args ...st
 	}
 
 	if e.observe != nil {
+		// Repositories are read concurrently; the observer sees one call
+		// at a time.
+		e.observeMu.Lock()
 		e.observe(r, args)
+		e.observeMu.Unlock()
 	}
 	cmd := exec.CommandContext(ctx, e.Git, argv...)
 	cmd.Env = e.gitEnv()
@@ -1198,8 +1203,8 @@ func tipSet(refs []lsRef) map[string]bool {
 }
 
 // cachedLsRemote returns the pass's answer for url, made once per URL per
-// pass by call and shared by every evaluation in the pass, the tombstone
-// re-check's included.
+// pass by call and shared by every evaluation in the pass, the check after
+// the flip's included.
 func (e *Env) cachedLsRemote(ctx context.Context, url string, call func() ([]lsRef, error)) lsRemoteResult {
 	e.mu.Lock()
 	if res, ok := e.lsRemote[url]; ok {

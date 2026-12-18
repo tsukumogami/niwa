@@ -7,6 +7,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/attribution"
@@ -90,6 +91,12 @@ func TestMain(m *testing.M) {
 	// it, read when the hook runs; a test about where it comes from sets
 	// resumedHookHomeDir itself.
 	resumedHookHomeDir = func() (string, error) { return os.Getenv("HOME"), nil }
+	// niwa sessions --last-message is placed and homed the same way: the
+	// suite's caller is a person, and its home is the sandbox's. A test
+	// about lineage or about the home sets sessionsPlace or
+	// lastMessageAccountHome itself.
+	sessionsPlace = func(string) attribution.Attribution { return suitePerson }
+	lastMessageAccountHome = func() (string, error) { return os.Getenv("HOME"), nil }
 	if os.Getenv(callerBindingHelperEnv) == "" {
 		callerplace.StubAncestry(func() callerplace.AncestryVerdict {
 			return callerplace.AncestryVerdict{Verdict: callerplace.AncestryNone}
@@ -216,6 +223,11 @@ func runWithAgentStubs(m *testing.M) int {
 	// for it: dispatch would check its version and a session start would
 	// write to its store. A test that wants koto stubs lookKoto and runKoto.
 	lookKoto = func() (string, error) { return "", fmt.Errorf("koto is stubbed out by internal/cli TestMain") }
+
+	// A test that holds an instance's lock and expects the refusal shouldn't
+	// wait the production 20 seconds for it; one that tests the wait sets its
+	// own bound.
+	instanceLockWait = 300 * time.Millisecond
 
 	code := livegate.Main(m)
 

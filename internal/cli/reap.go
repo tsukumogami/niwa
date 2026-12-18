@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -172,12 +173,14 @@ fails keeps the instance too. Every claude call runs from an empty directory
 under ~/.niwa.
 
 An instance that passes is checked again right before it goes: reap reads
-its session, its processes and every repository again, renames the
-instance to <root>/.niwa-tombstone-<instance>-<hex>, and repeats the
-process, repository, ref and record checks there. Anything that changed in
-between renames it back and keeps it with "changed during the pass" and
-what changed. A tombstone a reap that was interrupted left behind is renamed
-back by the next reap that finds no other reap holding it.
+its session, its processes and every repository again, marks the instance
+as being removed in its own .niwa/instance.json, and repeats the process,
+repository, ref and record checks. Anything that changed in between puts the
+marker back and keeps the instance with "changed during the pass" and what
+changed. A reap that stops part way leaves a half-removed instance, which
+niwa list shows and the next reap finishes. A tombstone an older niwa's
+interrupted reap left behind is renamed back by the next reap that finds no
+other reap holding it.
 
 The same care applies to a dispatch instance with no mapping at all, which reap
 otherwise reclaims on age: it goes through the same checks, so one holding
@@ -198,11 +201,14 @@ disk) and the names its own env list declares.
 Each run is bounded by its timeout (10s by default) and all of one reap's runs
 by 30 seconds together. A run that fails, times out or is skipped prints one
 "niwa: warning: on-reap for session <id>: ..." line and keeps the session's
-record, so a later reap runs the command again; after ten failed runs the
-record is dropped with a final warning. reap also walks the stored session
-records, so a record kept by niwa destroy, by destroy --keep-session, or left
-behind by an instance deleted by hand gets its command once its session is
-gone. An unmapped instance the age backstop reclaims runs no command.
+record, so a later reap runs the command again. Only a run that started and
+failed counts (a non-zero exit, or a kill at its own full timeout): after
+ten of them the record is dropped with a final warning. A skip, or a run cut
+short because the reap's time ran out before its own timeout did, never
+moves it closer. reap also walks the stored session
+records, first and on a third of its time, so a record kept by niwa destroy,
+by destroy --keep-session, or left behind by an instance deleted by hand gets
+its command once its session is gone. An unmapped instance the age backstop reclaims runs no command.
 
 When the workspace declares [session.before_remove], its command runs from
 the workspace root immediately before reap removes a mapped instance, with
@@ -329,6 +335,14 @@ func runReap(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if res.SettingsInvalid {
+		// The pass printed why and judged no unit. Nothing was found, so
+		// nothing is held; a check that couldn't run is not a count of zero
+		// kept. The exit status stays as it was: the hooks and timers that
+		// run the reap read it.
+		fmt.Fprintln(cmd.ErrOrStderr(), "niwa: could not check: no unit was judged, so none was reaped or kept")
+		return nil
+	}
 	if n := res.Reaped; n > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Reaped %d orphaned ephemeral instance(s)\n", n)
 	}
@@ -454,28 +468,44 @@ func reportSparedInstances(w io.Writer, spared []sparedInstance) {
 	// each passes removal.ScrubEvidence: a reason before it is grouped, so
 	// two that differ only in what scrubbing removes share a line, and
 	// again, unchanged, where it is printed; a name where it is printed.
-	byReason := map[string][]string{}
-	var order []string
+	type sparedKey struct{ answer, reason string }
+	byReason := map[sparedKey][]string{}
+	var order []sparedKey
+	held, failed := false, false
 	for _, s := range spared {
-		reason := removal.ScrubEvidence(s.Reason, 200)
-		if _, seen := byReason[reason]; !seen {
-			order = append(order, reason)
+		key := sparedKey{answer: s.Answer, reason: removal.ScrubEvidence(s.Reason, 200)}
+		if key.answer != clidoc.AnswerCouldNotCheck {
+			key.answer = clidoc.AnswerHeld
+			held = true
+		} else {
+			failed = true
 		}
-		byReason[reason] = append(byReason[reason], s.Name)
+		if _, seen := byReason[key]; !seen {
+			order = append(order, key)
+		}
+		byReason[key] = append(byReason[key], s.Name)
 	}
-	for _, reason := range order {
-		names := byReason[reason]
+	for _, key := range order {
+		reason := key.reason
+		names := byReason[key]
 		listed := names
 		suffix := ""
 		if len(listed) > maxSparedNamesListed {
 			listed = listed[:maxSparedNamesListed]
 			suffix = fmt.Sprintf(" and %d more", len(names)-maxSparedNamesListed)
 		}
-		fmt.Fprintf(w, "niwa: kept %d instance(s) this sweep would not reclaim (%s%s): %s\n",
-			len(names), scrubJoined(listed, 80), suffix, removal.ScrubEvidence(reason, 200))
+		fmt.Fprintf(w, "niwa: kept %d instance(s) this sweep would not reclaim (%s%s): %s: %s\n",
+			len(names), scrubJoined(listed, 80), suffix, keptWord(key.answer), removal.ScrubEvidence(reason, 200))
 	}
 	// The name rather than the path, because that is what the command takes.
-	fmt.Fprintf(w, "niwa: reclaim one with `niwa destroy <name>` when you are done with its session\n")
+	// A kept instance holds something its session left; one niwa couldn't
+	// check isn't known to be anyone's, so its hint is to look again.
+	if held {
+		fmt.Fprintf(w, "niwa: reclaim one with `niwa destroy <name>` when you are done with its session\n")
+	}
+	if failed {
+		fmt.Fprintf(w, "niwa: a check couldn't run for some of them; the next reap asks again\n")
+	}
 }
 
 // scrubJoined joins names with ", ", each through removal.ScrubEvidence cut
@@ -499,6 +529,21 @@ func scrubJoined(names []string, max int) string {
 type sparedInstance struct {
 	Name   string
 	Reason string
+	// Answer is held for an instance kept for something found in it, and
+	// could-not-check for one kept because a read couldn't finish. Empty reads
+	// as held.
+	Answer string
+}
+
+// recordedSessionAnswer is the answer of an instance spared for a recorded
+// session: a record of an agent that never removes one is something found,
+// and a store niwa can't find or a record it can't read is a check that
+// couldn't run.
+func recordedSessionAnswer(reason string) string {
+	if strings.Contains(reason, "never removes a session's record") {
+		return clidoc.AnswerHeld
+	}
+	return clidoc.AnswerCouldNotCheck
 }
 
 // sessionVerdict is what the sweep concluded about the session behind a
@@ -610,7 +655,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		}
 		switch verdict {
 		case sessionIsUnreadable:
-			unreadable = append(unreadable, sparedInstance{Name: name, Reason: reason})
+			unreadable = append(unreadable, sparedInstance{Name: name, Reason: reason, Answer: clidoc.AnswerCouldNotCheck})
 			continue
 		case sessionIsLive:
 			// Still there -- running, between turns, or waiting to be come
@@ -624,7 +669,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		// instance while that session still exists (#534).
 		if v, r := otherMappingsState(named, mapping, jobsDir, rec.Path, now); v != sessionIsGone {
 			if v == sessionIsUnreadable {
-				unreadable = append(unreadable, sparedInstance{Name: name, Reason: r})
+				unreadable = append(unreadable, sparedInstance{Name: name, Reason: r, Answer: clidoc.AnswerCouldNotCheck})
 			}
 			continue
 		}
@@ -654,7 +699,7 @@ func selectReapTargets(workspaceRoot, jobsDir string, now time.Time) ([]reapTarg
 		}
 		if why, recorded := instanceHasRecordedSession(rec.Path, now); recorded {
 			if why != "" {
-				unreadable = append(unreadable, sparedInstance{Name: name, Reason: why})
+				unreadable = append(unreadable, sparedInstance{Name: name, Reason: why, Answer: recordedSessionAnswer(why)})
 			}
 			continue
 		}
@@ -772,8 +817,8 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 // selectStoredMappingTargets chose and settles the mapping, under the lock of
 // the instance the mapping names.
 //
-// The selection is stale by the time it is acted on: the target loop runs
-// first and can take a long time, and in that window a `niwa resume` can
+// The selection is stale by the time it is acted on: other mappings are
+// settled first, and in that window a `niwa resume` can
 // restore the instance, write a new mapping for the session and launch into
 // it. Running the command then would close a live session's state, and a
 // successful run would delete the mapping resume just wrote. So the lock is
@@ -814,8 +859,9 @@ func settleStoredMapping(workspaceRoot, jobsDir string, m workspace.SessionMappi
 		if m.InstancePath != "" {
 			name = filepath.Base(m.InstancePath)
 		}
-		fmt.Fprintf(reapStderr, "niwa: kept %s: its session record changed while the reap ran; the next reap asks again\n",
-			removal.ScrubEvidence(name, 80))
+		// Something found: the record differs from the one the reap read.
+		fmt.Fprintf(reapStderr, "niwa: kept %s: %s: its session record changed while the reap ran; the next reap asks again\n",
+			removal.ScrubEvidence(name, 80), keptWord(clidoc.AnswerHeld))
 		return
 	}
 	onReap.settle(current)
@@ -832,10 +878,10 @@ func sameSessionMapping(a, b workspace.SessionMapping) bool {
 
 // reapWorkspace selects and reclaims orphaned ephemeral instances under
 // workspaceRoot, returning the count actually destroyed. It is a thin call
-// into runPass, which takes each mapped unit whose session is gone through
-// the removal rule before the workspace's pre-removal command and the
-// destroy, and then settles stored mappings, sweeps launch records and runs
-// the backstop as before.
+// into runPass, which first settles stored mappings on their share of the
+// pass, then takes each mapped unit whose session is gone through the
+// removal rule before the workspace's pre-removal command and the destroy,
+// and then sweeps launch records and runs the backstop as before.
 func reapWorkspace(workspaceRoot, jobsDir string, now time.Time) (int, error) {
 	res, err := runPass(context.Background(), workspaceRoot, passActAll, passScope{JobsDir: jobsDir, Now: now})
 	return res.Reaped, err
@@ -1007,7 +1053,7 @@ func selectBackstopTargets(workspaceRoot, jobsDir string, now time.Time) ([]back
 			// the session goes untouched for the grace period. See
 			// instanceHasRecordedSession for what each kind means here.
 			if reason != "" {
-				spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: reason})
+				spared = append(spared, sparedInstance{Name: filepath.Base(rec.Path), Reason: reason, Answer: recordedSessionAnswer(reason)})
 			}
 			continue
 		}
@@ -1041,7 +1087,7 @@ func dispatchInstanceAge(instancePath string) (time.Time, bool) {
 
 // reapBackstop selects dispatch-named, unmapped, past-TTL orphan instances
 // under workspaceRoot and takes each through the removal rule, the gate
-// (step reap-backstop), the re-read, the tombstone and the removal, as the
+// (step reap-backstop), the flip, the re-read and the removal, as the
 // pass does after its mapped units, returning the count removed. It is that
 // stage of a pass run on its own, under the pass's deadline. There is no
 // mapping to delete (a backstop target is unmapped by definition). jobsDir

@@ -148,13 +148,17 @@ func TestWatchDiscard1034_AReplacedNiwaFileKeepsTheInstance(t *testing.T) {
 	assertDiscardKept(t, d, rec, prewarmedLocalSettingsRel)
 }
 
-// TestWatchDiscard1034_ASessionDraftStillKeepsTheInstance: niwa's file no
-// longer counts, but the review's draft, a file outside every repository
-// the session wrote, still keeps the instance, and the kept line names the
-// draft alone.
-func TestWatchDiscard1034_ASessionDraftStillKeepsTheInstance(t *testing.T) {
+// TestWatchDiscard1034_ALinkAtTheDraftPathStillKeepsTheInstance: niwa's
+// file no longer counts, and discard removes a regular draft with the
+// instance (issue 1209), but a link at the draft's path is not the review's
+// draft: it still keeps the instance, and the kept line names it alone.
+func TestWatchDiscard1034_ALinkAtTheDraftPathStillKeepsTheInstance(t *testing.T) {
 	d, rec := prewarmedReview(t)
-	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	target := filepath.Join(t.TempDir(), "notes.md")
+	writeTestFile(t, target, keptRestageDraft)
+	if err := os.Symlink(target, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)); err != nil {
+		t.Fatal(err)
+	}
 
 	out := assertDiscardKept(t, d, rec, watch.DefaultDraftRelPath)
 	if strings.Contains(out, prewarmedLocalSettingsRel) {

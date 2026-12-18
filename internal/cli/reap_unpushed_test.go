@@ -72,7 +72,13 @@ func assertReapKept(t *testing.T, f passFixture, inst string, run func() (int, e
 	if !exists(inst) {
 		t.Fatalf("instance %s is gone; want it kept\nstderr:\n%s", inst, out)
 	}
-	wants = append([]string{"niwa: kept " + filepath.Base(inst) + ": repository check: "}, wants...)
+	// The line starts with the unit's answer: held for work found, could not
+	// check when the scan couldn't read the remote.
+	word := "held"
+	if len(wants) > 0 && wants[0] == "unreachable" {
+		word = "could not check"
+	}
+	wants = append([]string{"niwa: kept " + filepath.Base(inst) + ": " + word + ": repository check: "}, wants...)
 	for _, w := range wants {
 		if !strings.Contains(out, w) {
 			t.Errorf("reap output does not contain %q:\n%s", w, out)

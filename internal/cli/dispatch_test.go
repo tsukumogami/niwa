@@ -230,6 +230,9 @@ func resetDispatchFlags(t *testing.T) {
 	prevPurpose := dispatchPurpose
 	dispatchPurpose = ""
 	t.Cleanup(func() { dispatchPurpose = prevPurpose })
+	prevRole := dispatchRole
+	dispatchRole = ""
+	t.Cleanup(func() { dispatchRole = prevRole })
 	t.Setenv(config.DispatchPurposeEnv, "")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
@@ -275,6 +278,9 @@ func writeMinimalInstanceState(dir string) error {
 		SchemaVersion: workspace.SchemaVersion,
 		InstanceName:  filepath.Base(dir),
 		Root:          dir,
+		// Every instance niwa creates records when it was created; the
+		// review-head record a watch stage writes is bound to it.
+		Created: time.Now().UTC(),
 	})
 }
 

@@ -197,14 +197,26 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 					return usageError("--input must be a JSON object")
 				}
 			}
-			return runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
-				doc, entry := gateExplain(sessionID, dir, commands, tool, toolInput)
+			diags := make(chan []authority.RoleDiagnostic, 1)
+			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
+				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput)
+				diags <- d
 				b, err := json.Marshal(doc)
 				if err != nil {
 					return nil, entry, err
 				}
 				return append(b, '\n'), entry, nil
 			})
+			// The role diagnostics of the policy the verdicts were
+			// decided on, when the work finished in time.
+			select {
+			case d := <-diags:
+				for _, line := range d {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", line.String())
+				}
+			default:
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print one "+gate.ExplainSchemaV1+" JSON document (required)")
@@ -465,7 +477,7 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 		entry.Verdict, entry.Reason, entry.Failure = doc.Verdict, doc.Reason, r.failure
 		return doc, entry
 	}
-	v := gate.Decide(r.in, g.policy, g.bind, gate.PayloadMode(p.PermissionMode))
+	_, v := g.decide(r.in, gate.PayloadMode(p.PermissionMode))
 	if v.Failure != "" {
 		doc := gate.FailureDoc(v.Failure)
 		entry.Verdict, entry.Reason, entry.Failure, entry.Operations = doc.Verdict, doc.Reason, v.Failure, v.Operations
@@ -476,9 +488,10 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 }
 
 // gateExplain decides each command and the tool call as sessionID would see
-// them, before the ask rule, and returns the explain document and one log
-// entry for the call: its most restrictive verdict.
-func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry) {
+// them, before the ask rule, and returns the explain document, one log
+// entry for the call (its most restrictive verdict) and the role
+// diagnostics of the policy it decided on.
+func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry, []authority.RoleDiagnostic) {
 	g := newGateContext(dir, sessionID)
 	doc := gate.NewExplainDoc(sessionID)
 	entry := gate.LogEntry{Call: gate.LogCallExplain, Session: sessionID, Instance: g.instanceName(), Tool: tool, Verdict: gate.VerdictNone}
@@ -490,7 +503,7 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason}
 			entry.Failure = r.failure
 		} else {
-			v = gate.Decide(r.in, g.policy, g.bind, gate.ModeUnknown)
+			r.in, v = g.decide(r.in, gate.ModeUnknown)
 			if v.Failure != "" {
 				entry.Failure = v.Failure
 			}
@@ -513,7 +526,11 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 		entry.Operations = append(entry.Operations, k)
 	}
 	slices.Sort(entry.Operations)
-	return doc, entry
+	var diags []authority.RoleDiagnostic
+	if g.auth != nil {
+		diags = g.auth.policy.RoleDiagnostics
+	}
+	return doc, entry, diags
 }
 
 // gateRank orders verdicts so the log keeps the most restrictive.
@@ -611,6 +628,13 @@ func (g *gateContext) instanceName() string {
 // no path is built from it, and the gate can't place the session.
 var errGateSession = errors.New("gate: invalid session id")
 
+// decide decides a routed input, reading the workflow of a re-run or
+// dispatch with gh only when that could change the verdict (see
+// gate.DecideRuns). It returns the operations the verdict was decided on.
+func (g *gateContext) decide(in gate.Input, mode gate.Mode) (gate.Input, gate.Verdict) {
+	return gate.DecideRuns(in, g.policy, g.bind, mode, ghRunLookup)
+}
+
 // bind binds the session at most once per call. A session id that isn't
 // valid, or a lookup that fails, is an error, which Decide turns into the
 // failure verdict (failure bind) for a call that needed the binding. A
@@ -649,6 +673,12 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		doc = authority.CheckNotDispatched(authority.ReasonNoMapping, nil)
 	}
 	g.binding = gate.BindingFromCheck(doc, g.marker)
+	if doc.State == authority.StateBound && g.auth != nil && g.auth.err == nil {
+		// A bound session holds its launch record's roles, each read from
+		// the policy as it stands now, so an edit to a role's commands
+		// reaches the running session on its next call.
+		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+	}
 	return g.binding, nil
 }
 
@@ -682,7 +712,7 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 // [gate.tools]. Any other tool gives no operation. With a policy that can't
 // load, a call that could be gated fails and any other gives none.
 func (g *gateContext) route(tool string, input map[string]any, cwd string) gateRoute {
-	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness}
+	in := gate.Input{Instance: g.found.Instance, DefaultHarness: g.defaultHarness, NiwaFlags: niwaFlagTable()}
 	env := g.pathEnv(cwd)
 	switch {
 	case gateCommandTools[tool]:
@@ -708,6 +738,8 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			}
 			return gateRoute{in: in}
 		}
+		// A re-run or dispatch keeps its target here; gateContext.decide
+		// reads its workflow only when that could change the verdict.
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
 		in.Commands = res.Commands
 	case gateEditTools[tool]:

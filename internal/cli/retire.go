@@ -51,7 +51,7 @@ niwa places its caller first. A person at a terminal may retire any
 dispatched session's instance. A dispatched session that niwa identifies by
 its caller key may retire the sessions in its own dispatch subtree, and the
 mark records it as that session. Any other agent, and a caller niwa can't
-place, is refused; ask a person to retire the instance.
+place, is refused, and the refusal names niwa retire and who may run it.
 
 retire refuses when its working directory, or the working directory of a
 process it runs under, is inside the instance it would remove, and when niwa
@@ -65,7 +65,11 @@ through the same steps a reap pass takes a marked unit: the removal rule, the
 launch-record check, the before-removal gate (asked with step retire), the
 session vet and the removal itself. It passes no force flag and stops no
 process. A unit something keeps keeps its mark, and the next reap pass carries
-on from it; retire prints what kept it.
+on from it; retire prints what kept it. Its session is over all the same, so
+when the workspace declares [session.on_reap], retire runs that command for
+each stopped session of a kept unit, keeping the session's record for the reap
+that later removes the instance, and prints a warning naming the reason when a
+run doesn't succeed.
 
 When the workspace's over command last answered not over for the unit, retire
 refuses unless --override-not-over is given. Only a person may override:
@@ -98,6 +102,16 @@ type retireDoc struct {
 	// Released is every item a release let go when the instance was
 	// removed; left out when there was none.
 	Released []clidoc.Released `json:"released,omitempty"`
+	// OnReap is the on-reap run retire made for each session of a kept
+	// unit; left out when the unit was removed or no command is declared.
+	OnReap []retireOnReapDoc `json:"on_reap,omitempty"`
+}
+
+// retireOnReapDoc is one on-reap run in a niwa.retire/v1 document.
+type retireOnReapDoc struct {
+	SessionID string `json:"session_id"`
+	Succeeded bool   `json:"succeeded"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // retireRefusal is a refusal of retire's own, whose line is the whole text a
@@ -185,36 +199,40 @@ func retireCommand(ctx context.Context, out io.Writer, jsonOut bool, args []stri
 	for _, l := range retireLines(name, res) {
 		fmt.Fprintln(out, l)
 	}
+	for _, l := range retireEndLines(res.Ended) {
+		fmt.Fprintln(out, l)
+	}
 	return nil
 }
 
 // retirePlace places the caller of niwa retire against the workspace at
 // root. A variable so a test can place its caller.
-var retirePlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
+var retirePlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // retireCallerRefusal is the refusal for a caller, placed as place, that may
 // not retire the instance name with these mapped sessions, or nil when it
 // may. A person may retire any dispatched session's instance. An identified
 // agent may retire an instance whose every mapped session is in its dispatch
 // subtree. An unidentified agent and an unknown caller retire nothing. The
-// texts tell an agent to ask a person and don't describe how a caller would
-// read as one.
+// texts name niwa retire and who may run it, as niwa stop's and niwa
+// cleanup's do, and don't describe how a caller would read as a person.
 func retireCallerRefusal(root, name string, place attribution.Attribution, sessions []workspace.SessionMapping) error {
 	switch {
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); ask a person to retire it; no mark was written", name, place.Evidence)
+		return retireRefuse(clidoc.ReasonCallerUnplaced, "cannot retire %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s); a person runs niwa retire %s; no mark was written", name, place.Evidence, name)
 	case !place.Identified():
-		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't identify (%s); dispatch the session again so it carries a caller key, or ask a person to retire it; no mark was written", name, place.Evidence)
+		return retireRefuse(clidoc.ReasonUnboundSession, "cannot retire %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa retire %s; no mark was written", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, name)
 	}
-	subtree, err := callerplace.Subtree(root, place.Session)
+	links, err := callerplace.ReadLinks(root)
 	if err != nil {
-		return retireRefuse(retaskStateUnknown, "cannot retire %s: %v; no mark was written", name, err)
+		return retireRefuse(retaskStateUnknown, "cannot retire %s: the session mappings can't be read, so niwa can't tell which sessions %s dispatched (%v); no mark was written", name, place.Session, err)
 	}
+	subtree := links.Subtree(place.Session)
 	for _, m := range sessions {
 		if !subtree[m.SessionID] {
-			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; ask a person to retire it; no mark was written", name, place.Session)
+			return retireRefuse(clidoc.ReasonSessionContext, "cannot retire %s: its session isn't in the dispatch subtree of session %s, which runs this; %s niwa retire %s; no mark was written", name, place.Session, outsideSubtreeRoute(links, m.SessionID), name)
 		}
 	}
 	return nil
@@ -252,7 +270,7 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err := retireCallerRefusal(root, name, place, onInstance); err != nil {
 		return retireResult{}, err
 	}
-	onDisk, why := cleanupInstanceOnDisk(c.InstancePath)
+	onDisk, why, _ := cleanupInstanceOnDisk(c.InstancePath)
 	if why != "" {
 		return refuse(retaskStateUnknown, "%s", why)
 	}
@@ -353,7 +371,95 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 		return refuse(clidoc.ReasonFailed, "instance %s is marked, but its removal couldn't run: %v; the next reap pass carries on from the mark", name, err)
 	}
 	res.MarkedBy = mark.Attribution
+	if !res.Removed {
+		res.Ended = endRetiredSessions(root, t, jobsDir)
+	}
 	return res, nil
+}
+
+// retireEnd is how the on-reap run retire made for one session of a kept
+// unit went.
+type retireEnd struct {
+	SessionID string
+	// Ran is set when the command ran and succeeded.
+	Ran bool
+	// Reason is why it didn't succeed, or why it wasn't run; empty when Ran.
+	Reason string
+}
+
+// endRetiredSessions runs the workspace's on-reap command for each session
+// mapped to the instance of t, which retire marked over and something keeps.
+//
+// The on-reap command closes what other tools keep per session, a koto anchor
+// say, and a reap runs it only once it removes the instance. A unit retire
+// marked over and a check keeps (a file outside the repositories, an
+// unpushed branch) can stay for days, and its session would read as running
+// all that time though it's stopped and its work is over. The command
+// describes the session, not the instance's files, so retire runs it now.
+//
+// The mapping is left as it is: the instance and its session are still
+// there, and the reap that later removes them settles the mapping, running
+// the command a second time. Liveness is read again first, under the lock
+// retire holds and over the same mappings the runs are made for, so a
+// session that started working again during the removal steps, or a mapping
+// written since, gets no unchecked run. Nothing is run, and nothing returned, when the workspace
+// declares no command.
+func endRetiredSessions(root string, t reapTarget, jobsDir string) []retireEnd {
+	step := newOnReapStep(root, reapStderr)
+	if !step.declared() {
+		return nil
+	}
+	mappings, err := workspace.ListSessionMappings(root)
+	if err != nil {
+		return []retireEnd{{SessionID: t.SessionID, Reason: "not run: the session records can't be read again: " + removal.ScrubEvidence(err.Error(), unitEvidenceMax)}}
+	}
+	onInstance := mappingsByInstance(mappings)[filepath.Clean(t.InstancePath)]
+	if len(onInstance) == 0 {
+		return nil
+	}
+	notRun := func(reason string) []retireEnd {
+		ends := make([]retireEnd, 0, len(onInstance))
+		for _, m := range onInstance {
+			ends = append(ends, retireEnd{SessionID: m.SessionID, Reason: "not run: " + removal.ScrubEvidence(reason, unitEvidenceMax)})
+		}
+		return ends
+	}
+	switch live, reason := stoppedLivenessOf(root, t, mappings, jobsDir, time.Now()); live {
+	case removal.LivenessLive:
+		return notRun(reason)
+	case removal.LivenessUnreadable:
+		return notRun("niwa can't tell whether its session is stopped: " + reason)
+	}
+	ends := make([]retireEnd, 0, len(onInstance))
+	for _, m := range onInstance {
+		step.lastWarning = ""
+		outcome := step.run(removedSession{SessionID: m.SessionID, ReapKey: reapKeyFor(m), InstancePath: m.InstancePath})
+		e := retireEnd{SessionID: m.SessionID, Ran: outcome == onReapSucceeded}
+		if !e.Ran {
+			e.Reason = step.lastWarning
+			if e.Reason == "" {
+				e.Reason = "the command didn't succeed"
+			}
+		}
+		ends = append(ends, e)
+	}
+	return ends
+}
+
+// retireEndLines is what retire prints for each on-reap run it made for a
+// kept unit: a line saying the command ran, or a warning saying it didn't
+// and why, and that what it closes for the session is still open.
+func retireEndLines(ends []retireEnd) []string {
+	var lines []string
+	for _, e := range ends {
+		id := scrubOnReapText(e.SessionID, 80)
+		if e.Ran {
+			lines = append(lines, fmt.Sprintf("niwa: ran the on-reap command for session %s: its session is over, though its instance is kept", id))
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("niwa: warning: the on-reap command didn't succeed for session %s (%s), so what it closes for the session is still open and the session reads as running; a later niwa reap runs it again once it removes the instance", id, e.Reason))
+	}
+	return lines
 }
 
 // retireKeeps is every check that kept the unit, in rule order, capped and
@@ -415,6 +521,9 @@ func retireDocument(s clidoc.Session, res retireResult, now time.Time) retireDoc
 		}
 	}
 	doc.KeptReason = retireKeptReason(o)
+	for _, e := range res.Ended {
+		doc.OnReap = append(doc.OnReap, retireOnReapDoc{SessionID: e.SessionID, Succeeded: e.Ran, Reason: e.Reason})
+	}
 	return doc
 }
 

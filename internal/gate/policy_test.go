@@ -246,7 +246,7 @@ func TestCommandRuleThroughXargs(t *testing.T) {
 			}
 		}
 		if !matched {
-			t.Errorf("%s: no command matched the niwa rule; commands %q", line, res.Commands)
+			t.Errorf("%s: no command matched the niwa rule; commands %+v", line, res.Commands)
 		}
 	}
 }
@@ -280,12 +280,12 @@ func TestMultiWordRuleThroughRunTimeWords(t *testing.T) {
 	} {
 		m, ok, cmds := decide(line)
 		if !ok || m.Decision != Deny || m.Rule != "niwa destroy" {
-			t.Errorf("%s = %+v, %v, want a deny on niwa destroy; commands %q", line, m, ok, cmds)
+			t.Errorf("%s = %+v, %v, want a deny on niwa destroy; commands %+v", line, m, ok, cmds)
 		}
 	}
 	for _, line := range []string{`niwa list`, `niwa list $x`, `echo destroy | xargs niwa list`, `niwa`} {
 		if m, ok, cmds := decide(line); ok {
-			t.Errorf("%s matched %+v, want no match; commands %q", line, m, cmds)
+			t.Errorf("%s matched %+v, want no match; commands %+v", line, m, cmds)
 		}
 	}
 	// A run-time command word isn't matched against every rule: what runs
@@ -701,7 +701,8 @@ func TestValidateConfig_OverlayListWidening(t *testing.T) {
 			warns:   []string{`overlay [gate.scripts] merge-pr entry "gh"`},
 		},
 		{
-			// gh workflow run ci.yml goes from unresolved to cut-release.
+			// A listed name moves gh workflow run and a re-run of its runs
+			// to cut-release, from unresolved or from allowed.
 			name:    "release workflow under cut-release",
 			overlay: table("release", table("workflows", list("ci.yml"))),
 			ok:      not(hasWorkflow("ci.yml")),

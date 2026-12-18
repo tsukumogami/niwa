@@ -21,8 +21,9 @@ func init() {
 var resetForce bool
 
 var resetCmd = &cobra.Command{
-	Use:   "reset [instance]",
-	Short: "Reset a workspace instance",
+	Use:         "reset [instance]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Reset a workspace instance",
 	Long: `Reset destroys and recreates a workspace instance from its configuration.
 
 If no instance name is given, the current directory is used to discover the
@@ -37,6 +38,11 @@ or a repository git can't safely read. Use --force to skip this check.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runReset,
 }
+
+// resetBetweenDestroyAndCreate runs after the destroy and before the create,
+// while reset holds the instance lock. A seam so a test can probe that nobody
+// else can take the lock in the gap; production does nothing.
+var resetBetweenDestroyAndCreate = func(instanceDir string) error { return nil }
 
 func runReset(cmd *cobra.Command, args []string) error {
 	cwd, err := os.Getwd()
@@ -60,6 +66,16 @@ func runReset(cmd *cobra.Command, args []string) error {
 
 	// Determine the workspace root (parent of instance directories).
 	workspaceRoot := filepath.Dir(instanceDir)
+
+	// Reset holds the instance's lock once, from before it judges the
+	// instance until the new one is ready: it destroys and then creates under
+	// the one hold, neither taking the lock again (that would block on this
+	// hold), so no apply can start between the two.
+	releaseInstance, lockErr := takeInstanceLockWait(instanceDir, "reset")
+	if lockErr != nil {
+		return busyInstanceError(instanceDir, lockErr)
+	}
+	defer releaseInstance()
 
 	if !resetForce {
 		ctx := cmd.Context()
@@ -131,6 +147,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 	// Destroy the instance.
 	if err := workspace.DestroyInstance(workspaceRoot, instanceDir,
 		workspace.WithDestroyReporter(workspace.NewReporter(cmd.ErrOrStderr()))); err != nil {
+		return err
+	}
+
+	if err := resetBetweenDestroyAndCreate(instanceDir); err != nil {
 		return err
 	}
 

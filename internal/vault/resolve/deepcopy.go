@@ -145,7 +145,7 @@ func deepCopyInstance(in config.InstanceConfig) config.InstanceConfig {
 
 // deepCopyAnswerCommand clones one [session.answers] table.
 func deepCopyAnswerCommand(in config.SessionAnswerCommand) config.SessionAnswerCommand {
-	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env)}
+	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env), Secrets: slices.Clone(in.Secrets), FinalSay: in.FinalSay}
 }
 
 // deepCopySession clones the agent-neutral session declaration down to the
@@ -166,11 +166,13 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			Command: in.OnReap.Command,
 			Timeout: in.OnReap.Timeout,
 			Env:     slices.Clone(in.OnReap.Env),
+			Secrets: slices.Clone(in.OnReap.Secrets),
 		},
 		BeforeRemove: config.SessionBeforeRemoveConfig{
 			Command: in.BeforeRemove.Command,
 			Timeout: in.BeforeRemove.Timeout,
 			Env:     slices.Clone(in.BeforeRemove.Env),
+			Secrets: slices.Clone(in.BeforeRemove.Secrets),
 		},
 		Over: config.SessionOverConfig{
 			Command: in.Over.Command,
@@ -182,6 +184,7 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			LeaveStanding: deepCopyAnswerCommand(in.Answers.LeaveStanding),
 			ReasonGone:    deepCopyAnswerCommand(in.Answers.ReasonGone),
 			QuestionOwner: deepCopyAnswerCommand(in.Answers.QuestionOwner),
+			Needs:         deepCopyAnswerCommand(in.Answers.Needs),
 		},
 		// DisposablePattern holds only strings, so cloning the slice is a
 		// full copy.

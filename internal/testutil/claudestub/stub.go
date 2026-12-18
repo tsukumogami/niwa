@@ -416,6 +416,20 @@ func (s *Stub) LastWakeDir() (string, error) {
 	return string(data), err
 }
 
+// LaunchWakeVars returns, for each launch and wake in order, the
+// KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON values it ran with, separated by
+// a space, each "unset" when it had none.
+func (s *Stub) LaunchWakeVars() ([]string, error) {
+	data, err := os.ReadFile(filepath.Join(s.State, "launch-wake-vars"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimRight(string(data), "\n"), "\n"), nil
+}
+
 // LastWakeModel returns the ANTHROPIC_MODEL the last wake ran with, empty when
 // it had none.
 func (s *Stub) LastWakeModel() (string, error) {

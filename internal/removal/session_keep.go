@@ -25,6 +25,11 @@ const (
 	// activity keep is never shown due; one with a time it can't trust (see
 	// activityKeeps and datedKeep) has no date and is due at once.
 	ActivityWindow = 72 * time.Hour
+	// AnswerReview is how long after a workspace's mode command answered
+	// for a session (or couldn't) a keep that answer gave is looked at
+	// again. The answer is asked afresh at every removal, so the date only
+	// says when the reading that kept the unit is stale.
+	AnswerReview = time.Hour
 	// futureSlack is how far past Now a recorded time may sit before it is
 	// read as untrustworthy rather than as clock skew.
 	futureSlack = 5 * time.Minute
@@ -94,7 +99,46 @@ type SessionMode struct {
 	// Unreadable is true when the record that holds the mode is there but
 	// can't be read. Value is then empty.
 	Unreadable bool
+	// Answer is what the workspace's mode command said about the session,
+	// nil when the workspace configures none. When it is set, it is the
+	// session's mode and niwa's own record above keeps nothing, unless it
+	// is ModeOwnRecord, which leaves niwa's record to decide.
+	Answer *ModeAnswer
 }
+
+// ModeAnswer is a workspace mode command's answer about a session, asked
+// when the removal read the session's facts.
+type ModeAnswer struct {
+	// Mode is "interactive", "auto" or ModeOwnRecord; empty when CantTell
+	// is set.
+	Mode string
+	// Basis is why the command answered so, empty when it gave none.
+	// "lease" (someone holds the session) and "no-record" (the command's
+	// backend holds no record) are read here; any other basis keeps as the
+	// mode answered does.
+	Basis string
+	// Holder names who holds the session, empty when the answer gave none.
+	Holder string
+	// Command is the command, as a line names it.
+	Command string
+	// CantTell says why the command couldn't answer: a reason word, then
+	// its detail. Empty when it answered.
+	CantTell string
+	// At is when it was asked.
+	At time.Time
+}
+
+// The mode answer's bases this package reads.
+const (
+	modeBasisHand     = "hand"
+	modeBasisLease    = "lease"
+	modeBasisActivity = "activity"
+	modeBasisNoRecord = "no-record"
+)
+
+// ModeOwnRecord is the answer a mode command gives to defer to niwa: the
+// keep check then reads niwa's own record, as if no command answered.
+const ModeOwnRecord = "own-record"
 
 // SessionWait is a session's wait record: a session waiting on a person.
 type SessionWait struct {
@@ -127,7 +171,13 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 // record, one a person was active in within ActivityWindow, one with an
 // unattributed turn within it, one whose unattributed turn can't be told
 // apart from the turns around it, and one whose mode or wait record can't be
-// read.
+// read. When the workspace configures a mode command, its answer
+// (SessionMode.Answer) takes the place of niwa's own mode record in the same
+// mode check (see answerKeep), and niwa's record isn't read for it, with
+// three exceptions. An own-record answer defers: niwa's own record decides,
+// as with no command. A record set by hand stands against any answer whose
+// basis isn't hand, when a person set it (handSet). And a record niwa can't read still keeps unless the
+// answer has a real basis (hand, lease or activity).
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
@@ -137,7 +187,27 @@ func sessionKeeps(u Unit, p Policy) []Check {
 			continue
 		}
 		held := "held by session " + s.ID + ": "
-		if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
+		// A fact that can't be read found nothing, so its keep doesn't
+		// say "held by".
+		unread := "session " + s.ID + ": "
+		answer := s.Mode.Answer
+		if answer != nil && answer.Mode == ModeOwnRecord {
+			// The command deferred: niwa's own record decides, exactly as
+			// with no command configured.
+			answer = nil
+		}
+		if answer != nil && answer.CantTell == "" && handSet(s.Mode) && answer.Basis != modeBasisHand {
+			// A mode set by hand stands against any answer but one that
+			// says a later hand set it (basis hand).
+			answer = nil
+		}
+		if a := answer; a != nil {
+			// A workspace's mode command answers for the session: its
+			// answer is the mode, in place of niwa's own record.
+			if k, ok := answerKeep(s.ID, a, p.Now); ok {
+				keeps = append(keeps, k)
+			}
+		} else if m := s.Mode; m.Value == modeInteractive && m.SetBy != modeSetByNotRecorded {
 			keeps = append(keeps, datedKeep(held+"mode interactive, "+modeSetter(m), m.SetAt, KeepReview, p.Now))
 		}
 		if w := s.Wait; w.Present {
@@ -150,16 +220,57 @@ func sessionKeeps(u Unit, p Policy) []Check {
 			keeps = append(keeps, datedKeep(held+"an unattributed turn at "+a.UTC().Format(time.RFC3339), a, ActivityWindow, p.Now))
 		}
 		if s.UnattributedUnreadable {
-			keeps = append(keeps, undatedKeep(held+"its unattributed turn can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its unattributed turn can't be read"))
 		}
-		if s.Mode.Unreadable {
-			keeps = append(keeps, undatedKeep(held+"its mode record can't be read"))
+		// A read fault never lets a unit go: only an answer with a real
+		// basis of its own stands in for a record niwa can't read.
+		if s.Mode.Unreadable && !realBasis(answer) {
+			keeps = append(keeps, undatedKeep(unread+"its mode record can't be read"))
 		}
 		if s.Wait.Unreadable {
-			keeps = append(keeps, undatedKeep(held+"its wait record can't be read"))
+			keeps = append(keeps, undatedKeep(unread+"its wait record can't be read"))
 		}
 	}
 	return keeps
+}
+
+// answerKeep is the mode keep a workspace mode command's answer gives, ok
+// false when it gives none. A command that couldn't answer keeps, since
+// niwa can't tell the session's mode, dated AnswerReview after the ask. An
+// interactive answer keeps, except one whose basis is no-record alone: the
+// command's backend holds no record, which reads interactive for a dialog but
+// isn't a reason to keep a unit. A live lease keeps until AnswerReview after
+// the ask; a lease that has lapsed isn't answered as a lease, so it keeps
+// nothing on its own. Every other basis keeps as niwa's own interactive mode
+// does, for KeepReview. An auto answer keeps nothing.
+func answerKeep(id string, a *ModeAnswer, now time.Time) (Check, bool) {
+	source := "the mode command " + strconv.Quote(a.Command)
+	if a.CantTell != "" {
+		c := datedKeep("session "+id+": can't tell its mode: "+source+" couldn't answer ("+a.CantTell+")", a.At, AnswerReview, now)
+		c.Class = KeepCouldNotCheck
+		return c, true
+	}
+	if a.Mode != modeInteractive {
+		return Check{}, false
+	}
+	held := "held by session " + id + ": mode interactive, answered by " + source
+	switch a.Basis {
+	case modeBasisNoRecord:
+		return Check{}, false
+	case modeBasisLease:
+		ev := held + " (a live lease"
+		if a.Holder != "" {
+			ev += " held by " + a.Holder
+		}
+		return datedKeep(ev+")", a.At, AnswerReview, now), true
+	case "":
+		return datedKeep(held, a.At, KeepReview, now), true
+	}
+	ev := held + " (basis " + a.Basis
+	if a.Holder != "" {
+		ev += ", holder " + a.Holder
+	}
+	return datedKeep(ev+")", a.At, KeepReview, now), true
 }
 
 // modeSetter says who set a mode, for a keep line: the agent session an
@@ -190,7 +301,7 @@ func activityKeeps(a, now time.Time) bool {
 // undatedKeep is a keep whose fact couldn't be read: there is no date to look
 // again, so it is due at once.
 func undatedKeep(evidence string) Check {
-	return Check{Evidence: evidence + "; no date to look again, due", Due: true}
+	return Check{Class: KeepCouldNotCheck, Evidence: evidence + "; no date to look again, due", Due: true}
 }
 
 // datedKeep is a keep whose fact was recorded at set, looked at again span
@@ -199,7 +310,7 @@ func undatedKeep(evidence string) Check {
 // once, as is every keep when now is zero. The evidence says the same in
 // words.
 func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time) Check {
-	c := Check{Evidence: evidence}
+	c := Check{Class: KeepHeld, Evidence: evidence}
 	if set.IsZero() || now.IsZero() || set.After(now.Add(futureSlack)) {
 		c.Due = true
 		c.Evidence += "; no date to look again, due"
@@ -212,4 +323,31 @@ func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time
 		c.Evidence += ", due"
 	}
 	return c
+}
+
+// handSet reports whether niwa's own mode record was set by a person's hand
+// (niwa mode set, set_by person), the only record a command answer can't
+// override. A set an agent made, by its setter or by its attribution, isn't
+// protected: an agent that switches itself to auto still reads interactive
+// while the command's backend says someone's there. A person's set with no
+// attribution (unverified) keeps the protection, the safer choice.
+func handSet(m SessionMode) bool {
+	if m.Unreadable || m.Value == "" || m.SetBy != modeSetByPerson {
+		return false
+	}
+	return m.Attribution == nil || m.Attribution.Kind != attribution.Agent
+}
+
+// realBasis reports whether a is an answer with a basis of its own: a hand
+// set, a live lease or a person's activity in the command's backend. Only
+// such an answer stands in for a mode record niwa can't read.
+func realBasis(a *ModeAnswer) bool {
+	if a == nil || a.CantTell != "" {
+		return false
+	}
+	switch a.Basis {
+	case modeBasisHand, modeBasisLease, modeBasisActivity:
+		return true
+	}
+	return false
 }

@@ -198,7 +198,11 @@ func TestAnActAWorkspaceAnswerRefusedNamesTheAnswer(t *testing.T) {
 		decision Decision
 	}{
 		{WhyWorkspaceHeld, DecisionLeave},
-		{WhyAnswerFailed, DecisionLeave},
+		{WhyAnswerFailed, DecisionCantTell},
+		{WhyNeedsUnreadable, DecisionCantTell},
+		{WhyCaseChanged, DecisionCantTell},
+		{WhyBlockingNeed, DecisionLeave},
+		{WhyHoldUnreadable, DecisionCantTell},
 		{WhyAnswerUnreadable, DecisionCantTell},
 	} {
 		t.Run(string(c.reason), func(t *testing.T) {
@@ -348,6 +352,58 @@ func TestAPendingWakeWaitsOnAnUnattributedTurn(t *testing.T) {
 			}
 			if st := h.state(t); st.PendingWake == nil || st.PendingWake.TurnID != "turn-1" {
 				t.Fatalf("state = %+v, want the owed wake kept", st)
+			}
+		})
+	}
+}
+
+// A finishing wake keeps the held rule even where a needs read is configured,
+// the same rule the act's re-check before the wake and retask's hold check
+// apply: a held session on a question dialog the stop ended is left held and
+// sent no wake, and one not held is woken.
+func TestAFinishingWakeKeepsTheHeldRuleWithNeedsConnected(t *testing.T) {
+	for name, c := range map[string]struct {
+		held     bool
+		decision Decision
+		reason   DecisionReason
+		wakes    int
+	}{
+		"held":     {true, DecisionLeave, WhyHeld, 0},
+		"not held": {false, "", "", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newActHarness(t, delivered, nil)
+			h.w.cfg.NeedsConnected = func(Marker) bool { return true }
+			h.w.cfg.Facts = func(Marker, time.Time) SessionFacts {
+				f := readFacts()
+				f.Wait = Fact[bool]{Value: c.held, OK: true}
+				return f
+			}
+			pw := PendingWake{StoppedAt: armAt.Add(-time.Minute), TurnID: "turn-1", Class: ClassQuestionDialog}
+			if err := WriteUnstickState(h.home, sessA, UnstickState{PendingWake: &pw, Updated: armAt}); err != nil {
+				t.Fatal(err)
+			}
+			h.stop()
+			pass(t, h.w)
+			if c.wakes == 1 {
+				h.waitAct(t)
+			}
+			reqs := h.f.requests()
+			if len(reqs) != c.wakes {
+				t.Fatalf("requests = %+v, want %d", reqs, c.wakes)
+			}
+			if c.wakes == 1 {
+				if !reqs[0].Finish || reqs[0].Case != "" {
+					t.Errorf("request = %+v, want a finishing wake with no case", reqs[0])
+				}
+				return
+			}
+			lines := decisionLines(t, h.home, sessA)
+			if len(lines) != 1 || lines[0]["decision"] != string(c.decision) || lines[0]["reason"] != string(c.reason) {
+				t.Fatalf("decision lines = %v, want one %s %s", lines, c.decision, c.reason)
+			}
+			if _, ok := lines[0]["case"]; ok {
+				t.Errorf("a finishing wake's line carries a case: %v", lines[0])
 			}
 		})
 	}

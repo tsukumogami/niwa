@@ -216,7 +216,13 @@ What to expect in practice:
   [Who is calling](authority-grants.md#who-is-calling) for how a caller key
   identifies a session). niwa can't verify such a caller, so it holds no named
   authority and the session it dispatches can't dispatch in turn. That
-  dispatch's parent dispatch is `none`.
+  dispatch's parent dispatch is `none`. When the caller is a manager niwa
+  dispatched before caller keys, placed by its Claude Code session record,
+  the worker's launch record keeps that manager's dispatch id, so
+  `niwa stop`, `niwa cleanup` and `niwa retire` find the worker in the
+  manager's subtree; the lineage entry still records `none` (see [Sessions
+  dispatched before caller
+  keys](authority-grants.md#sessions-dispatched-before-caller-keys)).
 - A plain terminal at the root, with no agent session above it, records the
   parent session as `none` when it names no session, and as `handed` when its
   session id variable (`CLAUDE_CODE_SESSION_ID` for Claude) names one. The

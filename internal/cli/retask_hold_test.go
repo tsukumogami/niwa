@@ -63,7 +63,7 @@ func TestRetask_RefusesHeldSession(t *testing.T) {
 		// Both ways to lift it.
 		"niwa wait clear;",
 		"niwa wait clear --session " + resumeTestSessionID,
-		"claude attach " + retaskTestShort,
+		"a person answers it in the session itself (short id " + retaskTestShort + ")",
 	} {
 		if !strings.Contains(msg, w) {
 			t.Errorf("refusal lacks %q: %s", w, msg)
@@ -134,7 +134,7 @@ func TestRetask_UnreadableHoldRefuses(t *testing.T) {
 				}
 			})
 			stdout, _, _, err := runRetaskCommandLine(t, []string{"--json", resumeTestInstance, retaskTestPrompt})
-			msg := assertRefusal(t, err, resumeTestInstance, retaskHeldForPerson)
+			msg := assertRefusal(t, err, resumeTestInstance, retaskHoldUnreadable)
 			path := filepath.Join(workspace.HoldDir(rf.root), resumeTestSessionID+".json")
 			for _, w := range []string{path, "can't be read", "niwa wait clear --session " + resumeTestSessionID} {
 				if !strings.Contains(msg, w) {
@@ -149,8 +149,8 @@ func TestRetask_UnreadableHoldRefuses(t *testing.T) {
 				Reason string `json:"reason"`
 				Detail string `json:"detail"`
 			}
-			if jerr := json.Unmarshal([]byte(stdout), &doc); jerr != nil || doc.Reason != retaskHeldForPerson {
-				t.Errorf("document = %q (%v), want reason %s", stdout, jerr, retaskHeldForPerson)
+			if jerr := json.Unmarshal([]byte(stdout), &doc); jerr != nil || doc.Reason != retaskHoldUnreadable {
+				t.Errorf("document = %q (%v), want reason %s", stdout, jerr, retaskHoldUnreadable)
 			}
 			if strings.Contains(doc.Detail, rf.root) {
 				t.Errorf("the document's detail names the root: %q", doc.Detail)

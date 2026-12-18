@@ -233,6 +233,65 @@ type InstanceState struct {
 	// from the config clears it on the next apply. omitempty keeps the field
 	// invisible to old binaries reading new state files.
 	DefaultWorktreeRepo string `json:"default_worktree_repo,omitempty"`
+	// Lifecycle says how far the instance got: LifecycleProvisioning while a
+	// create is building it (or after one was killed), LifecycleReady once
+	// the create finished, LifecycleRemoving once a removal has begun. A
+	// marker with no value reads as ready, so every instance written before
+	// the field existed is unchanged, and an older niwa reading a newer
+	// marker ignores the field (schema_version is not raised for it, so the
+	// older binary treats a provisioning instance as an ordinary one). The
+	// value is never an input to the keep rules.
+	Lifecycle string `json:"lifecycle,omitempty"`
+}
+
+// The values of InstanceState.Lifecycle.
+const (
+	LifecycleProvisioning = "provisioning"
+	LifecycleReady        = "ready"
+	LifecycleRemoving     = "removing"
+)
+
+// The states `niwa list` reports for an instance that isn't ready, as the
+// state field of its JSON record. A ready instance has none.
+const (
+	// ListStateHalfMade is a provisioning marker nothing is building: the
+	// create that wrote it stopped.
+	ListStateHalfMade = "half-made"
+	// ListStateBeingMade is a provisioning marker whose instance lock is
+	// held: a create is running. The list command sets it; the workspace
+	// package can't take the lock.
+	ListStateBeingMade = "being-made"
+	// ListStateHalfRemoved is a removing marker, or a directory holding only
+	// an empty .niwa/ whose lock is free: a removal began and stopped.
+	// Running the same removal again finishes it.
+	ListStateHalfRemoved = "half-removed"
+)
+
+// EffectiveLifecycle is the lifecycle the state records, with the empty value
+// read as ready.
+func (s *InstanceState) EffectiveLifecycle() string {
+	if s == nil || s.Lifecycle == "" {
+		return LifecycleReady
+	}
+	return s.Lifecycle
+}
+
+// IsReady reports whether the instance is neither being provisioned nor being
+// removed. A lifecycle value this build doesn't know is not ready.
+func (s *InstanceState) IsReady() bool {
+	return s.EffectiveLifecycle() == LifecycleReady
+}
+
+// listStateFor is the list state a lifecycle value maps to before the lock
+// is consulted: "" for ready.
+func listStateFor(lifecycle string) string {
+	switch lifecycle {
+	case LifecycleProvisioning:
+		return ListStateHalfMade
+	case LifecycleRemoving:
+		return ListStateHalfRemoved
+	}
+	return ""
 }
 
 // AuthSourceRecord is one row of the credential-source audit map
@@ -289,6 +348,23 @@ type ManagedFile struct {
 	SourceFingerprint string        `json:"source_fingerprint,omitempty"`
 	Sources           []SourceEntry `json:"sources,omitempty"`
 	Generated         time.Time     `json:"generated"`
+	// Provisioned marks a file recorded right after the instance was
+	// provisioned (RecordProvisionedFiles), not one the apply pipeline
+	// produces: an apply carries its record while the file still holds the
+	// recorded bytes, and never deletes the file.
+	Provisioned bool `json:"provisioned,omitempty"`
+	// Stat is the file's size and modification time as they were when its
+	// hash was recorded, or nil. The removal rule compares them first and
+	// hashes the file only when both still match, so a changed file is
+	// told apart without reading it.
+	Stat *FileStat `json:"stat,omitempty"`
+}
+
+// FileStat is a managed file's size and modification time, in nanoseconds
+// since the Unix epoch, as recorded with its hash.
+type FileStat struct {
+	Size    int64 `json:"size"`
+	MtimeNS int64 `json:"mtime_ns"`
 }
 
 // SourceEntry describes one input that contributed to a materialized
@@ -366,7 +442,45 @@ func LoadState(dir string) (*InstanceState, error) {
 	return &state, nil
 }
 
+// stateTempPrefix starts the name of the temp file SaveState writes before it
+// renames it over instance.json. The name is a prefix because each write
+// picks its own suffix. niwa's own files: the removal's outside-files check
+// counts a temp file left by a kill as generated.
+const stateTempPrefix = StateFile + ".tmp-"
+
+// StateTempPrefix is the prefix of the temp files SaveState writes in .niwa/.
+const StateTempPrefix = stateTempPrefix
+
+// staleStateTempAge is how old a temp file in .niwa/ must be before SaveState
+// removes it as the leftover of a killed write. A live write lasts
+// milliseconds, so a minute never reaches one. A variable so a test can
+// make a fresh temp stale.
+var staleStateTempAge = time.Minute
+
+// saveStateBeforeRename runs after SaveState has written and synced its temp
+// file and before it renames it. A seam so a test can stop a write there; a
+// real stop is a kill, which leaves the temp file, and a test reproduces that
+// by returning errSimulatedKill.
+var saveStateBeforeRename = func(tmp string) error { return nil }
+
+// renameStateFile is the rename that makes a write visible. A seam so a test
+// can fail it.
+var renameStateFile = os.Rename
+
+// errSimulatedKill is what a test seam returns to stand for the process being
+// killed at that point: whoever sees it leaves everything as it is, with no
+// cleanup, as a kill would. Production code never returns it.
+var errSimulatedKill = errors.New("simulated kill")
+
 // SaveState writes an InstanceState to .niwa/instance.json in dir.
+//
+// The write is atomic: the state goes to a temp file in .niwa/ (created with
+// O_EXCL, so a link planted at a guessed name is never followed), is synced,
+// and is renamed over instance.json, which keeps its mode. A reader sees the
+// old file or the new one, never a partial one, and a failed write leaves the
+// old file intact. A kill between the temp file and the rename leaves the temp
+// file; a later write removes temp files older than staleStateTempAge, and
+// the removal check counts them as niwa's own.
 func SaveState(dir string, state *InstanceState) error {
 	stateDir := filepath.Join(dir, StateDir)
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
@@ -378,20 +492,157 @@ func SaveState(dir string, state *InstanceState) error {
 		return fmt.Errorf("marshaling instance state: %w", err)
 	}
 
-	if err := os.WriteFile(statePath(dir), data, 0o644); err != nil {
+	mode := os.FileMode(0o644)
+	if info, statErr := os.Lstat(statePath(dir)); statErr == nil && info.Mode().IsRegular() {
+		mode = info.Mode().Perm()
+	}
+
+	// Stale temp files go before this write adds its own.
+	sweepStaleStateTemps(stateDir)
+
+	f, err := os.CreateTemp(stateDir, stateTempPrefix+"*")
+	if err != nil {
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	tmp := f.Name()
+	discard := func() { _ = os.Remove(tmp) }
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		discard()
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		discard()
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		discard()
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		discard()
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	if err := saveStateBeforeRename(tmp); err != nil {
+		if !errors.Is(err, errSimulatedKill) {
+			discard()
+		}
+		return fmt.Errorf("writing instance state: %w", err)
+	}
+	if err := renameStateFile(tmp, statePath(dir)); err != nil {
+		discard()
 		return fmt.Errorf("writing instance state: %w", err)
 	}
 
 	return nil
 }
 
-// isWorkspaceRoot reports whether dir is a workspace root, i.e. it carries
+// SweepStateTempsLocked removes every temp file of a marker write in dir's
+// .niwa/, whatever its age. The caller holds the instance lock, which every
+// marker writer holds too, so a temp file found under it belongs to a write
+// that was killed.
+func SweepStateTempsLocked(dir string) {
+	stateDir := filepath.Join(dir, StateDir)
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), stateTempPrefix) && e.Type().IsRegular() {
+			_ = os.Remove(filepath.Join(stateDir, e.Name()))
+		}
+	}
+}
+
+// sweepStaleStateTemps removes the temp files an earlier killed write left in
+// stateDir. Only regular files with the temp prefix and older than
+// staleStateTempAge go; every failure is ignored, since the files are
+// harmless and a later write tries again.
+func sweepStaleStateTemps(stateDir string) {
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), stateTempPrefix) || !e.Type().IsRegular() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || time.Since(info.ModTime()) < staleStateTempAge {
+			continue
+		}
+		_ = os.Remove(filepath.Join(stateDir, e.Name()))
+	}
+}
+
+// MarkProvisioning writes the marker of an instance whose create has begun:
+// lifecycle provisioning, the instance name (the directory's base name) and
+// the creation time, through the atomic SaveState. The create writes the
+// finished state, with lifecycle ready, over it as its last step. Until then
+// the directory is listed, as half-made when nothing holds the create's
+// instance lock.
+func MarkProvisioning(dir string, created time.Time) error {
+	root, err := filepath.Abs(dir)
+	if err != nil {
+		root = dir
+	}
+	return SaveState(dir, &InstanceState{
+		SchemaVersion: SchemaVersion,
+		InstanceName:  filepath.Base(dir),
+		Root:          root,
+		Created:       created,
+		LastApplied:   created,
+		ManagedFiles:  []ManagedFile{},
+		Repos:         map[string]RepoState{},
+		Lifecycle:     LifecycleProvisioning,
+	})
+}
+
+// MarkRemoving writes lifecycle removing into the marker of the instance at
+// dir through the atomic SaveState, and returns the lifecycle the marker held
+// before, so a caller that backs out before anything is deleted can put it
+// back with RestoreLifecycle. A marker already reading removing is left
+// alone. The marker must be readable: a directory whose marker can't be read
+// can't be flipped.
+func MarkRemoving(dir string) (prev string, err error) {
+	st, err := LoadState(dir)
+	if err != nil {
+		return "", err
+	}
+	prev = st.Lifecycle
+	if st.Lifecycle == LifecycleRemoving {
+		return prev, nil
+	}
+	st.Lifecycle = LifecycleRemoving
+	if err := SaveState(dir, st); err != nil {
+		return prev, err
+	}
+	return prev, nil
+}
+
+// RestoreLifecycle writes lifecycle back into the marker, undoing MarkRemoving
+// before anything was deleted.
+func RestoreLifecycle(dir, lifecycle string) error {
+	st, err := LoadState(dir)
+	if err != nil {
+		return err
+	}
+	if st.Lifecycle == lifecycle {
+		return nil
+	}
+	st.Lifecycle = lifecycle
+	return SaveState(dir, st)
+}
+
+// IsWorkspaceRoot reports whether dir is a workspace root, i.e. it carries
 // .niwa/workspace.toml. A workspace root is never an instance: instances live
 // *under* a root and carry .niwa/instance.json without a workspace.toml. The
 // root may legitimately hold its own instance.json (init writes one to persist
 // the config-name override and ephemeral-session flags), so the presence of
 // workspace.toml is the authoritative signal that distinguishes the two.
-func isWorkspaceRoot(dir string) bool {
+func IsWorkspaceRoot(dir string) bool {
 	_, err := os.Stat(filepath.Join(dir, StateDir, WorkspaceConfigFile))
 	return err == nil
 }
@@ -428,6 +679,28 @@ func DiscoverInstance(startPath string) (string, error) {
 // instance. A tombstone (.niwa-tombstone-<instance>-<hex>) still holds
 // .niwa/instance.json, and without the skip it would be listed, and judged
 // or acted on, as an instance.
+//
+// The lifecycle of the marker doesn't filter anything: an instance whose
+// marker says provisioning (a create is building it, or one was killed, so
+// Repos may be empty or short) or removing is listed like any other, so a
+// leftover is never hidden. What each caller does with one:
+//
+//   - list: shows it with a state label (half-made, being-made).
+//   - apply and workspace retry: the command takes the instance lock and
+//     refuses a marker that isn't ready; a cascade apply skips it with a
+//     warning.
+//   - resolve by name (destroy, cleanup), the picker and completion, go,
+//     status, authority show and the watch and worktree commands: they see it
+//     and act as on any instance; a half-made directory is found by `niwa
+//     destroy <name>`, and the keep rules judge it like any other. The commands
+//     that take the instance lock (resume, retask, release, watch, destroy)
+//     are kept out of a running create by that lock.
+//   - IsSingleInstanceLayout: a root with a provisioning child is a root with
+//     children, not a single-instance layout, so it answers false.
+//   - the reap pass and the unit enumeration: judge it by the keep rules under
+//     its instance lock like any other; a create still running holds the lock
+//     and is spared.
+//   - sessions: HasInstance reads the directory, which exists, so no change.
 func EnumerateInstances(workspaceRoot string) ([]string, error) {
 	entries, err := os.ReadDir(workspaceRoot)
 	if err != nil {
@@ -538,6 +811,12 @@ type InstanceRecord struct {
 	// command fills it in; omitempty keeps the key off an instance no pass
 	// has recorded.
 	Unit json.RawMessage `json:"unit,omitempty"`
+	// State is where a create or a removal stopped: ListStateHalfMade for a
+	// provisioning marker. EnumerateInstanceRecords sets it from the marker; the list
+	// command turns a half-made record whose instance lock is held into
+	// ListStateBeingMade. omitempty keeps the key off a ready instance, so
+	// its record is the one it was before the field existed.
+	State string `json:"state,omitempty"`
 }
 
 // EnumerateInstanceRecords enumerates the instances under workspaceRoot as
@@ -555,11 +834,28 @@ func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
 
 	records := make([]InstanceRecord, 0, len(dirs))
 	for _, dir := range dirs {
-		records = append(records, InstanceRecord{
+		rec := InstanceRecord{
 			Name:      filepath.Base(dir),
 			Path:      dir,
 			Ephemeral: ephemeralPaths[dir],
-		})
+		}
+		// A marker that can't be read lists as before, with no state.
+		if st, err := LoadState(dir); err == nil {
+			rec.State = listStateFor(st.EffectiveLifecycle())
+		}
+		records = append(records, rec)
+	}
+	// A directory holding only an empty .niwa/ has no marker: a removal that
+	// stopped at its last steps. It is listed too, so it can be found and
+	// finished.
+	if left, err := EnumerateLeftovers(workspaceRoot); err == nil {
+		for _, dir := range left {
+			records = append(records, InstanceRecord{
+				Name:  filepath.Base(dir),
+				Path:  dir,
+				State: ListStateHalfRemoved,
+			})
+		}
 	}
 	sort.Slice(records, func(i, j int) bool {
 		return records[i].Name < records[j].Name

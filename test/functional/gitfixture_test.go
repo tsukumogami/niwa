@@ -32,6 +32,22 @@ var fixtureGitIdentity = []string{
 	"GIT_COMMITTER_EMAIL=niwa-test@example.com",
 }
 
+// fixtureGitNoAutoMaintenance turns off git's automatic housekeeping for
+// every git the suite runs itself. A commit, fetch or receive-pack otherwise
+// may start `git maintenance run --auto` or `git gc --auto` in the
+// background, and that run takes objects/maintenance.lock and rewrites the
+// object store after the step has returned: a scenario comparing a clone's
+// contents before and after a niwa command then sees a change niwa never
+// made (niwa#1213). Every git a step starts appends this list to its
+// environment; TestFixtureGitsTurnOffAutoMaintenance holds them to it.
+var fixtureGitNoAutoMaintenance = []string{
+	"GIT_CONFIG_COUNT=2",
+	"GIT_CONFIG_KEY_0=gc.auto",
+	"GIT_CONFIG_VALUE_0=0",
+	"GIT_CONFIG_KEY_1=maintenance.auto",
+	"GIT_CONFIG_VALUE_1=false",
+}
+
 // sandboxPath resolves dir and rejects anything outside the process sandbox.
 // It uses filepath.Rel rather than a string prefix on purpose: with a plain
 // prefix test, "/tmp/niwa-func-12-elsewhere" looks like it's inside
@@ -54,16 +70,18 @@ func sandboxPath(dir string) (string, error) {
 // fixtureGitEnv is the environment every fixture git call inherits: a ceiling
 // that stops upward repository discovery at the sandbox, and a global/system
 // config pointed at /dev/null so a developer's ~/.gitconfig can't change what
-// the suite does.
+// the suite does, and git's automatic maintenance off
+// (fixtureGitNoAutoMaintenance).
 func fixtureGitEnv() []string {
 	// The ceiling has to be absolute. Git silently ignores a relative entry,
 	// which would leave the guard off with nothing anywhere saying so.
 	ceiling := filepath.Dir(processSandboxRoot)
-	return append(os.Environ(),
+	env := append(os.Environ(),
 		"GIT_CEILING_DIRECTORIES="+ceiling,
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GIT_CONFIG_SYSTEM=/dev/null",
 	)
+	return append(env, fixtureGitNoAutoMaintenance...)
 }
 
 // runFixtureGit is the single exec.Command("git", ...) in the suite. pinEnv,

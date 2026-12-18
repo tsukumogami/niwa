@@ -48,9 +48,10 @@ var instanceCmd = &cobra.Command{
 // payload, validates session_id, and dispatches on hook_event_name to the
 // provisioning (SessionStart) or teardown (SessionEnd) path.
 var instanceFromHookCmd = &cobra.Command{
-	Use:    "from-hook",
-	Short:  "Internal: dispatch a Claude Code session hook (reads JSON on stdin)",
-	Hidden: true,
+	Use:         "from-hook",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Internal: dispatch a Claude Code session hook (reads JSON on stdin)",
+	Hidden:      true,
 	Long: `Internal entry point invoked directly by Claude Code's workspace-root
 SessionStart/SessionEnd hooks.
 
@@ -338,12 +339,13 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 		renderNotices(cmd.ErrOrStderr(), res.Notices)
 		return fmt.Errorf("niwa: error: provisioning instance for session %s: %w", payload.SessionID, err)
 	}
-	// The plugin pre-warm wrote .claude/settings.local.json at the instance
-	// root, and the session hasn't been handed the instance yet, so its bytes
-	// are niwa's: recorded with their hash, the reap that later judges this
-	// instance doesn't keep it on the file while it still holds them. The
-	// warning goes to stderr; stdout stays the one JSON document.
-	recordProvisionedSettings(cmd.ErrOrStderr(), "instance from-hook", res.Path)
+	// The session hasn't been handed the instance yet, so the files
+	// provisioning (its plugin pre-warm and the workspace's setup scripts)
+	// left outside the repositories are niwa's: recorded with their hashes,
+	// the reap that later judges this instance doesn't keep it on them while
+	// they still hold those bytes. The warning goes to stderr; stdout stays
+	// the one JSON document.
+	recordProvisionedFiles(cmd.ErrOrStderr(), "instance from-hook", res.Path)
 
 	mapping := workspace.SessionMapping{
 		SessionID:      payload.SessionID,
@@ -680,7 +682,7 @@ func resolveHookWorkspaceRoot(cwd string) (string, bool) {
 // hook path and "+" for a user-supplied dispatch slug. It is wired into
 // provisionInstanceFunc; tests override that variable to avoid a real clone.
 func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, sep string, cloneWorkers int) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, func(configName string) (string, error) {
+	return provisionInstance(ctx, workspaceRoot, cwd, cloneWorkers, true, func(configName string) (string, error) {
 		// An empty prefix gets a numbered name, claimed so two overlapping
 		// provisions can't both take it (issue #1030); Create populates the
 		// claimed directory, and removes it if it fails.
@@ -694,14 +696,14 @@ func realProvisionInstance(ctx context.Context, workspaceRoot, cwd, namePrefix, 
 // already checked that name is one path component and that nothing occupies
 // it; Create refuses an existing directory either way.
 func realProvisionInstanceNamed(ctx context.Context, workspaceRoot, name string) (provisionResult, error) {
-	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, func(string) (string, error) {
+	return provisionInstance(ctx, workspaceRoot, workspaceRoot, 0, false, func(string) (string, error) {
 		return name, nil
 	})
 }
 
 // provisionInstance is the body both provisioners share. instanceName turns
 // the effective workspace name into the name of the instance to create.
-func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, instanceName func(configName string) (string, error)) (provisionResult, error) {
+func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWorkers int, takeLock bool, instanceName func(configName string) (string, error)) (provisionResult, error) {
 	configPath, configDir, err := config.Discover(cwd)
 	if err != nil {
 		return provisionResult{}, fmt.Errorf("discovering workspace config from %q: %w", cwd, err)
@@ -791,6 +793,17 @@ func provisionInstance(ctx context.Context, workspaceRoot, cwd string, cloneWork
 	// cfg is the reconciled config loaded above, so nothing further is needed
 	// to make the setting reach them.
 	applier.StrictSecrets = strictSecretsFor(nil, false, cfg)
+	// The create holds the instance's lock until the instance is ready (see
+	// runCreate), unless the caller already holds it: resume takes the lock
+	// before it restores a missing instance, and the lock isn't reentrant.
+	// The name is already claimed or checked free by the caller.
+	if takeLock {
+		releaseInstance, lockErr := takeInstanceLockWait(filepath.Join(workspaceRoot, name), "create")
+		if lockErr != nil {
+			return provisionResult{Keys: keys.Report(), Notices: notices, Mirrors: mirrors, BorrowNotices: borrowNotices}, busyInstanceError(filepath.Join(workspaceRoot, name), lockErr)
+		}
+		defer releaseInstance()
+	}
 	instancePath, err := applier.Create(ctx, cfg, configDir, workspaceRoot, name)
 	if err != nil {
 		// The keys collected before the failure travel with it. A strict

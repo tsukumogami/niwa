@@ -88,7 +88,7 @@ func resumedPassUnit(t *testing.T, set bool) (markedPass, time.Time, string) {
 	held := "held by session " + passSessionID + ": "
 	review := turn.Add(removal.ActivityWindow)
 	evidence := held + "an unattributed turn at " + turn.Format(time.RFC3339) + "; look again " + review.Format(time.RFC3339)
-	f.kept(t, res, "niwa: kept test-ws-pass: hold check: "+evidence+"\n")
+	f.kept(t, res, "niwa: kept test-ws-pass: held: hold check: "+evidence+"\n")
 	if len(res.Kept) != 1 {
 		t.Fatalf("kept %+v; want the one hold", res.Kept)
 	}
@@ -177,8 +177,8 @@ func TestAnAmbiguousUnattributedTurnKeepsTheUnit(t *testing.T) {
 		}
 
 		res := f.run(t)
-		evidence := "held by session " + passSessionID + ": its unattributed turn can't be read; no date to look again, due"
-		f.kept(t, res, "niwa: kept test-ws-pass: hold check: "+evidence+"\n")
+		evidence := "session " + passSessionID + ": its unattributed turn can't be read; no date to look again, due"
+		f.kept(t, res, "niwa: kept test-ws-pass: could not check: hold check: "+evidence+"\n")
 		if len(res.Kept) != 1 {
 			t.Fatalf("kept %+v; want the one hold", res.Kept)
 		}
@@ -298,11 +298,11 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 				t.Errorf("%s after the turn: Decide = %s, %s; want %s, %s", c.after, d, r, c.d, c.reason)
 			}
 		}
-		err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(time.Minute))
+		err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(time.Minute), nil)
 		if hr, ok := err.(*retaskHookRefusal); !ok || hr.Reason != string(observe.WhyUnattributedActive) {
 			t.Errorf("re-read refusal = %v; want unattributed-active", err)
 		}
-		if err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(observe.PersonWindow)); err != nil {
+		if err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(observe.PersonWindow), nil); err != nil {
 			t.Errorf("re-read refusal past the window = %v; want none", err)
 		}
 	})

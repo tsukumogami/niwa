@@ -19,6 +19,7 @@
 package shellops
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -59,9 +60,15 @@ var Catalog = []Kind{
 }
 
 // The kinds a gh call or a git call could reach, for an unresolved gh or git
-// word.
+// word. Each lists every kind its recogniser can produce: a grant decides an
+// unresolved operation only when its could_be is complete. gh reaches
+// force-push through repo sync --force and the refs API, protected-push
+// through the contents and refs APIs, and posting through comments and
+// reviews. The lists an interpreter's code or an unlisted wrapper gets are
+// the exception: they name only what the text mentions (see interp.go).
 var (
-	ghKinds  = []Kind{PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush, RepoDelete, ForgeSettings}
+	ghKinds = []Kind{PRMerge, PRClose, IssueClose, ReleaseCreate, ReleaseWorkflow, TagPush,
+		ProtectedPush, ForcePush, RepoDelete, ForgeSettings, Posting}
 	gitKinds = []Kind{TagPush, ProtectedPush, ForcePush, PRClose}
 )
 
@@ -131,6 +138,28 @@ type Operation struct {
 	Argv []string
 	// Dir is the working directory the command runs in, when known.
 	Dir string
+	// Run names the run a re-run would start again, when the line names
+	// it exactly: its id, its repository or a known directory, and no
+	// gh setting the line changes. The classifier never reads it: the
+	// operation stays unresolved here, and a caller that can look the run
+	// up (the gate's route) decides it from the run's workflow.
+	Run *RunTarget
+}
+
+// RunTarget is a workflow run, or a job of one, that a re-run names, or the
+// workflow file a dispatch names.
+type RunTarget struct {
+	// ID is the run's id, or the job's when Job is set: digits only.
+	ID  string
+	Job bool
+	// Workflow is the file name (x.yml) a dispatch names, when ID is empty.
+	Workflow string
+	// Repo is OWNER/REPO, or empty for the repository gh finds from Dir.
+	Repo string
+	// Host is the GitHub host, or empty for gh's default.
+	Host string
+	// Dir is the directory gh runs in, when Repo is empty.
+	Dir string
 }
 
 // Resolved reports whether the operation was read for certain.
@@ -149,6 +178,15 @@ type Command struct {
 	Assigns []string
 	Dir     string
 	Via     string
+	// First is set only on the command of the line's first simple command
+	// when nothing runs before it: the leftmost command of the line's first
+	// statement, reached through && and || and the first pipeline stage
+	// only, with no assignment prefix and no redirect that expands. It is
+	// never set on a command inside a loop, a function, a subshell, a
+	// group, an if, a later pipeline stage, after ; or &, or reached
+	// through a wrapper or shell text. A caller that trusts a command by
+	// its exact words (a role entry) trusts only a First one.
+	First bool
 }
 
 // WriteTarget is a literal path a command writes, removes or renames: a
@@ -282,7 +320,15 @@ func Classify(cmd string, opts Options) (res Result) {
 	if c.tripped {
 		return wholeCatalog(ReasonLimit, opts)
 	}
-	return c.result()
+	res = c.result()
+	if !bareGh(cmd) {
+		// Only a bare gh command keeps a lookup target; the walker's own
+		// reasons for dropping one stay as defence in depth.
+		for i := range res.Operations {
+			res.Operations[i].Run = nil
+		}
+	}
+	return res
 }
 
 // run is the whole classification of one piece of text or one command:
@@ -409,5 +455,10 @@ func opKey(o Operation) string {
 	b.WriteString(o.Dir)
 	b.WriteByte('|')
 	b.WriteString(strings.Join(o.Argv, "\x01"))
+	if r := o.Run; r != nil {
+		// A copy that names its run and one that doesn't are kept apart:
+		// the one that can't be looked up must still be decided.
+		fmt.Fprintf(&b, "|run:%s|%t|%s|%s|%s|%s", r.ID, r.Job, r.Workflow, r.Repo, r.Host, r.Dir)
+	}
 	return b.String()
 }

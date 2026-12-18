@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +65,22 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	var out heldOutcome
 	if len(refs) == 0 {
 		return out
+	}
+	// A review instance's clone: the commits a recorded pull-request head
+	// contains hold, read in the rule's own store. What is left is judged
+	// by the proof remotes the clone has, and keeps on its own when it has
+	// none, naming each ref and its commit rather than the missing clone URL.
+	var reviewErrs []string
+	if len(t.reviewHeads) > 0 {
+		refs, reviewErrs = e.reviewHeld(ctx, t, o, refs)
+		if len(refs) == 0 {
+			return out
+		}
+		if len(ps.remotes) == 0 {
+			out.errs = reviewErrs
+			out.keeps = reviewKeeps(refs)
+			return out
+		}
 	}
 	if len(ps.remotes) == 0 {
 		if len(ps.notes) == 0 {
@@ -127,7 +144,7 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 		return out
 	}
 
-	out.errs = append(append(out.errs, unreachable...), storeErrs...)
+	out.errs = append(append(append(out.errs, reviewErrs...), unreachable...), storeErrs...)
 	out.keeps = append(out.keeps, ps.notes...)
 	if len(answers) == 0 {
 		// Nothing answered, so nothing can be said about which commits a
@@ -143,6 +160,18 @@ func (e *Env) checkHeld(ctx context.Context, t repoTarget, o callOpts, refs []re
 	// commits are in no proof remote's history now: the usual shape of a
 	// branch a squash merge landed after later commits rewrote the same
 	// lines. It is named again with the release route, as cleanup names it.
+	if len(out.errs) > 0 {
+		// A read that failed leaves these refs unproven, not shown to be
+		// unpushed: a remote that couldn't be reached or a fetch or merge
+		// that couldn't run may well hold them. Name them as unchecked.
+		var names []string
+		for _, rf := range pending {
+			names = append(names, refLabel(rf.Name))
+		}
+		names = append(names, unheldTags...)
+		out.errs = append(out.errs, "couldn't be checked against the clone URL: "+nameSome(names))
+		return out
+	}
 	var labels, pushed []string
 	for _, rf := range pending {
 		b, isBranch := strings.CutPrefix(rf.Name, "refs/heads/")
@@ -302,19 +331,20 @@ func (e *Env) remoteRefs(ctx context.Context, st *store, url string) (lsRemoteRe
 	}), nil
 }
 
-// heldInStore runs the checks that read objects, all of them in the scratch
-// store: it fetches every proof remote's tips into the store, holds each
-// pending commit that is an ancestor of one, then brings the rest in from
-// the unit as a pack and holds each one merge-tree finds merged by content.
+// heldInStore runs the checks that read objects, all of them in scratch
+// stores: it fetches the commits of every proof remote's tips into st, holds
+// each pending commit that is an ancestor of one, then, for the rest, fetches
+// each default branch whole into a second store, brings the rest in from the
+// unit as a pack and holds each one merge-tree finds merged by content.
 // It returns the commits it found held and why any step couldn't run, which
 // keeps.
 func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOpts, answers []proofAnswer, pending []string) (map[string]bool, []string) {
 	held := map[string]bool{}
 	var errs []string
 	for _, a := range answers {
-		err := st.fetch(ctx, a.pr.url, wantsOf(a.refs))
+		err := st.fetchCommits(ctx, a.pr.url, wantsOf(a.refs))
 		switch {
-		case errors.Is(err, errStoreCap):
+		case errors.Is(err, errStoreCap), errors.Is(err, errStoreUnusable):
 			// The fetch was killed; nothing the store holds is trusted to
 			// be complete, so nothing is held through it.
 			return map[string]bool{}, append(errs, "scratch store unusable: "+err.Error())
@@ -367,12 +397,37 @@ func (e *Env) heldInStore(ctx context.Context, st *store, t repoTarget, o callOp
 		// No default branch is known, so nothing can be merged by content.
 		return held, errs
 	}
-	if err := e.packInto(ctx, st, t, o, rest, defaults); err != nil {
+	// The ancestry store holds no trees, and merge-tree needs them, so the
+	// merge by content runs in a second store that holds each default
+	// branch's whole history and nothing else: the only history merge-tree
+	// reads besides the unit's own commits, which packInto brings in. It is
+	// fetched only now, when some commit is left that ancestry didn't hold.
+	cst, err := e.newStore()
+	if err != nil {
+		return held, append(errs, "scratch store unusable: "+err.Error())
+	}
+	defer cst.remove()
+	for _, a := range answers {
+		var want []string
+		for _, r := range a.refs {
+			if r.Name == "HEAD" && types[r.OID] == "commit" {
+				want = append(want, r.OID)
+			}
+		}
+		err := cst.fetch(ctx, a.pr.url, want)
+		switch {
+		case errors.Is(err, errStoreCap):
+			return held, append(errs, "scratch store unusable: "+err.Error())
+		case err != nil:
+			errs = append(errs, unreachableText(a.pr, fmt.Errorf("fetching its default branch: %v", err)))
+		}
+	}
+	if err := e.packInto(ctx, cst, t, o, rest, defaults); err != nil {
 		return held, append(errs, "scratch store unusable: "+err.Error())
 	}
 	for _, c := range rest {
 		for _, d := range defaults {
-			merged, err := st.mergedByContent(ctx, d, c)
+			merged, err := cst.mergedByContent(ctx, d, c)
 			if err != nil {
 				errs = append(errs, "scratch store unusable: "+err.Error())
 				break
@@ -462,12 +517,61 @@ func (st *store) fetch(ctx context.Context, url string, wants []string) error {
 	if len(wants) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, networkTimeout)
-	defer cancel()
+	// A caller that gave its own deadline (the scan's, which is the one
+	// bound its network calls share) is not cut short by the constant
+	// (fetchWith).
+	return st.fetchWith(ctx, url, wants)
+}
+
+// fetchCommits is fetch for a store that only answers ancestry: it asks the
+// remote for the commits and tags of wants' history and none of their trees
+// or blobs (--filter=tree:0), which is a small part of what fetch brings for
+// a repository with a long history. Every commit that arrives is still
+// hashed by index-pack, and the ancestry walk and its re-hash read commits
+// only. For the fetch alone the store declares url its promisor remote, the
+// one config git accepts a filtered fetch under; storeConfig is back before
+// it returns, so no later call can fetch a missing object on its own. A git
+// older than partialFetchVersion, or a url the config can't name, gets fetch
+// instead, and so does a remote that doesn't filter: git then sends every
+// object, as fetch would have.
+func (st *store) fetchCommits(ctx context.Context, url string, wants []string) error {
+	if len(wants) == 0 {
+		return nil
+	}
+	cfg, ok := promisorConfig(url)
+	if !ok || !st.e.gitVersion.atLeast(partialFetchVersion.major, partialFetchVersion.minor) {
+		return st.fetch(ctx, url, wants)
+	}
+	// The plain config is checked before it is replaced, so a change made to
+	// it since the last call still keeps.
+	if _, err := st.use(); err != nil {
+		return fmt.Errorf("%w: %v", errStoreUnusable, err)
+	}
+	if err := st.writeConfig(cfg, cfg); err != nil {
+		return fmt.Errorf("%w: %v", errStoreUnusable, err)
+	}
+	fetchErr := st.fetchWith(ctx, url, wants, "--filter=tree:0")
+	if err := st.writeConfig(storeConfig, nil); err != nil {
+		return fmt.Errorf("%w: %v", errStoreUnusable, err)
+	}
+	return fetchErr
+}
+
+// errStoreUnusable is a store that failed a check or couldn't be set up for
+// a call, as against a remote that couldn't be read.
+var errStoreUnusable = errors.New("the scratch store failed its check")
+
+// fetchWith is fetch with extra arguments before the url.
+func (st *store) fetchWith(ctx context.Context, url string, wants []string, extra ...string) error {
+	if _, bounded := ctx.Deadline(); !bounded {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, networkTimeout)
+		defer cancel()
+	}
 	ctx, stop := st.capped(ctx)
-	cmd, err := st.storeCall(ctx, true, callOpts{config: st.e.networkConfig()},
-		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
-		"--no-recurse-submodules", "--stdin", "--", url)
+	args := append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+		"--no-recurse-submodules", "--stdin"}, extra...)
+	cmd, err := st.storeCall(ctx, true, callOpts{config: st.e.networkConfig()}, append(args, "--", url)...)
 	if err != nil {
 		stop()
 		return err
@@ -816,4 +920,114 @@ func (st *store) mergedByContent(ctx context.Context, d, c string) (bool, error)
 		return false, fmt.Errorf("reading the default branch's tree: %v", err)
 	}
 	return strings.TrimSpace(string(out)) == tree, nil
+}
+
+// reviewHeld splits refs into those a recorded pull-request head holds and
+// the rest, which it returns with why any read couldn't run. A branch or
+// HEAD is held when, in a fresh scratch store, its commit is a recorded
+// head or an ancestor of one; even a ref at a recorded head's id is read
+// there, never trusted on its id, since the clone's object store can hold
+// a forged object under that id. The store gets the clone's commits as a pack
+// that index-pack hashes from their content, so the walk runs on objects
+// whose ids are their content, with replace objects off and none of the
+// clone's shallow or graft files in effect: nothing the session under
+// review wrote into the clone can make its commit read as the pull
+// request's. A head the clone doesn't hold, or whose history the store
+// can't walk (a parent a shallow fetch left out), holds nothing. Tags are
+// never held here: a tag is judged as any repository's is.
+func (e *Env) reviewHeld(ctx context.Context, t repoTarget, o callOpts, refs []ref) (still []ref, errs []string) {
+	heads := t.reviewHeads
+	var walk []string
+	for _, rf := range refs {
+		if strings.HasPrefix(rf.Name, "refs/tags/") {
+			still = append(still, rf)
+			continue
+		}
+		still = append(still, rf)
+		if !slices.Contains(walk, rf.OID) {
+			walk = append(walk, rf.OID)
+		}
+	}
+	if len(walk) == 0 {
+		return still, nil
+	}
+	var have []string
+	for _, h := range heads {
+		if e.unitHasCommit(ctx, t, o, h) {
+			have = append(have, h)
+		}
+	}
+	if len(have) == 0 {
+		return still, []string{"the recorded pull-request head is not a commit in this clone"}
+	}
+	st, err := e.newStore()
+	if err != nil {
+		return still, []string{"scratch store unusable: " + err.Error()}
+	}
+	defer st.remove()
+	if err := e.packInto(ctx, st, t, o, append(append([]string(nil), walk...), have...), nil); err != nil {
+		return still, []string{"the clone's commits could not be read into the rule's store: " + err.Error()}
+	}
+	types, err := st.objectTypes(ctx, append(append([]string(nil), have...), walk...))
+	if err != nil {
+		return still, []string{"scratch store unusable: " + err.Error()}
+	}
+	var tips []string
+	for _, h := range have {
+		if types[h] == "commit" {
+			tips = append(tips, h)
+		}
+	}
+	if len(tips) == 0 {
+		return still, []string{"the recorded pull-request head is not a commit in the rule's store"}
+	}
+	held := map[string]bool{}
+	for _, c := range walk {
+		if types[c] != "commit" {
+			continue
+		}
+		// The store holds a commit under a head's id only when its content
+		// hashes to it: the head itself, held with no walk, which a head
+		// whose parents a shallow fetch left out couldn't give.
+		if slices.Contains(tips, c) {
+			held[c] = true
+			continue
+		}
+		ok, err := st.isAncestorOfSome(ctx, c, tips)
+		if err != nil {
+			errs = append(errs, "the recorded pull-request head's history can't be walked in the rule's store (a shallow fetch leaves out its parents): "+err.Error())
+			continue
+		}
+		held[c] = ok
+	}
+	var left []ref
+	for _, rf := range still {
+		if !strings.HasPrefix(rf.Name, "refs/tags/") && held[rf.OID] {
+			continue
+		}
+		left = append(left, rf)
+	}
+	return left, errs
+}
+
+// reviewKeeps names what a review clone with no proof remote holds beyond
+// its recorded pull-request heads: each branch or HEAD with its commit, and
+// each local tag.
+func reviewKeeps(refs []ref) []string {
+	var labels, tags []string
+	for _, rf := range refs {
+		if name, ok := strings.CutPrefix(rf.Name, "refs/tags/"); ok {
+			tags = append(tags, "tag "+name)
+			continue
+		}
+		labels = append(labels, refLabel(rf.Name)+" at "+rf.OID)
+	}
+	var out []string
+	if len(labels) > 0 {
+		out = append(out, "commits after the recorded pull-request head: "+nameSome(labels))
+	}
+	if len(tags) > 0 {
+		out = append(out, "local tags no proof remote lists at the same object: "+nameSome(tags))
+	}
+	return out
 }

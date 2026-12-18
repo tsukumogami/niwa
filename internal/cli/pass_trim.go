@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -42,6 +43,13 @@ type trimStep struct {
 
 // tryApplyLockFunc tries the workspace's apply lock, shared and without
 // waiting, for one trim. A variable so a test can hold it.
+//
+// Lock order: a root apply takes the apply lock first and then waits, for a
+// bounded time, on each instance's lock (takeInstanceLockWait). The trim holds
+// an instance's lock (trimStoppedUnit) and then tries the apply lock, the
+// reverse order. That cannot deadlock only because this try never blocks and
+// the apply's wait on the instance lock is bounded. Don't make either a
+// blocking take.
 var tryApplyLockFunc = func(workspaceRoot string) (func(), error) {
 	home := userHomeDir()
 	if home == "" {
@@ -78,35 +86,38 @@ func (a *passActor) trimUnit(name, instance string, v removal.Verdict) int {
 	}
 	n := 0
 	for _, tree := range v.Trim {
-		reason := a.trimTree(instance, tree)
+		reason, answer := a.trimTree(instance, tree)
 		if reason == "" {
 			n++
 			fmt.Fprintf(reapStderr, "niwa: trimmed %s in %s\n",
 				removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80))
 			continue
 		}
-		fmt.Fprintf(reapStderr, "niwa: kept build tree %s in %s: %s\n",
-			removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80), removal.ScrubEvidence(reason, 300))
+		fmt.Fprintf(reapStderr, "niwa: kept build tree %s in %s: %s: %s\n",
+			removal.ScrubEvidence(tree, 200), removal.ScrubEvidence(name, 80), keptWord(answer), removal.ScrubEvidence(reason, 300))
 	}
 	return n
 }
 
 // trimTree takes one build tree through the trim's steps and returns why it
-// was kept, or "" when it was removed.
-func (a *passActor) trimTree(instance, tree string) string {
+// was kept with the answer that keep gives, or "" when it was removed: held
+// for something found (a process using the tree, a gate's refusal with a
+// reason, a stop the walk made on what it found), could-not-check for a
+// lock, a listing, a gate that never answered or a step that failed.
+func (a *passActor) trimTree(instance, tree string) (string, string) {
 	if a.trim.applyHeld != "" {
-		return a.trim.applyHeld
+		return a.trim.applyHeld, clidoc.AnswerCouldNotCheck
 	}
 	if a.ctx.Err() != nil {
-		return "the pass's time ran out"
+		return "the pass's time ran out", clidoc.AnswerCouldNotCheck
 	}
 	release, err := tryApplyLockFunc(a.root)
 	if err != nil {
 		if errors.Is(err, workspace.ErrLockHeld) {
 			a.trim.applyHeld = fmt.Sprintf("a niwa apply holds the workspace's apply lock (%v)", err)
-			return a.trim.applyHeld
+			return a.trim.applyHeld, clidoc.AnswerCouldNotCheck
 		}
-		return "could not take the workspace's apply lock: " + err.Error()
+		return "could not take the workspace's apply lock: " + err.Error(), clidoc.AnswerCouldNotCheck
 	}
 	defer release()
 
@@ -114,24 +125,24 @@ func (a *passActor) trimTree(instance, tree string) string {
 	fresh := listProcessesFunc(a.ctx, a.env)
 	switch {
 	case fresh == nil:
-		return "no process listing was taken"
+		return "no process listing was taken", clidoc.AnswerCouldNotCheck
 	case fresh.Err != nil:
-		return "the process listing failed: " + fresh.Err.Error()
+		return "the process listing failed: " + fresh.Err.Error(), clidoc.AnswerCouldNotCheck
 	}
 	if procs := fresh.Within(abs); len(procs) > 0 {
-		return fmt.Sprintf("process %d is using it", procs[0].PID)
+		return fmt.Sprintf("process %d is using it", procs[0].PID), clidoc.AnswerHeld
 	}
 	if allowed, reason := a.trim.gate.check(abs, a.trim.sessionIDs[instance]); !allowed {
-		return reason
+		return reason, gateAnswerOf(a.trim.gate)
 	}
 	if err := trimTreeFunc(instance, tree); err != nil {
 		var stop *removal.WalkStop
 		if errors.As(err, &stop) {
-			return "the removal stopped: " + stop.Reason
+			return "the removal stopped: " + stop.Reason, removeStepAnswer(err)
 		}
-		return "the removal stopped: " + err.Error()
+		return "the removal stopped: " + err.Error(), clidoc.AnswerCouldNotCheck
 	}
-	return ""
+	return "", ""
 }
 
 // trimStoppedUnits trims the stopped units an acting pass doesn't take as
@@ -190,7 +201,7 @@ func (a *passActor) trimStoppedUnit(u stoppedUnit) int {
 		Sessions:       sessions,
 	}
 	unit.LaunchRecord, _ = unitLaunchRecord(a.root, u.InstancePath)
-	v := removal.Evaluate(a.ctx, unit, a.policy)
+	v := evaluateFunc(a.ctx, unit, a.unitPolicy(u.InstancePath))
 	if a.ctx.Err() != nil {
 		return 0
 	}

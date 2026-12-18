@@ -60,7 +60,7 @@ ceilng = ["merge-pr"]
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	overlayDir := setupOverlayDir(t, "[authority]\nceiling = [\"cut-release\"]\n\n[authority.roles.x]\nauthorities = [\"merge-pr\"]\n")
+	overlayDir := setupOverlayDir(t, "[authority]\nceiling = [\"cut-release\"]\n\n[authority.roles.x]\nauthorities = [\"merge-pr\"]\ncommands = [\"niwa apply\"]\n")
 	if err := SaveState(instanceRoot, &InstanceState{
 		SchemaVersion:  SchemaVersion,
 		InstanceName:   "authority-ws",
@@ -102,13 +102,16 @@ ceilng = ["merge-pr"]
 	for _, want := range []string{
 		`invalid [authority] level "bogus"`,
 		`invalid [authority] key "ceilng"`,
-		"workspace overlay sets [authority.roles], which has no effect",
+		`overlay role x entry "niwa apply" dropped (error: apply-pipeline)`,
 		"overlay [authority] ceiling names cut-release",
 		"[global] authority_ceiling names cut-release",
 	} {
 		if n := strings.Count(got, want); n != 1 {
 			t.Errorf("output carries %q %d times, want once:\n%s", want, n, got)
 		}
+	}
+	if strings.Contains(got, "has no effect") {
+		t.Errorf("the overlay roles tombstone still prints:\n%s", got)
 	}
 	if strings.Contains(got, "unknown config field: authority") {
 		t.Errorf("an [authority] key was also reported as an unknown field:\n%s", got)

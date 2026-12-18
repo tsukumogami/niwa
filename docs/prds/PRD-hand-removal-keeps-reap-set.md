@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   `niwa cleanup` and an unforced `niwa destroy` judge an instance with the
   hand-removal scan, which reads less than the removal rule reap uses. A
@@ -24,7 +24,7 @@ absorbed:
 
 ## Status
 
-In Progress
+Done
 
 Absorbed [BRIEF-hand-removal-keeps-reap-set](docs/briefs/BRIEF-hand-removal-keeps-reap-set.md); carried in Absorbed Brief.
 
@@ -343,6 +343,10 @@ Review clones:
 - [ ] A review instance whose pull-request clone holds only the fetched
   head: cleanup, destroy on default flags and `niwa watch discard` each
   remove it, and the rule, asked as reap asks it, doesn't keep it.
+- [ ] A stopped review instance whose pull-request clone holds only the
+  recorded head: `niwa reap` removes it. The same instance whose clone
+  also holds a reviewer's commit is kept, and reap's keep line names the
+  repository check.
 - [ ] A review instance whose clone holds a stash, and one whose clone
   holds an untracked file: cleanup and destroy each refuse and name it.
 - [ ] A review instance whose clone holds a reviewer's commit: `niwa
@@ -443,7 +447,10 @@ Releases, sessions and the rest:
 
 - Removing a worktree, by command, by the session-end hook or as the
   rollback of a failed setup; that is separate work in flight, and this
-  feature doesn't change worktree removal.
+  feature doesn't change worktree removal. It does change how reap judges
+  an instance that holds linked worktrees: reap counts each one as a
+  repository, as destroy and cleanup do, so an instance whose only extra
+  content is a clean linked worktree is removed rather than kept.
 - How a release by proof is checked and recorded, and releasing anything
   but a branch or detached HEAD (a tag, a file).
 - Splitting a refusal into "held" and "couldn't check", and how reap

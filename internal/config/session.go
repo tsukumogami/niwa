@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/remoteurl"
 )
@@ -433,11 +435,17 @@ const DefaultOnReapTimeout = 10 * time.Second
 // session it removes.
 //
 // Command runs under sh -c from the workspace root with a fixed environment:
-// PATH, HOME, NIWA_REAP_KEY, NIWA_SESSION_ID, NIWA_INSTANCE_PATH, and each
-// name in Env that is set in niwa's environment. Env is the command's own
-// list. It reaches only the command's process environment, never a command
-// line, so a name may appear here and in [session.dispatch_env] too; it gets
-// the same load-time refusals all the same.
+// PATH, HOME, NIWA_REAP_KEY, NIWA_SESSION_ID, NIWA_INSTANCE_PATH, each name in
+// Env that is set in niwa's environment, and each name in Secrets that
+// resolves. Env is the command's own list. It reaches only the command's
+// process environment, never a command line, so a name may appear here and in
+// [session.dispatch_env] too; it gets the same load-time refusals all the
+// same.
+//
+// Secrets names workspace secrets the command receives (see
+// ValidateHookSecrets for what a name must be). Each is resolved when the
+// command first runs, the way apply resolves it for an instance, and set only
+// in the command's process environment.
 //
 // Timeout bounds one run, "10s" when empty. The command has the trust level of
 // a hook the workspace configuration installs.
@@ -445,6 +453,7 @@ type SessionOnReapConfig struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
+	Secrets []string `toml:"secrets,omitempty"`
 }
 
 // TimeoutDuration returns the per-run timeout. The load refused a value that
@@ -474,15 +483,17 @@ const DefaultBeforeRemoveTimeout = 10 * time.Second
 //
 // Command runs under sh -c from the workspace root with stdin empty and a
 // fixed environment: PATH, HOME, NIWA_REMOVE_PATH, NIWA_REMOVE_STEP,
-// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, and each name in Env that is
-// set in niwa's environment. NIWA_REMOVE_SESSIONS_ENDED is "1" only when a
-// reap or retire found every session mapped to the path gone, and empty
-// otherwise; Env can't list it. Timeout bounds one run, "10s" when empty. The
-// command has the trust level of a hook the workspace configuration installs.
+// NIWA_SESSION_IDS, NIWA_REMOVE_SESSIONS_ENDED, each name in Env that is set
+// in niwa's environment, and each name in Secrets that resolves, as for
+// [session.on_reap]. NIWA_REMOVE_SESSIONS_ENDED is "1" only when a reap or
+// retire found every session mapped to the path gone, and empty otherwise;
+// Env can't list it. Timeout bounds one run, "10s" when empty. The command has
+// the trust level of a hook the workspace configuration installs.
 type SessionBeforeRemoveConfig struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Env     []string `toml:"env,omitempty"`
+	Secrets []string `toml:"secrets,omitempty"`
 }
 
 // BeforeRemoveSessionsEndedEnv is the variable niwa's removal rule sets for
@@ -562,6 +573,12 @@ type SessionAnswersConfig struct {
 	// anyone now. It isn't one of the dialog questions, so Any doesn't count
 	// it.
 	QuestionOwner SessionAnswerCommand `toml:"question_owner,omitempty"`
+	// Needs is the needs read: a command that lists a session's open needs,
+	// each with whether it is blocking and the tag a dialog asking it
+	// carries. Where it is configured, its list decides which dialogs stand
+	// in place of niwa's own wait record. Its answer is a list, not an
+	// answer word, so Any doesn't count it.
+	Needs SessionAnswerCommand `toml:"needs,omitempty"`
 }
 
 // SessionAnswerCommand is one question's command. Command runs under sh -c
@@ -570,11 +587,22 @@ type SessionAnswersConfig struct {
 // in Env that is set in niwa's environment, NIWA_ANSWER_CONTRACT,
 // NIWA_QUESTION, NIWA_SESSION_ID and NIWA_DISPATCH_ID. Timeout bounds one
 // run: DefaultAnswerTimeout when empty, at most MaxAnswerTimeout.
+//
+// Secrets names workspace secrets the command receives, as for
+// [session.on_reap] (see ValidateHookSecrets): each is resolved once per
+// pass or act, out of its budget, and set only in the command's process
+// environment, and its value is redacted from what niwa keeps of the
+// command's output and from any reason it gives.
 type SessionAnswerCommand struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Path    string   `toml:"path,omitempty"`
 	Env     []string `toml:"env,omitempty"`
+	Secrets []string `toml:"secrets,omitempty"`
+	// FinalSay, on the mode table only, makes the mode command's answer the
+	// session's mode for dialogs in both directions, asked before niwa's
+	// own mode row. Without it the answer can only hold a dialog back.
+	FinalSay bool `toml:"final_say,omitempty"`
 }
 
 // Configured reports whether the table names a command.
@@ -688,6 +716,43 @@ const (
 	KotoDispatcherAnchorEnv = "KOTO_DISPATCHER_ANCHOR"
 	KotoDispatcherPrefixEnv = "KOTO_DISPATCHER_PREFIX"
 )
+
+// KotoWakeWatcherEnv and KotoWakeWatcherOnEnv tell koto which program wakes
+// a session stopped on a wait, and where that program's on switch lives.
+// koto's start hook records both on the session's root anchor, so a `time`
+// or `checks` item with no signal of its own is recorded as ended by that
+// program, and arms the stop only while the switch file is a non-empty
+// regular file. niwa sets KOTO_WAKE_WATCHER to KotoWakeWatcherNiwa and
+// KOTO_WAKE_WATCHER_ON to the absolute path of ~/.niwa/wake/on on every
+// launch, whether or not the switch is on, and drops any inherited value of
+// either. A koto that doesn't know the names ignores them.
+//
+// Like the koto dispatcher names they are not in LaunchSettingsEnvNames: a
+// workspace that passes one through [session.dispatch_env] keeps loading, and
+// the declaration has no effect on a launch.
+const (
+	KotoWakeWatcherEnv   = "KOTO_WAKE_WATCHER"
+	KotoWakeWatcherOnEnv = "KOTO_WAKE_WATCHER_ON"
+	KotoWakeWatcherNiwa  = "niwa"
+)
+
+// maxWakeWatcherOnLen is the longest switch path koto records, in bytes.
+const maxWakeWatcherOnLen = 1024
+
+// ValidWakeWatcherOn reports whether path may be set as KOTO_WAKE_WATCHER_ON:
+// an absolute, clean path of at most 1024 bytes with no control character,
+// the shape koto records.
+func ValidWakeWatcherOn(p string) bool {
+	if p == "" || len(p) > maxWakeWatcherOnLen || !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // maxKotoSessionNameLen is the longest session name koto accepts, in bytes.
 const maxKotoSessionNameLen = 256
@@ -853,6 +918,100 @@ func ReviewInstanceEnvAllowed(name string) bool {
 	return slices.Contains(ReviewInstanceEnvAllowlist, name)
 }
 
+// HookSecretsFields are the keys that name secrets a workspace's removal
+// commands receive, in the order the load checks them.
+var HookSecretsFields = []string{"session.on_reap.secrets", "session.before_remove.secrets"}
+
+// DeclaredSecretNames is every name the workspace config declares as a
+// secret: the keys of [env.secrets] and [claude.env.secrets], with or without
+// a value, including each one's required, recommended and optional tables.
+// Per-repo and per-instance tables don't count, since a removal command runs
+// for the workspace rather than for one repo.
+func DeclaredSecretNames(cfg *WorkspaceConfig) map[string]bool {
+	names := map[string]bool{}
+	for _, t := range []EnvVarsTable{cfg.Env.Secrets, cfg.Claude.Env.Secrets} {
+		for n := range t.Values {
+			names[n] = true
+		}
+		for _, m := range []map[string]string{t.Required, t.Recommended, t.Optional} {
+			for n := range m {
+				names[n] = true
+			}
+		}
+	}
+	return names
+}
+
+// ValidateHookSecrets applies the load-time refusals for the secrets lists of
+// [session.on_reap] and [session.before_remove], and of each
+// [session.answers] table.
+//
+// These lists are the one way a credential reaches a removal command. Their
+// values are never on a command line or in a file niwa writes, so the
+// credential-shape refusal the env lists carry doesn't apply. What keeps them
+// narrow instead is that a name must already be declared as a secret in this
+// file's [env.secrets] or [claude.env.secrets] (a declaration with no value,
+// in an optional table, is enough), so the list can't pull an arbitrary
+// variable out of a host. A name can't also appear in the same table's env
+// list, and the names niwa reserves stay reserved.
+func ValidateHookSecrets(cfg *WorkspaceConfig) error {
+	declared := DeclaredSecretNames(cfg)
+	for _, list := range []struct {
+		field   string
+		secrets []string
+		env     []string
+	}{
+		{HookSecretsFields[0], cfg.Session.OnReap.Secrets, cfg.Session.OnReap.Env},
+		{HookSecretsFields[1], cfg.Session.BeforeRemove.Secrets, cfg.Session.BeforeRemove.Env},
+		{"session.answers.mode.secrets", cfg.Session.Answers.Mode.Secrets, cfg.Session.Answers.Mode.Env},
+		{"session.answers.leave_standing.secrets", cfg.Session.Answers.LeaveStanding.Secrets, cfg.Session.Answers.LeaveStanding.Env},
+		{"session.answers.reason_gone.secrets", cfg.Session.Answers.ReasonGone.Secrets, cfg.Session.Answers.ReasonGone.Env},
+		{"session.answers.question_owner.secrets", cfg.Session.Answers.QuestionOwner.Secrets, cfg.Session.Answers.QuestionOwner.Env},
+		{"session.answers.needs.secrets", cfg.Session.Answers.Needs.Secrets, cfg.Session.Answers.Needs.Env},
+	} {
+		seen := make(map[string]bool, len(list.secrets))
+		for _, name := range list.secrets {
+			if err := validateHookSecretName(name); err != nil {
+				return fmt.Errorf("%s: %q: %w", list.field, name, err)
+			}
+			if seen[name] {
+				return fmt.Errorf("%s: %q is listed more than once", list.field, name)
+			}
+			seen[name] = true
+			if slices.Contains(list.env, name) {
+				return fmt.Errorf("%s: %q is also in the table's env list; a secret goes in secrets only", list.field, name)
+			}
+			if !declared[name] {
+				return fmt.Errorf("%s: %q is not declared as a secret in this workspace config; declare it in [env.secrets] or [claude.env.secrets] (a key in [env.secrets.optional] with a description is enough) and supply its value the way the workspace supplies other secrets", list.field, name)
+			}
+		}
+	}
+	return nil
+}
+
+// validateHookSecretName is ValidateSessionEnvName without the credential
+// refusal: the name must be a variable name and not one niwa reserves or sets.
+func validateHookSecretName(name string) error {
+	if !envNamePattern.MatchString(name) {
+		return fmt.Errorf("not a variable name: use letters, digits and '_', not starting with a digit")
+	}
+	upper := strings.ToUpper(name)
+	for _, p := range []string{"NIWA_", "CLAUDE_"} {
+		if strings.HasPrefix(upper, p) {
+			return fmt.Errorf("names starting %s are reserved", p)
+		}
+	}
+	for _, n := range LaunchSettingsEnvNames {
+		if upper == n {
+			return fmt.Errorf("niwa sets %s itself", n)
+		}
+	}
+	if upper == "PATH" || upper == "HOME" {
+		return fmt.Errorf("niwa sets %s itself", upper)
+	}
+	return nil
+}
+
 // validateSessionDeclaration applies the load-time refusals for the
 // dispatch-time and reap-time tables.
 func validateSessionDeclaration(s SessionConfig) error {
@@ -940,6 +1099,7 @@ func validateSessionDeclaration(s SessionConfig) error {
 		{"leave_standing", s.Answers.LeaveStanding},
 		{"reason_gone", s.Answers.ReasonGone},
 		{"question_owner", s.Answers.QuestionOwner},
+		{"needs", s.Answers.Needs},
 	} {
 		field := "session.answers." + q.key
 		if err := checkList(field+".env", q.cmd.Env); err != nil {
@@ -953,6 +1113,9 @@ func validateSessionDeclaration(s SessionConfig) error {
 		}
 		if strings.ContainsRune(q.cmd.Path, 0) {
 			return fmt.Errorf("%s.path: holds a NUL byte", field)
+		}
+		if q.cmd.FinalSay && q.key != "mode" {
+			return fmt.Errorf("%s.final_say: only the mode table takes it", field)
 		}
 	}
 	if err := validateSessionRemoval(s.Removal); err != nil {

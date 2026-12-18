@@ -28,12 +28,16 @@ var removalCallers = map[string]removalCaller{
 	// Gated: niwa removes these on its own judgment that nothing needs them,
 	// so the workspace's command gets the last word.
 	"pass_act.go:actReap": {true,
-		"the reap removes a unit through its tombstone after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found, with the step reapOneUnit is given (retire) for one named unit; a unit on its mark treats a refusal as a disagreement with the mark"},
+		"the reap removes a unit in place, after the flip, after asking the gate: with step reap and the instance's mapped session ids for a mapped unit, with step reap-backstop and no session ids for an unmapped dispatch instance the backstop found, with the step reapOneUnit is given (retire) for one named unit; a unit on its mark treats a refusal as a disagreement with the mark"},
+	// Ungated: it finishes a directory a removal already began that holds
+	// nothing but an empty .niwa/, so no work is judged and none can be lost.
+	"pass_act.go:finishLeftover": {false,
+		"the reap finishes a half-removed directory holding only an empty .niwa/ (the marker and every entry already gone), under its lock; nothing is judged, nothing a person made is there to remove"},
 	"watch.go:discardStagedRecord": {true,
 		"a pass's discard of a staged review asks with step watch-discard before teardownStagedRecord; a kept review keeps its instance and its record"},
 	"watch.go:discardDecidedDraft": {true,
 		"niwa watch's discard of a draft its decider discarded asks with step watch-discard; a kept draft keeps its instance and its record"},
-	"watch_discard.go:discard": {true,
+	"watch_discard.go:discardWhy": {true,
 		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or calls teardownStagedRecord; a review or document session kept before removeSession keeps its session, instance and record; a document session kept after it (a recorded or unreadable decision) keeps its instance, record and koto store, its session already stopped and removed"},
 	"destroy.go:runDestroyInstance": {true,
 		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
@@ -189,7 +193,7 @@ func isGateCall(fun ast.Expr) bool {
 }
 
 // isRemovalCall reports whether fun is destroyInstanceFunc,
-// removeTombstoneFunc (the reap's removal of a unit through its tombstone),
+// removeInstanceFunc (the reap's in-place removal of a unit),
 // worktree.DestroySession, or one of the workspace removals they and niwa
 // destroy reach: workspace.DestroyInstance and workspace.DestroyWorkspace.
 // teardownStagedRecord counts too: it destroys a staged review's instance
@@ -197,7 +201,7 @@ func isGateCall(fun ast.Expr) bool {
 func isRemovalCall(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.Ident:
-		return f.Name == "destroyInstanceFunc" || f.Name == "removeTombstoneFunc" || f.Name == "teardownStagedRecord"
+		return f.Name == "destroyInstanceFunc" || f.Name == "removeInstanceFunc" || f.Name == "teardownStagedRecord"
 	case *ast.SelectorExpr:
 		pkg, ok := f.X.(*ast.Ident)
 		if !ok {

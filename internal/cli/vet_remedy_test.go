@@ -49,7 +49,7 @@ func longLinkVetFailure(t *testing.T) (error, string) {
 		t.Fatalf("the failure is %d bytes; the test needs one past the 400-byte bound", len(err.Error()))
 	}
 	way := removal.VetRemedy(err)
-	if way == "" || !strings.Contains(way, "claude rm abcdef12") {
+	if way == "" || !strings.Contains(way, "remove session abcdef12 in Claude Code") {
 		t.Fatalf("the failure named the way out %q", way)
 	}
 	return err, way
@@ -82,7 +82,7 @@ func TestCleanupVetRefusalKeepsTheWayOutPastTheScrubBound(t *testing.T) {
 
 	out, _, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr, doc := assertCleanupRefused(t, out, err, tgtAlpha.sessionID, retaskStateUnknown)
-	if !strings.Contains(wr.Detail, "can't run; nothing was removed. ") {
+	if !strings.Contains(wr.Detail, "so niwa won't ask Claude Code to remove session ") || !strings.Contains(wr.Detail, "; nothing was removed. ") {
 		t.Errorf("cleanup refused with %q", wr.Detail)
 	}
 	if !strings.HasSuffix(wr.Detail, ". "+way) {

@@ -126,9 +126,13 @@ A workspace overlay may set `level` and `ceiling` under its own
 `[authority]` table, and both only narrow: the level ceiling is the narrower
 of the base and overlay levels, and the grant ceiling is the authorities in
 both lists. An overlay ceiling naming an authority the base lacks doesn't add
-it; `niwa authority policy` and `niwa apply` warn about it. An overlay can't
-declare or change a role. An `[authority.roles]` table in an overlay is
-ignored, and every command that loads the overlay says so.
+it; `niwa authority policy` and `niwa apply` warn about it. An overlay may
+add roles under its own `[authority.roles]` table, but it can't change a base
+role: an overlay role with a base role's name is ignored whole, with a
+warning. An overlay role's authorities still answer to the grant ceiling, and
+its command entries lift only when the base config's `role_liftable` list
+names them (see the gate guide's
+[overlay roles](gate-policy.md#overlay-roles-and-role_liftable)).
 
 Declaring an overlay `ceiling` opts every workspace the overlay applies to
 into grant gating, even one whose base config has no ceiling. Sessions
@@ -907,8 +911,8 @@ is malformed refuses the dispatch rather than recording an empty parent.
 ## Placing the caller
 
 Some niwa commands record who did something, or let only a person do it:
-`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire` and
-`niwa observe arm`. Each places its caller with the walk and the caller key
+`niwa mode set`, `niwa wait set` and `niwa wait clear`, `niwa retire`,
+`niwa stop` and `niwa observe arm`. Each places its caller with the walk and the caller key
 from [Who is calling](#who-is-calling), plus one more fact: whether the
 process has a controlling terminal (on Linux `/proc/self/stat`'s `tty_nr`,
 on macOS `e_tdev` from `sysctl`, names a device, and `/dev/tty` opens).
@@ -919,6 +923,7 @@ walk and the key directly, as above.
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
+| identified agent, by session record | `niwa retire` and `niwa stop` only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -942,9 +947,10 @@ What each placement may do:
   subtree refuses with `session-context`, and releasing what a person asked
   for refuses with `person-set`.
 - An unidentified agent acts on nothing and is refused with
-  `unbound-session`. That covers a session dispatched before caller keys
-  existed, an interactive chat at the workspace root and a Codex worker after
-  a resume. Dispatching the session again gives it a key.
+  `unbound-session`. That covers an interactive chat at the workspace root
+  and a Codex worker after a resume, and, outside `niwa retire` and
+  `niwa stop`, a session dispatched before caller keys existed. Dispatching
+  the session again gives it a key.
 - An unknown caller acts on nothing and is refused with `caller-unplaced`.
 
 `niwa wait set` is the exception: adding a hold is the safe direction, so it
@@ -967,6 +973,93 @@ runs into:
 **A person's own script over ssh.** A person who runs one of these commands
 from their own script over ssh can add `-t` to that ssh command so the script
 has a terminal.
+
+### Sessions dispatched before caller keys
+
+A manager dispatched before niwa minted caller keys carries none, so the key
+can't identify it. `niwa stop`, `niwa cleanup` and `niwa retire` still let it
+act on its own workers, matched against what its dispatch already recorded:
+
+1. niwa walks up its own ancestors, with the walk's pid-reuse checks, to the
+   nearest `claude` process. That's the session that ran the command. Every
+   process on the way, the `claude` process included, must have environment
+   variable names niwa can read and none named `NIWA_CALLER_KEY`. That check
+   is best-effort: it catches a key an ancestor still carries, but in a
+   background session the key reaches each command through the settings
+   document's environment and need not be in any ancestor's, so a command
+   run with the key unset (`env -u NIWA_CALLER_KEY niwa ...`) can pass the
+   walk. What keeps a keyed session from being placed by a record is step
+   3: a mapping that holds a key hash never matches. niwa's parent must be
+   the same at the end of the walk as at the start.
+2. It reads Claude Code's record for that process,
+   `~/.claude/sessions/<pid>.json`, where `~` is the account's home as the
+   system's user database gives it. `HOME` and `CLAUDE_CONFIG_DIR` in niwa's
+   own environment are the caller's to set, so they never choose the
+   directory: when either names anywhere other than that home and its
+   `.claude`, no record is read at all. The `.claude` and `sessions`
+   directories are each opened without following a symlink and must be
+   directories the user owns. The record must be a regular file owned by the
+   user and at most 64 KiB, opened without following a symlink. A `pid`
+   field, when it has one, must name that process. Its `sessionId` is the
+   candidate.
+3. Exactly one session mapping must hold that session id. It must have
+   origin `dispatch`, a dispatch id and no caller key hash. The launch record
+   of that dispatch must name the same session.
+
+When all three hold, the caller is that session and acts on its dispatch
+subtree as any identified agent does. The attribution's evidence reads
+`Claude Code session record of process <pid>`. When any fails, the caller
+stays an unidentified agent. A session whose mapping holds a key hash is
+never placed this way: only its key identifies it.
+
+Some managers fall outside the match and stay unidentified:
+
+- A manager that ran `/clear` runs under a new session id that no mapping
+  holds.
+- A Claude Code that keeps its configuration outside `~/.claude` has its
+  records somewhere niwa won't look.
+- On Linux, an account the system's user database can't answer for has no
+  home niwa reads. niwa is built without cgo, so that means an account
+  outside `/etc/passwd`, such as one from LDAP.
+
+A person runs the stop or retire for these.
+
+Placing the manager is half of it; its workers must also be in its subtree.
+A worker such a manager dispatches from the workspace root has no verified
+parent link in its lineage entry, since no key identified the manager, so
+`niwa dispatch` places its caller the same way and, when the record places a
+keyless manager, keeps that manager's dispatch id in the worker's launch
+record (`record_parent_dispatch`). The subtree follows that link only when
+the worker's lineage entry names no other parent dispatch and the manager's
+mapping holds no key hash, so it never reaches a keyed session's workers and
+never overrides a parent the lineage names. It doesn't change the lineage
+entry, the worker's authority or the cap on what it may be granted.
+
+A worker such a manager dispatched from the root before `niwa dispatch`
+kept that link has no record of who dispatched it, so no session's subtree
+holds it. niwa doesn't match such a worker to its dispatcher by the process
+id an older launch record names: a process id can be reused after a restart,
+so a match proves nothing. The refusal says niwa holds no verified record of
+which session dispatched it and never matches a dispatcher by process id,
+and sends the command to a person, since the session refused may be the one
+that dispatched it. It says the same for a worker whose only
+link is one its dispatcher claimed (`handed`, `mapped` or `unverified`). A
+worker that does have a verified dispatcher, outside the caller's subtree,
+is refused with "the session that dispatched it, or a person" as who runs
+the command.
+
+The record is a file the same user can write, as is every store niwa keeps.
+An agent that rewrites `~/.claude/sessions`, or plants a record there for a
+`claude` process it starts, can claim any keyless dispatched session in the
+workspace and act on that session's subtree. A record written anywhere else
+is never read, but the gate's protected paths (see
+[gate-policy.md](gate-policy.md)) don't cover `~/.claude/sessions` either,
+so nothing but the same-user limit below stands between an agent and that
+directory. The other commands that place their caller don't read the
+record for that reason. The match is there so a manager started before
+caller keys can stop, clean up and retire its own workers without being
+dispatched again. It isn't a boundary against a same-user process set on
+getting past it (see [What placement leaves open](#what-placement-leaves-open)).
 
 ### What placement leaves open
 
@@ -1009,9 +1102,13 @@ The rest are open by the same user too:
   to](ephemeral-session-instances.md#what-to-deny-the-agent-writes-to) is
   the defence, and it sits outside niwa. Running a modified niwa is the same
   class.
-- **Commands that check no caller**: `niwa stop`, `niwa retask` and
-  `niwa resume` don't place their caller, so any session can stop, wake or
-  resume any other it can name.
+- **Commands that check no caller**: `niwa retask` and `niwa resume` don't
+  place their caller, so any session can wake or resume any other it can
+  name.
+- **A Claude Code session record**: `niwa retire` and `niwa stop` place a
+  session dispatched before caller keys through the record Claude Code keeps
+  for its process, which the same user can write. See [Sessions dispatched
+  before caller keys](#sessions-dispatched-before-caller-keys).
 
 The [resumed-turn hook](program-results.md#the-resumed-turn-hook), which
 records every resume so the turn it carries reads as unattributed rather
@@ -2171,11 +2268,24 @@ wins wherever the two differ.
 
 | Agent | At launch | In a `niwa resume` or `niwa retask` wake prompt | After a resume, clear or compact |
 |-------|-----------|-------------------------------------------------|----------------------------------|
-| Claude | at the top of the launch prompt | never | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)) |
+| Claude | at the top of the launch prompt | a `niwa retask` wake: ahead of the task, rendered again, with no read-back line. A `niwa resume` wake: never | from `niwa instance context`, the instance root's SessionStart hook (see [Re-delivery after a resume, clear or compact](#re-delivery-after-a-resume-clear-or-compact)) |
 | Codex | at the top of the launch prompt, followed by the read-back line | ahead of the wake's prompt, rendered again, with the read-back line; a wake that sends no prompt adds no turn and carries nothing | nothing: Codex has no session-start hook to hand it back |
 
-A Claude wake prompt carries no block because the hook delivers one when the
-resumed session starts, and two copies would be one too many. A Codex
+A `niwa resume` wake prompt to a Claude worker carries no block because the
+hook delivers one when the resumed session starts, and two copies would be
+one too many. A `niwa retask` wake is different: Claude Code fires no
+SessionStart hook when `claude --bg --resume` wakes a stopped background
+session (seen on Claude Code 2.1.351), so the hook never runs and the woken
+session would get no block and no `Parent:` line. The retask wake puts the
+block ahead of the task instead, rendered from the current check answer the
+way the hook renders it, followed by a blank line and the task byte for byte.
+A session the check answers `not-dispatched` for gets the task alone, and one
+it answers `record-unusable` for gets the block that says the grant couldn't
+be read. When the block and the task together wouldn't fit in the one
+argument the wake travels in, the task goes alone, and the session's next
+resume, clear or compact gets the block from the hook. How the hook avoids a
+second copy on a Claude Code build that does fire it on that wake is under
+[A retask wake and the hook](#a-retask-wake-and-the-hook). A Codex
 session gets this line after its block instead, since nothing hands the
 block back once its context is compacted:
 
@@ -2437,6 +2547,40 @@ gives a stricter mode than the recorded one it relaunches in that stricter
 mode and says so on stderr. Its block names the mode it relaunches with, the
 downgraded one included, not the mode the record held before.
 
+### A retask wake and the hook
+
+A Claude retask wake carries the block in its prompt because Claude Code
+fires no SessionStart hook on that wake today. A later Claude Code might fire
+the hook's `resume` source on it, and then the session would get the block
+twice. Nothing in the hook's payload tells a retask wake from any other
+resume, and the transcript can't settle it either: the hook runs before the
+wake's prompt is written there. So the wake leaves a marker for the hook.
+
+Just before it sends a prompt that holds the block, the wake writes
+`<session-id>.wake-authority` in the workspace root's
+`.niwa-launch/session-state/`, holding the time it was written, under the
+same lock as the session's other state there. On a `resume` source the hook
+removes that marker before it renders anything. When its own removal
+succeeded and the marker is no older than two minutes, the hook adds no
+block for that resume; otherwise it adds the block as before. So:
+
+- the marker is single-use: the first `resume` after the wake takes it, and
+  every later resume, clear or compact gets the block from the hook;
+- `clear` and `compact` never read it, so a compact right after a wake still
+  gets the block;
+- a marker older than two minutes (a wake that never started its session, or
+  a build that fires no hook) is removed and ignored at the next resume, so
+  it can't silence a later one;
+- a marker that isn't a small regular file, a symbolic link among them, is
+  removed and ignored;
+- `niwa resume` removes the session's marker before it relaunches, and
+  removing a session's state removes it too.
+
+What's left is a narrow window: a person who runs `claude --resume` on the
+session themselves within two minutes of a retask wake that fired no hook
+gets no block on that resume. The retask's prompt already put the block in
+that session's context a moment before, so the session isn't left without it.
+
 ### The record and the agent write deny list
 
 The block, `show` and `check` all read the instance's authority record,
@@ -2491,8 +2635,10 @@ twice, or disagrees with `check`.
    session's SessionStart context holds the block exactly once, and the
    resume prompt itself holds none.
 7. Retask: run `niwa retask <target> "Reply with the word ready again."`. The
-   woken session's context holds the block exactly once, and the retask
-   prompt holds none.
+   woken session's context holds the block exactly once: at the top of the
+   retask prompt, ahead of the task after a blank line, and not again in a
+   SessionStart context for the wake. Record whether the wake fired a
+   SessionStart hook at all.
 8. Resume under a new session id: if step 6 printed a session id other than
    the one from step 2, check that the resumed session's first SessionStart
    context holds the block and not the layout alone. The hook ties a new id
@@ -2677,8 +2823,9 @@ reaches every running session dispatched under the role without a
 re-dispatch. `reason` is accepted only in a role table. Under
 `[authority.root]` or in an overlay's `[authority]` it's still an unknown key,
 with the same message as before. A misspelt key inside a role table is
-refused too, and its message now lists `authorities, reason` as the accepted
-values.
+refused too, and its message lists `authorities, commands, reason` as the
+accepted values (`commands` is described in the gate policy guide, under role
+commands).
 
 A niwa older than the one that added the key refuses a workspace config that
 holds it, with `invalid [authority.roles.<name>] key "reason"; accepted
