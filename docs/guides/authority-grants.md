@@ -1097,8 +1097,11 @@ mapping holds no key hash, so it never reaches a keyed session's workers and
 never overrides a parent the lineage names. An entry an older dispatch
 wrote with a `mapped` link naming the manager's own dispatch names no other
 parent, so the record's link is followed beside it. The link holds after
-the worker ends, since its lineage entry and launch record stay, so the
-sessions it dispatched stay in the manager's subtree. It doesn't change the lineage
+the worker ends, so the sessions it dispatched stay in the manager's
+subtree, but only while its launch record does: its lineage entry stays,
+and the record stays until a reap's sweep of the launch store removes it,
+once Claude Code has deleted the worker's transcript. From then on those
+sessions are in no subtree and a person removes them. It doesn't change the lineage
 entry, the worker's authority or the cap on what it may be granted.
 
 A worker such a manager dispatched from the root before `niwa dispatch`

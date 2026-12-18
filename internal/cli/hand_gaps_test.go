@@ -71,7 +71,7 @@ func TestDestroyRefusalEndsWithTheForceLineOnlyAtATerminal(t *testing.T) {
 // session that dispatched the worker, or a person, runs, at a terminal or
 // not: a dispatched session reading it has no
 // terminal, and runs that step itself or hands it on.
-func TestCleanupRefusalEndsWithTheDiscardLineItsDispatcherOrAPersonRuns(t *testing.T) {
+func TestCleanupRefusalEndsWithTheDiscardLineASessionAboveOrAPersonRuns(t *testing.T) {
 	for _, tty := range []bool{true, false} {
 		f := newCleanupFixture(t)
 		f.seed(t, tgtAlpha)
