@@ -2,6 +2,7 @@ package callerplace
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/linksource"
@@ -16,6 +17,18 @@ import (
 // when niwa verified it: source keyed or observed. A link the dispatcher
 // only claimed (handed, mapped, unverified), and a lineage entry that is
 // missing, unreadable or of a later version, is never followed.
+//
+// One more link is followed: the one a launch record keeps when niwa placed
+// the dispatching caller by its Claude Code session record
+// (LaunchRecord.RecordParentDispatch). That caller is a manager dispatched
+// before caller keys, which niwa stop, cleanup and retire already place by
+// the same record, while its workers' lineage entries say stripped or none.
+// It is followed only for a worker whose lineage entry is readable and names
+// no other parent dispatch, and only to a session whose mapping is
+// dispatch-written and holds no caller key hash: a keyed session is placed by
+// its key alone, so a record never links one. The trust limit is the
+// session record's (see PlaceWithSessionRecord): a process running as the
+// same user can write either file.
 
 // Links is the verified parent-dispatch relation among one workspace's
 // dispatched sessions, read once.
@@ -27,6 +40,9 @@ type Links struct {
 	// named is each session id's sessions by the parent_session_id their
 	// mappings claim, verified or not. Only NamedChildren reads it.
 	named map[string][]string
+	// linked is each session a followed link places under a dispatcher.
+	// HasDispatcher reads it.
+	linked map[string]bool
 }
 
 // followedSource reports whether a parent link with this source is followed.
@@ -42,7 +58,14 @@ func ReadLinks(root string) (Links, error) {
 	if err != nil {
 		return Links{}, err
 	}
-	l := Links{dispatchOf: map[string]string{}, children: map[string][]string{}, named: map[string][]string{}}
+	l := Links{dispatchOf: map[string]string{}, children: map[string][]string{}, named: map[string][]string{}, linked: map[string]bool{}}
+	// keyless is each dispatch id a dispatch-written mapping with no caller
+	// key hash names: the only sessions a launch record's link may name.
+	keyless := map[string]bool{}
+	// unlinked is each mapping whose lineage entry is readable and names no
+	// parent dispatch, in mapping order: the only workers a launch record's
+	// link may place.
+	var unlinked []workspace.SessionMapping
 	for _, m := range mappings {
 		// Mapping files are writable by any process of the same user, so each
 		// id is checked before it is used.
@@ -56,17 +79,46 @@ func ReadLinks(root string) (Links, error) {
 			continue
 		}
 		l.dispatchOf[m.SessionID] = m.DispatchID
+		if m.Origin == workspace.MappingOriginDispatch && m.CallerKeySHA256 == "" {
+			keyless[m.DispatchID] = true
+		}
 		stored, found, err := workspace.ReadLineageEntry(root, m.DispatchID)
 		if err != nil || !found || stored.Parsed.LaterVersion {
 			continue
 		}
 		parent := stored.Parsed.Entry.ParentDispatch
+		if parent.ID == "" {
+			unlinked = append(unlinked, m)
+			continue
+		}
 		if !followedSource(parent.Source) || !authority.ValidDispatchID(parent.ID) || parent.ID == m.DispatchID {
 			continue
 		}
 		l.children[parent.ID] = append(l.children[parent.ID], m.SessionID)
+		l.linked[m.SessionID] = true
+	}
+	for _, m := range unlinked {
+		rec, err := workspace.ReadLaunchRecordChecked(root, m.DispatchID)
+		if err != nil {
+			continue
+		}
+		p := rec.RecordParentDispatch
+		if p == "" || p == m.DispatchID || !keyless[p] || rec.Attribution == nil ||
+			!strings.HasPrefix(rec.Attribution.Evidence, EvidenceSessionRecordPrefix) {
+			continue
+		}
+		l.children[p] = append(l.children[p], m.SessionID)
+		l.linked[m.SessionID] = true
 	}
 	return l, nil
+}
+
+// HasDispatcher reports whether a followed link places session under the
+// session that dispatched it. A session with none (one a person started, or
+// one dispatched before niwa recorded a keyless dispatcher) is in no
+// session's subtree but its own.
+func (l Links) HasDispatcher(session string) bool {
+	return l.linked[session]
 }
 
 // Children is the sessions session dispatched directly, through a followed

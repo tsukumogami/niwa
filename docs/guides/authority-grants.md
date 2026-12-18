@@ -887,6 +887,27 @@ Some managers fall outside the match and stay unidentified:
 
 A person runs the stop or retire for these.
 
+Placing the manager is half of it; its workers must also be in its subtree.
+A worker such a manager dispatches from the workspace root has no verified
+parent link in its lineage entry, since no key identified the manager, so
+`niwa dispatch` places its caller the same way and, when the record places a
+keyless manager, keeps that manager's dispatch id in the worker's launch
+record (`record_parent_dispatch`). The subtree follows that link only when
+the worker's lineage entry names no other parent dispatch and the manager's
+mapping holds no key hash, so it never reaches a keyed session's workers and
+never overrides a parent the lineage names. It doesn't change the lineage
+entry, the worker's authority or the cap on what it may be granted.
+
+A worker such a manager dispatched from the root before `niwa dispatch`
+kept that link has no record of who dispatched it, so no session's subtree
+holds it. The refusal says niwa holds no verified record of which session
+dispatched it and sends the command to a person, since the session refused
+may be the one that dispatched it. It says the same for a worker whose only
+link is one its dispatcher claimed (`handed`, `mapped` or `unverified`). A
+worker that does have a verified dispatcher, outside the caller's subtree,
+is refused with "the session that dispatched it, or a person" as who runs
+the command.
+
 The record is a file the same user can write, as is every store niwa keeps.
 An agent that rewrites `~/.claude/sessions`, or plants a record there for a
 `claude` process it starts, can claim any keyless dispatched session in the
