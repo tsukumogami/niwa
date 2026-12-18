@@ -471,6 +471,31 @@ parent](#sessions-with-no-parent-the-root-share)), and with no
 dispatch keeps the workspace level and is refused only past the ceiling. The
 two caps never both apply to one dispatch.
 
+Roles are capped by name, beside the grant. A dispatched session can give a
+worker only roles its own record holds, whatever the role grants: a role with
+`authorities = []` that only carries `commands` is refused all the same,
+since its commands lift ask rules. A dispatcher whose record is missing or
+can't be used, a calling session that can't be identified, and a session
+`niwa authority change` has withheld any authority from hold no role to hand
+on (the gate gives that last one no role commands either). With two
+dispatchers, the child may take only roles both hold. The check runs at the
+same points as the grant, before anything is created, and every such line
+contains `is wider than the dispatcher's roles:`:
+
+```text
+niwa: error: role upkeep is wider than the dispatcher's roles: the dispatcher holds roles triage (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7)
+niwa: error: role upkeep is wider than the dispatcher's roles: the dispatcher holds no role (dispatch 3c803591-4c01-486f-a927-f96ec399d6a7)
+```
+
+A role declared in the overlay is checked the same way. A dispatch with no
+dispatcher, such as a person's own from a terminal at the workspace root or
+from inside an instance no dispatch made, may name any declared role; an
+undeclared one is still refused as undeclared. Nothing adds a role once the
+record is written: `niwa retask`, `niwa resume` and `niwa authority change`
+take no `--role`, and the record and its copy under the workspace root's
+`.niwa-lineage-authority/`, which a resume or reset restores, are both
+gate-write (see the protected paths in `gate-policy.md`).
+
 `--parent-from` only chooses which instance is the dispatcher; it never adds
 to what may be passed on. Run from outside every instance by a session whose
 own mapping names a dispatch, it's capped by both the named instance and that

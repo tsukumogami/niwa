@@ -430,8 +430,11 @@ instance is missed:
   cache under `~/.claude/plugins/`;
 - every `.niwa/` directory under the workspace root, except the checkouts
   under `.niwa/worktrees/` and the briefs under `.niwa/dispatch-briefs/`,
-  every `.niwa-launch/` directory, `~/.niwa/` (the verdict log included) and
-  `~/.config/niwa/`;
+  every `.niwa-launch/` directory, every `.niwa-lineage-authority/`
+  directory (where the workspace root keeps the copy of each dispatch's
+  launch record that `niwa resume` and `niwa reset` restore, so a session
+  can't add a role to the record a restore puts back), `~/.niwa/` (the
+  verdict log included) and `~/.config/niwa/`;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in

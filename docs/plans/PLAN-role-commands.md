@@ -19,7 +19,7 @@ step_count: 6
 
 Active
 
-Steps 1, 2 and 3 have landed and step 4 is detailed; steps 5 and 6 are outlines still to be detailed.
+Steps 1, 2 and 3 have landed and step 4 is implemented on its branch; steps 5 and 6 are outlines still to be detailed.
 
 ## Scope Summary
 
@@ -122,16 +122,16 @@ User-facing guide changes ride with the step whose behaviour they describe.
 **Goal**: A dispatched session can give a worker only roles it holds itself. `niwa dispatch --role` from a dispatched session is checked against the dispatcher's own launch record, before anything is provisioned, and refused with a line naming each role it doesn't hold; the person running niwa at the root, with no dispatcher, may still hand out any declared role. Once written, a launch record's roles can't grow: no later command adds one, and the record's copy at the workspace root, which resume and reset restore from, is under gate-write like the instance record.
 
 **Acceptance Criteria**:
-- [ ] `niwa dispatch --role X` from inside an instance whose launch record holds no role, or holds only role `Y`, is refused with a line naming `X` and the roles the dispatcher holds (`none` when it holds none) and its dispatch, and the dispatch provisions nothing: no instance directory, no record and no authority line
-- [ ] The same dispatch from an instance whose record holds `X` succeeds and records `X` in the child's launch record; `--role X --role Y` from a dispatcher holding only `X` is refused naming `Y` alone
-- [ ] A dispatcher whose record is missing or can't be used, and a calling session niwa can't identify, hold no role, so every `--role` is refused
-- [ ] A dispatcher whose record `niwa authority change` has withheld any authority from holds no role to hand on, matching the gate, which gives such a session no role commands
-- [ ] When both the instance's record and the calling session's dispatch cap a dispatch, the child may take only roles both hold
-- [ ] With no dispatcher (a plain terminal at the workspace root, or an instance no dispatch made), `--role` takes any declared role as before, and an undeclared role is still refused as undeclared
-- [ ] A role an overlay declares follows the same rule: refused from a dispatcher that doesn't hold it, allowed from one that does and from the root
-- [ ] `niwa retask`, `niwa resume` and `niwa authority change` take no `--role` flag, and `niwa authority change --add` leaves the record's roles as dispatched
-- [ ] A write to the workspace root's `.niwa-lineage-authority/` record copies, by the Write tool or a shell redirect, and renaming or removing that directory, is gate-write, so a session can't add a role to the copy a resume or reset restores
-- [ ] `docs/guides/authority-grants.md` states that a dispatched session hands out only roles it holds and shows the refusal, and `docs/guides/gate-policy.md` lists the record copies among the protected paths
+- [x] `niwa dispatch --role X` from inside an instance whose launch record holds no role, or holds only role `Y`, is refused with a line naming `X` and the roles the dispatcher holds (`holds no role` when it holds none) and its dispatch, and the dispatch provisions nothing: no instance directory, no record and no authority line
+- [x] The same dispatch from an instance whose record holds `X` succeeds and records `X` in the child's launch record; `--role X --role Y` from a dispatcher holding only `X` is refused naming `Y` alone
+- [x] A dispatcher whose record is missing or can't be used, and a calling session niwa can't identify, hold no role, so every `--role` is refused
+- [x] A dispatcher whose record `niwa authority change` has withheld any authority from holds no role to hand on, matching the gate, which gives such a session no role commands
+- [x] When both the instance's record and the calling session's dispatch cap a dispatch, the child may take only roles both hold
+- [x] With no dispatcher (a plain terminal at the workspace root, or an instance no dispatch made), `--role` takes any declared role as before, and an undeclared role is still refused as undeclared
+- [x] A role an overlay declares follows the same rule: refused from a dispatcher that doesn't hold it, allowed from one that does and from the root
+- [x] `niwa retask`, `niwa resume` and `niwa authority change` take no `--role` flag, and `niwa authority change --add` leaves the record's roles as dispatched
+- [x] A write to the workspace root's `.niwa-lineage-authority/` record copies, by the Write tool or a shell redirect, and renaming or removing that directory, is gate-write, so a session can't add a role to the copy a resume or reset restores
+- [x] `docs/guides/authority-grants.md` states that a dispatched session hands out only roles it holds and shows the refusal, and `docs/guides/gate-policy.md` lists the record copies among the protected paths
 
 **Check**: Run `go test ./internal/authority/... ./internal/gate/... ./internal/cli/...` and see the role cap tests, the dispatch refusal tests (which assert nothing was provisioned) and the protected-path test for the record copies pass. Then, in a test workspace declaring roles `coordinator` and `upkeep`, dispatch a worker with `--role upkeep` from the root, run `niwa dispatch --role coordinator` from inside that worker's instance and see the refusal naming `coordinator` with nothing created, and run `niwa dispatch --role upkeep` there and see it succeed.
 

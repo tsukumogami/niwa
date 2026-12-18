@@ -736,6 +736,7 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 		cap.RecordDispatch(*parent)
 		cap.WithheldByInstance = cap.WithheldBy != ""
 		cap.RecordMCPServers(*parent)
+		cap.RecordRoles(*parent)
 		return cap
 	}
 	instance := ""
@@ -776,6 +777,7 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 				cap := &authority.DispatcherCap{DispatchID: rec.DispatchID, Held: authority.HeldAuthorities(grants.grant(rec)), Level: authority.CapLevel(rec.Level)}
 				cap.RecordDispatch(rec)
 				cap.RecordMCPServers(rec)
+				cap.RecordRoles(rec)
 				return cap
 			}
 		}
@@ -826,7 +828,24 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 		MayDispatch: session.HeldDispatch() && anchored.HeldDispatch(),
 		WithheldBy:  withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 		WithheldWord: withheld.WithheldWord,
-		MCPServers:   servers, AllMCPServers: allServers}
+		MCPServers:   servers, AllMCPServers: allServers,
+		Roles: narrowerRoles(anchored, session)}
+}
+
+// narrowerRoles is the roles both caps hold: a child may take a role only
+// when both its dispatchers could hand it out.
+func narrowerRoles(anchored, session *authority.DispatcherCap) []string {
+	inAnchored := map[string]bool{}
+	for _, r := range anchored.HeldRoles() {
+		inAnchored[r] = true
+	}
+	var out []string
+	for _, r := range session.HeldRoles() {
+		if inAnchored[r] {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // narrowerMCPServers is the tool servers both caps hold: a cap that caps no

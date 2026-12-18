@@ -186,13 +186,17 @@ var (
 	fWorktrees  = foldKey("worktrees")
 	fBriefs     = foldKey("dispatch-briefs")
 	fNiwaLaunch = foldKey(".niwa-launch")
-	fMCP        = foldKey(".mcp.json")
-	fGit        = foldKey(".git")
-	fHooks      = foldKey("hooks")
-	fConfig     = foldKey("config")
-	fSettings   = foldKey("settings")
-	fJSON       = foldKey(".json")
-	fNiwaBin    = foldKey("niwa")
+	// fRecordCopies is the workspace root's directory of launch record
+	// copies (workspace.AuthorityCopyDirName), which niwa resume and niwa
+	// reset restore into an instance.
+	fRecordCopies = foldKey(".niwa-lineage-authority")
+	fMCP          = foldKey(".mcp.json")
+	fGit          = foldKey(".git")
+	fHooks        = foldKey("hooks")
+	fConfig       = foldKey("config")
+	fSettings     = foldKey("settings")
+	fJSON         = foldKey(".json")
+	fNiwaBin      = foldKey("niwa")
 )
 
 func isClaudeDir(c string) bool {
@@ -211,7 +215,9 @@ func isSettings(c string) bool {
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
-// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every .mcp.json; and a
+// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every
+// .niwa-lineage-authority directory, where the workspace root keeps the
+// launch record copies a resume or reset restores; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -229,7 +235,7 @@ func patternProtected(cs []string) bool {
 			if i == last || !openNiwaDir(cs[i+1]) || i+1 == last {
 				return true
 			}
-		case fNiwaLaunch:
+		case fNiwaLaunch, fRecordCopies:
 			return true
 		case fMCP:
 			if i == last {
@@ -417,7 +423,7 @@ func holdsProtected(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".mcp.json", ".git"} {
+	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".mcp.json", ".git"} {
 		if exists(filepath.Join(dir, n)) {
 			return true
 		}
