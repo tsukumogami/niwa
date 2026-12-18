@@ -331,6 +331,31 @@ func TestGateBindRootDenied(t *testing.T) {
 	}
 }
 
+// TestGateBindRootDeniedWhenThePolicyFails: a [gate] table that can't load
+// still leaves bind-root denied with rule builtin:bind-root, for a
+// dispatched session and one no dispatch started, by the parsed check and by
+// the word check, rather than giving none or a failure document a shim may
+// read as its own verdict.
+func TestGateBindRootDeniedWhenThePolicyFails(t *testing.T) {
+	gateTestEnv(t)
+	w := newShowWorkspace(t, checkPolicy+"\n[gate.operations]\npr-merge = \"bogus\"\n")
+	inst := w.instance(t, "ws-1")
+	lines := []string{"niwa authority bind-root --session x", "x authority BIND-ROOT", "timeout 5 niwa authority bind-root"}
+	for _, session := range []string{showSessionA, showSessionB} {
+		for _, line := range lines {
+			doc := bash(t, inst, session, line, "default")
+			if doc.Verdict != gate.VerdictDeny || doc.Failure != "" || !strings.Contains(doc.Reason, "bind-root") {
+				t.Errorf("%s, %s: doc = %+v, want deny naming bind-root with no failure", session, line, doc)
+			}
+		}
+		for i, res := range explainResults(t, inst, session, lines...) {
+			if res.Verdict != gate.VerdictDeny || res.Rule != gate.RuleBindRoot {
+				t.Errorf("%s, %s = %+v, want deny by %s", session, lines[i], res, gate.RuleBindRoot)
+			}
+		}
+	}
+}
+
 // TestGateRootSessionWrites: a Write-tool write and a shell-redirect write
 // to .niwa/root-session.json are denied by gate-write.
 func TestGateRootSessionWrites(t *testing.T) {
