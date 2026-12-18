@@ -1463,7 +1463,7 @@ Feature: niwa destroy refuses what niwa reap keeps
   # out is named as a command the dispatching session or a person runs, and
   # named the same way at one.
   @hand-removal
-  Scenario: cleanup ends its refusal with the line naming --discard-unpushed as what its dispatcher or a person runs
+  Scenario: cleanup ends its refusal with the line naming --discard-unpushed as what a session above it or a person runs
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -1491,7 +1491,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 1
     And the error output contains "nothing was removed"
     And the last line of the error output contains "niwa cleanup --discard-unpushed"
-    And the last line of the error output contains "the session that dispatched it, or a person"
+    And the last line of the error output contains "a session above it in its dispatch lineage, or a person from a terminal outside any agent session"
     And the dispatch instance still exists
 
   @hand-removal
