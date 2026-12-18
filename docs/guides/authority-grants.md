@@ -674,15 +674,16 @@ The right is as advisory as the rest of the record (see [What the record
 does and doesn't guarantee](#what-the-record-does-and-doesnt-guarantee)).
 The workspace-root copies under `.niwa-lineage-authority/` and the lineage
 store under `.niwa-lineage/` are gate-write paths, so the gate refuses a
-session's tool call that writes either, a holder's included, and they're on
-the agent write deny list too (see [The record and the agent write deny
-list](#the-record-and-the-agent-write-deny-list)), which covers a write the
-gate doesn't see, such as one from inside an interpreter. That's what keeps
-a session from editing a carrier's root copy to widen what its children may
-hold, or editing its own root-copy parent link and lineage entry together
-to attach itself to a carrier and get what the carrier passes on. The deny
-list holds only where a sandbox applies it: a process outside both, such as
-one of the operator's own, can still write those files. And, as above,
+session's tool call that writes either, a holder's included. That's what
+keeps a session from editing a carrier's root copy to widen what its
+children may hold, or editing its own root-copy parent link and lineage
+entry together to attach itself to a carrier and get what the carrier
+passes on. The gate doesn't see a write from inside an interpreter, so both
+directories belong on the agent write deny list too (see [The record and
+the agent write deny list](#the-record-and-the-agent-write-deny-list)).
+niwa doesn't apply that list itself: it holds only where the operator's
+sandbox applies it, and a process outside both, such as one of the
+operator's own, can still write those files. And, as above,
 removing the right doesn't recall an action a child already queued or a
 check it already passed.
 
