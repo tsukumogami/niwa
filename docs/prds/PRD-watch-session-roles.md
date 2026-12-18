@@ -323,8 +323,8 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   none; the row then reads `unavailable` and the next pass finishes the
   replacement: whenever more than one `review` need is open for a review,
   a pass withdraws every one except the one niwa raised most recently
-  (whose digest the staged record holds), and removes their waits, before
-  it does anything else for the review, so one need is always left open. Discarding the review (R22) withdraws its need, so it
+  (whose digest the staged record holds), and removes their waits, in the
+  repair order R37 sets, so one need is always left open. Discarding the review (R22) withdraws its need, so it
   leaves the person's list. Withdrawn means koto no longer lists it in
   `koto decisions open` for the person.
 - **R19. No notification of its own.** niwa sends no notification, sound or
@@ -506,15 +506,15 @@ builds them.
   the host in the same pass that raises the need (R15, R18), right after
   the need. If koto records the need but refuses the wait, the need stays
   open, the row's `review.need` reads `unavailable` with a `need_reason`
-  naming the wait, and each later pass records the missing wait before
-  doing anything else for that review. When niwa
+  naming the wait, and each later pass records the missing wait first, in
+  the repair order below. When niwa
   replaces a need (R18), it raises the new need and records its wait
   before it withdraws the old need and then removes the old need's wait;
   if the new need's wait is refused, the old need isn't withdrawn in that
   pass. A failure part-way therefore leaves the old need with its wait
   open, with or without the new one. If the old need is withdrawn but its
-  wait can't be removed, each later pass removes that wait before doing
-  anything else for the review, and the row's `review.need` reads
+  wait can't be removed, each later pass removes that wait in the repair
+  order below, and the row's `review.need` reads
   `unavailable` with a `need_reason` naming the wait until it's gone. On discard (R22), niwa
   removes the wait only after koto has withdrawn the need; a review kept
   because koto won't withdraw the need keeps its wait as well. Settling the
@@ -522,9 +522,15 @@ builds them.
   signal its wait: niwa removes that wait itself, as above. niwa doesn't remove a
   signalled wait, which stays in koto's record as signalled. The review
   session can't write, change or remove the wait, as R17 says of the need.
-  Apart from a wait whose removal failed and is being retried (above, and
-  in R22), a review with no open need holds no unsignalled wait, so its
-  stop is unarmed; that's the case before its first need is raised, while its need
+  Each pass repairs a review before anything else for it, in this order:
+  first it records a missing wait for the newest open need; only once that
+  wait is held does it withdraw the older open needs and remove their
+  waits (R18); then it retries removing any wait whose need is already
+  withdrawn. If a step fails, the steps after it wait for the next pass,
+  so the newest need never loses its older companion before its own wait
+  is held. Apart from a wait whose removal failed and is being retried
+  (above, and in R22), a review with no open `review` need holds no
+  unsignalled wait for that kind of need, so its stop is unarmed; that's the case before its first need is raised, while its need
   reads `unavailable` with none open, and after its need is settled and
   before a new draft raises another.
 - **R38. Findable by the wake, without being dispatched.** When niwa stages
@@ -864,7 +870,10 @@ same for the needs read, and returns what the test gives it.
   unchanged, the next pass withdraws the old need and removes its wait,
   leaving the new need and its wait open. With a stand-in that refuses the new
   need's wait during a replacement, the old need and its wait are still
-  open after the pass. With a stand-in that withdraws the old need but
+  open after the pass; with the stand-in still refusing the wait, the next
+  pass leaves both needs open and the old need's wait in place; with the
+  real koto back, the next pass records the new need's wait, then
+  withdraws the old need and removes its wait. With a stand-in that withdraws the old need but
   fails its wait's removal, the row reads `unavailable` naming the wait;
   with the real koto back, the next pass removes that wait and the row
   reads `open`. With a stand-in that records the need
