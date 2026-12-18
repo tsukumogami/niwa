@@ -82,15 +82,13 @@ func TestFailedDispatchRule_KeepsAPartialFileAndNamesIt(t *testing.T) {
 	destroyInstanceFunc = realDestroyInstance // installDispatchFakes restores the original
 	claudeListingOnPath(t)
 	const partial = "half of the worker's output\n"
-	inner := provisionInstanceFunc
-	provisionInstanceFunc = func(ctx context.Context, r, cwd, namePrefix, sep string, n int) (provisionResult, error) {
-		res, err := inner(ctx, r, cwd, namePrefix, sep, n)
-		if err == nil {
-			writeTestFile(t, filepath.Join(res.Path, "partial.txt"), partial)
-		}
-		return res, err
+	// The worker writes its output once launched, after provisioning
+	// recorded niwa's own files: a file written during provisioning is
+	// niwa's (issue 1209).
+	dispatchLaunch = func(_ context.Context, req launchRequest) error {
+		writeTestFile(t, filepath.Join(req.InstanceDir, "partial.txt"), partial)
+		return errors.New("launch boom")
 	}
-	dispatchLaunch = func(context.Context, launchRequest) error { return errors.New("launch boom") }
 
 	stdout, stderr, err := runDispatchCmd(t, "do a thing")
 	if err == nil {

@@ -132,6 +132,10 @@ type DecisionLine struct {
 	// mode command has final_say: workspace when its answer decided, niwa
 	// when niwa's own record did. Additive.
 	ModeSource string `json:"mode_source,omitempty"`
+	// Case is the dialog's case by the workspace's needs read (NeedsCase),
+	// only where the workspace configures one and the read was made: never
+	// on a line for a session that read interactive. Additive.
+	Case NeedsCase `json:"case,omitempty"`
 	// Parent, Message, Identities, Owners and Ancestor belong to an idle
 	// worker's line (orphan.go): the parent niwa's lineage names, the name
 	// of the message a would-send would carry, the questions the workspace's

@@ -79,11 +79,11 @@ func TestModeAnswerCantTellLeavesTheSession(t *testing.T) {
 		name, script, reason, detail string
 		budget                       time.Duration
 	}{
-		{"non-zero exit", "cat >/dev/null\necho 'koto: no anchor' >&2\nexit 3\n", "mode-answer-failed", "koto: no anchor", 0},
+		{"non-zero exit", "cat >/dev/null\necho 'koto: no anchor' >&2\nexit 3\n", "answer-failed", "koto: no anchor", 0},
 		{"unparseable", "cat >/dev/null\necho 'not json'\n", "answer-unreadable", "the answer is not a JSON object", 0},
 		{"bad holder", modeAnswerScript(`"answer":"interactive","basis":"lease","holder":"two words"`), "answer-unreadable", "a mode answer's basis or holder", 0},
-		{"undecided", modeAnswerScript(`"answer":"undecided"`), "mode-answer-undecided", "", 0},
-		{"past the budget", modeAnswerScript(`"answer":"auto"`), "mode-answer-timeout", detailBudgetSpent, time.Millisecond},
+		{"undecided", modeAnswerScript(`"answer":"undecided"`), "answer-undecided", "", 0},
+		{"past the budget", modeAnswerScript(`"answer":"auto"`), "answer-timeout", detailBudgetSpent, time.Millisecond},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -129,7 +129,7 @@ func TestActModeRefusesWhenTheCommandCantAnswer(t *testing.T) {
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
 	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
 	var hr *retaskHookRefusal
-	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyModeAnswerFailed) || !hr.Answer || hr.Question != observe.QuestionMode || hr.Command != cmd {
+	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyAnswerFailed) || !hr.Answer || hr.Question != observe.QuestionMode || hr.Command != cmd {
 		t.Fatalf("refusal %+v (%v)", hr, err)
 	}
 
@@ -494,10 +494,10 @@ func TestModeAnswerFinalSayOverridesAnAgentSetRecord(t *testing.T) {
 	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=interactive]", "basis": "activity", "mode_source": "workspace"})
 }
 
-// Without final_say a mode command that fails or runs past its time leaves
-// the session with the answer gate's failure words, exactly as before the
-// key existed: nothing acts and the dialog stays standing.
-func TestModeAnswerFailureWithoutFinalSayLeavesTheSession(t *testing.T) {
+// Without final_say a mode command that fails or runs past its time records
+// the answer gate's failure words as a can't tell: nothing acts, no attempt
+// is counted and the dialog stays standing.
+func TestModeAnswerFailureWithoutFinalSayCantTell(t *testing.T) {
 	cases := []struct {
 		name, script, reason string
 		budget               time.Duration
@@ -516,7 +516,7 @@ func TestModeAnswerFailureWithoutFinalSayLeavesTheSession(t *testing.T) {
 			cmd := f.script(t, "mode.sh", c.script)
 			f.writeConfig(t, answersTable("mode", cmd))
 			before := f.state(t)
-			wantLine(t, f.pass(t), map[string]any{"session": answerTestSession, "decision": "leave", "reason": c.reason, "question": "mode", "command": cmd, "attempts": 0})
+			wantLine(t, f.pass(t), map[string]any{"session": answerTestSession, "decision": "cant-tell", "reason": c.reason, "question": "mode", "command": cmd, "attempts": 0})
 			st := f.state(t)
 			if st.Class != before.Class || !st.FirstSeen.Equal(before.FirstSeen) || st.Attempts != 0 || !st.InFlight.IsZero() {
 				t.Errorf("the dialog's kept state moved: %+v", st)

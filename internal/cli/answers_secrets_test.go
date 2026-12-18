@@ -50,7 +50,7 @@ exit 1
 	f.writeConfig(t, answersTable("leave_standing", cmd, `secrets = ["STORE_ACCESS_KEY", "STORE_SECRET_KEY"]`)+answerSecretDecls)
 
 	line := f.pass(t)
-	wantLine(t, line, map[string]any{"decision": "leave", "reason": "answer-failed", "question": "leave-standing", "command": cmd})
+	wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "answer-failed", "question": "leave-standing", "command": cmd})
 	if d, _ := line["detail"].(string); d != "store refused key ***" {
 		t.Errorf("detail %q, want the value redacted", d)
 	}

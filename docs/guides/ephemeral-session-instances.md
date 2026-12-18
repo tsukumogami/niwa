@@ -360,19 +360,23 @@ session mapping, and removes a mapped instance only when all three hold:
 - its session is **deleted** by the liveness rule, and
 - the removal rule finds nothing in the unit that exists nowhere else.
 
-Files niwa wrote into the instance don't count as work. That includes the
+Files niwa wrote into the instance don't count as work. That includes every
+file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
-root while niwa provisions it. Right after `niwa dispatch` or the
-session-start hook provisions an instance, before anything else writes there
-and before a session works in it, niwa records the file in the instance's
-managed files with the hash of its bytes. The rule passes the file only while
-it still holds those bytes, so a copy a session changed, or a link put in its
-place, keeps the instance like any other file the session wrote. The same
-record lets a failed dispatch's rollback remove an instance that holds
-nothing else. A later `niwa apply` in the instance keeps the record while the
-file still holds those bytes and never deletes the file; once the file has
-changed, the record goes and the rule keeps the instance on it. If niwa
-can't record the file, it warns that the rule will keep the instance on it.
+root, and whatever the workspace's setup scripts write there. Right after
+`niwa dispatch` or the session-start hook provisions an instance, before
+anything else writes there and before a session works in it, niwa records
+each of those files in the instance's managed files with the hash of its
+bytes, its size and its modification time. The rule passes such a file only
+while it still holds those bytes, so a copy a session changed, a file added
+later, or a link put in a file's place keeps the instance like any other
+file the session wrote. The same record lets a failed dispatch's rollback
+remove an instance that holds nothing else. A later `niwa apply` in the
+instance keeps each record while its file still holds those bytes and never
+deletes the file; once a file has changed, its record goes and the rule
+keeps the instance on it. If niwa can't record every file (the record is
+bounded in time and in file count), it warns that the rule will keep the
+instance on any file left unrecorded.
 
 The name+TTL backstop is the one other path: it takes an unmapped instance
 whose name has the dispatch form once it's older than 30 minutes, under the
@@ -2208,7 +2212,7 @@ What retask can't read costs names, not the wake:
 - A failed koto read, or a session koto holds no anchor for, no longer
   matters: retask doesn't look.
 - A hold record that is there but can't be read does refuse, with
-  `held-for-person`: waking a worker that asked not to be woken can't be
+  `hold-unreadable`: waking a worker that asked not to be woken can't be
   undone.
 
 The stop note is label evidence only, and retask never refuses on it.
@@ -2310,8 +2314,9 @@ it:
 
 The refusal after the stop adds that retask stopped the worker and left it
 stopped, and that the next `niwa retask` wakes it once the hold is lifted. A
-hold record that can't be read refuses the same way, naming the record's path
-in place of the reason.
+hold record that can't be read refuses at the same two points with its own
+state word, `hold-unreadable`, naming the record's path in place of the
+reason.
 
 The rest of niwa treats a hold like this:
 
@@ -2369,7 +2374,8 @@ so a script can act on them.
 | `transcript-gone` | The session's transcript is gone. | Nothing to continue; dispatch again. |
 | `job-entry-gone` | Claude Code no longer lists the session. | `niwa resume <target> <prompt>`. |
 | `state-unknown` | The listing and the job state don't agree, or don't read as a state retask acts on. | Check `niwa sessions <target>`. |
-| `held-for-person` | The worker set a hold with `niwa wait set`, or its hold record can't be read; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
+| `held-for-person` | The worker set a hold with `niwa wait set`; the error quotes the reason and its age. | `niwa wait clear --session <session id>` from a terminal, or the worker's own `niwa wait clear` for a hold it set in its own turn, or a person answers in the session itself. |
+| `hold-unreadable` | The worker has a hold record that is there but can't be read, so retask can't tell whether it asked not to be woken; the error names the record's path. | `niwa wait clear --session <session id>` from a terminal, which removes an unreadable hold too. |
 | `busy` | The worker is in the middle of a turn. | Retry once it's idle, or, when the turn is stuck, `niwa retask --interrupt <target> <prompt>`. |
 | `policy-tightened` | The recorded permission mode is looser than the one current policy gives a new dispatch. | Change the policy back, or dispatch again. |
 | `options-drift` | The options Claude Code saved for the job differ from the launch record in the permission mode, settings or plugin directories, carry a flag niwa never launches a worker with, or hold a `--model` retask can't carry into the wake; the error names the flag, never its value. A changed model or session name isn't compared. | Dispatch again. |

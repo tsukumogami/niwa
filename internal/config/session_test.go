@@ -417,6 +417,9 @@ command = "r"
 [session.answers.question_owner]
 command = "q"
 timeout = "8s"
+[session.answers.needs]
+command = "n"
+timeout = "4s"
 `)))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -425,6 +428,14 @@ timeout = "8s"
 		t.Errorf("parsing reported %v", result.Warnings)
 	}
 	a := result.Config.Session.Answers
+	if a.Needs.Command != "n" || a.Needs.TimeoutDuration() != 4*time.Second || !a.Needs.Configured() {
+		t.Errorf("needs = %+v", a.Needs)
+	}
+	// The needs read's answer is a list, not an answer word, so a
+	// workspace with only it configures no dialog command.
+	if (SessionAnswersConfig{Needs: a.Needs}).Any() {
+		t.Error("a needs table alone counts as a dialog command")
+	}
 	if a.Mode.Command != "m" || a.ReasonGone.Command != "r" || a.LeaveStanding.PathValue() != "/opt/engine/bin:/usr/bin" ||
 		a.LeaveStanding.TimeoutDuration() != 3*time.Second || len(a.LeaveStanding.Env) != 1 || a.Mode.PathValue() != DefaultAnswerPath ||
 		a.QuestionOwner.Command != "q" || a.QuestionOwner.TimeoutDuration() != 8*time.Second {
@@ -436,6 +447,8 @@ timeout = "8s"
 		t.Error("a question_owner table alone counts as a dialog command")
 	}
 	for name, body := range map[string]string{
+		"session.answers.needs.comand":          "[session.answers.needs]\ncomand = \"x\"\n",
+		"session.answers.needs.final_say":       "[session.answers.needs]\ncommand = \"x\"\nfinal_say = true\n",
 		"session.answers.leave_standing.comand": "[session.answers.leave_standing]\ncomand = \"x\"\n",
 		"session.answers.leave-standing":        "[session.answers.leave-standing]\ncommand = \"x\"\n",
 		"session.answers.question-owner":        "[session.answers.question-owner]\ncommand = \"x\"\n",

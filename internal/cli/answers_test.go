@@ -341,8 +341,8 @@ func TestAnswerGateFailureWords(t *testing.T) {
 		reason   string
 		detail   string
 	}{
-		{"exit 1", "echo 'engine is down' >&2\nexit 1\n", "", "leave", "answer-failed", "engine is down"},
-		{"exit 1 silent", "exit 3\n", "", "leave", "answer-failed", "exited with status 3"},
+		{"exit 1", "echo 'engine is down' >&2\nexit 1\n", "", "cant-tell", "answer-failed", "engine is down"},
+		{"exit 1 silent", "exit 3\n", "", "cant-tell", "answer-failed", "exited with status 3"},
 		{"garbage", "echo 'not json at all'\n", "", "cant-tell", "answer-unreadable", ""},
 		{"two objects", answerJSON(echo+`,"answer":"go"`) + answerJSON(echo+`,"answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer is more than one JSON value"},
 		{"over 64 KiB", "head -c 66560 /dev/zero | tr '\\0' ' '\n" + answerJSON(echo+`,"answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer is over 64 KiB"},
@@ -352,10 +352,10 @@ func TestAnswerGateFailureWords(t *testing.T) {
 		{"no call echo", answerJSON(`"question":"leave-standing","session_id":"` + answerTestSession + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the call id"},
 		{"another question", answerJSON(`"question":"mode","session_id":"` + answerTestSession + `","call_id":"` + answerTestCall + `","answer":"go"`), "", "cant-tell", "answer-unreadable", "the answer doesn't echo the question"},
 		{"leave with no reason", answerJSON(echo + `,"answer":"leave","reason":" "`), "", "cant-tell", "answer-unreadable", "a leave answer gives no reason"},
-		{"undecided", answerJSON(echo + `,"answer":"undecided"`), "", "leave", "answer-undecided", ""},
-		{"missing program", "", "", "leave", "answer-failed", ""},
-		{"timeout", "sleep 30 &\necho $! > .niwa/answers/child.pid\nsleep 5\n", `timeout = "1s"`, "leave", "answer-timeout", "timed out after 1s"},
-		{"default timeout", "sleep 7\n", "", "leave", "answer-timeout", "timed out after 5s"},
+		{"undecided", answerJSON(echo + `,"answer":"undecided"`), "", "cant-tell", "answer-undecided", ""},
+		{"missing program", "", "", "cant-tell", "answer-failed", ""},
+		{"timeout", "sleep 30 &\necho $! > .niwa/answers/child.pid\nsleep 5\n", `timeout = "1s"`, "cant-tell", "answer-timeout", "timed out after 1s"},
+		{"default timeout", "sleep 7\n", "", "cant-tell", "answer-timeout", "timed out after 5s"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -928,7 +928,7 @@ func TestAnswerGatePassBudget(t *testing.T) {
 		t.Fatalf("first pass asked about %v", got)
 	}
 	wantLine(t, last(answerTestSession), map[string]any{"decision": "leave", "reason": "workspace-held", "detail": "engine says wait"})
-	wantLine(t, last(second), map[string]any{"decision": "leave", "reason": "answer-timeout", "question": "leave-standing", "command": cmd, "detail": "pass budget spent"})
+	wantLine(t, last(second), map[string]any{"decision": "cant-tell", "reason": "answer-timeout", "question": "leave-standing", "command": cmd, "detail": "pass budget spent"})
 	if st, err := observe.ReadUnstickState(f.home, second); err != nil || st.AnswerHold != nil {
 		t.Errorf("a skipped ask recorded a hold: %+v, %v", st.AnswerHold, err)
 	}
@@ -940,7 +940,7 @@ func TestAnswerGatePassBudget(t *testing.T) {
 		t.Fatalf("second pass asked about %v, want the skipped session first", got)
 	}
 	wantLine(t, last(second), map[string]any{"decision": "leave", "reason": "workspace-held", "detail": "engine says wait"})
-	wantLine(t, last(answerTestSession), map[string]any{"decision": "leave", "reason": "answer-timeout", "detail": "pass budget spent"})
+	wantLine(t, last(answerTestSession), map[string]any{"decision": "cant-tell", "reason": "answer-timeout", "detail": "pass budget spent"})
 	// A kept hold survives a pass that couldn't ask about it.
 	if st := f.state(t); st.AnswerHold == nil {
 		t.Error("a budget skip dropped the first session's kept hold")

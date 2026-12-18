@@ -54,31 +54,47 @@ func holdAge(setAt, now time.Time) string {
 	}
 }
 
-// heldPromptAdmissible reports whether a held session may be retasked under
-// AdmitHeldPrompt: the calls its transcript leaves open now, and those the
-// read before the stop found (none yet at the first check), hold no question
-// tool. Open calls that can't be read are not admitted, since a question may
-// be among them.
-func (r *retaskRun) heldPromptAdmissible() bool {
-	now, err := readPendingCallsFunc(r.transcript)
-	if err != nil {
-		return false
-	}
-	for _, calls := range [][]sources.PendingCall{now, r.pending} {
-		for _, c := range calls {
-			if isPersonPromptTool(c.Name) {
-				return false
-			}
-		}
-	}
-	return true
+// holdVerdict is a caller's AdmitHeld verdict on a session that set a
+// readable hold: admit it, or refuse it with a reason word ("" for a plain
+// held-for-person).
+type holdVerdict struct {
+	Admit  bool
+	Reason string
 }
 
-// checkHold refuses held-for-person when the session has a hold, or has a
-// hold record that can't be read. after is true for the check that follows
-// the stop, whose refusal says the session was stopped and is left stopped.
-// A caller that sets AdmitHeldPrompt passes a readable hold when
-// heldPromptAdmissible says no question is open.
+// openCalls is the calls a held session leaves open for AdmitHeld: those its
+// transcript leaves open now, and those the read before the stop found (none
+// yet at the first check).
+func (r *retaskRun) openCalls() ([]sources.PendingCall, error) {
+	now, err := readPendingCallsFunc(r.transcript)
+	if err != nil {
+		return nil, err
+	}
+	return append(now, r.pending...), nil
+}
+
+// admitNoQuestion is the AdmitHeld verdict for a held session on a permission
+// prompt where nothing tells which question blocks: admit it when no open call
+// puts a question to a person, since the hold is for a question and a
+// permission prompt beside it can be declined. Open calls that can't be read
+// are not admitted, since a question may be among them.
+func admitNoQuestion(open []sources.PendingCall, readErr error) holdVerdict {
+	if readErr != nil {
+		return holdVerdict{}
+	}
+	for _, c := range open {
+		if isPersonPromptTool(c.Name) {
+			return holdVerdict{}
+		}
+	}
+	return holdVerdict{Admit: true}
+}
+
+// checkHold refuses held-for-person when the session has a hold, and
+// hold-unreadable when it has a hold record that can't be read. after is true
+// for the check that follows the stop, whose refusal says the session was
+// stopped and is left stopped. A caller that sets AdmitHeld passes a readable
+// hold its verdict admits.
 func (r *retaskRun) checkHold(after bool) (retaskResult, error) {
 	// A session sets its hold under the id it runs under, which for a
 	// session its agent resumed under a new id isn't the recorded one, so
@@ -107,16 +123,13 @@ func (r *retaskRun) checkHoldUnder(holdID string, after bool) (retaskResult, err
 	if after {
 		left = fmt.Sprintf("; retask stopped the session and left it stopped, and niwa retask %s <prompt> wakes it once the hold is lifted", shellToken(r.target))
 	}
-	if err == nil && r.c.AdmitHeldPrompt && r.heldPromptAdmissible() {
-		return r.res, nil
-	}
 	if err != nil {
 		path := filepath.Join(workspace.HoldDir(v.Root), holdID+".json")
-		r.res.State = retaskHeldForPerson
+		r.res.State, r.res.Reason = retaskHoldUnreadable, retaskHoldUnreadable
 		return r.res, &workerRefusal{
 			Verb:   verbRetask,
 			Target: r.target,
-			State:  retaskHeldForPerson,
+			State:  retaskHoldUnreadable,
 			Detail: fmt.Sprintf("the session's hold record %s can't be read (%v), so retask can't tell whether it asked not to be woken. %s%s.",
 				path, err, holdClear(holdID, v.ShortID), left),
 			DocDetail: "the session's hold record can't be read, so retask can't tell whether it asked not to be woken",
@@ -127,6 +140,17 @@ func (r *retaskRun) checkHoldUnder(holdID string, after bool) (retaskResult, err
 	// and cut.
 	reason := strconv.Quote(sanitizeRemovalGateText(hold.Reason, workspace.MaxHoldReasonBytes))
 	setAt := hold.SetAt.UTC().Format(time.RFC3339)
+	if r.c.AdmitHeld != nil {
+		verdict := r.c.AdmitHeld(r.openCalls())
+		if verdict.Admit {
+			return r.res, nil
+		}
+		r.res.Reason = verdict.Reason
+		if verdict.Reason == retaskHoldUnreadable {
+			return r.refuse(retaskHoldUnreadable, "the session set a hold at %s (%s ago): %s, and what its dialog asks couldn't be read, so retask can't tell whether the hold is for it. %s%s.",
+				setAt, holdAge(hold.SetAt, time.Now()), reason, holdClear(holdID, v.ShortID), left)
+		}
+	}
 	return r.refuse(retaskHeldForPerson, "the session set a hold at %s (%s ago): %s. %s%s.",
 		setAt, holdAge(hold.SetAt, time.Now()), reason, holdClear(holdID, v.ShortID), left)
 }

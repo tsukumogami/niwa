@@ -37,6 +37,9 @@ type rollbackUnit struct {
 	// judges with the instance. Empty judges the instance alone and reads no
 	// jobs root.
 	SessionID string
+	// Discarded are the instance-relative paths of files a person asked to
+	// discard with the instance (removal.Unit.Discarded).
+	Discarded []string
 }
 
 // keptByRule asks the removal rule about u before its caller destroys the
@@ -124,6 +127,7 @@ func keptByRule(w io.Writer, workspaceRoot string, u rollbackUnit) bool {
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
 		Sessions:       sessions,
+		Discarded:      u.Discarded,
 	}
 	// A review instance's pull-request clone is judged against the heads
 	// niwa watch recorded for it, never skipped: the pull request's own

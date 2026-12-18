@@ -298,11 +298,11 @@ func TestObserverLeavesASessionWithAnUnattributedTurn(t *testing.T) {
 				t.Errorf("%s after the turn: Decide = %s, %s; want %s, %s", c.after, d, r, c.d, c.reason)
 			}
 		}
-		err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(time.Minute))
+		err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(time.Minute), nil)
 		if hr, ok := err.(*retaskHookRefusal); !ok || hr.Reason != string(observe.WhyUnattributedActive) {
 			t.Errorf("re-read refusal = %v; want unattributed-active", err)
 		}
-		if err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(observe.PersonWindow)); err != nil {
+		if err := observeFactsRefusal(facts, observe.ClassPermissionPrompt, turn.Add(observe.PersonWindow), nil); err != nil {
 			t.Errorf("re-read refusal past the window = %v; want none", err)
 		}
 	})

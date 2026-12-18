@@ -571,6 +571,12 @@ type SessionAnswersConfig struct {
 	// anyone now. It isn't one of the dialog questions, so Any doesn't count
 	// it.
 	QuestionOwner SessionAnswerCommand `toml:"question_owner,omitempty"`
+	// Needs is the needs read: a command that lists a session's open needs,
+	// each with whether it is blocking and the tag a dialog asking it
+	// carries. Where it is configured, its list decides which dialogs stand
+	// in place of niwa's own wait record. Its answer is a list, not an
+	// answer word, so Any doesn't count it.
+	Needs SessionAnswerCommand `toml:"needs,omitempty"`
 }
 
 // SessionAnswerCommand is one question's command. Command runs under sh -c
@@ -922,6 +928,7 @@ func ValidateHookSecrets(cfg *WorkspaceConfig) error {
 		{"session.answers.leave_standing.secrets", cfg.Session.Answers.LeaveStanding.Secrets, cfg.Session.Answers.LeaveStanding.Env},
 		{"session.answers.reason_gone.secrets", cfg.Session.Answers.ReasonGone.Secrets, cfg.Session.Answers.ReasonGone.Env},
 		{"session.answers.question_owner.secrets", cfg.Session.Answers.QuestionOwner.Secrets, cfg.Session.Answers.QuestionOwner.Env},
+		{"session.answers.needs.secrets", cfg.Session.Answers.Needs.Secrets, cfg.Session.Answers.Needs.Env},
 	} {
 		seen := make(map[string]bool, len(list.secrets))
 		for _, name := range list.secrets {
@@ -1053,6 +1060,7 @@ func validateSessionDeclaration(s SessionConfig) error {
 		{"leave_standing", s.Answers.LeaveStanding},
 		{"reason_gone", s.Answers.ReasonGone},
 		{"question_owner", s.Answers.QuestionOwner},
+		{"needs", s.Answers.Needs},
 	} {
 		field := "session.answers." + q.key
 		if err := checkList(field+".env", q.cmd.Env); err != nil {

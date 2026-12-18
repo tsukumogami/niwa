@@ -260,6 +260,12 @@ const (
 	// Claude Code writes the model a session resolved at startup into its own
 	// saved options, so a wake can come back on a model nobody launched it on.
 	retaskWokeWithDrift = "woke-with-drift"
+	// retaskHoldUnreadable is a session whose hold record is there but
+	// can't be read, or, for a caller whose AdmitHeld checks a held
+	// session's dialog, one whose needs or open calls couldn't be read for
+	// it: retask can't tell whether it asked not to be woken, and nothing is
+	// stopped or woken.
+	retaskHoldUnreadable = "hold-unreadable"
 )
 
 // retaskStateWords is the table of state words, in the order the guide lists
@@ -274,6 +280,7 @@ var retaskStateWords = []string{
 	retaskJobEntryGone,
 	retaskStateUnknown,
 	retaskHeldForPerson,
+	retaskHoldUnreadable,
 	retaskBusy,
 	retaskPolicyTightened,
 	retaskOptionsDrift,
@@ -501,13 +508,15 @@ type retaskCaller struct {
 	// the turn is stopped and the worker woken in place. Without it a busy
 	// worker refuses. Watch and the observer never set it.
 	Interrupt bool
-	// AdmitHeldPrompt lets a session that set a readable hold be retasked
-	// when no call left open, read before the stop and again after it, puts
-	// a question to a person: the hold is for a question, and a permission
-	// prompt beside it can be declined. A question tool among the open
-	// calls, open calls that can't be read, or a hold that can't be read
-	// still refuse held-for-person. Only the observer sets it.
-	AdmitHeldPrompt bool
+	// AdmitHeld decides whether a session that set a readable hold may be
+	// retasked anyway, given the calls left open, read before the stop and
+	// again after it (readErr non-nil when they couldn't be read). Its
+	// verdict admits the session, or refuses it with a reason word, which
+	// the result's Reason carries: hold-unreadable refuses with that state
+	// word, any other with held-for-person. A hold that can't be read
+	// refuses hold-unreadable before it is asked. Nil refuses every readable
+	// hold, as the CLI and watch do. Only the observer sets it.
+	AdmitHeld func(open []sources.PendingCall, readErr error) holdVerdict
 	// PreStop runs after classification and before the stop. For watch it
 	// runs in place of the CLI's saved-options and policy checks; for the
 	// observer it runs after them.
@@ -564,6 +573,10 @@ const (
 type retaskResult struct {
 	Outcome retaskOutcome
 	State   string // the stable state word; empty when delivered
+	// Reason is the reason word of a hold refusal: an AdmitHeld verdict's
+	// reason, or hold-unreadable for a hold record that can't be read.
+	// Empty otherwise.
+	Reason  string
 	Stopped bool   // the core stopped a live worker before the outcome
 	CopyID  string // the copy's short id, set when a copy was found
 	// OpenAsk is whether the worker's job state carried a question it put
