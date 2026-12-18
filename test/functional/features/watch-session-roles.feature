@@ -33,8 +33,8 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
       """
     And a fake claude for dispatch that mints a new session per launch
     And a fake GitHub requests my review on "acme/widget" PRs:
-      | number | created_at           | draft | title          |
-      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+      | number | created_at           | draft | title                                         |
+      | 7      | 2026-12-01T09:00:00Z | false | \x1b[31mFix\u200b the\u202e \x07widget\x1b[0m |
     When I run "niwa watch --once" from the workspace root
     Then the exit code is 0
     And the output contains "staged review for acme/widget#7"

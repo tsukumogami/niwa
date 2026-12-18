@@ -170,7 +170,14 @@ func aFakeGitHubRequestsMyReviewOn(ctx context.Context, ownerRepo string, table 
 		}
 		pr := reviewFakePR{Number: n, CreatedAt: row.Cells[col["created_at"]].Value, Draft: draft}
 		if i, ok := col["title"]; ok {
-			pr.Title = row.Cells[i].Value
+			// The cell is a Go string body, so a scenario can serve control
+			// characters, escape sequences and invisible marks as \x1b,
+			// \u200b and the like.
+			title, err := strconv.Unquote(`"` + row.Cells[i].Value + `"`)
+			if err != nil {
+				return ctx, fmt.Errorf("PR title %q: %w", row.Cells[i].Value, err)
+			}
+			pr.Title = title
 		}
 		prs = append(prs, pr)
 	}
