@@ -111,7 +111,23 @@ Walking skeleton. Step 1 runs one real case end to end: a person dispatches a co
 
 ### Step 5: passed authorities behave right one level further down and across two dispatchers
 
-a grandchild given merge-pr onward holds it as pass-on:lineage and loses it when the right goes, a dispatcher that holds plus one that passes together allow it, and the carrier may add merge-pr to a running child.
+**Goal**: An authority passed on keeps the rules one level below the worker that received it, and across sessions with more than one dispatcher. A worker that holds `merge-pr` through its carrier's right can dispatch a grandchild with `--grant merge-pr`; the grandchild holds it with a `pass-on:lineage` source and stops holding it on its next read once the carrier's workspace-root copy loses the right, with nothing written to the worker or the grandchild. A session whose dispatchers are one that holds `merge-pr` and one that only carries the right to pass it on is allowed `merge-pr` by the two together. A carrier may add `merge-pr` in place to a running child it dispatched, bounded by its passable set rather than its held list. Step 4's read-back (`pass_on`, `may_pass_on`, `May pass on:` and the live "held now" line) is how each of these is observed; none of it changes here.
+
+**Acceptance Criteria**:
+
+- [ ] A worker granted `merge-pr` by a carrier dispatched at a terminal with `--pass-on merge-pr` runs `niwa dispatch <task> --detach --grant merge-pr`; it exits 0, and the grandchild's `niwa authority check --json --point merge-pr` reports a `merge-pr` grant entry whose sources include `pass-on:lineage`, the point held with decider `session`.
+- [ ] The worker itself carries no right: its `check --json` has an empty `pass_on` (or none) and no point with `may_pass_on`, so the right stays one hop while the held authority travels down.
+- [ ] After a person runs `niwa authority change --session <carrier> --remove-pass-on merge-pr`, both the worker's and the grandchild's next `check --point merge-pr` report merge-pr not held, and neither record file has changed (bytes compared); `show` on each prints a "held now" line without merge-pr.
+- [ ] A session with two dispatchers, one holding `merge-pr` and one carrying only the right to pass it on, is allowed `--grant merge-pr` at dispatch and holds it; with either dispatcher alone lacking both, the same request is refused as wider than the dispatcher and nothing launches.
+- [ ] A carrier (a dispatched session that is the child's direct dispatcher and carries the right to pass `merge-pr` on without holding it) runs `niwa authority change --session <child> --add merge-pr`; it exits 0, the child's next check reports merge-pr held with a `pass-on:` source, and the history entry names the carrier as who. The same change from a dispatcher without the right is still refused with `past-changer`, nothing written.
+- [ ] A person runs `niwa authority change --session <child> --add merge-pr` on a running child whose dispatcher carries the right to pass `merge-pr` on without holding it; it is accepted, and the entry carries `pass-on:dispatcher`. Adding `close-issue`, which that carrier neither holds nor may pass on, is refused with `past-changer` and nothing is written.
+- [ ] Sessions with no right anywhere in their lineage check, show and dispatch exactly as before.
+
+**Check**: Functional scenarios in `test/functional/features/authority-pass-on.feature`, tagged `@pass-on`, run with `make build-test` then `NIWA_TEST_BINARY=$PWD/niwa-test NIWA_TEST_TAGS=@pass-on go test -v -count=1 -run TestFeatures ./test/functional/...`: carrier, worker and grandchild dispatched in turn, the grandchild's check showing `pass-on:lineage` and held, then the carrier's right removed and the worker and grandchild reading not held with their record bytes unchanged; a two-dispatcher session allowed `merge-pr`; and a carrier's in-place `--add merge-pr` on its running child accepted where a carrier without the right is refused. Unit tests in `internal/cli` pin the resolver's lineage walk for the grandchild and the two-dispatcher union, and `go test ./internal/cli/ ./internal/authority/` passes.
+
+**Dependencies**: Step 2
+
+**Files**: `internal/cli/grant_resolve.go`, `internal/authority/current.go`, `internal/cli/authority_change.go`, `internal/authority/change.go`, `internal/cli/dispatch_authority.go`, `internal/cli/grant_resolve_test.go`, `test/functional/features/authority-pass-on.feature`, `test/functional/authority_pass_on_steps_test.go`
 
 ### Step 6: v0.57.0 reads the carrier and its workers as holding nothing more
 
