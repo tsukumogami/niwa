@@ -1107,14 +1107,14 @@ func backstopMapped(workspaceRoot, instancePath string) bool {
 	return false
 }
 
-// recoverTombstones renames back each tombstone an interrupted pass left,
+// recoverTombstones renames back each tombstone an interrupted pass of an
+// older niwa left (this niwa's pass removes in place and renames nothing),
 // so the pass lists and judges it as usual. It runs only when the tombstone
-// lock can be taken exclusively without waiting: a pass that holds a
-// tombstone holds the lock shared until it removes the tombstone or renames
-// it back, so recovery never touches a tombstone a live pass owns, and the
-// operating system drops the lock when its holder dies, which is what
-// makes a tombstone left behind recoverable. When the lock is held,
-// recovery waits for a later pass.
+// lock can be taken exclusively without waiting: a live pass of an older
+// niwa holds the lock shared while it owns a tombstone, so recovery never
+// touches one, and the operating system drops the lock when its holder
+// dies, which is what makes a tombstone left behind recoverable. When the
+// lock is held, recovery waits for a later pass.
 //
 // Holding the lock, it Lstats each leftover tombstone and goes on only for
 // a real directory directly under the root, never a symlink, so a link

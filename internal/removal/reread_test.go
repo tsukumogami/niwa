@@ -115,7 +115,7 @@ func TestRuleDifferencesNameWhatChanged(t *testing.T) {
 	}
 }
 
-// renameToTombstone renames the fixture's instance as the pass does and
+// renameToTombstone renames the fixture's instance as an older niwa's pass did and
 // returns the new path.
 func renameToTombstone(t *testing.T, f fixture) string {
 	t.Helper()
