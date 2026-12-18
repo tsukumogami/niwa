@@ -396,7 +396,10 @@ Then the pass runs R37's repair order:
 1. When the session is idle and the newest open `review` need isn't named
    in the wait in effect, `set` the wait with every open need. This is the
    missing wait, recorded first. A pass that finds the session working
-   records no wait, so a working review never reads as armed.
+   records no wait, so a working review never reads as armed. Not
+   recording a wait because the session is working isn't a failure: the
+   row reads `open` for an open need, and the first idle pass records the
+   wait.
 2. Only once step 1 holds, withdraw every older open `review` need. Then
    `set` the wait again without them, or `clear` it when nothing is left.
    That removes their waits.
@@ -416,9 +419,29 @@ log either way.
 
 **Clear before any turn.** Whenever niwa sends the review back to work, it
 ends the review's wait first with `koto wait clear <anchor>`. That covers a
-continuation on new commits, a follow-up through `niwa retask`, and any wake
-niwa runs. The clear sits in the shared preWake hook, so no path can deliver
-a turn without it. A clear that fails refuses the turn with nothing sent, and
+continuation on new commits, a follow-up through `niwa retask`, and the
+wake that resumes a review once its need is settled. The clear doesn't
+depend on which caller kind asks. `retaskCore` checks its target against the
+staged records before its stop step. When the target is a staged review, it
+runs the review guard ahead of the caller's own preWake, whatever the kind:
+clear the wait, re-apply the review's settings, and run the options and
+settings drift checks. A failure in any of them refuses the turn with
+nothing sent. A caller kind with no review handling (`cli` before
+resolution, `observe`, `authority-change`) is refused against a review with
+`not-dispatched`. The kinds allowed to deliver to a review are `watch`,
+`review-followup` and the wake's own kind.
+
+The wake that resumes a review after its need is settled isn't built here.
+It's specified with the waiting-on-the-person requirements. It must deliver
+its turn through `retaskCore`, so that it meets the guard above. A wake that
+delivers a turn any other way doesn't meet this design's rule, and building
+one that way is out of bounds. The interface check is a test that runs
+`retaskCore` against a staged review with an open need once for each caller
+kind the core serves. For each kind, either the core refuses with nothing
+sent, or `koto wait show` reads cleared and the settings are re-applied
+before the turn's first transcript event. Adding a caller kind without
+adding it to that test fails the test, since the test reads the kind list
+from the core. A clear that fails refuses the turn with nothing sent, and
 the review's need and record stay as they were. Open needs stay open across
 the turn. The next pass that finds the session idle records the wait again
 (repair step 1), with the same need if the draft didn't change, or with a
@@ -466,6 +489,15 @@ adopts it rather than raising a second one.
   `too-many-needs`, and `raise-failed`, `withdraw-failed`, `wait-failed`
   or `clear-failed`, each with koto's message cleaned and cut;
 - `last_attempt {at, outcome}`.
+
+The pass sets `need` in this order, as the PRD's R7 asks. A review whose
+draft isn't finished yet reads `none`: niwa hasn't tried to raise a need,
+whatever the koto version or session id. Once the draft is finished, a
+review with no captured session id reads `unavailable` with
+`no-session-id`. A review with an id, while the installed koto is older
+than `KotoReviewNeedMinVersion` or missing, reads `unavailable` with
+`koto-version`. Only after both checks pass does the pass call koto, and
+its outcome decides `open`, `none` or one of the other reasons.
 
 `niwa sessions` reads only these. A raise, withdrawal or wait write that
 fails sets `need` to `unavailable` with a reason that names which of them
@@ -529,9 +561,16 @@ Key assumptions:
   No match, or more than one, is refused with exit 2 before anything else
   happens, and the refusal names each candidate with its workspace. `niwa
   sessions <target>`, `--last-message`, `niwa watch draft`, `niwa watch
-  discard <name>` and `niwa retask` all use it. `resolveDispatchedSession`
-  stops refusing reviews. The `not-dispatched` word stays for other
-  sessions that weren't dispatched.
+  discard <name>` and `niwa retask` all use it, trying it before their
+  dispatched-session lookup. `resolveDispatchedSession` itself doesn't
+  change: it still refuses a review as `not-dispatched`. Its callers are
+  `niwa sessions <target>` (`session_facts.go`, which now asks
+  `resolveReview` first), `niwa mode set` (`mode.go`, both call sites),
+  `niwa authority change` (`authority_change.go`), the observer's act
+  (`observe.go`) and the workspace answers lookup (`answers_mode.go`). None
+  of the last four asks `resolveReview`, so none of them can reach a review.
+  A test calls each of them with a staged review's handle and session id
+  and expects `not-dispatched`.
 - **Follow-up.** When `niwa retask`'s target resolves to a review, it runs
   `retaskCore` with a new caller kind, `review-followup`, reusing the
   continuation's preStop, preWake and postCommit hooks. The turn is exactly
@@ -546,8 +585,9 @@ Key assumptions:
 
   These are the PRD's five cases, each with its own word:
   `review-locked`, `review-working`, `no-session-id`, `options-drift` and
-  `settings-drift`. preWake re-applies the settings as a continuation does.
-  Before that, it clears the review's koto wait (Decision 2). A failed clear
+  `settings-drift`. The core's review guard re-applies the settings as a
+  continuation's preWake does. Before that, it clears the review's koto wait
+  (Decision 2). A failed clear
   is a sixth refusal, `wait-clear-failed`, again with nothing sent. It
   applies only once the need path is on. postCommit leaves
   `drafted_commit` and `dispatched_sha` alone. A review staged before this
@@ -626,8 +666,10 @@ as they do today.
 Key assumptions:
 
 - The wake, specified with the waiting-on-the-person requirements, walks
-  mappings of any origin. This design only guarantees the mapping and its
-  reap key are there.
+  mappings of any origin. This design guarantees the mapping and its reap
+  key are there. It also sets one requirement on the wake: the wake delivers
+  a review's turn through `retaskCore`, so that the review guard (Decision 2)
+  clears the wait and re-applies and checks the settings first.
 
 #### Chosen: a new origin word and a reap-key field, with the reap's keep moved onto the staged record
 
@@ -856,8 +898,10 @@ paths that already stop, check and resume contained sessions.
 - **Review resolver** (`resolveReview`, new, beside `resolveSessionTarget`).
   It matches a handle, a session id or a short id against staged records
   only, and refuses an ambiguous name, listing the candidates.
-  `resolveDispatchedSession` stops refusing reviews, so `--last-message`
-  reaches them.
+  `niwa sessions <target>` asks it before `resolveDispatchedSession`, so
+  `--last-message` reaches a review. `resolveDispatchedSession` still
+  refuses reviews, which keeps `mode set`, `authority change`, the
+  observer's act and the answers lookup away from them (Decision 3).
 - **Need reconciler** (`internal/cli/watch_need.go`, new). It runs once per
   review per pass, after the freshness check, through `runKotoFixed`. It
   reads koto, repairs in R37's order, raises or replaces the `review` need,
@@ -883,7 +927,8 @@ paths that already stop, check and resume contained sessions.
   reason `watch-mapping`.
 - **Follow-up** (`internal/cli/retask.go`). A new caller kind,
   `review-followup`, reuses the continuation's preStop, preWake and
-  postCommit hooks. preWake clears the koto wait first.
+  postCommit hooks. The review guard in `retaskCore`, which runs for every
+  caller kind whose target is a review, clears the koto wait first.
 - **Draft reader** (`niwa watch draft`, new). It opens the draft beneath
   the record's instance path with no link followed at any component,
   requires a regular file on the open handle, and reads at most 1 MiB
@@ -968,10 +1013,19 @@ command adds its functional scenario and its guide text in the same phase.
 
 This phase adds the staged record fields, the review text cleaner and
 `KotoReviewNeedMinVersion`. Until Phase 5 the constant names a version no
-koto has, so every review's `need` reads `unavailable` with reason
-`koto-version`. The phase fills the fields at staging and on each pass,
+koto has. So a review with a finished draft reads `need: unavailable` with
+`koto-version`, or `no-session-id` when its id wasn't captured, and one
+with no finished draft reads `none`, as the need order above says. The
+phase fills the fields at staging and on each pass,
 and adds the review row, `--session-role`, the ROLE column, the clidoc
-words and the program-results text. Nothing here calls koto.
+words and the program-results text. Nothing here calls koto. The PRD's
+"launch settings unchanged" checks compare the settings file, settings
+digest, launch options and permission mode niwa records against fixtures
+captured from a build of the base commit for the same inputs, for a review
+and a dispatched session. The title sentinel is checked against stand-ins
+placed first on the pass's `PATH` that log every process and its arguments.
+A test rewrites every file in the instance and sees the role unchanged. The
+functional job runs on a runner with no bunki installed.
 Deliverables:
 - `internal/watch/state.go` fields, the cleaners and their tests
 - `internal/cli/watch.go` staging writes for title, commits, mode and
@@ -998,8 +1052,14 @@ Deliverables:
 ### Phase 3: Naming, draft reader and follow-up
 
 This phase adds `resolveReview`, `niwa watch draft` and the
-`review-followup` retask caller with the PRD's five refusals. The wait clear
-in preWake is added in Phase 5.
+`review-followup` retask caller with the PRD's five refusals, and the review
+guard in `retaskCore` that every caller kind meets against a review (settings
+re-applied, drift checked). The guard's wait clear is added in Phase 5. A
+table test drives every `resolveDispatchedSession` caller with a review and
+expects `not-dispatched`. A Linux test run under `unshare -n` compares
+`niwa sessions`, `--session-role pr-reviewer` and `niwa watch draft` with
+their networked output. niwa's review containment tests run again after a
+follow-up wake.
 Deliverables:
 - `internal/cli/watch_draft.go`, `internal/cli/retask.go`, resolver tests
 - functional scenarios for draft, follow-up and each refusal
@@ -1021,10 +1081,12 @@ This phase is gated on a koto release that carries `koto wait` and
 koto#1028's `--ended-by-host`. It sets `KotoReviewNeedMinVersion` to that
 release. It adds the koto wrappers, the anchor open with its observed-key
 check, the reconciler with its repair order and crash adoption,
-`reconcileWait`, the wait clear in preWake with `wait-clear-failed`, and
-discard's withdraw and clear steps. Tests run against a real koto in a
-temporary `HOME`. They cover the raiser check, the clear-before-turn check,
-the sandbox check and the clear on a turn niwa didn't start.
+`reconcileWait`, the wait clear in the review guard with
+`wait-clear-failed`, and discard's withdraw and clear steps. Tests run
+against a real koto in a temporary `HOME`. They cover the raiser check, the
+clear-before-turn check for every caller kind the core serves, the sandbox
+check, the clear on a turn niwa didn't start, the draft sentinel through a
+pass, a follow-up and the need, and the PRD's two-pass comparison.
 Deliverables:
 - `internal/watch/kotoneed.go`, `internal/cli/watch_need.go`
 - the acceptance tests above
@@ -1088,9 +1150,10 @@ than 64 open needs stops the wait write and reads `unavailable`.
 
 **The host attestation is a promise niwa keeps.** Recording the wait with
 `--ended-by-host niwa` tells every koto reader to trust it as armed. niwa
-keeps the promise two ways. Every niwa-started turn passes the shared
-preWake hook, which clears the wait first, and a failed clear refuses the
-turn. Every pass also clears the wait of a review it finds working, which
+keeps the promise two ways. Every niwa-started turn to a review passes
+`retaskCore`'s review guard, which clears the wait first whatever the
+caller kind, and a failed clear refuses the turn. The settled-need wake
+must deliver through `retaskCore` too. Every pass also clears the wait of a review it finds working, which
 covers a turn a person types into the session.
 
 **Gates and authority.** A review follow-up and a review discard go through
@@ -1125,8 +1188,9 @@ exact argv shapes in readonlycheck and nothing broader.
   finds it working and clears the wait: at most one pass interval, 5
   minutes at the default schedule. This bound is accepted, and niwa adds no
   signal beyond the pass to shorten it. A future niwa path that sends a
-  turn without preWake would read armed the same way, so reviewers of
-  turn-delivery changes should check for the clear.
+  turn without `retaskCore` would read armed the same way. The caller-kind
+  test catches a new kind inside the core, but not a path that bypasses
+  it, so reviewers of turn-delivery changes should check for the clear.
 - koto trusts `--ended-by-host` as niwa's word and doesn't check it. That
   contract belongs to koto#1028 and its release, which this design depends
   on. It is raised with the lane that owns that change, not settled here.
@@ -1161,8 +1225,10 @@ exact argv shapes in readonlycheck and nothing broader.
 
 - `KotoReviewNeedMinVersion` keeps the need path off on older koto, and the
   row says why, so Phases 1 to 4 ship without koto.
-- The clear sits in the shared preWake hook that every niwa turn passes
-  through, and an acceptance test checks it before a turn's first event.
+- The clear sits in `retaskCore`'s review guard, which runs for every
+  caller kind against a review. A test drives each caller kind the core
+  serves against a review and checks the clear before the turn's first
+  event.
 - Every pass reads koto first and reconciles the record from it, with
   `pending_raise` adopting a need raised just before a crash.
 - The bunki row field and Integrations button don't touch the window files,
