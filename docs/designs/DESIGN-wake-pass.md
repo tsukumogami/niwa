@@ -129,24 +129,661 @@ These are fixed by the requirements and by rulings already made:
 
 ## Considered Options
 
-Not written yet: a later /design phase replaces this line.
+### Decision 1: Where the pass runs, how it finds sessions, how it reads them
+
+The pass has to reach every session niwa started, dispatched workers and
+reviews alike, every two minutes. The session watcher already runs a host
+process on that cycle, but its lifetime is keyed to observer markers. Every
+niwa command's root hook does one directory read of
+`~/.niwa/observer/watched/`, and the watcher exits after a pass that leaves no
+marker. Reviews never get a marker. `retaskCore` already classifies a session
+from one runner listing, Claude Code's job state, whether a live process
+backs the job, and the transcript's open calls, and it reads them all again
+under its lock at delivery.
+
+Key assumptions:
+
+- Losing the daemon at reboot until the next niwa command starts it is
+  acceptable, as it already is for the session watcher.
+- The pass runs whether the wake switch is on or off, since a held wake has
+  to be recorded. The switch gates delivery, not the pass.
+
+#### Chosen: A separate `niwa wake run` daemon that walks registry mappings and reads sessions the way retask does
+
+The pass runs in its own host process, `niwa wake run`, under its own
+lifetime lock (`~/.niwa/locks/o-wake.lock`) with its own `exiting` and
+`spawned` files. The observer's lifecycle handshake in
+`internal/observe/lifecycle.go` (lock probe, exiting flag, spawned stamp,
+second look before exit) moves into a shared helper that both daemons use.
+
+Its reason to run is one host stamp, `~/.niwa/wake/needed`, touched by every
+path that writes or revives a `dispatch` or `watch` mapping: dispatch, the
+watch pass that writes a review's mapping, resume and retask. Every niwa
+command's root hook checks it beside the watcher's restart check. With no
+stamp that costs one stat. With a stamp, the hook probes the lock and starts
+the daemon the way it starts the watcher. The stamp only means "start the
+daemon"; it's never how a session is found. The daemon exits after a pass
+that finds no mapped session whose harness job Claude Code still lists, and
+removes the stamp in the same exiting-then-second-look order the observer
+uses.
+
+Each pass:
+
+1. Reads `[registry.*]` for the host's workspaces, then each workspace's
+   session mappings, keeping origin `dispatch` and `watch` and resolving each
+   one's reap key. Mappings with no origin, and observer markers, are never
+   read. A workspace whose store can't be read is recorded as can't tell.
+2. Reads one runner listing for the whole pass, and drops mappings whose
+   harness job is gone.
+3. Classifies each remaining session with the reading `retaskCore` uses.
+   Stopped with its job entry, or live and idle, is an idle-wake candidate.
+   Live busy is working, and is skipped. Live waiting (a permission prompt,
+   `AskUserQuestion` or `ExitPlanMode`) is stop-first, acted on only when
+   Decision 4's conditions hold. An unknown status, an unreadable job state or
+   a stray reads as can't tell.
+4. Applies the standing limits, reads each candidate's wait (Decision 2)
+   within the 60-second budget, oldest-unreached first, and delivers through
+   `retaskCore` (Decision 3), which reads and classifies everything again
+   under its lock. So the pass's reading is advisory, and a mismatch at
+   delivery is a refusal the pass records.
+
+A live idle session is stopped before its wake, as `retaskCore` already does.
+That stop declines no open call, so it isn't the act the owner reserved for
+armed hosts, and it runs on the wake switch alone. Only a live waiting
+session, whose stop declines the call it stands on, needs the arm. The
+decision's first draft gated live idle on the arm too. Cross-validation
+dropped that, because it would put most idle wakes behind a switch the
+drivers keep them out from under.
+
+The 15-minute quiet period reads the same "a person's turn" fact the removal
+keep's activity window already reads from the transcript, with a 15-minute
+window instead of 72 hours.
+
+#### Alternatives Considered
+
+- **A second loop inside the observer process.** Rejected. The observer's
+  start check and exit rule are keyed to dispatched-session markers, so
+  covering reviews means a registry and mapping walk inside every command's
+  hook, or a marker for reviews, which the drivers forbid as the finding
+  route. It would also queue the wake's 60-second budget behind the
+  observer's 30-second one in a single loop, and tie the wake to a process
+  whose documented scope is dispatched sessions.
+- **Riding `niwa watch --scheduled` timers.** Rejected. Those timers are per
+  workspace and opt-in, default to five minutes, which misses the bound, and
+  aren't available on macOS yet.
+
+### Decision 2: How the pass and the removal keep read a session's wait
+
+Both need a session's koto wait: its id, its items, each item's `met`, whether
+the record can be trusted, and whether it has ended. Neither may call koto.
+The workspace's needs answer, now in review, already runs a wrapper that
+`exec`s `koto wait show --harness-session "$session" --format v1`, but niwa's
+needs reader trusts only `activity_hook: seen`, and the wake must also trust a
+review's `host` wait that niwa recorded. koto reads every `checks` item as
+`"unknown"`, because it can't see CI.
+
+Key assumptions:
+
+- One wrapper run takes well under a second, so 50 sessions fit the 60-second
+  budget with room for forge reads.
+- A `checks` item is met when every check it names has completed on the pull
+  request's current head, whatever the conclusion, or the pull request is
+  merged or closed.
+- The host has the GitHub token niwa already resolves for its forge reads.
+  Without it, `checks` items stay unknown and wake nothing.
+
+#### Chosen: A `[session.answers.waits]` table on koto's document, with niwa computing `checks` and removal asking afresh
+
+A new `[session.answers.waits]` table takes the same keys as the other answer
+tables (`command`, `timeout`, `path`, `env`, `secrets`; `final_say` refused).
+The request is the common fields with `question` set to `waits`. The document
+is koto's `wait show` v1 read, unchanged, so the needs wrapper serves both
+tables as written. Without the table nothing reads koto: the pass has nothing
+to act on, and the removal keep decides from niwa's own wait record exactly as
+it does today, with no error.
+
+One reader, `readWaits`, reads `v`, `error`, `armed`, `reason`, `wait.id`,
+`wait.harness_session`, `wait.activity_hook`, `wait.ended_by`,
+`wait.ended_at`, and each item's `kind`, `met`, `at`, `needs`, `ref` and
+`checks`. It ignores every other key. It returns one of three answers:
+
+- **No wait.** `wait` is null for the asked session, or the wait has
+  `ended_at` set.
+- **Wait in effect.** `ended_at` is null, `harness_session` is the asked id,
+  `id` is non-empty, and `activity_hook` is `seen`, or `host` with `ended_by`
+  `niwa`.
+- **Can't tell.** A failed run, a timeout, a document over 64 KiB or not a
+  single JSON object, an error object, a `v` other than 1, a wait naming
+  another session, a missing id, an `unseen` or unknown hook, or a `host`
+  wait another program ended. Can't tell is never read as no wait.
+
+For a wait in effect, niwa evaluates each `checks` item itself through
+`internal/github`. It accepts only a strictly parsed
+`https://github.com/<owner>/<repo>/pull/<n>` and validates the coordinates as
+its other forge reads do. A bare commit names no repository and stays unknown.
+Results are cached per pull request for the pass, each forge read has its own
+short timeout, and all of it counts against the 60-second budget. An unknown
+item is simply not met. It never turns the whole read into can't tell, and it
+never wakes anything. koto's own `met` for `time`, `need` and `session` items
+is taken as given.
+
+The removal keep asks the same table when it judges a unit, inside
+`unitSessionFacts`, on the unit's existing 20-second answer gate, and again
+in the re-read before removal. It shares the reader code but not the pass's
+result, and it never calls the forge, since any wait in effect keeps the unit
+whatever its items say. A new `SessionFacts.KotoWait` feeds two keeps in
+`sessionKeeps`, beside niwa's own wait-record keep:
+
+- A wait in effect gives `KeepHeld`, "held by session <id>: koto wait
+  <wait-id>", dated at the earliest `time` item, or else the run time plus
+  `KeepReview`.
+- Can't tell gives `KeepCouldNotCheck`, "session <id>: can't tell its koto
+  wait (<reason>)", reviewed `AnswerReview` after the ask, as the mode
+  command's can't-tell keep is.
+
+#### Alternatives Considered
+
+- **Reuse the needs table and widen its reader.** Rejected. Its trust rule
+  would refuse every review's host wait, changing it reaches into a contract
+  still in review, and a workspace that configures dialog handling would turn
+  on koto-driven wakes and removal keeps without meaning to.
+- **Let the workspace wrapper fill in `checks`.** Rejected. koto records the
+  wake program as what ends a signal-less `checks` wait, so every workspace
+  would have to write its own CI reads to keep niwa's promise, and niwa could
+  no longer tell koto's `met` from the wrapper's.
+- **Let koto evaluate `checks`.** Rejected, because koto can't see CI.
+- **Removal reuses the pass's last read.** Rejected. It would judge a unit on
+  a read up to an interval old, or on none when the wake is off, and it would
+  break the re-read before removal.
+
+### Decision 3: How a wake is delivered and recorded
+
+`retaskCore` takes the session's instance lock before it reads anything and
+holds it through PostCommit. It reads the worker again under that lock, runs
+the caller's PreStop, PreWake and PreDeliver hooks, and writes the
+session-state ledger entry as the last step before delivery. The ledger has a
+closed set of kinds. A new one would make shirabe's question guard read the
+whole ledger as unreadable, and an older niwa would refuse the file. That's
+why `authority-change` already records a plain `retask` entry.
+
+Key assumptions:
+
+- koto never reuses a wait id or reactivates an ended wait. A new `wait set`
+  ends the old wait as `replaced` and mints a new id.
+- Each host has its own home directory. A record from another host makes the
+  run refuse with `concurrency`.
+- The question guard reads only v1 session-state files. On a session whose
+  file has moved to v2, every niwa wake's ledger entry, not just this one's,
+  reads to the guard as can't tell, never as a person's turn.
+
+#### Chosen: A per-session wake record claimed last in PreDeliver under the instance lock, delivered as caller kind `wake` with a plain `retask` ledger entry
+
+*Caller kind.* `retaskCore` gains caller kind `wake`. Its deliverer accepts
+`stoppedWithEntry` and `liveIdle`, and `liveWaiting` only under Decision 4's
+conditions. The kind joins `runsOptionChecks`, the lock-holder names (holder
+`niwa wake`) and the review guard's allow list. `retaskLedgerKind` maps it to
+`LedgerKindRetask`, with an explicit case and a comment saying why, as
+`authority-change` has. Where the wake came from lives in the wake record and
+log, not in the ledger.
+
+*Record.* One file per session at
+`~/.niwa/wake/sessions/<launch-session-id>.json`, with schema
+`niwa.wake.record/v1`. It's mode 0600 in a 0700 directory, written by temp
+file and rename, and read strictly with a size cap. The key is the launch
+session id, so a resume under a new running id keeps the same file. The file
+holds the current wait: `wait_id`, `running_session_id`, `instance`, `state`
+(`held`, `claimed`, `delivered`, `sent-unconfirmed`, `refused` or `spent`),
+`reason`, `met`, `held_since`, `claimed_at` and `settled_at`. A record whose
+`wait_id` differs from the wait just read belongs to a wait koto has ended or
+replaced, so it's overwritten, after the crash rule below settles it if it
+was `claimed`. The record is removed when the session's instance is reaped.
+
+*Once per wait.* The exclusion is the instance lock `retaskCore` already
+takes. A person's `niwa retask`, the observer, watch and authority change all
+take it too. Every write to a wake record happens under it. The claim is the
+last step of PreDeliver, after every re-read. A later run that finds
+`claimed`, `delivered` or `sent-unconfirmed` for the same wait id refuses
+with `already-woken`. A host pass lock that skips when held stops two passes
+from repeating each other's reads, but correctness doesn't depend on it.
+
+*Re-read before the claim.* Before claiming, PreDeliver reads four things
+again:
+
+- the wake switch, strictly;
+- the wait through the workspace seam, which must have the same id, not be
+  ended, have at least one item still met, and still be trusted;
+- the session's limits: not stopped on purpose, unit not over, job entry
+  present, and no person's turn in the last 15 minutes;
+- for a stop-first wake, Decision 4's conditions.
+
+A failed or mismatched read refuses, records can't tell or the reason, and
+claims nothing, so a later pass may try again.
+
+*Reviews.* For a `niwa watch` review, whose wait is host-attested with
+`--ended-by-host niwa`, the review guard's clear runs after the claim and
+before the ledger entry. If the clear fails, the claim is released and
+nothing is sent. An idle wake of any other session ends nothing in koto,
+because the worker's own hook ends the wait when the turn runs.
+
+*Crash between claim and delivery.* `retaskCore` writes the ledger entry
+before it delivers, so the ledger shows whether a turn could have gone in. A
+run that holds the instance lock and finds `claimed` for the same wait id,
+from its own instance, knows the claimer died, since a live claimer would
+still hold the lock. It then reads the session-state ledger:
+
+- With no entry dated at or after `claimed_at` minus two minutes, nothing was
+  sent. The record goes back to its prior state, the log gets
+  `claim-recovered`, and the run claims again after every re-read.
+- With an entry in that window, or a ledger that can't be read, the record
+  becomes `spent` and the log gets `outcome-lost`.
+
+A wake is resent only on positive evidence that nothing was sent.
+
+*The switch.* `niwa wake on` and `niwa wake off` write and remove a strict,
+person-attributed marker at `~/.niwa/wake/on`, modelled on the observer's
+armed marker. It's written by rename, refused unless a person runs it at a
+terminal, and never rewritten by the pass. A missing or unreadable marker
+reads as off. While it's off, the pass writes the record `held` with reason
+`switch-off` and the met items, logs a `held` line, and never calls
+`retaskCore`. If the switch goes off between the pass's read and PreDeliver's
+re-read, the run refuses `switch-off` and PostCommit writes `held`.
+
+*Owner-facing reads.* `niwa sessions --json` gains an optional `wake` object,
+`{state, reason, wait_id, since}`, read from the record with no koto read. A
+record that fails the strict read shows `state: unknown`, never armed. A
+reader that shows a session's wait, such as a desktop window, reads this
+object ahead of koto's `armed`, so a held wake reads as held with its reason,
+never as armed. `niwa wake status` prints the switch, who set it and when,
+and each session's `wake` state.
+
+*Log.* `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
+`niwa.wake.log/v1` object per line: `at`, `event` (`held`, `claimed`,
+`delivered`, `sent-unconfirmed`, `refused`, `claim-recovered`,
+`outcome-lost`, `cant-tell`, `skipped`, `pass-gap`), `wait_id`,
+`session_id`, `workspace`, `reason`, `met` and `outcome`. A `pass-gap` line
+records a pass that started later than one interval plus a minute after the
+last, with both times. The log has one leaf lock, held only for the append and
+size-based rotation. If that lock times out, a log line is lost, never a
+wake. Readers take no lock and skip a torn last line.
+
+*The turn.* niwa composes the turn from validated values only:
+
+```
+niwa wake: wait <wait-id> has a met item.
+Met: <item>[, <item>...]
+Need <identity> is settled[, option chosen: <option>].
+Read its answer the way you read your own needs before you go on.
+```
+
+Each `<item>` is a kind and its target: a time, a session name, a need
+identity, or a pull request's number. Identities, names and option labels are
+length- and character-checked, and one that fails is replaced by a count
+("2 items met"). The option line appears only when koto's read names the
+option (Decision 5's additive field). Free-text answers are never copied into
+the turn.
+
+#### Alternatives Considered
+
+- **A host pass lock over a per-session store, the observer's model.**
+  Rejected. A pass lock binds only callers that take it, so a hand-run pass
+  or another binary version can skip it, and a hung holder blocks every wake
+  on the host. Its crash test from the ledger was kept.
+- **koto's wait record as the once-key, ending the wait by id before the
+  turn.** Rejected. It needs a new koto verb and the first workspace seam
+  command that changes state, against the driver that the pass only reads
+  koto. It also turns "once per wait" into trust in a workspace script, and
+  ending the wait before the ledger entry leaves a refusal with the wait
+  ended and no turn sent. Its order for clearing a review's host wait was
+  kept.
+
+### Decision 4: How a question dialog for a settled need is cleared
+
+A session standing on an `AskUserQuestion` dialog whose text carries a
+blocking need's tag (`[need <identity>]`) keeps showing it after the need is
+settled elsewhere. Recorded Claude Code behaviour (2.1.332) shows that
+stopping and resuming a session closes a standing call as interrupted without
+raising it again, and that a resumed session follows the turn it's given. A
+PreToolUse hook that holds `AskUserQuestion` and answers it with
+`updatedInput.answers` works (2.1.346), but no dialog is shown while the hook
+holds the call, and every hold is capped by the hook timeout (600 seconds by
+default). Nothing records whether a PermissionRequest hook fires for
+`AskUserQuestion`.
+
+Key assumptions:
+
+- On the pinned Claude Code version, stopping and resuming still closes a
+  standing `AskUserQuestion` without raising it again. The probe below checks
+  this on every version bump.
+- A turn naming the need and its settlement is enough to stop the model
+  asking again. If it isn't, once-per-wait allows no second wake, and the
+  session is left for a person.
+
+#### Chosen: Stop-and-wake on an armed host, gated by a probe in a local VM
+
+On a host where both the wake switch and the observer's acting side
+(`niwa observe arm`) are on, the pass clears a dialog by stopping the session
+and waking it through `retaskCore`. The stop declines the open call, and the
+wake's turn says the need was settled. It acts only when every open
+question-tool call carries the tag of a blocking need that a fresh wait read
+shows as met. A dialog with no tag, a non-blocking need's dialog, a
+permission prompt and `ExitPlanMode` are never cleared. A session whose
+dialog a PermissionRequest hook owns is left alone, as the observer leaves
+one. Everything is read again just before the stop and just before the wake,
+and any doubt reads as can't tell. On any other host the dialog stands, and
+the record shows the wake held with reason `not-armed`.
+
+The probe runs in a local VM against the pinned Claude Code version, never on
+a person's host. It sets up a workspace with the wake switch and the acting
+side on and the waits wrapper configured. A dispatched session raises a
+blocking need, declares a wait on it, and asks `AskUserQuestion` with the
+need's tag. Another shell then settles the need. The probe passes only if all
+of these hold:
+
+- Within the interval plus 60 seconds, the call is closed as interrupted and
+  one wake turn arrives.
+- The question isn't asked again, and the session acts on the settled answer.
+- The ledger holds exactly one wake entry, of a kind the question guard reads.
+- The controls are left alone: an untagged dialog, a non-blocking need's
+  dialog, an unsettled need, and a session with a PermissionRequest hook.
+
+A failed probe takes dialog clearing out of the release, and the rest of the
+wake pass still ships. A second VM case only records whether PermissionRequest
+fires for `AskUserQuestion`, and whether the dialog stays answerable while a
+hook holds it. That result feeds a later decision about clearing in place on
+hosts that aren't armed.
+
+#### Alternatives Considered
+
+- **An in-place hook in the session.** Rejected for the first release. A
+  PreToolUse hold hides the dialog from the person, every hold is capped by
+  the hook timeout, and the PermissionRequest form is unverified. A
+  niwa-installed PermissionRequest hook would also make the observer read
+  every question dialog as owned by a hook.
+- **Both routes, with a probe on the host picking one.** Rejected. Probes
+  don't run on a person's host, and two routes double the surface while
+  neither is proven. The VM probe gates the one route instead.
+
+### Decision 5: How koto learns that a wake program started a session
+
+koto lets a wait item carry a signal (`task`, `schedule`, or `watcher` with a
+name), and its read arms the stop from that signal. A `time` or `checks` item
+gets no ring from koto, so today koto accepts it with no signal and reads the
+stop as unarmed. The requirement is settled. A signal-less `event` item is
+refused at template compile and at `wait set`. A signal-less `time` or
+`checks` item is refused at `wait set` unless a program that runs a wake pass
+started the session, and in that case the record names that program as what
+ends it. koto must not name niwa. koto's start hook already records a value
+the launcher handed it (`KOTO_AUTHORITY`) on the session's root anchor at
+every start, resume, compaction and `/clear`, and unsets it in the session's
+shells.
+
+Key assumptions:
+
+- Claude Code runs the start hook with the launch environment at every start,
+  resume, compaction and `/clear`, as `KOTO_AUTHORITY` already relies on. If
+  not, a successor anchor records no program, and later signal-less items are
+  refused, which is the safe side.
+- niwa's resume and retask relaunch with the launch record's environment.
+
+#### Chosen: A launch variable the start hook records on the root anchor
+
+A program that starts a session and runs a wake pass for it sets
+`KOTO_WAKE_WATCHER=<program>` in the launch environment. niwa renders
+`KOTO_WAKE_WATCHER=niwa` in the launch settings env of every session it
+starts, and drops any inherited value, as it does for its other launch
+variables. koto's code knows the variable and its grammar, never a program
+name.
+
+- **Recording.** The start hook passes the value to
+  `koto session anchor open --wake-watcher <program>`, which records it on
+  the root anchor under `koto/wake/watcher`, or clears an earlier record when
+  the variable is absent. The value follows the `--ended-by-host` grammar, 1
+  to 64 of `[A-Za-z0-9._-]`. An invalid value is recorded as nothing, and the
+  session still starts. The hook's env-file block adds
+  `unset KOTO_WAKE_WATCHER`, so nothing the session launches inherits it.
+- **`koto wait set`.** For each `time` or `checks` item with no signal, koto
+  reads the program from the session's anchor. If one is recorded, koto
+  writes the item with `signal: {"kind": "watcher", "name": "<program>"}`.
+  The read then shows the stop armed, reason `watcher`, and the v1 read keeps
+  its shape. If none is recorded, the command exits 2 with the new code
+  `item_needs_signal`, writes nothing, and names the item, for example
+  `item 2 (time) has no signal, and no program that wakes stopped sessions
+  started this one; add a "signal" saying what will wake the session`. A
+  signal-less `event` item is refused with the same code whatever the anchor
+  records. A host-recorded `--ended-by-host` wait carries no anchor, so its
+  signal-less `time` and `checks` items are refused too. An item that names
+  its own signal is recorded as given.
+- **Template compile.** A `wait:` marker with a signal-less `event` item is a
+  compile error naming the state and item. Signal-less `time` and `checks`
+  items compile.
+- **A template wait reached outside a wake program.** The transition stands,
+  `koto next` exits 0, no wait is recorded, and stderr carries a warning
+  naming the item and `item_needs_signal`. The read then says
+  `none-declared`, so the stop reads unarmed, which is true.
+- **The chosen option.** `wait show` v1 gains, on each `need` item, an
+  additive `closed` array of `{identity, outcome, option}`, filled for each
+  named need once it's closed. `option` is the label of the option chosen,
+  when the need had options. Older readers ignore it.
+
+This ships in koto's release after declared waits are tagged, or with them if
+the tag hasn't been cut. koto is pre-1.0, so the tightening is a minor bump
+whose notes name `item_needs_signal`.
+
+#### Alternatives Considered
+
+- **A plain environment variable read at each command.** Rejected. Every
+  process the session launches would inherit it and arm waits that no wake
+  pass will end, which is the leak the start hook already prevents for
+  authority and the reap key.
+- **niwa writes the program onto the anchor at dispatch.** Rejected. The
+  anchor doesn't exist until the start hook opens it, so niwa would race the
+  hook and have to call koto, and a resume or `/clear` opens a successor
+  anchor that wouldn't carry the value.
+- **A koto config file key.** Rejected. It applies to a whole host or
+  project, so it would mark sessions a person starts by hand, which no wake
+  pass looks after, and their stops would read armed.
 
 ## Decision Outcome
 
-Not written yet: a later /design phase replaces this line.
+The wake pass is a small host daemon, `niwa wake run`, that does one thing:
+it turns a met koto wait into one turn in the session that declared it. It
+finds sessions the way removal does, through each registered workspace's
+session mappings and reap keys, so reviews and dispatched workers are covered
+alike, and the observer's markers play no part. It reads each session's wait
+through a workspace answer table the way niwa already reads mode and needs,
+and it computes pull-request checks itself, since koto records niwa as what
+ends those items. It delivers through `retaskCore` under a new caller kind,
+and claims the wait id inside the lock `retaskCore` already takes, so every
+path that can send a turn into the session excludes every other.
+
+Two switches gate it, and they mean different things. The wake switch
+(`niwa wake on`) starts off and is the owner's confirmation, for a host, that
+niwa may resume sessions there. While it's off, every wake that would be sent
+is recorded as held and shown as held, never armed. The observer's armed
+state still gates the one case that stops a session on an open call: clearing
+a question dialog for a settled need. That case ships only if its VM probe
+passes.
+
+On the koto side, a launch variable that koto's start hook records on the
+anchor lets koto name the wake program as what ends signal-less `time` and
+`checks` items, and refuse those items, and every signal-less `event` item,
+where nothing would end them. An additive field lets the turn name the option
+chosen for a settled need.
 
 ## Solution Architecture
 
-Not written yet: a later /design phase replaces this line.
+**Components.**
+
+- `internal/wake` (new). This holds the pass loop, discovery from the
+  registry and mappings, `readWaits` and the `checks` evaluation, the record
+  store, the switch marker, the log and the turn text. It depends on
+  `internal/workspace`, `internal/config`, `internal/github` and the answers
+  runner. It doesn't import `internal/observe`, except for the shared
+  lifecycle helper.
+- The lifecycle helper (moved out of `internal/observe/lifecycle.go`). This
+  is the lock probe, the `exiting` and `spawned` files and the second look
+  before exit, parameterized by paths and a reason-to-run test.
+- `internal/cli/wake.go` (new). This holds `niwa wake run`, `on`, `off`,
+  `status` and `log`.
+- `internal/cli/retask.go`. This gains caller kind `wake`, its deliverer, its
+  PreDeliver (re-reads, then the claim) and PostCommit (outcome), and the
+  `retaskLedgerKind` case.
+- `internal/removal/session_keep.go` and `internal/cli/removal_facts.go`.
+  These gain `SessionFacts.KotoWait` and the two keeps.
+- The root hook. It gains the wake daemon's start check beside the watcher's.
+- Launch, resume and retask. These render `KOTO_WAKE_WATCHER=niwa` and touch
+  `~/.niwa/wake/needed` when they write a mapping.
+- `niwa sessions --json`. This gains the optional `wake` object.
+
+**Host files.**
+
+| Path | What it holds |
+|------|---------------|
+| `~/.niwa/locks/o-wake.lock` | the daemon's lifetime lock |
+| `~/.niwa/wake/needed` | stamp that says a daemon should run |
+| `~/.niwa/wake/on` | the switch marker, written by a person |
+| `~/.niwa/wake/sessions/<id>.json` | the per-session wake record |
+| `~/.niwa/wake/log.jsonl` | the wake log, rotated by size |
+
+**Data flow for one pass.**
+
+1. Read the switch marker. Read the registry, and each workspace's
+   `dispatch` and `watch` mappings.
+2. List the runner's sessions once. Drop the ones whose job is gone. Classify
+   the rest.
+3. For each candidate, oldest-unreached first and within 60 seconds, apply
+   the limits and run the workspace's `waits` command. Parse the result with
+   `readWaits`, and evaluate `checks` items through the forge.
+4. With no met item, move on. With a met item and the switch off, write
+   `held`. With a met item and the switch on, call `retaskCore` with kind
+   `wake`.
+5. Inside `retaskCore`, under the instance lock: classify again, refuse
+   anything not accepted, PreStop and the stop (live idle always, live
+   waiting only when armed and every open call is a settled blocking need's
+   dialog), PreWake, then PreDeliver. PreDeliver re-reads the switch, the
+   wait, the limits and, for a stop, the arm, then claims. For a review it
+   then clears the host wait. After that come the ledger entry `retask`, the
+   delivery, and PostCommit writing the outcome to the record and the log.
+
+**Workspace configuration example.**
+
+```toml
+[session.answers.waits]
+command = "scripts/koto-wait-read"
+timeout = "5s"
+```
+
+with `scripts/koto-wait-read` being the same wrapper the needs answer uses:
+`exec koto wait show --harness-session "$NIWA_SESSION_ID" --format v1`.
 
 ## Implementation Approach
 
-Not written yet: a later /design phase replaces this line.
+1. **koto change.** This covers the launch variable and anchor key, the
+   `item_needs_signal` refusal at `wait set`, the compile error for
+   signal-less `event` items, the warning for an unrecordable template wait,
+   and the additive `closed` field on `need` items, with docs and skills
+   updated. It's filed as a koto issue and ships in koto's next release.
+2. **niwa reads.** This adds `[session.answers.waits]`, `readWaits`, the
+   `checks` evaluation in `internal/github`, and the removal keeps. It can
+   land before the daemon, since the keep is useful alone.
+3. **The record, the switch and the log.** This adds `internal/wake`'s store,
+   `niwa wake on|off|status|log`, and the `wake` object on
+   `niwa sessions --json`.
+4. **The caller kind.** This adds kind `wake` in `retaskCore`, its PreDeliver
+   claim and PostCommit, the ledger mapping, and the review guard's allow
+   list. It has unit tests for the claim under concurrent runs, for crash
+   recovery from the ledger, and for refusal on every re-read.
+5. **The daemon.** This adds `niwa wake run`, the shared lifecycle helper,
+   the stamp writers, the root hook check, `KOTO_WAKE_WATCHER` in launches,
+   and functional tests with a stand-in `waits` command and koto off `PATH`.
+6. **Dialog clearing.** This adds the live-waiting path behind the arm,
+   shipped only after the VM probe passes on the pinned Claude Code version.
+7. **Guides.** This adds a wake section in `session-watcher.md` (or a new
+   `wake-pass.md`), the `waits` table in the answers section, the new keep in
+   `ephemeral-session-instances.md`, and the new documents in
+   `program-results.md`.
+
+The before-and-after readings of the wake are per release. Steps 2 to 5 are
+needed for any session to be woken, and step 6 is separate.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**External artifact handling.** This applies. The pass reads three outside
+inputs. The first is the workspace's `waits` command output. It's bounded to
+64 KiB and one JSON object, version-checked, read by a strict reader that
+takes only named fields, and any failure reads as can't tell. No item text
+reaches a turn. The second is pull-request references a session wrote into a
+`checks` item. Only a strictly parsed GitHub pull-request URL is accepted,
+and its coordinates are validated as niwa's other forge reads validate them.
+A crafted `ref` can at most make the pass read a public pull request's checks
+and wake the session that named it, which the session could do for itself.
+The third is the session's transcript and job state. These are read through
+the parsers `retaskCore` already uses, and they're advisory, because
+`retaskCore` reads them again under its lock.
+
+**Permission scope.** This applies. The daemon runs as the person, with their
+GitHub token and their home directory, as the observer does. It can resume a
+session that runs without a sandbox, and that's why the wake switch starts
+off and only a person at a terminal can turn it on. Stopping a session that
+stands on a dialog stays behind the observer's armed state. The wake's turn is
+composed only from validated identities, names and labels, so a session
+can't use the wake to put text of its choosing into another session. A
+session can only cause its own wake, by declaring its own wait. The records
+and log are 0600 in a 0700 directory, and the switch marker is never written
+by the pass.
+
+**Supply chain or dependency trust.** This applies narrowly. The `waits`
+command is the workspace's own configured program, run under the same rules
+as its other answer commands: from the workspace root, with a fixed
+environment, declared secrets only and a timeout. niwa adds no dependency.
+koto's side adds no dependency either.
+
+**Data exposure.** This applies. The log and records hold session ids, wait
+ids, need identities, option labels and pull-request numbers, all already on
+the host in koto's and niwa's stores. Free-text answers are never read by
+niwa and never written to the turn, the record or the log. Nothing leaves the
+host except the forge reads of check runs, which niwa already makes for
+reviews.
+
+**Abuse and failure.** A session that declares waits rapidly gets at most one
+turn per wait id. Each wake also passes `retaskCore`'s own checks and the
+15-minute quiet period, and the pass budget bounds the time one session's
+reads can take. A dead daemon wakes nothing, and the next niwa command starts
+it again. A failed read never wakes and never removes a unit. The residual
+risk is the one the owner accepts per host by turning the switch on: niwa
+resuming an unsandboxed session on its own.
 
 ## Consequences
 
-Not written yet: a later /design phase replaces this line.
+**Positive.**
+
+- A session niwa started that declares a wait and stops is woken within three
+  minutes of the wait being met, without a listener of its own, and only once
+  per wait. Reviews are covered as well as dispatched workers.
+- Every wait item records what ends it, so "armed" in koto's read means
+  something will end the wait.
+- Removal no longer takes a unit whose session is stopped on a wait only koto
+  holds.
+- Every wake path keeps going through `retaskCore` and its lock.
+
+**Negative.**
+
+- niwa gains a second host daemon and a small store under `~/.niwa/wake/`.
+- Every wake is held on every host until the owner runs `niwa wake on` there.
+- After a reboot, no wake lands until some niwa command starts the daemon.
+- A session whose state file is v2 has its wake turns read by the question
+  guard as can't tell, until shirabe reads v2. This already holds for every
+  niwa wake.
+- A desktop window shows "held" only once it reads the new `wake` object.
+- Dialog clearing works only on armed hosts, and only if the probe passes.
+- The new caller kind adds a case to four switches in the retask code, and
+  the pass's classification is tied to how retask reads a session.
+
+**Mitigations.**
+
+- The daemon reuses the observer's lifecycle helper, so the two can't drift.
+- Held wakes are logged and shown with their reason, so a host left off is
+  visible.
+- The v2 gap and the window's read are named follow-ups in shirabe and in the
+  window's own repository.
+- A test fails if any code writes a wake record outside the instance lock.
