@@ -86,7 +86,7 @@ func aCommitIsMadeInTheDispatchInstance(ctx context.Context, branch, repo string
 		return ctx, err
 	}
 	clone := filepath.Join(inst, filepath.FromSlash(repo))
-	env := append(os.Environ(),
+	env := append(append(os.Environ(), fixtureGitNoAutoMaintenance...),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
@@ -124,7 +124,7 @@ func aLinkedWorktreeHoldsACommit(ctx context.Context, name, repo, branch string)
 	}
 	clone := filepath.Join(inst, filepath.FromSlash(repo))
 	wt := filepath.Join(inst, name)
-	env := append(os.Environ(),
+	env := append(append(os.Environ(), fixtureGitNoAutoMaintenance...),
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
