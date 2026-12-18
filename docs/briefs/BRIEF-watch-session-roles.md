@@ -25,9 +25,10 @@ motivating_context: |
 
 Accepted
 
-The requirements that pick this up carry one question for the feature's
-owner: whether bunki's own plans take on the label, the filter and the
-other parts asked of bunki. It isn't repeated here.
+The requirements that pick this up asked the feature's owner whether
+bunki's own plans would take on the label, the filter and the other parts
+asked of bunki. The owner settled it: this feature builds them, as the
+requirements record.
 
 ## Problem Statement
 
