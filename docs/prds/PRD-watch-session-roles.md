@@ -371,7 +371,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   Running it again on the same handle resumes:
   it takes the pass lock; while the instance is still there it also takes
   the instance lock and runs the path and unpushed-work checks; it asks
-  koto which needs are still open and withdraws only those; and it does
+  koto which needs are still open and withdraws only those (when koto
+  can't answer, it keeps the review as for a need koto won't withdraw,
+  below); and it does
   only the steps whose target is still there. When nothing is left it
   prints the review as discarded and exits 0. The per-source form does the
   same for each review it discards. A review that
@@ -500,7 +502,10 @@ builds them.
   before it withdraws the old need and then removes the old need's wait;
   if the new need's wait is refused, the old need isn't withdrawn in that
   pass. A failure part-way therefore leaves the old need with its wait
-  open, with or without the new one. On discard (R22), niwa
+  open, with or without the new one. If the old need is withdrawn but its
+  wait can't be removed, each later pass removes that wait before doing
+  anything else for the review, and the row's `review.need` reads
+  `unavailable` with a `need_reason` naming the wait until it's gone. On discard (R22), niwa
   removes the wait only after koto has withdrawn the need; a review kept
   because koto won't withdraw the need keeps its wait as well. Settling the
   need, by whoever settles it, signals the wait. Withdrawing a need doesn't
@@ -518,9 +523,10 @@ builds them.
   and the origin word `watch`, so the wake pass that covers every session
   niwa starts finds it. A review whose Claude session id wasn't captured
   gets no mapping, as it gets no need (R15). A review staged before this
-  feature gets its mapping from the first pass that reads its record with
-  a captured session id. A review whose session id a later pass captures
-  gets its mapping in that pass. Discard (R22) removes the mapping just
+  feature, or whose session id a later pass captures, gets its mapping
+  from the next pass, whatever the review's state; that pass writes a
+  mapping for every staged record that has a captured session id and no
+  mapping. Discard (R22) removes the mapping just
   before the staged record. When a review's need is
   settled other than by discard, that wake is what resumes the review
   session. This document makes the session findable; the wake itself, and
@@ -844,7 +850,10 @@ same for the needs read, and returns what the test gives it.
   replaced by a stand-in that fails the old need's withdrawal, both needs
   are open and each has its wait. With a stand-in that refuses the new
   need's wait during a replacement, the old need and its wait are still
-  open after the pass. With a stand-in that records the need
+  open after the pass. With a stand-in that withdraws the old need but
+  fails its wait's removal, the row reads `unavailable` naming the wait;
+  with the real koto back, the next pass removes that wait and the row
+  reads `open`. With a stand-in that records the need
   and refuses the wait, the need is open with no wait and the row's
   `review.need` reads `unavailable` with a `need_reason` naming the wait;
   with the real koto back, the next pass records the wait and the row reads
