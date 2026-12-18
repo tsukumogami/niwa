@@ -66,6 +66,8 @@ Tests and guide text go in the step whose behaviour they cover.
 
 - [ ] After `niwa watch --once` stages `acme/widget#1` from the fake forge, `niwa sessions --json` exits 0 and prints a `niwa.session.list/v1` document holding exactly one row for that review, with `session_role` `pr-reviewer` and `dispatch_role` `none`.
 - [ ] That row's `review` object carries `request` `acme/widget#1`, the title the fake forge served, `state` `fresh`, `drafted_commit` and `head_commit` both equal to the pull request's head, `need` `unavailable` and `need_reason` `koto-version`.
+- [ ] The same row carries `has_draft` `true` when the review's draft file is a regular file larger than zero bytes and `false` when it is missing or empty, `mode` `auto` and `mode_set_by` `watch`.
+- [ ] After the fake forge moves the pull request's head to a new commit and `niwa watch --once` runs again, the row's `head_commit` is the new commit, `drafted_commit` is still the old one, and `state` is `stale`.
 - [ ] The row's `review.url` is `https://github.com/acme/widget/pull/1`, the URL built from the record's own owner, repo and number, even when the staged record has been edited to hold a different URL.
 - [ ] A row that isn't a staged review, such as a session started by `niwa dispatch`, carries `session_role` `none` and no `review` object.
 - [ ] When the fake forge serves a title holding an escape sequence, a C0 or C1 control character, a bidi mark and a zero-width character, both `niwa sessions --json` and the text listing show the title with all of them gone and the remaining text intact.
@@ -74,11 +76,11 @@ Tests and guide text go in the step whose behaviour they cover.
 - [ ] `niwa sessions` and `niwa sessions --json` exit 0 and print the review row when no `koto` is on `PATH` and the fake forge has been stopped, so the listing makes no koto call and no network call.
 - [ ] `docs/guides/program-results.md` describes `session_role`, the `review` object and the words `pr-reviewer`, `watch` (for `mode_set_by`) and `koto-version`, and the clidoc page test passes against it.
 
-**Check**: Add a functional scenario in a new `test/functional/features/` file modelled on `watch-staging-controls.feature`: init a workspace with `acme/widget`, set `watch_sandbox = "off"`, use the fake claude that mints a session per launch, and have the fake GitHub request a review on PR 1 with a `title` column holding plain text plus an escape sequence, a bidi mark and a zero-width character. Run `niwa watch --once` (exit 0, output contains "staged review for acme/widget#1"), then, with koto absent from `PATH` and the fake forge stopped, run `niwa sessions --json` and see exit 0, one row with `session_role: pr-reviewer`, `dispatch_role: none`, the cleaned title, `review.state: fresh`, `review.url: https://github.com/acme/widget/pull/1`, `need: unavailable` and `need_reason: koto-version`. A second scenario rewrites the staged record in the pre-feature shape, sees it list with an empty title, runs `niwa watch --once` again and sees the title fill in; it also dispatches one ordinary session and sees that row carry `session_role: none`. Run `make test-functional` and see both scenarios pass.
+**Check**: Add a functional scenario in a new `test/functional/features/` file modelled on `watch-staging-controls.feature`: init a workspace with `acme/widget`, set `watch_sandbox = "off"`, use the fake claude that mints a session per launch, and have the fake GitHub request a review on PR 1 with a `title` column holding plain text plus an escape sequence, a bidi mark and a zero-width character. Run `niwa watch --once` (exit 0, output contains "staged review for acme/widget#1"), then, with koto absent from `PATH` and the fake forge stopped, run `niwa sessions --json` and see exit 0, one row with `session_role: pr-reviewer`, `dispatch_role: none`, the cleaned title, `review.state: fresh`, `review.url: https://github.com/acme/widget/pull/1`, `need: unavailable` and `need_reason: koto-version`. A second scenario rewrites the staged record in the pre-feature shape, sees it list with an empty title, runs `niwa watch --once` again and sees the title fill in; it also dispatches one ordinary session and sees that row carry `session_role: none`. A third scenario moves the fake forge's head after the first pass and sees `state: stale` after the second. The fake forge's `title` column and head move, koto left off `PATH`, the stopped forge and the old-shape record rewrite are new step definitions. Run `make test-functional` and see all three scenarios pass.
 
 **Dependencies**: None
 
-**Files**: `internal/watch/state.go`, `internal/cli/watch.go`, `internal/cli/sessions_cmd.go`, `internal/clidoc`, `docs/guides/program-results.md`, `test/functional/features/watch-session-roles.feature`
+**Files**: `internal/watch/state.go`, `internal/cli/watch.go`, `internal/cli/sessions_cmd.go`, `internal/clidoc`, `docs/guides/program-results.md`, `test/functional/features/watch-session-roles.feature`, `test/functional/watch_staging_steps_test.go`, `test/functional/watch_session_roles_steps_test.go`
 
 ### Step 2: a review keeps its instance through a reap and its session is found by a watch mapping
 
@@ -104,7 +106,7 @@ Tests and guide text go in the step whose behaviour they cover.
 
 **Dependencies**: Step 1
 
-**Files**: `internal/workspace/session_map.go`, `internal/cli/on_reap.go`, `internal/cli/instance_from_hook.go`, `internal/authority/bind.go`, `docs/guides/authority-grants.md`, `docs/guides/ephemeral-session-instances.md`
+**Files**: `internal/workspace/session_map.go`, `internal/cli/on_reap.go`, `internal/cli/instance_from_hook.go`, `internal/authority/bind.go`, `docs/guides/authority-grants.md`, `docs/guides/ephemeral-session-instances.md`, `test/functional/features/watch-session-roles.feature`, `test/functional/watch_session_roles_steps_test.go` (the unreadable-record, removed-record and hook-mapping setups are new step definitions)
 
 ### Step 3: niwa sessions filters by --session-role and shows a ROLE column
 
@@ -132,7 +134,7 @@ In bunki, an Integrations button in the window opens the Integrations screen in 
 
 ### Step 9: bunki shows review rows with their draft and discard
 
-In bunki, review rows carry `session_role` and the `review` block, open the draft through `niwa watch draft --json`, and discard through `niwa watch discard --json`.
+In bunki, review rows carry `session_role` and the `review` block, open the draft through `niwa watch draft --json`, send a follow-up through `niwa retask`, and discard through `niwa watch discard --json`.
 
 ### Step 10: bunki labels and filters review rows and reads their needs
 
@@ -143,9 +145,9 @@ In bunki, review rows show the role label, the list filters by role while drawin
 The steps run in order, with these exceptions:
 
 - Steps 3 and 4 need only step 1, so they can run beside step 2.
-- Step 5 needs step 4.
-- Step 6 needs step 2.
-- Step 7 needs step 6 and waits for koto's release.
+- Step 5 needs step 4, for the review resolver.
+- Step 6 needs steps 2 and 4: the mapping it deletes and the resolver it names a review with.
+- Step 7 needs steps 5 and 6, since it adds the wait clear to the follow-up's wake and the wait clear to discard, and it waits for koto's release.
 - Step 8 needs nothing and can start at any time in bunki.
-- Step 9 needs step 6.
+- Step 9 needs steps 5 and 6.
 - Step 10 needs step 9 and waits for bunki#176 and bunki#179.

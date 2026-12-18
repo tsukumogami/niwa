@@ -225,9 +225,14 @@ never yields two rows. The staged record gains host-written fields, each
   cleaner deletes escape sequences whole and removes every C0 and C1
   control character, bidi mark and zero-width character. It then cuts the
   text to 1024 bytes on a UTF-8 boundary, with no marker appended. It stays empty on an older record until a pass resumes it.
-- `drafted_commit`, the head the session was last started or resumed on. A
-  continuation that delivers moves it; a follow-up doesn't. Older records
-  read `dispatched_sha`.
+- `drafted_commit`, the head the session's last finished turn reviewed. A
+  continuation that delivers records the head it delivered on in
+  `dispatched_sha`, as today, and leaves `drafted_commit` alone. The pass
+  moves `drafted_commit` to `dispatched_sha` once it finds that turn
+  finished: the session idle and the draft written after the delivery.
+  While the resumed turn runs, the row therefore reads `stale` with the old
+  `drafted_commit` and the new `head_commit`, as the PRD's AC15 asks. A
+  follow-up doesn't move it. Older records read `dispatched_sha`.
 - `head_commit`, the head the last pass's freshness check saw. `state` reads
   `halted` when the review is halted, `stale` when `head_commit` differs
   from `drafted_commit`, and `fresh` otherwise.
@@ -471,6 +476,21 @@ This keeps R37: one wait, naming every open need, whenever the review
 session is idle, on the review's own session. Settling rings the review, withdrawing is followed by a
 `set` without the need, and the repair order never leaves the newest need
 unnamed.
+
+**Where this departs from the PRD's text.** The accepted PRD's R37 and AC47
+still say koto holds "exactly one wait" of kind `need` for each open need.
+koto keeps one wait per session, so per-need waits can't be held. The
+wording settled for this work is the one above: one wait, naming every open
+need, whenever the review session is idle. Each clause of AC47 that speaks
+of a need's wait reads as "the wait names that need". So "both needs are
+open and each has its wait" holds when the one wait names both. "Removes
+its wait" holds when a `set` drops that need from the item. "No
+unsignalled wait remains" holds when the wait is cleared. The stand-in
+cases keep their meaning. A refused `set` leaves the previous wait,
+naming the old need, in place. A failed removal is a `set` that still
+names the withdrawn need, retried each pass. The PRD's R37 and AC47 text
+should be amended to this wording. That's a change to the PRD, not part of
+this design.
 
 #### Alternatives Considered
 
