@@ -37,18 +37,42 @@ type reviewFakePR struct {
 	Number    int
 	CreatedAt string
 	Draft     bool
+	Title     string
 }
 
-// newReviewFakeGitHub serves the four GitHub reads a watch pass makes: the
-// login, the review-requested search, each PR's head and the head
-// comparison. Every PR's head is head, in the repository at cloneURL. Any
-// other request is answered 404 and recorded, so a scenario failure names it.
+// reviewFakeGitHub is a running fake: its server, and the head every PR
+// reports, which a scenario can move.
+type reviewFakeGitHub struct {
+	mu   sync.Mutex
+	head string
+	srv  *httptest.Server
+}
+
+// moveHead makes every PR report head from now on.
+func (f *reviewFakeGitHub) moveHead(head string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.head = head
+}
+
+// newReviewFakeGitHub serves the GitHub reads a watch pass makes: the login,
+// the review-requested search, each PR's head and title, and the head
+// comparison. Every PR's head is head, in the repository at cloneURL, until
+// moveHead changes it; a comparison of two different commits answers ahead.
+// Any other request is answered 404 and recorded, so a scenario failure
+// names it.
 func newReviewFakeGitHub(owner, repo, head, cloneURL string, prs []reviewFakePR) *httptest.Server {
-	var mu sync.Mutex
+	return startReviewFakeGitHub(owner, repo, head, cloneURL, prs).srv
+}
+
+func startReviewFakeGitHub(owner, repo, head, cloneURL string, prs []reviewFakePR) *reviewFakeGitHub {
+	f := &reviewFakeGitHub{head: head}
+	mu := &f.mu
 	var base string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		head := f.head
 		w.Header().Set("Content-Type", "application/json")
 		repoAPI := base + "/repos/" + owner + "/" + repo
 		pullsPrefix := "/repos/" + owner + "/" + repo + "/pulls/"
@@ -77,20 +101,27 @@ func newReviewFakeGitHub(owner, repo, head, cloneURL string, prs []reviewFakePR)
 			for _, p := range prs {
 				if p.Number == n {
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"head": map[string]any{"sha": head, "repo": map[string]string{"clone_url": cloneURL}},
+						"title": p.Title,
+						"head":  map[string]any{"sha": head, "repo": map[string]string{"clone_url": cloneURL}},
 					})
 					return
 				}
 			}
 			http.NotFound(w, r)
 		case strings.HasPrefix(r.URL.Path, "/repos/"+owner+"/"+repo+"/compare/"):
-			fmt.Fprint(w, `{"status":"identical"}`)
+			from, to, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/repos/"+owner+"/"+repo+"/compare/"), "...")
+			if from == to {
+				fmt.Fprint(w, `{"status":"identical"}`)
+			} else {
+				fmt.Fprint(w, `{"status":"ahead"}`)
+			}
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	base = srv.URL
-	return srv
+	f.srv = srv
+	return f
 }
 
 // aFakeGitHubRequestsMyReviewOn starts the fake for the repository the local
@@ -137,10 +168,16 @@ func aFakeGitHubRequestsMyReviewOn(ctx context.Context, ownerRepo string, table 
 		if err != nil {
 			return ctx, fmt.Errorf("PR draft %q: %w", row.Cells[col["draft"]].Value, err)
 		}
-		prs = append(prs, reviewFakePR{Number: n, CreatedAt: row.Cells[col["created_at"]].Value, Draft: draft})
+		pr := reviewFakePR{Number: n, CreatedAt: row.Cells[col["created_at"]].Value, Draft: draft}
+		if i, ok := col["title"]; ok {
+			pr.Title = row.Cells[i].Value
+		}
+		prs = append(prs, pr)
 	}
 
-	srv := newReviewFakeGitHub(owner, repo, head, cloneURL, prs)
+	fake := startReviewFakeGitHub(owner, repo, head, cloneURL, prs)
+	srv := fake.srv
+	s.reviewFake = fake
 	s.cleanups = append(s.cleanups, srv.Close)
 	s.envOverrides["NIWA_GITHUB_API_URL"] = srv.URL
 	s.envOverrides["GITHUB_TOKEN"] = "fake-token"

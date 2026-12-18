@@ -408,6 +408,139 @@ type StagedRecord struct {
 	// StateStale or StateHalted. The staged list makes no network call, so it
 	// reports this instead of checking. Read it through RecordState.
 	State string `json:"state,omitempty"`
+
+	// The review facts below are written by the watch pass alone, the one
+	// writer of a review's facts, and read by niwa sessions, which makes no
+	// network call and no koto call. Each is empty in a record written before
+	// it existed; the Record* readers give the value such a record reads as.
+
+	// SessionRole is the role niwa sessions lists the review under:
+	// SessionRolePRReviewer, written at staging. Read it through
+	// RecordSessionRole.
+	SessionRole string `json:"session_role,omitempty"`
+	// Title is the pull request's title as CleanTitle left it, taken from the
+	// fetch staging and each continuation already make. It is text the PR's
+	// author wrote: it is never put into a prompt, a settings file or a
+	// command line. Empty in an older record until a pass continues it.
+	Title string `json:"title,omitempty"`
+	// DraftedCommit is the head the session's last finished turn reviewed.
+	// Staging sets it to the head the first turn starts on. A continuation
+	// that delivers moves DispatchedSHA and leaves this alone; the pass moves
+	// it to DispatchedSHA once it finds that turn finished: the session idle
+	// and the draft written after DeliveredAt. Read it through
+	// RecordDraftedCommit.
+	DraftedCommit string `json:"drafted_commit,omitempty"`
+	// HeadCommit is the pull request's head the pass's last freshness check
+	// saw. Staging sets it to the staged head. Read it through
+	// RecordHeadCommit.
+	HeadCommit string `json:"head_commit,omitempty"`
+	// DeliveredAt is when a continuation last delivered its re-review prompt
+	// (RFC 3339 with nanoseconds, UTC). A draft written after it is the
+	// resumed turn's. Empty until a continuation delivers.
+	DeliveredAt string `json:"delivered_at,omitempty"`
+	// Mode and ModeSetBy are the session's mode and who set it: ModeAuto and
+	// ModeSetByWatch, written at staging. Read them through RecordMode and
+	// RecordModeSetBy.
+	Mode      string `json:"mode,omitempty"`
+	ModeSetBy string `json:"mode_set_by,omitempty"`
+	// Need and NeedReason are what the pass last found the review needs from
+	// a person: NeedNone while its draft isn't finished, and NeedUnavailable
+	// with a reason when niwa can't raise a need for it. Empty until a pass
+	// writes them, which reads as NeedNone.
+	Need       string `json:"need,omitempty"`
+	NeedReason string `json:"need_reason,omitempty"`
+}
+
+// The words of a review's facts.
+const (
+	// SessionRolePRReviewer is the session role of a staged review.
+	SessionRolePRReviewer = "pr-reviewer"
+	// ModeAuto is the mode a review session runs in.
+	ModeAuto = "auto"
+	// ModeSetByWatch says the watch pass set a review's mode.
+	ModeSetByWatch = "watch"
+	// ModeSetByNotRecorded is what an older record's mode setter reads as.
+	ModeSetByNotRecorded = "not-recorded"
+	// NeedNone: the review needs nothing from a person, or its draft isn't
+	// finished yet.
+	NeedNone = "none"
+	// NeedUnavailable: niwa can't raise a need for the review; NeedReason says
+	// why.
+	NeedUnavailable = "unavailable"
+	// NeedReasonKotoVersion: the installed koto is missing or older than
+	// KotoReviewNeedMinVersion, or refused the call a need makes.
+	NeedReasonKotoVersion = "koto-version"
+	// NeedReasonNoSessionID: the review's session id wasn't captured, so
+	// there is no session to raise a need for.
+	NeedReasonNoSessionID = "no-session-id"
+)
+
+// RecordSessionRole is rec's session role. A review record written before
+// the field existed reads SessionRolePRReviewer: every review is one.
+func RecordSessionRole(rec StagedRecord) string {
+	if rec.SessionRole != "" {
+		return rec.SessionRole
+	}
+	return SessionRolePRReviewer
+}
+
+// RecordDraftedCommit is the head rec's last finished turn reviewed. A record
+// written before the field existed reads its DispatchedSHA.
+func RecordDraftedCommit(rec StagedRecord) string {
+	if rec.DraftedCommit != "" {
+		return rec.DraftedCommit
+	}
+	return rec.DispatchedSHA
+}
+
+// RecordHeadCommit is the head the pass last saw for rec. A record no pass
+// has written it on reads its DispatchedSHA.
+func RecordHeadCommit(rec StagedRecord) string {
+	if rec.HeadCommit != "" {
+		return rec.HeadCommit
+	}
+	return rec.DispatchedSHA
+}
+
+// RecordMode is rec's mode; an older record reads ModeAuto.
+func RecordMode(rec StagedRecord) string {
+	if rec.Mode != "" {
+		return rec.Mode
+	}
+	return ModeAuto
+}
+
+// RecordModeSetBy is who set rec's mode; an older record reads
+// ModeSetByNotRecorded.
+func RecordModeSetBy(rec StagedRecord) string {
+	if rec.ModeSetBy != "" {
+		return rec.ModeSetBy
+	}
+	return ModeSetByNotRecorded
+}
+
+// RecordNeed is rec's need; a record no pass has written one on reads
+// NeedNone, with no reason.
+func RecordNeed(rec StagedRecord) (need, reason string) {
+	if rec.Need == "" {
+		return NeedNone, ""
+	}
+	return rec.Need, rec.NeedReason
+}
+
+// ReviewRowState is the state niwa sessions lists for a review: StateHalted
+// when its continuation is halted, StateStale when the head the pass last saw
+// differs from the head its last finished turn reviewed, StateFresh
+// otherwise. RecordState, the staged list's word, is a different reading and
+// is unchanged.
+func ReviewRowState(rec StagedRecord) string {
+	switch {
+	case rec.ContinuationHalted != "":
+		return StateHalted
+	case RecordHeadCommit(rec) != RecordDraftedCommit(rec):
+		return StateStale
+	}
+	return StateFresh
 }
 
 // The review states the prune records on a staged record.

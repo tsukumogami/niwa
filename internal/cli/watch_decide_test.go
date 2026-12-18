@@ -1188,7 +1188,7 @@ func TestPruneLeavesADecidedDocumentAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	pruneStagedRecord(context.Background(), &out, f.root, decideTestHandle, f.rec, nil, nil, nil, t.TempDir(), nil, nil)
+	pruneStagedRecord(context.Background(), &out, f.root, decideTestHandle, f.rec, nil, nil, nil, t.TempDir(), nil, nil, nil)
 	if _, err := watch.LoadStagedRecord(f.root, decideTestHandle); err != nil {
 		t.Errorf("the decided record was pruned: %v", err)
 	}

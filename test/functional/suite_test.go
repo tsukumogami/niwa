@@ -109,6 +109,7 @@ type testState struct {
 	gitServer           *localGitServer      // local bare-repo server for offline clone tests
 	repoURLs            map[string]string    // name → file:// URL for repos created by localGitServer
 	githubFake          *tarballFakeServer   // GitHub API fake (per-scenario; spawned lazily)
+	reviewFake          *reviewFakeGitHub    // the review-request GitHub fake, when a scenario started one
 	infisicalFake       *infisicalFakeServer // Infisical management REST double (per-scenario; spawned lazily)
 	pathPrefix          string               // dir prepended to $PATH for niwa subprocesses (e.g. a fake claude)
 	sharedBinDir        string               // dir always prepended to $PATH holding hermetic stubs (e.g. a fake infisical)
@@ -714,6 +715,7 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	registerWatchDocumentReviewSteps(ctx)
 	registerWatchDecideSteps(ctx)
 	registerWatchStagingSteps(ctx)
+	registerWatchSessionRolesSteps(ctx)
 	registerReviewHeadSteps(ctx)
 	registerHandRemovalSteps(ctx)
 	registerUnlistedDirSteps(ctx)

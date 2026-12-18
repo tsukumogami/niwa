@@ -1,0 +1,134 @@
+Feature: a staged review lists as a pr-reviewer row in niwa sessions
+  Each review niwa watch stages is one niwa sessions row, built from its
+  staged record: session_role pr-reviewer, with a review object holding the
+  request, its URL, the pull request's title, the drafted and head commits,
+  whether a draft is on disk and what the review needs. The watch pass writes
+  those facts; the listing only reads them, with no koto call and no network
+  call. Every other row has session_role none.
+
+  Runs offline: GitHub is a local fake, the pull requests' heads come from
+  the local git server's bare repository, and Claude Code is a fake that
+  records a running job per launch.
+
+  Guide: docs/guides/program-results.md
+
+  @critical
+  Scenario: a finished review reads unavailable with koto-version, and the listing needs neither koto nor GitHub
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | url            | https://github.com/acme/widget/pull/7 |
+      | title          | Fix the widget                        |
+      | state          | fresh                                 |
+      | drafted_commit | <present>                             |
+      | head_commit    | <present>                             |
+      | has_draft      | false                                 |
+      | need           | none                                  |
+      | dispatch_role  | none                                  |
+      | mode.value     | auto                                  |
+      | mode.set_by    | watch                                 |
+    And the sessions JSON has 0 rows with session_role "none" and no review
+    Given the staged review of "acme/widget#7" has written a draft
+    And the staged review of "acme/widget#7" has finished its turn
+    And no workflow engine is on PATH
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    Given the fake GitHub is stopped
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | has_draft   | true         |
+      | need        | unavailable  |
+      | need_reason | koto-version |
+    When I run "niwa sessions" from the workspace root
+    Then the exit code is 0
+    And the output contains "acme/widget#7 Fix the widget"
+
+  @critical
+  Scenario: a record from before review facts lists with its defaults beside a dispatched session
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given a fake claude for dispatch that mints a new session per launch
+    When I run "niwa dispatch hello-task --detach --name helper" from the workspace root
+    Then the exit code is 0
+    Given a staged review record for "acme/widget#9" written before review facts were kept
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#9" with:
+      | url            | https://github.com/acme/widget/pull/9    |
+      | title          |                                          |
+      | state          | fresh                                    |
+      | drafted_commit | 0123456789abcdef0123456789abcdef01234567 |
+      | head_commit    | 0123456789abcdef0123456789abcdef01234567 |
+      | has_draft      | false                                    |
+      | need           | none                                     |
+      | mode.value     | auto                                     |
+      | mode.set_by    | not-recorded                             |
+    And the sessions JSON has 1 row with session_role "none" and no review
+
+  @critical
+  Scenario: a pass that reads a moved head marks the review stale
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And a fake claude for dispatch that mints a new session per launch
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the fake GitHub moves every PR's head to "fedcba9876543210fedcba9876543210fedcba98"
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | state       | stale                                    |
+      | head_commit | fedcba9876543210fedcba9876543210fedcba98 |
+      | need        | none                                     |

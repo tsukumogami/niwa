@@ -1,0 +1,313 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+// This file holds the review facts the watch pass writes onto a staged
+// review's record and the row niwa sessions builds from them. The pass is the
+// one writer: staging sets the first values (setStagedReviewFacts), each
+// prune updates the head, the drafted commit and the need
+// (reviewFactsPass.apply), and a continuation that delivers refreshes the
+// title and stamps when it delivered. niwa sessions only reads the record,
+// plus a no-follow look at the draft file; it makes no koto call and no
+// network call.
+
+// mappingOriginWatch is the origin a session mapping for a review would carry.
+// A mapping with it is never listed as its own row: the staged record is the
+// review's row.
+const mappingOriginWatch = "watch"
+
+// setStagedReviewFacts writes the facts a new review starts with: its role,
+// its cleaned title, the staged head as both the drafted and the seen head
+// (there is no earlier draft to be out of date against), the mode watch runs
+// it in, and no need.
+func setStagedReviewFacts(rec *watch.StagedRecord, title, head string) {
+	rec.SessionRole = watch.SessionRolePRReviewer
+	rec.Title = watch.CleanTitle(title)
+	rec.DraftedCommit = head
+	rec.HeadCommit = head
+	rec.Mode = watch.ModeAuto
+	rec.ModeSetBy = watch.ModeSetByWatch
+	rec.Need = watch.NeedNone
+	rec.NeedReason = ""
+}
+
+// reviewDraftInfo is what a no-follow look at a review's draft file found.
+type reviewDraftInfo struct {
+	// Present is true when the draft is a regular file larger than zero
+	// bytes; a link, a directory, an empty file or no file is no draft.
+	Present bool
+	ModTime time.Time
+}
+
+// readReviewDraft looks at rec's draft file without following a link.
+func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
+	path := rec.DraftPath
+	if path == "" && rec.InstancePath != "" {
+		path = filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)
+	}
+	if path == "" || !filepath.IsAbs(path) {
+		return reviewDraftInfo{}
+	}
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return reviewDraftInfo{}
+	}
+	return reviewDraftInfo{Present: true, ModTime: fi.ModTime()}
+}
+
+// reviewFactsPass is one prune's reading of what it needs for every review's
+// facts. The koto version and the process listing are each read at most once
+// a pass, and only when some review needs them.
+type reviewFactsPass struct {
+	ctx     context.Context
+	root    string
+	jobsDir string
+
+	kotoRead bool
+	kotoOK   bool
+
+	procsRead bool
+	procs     *removal.Listing
+}
+
+func newReviewFactsPass(ctx context.Context, root, jobsDir string) *reviewFactsPass {
+	return &reviewFactsPass{ctx: ctx, root: root, jobsDir: jobsDir}
+}
+
+// reviewKotoMeetsFunc is the seam over watch.KotoMeetsReviewNeedVersion.
+var reviewKotoMeetsFunc = watch.KotoMeetsReviewNeedVersion
+
+// reviewProcessListingFunc is the seam over the process listing a pass takes
+// to judge a review that has no session id.
+var reviewProcessListingFunc = func(ctx context.Context, root string) *removal.Listing {
+	return removal.NewProcessEnv(os.Getenv("PATH"), root).ListProcesses(ctx)
+}
+
+func (p *reviewFactsPass) kotoMeets() bool {
+	if !p.kotoRead {
+		p.kotoRead = true
+		p.kotoOK = reviewKotoMeetsFunc(p.ctx)
+	}
+	return p.kotoOK
+}
+
+func (p *reviewFactsPass) listing() *removal.Listing {
+	if !p.procsRead {
+		p.procsRead = true
+		p.procs = reviewProcessListingFunc(p.ctx, p.root)
+	}
+	return p.procs
+}
+
+// sessionIdle reports whether rec's session has finished its turn. A review
+// with a session id is idle when its job state classifies detached and idle.
+// One without has no job state niwa can name, so it is idle when no process
+// has its working directory in the instance; a listing that can't be read
+// counts as a process still working.
+func (p *reviewFactsPass) sessionIdle(rec watch.StagedRecord) bool {
+	if workspace.ValidSessionID(rec.SessionID) {
+		return watch.ClassifySessionActivity(recordJobActivity(p.jobsDir, rec)) == watch.ActivityDetachedIdle
+	}
+	if rec.InstancePath == "" {
+		return false
+	}
+	procs := p.listing()
+	if procs == nil || procs.Err != nil {
+		return false
+	}
+	return len(procs.CwdWithin(rec.InstancePath)) == 0
+}
+
+// apply brings rec's review facts up to date and returns the result. head is
+// the pull request's head this prune's freshness check read, or "" when it
+// read none, which leaves the recorded head as it was.
+//
+// The drafted commit moves to the delivered head once the resumed turn has
+// finished: the session idle and a draft written after the delivery. The
+// need is none until the draft is finished (a draft on disk, the session
+// idle and the drafted commit at the delivered head); a finished draft with
+// no session id reads unavailable with no-session-id, and one whose session
+// can't raise a need through the installed koto reads unavailable with
+// koto-version.
+func (p *reviewFactsPass) apply(rec watch.StagedRecord, head string) watch.StagedRecord {
+	if rec.IsDocument() {
+		return rec
+	}
+	if head != "" && head != watch.RecordHeadCommit(rec) {
+		rec.HeadCommit = head
+	}
+	draft := readReviewDraft(rec)
+	var idle, idleRead bool
+	isIdle := func() bool {
+		if !idleRead {
+			idleRead, idle = true, p.sessionIdle(rec)
+		}
+		return idle
+	}
+	if rec.DraftedCommit != "" && rec.DraftedCommit != rec.DispatchedSHA && draft.Present && draftAfterDelivery(draft, rec.DeliveredAt) && isIdle() {
+		rec.DraftedCommit = rec.DispatchedSHA
+	}
+	finished := draft.Present && watch.RecordDraftedCommit(rec) == rec.DispatchedSHA && isIdle()
+	switch {
+	case !finished:
+		setReviewNeed(&rec, watch.NeedNone, "")
+	case !workspace.ValidSessionID(rec.SessionID):
+		setReviewNeed(&rec, watch.NeedUnavailable, watch.NeedReasonNoSessionID)
+	case !p.kotoMeets():
+		setReviewNeed(&rec, watch.NeedUnavailable, watch.NeedReasonKotoVersion)
+	default:
+		// Raising a need is a later step's work: with a koto that could take
+		// it, the review needs nothing niwa can say yet.
+		setReviewNeed(&rec, watch.NeedNone, "")
+	}
+	return rec
+}
+
+// setReviewNeed records need and reason, leaving a record that already reads
+// the same alone: an older record's empty need reads as none, so a pass that
+// finds nothing to say doesn't rewrite it.
+func setReviewNeed(rec *watch.StagedRecord, need, reason string) {
+	if n, r := watch.RecordNeed(*rec); n == need && r == reason {
+		return
+	}
+	rec.Need, rec.NeedReason = need, reason
+}
+
+// draftAfterDelivery reports whether the draft was written after the
+// delivery deliveredAt records. A record no continuation delivered on has no
+// delivery to be after.
+func draftAfterDelivery(draft reviewDraftInfo, deliveredAt string) bool {
+	if deliveredAt == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, deliveredAt)
+	if err != nil {
+		return false
+	}
+	return draft.ModTime.After(t)
+}
+
+// stampDelivery records that a continuation delivered its prompt now and
+// refreshes the title from the context it fetched for the wake.
+func stampDelivery(rec *watch.StagedRecord, title string, now time.Time) {
+	rec.DeliveredAt = now.UTC().Format(time.RFC3339Nano)
+	rec.Title = watch.CleanTitle(title)
+}
+
+// stagedReviewRecords returns the review records staged under root, ordered
+// by handle. A store that can't be listed, and a record that can't be read,
+// give no row.
+func stagedReviewRecords(root string) []watch.StagedRecord {
+	handles, err := watch.ListStagedHandles(root)
+	if err != nil {
+		return nil
+	}
+	var recs []watch.StagedRecord
+	for _, h := range handles {
+		rec, err := watch.LoadStagedRecord(root, h)
+		if err != nil || rec.IsDocument() {
+			continue
+		}
+		recs = append(recs, rec)
+	}
+	sort.Slice(recs, func(i, j int) bool { return recs[i].Handle < recs[j].Handle })
+	return recs
+}
+
+// reviewSessionRow is the niwa sessions row of one staged review, built from
+// its record and a look at its draft file.
+func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessionListRow {
+	row := sessionListRow{
+		Exists:       sessionExistsUnknown,
+		DispatchRole: clidoc.DispatchRoleNone,
+		SessionRole:  clidoc.SessionRolePRReviewer,
+	}
+	if workspace.ValidSessionID(rec.SessionID) {
+		row.Session.SessionID = rec.SessionID
+		row.Exists = sessionExists(workspace.SessionMapping{
+			SessionID:    rec.SessionID,
+			Agent:        watchReviewAgent,
+			InstancePath: rec.InstancePath,
+		}, now)
+	}
+	if watch.IsSafeHandle(rec.ShortID) {
+		row.Session.ShortID = rec.ShortID
+	}
+	if cleaned, ok := clidoc.Clean(rec.Handle); ok {
+		row.Session.SessionName = cleaned
+	}
+	if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
+		if cleaned, ok := clidoc.Clean(rec.InstancePath); ok {
+			row.Session.InstancePath = cleaned
+			row.Session.InstanceName = filepath.Base(cleaned)
+		}
+		if _, err := os.Lstat(rec.InstancePath); err == nil {
+			row.HasInstance = true
+		}
+	}
+	if cleaned, ok := clidoc.Clean(root); ok {
+		row.Session.WorkspaceRoot = cleaned
+	}
+	row.Session.Agent = watchReviewAgent
+	row.Mode = &clidoc.ModeFact{Value: watch.RecordMode(rec), SetBy: watch.RecordModeSetBy(rec)}
+
+	review := &clidoc.Review{
+		Request:       fmt.Sprintf("%s/%s#%d", rec.Owner, rec.Repo, rec.Number),
+		URL:           fmt.Sprintf("https://github.com/%s/%s/pull/%d", rec.Owner, rec.Repo, rec.Number),
+		Handle:        row.Session.SessionName,
+		State:         watch.ReviewRowState(rec),
+		DraftedCommit: watch.RecordDraftedCommit(rec),
+		HeadCommit:    watch.RecordHeadCommit(rec),
+		HasDraft:      readReviewDraft(rec).Present,
+	}
+	// The record's own words are checked again here: an edited record
+	// names nothing the listing would print as is.
+	if title, ok := clidoc.Clean(watch.CleanTitle(rec.Title)); ok {
+		review.Title = title
+	}
+	if r, ok := clidoc.Clean(review.Request); ok {
+		review.Request = r
+	}
+	if u, ok := clidoc.Clean(review.URL); ok {
+		review.URL = u
+	}
+	review.Need, review.NeedReason = watch.RecordNeed(rec)
+	if review.Need != clidoc.ReviewNeedUnavailable {
+		review.Need, review.NeedReason = clidoc.ReviewNeedNone, ""
+	} else if review.NeedReason != clidoc.ReviewNeedReasonKotoVersion && review.NeedReason != clidoc.ReviewNeedReasonNoSessionID {
+		review.NeedReason = ""
+	}
+	if !validCommit(review.DraftedCommit) {
+		review.DraftedCommit = ""
+	}
+	if !validCommit(review.HeadCommit) {
+		review.HeadCommit = ""
+	}
+	row.Review = review
+	return row
+}
+
+// validCommit reports whether s is a hex commit id.
+func validCommit(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}

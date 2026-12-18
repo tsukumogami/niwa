@@ -91,6 +91,11 @@ func statusRecordsDirFor(home string) string {
 // agent's, read through the same liveness rule the reaper uses.
 const observedAgent = string(agent.AgentClaude)
 
+// watchReviewAgent is the agent a review niwa watch staged runs under. niwa
+// watch launches every review through Claude Code and reads its activity from
+// that agent's job state, so its niwa sessions row names that agent.
+const watchReviewAgent = string(agent.AgentClaude)
+
 // observedAgentMapping reports whether a session mapping's agent is the one
 // whose job state niwa reads. The pass asks its over question only of such
 // sessions, since stopped is read from that job state.

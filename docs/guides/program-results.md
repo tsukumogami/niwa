@@ -774,7 +774,7 @@ state and counts. Add the counts up per distinct real path, not per row.
 |---|---|
 | `schema` | `niwa.session.list/v1` |
 | `workspaces` | One entry per workspace, roots that resolve to the same real path merged |
-| `sessions` | One row per session record, ordered by workspace root and then session id |
+| `sessions` | One row per session record, ordered by workspace root and then session id, then one row per review `niwa watch` staged, ordered by handle |
 
 Each `workspaces` entry:
 
@@ -793,8 +793,25 @@ Each `sessions` row:
 | `has_instance` | Whether the instance is still on disk. A session whose instance is gone is still listed, since resume can bring it back |
 | `created` | When the session record was written, RFC 3339 |
 | `dispatch_role` | The role the session was dispatched in: `director`, `manager`, `worker` or `none`. Always present |
-| `mode` | Only on a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1) |
+| `session_role` | The work the session does: `pr-reviewer` or `none`. Always present |
+| `mode` | On a row for a session `niwa dispatch` started: the same object as `mode` in [niwa.session.facts/v1](#niwasessionfactsv1). On a review row: the mode its staged record holds |
 | `activity` | Only on a row for a session `niwa dispatch` started: the same object as `activity` in niwa.session.facts/v1 |
+| `review` | Only on a row whose `session_role` is `pr-reviewer`: the review object (below) |
+
+The review object:
+
+| Field | Value |
+|---|---|
+| `request` | The pull request as `owner/repo#number` |
+| `url` | `https://github.com/<owner>/<repo>/pull/<number>`, built from the request, never copied from a stored URL |
+| `title` | The pull request's title as the watch pass last read it, with escape sequences, control characters, bidirectional marks and zero-width characters removed and cut to 1024 bytes; empty for a review staged before titles were kept, until its next continuation |
+| `handle` | The staged review's handle |
+| `state` | `halted` when its continuation is halted, `stale` when the pull request's head has moved past the commit the draft covers, `fresh` otherwise |
+| `drafted_commit` | The commit the review's draft covers |
+| `head_commit` | The pull request's head as the watch pass last read it |
+| `has_draft` | Whether the draft file is a regular file over zero bytes; a link is no draft |
+| `need` | What the review needs from a person: `none` or `unavailable` |
+| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and
@@ -810,9 +827,21 @@ session records can't be read is listed with the state `sessions-unreadable`,
 a warning goes to standard error, and the other workspaces are still listed
 with exit code 0.
 
+A review row comes from the staged record under `.niwa/watch/` that only the
+watch pass writes, never from a session record: a session record `niwa watch`
+wrote, and one with no origin naming a review's session id, is no row of its
+own, so a review lists once. Its `dispatch_role` is `none` and its `exists` is
+read from its session id, `unknown` when it has none. The watch pass, not the
+listing, writes `head_commit`, `drafted_commit` and `need`; the listing reads
+the record and looks at the draft file without following a link, and makes no
+koto call and no network call. A record written before these fields existed
+lists with its dispatched head as both commits, mode `auto` set by
+`not-recorded`, and need `none`. The text listing shows a review's request and
+title in NAME.
+
 `mode` and `activity` are read exactly as `niwa sessions <target>` reads
 them, so for a dispatched session the row and the facts document agree. Every
-other row, a `niwa watch` review's included, has neither member. A state file
+other row has neither member, except that a review row has its `mode`. A state file
 that can't be read makes that row's `mode` unreadable and nothing else, and
 the listing still takes no lock. The text listing shows them in MODE and
 ACTIVE columns only when some row has them: MODE is the mode, `interactive

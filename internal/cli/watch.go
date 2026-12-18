@@ -1168,18 +1168,25 @@ func polledRequests(prs []github.PRRef) map[string]github.PRRef {
 // review) rather than a fatal error, so a transient hiccup never discards a valid
 // staged review nor aborts the pass.
 func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) github.Ancestry {
+	ancestry, _ := recordAncestryHead(ctx, client, rec)
+	return ancestry
+}
+
+// recordAncestryHead is recordAncestry that also returns the head it read,
+// "" when it read none.
+func recordAncestryHead(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) (github.Ancestry, string) {
 	head, err := client.GetPullHead(ctx, rec.Owner, rec.Repo, rec.Number)
 	if err != nil {
-		return github.AncestryUnknown
+		return github.AncestryUnknown, ""
 	}
 	if head.SHA == rec.DispatchedSHA {
-		return github.AncestryAncestor // unchanged head: trivially an ancestor
+		return github.AncestryAncestor, head.SHA // unchanged head: trivially an ancestor
 	}
 	ancestry, err := client.CompareCommits(ctx, rec.Owner, rec.Repo, rec.DispatchedSHA, head.SHA)
 	if err != nil {
-		return github.AncestryUnknown
+		return github.AncestryUnknown, head.SHA
 	}
-	return ancestry
+	return ancestry, head.SHA
 }
 
 // evalRecordFreshness runs the freshness predicate for one staged record against
@@ -1189,13 +1196,21 @@ func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.Sta
 // open, which runs it host-side before attaching, so both apply the identical
 // deterministic check.
 func evalRecordFreshness(ctx context.Context, client prFreshnessClient, requested map[string]bool, rec watch.StagedRecord) (ok bool, reason string) {
+	ok, reason, _ = evalRecordFreshnessHead(ctx, client, requested, rec)
+	return ok, reason
+}
+
+// evalRecordFreshnessHead is evalRecordFreshness that also returns the pull
+// request's head the check read, "" when it read none.
+func evalRecordFreshnessHead(ctx context.Context, client prFreshnessClient, requested map[string]bool, rec watch.StagedRecord) (ok bool, reason, head string) {
 	id := watch.HandledIdentity(rec.Owner, rec.Repo, rec.Number)
 	stillRequested := requested[id]
 	ancestry := github.AncestryUnknown
 	if stillRequested {
-		ancestry = recordAncestry(ctx, client, rec)
+		ancestry, head = recordAncestryHead(ctx, client, rec)
 	}
-	return watch.Freshness(rec, stillRequested, ancestry)
+	ok, reason = watch.Freshness(rec, stillRequested, ancestry)
+	return ok, reason, head
 }
 
 // pruneStagedRecords is the staged-record GC: for every staged record it either
@@ -1224,12 +1239,13 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 	jobsDir := defaultJobsDir()
 	onReap := newOnReapStep(root, out)
 	gate := newRemovalGate(root, removeStepWatchDiscard, out)
+	facts := newReviewFactsPass(ctx, root, jobsDir)
 	for _, h := range handles {
 		rec, err := watch.LoadStagedRecord(root, h)
 		if err != nil {
 			continue // skip-and-continue: a bad record is not fatal to the pass
 		}
-		pruneStagedRecord(ctx, out, root, h, rec, client, requested, polled, jobsDir, onReap, gate)
+		pruneStagedRecord(ctx, out, root, h, rec, client, requested, polled, jobsDir, onReap, gate, facts)
 	}
 }
 
@@ -1259,7 +1275,7 @@ func pruneStagedRecords(ctx context.Context, out io.Writer, root string, client 
 // network call. A discarded record, and one kept because another command
 // holds its lock, is left as it is. A document record goes to
 // pruneStagedDocument, which judges it by its draft's state.
-func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *onReapStep, gate *removalGate) {
+func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec watch.StagedRecord, client prFreshnessClient, requested map[string]bool, polled map[string]github.PRRef, jobsDir string, onReap *onReapStep, gate *removalGate, facts *reviewFactsPass) {
 	// A document record written before its launch returned is a staging cut
 	// short; the document source settles it on its own, so prune leaves it.
 	if rec.IsDocument() && !rec.Launched {
@@ -1289,7 +1305,7 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if rec.ContinuationHalted != "" {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): its continuation is halted; %s and a later pass stages a fresh review\n",
 			rec.Owner, rec.Repo, rec.Number, h, dismissReviewHint(rec))
-		recordPruneState(out, root, h, rec, watch.StateHalted, polled)
+		recordPruneState(out, root, h, rec, watch.StateHalted, polled, facts, "")
 		return
 	}
 
@@ -1305,15 +1321,16 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 	if requested == nil {
 		return
 	}
-	if ok, reason := evalRecordFreshness(ctx, client, requested, rec); !ok {
+	ok, reason, head := evalRecordFreshnessHead(ctx, client, requested, rec)
+	if !ok {
 		fmt.Fprintf(out, "niwa watch: kept staged review for %s/%s#%d (handle %s): %s, but its review session is still live; the record is discarded only once that session's job entry is gone, so %s\n",
 			rec.Owner, rec.Repo, rec.Number, h, reason, dismissReviewHint(rec))
-		recordPruneState(out, root, h, rec, watch.StateStale, polled)
+		recordPruneState(out, root, h, rec, watch.StateStale, polled, facts, head)
 		return
 	}
-	// live + fresh: keep the record and its session; only the order inputs
-	// and the state are brought up to date.
-	recordPruneState(out, root, h, rec, watch.StateFresh, polled)
+	// live + fresh: keep the record and its session; only the order inputs,
+	// the state and the review facts are brought up to date.
+	recordPruneState(out, root, h, rec, watch.StateFresh, polled, facts, head)
 }
 
 // recordPruneState writes what the prune found onto a kept record: the state,
@@ -1322,8 +1339,14 @@ func pruneStagedRecord(ctx context.Context, out io.Writer, root, h string, rec w
 // that left the poll keeps its last values. The record is saved only when
 // something changed, so a quiet pass rewrites nothing. A failed save is a
 // warning: the prune never aborts the pass, and the next pass tries again.
-func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, state string, polled map[string]github.PRRef) {
+//
+// facts, when given, also brings the review facts up to date (head is the
+// head the freshness check read, "" for none; see reviewFactsPass.apply).
+func recordPruneState(out io.Writer, root, h string, rec watch.StagedRecord, state string, polled map[string]github.PRRef, facts *reviewFactsPass, head string) {
 	nr := rec
+	if facts != nil {
+		nr = facts.apply(nr, head)
+	}
 	nr.State = state
 	if nr.Source == "" {
 		nr.Source = watch.SourceGitHub
@@ -1923,6 +1946,7 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		Draft:          pr.Draft,
 		State:          watch.StateFresh,
 	}
+	setStagedReviewFacts(&rec, prContext.Title, head.SHA)
 	if err := saveStagedRecordFunc(root, rec); err != nil {
 		return err
 	}
