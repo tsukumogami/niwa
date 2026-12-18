@@ -251,7 +251,12 @@ four apply commands, since each can provision an instance. The check reads an
 annotation on niwa's own commands. A test type-checks the cli package, walks
 what each command's run calls, and fails when a command that can reach the
 pipeline's entry points lacks the annotation, so a new command can't slip
-past it. The check matches the command's name as any word after `niwa`, so it
+past it. The walk follows functions kept in struct fields, a run assigned
+after the command is declared, and workspace functions that call the entry
+points themselves. A second test type-checks every other package and fails
+when one uses an entry point, under any import name, and a third fails when
+the built-in list above names a command that doesn't carry the annotation.
+The check matches the command's name as any word after `niwa`, so it
 also drops an entry that only mentions one of those words; that errs on the
 side of asking.
 
@@ -292,6 +297,65 @@ config declares `upkeep`. A personal config (`~/.config/niwa/config.toml`)
 can't add roles or rules: an `authority`, `gate` or `instance_roles` key under
 its `[global]` or `[workspaces.<name>]` is ignored with a warning naming the
 key.
+
+### Help forms
+
+A command an `ask` rule or a `[gate.commands.authority]` rule would stop
+isn't stopped when it is a help form, in every session, with or without
+roles. The verdict names the rule `help-form`. Deny rules, operations (a
+re-run, a push, a merge) and the unresolved rule are never lifted by one:
+`curl --help` is still denied under a `curl` deny rule.
+
+For niwa's own commands, the check reads niwa's command definitions, so it
+knows which flags take a value and which subcommands exist:
+
+- `--help` or `-h` is a help form when it's a literal word before any `--`
+  and not the value of the flag before it. `niwa apply --help`, `niwa apply
+  -h` and `niwa apply --instance x --help` aren't asked; `niwa apply
+  --instance --help` (where `--help` is the instance name), `niwa apply --
+  --help` and `niwa apply --help=x` are.
+- `--dry-run` is a help form only on a command marked as having a dry run
+  that writes nothing. Today that's `niwa watch schedule install`. Its dry
+  run writes no file, installs no timer and skips the `gh auth token`
+  check. It still does the following:
+  - On Linux it runs the scheduler probe, `systemctl --user
+    show-environment`. On macOS it runs nothing to pick launchd.
+  - It reads the global config, the workspace and the environment it
+    would capture, and looks `niwa` and `gh` up on `PATH`.
+  - Like every niwa command but the gate, it passes through niwa's start-up
+    check. That check starts the session watcher (`niwa observe run`,
+    detached) when a dispatched session's marker has no watcher running, and
+    may print the watch failure notice. A help form doesn't, since `--help`
+    is answered before that check runs.
+
+  A `--dry-run` on any other command is decided as before.
+- A line that gives the help or dry-run flag a value (`--help=`, `-h=` or
+  `--dry-run=`, in any position) or names it twice (`--help --help`, `-h
+  --help`, `--dry-run --dry-run`) is no help form. The flag parser keeps the
+  last value it sees, so `niwa apply --help --help=false` would run `niwa
+  apply` itself; the gate doesn't work the final value out.
+- The subcommand is read from the words right after `niwa`. A flag before a
+  subcommand word, any argument to a command that has subcommands, an
+  unknown flag, a cluster of short flags (`-ji`), and a command that parses
+  no flags of its own all give no help form, since cobra could run a
+  different command than the one the gate read.
+
+For any other tool, the only help form is the two-word line `<tool>
+--help`: `claude --help` isn't asked, but `claude plugin --help`, `claude
+-h`, `claude --model x --help` and `claude --help=x` are. After a positional
+word a launcher passes `--help` on to the program it starts (`docker run img
+--help`, `python x.py --help`), so that form would run the program unasked.
+
+As with a role entry, the command has to be written plainly: a bare command
+word, the first command on the line, with no prefix assignment (`X=1 niwa
+...`), wrapper (`env niwa ...`), `sh -c` text, path (`./niwa`) or word known
+only at run time (`niwa apply $H`). Any of those is decided as before.
+
+Every niwa command that defines `--dry-run` carries the
+`niwa.dry-run-safe` or `niwa.dry-run-unsafe` annotation, and a test fails,
+naming the command, when one has neither. Another test runs each safe dry run
+against a temporary home and workspace on cron, systemd and launchd, and
+fails when any file there changes or an install call is made.
 
 ### Layers
 

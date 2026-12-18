@@ -19,6 +19,8 @@ step_count: 6
 
 Active
 
+Steps 1, 2 and 3 have landed; steps 4, 5 and 6 are outlines still to be detailed.
+
 ## Scope Summary
 
 Let a role carry exact command lines that lift ask rules, never authority
@@ -97,7 +99,23 @@ User-facing guide changes ride with the step whose behaviour they describe.
 
 ### Step 3: Help and dry-run forms run without asking
 
-niwa help forms (`--help`, `-h`) read from niwa's own cobra flag table, a niwa `--dry-run` on a command annotated `niwa.dry-run-safe` (today only `niwa watch schedule install`, with a test that its dry run changes no file in a temporary home and makes no install call, and a tree-walk test that every command defining `--dry-run` is annotated safe or unsafe), and the two-word `<tool> --help` pass an ask or authority rule in every session, with or without roles. `claude plugin --help` and `claude --help=x` still ask.
+**Goal**: A command that only prints help, or makes a dry run marked as writing nothing, passes an ask or authority rule in every session, with or without roles: niwa's `--help` and `-h` read against niwa's own cobra flag table, a niwa `--dry-run` on a command annotated `niwa.dry-run-safe`, and the two-word `<tool> --help`. Deny rules, operations and the unresolved rule are untouched. The apply-pipeline walk from step 2 also closes the five gaps its review found.
+
+**Acceptance Criteria**:
+- [x] niwa help forms are read from niwa's cobra flag table: `niwa apply --help`, `niwa apply -h` and `niwa apply --instance x --help` are allowed with rule `help-form` under an ask rule, while `niwa apply --instance --help` (where `--help` is the flag's value), `niwa apply -- --help`, a flag before a subcommand word, an unknown flag and a short-flag cluster are still asked
+- [x] A line that gives the help or dry-run flag a value (`--help=`, `-h=` or `--dry-run=`, in any position) or names it twice is asked: `niwa apply --help --help=false`, `niwa apply -h --help=false`, `niwa watch schedule install --dry-run --dry-run=false`, `--dry-run=false --dry-run` and `--dry-run=true` each get ask from `niwa gate explain`
+- [x] `niwa watch schedule install` is the one command annotated `niwa.dry-run-safe`, and `niwa watch schedule install --dry-run` is allowed under ask rule `niwa watch`; its dry run changes no file in a temporary home and workspace on cron, systemd and launchd, makes no install call and skips the `gh auth token` check, while `claude plugin install x --dry-run` is still asked
+- [x] A tree-walk test fails, naming the command, for any niwa command that defines `--dry-run` without the `niwa.dry-run-safe` or `niwa.dry-run-unsafe` annotation
+- [x] The bare two-word `<tool> --help` passes an ask rule in every session (`claude --help` is allowed under ask rule `claude`), while `curl --help` under a `curl` deny rule is still denied
+- [x] `claude plugin --help`, `claude --help=x`, `claude -h` and `claude --model x --help` are still asked
+- [x] The pipeline walk closes the five review gaps, each shown failing first on a probe package: a function kept in a struct field and called from `RunE`, a `RunE` or `Annotations` assigned after the command literal, a workspace function that reaches an entry point internally, a use of an entry point through an aliased or dot import in another package, and a built-in pipeline list naming a command that carries no annotation
+- [x] `docs/guides/gate-policy.md` has a help-forms section that says exactly what the marked dry run still does (the scheduler probe on Linux, the config, workspace, environment and `PATH` reads, and the start-up check that can start the session watcher)
+
+**Check**: Run `go test ./internal/gate/... ./internal/cli/...` and see the help-form tests, `TestGateExplainHelpForms`, `TestDryRunCommandsAreMarked`, `TestMarkedDryRunsChangeNothing`, the pipeline probes and `TestBuiltinPipelineListNamesAnnotatedCommands` pass. Then, in a test workspace with ask rules `claude`, `niwa apply` and `niwa watch`, run `niwa gate explain` on `niwa apply --help`, `claude --help` and `niwa watch schedule install --dry-run` and see allow with rule `help-form`, and on `niwa apply --help --help=false`, `claude plugin --help` and `claude --help=x` and see ask.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/gate/helpform.go`, `internal/gate/decide.go`, `internal/cli/gate_help.go`, `internal/cli/gate.go`, `internal/cli/watch_schedule.go`, `internal/cli/apply_pipeline_test.go`, `docs/guides/gate-policy.md`, `docs/guides/watch-scheduling.md`
 
 ### Step 4: A dispatcher can hand out only roles it holds
 
