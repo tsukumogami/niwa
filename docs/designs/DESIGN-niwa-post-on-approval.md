@@ -179,7 +179,9 @@ process:
 2. **Approval in memory.** The command reads the captured draft and its
    binding (Decision 2) and the posting account into memory once, prints
    the literal body, line comments, verdict, target, commit and account,
-   and asks for a typed code on `/dev/tty`. End of input or a wrong code
+   with a "check before sending" block listing every link and image host
+   and every block GitHub would hide, and asks for a typed code on
+   `/dev/tty`. End of input or a wrong code
    sends nothing. If the review need is already settled by anyone, the
    preview says who settled it and how. That doesn't block the post: a
    closed need that anyone could forge must not become a veto.
@@ -670,7 +672,10 @@ reads niwa's stores, never the instance.
 (`COMMENT`, `APPROVE` or `REQUEST_CHANGES`), `body`, `comments[]` of
 `{path, line, side, start_line?, start_side?, body}`. Unknown fields are
 refused, strings and counts are capped, text is UTF-8 with no control
-characters besides newline and tab.
+characters besides newline and tab, and no bidirectional overrides or
+zero-width characters. The draft's `verdict` is a suggestion: `send` sends
+the verdict the person picks (`--verdict`, or the prompt), defaulting to
+`COMMENT`.
 
 **Digest**: SHA-256 of `niwa.review-approval/v1\n` followed by the
 canonical JSON of `[owner/repo, number, commit, account, verdict, body,
@@ -798,7 +803,77 @@ bunki's own work and calls these commands as they land.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+### Threat model
+
+What's protected: the person's GitHub credential, their name on a pull
+request, the integrity of the text they approved, and the record of what
+was posted.
+
+Who might attack it:
+
+- **The contained review session**, assumed steered by the pull request
+  it read. It can run any command its sandbox allows, write anywhere in
+  its instance, and read whatever the sandbox doesn't deny.
+- **Other agent sessions on the host**, uncontained, running as the same
+  user with the person's credentials in reach.
+- **The pull request's author**, who can push at any time and controls
+  the text the session read.
+- **bunki**, which is outside the trust boundary: it holds no credential
+  and passes the same gate as any caller.
+
+The workspace's settle command is workspace configuration, trusted the
+way niwa already trusts the commands a workspace configures for removal
+and answers. The settlement it writes is a record only and never causes a
+post, so a wrong or substituted command can falsify the record but can't
+post.
+
+### Attack vectors and mitigations
+
+| Vector | Mitigation |
+|--------|------------|
+| The contained session runs `send`. | Refused as a caller in a staged instance. It has no network and no forge credential, so even a gate failure can't post. The settlement runs only after a post. |
+| It rewrites the draft after the person read or approved it. | The approved text is niwa's captured copy in a store the session can't write. The send posts the bytes it showed, from memory. bunki's `--expect` catches any change after bunki displayed the text. |
+| It points the draft at a hidden file (`~/.ssh`, a token file) by a symbolic or hard link. | Capture opens without following links, requires every parent inside the instance, one link, the user's ownership and a size cap, and reads through the descriptor it checked. |
+| It hides text or a data channel in the markdown: HTML comments and collapsed blocks GitHub doesn't show, or an image or link to an outside host whose URL carries data GitHub's image proxy will fetch. | The draft refuses control characters, bidirectional overrides and zero-width characters. The preview adds a "check before sending" block that lists every link and image host and every hidden block, in the terminal and in bunki's document. |
+| It suggests `APPROVE` so a tired person approves a pull request by accident. | The sent verdict is the person's pick, defaulting to `COMMENT`. The draft's verdict is shown only as a suggestion. |
+| It reads a forge token and tucks it into the text. | Forge tokens are fenced out of its environment, files and sockets (Decision 3), and the send refuses a text holding the resolved token, its encodings or a GitHub token prefix. |
+| It writes into niwa's stores or plants an approval. | guard-fs refuses `~/.niwa/**` in every posture, the stanza denies it, and nothing stored reads as an approval: the approval exists only inside the send process. |
+| An uncontained agent runs `send`. | Refused when any ancestor is an agent or there's no controlling terminal. The refusal is recorded with the caller's attribution. |
+| An uncontained agent settles the review need itself, or plants a post record. | The send never reads the settlement as an approval. A forged settlement shows in the preview and doesn't block. A planted record can only stop a send, never cause one. |
+| An uncontained agent edits the captured draft between open and send. | The terminal preview shows the store's current bytes, and those are what's sent; bunki's `--expect` refuses a mismatch. |
+| The author pushes after the draft was read. | The head is re-read just before the POST and must equal the captured commit; the refusal names the new commit. |
+| A variable redirects the API client to another host. | The posting client takes its base URL from configuration only, never `NIWA_GITHUB_API_URL`. |
+| The token leaks through the settle command or bunki. | Neither ever receives it. The settle request carries no credential, and the command runner passes no forge-token variable. |
+
+### Residual risk
+
+These remain and are stated in the guide that ships with posting:
+
+- **An agent that deliberately leaves its process tree** (for example by
+  asking the user's service manager to start a process with its own
+  terminal) reads as a person, can type its own code, and gets a post that
+  reads as approved and a settlement that reads as the owner's. It could
+  already post with `gh` directly; what it gains is the approved label.
+  The hardware-key proof is the named follow-up, posting is the first
+  command to get it, and worker sandboxing closes it too.
+- **Other secrets in HOME** (cloud CLI configs, dotenv files) stay readable
+  by the review session. If one is tucked into a draft, the person reading
+  the literal text is the only control.
+- **The seconds between the head check and the POST.** GitHub can't make
+  them atomic. A push there isn't refused, and the review stays pinned to
+  the commit the person read.
+- **Platforms.** The claim holds on Linux with the socket probe passed.
+  Other platforms don't post until the Keychain has its own probe.
+
+### Data exposure
+
+The token lives only in the send process's memory. The post record holds
+the published review text, the person's handle and login, times, the
+review id and URL, and which source the token came from as a word, in a
+0600 file kept 30 days. The draft store is read-denied to review sessions,
+so a session caged on one pull request can't read what the person wrote
+about another. No new dependency is added; the only new outward calls are
+three GitHub REST calls, made only by `send`.
 
 ## Consequences
 
