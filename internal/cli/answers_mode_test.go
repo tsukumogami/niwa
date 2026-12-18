@@ -322,3 +322,26 @@ func TestModeAnswerOwnRecordDefersToNiwasRecord(t *testing.T) {
 	f.setWord(t, "leave-standing", "own-record")
 	wantLine(t, f.pass(t), map[string]any{"reason": "answer-unreadable", "question": "leave-standing"})
 }
+
+// A niwa mode record a person set by hand to interactive leaves the dialog
+// standing whatever the mode command answers: auto with basis record, then
+// with basis no-record, reads interactive. For a dialog the command can only
+// hold a session back, so it isn't even asked about a session niwa's own
+// interactive row leaves.
+func TestModeAnswerLeavesAHandSetInteractiveDialogStanding(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	f.facts.Mode.Value = observe.ModeInteractive
+	prev := modeOwnFacts
+	modeOwnFacts = func(observe.Marker, time.Time) (clidoc.ModeFact, clidoc.Activity) {
+		return clidoc.ModeFact{Value: observe.ModeInteractive, SetBy: clidoc.ModeSetByPerson, SetAt: "2026-12-12T01:00:00Z"}, clidoc.Activity{}
+	}
+	t.Cleanup(func() { modeOwnFacts = prev })
+	for _, basis := range []string{"record", "no-record"} {
+		cmd := f.script(t, "mode.sh", modeAnswerScript(`"answer":"auto","basis":"`+basis+`"`))
+		f.writeConfig(t, answersTable("mode", cmd))
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
+		if _, err := os.Stat(filepath.Join(f.root, ".niwa", "answers", "asked")); err == nil {
+			t.Errorf("basis %s: the mode command was asked about a session niwa leaves", basis)
+		}
+	}
+}
