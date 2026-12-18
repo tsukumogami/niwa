@@ -1495,8 +1495,10 @@ wake log gets one `held` line, and a later pass that holds the same wait for
 the same reason adds none. A wait that isn't met, or can't be told, is refused
 as it would be with the switch on, and nothing is held. Once `niwa wake on`
 is run, the next pass sends the held wake and the record becomes `delivered`.
-A hold never replaces a record that's `claimed`, `delivered` or
-`sent-unconfirmed` for the same wait.
+A hold never replaces a record that's `delivered`, `sent-unconfirmed` or
+`spent` for the same wait, and never replaces a `claimed` record for any
+wait: the pass is refused with `switch-off`, nothing is written, and no
+`held` line is logged.
 
 `niwa wake status` prints the switch and the records:
 

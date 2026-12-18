@@ -117,7 +117,8 @@ func (w *wakeRun) switchOn() bool {
 // nothing. rec is the session's record read under the lock: a record already
 // held for this wait and reason keeps the time it was first held, and one
 // that shows the wait woken is never replaced (the callers refuse that case
-// before they hold).
+// before they hold). A claimed record is never replaced whatever its wait:
+// overwriting it would drop the claim before a pass could mark it spent.
 func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record) error {
 	met, err := w.checkWait(s)
 	if err != nil {
@@ -125,6 +126,9 @@ func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record) error {
 	}
 	if rec != nil && rec.WaitID == w.target.WaitID && wake.Woken(rec.State) {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
+	}
+	if rec != nil && rec.State == wake.StateClaimed {
+		return wakeRefusal(wakeReasonSwitchOff, "the wake pass is off on this host; wait %s still has a claim recorded, so nothing is held", rec.WaitID)
 	}
 	now := w.now().UTC()
 	since := &now

@@ -327,6 +327,43 @@ func TestWakeHoldNeverReplacesAWokenRecord(t *testing.T) {
 	})
 }
 
+// With the switch off, a claim for another wait is left as it is: holding
+// would overwrite it, and the claim could then never be marked spent.
+func TestWakeHoldLeavesAnotherWaitsClaim(t *testing.T) {
+	ctx := context.Background()
+	other := wake.Record{WaitID: "other-wait", State: wake.StateClaimed}
+	for _, hook := range []string{"preStop", "preDeliver"} {
+		t.Run(hook, func(t *testing.T) {
+			w, home := wakeTestRun(t)
+			w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+			writeTestRecord(t, home, other)
+			snap := wakeTestSnapshot(stoppedWithEntry)
+			var err error
+			if hook == "preStop" {
+				err = w.preStop(ctx, snap)
+			} else {
+				err = w.preDeliver(ctx, snap)
+			}
+			if got := hookReason(t, err); got != wakeReasonSwitchOff {
+				t.Fatalf("reason = %q", got)
+			}
+			got := readTestRecord(t, home)
+			if got.State != wake.StateClaimed || got.WaitID != "other-wait" {
+				t.Fatalf("record = %s for %s, want the other wait's claim kept", got.State, got.WaitID)
+			}
+			entries, err := wake.ReadLog(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.Event == wake.EventHeld {
+					t.Fatalf("a held line was logged: %+v", e)
+				}
+			}
+		})
+	}
+}
+
 // A wait held while the switch was off is woken by the first run after the
 // switch is turned on.
 func TestWakeHeldThenSwitchOnDelivers(t *testing.T) {
