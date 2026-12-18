@@ -308,6 +308,36 @@ func TestGateHookEditTools(t *testing.T) {
 	}
 }
 
+// TestGateHookWakeFiles: an edit tool's write to the wake pass's switch, a
+// wake record or the needed stamp is denied with the reason naming the wake
+// pass's files; another write under ~/.niwa keeps the general reason.
+func TestGateHookWakeFiles(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
+	wakeDir := filepath.Join(home, ".niwa", "wake")
+	edit := func(tool, path string) gate.HookDoc {
+		return hookDoc(t, inst, gatePayloadJSON(t, showSessionA, tool, map[string]any{"file_path": path, "content": "x"}, "bypassPermissions", inst))
+	}
+	for _, p := range []string{
+		filepath.Join(wakeDir, "on"),
+		filepath.Join(wakeDir, "needed"),
+		filepath.Join(wakeDir, "sessions", showSessionA+".json"),
+	} {
+		for _, tool := range []string{"Write", "Edit"} {
+			d := edit(tool, p)
+			wantVerdict(t, tool+" "+p, d, gate.VerdictDeny)
+			if !strings.Contains(d.Reason, "wake pass's files") {
+				t.Errorf("%s %s: reason %q doesn't name the wake pass's files", tool, p, d.Reason)
+			}
+		}
+	}
+	d := edit("Write", filepath.Join(home, ".niwa", "gate.log"))
+	wantVerdict(t, "Write gate.log", d, gate.VerdictDeny)
+	if strings.Contains(d.Reason, "wake") {
+		t.Errorf("a write to gate.log carries the wake reason %q", d.Reason)
+	}
+}
+
 // TestGateHookEditPathFields pins which key names an edit tool's path: a
 // NotebookEdit call's notebook_path, a Write, Edit or MultiEdit call's
 // file_path. The other key, present with a different value, is a payload

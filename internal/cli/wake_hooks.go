@@ -17,19 +17,24 @@ import (
 // calls retaskCore and writes none. A test (wake_hooks_test.go) fails if any
 // other file builds the lock proof a write takes.
 //
-// PreStop reads the switch, the session's state, the wait and the record
-// again before anything is stopped or sent. PreDeliver makes the final reads
-// of the switch and the wait and then claims the wait, as its last step, so a
-// refusal anywhere before the claim leaves no record. PostCommit settles the
-// claim: delivered when the turn was taken, sent-unconfirmed when a wake ran
-// whose outcome couldn't be confirmed, and back to the record as it was
-// before the claim when nothing was sent, so a later pass may try again.
+// PreStop reads the record, the switch, the session's state and the wait
+// again before anything is stopped or sent. A claim it finds for the wait
+// was left by a claimer that died, since a live one would still hold the
+// lock: it marks the record spent and refuses, so that wait is never woken.
+// With the switch off it records the wake held and refuses. PreDeliver makes
+// the final reads of the switch and the wait and then claims the wait, as its
+// last step, so a refusal anywhere before the claim leaves no claim.
+// PostCommit settles the claim: delivered when the turn was taken,
+// sent-unconfirmed when a wake ran whose outcome couldn't be confirmed, and
+// back to the record as it was before the claim when nothing was sent, so a
+// later pass may try again.
 
 // The reason words a wake refusal carries.
 const (
 	wakeReasonSwitchOff    = "switch-off"
 	wakeReasonRunning      = "running"
 	wakeReasonAlreadyWoken = "already-woken"
+	wakeReasonOutcomeLost  = "outcome-lost"
 	wakeReasonWaitChanged  = "wait-changed"
 	wakeReasonNotMet       = "not-met"
 	wakeReasonCantTell     = "cant-tell"
@@ -100,12 +105,83 @@ func (w *wakeRun) marker(s workerSnapshot) observe.Marker {
 	}
 }
 
-// checkSwitch refuses switch-off unless the switch reads on.
-func (w *wakeRun) checkSwitch() error {
-	if _, err := w.readSw(w.home); err != nil {
-		return wakeRefusal(wakeReasonSwitchOff, "the wake pass is off on this host")
+// switchOn reports whether the switch reads on.
+func (w *wakeRun) switchOn() bool {
+	_, err := w.readSw(w.home)
+	return err == nil
+}
+
+// hold records the wake held with reason switch-off, the wait read again
+// and its met items, and refuses switch-off. A wait that can't be read
+// again, or no longer has a met item, refuses with that instead and writes
+// nothing. rec is the session's record read under the lock: a record already
+// held for this wait and reason keeps the time it was first held, and one
+// that shows the wait woken is never replaced (the callers refuse that case
+// before they hold).
+func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record) error {
+	met, err := w.checkWait(s)
+	if err != nil {
+		return err
 	}
-	return nil
+	if rec != nil && rec.WaitID == w.target.WaitID && wake.Woken(rec.State) {
+		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
+	}
+	now := w.now().UTC()
+	since := &now
+	if rec != nil && rec.State == wake.StateHeld && rec.WaitID == w.target.WaitID && rec.Reason == wakeReasonSwitchOff && rec.HeldSince != nil {
+		since = rec.HeldSince
+	}
+	held := wake.Record{
+		SessionID:        w.target.SessionID,
+		WaitID:           w.target.WaitID,
+		RunningSessionID: s.View.running(),
+		Instance:         s.View.InstancePath,
+		State:            wake.StateHeld,
+		Reason:           wakeReasonSwitchOff,
+		Met:              met,
+		HeldSince:        since,
+	}
+	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(s.View.InstancePath), held); err != nil {
+		return wakeRefusal(wakeReasonRecord, "the held wake couldn't be recorded (%v)", err)
+	}
+	w.logChanged(wake.Entry{At: now, Event: wake.EventHeld, Reason: wakeReasonSwitchOff, Met: met})
+	return wakeRefusal(wakeReasonSwitchOff, "the wake pass is off on this host; the wake is held")
+}
+
+// spend marks a claim a dead claimer left as spent and logs outcome-lost,
+// then refuses: the wait's one wake may have been sent, so none is sent now.
+func (w *wakeRun) spend(s workerSnapshot, rec wake.Record) error {
+	now := w.now().UTC()
+	rec.State, rec.Reason, rec.SettledAt = wake.StateSpent, wakeReasonOutcomeLost, &now
+	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(s.View.InstancePath), rec); err != nil {
+		return wakeRefusal(wakeReasonRecord, "the dead claim couldn't be marked spent (%v)", err)
+	}
+	w.log(wake.Entry{At: now, Event: wake.EventOutcomeLost, Met: rec.Met, Outcome: wake.StateSpent})
+	return wakeRefusal(wakeReasonOutcomeLost, "wait %s was claimed by a run that ended before it settled; it is spent and gets no wake", w.target.WaitID)
+}
+
+// log appends e for this run's session and wait, and remembers its event so
+// the pass doesn't log the run's refusal again.
+func (w *wakeRun) log(e wake.Entry) {
+	w.fill(&e)
+	w.logged = e.Event
+	if err := wake.AppendLog(w.home, e); err != nil {
+		fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
+	}
+}
+
+// logChanged appends e as log does, unless the session's last line has the
+// same wait id and reason.
+func (w *wakeRun) logChanged(e wake.Entry) {
+	w.fill(&e)
+	w.logged = e.Event
+	if _, err := wake.AppendLogChanged(w.home, e); err != nil {
+		fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
+	}
+}
+
+func (w *wakeRun) fill(e *wake.Entry) {
+	e.WaitID, e.SessionID, e.Workspace = w.target.WaitID, w.target.SessionID, w.target.Root
 }
 
 // checkWait reads the wait again and refuses unless it is the wait the pass
@@ -142,42 +218,48 @@ func (w *wakeRun) readRecord() (*wake.Record, error) {
 	return nil, wakeRefusal(wakeReasonRecord, "the session's wake record can't be read (%v)", err)
 }
 
-// preStop runs under the lock before any stop: the switch, the session's
-// state, the record and the wait, in that order.
+// preStop runs under the lock before any stop: the record, the switch, the
+// session's state and the wait, in that order.
 func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
-	if err := w.checkSwitch(); err != nil {
-		return err
-	}
-	if s.State != stoppedWithEntry {
-		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)
-	}
 	rec, err := w.readRecord()
 	if err != nil {
 		return err
 	}
-	if rec != nil && rec.WaitID == w.target.WaitID && wake.Woken(rec.State) {
-		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
+	if rec != nil && rec.WaitID == w.target.WaitID {
+		switch {
+		case rec.State == wake.StateClaimed:
+			return w.spend(s, *rec)
+		case wake.Settled(rec.State):
+			return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
+		}
+	}
+	if !w.switchOn() {
+		return w.hold(s, rec)
+	}
+	if s.State != stoppedWithEntry {
+		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)
 	}
 	_, err = w.checkWait(s)
 	return err
 }
 
 // preDeliver runs under the lock after the final re-read and before the
-// ledger entry: the switch and the wait once more, then the claim.
+// ledger entry: the record, the switch and the wait once more, then the
+// claim.
 func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
-	if err := w.checkSwitch(); err != nil {
-		return err
-	}
-	met, err := w.checkWait(s)
-	if err != nil {
-		return err
-	}
 	rec, err := w.readRecord()
 	if err != nil {
 		return err
 	}
 	if rec != nil && rec.WaitID == w.target.WaitID && wake.Woken(rec.State) {
 		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
+	}
+	if !w.switchOn() {
+		return w.hold(s, rec)
+	}
+	met, err := w.checkWait(s)
+	if err != nil {
+		return err
 	}
 	now := w.now().UTC()
 	claim := wake.Record{
@@ -204,10 +286,7 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 	}
 	lock := wake.HeldInstanceLock(s.View.InstancePath)
 	now := w.now().UTC()
-	entry := wake.Entry{
-		At: now, WaitID: w.target.WaitID, SessionID: w.target.SessionID,
-		Workspace: w.target.Root, Met: w.met,
-	}
+	entry := wake.Entry{At: now, Met: w.met}
 	sent := res.Outcome == retaskCopyRemoved || res.Outcome == retaskUnconfirmed || retaskWakeSent[res.State]
 	var err error
 	switch {
@@ -228,11 +307,10 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 			err = wake.RemoveRecord(w.home, lock, w.target.SessionID)
 		}
 		entry.Event, entry.Reason = wake.EventRefused, res.State
+		w.logChanged(entry)
+		return err
 	}
-	w.logged = entry.Event
-	if lerr := wake.AppendLog(w.home, entry); lerr != nil {
-		fmt.Fprintf(os.Stderr, "niwa wake: %v\n", lerr)
-	}
+	w.log(entry)
 	return err
 }
 

@@ -63,10 +63,32 @@ func assertNoRecord(t *testing.T, home string) {
 func TestWakePreStopRefusals(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("switch off", func(t *testing.T) {
+	t.Run("switch off holds", func(t *testing.T) {
 		w, home := wakeTestRun(t)
 		w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
 		if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(stoppedWithEntry))); got != wakeReasonSwitchOff {
+			t.Fatalf("reason = %q", got)
+		}
+		rec, err := wake.ReadRecord(home, wakeTestSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.State != wake.StateHeld || rec.Reason != wakeReasonSwitchOff || rec.WaitID != wakeTestWait ||
+			!reflect.DeepEqual(rec.Met, []string{"time"}) || rec.HeldSince == nil {
+			t.Fatalf("held record = %+v", rec)
+		}
+		if w.logged != wake.EventHeld {
+			t.Fatalf("logged = %q", w.logged)
+		}
+	})
+
+	t.Run("switch off with the wait no longer met writes nothing", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+		w.asks = func(observe.Marker) wake.Answer {
+			return wake.Answer{Kind: wake.InEffect, WaitID: wakeTestWait, Items: []wake.Item{{Kind: "time", At: "2027-01-01T00:00:00Z"}}}
+		}
+		if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(stoppedWithEntry))); got != wakeReasonNotMet {
 			t.Fatalf("reason = %q", got)
 		}
 		assertNoRecord(t, home)
@@ -195,6 +217,223 @@ func TestWakeUnconfirmedIsNeverSentAgain(t *testing.T) {
 	}
 	if rec.State != wake.StateSentUnconfirmed || !wake.Woken(rec.State) {
 		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func writeTestRecord(t *testing.T, home string, rec wake.Record) {
+	t.Helper()
+	rec.SessionID, rec.Instance = wakeTestSession, wakeTestInstance
+	if err := wake.WriteRecord(home, wake.HeldInstanceLock(wakeTestInstance), rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestRecord(t *testing.T, home string) wake.Record {
+	t.Helper()
+	rec, err := wake.ReadRecord(home, wakeTestSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func logEvents(t *testing.T, home string) []string {
+	t.Helper()
+	entries, err := wake.ReadLog(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Event+":"+e.Reason)
+	}
+	return out
+}
+
+// A held wake is recorded once per wait and reason: a second pass keeps the
+// time it was first held and logs nothing new.
+func TestWakeHoldIsRecordedAndLoggedOnce(t *testing.T) {
+	ctx := context.Background()
+	w, home := wakeTestRun(t)
+	w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+	snap := wakeTestSnapshot(stoppedWithEntry)
+	_ = w.preStop(ctx, snap)
+	first := readTestRecord(t, home)
+
+	w2, _ := wakeTestRun(t)
+	w2.home, w2.readSw = home, w.readSw
+	w2.now = func() time.Time { return time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC) }
+	if got := hookReason(t, w2.preStop(ctx, snap)); got != wakeReasonSwitchOff {
+		t.Fatalf("second pass's reason = %q", got)
+	}
+	second := readTestRecord(t, home)
+	if !second.HeldSince.Equal(*first.HeldSince) {
+		t.Fatalf("held_since moved from %v to %v", first.HeldSince, second.HeldSince)
+	}
+	if got := logEvents(t, home); !reflect.DeepEqual(got, []string{"held:switch-off"}) {
+		t.Fatalf("log = %v", got)
+	}
+}
+
+// A held write never replaces a claim, a delivery or an unconfirmed send for
+// the same wait.
+func TestWakeHoldNeverReplacesAWokenRecord(t *testing.T) {
+	ctx := context.Background()
+	for _, state := range []string{wake.StateDelivered, wake.StateSentUnconfirmed, wake.StateSpent} {
+		t.Run("preStop "+state, func(t *testing.T) {
+			w, home := wakeTestRun(t)
+			w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+			writeTestRecord(t, home, wake.Record{WaitID: wakeTestWait, State: state})
+			if got := hookReason(t, w.preStop(ctx, wakeTestSnapshot(stoppedWithEntry))); got != wakeReasonAlreadyWoken {
+				t.Fatalf("reason = %q", got)
+			}
+			if got := readTestRecord(t, home).State; got != state {
+				t.Fatalf("state = %q, want %q", got, state)
+			}
+		})
+	}
+	for _, state := range []string{wake.StateClaimed, wake.StateDelivered, wake.StateSentUnconfirmed} {
+		t.Run("preDeliver "+state, func(t *testing.T) {
+			w, home := wakeTestRun(t)
+			w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+			writeTestRecord(t, home, wake.Record{WaitID: wakeTestWait, State: state})
+			if got := hookReason(t, w.preDeliver(ctx, wakeTestSnapshot(stoppedWithEntry))); got != wakeReasonAlreadyWoken {
+				t.Fatalf("reason = %q", got)
+			}
+			if got := readTestRecord(t, home).State; got != state {
+				t.Fatalf("state = %q, want %q", got, state)
+			}
+		})
+	}
+	t.Run("hold itself", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		writeTestRecord(t, home, wake.Record{WaitID: wakeTestWait, State: wake.StateClaimed})
+		rec := readTestRecord(t, home)
+		if got := hookReason(t, w.hold(wakeTestSnapshot(stoppedWithEntry), &rec)); got != wakeReasonAlreadyWoken {
+			t.Fatalf("reason = %q", got)
+		}
+		if got := readTestRecord(t, home).State; got != wake.StateClaimed {
+			t.Fatalf("state = %q", got)
+		}
+	})
+}
+
+// A wait held while the switch was off is woken by the first run after the
+// switch is turned on.
+func TestWakeHeldThenSwitchOnDelivers(t *testing.T) {
+	ctx := context.Background()
+	w, home := wakeTestRun(t)
+	on := w.readSw
+	w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+	snap := wakeTestSnapshot(stoppedWithEntry)
+	_ = w.preStop(ctx, snap)
+
+	w2, _ := wakeTestRun(t)
+	w2.home, w2.readSw = home, on
+	if err := w2.preStop(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.preDeliver(ctx, snap); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.postCommit(ctx, snap, retaskResult{Outcome: retaskDelivered}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTestRecord(t, home).State; got != wake.StateDelivered {
+		t.Fatalf("state = %q", got)
+	}
+	if got := logEvents(t, home); !reflect.DeepEqual(got, []string{"held:switch-off", "delivered:"}) {
+		t.Fatalf("log = %v", got)
+	}
+}
+
+// The switch going off between PreStop and PreDeliver holds the wake rather
+// than claiming it.
+func TestWakePreDeliverHoldsWhenTheSwitchWentOff(t *testing.T) {
+	w, home := wakeTestRun(t)
+	w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+	if got := hookReason(t, w.preDeliver(context.Background(), wakeTestSnapshot(stoppedWithEntry))); got != wakeReasonSwitchOff {
+		t.Fatalf("reason = %q", got)
+	}
+	if got := readTestRecord(t, home).State; got != wake.StateHeld {
+		t.Fatalf("state = %q", got)
+	}
+	if w.claimed {
+		t.Fatal("the hold claimed the wait")
+	}
+}
+
+// A claim found under the lock was left by a run that died before settling:
+// it becomes spent, outcome-lost is logged once, and no later run wakes that
+// wait.
+func TestWakeDeadClaimIsSpent(t *testing.T) {
+	ctx := context.Background()
+	w, home := wakeTestRun(t)
+	claimedAt := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	writeTestRecord(t, home, wake.Record{WaitID: wakeTestWait, State: wake.StateClaimed, Met: []string{"time"}, ClaimedAt: &claimedAt})
+	snap := wakeTestSnapshot(stoppedWithEntry)
+	if got := hookReason(t, w.preStop(ctx, snap)); got != wakeReasonOutcomeLost {
+		t.Fatalf("reason = %q", got)
+	}
+	rec := readTestRecord(t, home)
+	if rec.State != wake.StateSpent || rec.SettledAt == nil || !wake.Settled(rec.State) {
+		t.Fatalf("record = %+v", rec)
+	}
+	if w.logged != wake.EventOutcomeLost {
+		t.Fatalf("logged = %q", w.logged)
+	}
+	entries, err := wake.ReadLog(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Event != wake.EventOutcomeLost || entries[0].WaitID != wakeTestWait || entries[0].SessionID != wakeTestSession {
+		t.Fatalf("log = %+v", entries)
+	}
+	// The next run sends nothing for the wait, whatever the switch says.
+	for _, off := range []bool{false, true} {
+		w2, _ := wakeTestRun(t)
+		w2.home = home
+		if off {
+			w2.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+		}
+		if got := hookReason(t, w2.preStop(ctx, snap)); got != wakeReasonAlreadyWoken {
+			t.Fatalf("later run (switch off %v) reason = %q", off, got)
+		}
+	}
+	if got := logEvents(t, home); len(got) != 1 {
+		t.Fatalf("log = %v", got)
+	}
+}
+
+// A claim for an earlier wait isn't this wait's dead claim.
+func TestWakeClaimForAnotherWaitIsNotSpent(t *testing.T) {
+	w, home := wakeTestRun(t)
+	writeTestRecord(t, home, wake.Record{WaitID: "w-000000000000", State: wake.StateClaimed})
+	if err := w.preStop(context.Background(), wakeTestSnapshot(stoppedWithEntry)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTestRecord(t, home).State; got != wake.StateClaimed {
+		t.Fatalf("state = %q", got)
+	}
+}
+
+// The same refusal after a claim, met again, is logged once.
+func TestWakeRefusedAfterClaimIsLoggedOnce(t *testing.T) {
+	ctx := context.Background()
+	_, home := wakeTestRun(t)
+	snap := wakeTestSnapshot(stoppedWithEntry)
+	for i := 0; i < 2; i++ {
+		w, _ := wakeTestRun(t)
+		w.home = home
+		if err := w.preDeliver(ctx, snap); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.postCommit(ctx, snap, retaskResult{Outcome: retaskRefused, State: retaskBusy}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := logEvents(t, home); !reflect.DeepEqual(got, []string{"refused:" + retaskBusy}) {
+		t.Fatalf("log = %v", got)
 	}
 }
 

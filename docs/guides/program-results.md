@@ -823,13 +823,15 @@ column prints a reason.
 
 `wake` is the session's record under `~/.niwa/wake/sessions/`, which `niwa
 wake run` writes when it gives the session a turn for a koto wait. Its
-`state` is `claimed` while a wake is in progress, `delivered` once the
+`state` is `held` while a due wake waits for the host's switch (its `reason`
+is `switch-off`), `claimed` while a wake is in progress, `delivered` once the
 session took the turn, `sent-unconfirmed` when a wake ran and niwa couldn't
-confirm it was taken, or `unknown` when the record can't be read, and then
-the object has no other member. `wait_id` is the koto wait the record
-names: a wait whose record shows `claimed`, `delivered` or
-`sent-unconfirmed` is never woken again. A row without a record has no
-`wake` member. The read takes no lock.
+confirm it was taken, `spent` for a claim whose outcome was lost (its
+`reason` is `outcome-lost`), or `unknown` when the record can't be read, and
+then the object has no other member. `wait_id` is the koto wait the record
+names: a wait whose record shows `claimed`, `delivered`, `sent-unconfirmed`
+or `spent` is never woken again, and a `held` one is woken once the switch
+is on. A row without a record has no `wake` member. The read takes no lock.
 
 The session object's `current_name` is read from the same job entry as
 `exists`, so a session whose `exists` is `no` or `unknown` because its entry

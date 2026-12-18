@@ -491,6 +491,9 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		}
 	case op.Kind == shellops.GateWrite:
 		it.sev, it.rule, it.why = sevDeny, RuleGateWrite, reasonGateWrite
+		if op.Reason == ReasonWakeFiles {
+			it.why = reasonWakeWrite
+		}
 	default:
 		d, ok := p.mapping(op.Kind)
 		rule := RuleOperationPrefix + string(op.Kind)

@@ -110,12 +110,79 @@ func TestReadRecordRefusesAnotherSession(t *testing.T) {
 
 func TestWoken(t *testing.T) {
 	for state, want := range map[string]bool{
-		StateClaimed: true, StateDelivered: true, StateSentUnconfirmed: true,
-		"held": false, "refused": false, "spent": false, "": false,
+		StateClaimed: true, StateDelivered: true, StateSentUnconfirmed: true, StateSpent: true,
+		StateHeld: false, "refused": false, "": false,
 	} {
 		if Woken(state) != want {
 			t.Errorf("Woken(%q) = %v, want %v", state, !want, want)
 		}
+	}
+}
+
+func TestSettled(t *testing.T) {
+	for state, want := range map[string]bool{
+		StateDelivered: true, StateSentUnconfirmed: true, StateSpent: true,
+		StateClaimed: false, StateHeld: false, "": false,
+	} {
+		if Settled(state) != want {
+			t.Errorf("Settled(%q) = %v, want %v", state, !want, want)
+		}
+	}
+}
+
+func TestSince(t *testing.T) {
+	held := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	claimed := held.Add(time.Minute)
+	settled := claimed.Add(time.Minute)
+	for _, c := range []struct {
+		r    Record
+		want *time.Time
+	}{
+		{Record{}, nil},
+		{Record{HeldSince: &held}, &held},
+		{Record{HeldSince: &held, ClaimedAt: &claimed}, &claimed},
+		{Record{ClaimedAt: &claimed, SettledAt: &settled}, &settled},
+	} {
+		got := c.r.Since()
+		if (got == nil) != (c.want == nil) || got != nil && !got.Equal(*c.want) {
+			t.Errorf("Since(%+v) = %v, want %v", c.r, got, c.want)
+		}
+	}
+}
+
+func TestAppendLogChangedSkipsTheSameRefusal(t *testing.T) {
+	home := t.TempDir()
+	e := Entry{Event: EventRefused, SessionID: "sess-1", WaitID: "w-3f9a1c2b7d4e", Reason: "running"}
+	steps := []struct {
+		e     Entry
+		wrote bool
+	}{
+		{e, true},
+		{e, false},
+		// Another session's line doesn't count as sess-1's last.
+		{Entry{Event: EventRefused, SessionID: "sess-2", WaitID: "w-3f9a1c2b7d4e", Reason: "running"}, true},
+		{e, false},
+		{Entry{Event: EventRefused, SessionID: "sess-1", WaitID: "w-3f9a1c2b7d4e", Reason: "not-met"}, true},
+		{e, true},
+		{Entry{Event: EventRefused, SessionID: "sess-1", WaitID: "w-000000000000", Reason: "running"}, true},
+		{Entry{Event: EventHeld, SessionID: "sess-1", WaitID: "w-000000000000", Reason: "switch-off"}, true},
+		{Entry{Event: EventHeld, SessionID: "sess-1", WaitID: "w-000000000000", Reason: "switch-off"}, false},
+	}
+	for i, s := range steps {
+		wrote, err := AppendLogChanged(home, s.e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wrote != s.wrote {
+			t.Fatalf("step %d: wrote = %v, want %v", i, wrote, s.wrote)
+		}
+	}
+	lines, err := ReadLog(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 6 {
+		t.Fatalf("the log holds %d lines, want 6", len(lines))
 	}
 }
 

@@ -28,6 +28,7 @@ func init() {
 	wakeCmd.AddCommand(wakeOnCmd)
 	wakeCmd.AddCommand(wakeOffCmd)
 	wakeCmd.AddCommand(wakeLogCmd)
+	wakeCmd.AddCommand(wakeStatusCmd)
 }
 
 // wakePassBudget bounds the time one pass spends running the workspaces'
@@ -61,8 +62,11 @@ running, one whose instance lock another niwa command holds, and one whose
 wait can't be read are left as they are; a later pass tries again.
 
 With the switch off (niwa wake on was never run, or niwa wake off was), a
-due wake is refused and nothing is sent. Each outcome is a line of
-niwa wake log.`,
+due wake is recorded held, with reason switch-off, and nothing is sent; the
+first pass after niwa wake on sends it. A wake a run claimed and never
+settled, because the run died, is marked spent and logged outcome-lost, and
+is never sent. Each outcome is a line of niwa wake log; a refusal or hold
+met again with the same wait and reason isn't logged again.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -160,6 +164,69 @@ workspace, reason, met and outcome.`,
 		}
 		return nil
 	},
+}
+
+var wakeStatusCmd = &cobra.Command{
+	Use:   "status",
+	Short: "Show the wake switch and each dispatched session's wake state",
+	Long: `Show whether the wake pass is on for this host, who turned it on and
+when, and one line for each dispatched session that has a wake record:
+its state (held, claimed, delivered, sent-unconfirmed, spent, or unknown
+when the record can't be read), the reason, the wait and since when.
+
+A held wake with reason switch-off is sent by the first pass after a
+person runs niwa wake on.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		return printWakeStatus(home, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	},
+}
+
+// printWakeStatus writes the switch line and one line per dispatched session
+// with a wake record.
+func printWakeStatus(home string, out, errOut io.Writer) error {
+	s, err := wake.ReadSwitch(home)
+	switch {
+	case err == nil:
+		by := safeText(s.OnBy.User)
+		if s.OnBy.Principal != "" {
+			by += " (principal " + safeText(s.OnBy.Principal) + ")"
+		}
+		fmt.Fprintf(out, "switch: on, turned on by %s at %s\n", by, s.OnAt.UTC().Format(time.RFC3339))
+	case errors.Is(err, os.ErrNotExist):
+		fmt.Fprintln(out, "switch: off; nobody has turned the wake pass on for this host")
+	default:
+		fmt.Fprintf(out, "switch: off; the marker can't be read as a person's: %s\n", safeText(err.Error()))
+	}
+	cands, err := wakeCandidates(home, errOut)
+	if err != nil {
+		return err
+	}
+	for _, c := range cands {
+		f := sessionWakeFact(home, c.SessionID)
+		if f == nil {
+			continue
+		}
+		line := c.SessionID + ": " + safeText(f.State)
+		if f.Reason != "" {
+			line += " (" + safeText(f.Reason) + ")"
+		}
+		if f.WaitID != "" {
+			line += " for wait " + f.WaitID
+		}
+		if f.Since != "" {
+			line += " since " + f.Since
+		}
+		if f.State == wake.StateHeld && f.Reason == wakeReasonSwitchOff {
+			line += "; sent once niwa wake on is run"
+		}
+		fmt.Fprintln(out, line)
+	}
+	return nil
 }
 
 // wakeOnPlace places the caller of niwa wake on, as observe arm does. A
@@ -312,9 +379,10 @@ func wakeOne(ctx context.Context, home string, gate *answerGate, c wakeCandidate
 	case a.Kind == wake.NoWait, len(a.MetItems()) == 0:
 		return
 	}
-	// A wait the record shows woken gets nothing more; the hooks check
-	// this again under the lock.
-	if rec, err := wake.ReadRecord(home, c.SessionID); err == nil && rec.WaitID == a.WaitID && wake.Woken(rec.State) {
+	// A wait whose one wake is settled gets nothing more; the hooks check
+	// this again under the lock. A claim isn't skipped here: under the lock
+	// the hooks find it was left by a claimer that died, and mark it spent.
+	if rec, err := wake.ReadRecord(home, c.SessionID); err == nil && rec.WaitID == a.WaitID && wake.Settled(rec.State) {
 		return
 	}
 	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID})
@@ -331,7 +399,10 @@ func wakeOne(ctx context.Context, home string, gate *answerGate, c wakeCandidate
 	}
 	fmt.Fprintf(out, "%s: not woken for wait %s: %s\n", c.SessionID, a.WaitID, reason)
 	if w.logged == "" {
-		logWake(home, wake.Entry{Event: wake.EventRefused, WaitID: a.WaitID, SessionID: c.SessionID, Workspace: c.Root, Reason: reason})
+		// The same refusal met again on a later pass isn't logged again.
+		if _, err := wake.AppendLogChanged(home, wake.Entry{Event: wake.EventRefused, WaitID: a.WaitID, SessionID: c.SessionID, Workspace: c.Root, Reason: reason}); err != nil {
+			fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
+		}
 	}
 }
 
