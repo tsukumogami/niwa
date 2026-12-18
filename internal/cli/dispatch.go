@@ -819,10 +819,11 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 	instancePath := res.Path
 	// (6a) Nothing but provisioning (its plugin pre-warm and the
 	// workspace's setup scripts) has written into the instance yet, so the
-	// files it left outside the repositories are niwa's: recorded with their
-	// hashes, the removal rule the rollback at (7) asks, and a later reap,
-	// don't keep the instance on them while they still hold those bytes. It comes before anything below writes
-	// into the instance and before the worker launches.
+	// files it left outside the repositories are niwa's. Recorded with their
+	// hashes, they don't keep the instance in the removal rule the rollback
+	// at (7) asks, or in a later reap, while they still hold those bytes.
+	// This comes before anything below writes into the instance and before
+	// the worker launches.
 	recordProvisionedFiles(cmd.ErrOrStderr(), "dispatch", instancePath)
 
 	// (7) Arm the deferred self-rollback IMMEDIATELY after create, before any

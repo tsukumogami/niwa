@@ -388,9 +388,10 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	// names the draft once it is removed, with --yes too. So a regular file
 	// at that path goes with the instance. A link there, or anything else
 	// that isn't a regular file, is judged like any other file and keeps the
-	// instance.
+	// instance. A document session has no review draft, so it gets the same
+	// test the confirm list uses to name a draft.
 	var discarded []string
-	draft := d.src.Name != watch.SourceDocuments && !rec.IsDocument() && reviewDraftFile(rec)
+	draft := !rec.IsDocument() && reviewDraftFile(rec)
 	if draft {
 		discarded = []string{watch.DefaultDraftRelPath}
 	}
