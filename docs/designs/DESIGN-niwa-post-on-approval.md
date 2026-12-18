@@ -603,7 +603,9 @@ files are never changed.
   it from the host; the session can't) and treats an exported forge-token
   name or a GitHub token in it as an exposure. That covers a file a
   startup file sources and an export computed when the snapshot was
-  built, whatever the probe key says. What it can't see is a token under
+  built, whatever the probe key says. A snapshot niwa can't find or
+  parse counts as an exposure (`send` is the gate that matters, since a
+  launch-time scan can race the session's first commands). What it can't see is a token under
   a name and value the check doesn't match (named under Residual risk).
   The snapshot directory sits in the sandbox `denyRead` too, so whether
   Bash can source its own snapshot there depends on whether Claude Code
