@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A developer asked to review a pull request gets a contained session from
   `niwa watch` with a drafted review in it, and that session is invisible
@@ -23,7 +23,7 @@ upstream: docs/briefs/BRIEF-watch-session-roles.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -458,9 +458,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
 
 ### bunki
 
-These are requirements on bunki. This document specifies what bunki shows
-and does. It doesn't design bunki's screens, and it doesn't decide who
-builds them.
+These are requirements on bunki, built as part of this feature
+(Decisions and Trade-offs). This document specifies what bunki shows and
+does. It doesn't design bunki's screens.
 
 - **R26. The label.** Each session in bunki's session list shows its role as
   a label: `dispatch_role`'s director, manager or worker, or PR reviewer for
@@ -481,7 +481,11 @@ builds them.
   any of these counts: with two review needs and one other open, the
   band's counts are one for each review's tree and one for the other
   session's tree, three in all, with the filter on All and the same with
-  it on PR reviewer.
+  it on PR reviewer. The rule covers every choice the filter offers, the
+  coordination roles included. This feature builds the label and the filter
+  in bunki, and nothing it builds makes a label or filter choice change a
+  needs count; only bunki's own planned work on role tags can say
+  otherwise, and until it does, this rule holds.
 - **R29. A review in the list.** A review session's row shows its pull
   request's title and the words "started by niwa". Opening it shows the
   draft first, then the session's conversation, and says when the draft is
@@ -863,7 +867,11 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC36 [bunki].** With two review needs and one other need open (on
   a worker's tree), the needs band shows a count of one on each review's
   tree and one on the worker's tree, three in all, with the filter on All,
-  and the same counts with it on PR reviewer and with it on worker.
+  and the same counts with it on PR reviewer and with it on worker. With a
+  director and a manager session also listed, each with one open need, the
+  counts on every tree are the same for each filter choice bunki offers,
+  and bunki made no needs read with a role argument when the filter
+  changed.
 - [ ] **AC37 [bunki].** In a workspace where no review was ever staged, the
   role filter doesn't offer PR reviewer and no session shows that label.
   With only worker sessions listed, the filter offers All and worker
@@ -1012,8 +1020,6 @@ same for the needs read, and returns what the test gives it.
   coordination roles from the rows it already reads. A niwa flag for them
   isn't asked for here.
 - **Notifications.** R19 adds none.
-- **Who builds the bunki half.** R26 to R32 say what bunki must do, not who
-  builds it.
 - **Document sessions.** The sessions `niwa watch` stages for accepted
   documents get no role here.
 - **The wake itself.** What resumes a review session whose need is settled
@@ -1023,34 +1029,15 @@ same for the needs read, and returns what the test gives it.
   wait to wake on (R37). What a settled need lets the session do next,
   such as posting, comes with posting.
 
-## Open Questions
-
-This is for the product owner. It touches a line another plan settled, so
-this document doesn't decide it.
-
-1. **If bunki's plans don't take the bunki half.** Everything R26 to R32
-   asks of bunki is proposed to bunki's own plan: the role label, the role
-   filter and the Integrations button (R26, R27, R31), which that plan
-   today has no place for, since its role tags cover only who coordinates
-   a session; the needs count that ignores the filter (R28), the review
-   row and draft view (R29), follow-up and discard from bunki (R30),
-   reading everything from niwa and koto commands (R32), bunki's behaviour
-   against a niwa without this feature (AC43, resting on R34's additive
-   output), and the list that reads only records, which the first Known
-   Limitation waits on. If bunki declines any of them, this
-   feature can't close on its niwa half alone, because every capability is
-   to be met from bunki and from a command. The niwa half is built and
-   usable either way. The choice between taking them and an exception to
-   that rule is the owner's.
-
 ## Known Limitations
 
 - **Up to one pass of latency.** A draft finished just after a pass waits
   until the next one for its need (R15). Today bunki also puts a finished
   top-level session in Waiting on you by its state, so once review sessions
   are listed a finished review shows there before its need is raised. That
-  stops when bunki's list reads only records, which is bunki's change, not
-  this document's.
+  stops when bunki's Waiting on you list reads only records. This feature
+  builds the bunki half R26 to R32 describe, but not that change to how
+  the list is read, which stays with bunki's own plans.
 - **The listing joins two kinds of record.** Review rows come from staged
   records, and dispatched rows from session mappings with their launch
   records. A review's `created` time and liveness come from its staged
@@ -1133,6 +1120,18 @@ mapping and reap key, never by a dispatched mark. This document gives
 review sessions the mapping and reap key it needs to find them (R38), and keeps them out of everything that marks a session
 dispatched (R39), so the session watcher's scope and the posture decision
 above stay as they are.
+
+**This feature builds its bunki half.** Settled by the product owner on
+2026-12-18. The bunki requirements, R26 to R32, and bunki's behaviour
+against a niwa without this feature (AC43, resting on R34's additive
+output) are built as part of this feature, not proposed to bunki's own
+plans. The alternative was to leave them to those plans, which today have
+role tags only for who coordinates a session, and to grant an exception
+to the rule that every capability is met from bunki and from a command if
+bunki declined them. Building them here keeps that rule whole. Because
+bunki's own planned work on role tags may later say how filters and the
+needs count relate, R28 states the count rule as a requirement this
+feature meets until that work says otherwise.
 
 **This supersedes two earlier lines.** The first watch requirements said
 reviews would be listed only in Claude Code's agents view and that niwa
