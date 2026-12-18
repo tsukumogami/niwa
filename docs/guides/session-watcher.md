@@ -953,11 +953,23 @@ and runs the same way.
 
 Each table takes `command` (run with `sh -c` from the workspace root),
 `timeout` (5s when left out, above 0 and at most 20s), `path` (the command's
-`PATH`, `/usr/local/bin:/usr/bin:/bin` when left out) and `env` (names of
-variables to pass through from niwa's environment, each listed once). A table
-with no `command` is the same as no table. A key the observer doesn't know, a
-timeout over 20s, or an `env` name that's malformed, repeated or also
-declared in `[session.env]` refuses the whole configuration.
+`PATH`, `/usr/local/bin:/usr/bin:/bin` when left out), `env` (names of
+variables to pass through from niwa's environment, each listed once) and
+`secrets` (names of workspace secrets the command receives). `secrets` works
+exactly as on `[session.on_reap]` and `[session.before_remove]` (see
+"Secrets for the removal commands" in the ephemeral session instances guide):
+each name must be declared in this file's `[env.secrets]` or
+`[claude.env.secrets]` and can't also be in the table's `env`; the names
+resolve from the same layers, once per pass or act for each table, inside the
+pass's or act's budget, with one warning line naming any that didn't resolve
+(the command then runs without them); the values reach only the command's
+process environment, never its command line or request; and every value is
+replaced by `***` in what niwa keeps of the command's stderr, in any detail
+or reason a line or the kept state carries, and in a question-owner's lists.
+A table with no `command` is the same as no table. A key the observer doesn't
+know, a timeout over 20s, an `env` name that's malformed, repeated or also
+declared in `[session.env]`, or a `secrets` name that isn't declared,
+refuses the whole configuration.
 The tables are read from `workspace.toml` once per pass; the overlay and the
 global config don't take part, and nothing else changes when they're edited.
 They're read only for a workspace in the registry `niwa list` reads, at the
@@ -999,8 +1011,8 @@ carries more, described under [The mode command](#the-mode-command). `dialog.kin
 the transcript couldn't show it. `hold` is the earlier leave
 (`question`, `command`, `reason`) when `reason-gone` asks about one, and
 `null` otherwise. The command's whole environment is `PATH`, `HOME` from the
-user database, the names its `env` lists that niwa has, and
-`NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and
+user database, the names its `env` lists that niwa has, the secrets its
+`secrets` lists that resolved, and `NIWA_ANSWER_CONTRACT=1`, `NIWA_QUESTION`, `NIWA_SESSION_ID` and
 `NIWA_DISPATCH_ID`; nothing else from niwa's environment reaches it.
 
 **The answer.** The command prints one JSON object, at most 64 KiB, on
@@ -1251,7 +1263,13 @@ when it holds none, so it also serves a table with `final_say`.
 ```toml
 [session.answers.mode]
 command = ".niwa/answers/mode.sh"
+env = ["KOTO_STORE"]                           # names passed through from niwa's environment
+secrets = ["KOTO_ACCESS_KEY", "KOTO_SECRET_KEY"]  # declared workspace secrets, resolved by niwa
 ```
+
+The `env` and `secrets` names are placeholders: list what the store's
+client reads, such as a cloud store's access key pair, and declare each
+secret in `[env.secrets]` (or `[claude.env.secrets]`) so it resolves.
 
 ```sh
 #!/bin/sh

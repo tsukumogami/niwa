@@ -800,7 +800,7 @@ func TestGateExplainLogOperationsOrdered(t *testing.T) {
 	_, inst := gateWorkspace(t, authority.Autonomous, authority.MergePR)
 	commands := []string{"gh release create v1", "gh issue close 34", "gh pr merge 12", "gh pr close 12", "git push origin v1.2.3"}
 	for i := 0; i < 20; i++ {
-		_, entry := gateExplain(showSessionA, inst, commands, "", nil)
+		_, entry, _ := gateExplain(showSessionA, inst, commands, "", nil)
 		if len(entry.Operations) < 4 {
 			t.Fatalf("operations %v, want at least four", entry.Operations)
 		}

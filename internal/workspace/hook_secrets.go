@@ -547,3 +547,19 @@ func personalParseProblem(err error) error {
 	}
 	return errors.New("the personal config could not be loaded")
 }
+
+// Holds reports whether text holds a resolved value at least min bytes long.
+// It's for refusing a short field outright rather than redacting it, where a
+// value as short as an ordinary word would refuse that word everywhere.
+func (h *HookSecrets) Holds(text string, min int) bool {
+	if h == nil || text == "" {
+		return false
+	}
+	for _, v := range h.values {
+		b := reveal.UnsafeReveal(v)
+		if len(b) >= min && strings.Contains(text, string(b)) {
+			return true
+		}
+	}
+	return false
+}

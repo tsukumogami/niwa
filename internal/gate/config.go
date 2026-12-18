@@ -30,7 +30,7 @@ type MachineLayer struct {
 // The keys each part of a [gate] table accepts.
 var (
 	gateKeys     = []string{"operations", "commands", "scripts", "release", "branches", "tools"}
-	commandKeys  = []string{"deny", "ask", "authority"}
+	commandKeys  = []string{"deny", "ask", "authority", "role_liftable"}
 	releaseKeys  = []string{"workflows"}
 	branchKeys   = []string{"protected"}
 	toolMetaKeys = []string{"forge_servers", "read"}
@@ -113,6 +113,7 @@ type layerDecl struct {
 	ops       map[shellops.Kind]Decision
 	deny      *[]CommandRule
 	ask       *[]CommandRule
+	liftable  *[]string
 	grants    *[]AuthorityRule
 	scripts   map[authority.Authority][]string
 	workflows *[]string
@@ -173,6 +174,7 @@ func (v *validator) layer(raw any, prefix string, narrowing bool) *layerDecl {
 		if m := v.table(raw, prefix+".commands]", commandKeys); m != nil {
 			d.deny = v.rules(m, "deny", prefix+".commands] deny")
 			d.ask = v.rules(m, "ask", prefix+".commands] ask")
+			d.liftable = v.names(m, "role_liftable", prefix+".commands] role_liftable", false)
 			if raw, ok := m["authority"]; ok {
 				d.grants = v.authorityRules(raw, prefix+".commands.authority]")
 			}
@@ -454,6 +456,9 @@ func (d *layerDecl) applyBase(p *Policy) {
 	if d.grants != nil {
 		p.Commands.Authority = *d.grants
 	}
+	if d.liftable != nil {
+		p.RoleLiftable = *d.liftable
+	}
 	for a, l := range d.scripts {
 		p.Scripts[a] = l
 	}
@@ -509,6 +514,11 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	}
 	if d.ask != nil {
 		p.Commands.Ask = appendRules(p.Commands.Ask, *d.ask)
+	}
+	// role_liftable is the base config's alone: an overlay list is never
+	// read, and the authority policy's role diagnostics report it.
+	if d.liftable != nil {
+		p.OverlayRoleLiftable = true
 	}
 	// An authority rule takes a command out of the ask rules and lets a
 	// grant decide it, which widens for a dispatched session, so every

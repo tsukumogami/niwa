@@ -131,6 +131,11 @@ func TestRoleCommandLiftsExactLineOnly(t *testing.T) {
 		"echo $(claude plugin list)",
 		"x=1; claude plugin list",
 		"claude plugin list && claude mcp list",
+		"claude plugin list\r",
+		"claude plugin\rlist",
+		"\rclaude plugin list",
+		"=claude plugin list",
+		"=claude plugin list; echo",
 	} {
 		v := decideCmd(line, p, b, ModeUnknown)
 		if v.Verdict == VerdictNone || strings.HasPrefix(v.Rule, RuleRolePrefix) {
