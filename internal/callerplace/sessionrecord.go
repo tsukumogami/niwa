@@ -262,6 +262,7 @@ func recordSession(root, sessionsDir string, pid int, start uint64) string {
 type sessionRecordFields struct {
 	PID       json.RawMessage `json:"pid"`
 	SessionID json.RawMessage `json:"sessionId"`
+	ProcStart json.RawMessage `json:"procStart"`
 }
 
 // readSessionRecord reads <sessionsDir>/<pid>.json and returns the session
@@ -271,7 +272,9 @@ type sessionRecordFields struct {
 // link to somewhere the caller wrote. The file is opened the same way and
 // without blocking on a FIFO, and must be a regular file owned by the
 // current user and no larger than MaxSessionRecordBytes. A pid field, when
-// present, must be pid.
+// present, must be pid, and the procStart field must name start, the walked
+// process's start (procStartMatches): a record with no procStart, or one
+// left by an earlier process that had the same pid, places nobody.
 func readSessionRecord(sessionsDir string, pid int, start uint64) (string, error) {
 	if sessionsDir == "" || pid <= 0 {
 		return "", errors.New("no Claude Code sessions directory or process id")
@@ -327,6 +330,10 @@ func readSessionRecord(sessionsDir string, pid int, start uint64) (string, error
 		if json.Unmarshal(r.PID, &p) != nil || p != pid {
 			return "", fmt.Errorf("%s names another process", path)
 		}
+	}
+	var procStart string
+	if json.Unmarshal(r.ProcStart, &procStart) != nil || !procStartMatches(procStart, start) {
+		return "", fmt.Errorf("%s names no start or another process's start", path)
 	}
 	var sid string
 	if json.Unmarshal(r.SessionID, &sid) != nil || sid == "" {
