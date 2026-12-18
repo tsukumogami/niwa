@@ -40,6 +40,7 @@ rationale: |
   narrows the earlier egress-only containment and is raised with the
   owner. Settling only after a post keeps a counted settlement from ever
   confirming a review that didn't land.
+upstream: docs/briefs/BRIEF-niwa-post-on-approval.md
 ---
 
 # DESIGN: Posting a review on a person's approval
@@ -280,7 +281,7 @@ the owner whether that is enough to ship (Decision Outcome).
   the first release, because the file that enrols the key is writable by
   the same user: an escaped agent can enrol its own software key, so the
   proof only hardens the record until enrolment can check for real
-  hardware. Kept as the named follow-up, with posting as the first command
+  hardware. Kept as the named follow-up (#1203), with posting as the first command
   to get it, and as bunki's fallback if the pseudo-terminal route is
   refused.
 
@@ -302,7 +303,7 @@ Key assumptions:
 
 - A review create whose line comments don't resolve against the diff at
   `commit_id` fails whole with a 422 and publishes nothing. This isn't
-  documented. A live check settles it before posting ships, and if it's
+  documented. A live check (#1204) settles it before posting ships, and if it's
   wrong the send moves to the guarded pending-review form described in
   Consequences.
 - A review that appears in the reviews list shortly after a create is
@@ -448,7 +449,8 @@ resident process. `review open` and `edit` resolve the token the same way
 for one `GET /user` read to show the account, and drop it when they exit.
 At the moment of sending niwa resolves the token with
 `resolveGitHubToken` (`GITHUB_TOKEN`, then `GH_TOKEN`, then
-`gh auth token`), keeps it only in the API client's memory, shows the
+`gh auth token`; gh itself prefers `GH_TOKEN`, and aligning the two is
+#1206), keeps it only in the API client's memory, shows the
 account with the text and target, and writes it nowhere. The posting
 client takes its API base URL from configuration, never from the
 `NIWA_GITHUB_API_URL` override, so a variable can't send the token to
@@ -487,7 +489,7 @@ The review session is kept from the credential without a synthetic HOME:
   sandboxed Bash that must see the D-Bus secret service and git's
   credential cache refused. The result is cached per Claude Code and
   sandbox version. A probe that hasn't passed, and any platform but
-  Linux until the Keychain has its own probe, are recorded as gaps.
+  Linux until the Keychain has its own probe (#1205), are recorded as gaps.
 - **Outgoing text.** Before sending, niwa refuses (`text-holds-secret`)
   a text that contains the resolved token or its base64 or URL-encoded
   forms, a GitHub token prefix, a private-key header, or a well-known
@@ -686,7 +688,7 @@ answer, but each is the owner's call.
   Recommended alongside the narrowing: also read-deny a default set of
   common secret locations (`~/.ssh`, `~/.aws`, `~/.config/gcloud`,
   `~/.azure`, `~/.kube`, and dotenv files outside the instance) for review
-  sessions, which need none of them. The owner may instead accept the
+  sessions, which need none of them (#1207). The owner may instead accept the
   residual as it stands.
 - **bunki opening a pseudo-terminal.** bunki's own rules keep its core
   read-only and limited to the standard library, with no raw system calls.
@@ -973,7 +975,7 @@ because `send` is the only writer of the post record. Until posting is
 switched on, `send` runs the gate, the preview, the code and the head
 check, then records the attempt as refused with `posting-off` and
 posts nothing, so bunki's reading path is tested against real records.
-A live check against GitHub settles the undocumented behaviours Decision
+A live check against GitHub (#1204) settles the undocumented behaviours Decision
 2 assumes (whether a create with an unresolvable comment publishes
 nothing, and how soon a created review is listed), plus whether an
 existing pending review makes a create fail. A wrong answer can change
@@ -1150,7 +1152,7 @@ open` and `edit` make one `GET /user` read to show the account.
 - The one GitHub write call has no automatic retry, and only `send`
   makes it; a test pins that the watch pass never does.
 - The tree-escape residual is stated in the guide, and the hardware-key
-  proof is the named follow-up that closes it, with posting the first
+  proof (#1203) is the named follow-up that closes it, with posting the first
   command to get it. Worker sandboxing closes it too when it lands.
 - After a post, `send` re-reads the head and says when it moved during the
   send, and the review on GitHub shows any line comment the new commit
