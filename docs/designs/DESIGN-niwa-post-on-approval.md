@@ -90,7 +90,9 @@ Nothing that posts ships before the identity work it depends on has
 landed and been released: koto's program route (koto#1004) in a koto
 release, so that a person's act through a program and an agent's read
 differently in the record. Until then, a review stays a draft the person
-posts by hand.
+posts by hand. The gate holds even for a workspace with no settle command,
+because the hostile run that switches posting on is run once, on the
+release that carries the whole path, settlement included.
 
 ## Decision Drivers
 
@@ -346,7 +348,13 @@ match, and only then runs the settlement; otherwise it refuses with
 `already-posted`. A run that finds
 an open sending attempt recovers first: it lists the pull request's
 reviews and matches on account, commit, exact body and comments. Recovery
-never resends; a resend needs a new approval.
+never resends; a resend needs a new approval. When recovery finds the
+review, it records `posted` as a normal send would. When it finds none, it
+closes the attempt as `failed` with `sent: unknown` and the draft stays
+captured, so a new `send` (with a new approval) can post it. A Continue on
+a handle whose review was posted starts a new draft epoch; its capture
+starts a new captured draft and a new attempt in the same post file, so
+`already-posted` refers only to the draft that was sent.
 
 #### Alternatives Considered
 
@@ -446,9 +454,14 @@ The review session is kept from the credential without a synthetic HOME:
   credential cache refused. The result is cached per Claude Code and
   sandbox version. A probe that hasn't passed, and any platform but
   Linux until the Keychain has its own probe, are recorded as gaps.
-- **Outgoing text.** Before sending, niwa refuses a text that contains the
-  resolved token, its base64 or URL-encoded forms, or a GitHub token
-  prefix. That's defence in depth, not part of the claim.
+- **Outgoing text.** Before sending, niwa refuses (`text-holds-secret`)
+  a text that contains the resolved token or its base64 or URL-encoded
+  forms, a GitHub token prefix, a private-key header, or a well-known
+  credential format (cloud access key ids, JWTs, common API key prefixes).
+  A long run of high-entropy characters isn't refused, since diffs hold
+  hashes, but it gets its own confirmation line in the preview that the
+  person must answer separately from the code. Bodies and comments are
+  capped in size. That's defence in depth, not part of the claim.
 
 **One rule for a host where the fence can't hold.** Staging always
 proceeds: the blanking, the read denies and the read guard apply to every
@@ -627,6 +640,12 @@ answer, but each is the owner's call.
   `hosts.yml`, a plain-text git store or `.netrc`, a helper niwa can't
   place, a forge token in the daemon's or settings' environment, or a
   socket probe that hasn't passed), and the design says so plainly.
+  Either way, other secrets in HOME (ssh keys, cloud CLI configs, dotenv
+  files) stay readable by the review session, and an approved post is the
+  first public channel from its output. The outgoing-text refusal and the
+  separate high-entropy confirmation reduce that; they don't close it.
+  The owner should accept that residual with this answer, or ask for the
+  review stanza to read-deny the common secret locations too.
 - **bunki opening a pseudo-terminal.** bunki's own rules keep its core
   read-only and limited to the standard library, with no raw system calls.
   Decision 1 needs a narrow exemption: open `/dev/ptmx`, issue the unlock
@@ -719,7 +738,7 @@ reads niwa's stores, never the instance.
 
 - `niwa watch review open <handle>` captures the draft if it isn't
   captured yet and prints `niwa.watch.review/v1`: the target, commit,
-  account, verdict, body, comments and digest, and the review need's state.
+  account, verdict, body, comments and digest, and the review need's state (`unknown` until the settle command lands in Phase 4).
   `--recapture` replaces the captured copy.
 - `niwa watch review edit <handle>` replaces the captured text: from JSON
   on standard input (bunki), or through `$EDITOR` on a private copy (a
@@ -738,7 +757,7 @@ reads niwa's stores, never the instance.
 `confirmation-declined`, `draft-invalid`, `draft-unsafe-path`,
 `draft-not-current`, `digest-mismatch`, `pr-moved`, `comment-off-diff`,
 `already-posted`, `send-in-progress`, `post-record-unwritten`,
-`text-holds-token`, `account-changed`, `fence-unavailable`,
+`text-holds-secret`, `account-changed`, `fence-unavailable`,
 `posting-off`.
 
 **Posting switch.** Posting is on for a workspace only when both hold: the
@@ -775,9 +794,12 @@ the store's `verdict`, so the digest `review open` and `edit` print is the
 one for the verdict that would be sent, and bunki changes the verdict with
 `review edit` before it reads the digest it passes as `--expect`. A line
 comment holding a GitHub `suggestion` block is listed in the check block,
-since GitHub turns it into an apply button under the person's name. A long
-run of high-entropy characters (a likely secret of any kind) is listed in
-the check block too.
+since GitHub turns it into an apply button under the person's name, and
+so is a line that starts with a bot slash command such as `/lgtm` or
+`/approve`. A long run of high-entropy characters is listed in the check
+block and needs its own confirmation (Decision 3). Strings that come from
+GitHub (titles, logins) have control characters stripped before they reach
+the terminal.
 
 **Preview and code.** The terminal preview is the same content as the
 `niwa.watch.review/v1` document `review open` prints. The code prompt is
@@ -984,9 +1006,11 @@ These remain and are stated in the guide that ships with posting:
   its first command, and worker sandboxing closes it too.
 - **Other secrets in HOME** (cloud CLI configs, dotenv files) stay readable
   by the review session, and a post is the first path from its output to a
-  public page. The check block flags long high-entropy runs, but that's a
-  hint, not a control. If one is tucked into a draft, the person reading
-  the literal text is the only control.
+  public page. Known secret formats are refused and long high-entropy
+  runs need a separate confirmation, but an encoded secret in another
+  shape gets past both, and the person reading the literal text is then
+  the only control. This is raised with the owner alongside the forge-token
+  question (Decision Outcome).
 - **The seconds between the head check and the POST.** GitHub can't make
   them atomic. A push there isn't refused, and the review stays pinned to
   the commit the person read.
