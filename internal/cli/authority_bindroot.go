@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/workspace"
 	"golang.org/x/term"
 )
@@ -36,6 +38,10 @@ var bindRootIsTerminal = func(stream any) bool {
 	f, ok := stream.(*os.File)
 	return ok && term.IsTerminal(int(f.Fd()))
 }
+
+// bindRootPlace places the caller of bind-root against the workspace at
+// root. A variable so a test can stub it.
+var bindRootPlace = func(root string) attribution.Attribution { return callerplace.Place(root) }
 
 func init() {
 	authorityCmd.AddCommand(newAuthorityBindRootCmd())

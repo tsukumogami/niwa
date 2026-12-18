@@ -101,7 +101,7 @@ func asKeylessClaude(t *testing.T, session string) {
 		t.Fatal(err)
 	}
 	if session != "" {
-		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"bg"}`, lineageClaudePID, session)
+		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"bg","procStart":%q}`, lineageClaudePID, session, callerplace.StubRecordProcStart())
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", lineageClaudePID)), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

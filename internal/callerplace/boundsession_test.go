@@ -66,4 +66,22 @@ func TestNearestSessionRecordID(t *testing.T) {
 			t.Fatalf("NearestSessionRecordID = %q, %v; want none", id, ok)
 		}
 	})
+	// The pid was reused: the record left by an earlier claude process with
+	// that pid names its start, not the walked process's.
+	t.Run("a record from an earlier process with the pid", func(t *testing.T) {
+		stale := writeRecord(t, recordBodyStarted(recordPID, recordSID, formatProcStart(recordStart-3600*procStartUnitsPerSecond)))
+		t.Cleanup(StubSessionRecord(recordPID, stale))
+		if id, ok := NearestSessionRecordID(); ok || id != "" {
+			t.Fatalf("NearestSessionRecordID = %q, %v; want none", id, ok)
+		}
+	})
+	t.Run("the process's start can't be read", func(t *testing.T) {
+		t.Cleanup(StubSessionRecord(recordPID, dir))
+		prev := procStartOf
+		procStartOf = func(int) (uint64, bool) { return 0, false }
+		t.Cleanup(func() { procStartOf = prev })
+		if id, ok := NearestSessionRecordID(); ok || id != "" {
+			t.Fatalf("NearestSessionRecordID = %q, %v; want none", id, ok)
+		}
+	})
 }

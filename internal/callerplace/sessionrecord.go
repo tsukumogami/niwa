@@ -94,6 +94,15 @@ var (
 	unmarkedAgentProcess = func() (int, bool) {
 		return nearestAgentProcess(os.Getpid(), walkReader(), os.Getppid, "claude", unmarkedEnvs...)
 	}
+	// procStartOf is the start of process pid as the walk reads it, which a
+	// session record's procStart must name.
+	procStartOf = func(pid int) (uint64, bool) {
+		info, err := walkReader()(pid)
+		if err != nil {
+			return 0, false
+		}
+		return info.Start, true
+	}
 )
 
 // unmarkedEnvs are the variables no process on the walk to the bound root
@@ -114,7 +123,11 @@ func NearestSessionRecordID() (string, bool) {
 	if !ok {
 		return "", false
 	}
-	sid, err := readSessionRecord(claudeSessionsDir(), pid)
+	start, ok := procStartOf(pid)
+	if !ok {
+		return "", false
+	}
+	sid, err := readSessionRecord(claudeSessionsDir(), pid, start)
 	if err != nil || !workspace.ValidSessionID(sid) {
 		return "", false
 	}
@@ -172,13 +185,17 @@ func accountSessionsDir(home func() (string, error), getenv func(string) string)
 
 // StubSessionRecord makes PlaceWithSessionRecord read pid as the nearest
 // claude process and sessionsDir as Claude Code's sessions directory, for
-// tests. A pid of 0 finds no claude process.
+// tests. A pid of 0 finds no claude process. The process started at the
+// time StubRecordProcStart gives, which the record's procStart must name.
 func StubSessionRecord(pid int, sessionsDir string) (restore func()) {
-	prevProc, prevUnmarked, prevDir := agentProcess, unmarkedAgentProcess, claudeSessionsDir
+	prevProc, prevUnmarked, prevDir, prevStart := agentProcess, unmarkedAgentProcess, claudeSessionsDir, procStartOf
 	agentProcess = func() (int, bool) { return pid, pid > 0 }
 	unmarkedAgentProcess = func() (int, bool) { return pid, pid > 0 }
 	claudeSessionsDir = func() string { return sessionsDir }
-	return func() { agentProcess, unmarkedAgentProcess, claudeSessionsDir = prevProc, prevUnmarked, prevDir }
+	procStartOf = func(int) (uint64, bool) { return stubProcStart, true }
+	return func() {
+		agentProcess, unmarkedAgentProcess, claudeSessionsDir, procStartOf = prevProc, prevUnmarked, prevDir, prevStart
+	}
 }
 
 // PlaceWithSessionRecord is Place, except that an agent Place can't identify
@@ -195,7 +212,11 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 	if !ok {
 		return a
 	}
-	if id := recordSession(root, claudeSessionsDir(), pid); id != "" {
+	start, ok := procStartOf(pid)
+	if !ok {
+		return a
+	}
+	if id := recordSession(root, claudeSessionsDir(), pid, start); id != "" {
 		return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: fmt.Sprintf("%s%d", EvidenceSessionRecordPrefix, pid)}
 	}
 	return a
@@ -204,8 +225,8 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 // recordSession is the session the record of process pid names, when that
 // is exactly one session niwa dispatch started under root with no caller key
 // and the launch record of its dispatch names the same session; "" otherwise.
-func recordSession(root, sessionsDir string, pid int) string {
-	sid, err := readSessionRecord(sessionsDir, pid)
+func recordSession(root, sessionsDir string, pid int, start uint64) string {
+	sid, err := readSessionRecord(sessionsDir, pid, start)
 	if err != nil || !workspace.ValidSessionID(sid) {
 		return ""
 	}
@@ -251,7 +272,7 @@ type sessionRecordFields struct {
 // without blocking on a FIFO, and must be a regular file owned by the
 // current user and no larger than MaxSessionRecordBytes. A pid field, when
 // present, must be pid.
-func readSessionRecord(sessionsDir string, pid int) (string, error) {
+func readSessionRecord(sessionsDir string, pid int, start uint64) (string, error) {
 	if sessionsDir == "" || pid <= 0 {
 		return "", errors.New("no Claude Code sessions directory or process id")
 	}

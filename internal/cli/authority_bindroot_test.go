@@ -9,7 +9,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // stubBindRootTerminals makes standard input and standard output read as a
@@ -47,14 +52,70 @@ func runBindRoot(t *testing.T, typed string, args ...string) (string, error) {
 }
 
 // bindRootInstance is an instance root with this host's identity stubbed,
-// the working directory set to it.
+// the working directory set to it, and the caller placed as a person, so a
+// test run from inside an agent session isn't refused for its own
+// ancestors.
 func bindRootInstance(t *testing.T) (*showWorkspace, string) {
 	t.Helper()
 	w := newShowWorkspace(t, "")
 	inst := w.instance(t, "ws-1")
 	stubMachineIdentity(t, machineTestHost, nil)
+	stubBindRootPlace(t, func(string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Person, Evidence: callerplace.EvidenceTerminalNoAgent}
+	})
 	chdir(t, inst)
 	return w, inst
+}
+
+func stubBindRootPlace(t *testing.T, f func(string) attribution.Attribution) {
+	t.Helper()
+	prev := bindRootPlace
+	bindRootPlace = f
+	t.Cleanup(func() { bindRootPlace = prev })
+}
+
+// TestBindRootRefusesAnAgentWithATerminal: a terminal doesn't make the
+// caller a person. With callerplace.Place seeing an agent (a caller key, an
+// agent's session variable, or a claude ancestor with every variable gone),
+// bind-root refuses before it prints or reads anything, even with a
+// terminal on standard input and output, such as script gives a command it
+// runs. The gate isn't needed for this refusal.
+func TestBindRootRefusesAnAgentWithATerminal(t *testing.T) {
+	spec, ok := agentplan.For(agent.AgentClaude).LaunchSpec()
+	if !ok || len(spec.Lineage.SessionMarkerEnv) == 0 {
+		t.Fatal("claude has no session variable to set")
+	}
+	marker := spec.Lineage.SessionMarkerEnv[0]
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{"a caller key", func(t *testing.T) { t.Setenv(config.CallerKeyEnv, "k") }},
+		{"an agent's session variable", func(t *testing.T) { t.Setenv(marker, "1") }},
+		{"a claude ancestor", func(t *testing.T) {
+			t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+				return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "ancestor 4211 is claude"}
+			}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, inst := bindRootInstance(t)
+			stubBindRootPlace(t, func(root string) attribution.Attribution { return callerplace.Place(root) })
+			withoutAgentVariables(t)
+			tc.setup(t)
+			stubBindRootTerminals(t, true, true)
+			for _, args := range [][]string{{"--session", machineTestSession}, {"--clear"}} {
+				out, err := runBindRoot(t, machineTestSession+"\n", args...)
+				if err == nil || !strings.Contains(err.Error(), "agent") {
+					t.Errorf("%v: err = %v, want the agent refusal\n%s", args, err, out)
+				}
+				if strings.Contains(out, "Type the session id") {
+					t.Errorf("%v: prompted an agent caller:\n%s", args, out)
+				}
+			}
+			wantNoBinding(t, inst)
+		})
+	}
 }
 
 func wantNoBinding(t *testing.T, dirs ...string) {

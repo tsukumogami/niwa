@@ -53,7 +53,7 @@ func stubBoundSessionRecord(t *testing.T, pid int, session string) {
 		t.Fatal(err)
 	}
 	if session != "" && pid > 0 {
-		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"interactive"}`, pid, session)
+		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"interactive","procStart":%q}`, pid, session, callerplace.StubRecordProcStart())
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

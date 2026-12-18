@@ -27,6 +27,11 @@ type PathEnv struct {
 	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
 	// tree beside ~/.config/niwa, which stays protected either way.
 	NiwaConfigDir string
+	// AccountHome is the current account's home from the system's user
+	// database, which dispatch reads the machine config and Claude Code's
+	// session records from whatever HOME says. Its .config/niwa and
+	// .claude/sessions are protected beside Home's.
+	AccountHome string
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
