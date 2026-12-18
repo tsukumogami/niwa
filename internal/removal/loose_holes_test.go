@@ -149,6 +149,17 @@ func TestCompareSnapshotsSeesAnInPlaceRewrite(t *testing.T) {
 	}
 }
 
+// TestFingerprintKinds covers each file type the fingerprint tells apart. A
+// FIFO is fingerprinted by type without being opened, so the call returns
+// with no writer on the other end; /dev/null stands in for a device node,
+// which a test can't make without root.
+//
+// Accepted residuals, recorded in the commit message that carries the fix:
+// on a case-insensitive disk a tracked file whose on-disk case differs from
+// its index case shows as a deletion plus an untracked file, which adds a
+// hold and never removes one, so the instance stays; and a file above
+// maxRecordHashBytes rewritten to the same size and modification time is not
+// seen.
 func TestFingerprintKinds(t *testing.T) {
 	dir := t.TempDir()
 	writeLoose(t, filepath.Join(dir, "reg"), "hello\n")
@@ -168,6 +179,9 @@ func TestFingerprintKinds(t *testing.T) {
 	if !strings.HasPrefix(got["fifo"], "type ") {
 		t.Errorf("fifo: %q", got["fifo"])
 	}
+	if dev := fingerprintLoose("/dev", []string{"null"})["null"]; !strings.HasPrefix(dev, "type ") {
+		t.Errorf("device node: %q", dev)
+	}
 	if got["missing"] != "absent" {
 		t.Errorf("missing: %q", got["missing"])
 	}
@@ -180,8 +194,16 @@ func TestFingerprintKinds(t *testing.T) {
 	if fp := fingerprintLoose(dir, []string{"sub/x"})["sub/x"]; !fingerprintIsUnread(fp) {
 		t.Errorf("a path through a link read as %q; want it refused", fp)
 	}
+	// Link text that mentions the marker is still a link, not a failed read.
+	if err := os.Symlink("unreadable: nothing", filepath.Join(dir, "tricky")); err != nil {
+		t.Fatal(err)
+	}
+	if fp := fingerprintLoose(dir, []string{"tricky"})["tricky"]; fingerprintIsUnread(fp) {
+		t.Errorf("a link whose text names the marker read as a failed read: %q", fp)
+	}
 }
 
+// The file is readable at the rule's read and unreadable at the re-read.
 func TestUnreadableLooseFileIsCouldNotCheck(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root reads everything")
@@ -202,6 +224,8 @@ func TestUnreadableLooseFileIsCouldNotCheck(t *testing.T) {
 	}
 }
 
+// The file is unreadable at the rule's read, so the read is unfinished and
+// the re-read has nothing to compare with: unreadable in both reads.
 func TestRuleReadOfAnUnreadableLooseFileIsUnfinished(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root reads everything")
@@ -219,10 +243,12 @@ func TestRuleReadOfAnUnreadableLooseFileIsUnfinished(t *testing.T) {
 	if v.Kind == Reap || len(v.Repos) != 1 || v.Repos[0].read {
 		t.Fatalf("verdict %s repos %+v; want a keep with an unfinished read", v.Kind, v.Repos)
 	}
+	// The re-read can't read it either: could-not-check, never removable.
+	snap := p.Env.TakeSnapshot(context.Background(), v, f.instance, f.instance, nil)
+	if !containsPart(snap.Failed(), "cache.log") {
+		t.Fatalf("failed reads %v; want cache.log among them", snap.Failed())
+	}
+	if d := snap.RuleDifferences(v); !containsPart(d, RuleUnfinished(v.Repos[0].Rel)) {
+		t.Fatalf("differences %v; want the unfinished read named", d)
+	}
 }
-
-// Residual accepted by the design, recorded here and in the release notes: on
-// a case-insensitive disk a tracked file whose on-disk case differs from its
-// index case shows as a deletion plus an untracked file. That adds a hold and
-// never removes one, so the instance stays. A file above maxRecordHashBytes
-// rewritten to the same size and modification time is not seen either.

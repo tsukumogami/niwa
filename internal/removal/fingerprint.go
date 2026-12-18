@@ -34,7 +34,7 @@ const fingerprintUnreadable = "unreadable: "
 
 // fingerprintIsUnread reports whether fp is the reason a read failed.
 func fingerprintIsUnread(fp string) bool {
-	return strings.Contains(fp, fingerprintUnreadable)
+	return strings.HasPrefix(fp, fingerprintUnreadable)
 }
 
 // fingerprintLoose fingerprints each path (relative to the work tree, a
