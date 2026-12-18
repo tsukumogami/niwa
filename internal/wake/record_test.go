@@ -1,0 +1,183 @@
+package wake
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
+)
+
+func testRecord(instance string) Record {
+	at := time.Date(2026, 12, 18, 10, 6, 0, 0, time.UTC)
+	return Record{
+		SessionID: "sess-1", WaitID: "w-1", RunningSessionID: "run-1",
+		Instance: instance, State: StateClaimed, Met: []string{"time"}, ClaimedAt: &at,
+	}
+}
+
+func TestRecordRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	if _, err := ReadRecord(home, "sess-1"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read of no record = %v, want not exist", err)
+	}
+	r := testRecord("/w/inst")
+	if err := WriteRecord(home, HeldInstanceLock("/w/inst"), r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadRecord(home, "sess-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Schema != RecordSchema || got.State != StateClaimed || got.WaitID != "w-1" || got.Since() == nil {
+		t.Fatalf("record = %+v", got)
+	}
+	path, _ := RecordPath(home, "sess-1")
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("record mode = %v, want 0600", fi.Mode().Perm())
+	}
+	if err := RemoveRecord(home, HeldInstanceLock("/w/inst"), "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRecord(home, "sess-1"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read after remove = %v, want not exist", err)
+	}
+}
+
+func TestWriteRecordNeedsItsInstanceLock(t *testing.T) {
+	home := t.TempDir()
+	for name, lock := range map[string]InstanceLock{
+		"no lock":          {},
+		"another instance": HeldInstanceLock("/w/other"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := WriteRecord(home, lock, testRecord("/w/inst")); err == nil {
+				t.Fatal("a record was written without its instance's lock")
+			}
+			if _, err := os.Stat(SessionsDir(home)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the sessions directory exists after a refused write: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecordPathRefusesBadIDs(t *testing.T) {
+	for _, id := range []string{"", "../x", "a/b", "-x", "a.json"} {
+		if _, err := RecordPath(t.TempDir(), id); err == nil {
+			t.Errorf("RecordPath(%q) was allowed", id)
+		}
+	}
+}
+
+func TestReadRecordRefusesSymlink(t *testing.T) {
+	home := t.TempDir()
+	if err := WriteRecord(home, HeldInstanceLock("/w/inst"), testRecord("/w/inst")); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := RecordPath(home, "sess-1")
+	other := filepath.Join(home, "elsewhere.json")
+	if err := os.Rename(path, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRecord(home, "sess-1"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a symlinked record read as %v", err)
+	}
+}
+
+func TestReadRecordRefusesAnotherSession(t *testing.T) {
+	home := t.TempDir()
+	if err := WriteRecord(home, HeldInstanceLock("/w/inst"), testRecord("/w/inst")); err != nil {
+		t.Fatal(err)
+	}
+	from, _ := RecordPath(home, "sess-1")
+	to, _ := RecordPath(home, "sess-2")
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadRecord(home, "sess-2"); err == nil {
+		t.Fatal("a record naming another session was read")
+	}
+}
+
+func TestWoken(t *testing.T) {
+	for state, want := range map[string]bool{
+		StateClaimed: true, StateDelivered: true, StateSentUnconfirmed: true,
+		"held": false, "refused": false, "spent": false, "": false,
+	} {
+		if Woken(state) != want {
+			t.Errorf("Woken(%q) = %v, want %v", state, !want, want)
+		}
+	}
+}
+
+func person() attribution.Attribution {
+	return attribution.Attribution{Kind: attribution.Person, Evidence: "test"}
+}
+
+func TestSwitch(t *testing.T) {
+	home := t.TempDir()
+	if _, err := ReadSwitch(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a new host's switch reads %v, want not exist", err)
+	}
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	if _, err := TurnOn(home, OnBy{User: "u", Attribution: person()}, func() error { return errors.New("no") }, now); err == nil {
+		t.Fatal("TurnOn went on after the confirmation failed")
+	}
+	if _, err := TurnOn(home, OnBy{User: "u", Attribution: attribution.Attribution{Kind: attribution.Agent}}, nil, now); err == nil {
+		t.Fatal("TurnOn went on for an agent")
+	}
+	if _, err := TurnOn(home, OnBy{Attribution: person()}, nil, now); err == nil {
+		t.Fatal("TurnOn went on naming no user")
+	}
+	if _, err := ReadSwitch(home); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused TurnOn left a switch: %v", err)
+	}
+	if _, err := TurnOn(home, OnBy{User: "u", Attribution: person()}, func() error { return nil }, now); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ReadSwitch(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.OnAt.Equal(now) || s.OnBy.User != "u" {
+		t.Fatalf("switch = %+v", s)
+	}
+	if err := TurnOff(home); err != nil {
+		t.Fatal(err)
+	}
+	if err := TurnOff(home); err != nil {
+		t.Fatalf("a second TurnOff: %v", err)
+	}
+	if _, err := ReadSwitch(home); err == nil {
+		t.Fatal("the switch reads on after TurnOff")
+	}
+}
+
+func TestLog(t *testing.T) {
+	home := t.TempDir()
+	if got, err := ReadLog(home); err != nil || len(got) != 0 {
+		t.Fatalf("an empty log reads %v, %v", got, err)
+	}
+	at := time.Date(2026, 12, 18, 10, 6, 0, 0, time.UTC)
+	for _, ev := range []string{EventDelivered, EventRefused} {
+		if err := AppendLog(home, Entry{At: at, Event: ev, WaitID: "w-1", SessionID: "sess-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ReadLog(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Event != EventDelivered || got[1].Event != EventRefused || got[0].Schema != LogSchema {
+		t.Fatalf("log = %+v", got)
+	}
+}

@@ -1,0 +1,366 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/user"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/wake"
+	"github.com/tsukumogami/niwa/internal/workspace"
+)
+
+func init() {
+	rootCmd.AddCommand(wakeCmd)
+	wakeCmd.AddCommand(wakeRunCmd)
+	wakeCmd.AddCommand(wakeOnCmd)
+	wakeCmd.AddCommand(wakeOffCmd)
+	wakeCmd.AddCommand(wakeLogCmd)
+}
+
+// wakePassBudget bounds the time one pass spends running the workspaces'
+// waits commands.
+const wakePassBudget = 60 * time.Second
+
+var wakeCmd = &cobra.Command{
+	Use:   "wake",
+	Short: "Give dispatched sessions whose koto wait came true their next turn",
+	Long: `Give dispatched sessions whose koto wait came true their next turn.
+
+A dispatched session that declared a koto wait and then stopped is woken
+once an item of that wait is met, with a fixed turn naming the wait and
+what came true. niwa reads the wait only through the workspace's
+[session.answers.waits] command; it never runs koto itself.
+
+The wake pass is off on every host until a person runs niwa wake on.`,
+}
+
+var wakeRunCmd = &cobra.Command{
+	Use:   "run",
+	Short: "Run one wake pass",
+	Long: `Run one wake pass over the dispatched sessions of every registered workspace.
+
+For each session the pass asks the workspace's [session.answers.waits]
+command for its koto wait. A stopped session whose wait is in effect with a
+met item gets one turn through niwa retask's path, once per wait: the
+session's wake record, under ~/.niwa/wake/sessions/, says which wait was
+woken, and a later pass sends nothing more for it. A session still
+running, one whose instance lock another niwa command holds, and one whose
+wait can't be read are left as they are; a later pass tries again.
+
+With the switch off (niwa wake on was never run, or niwa wake off was), a
+due wake is refused and nothing is sent. Each outcome is a line of
+niwa wake log.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return runWakePass(ctx, home, cmd.OutOrStdout())
+	},
+}
+
+var wakeOnCmd = &cobra.Command{
+	Use:   "on",
+	Short: "Turn the wake pass on for this host",
+	Long: `Turn the wake pass on for this host.
+
+Turning it on is a person's decision: from then on niwa sends dispatched
+sessions a turn of its own when their koto wait comes true. on refuses,
+writing nothing, unless niwa places its caller as a person at a terminal,
+outside every agent session. It shows a code on the controlling terminal
+and goes on only once you type it, then writes ~/.niwa/wake/on, readable by
+you only, naming your operating-system user, the principal niwa's global
+config declares, and that niwa placed you as a person. A marker that
+doesn't record a person reads as off.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		place := wakeOnPlace()
+		if err := wakeOnRefusalFor(place); err != nil {
+			return err
+		}
+		by, err := wakeOnBy()
+		if err != nil {
+			return err
+		}
+		by.Attribution = place
+		s, err := wake.TurnOn(home, by, confirmWakeOn, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "the wake pass is on for this host since %s\n", s.OnAt.Format(time.RFC3339))
+		return nil
+	},
+}
+
+var wakeOffCmd = &cobra.Command{
+	Use:   "off",
+	Short: "Turn the wake pass off for this host",
+	Long: `Turn the wake pass off for this host.
+
+off removes ~/.niwa/wake/on. Unlike on, it is open to every caller, an
+agent session included, since turning the pass off only leaves sessions
+where they are.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		if err := wake.TurnOff(home); err != nil {
+			return err
+		}
+		fmt.Fprintln(cmd.OutOrStdout(), "the wake pass is off for this host")
+		return nil
+	},
+}
+
+var wakeLogCmd = &cobra.Command{
+	Use:   "log",
+	Short: "Print the wake log",
+	Long: `Print the wake log, ~/.niwa/wake/log.jsonl: one niwa.wake.log/v1 JSON
+object per line, oldest first, with at, event, wait_id, session_id,
+workspace, reason, met and outcome.`,
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		home, err := observeHome()
+		if err != nil {
+			return err
+		}
+		entries, err := wake.ReadLog(home)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(cmd.OutOrStdout())
+		for _, e := range entries {
+			if err := enc.Encode(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	},
+}
+
+// wakeOnPlace places the caller of niwa wake on, as observe arm does. A
+// variable so a test can place its caller.
+var wakeOnPlace = func() attribution.Attribution { return observeArmPlace() }
+
+// wakeOnBy names who is turning the wake pass on: the operating-system user,
+// from the account database or else $USER, and the principal niwa's global
+// config declares. A global config that can't be read, or declares an
+// invalid principal, refuses rather than turn the pass on under no
+// principal. A variable so a test can name its caller.
+var wakeOnBy = func() (wake.OnBy, error) {
+	var by wake.OnBy
+	if u, err := user.Current(); err == nil {
+		by.User = u.Username
+	}
+	if by.User == "" {
+		by.User = os.Getenv("USER")
+	}
+	gc, err := config.LoadGlobalConfig()
+	if err != nil {
+		return by, fmt.Errorf("the wake pass stays off: niwa's global config can't be read to name the principal turning it on: %w", err)
+	}
+	if by.Principal, err = gc.Principal(); err != nil {
+		return by, fmt.Errorf("the wake pass stays off: %w", err)
+	}
+	return by, nil
+}
+
+// wakeOnRefusalFor is the refusal for a caller that isn't a person, or nil
+// for a person.
+func wakeOnRefusalFor(a attribution.Attribution) error {
+	switch a.Kind {
+	case attribution.Person:
+		return nil
+	case attribution.Agent:
+		return fmt.Errorf("the wake pass stays off: turning it on is a person's decision, and this runs in an agent session (%s); ask a person to turn it on; nothing was written", a.Evidence)
+	}
+	return fmt.Errorf("the wake pass stays off: turning it on is a person's decision, and niwa can't place this caller as a person at a terminal (%s); nothing was written", a.Evidence)
+}
+
+// confirmWakeOn asks the person at the controlling terminal to type the code
+// before the switch is written.
+func confirmWakeOn() error {
+	show := "turning the wake pass on lets niwa send a dispatched session a turn of its own when its koto wait comes true."
+	switch err := confirmOnTerminal(show, "turn the wake pass on"); {
+	case err == nil:
+		return nil
+	case errors.Is(err, errNoTerminal):
+		return errors.New("the wake pass stays off: turning it on needs a code typed at the terminal, and there is no controlling terminal; nothing was written")
+	case errors.Is(err, errNotConfirmed):
+		return errors.New("the wake pass stays off: the code typed didn't match; nothing was written")
+	default:
+		return fmt.Errorf("the wake pass stays off: %w", err)
+	}
+}
+
+// wakeRetaskCore delivers one wake, a variable so a test can replace it.
+var wakeRetaskCore = retaskCore
+
+// wakeResolve builds the view of one dispatched session, a variable so a test
+// can replace it.
+var wakeResolve = resolveRetaskTarget
+
+// wakeCandidate is one dispatched session the pass found.
+type wakeCandidate struct {
+	Root      string
+	SessionID string
+}
+
+// wakeCandidates are the dispatched sessions of every workspace the registry
+// under home names: each root's session mappings whose origin is dispatch,
+// ordered by root and session id. A registry that can't be read is an error;
+// a root whose store can't be read is skipped with a line on errOut.
+func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
+	gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(home))
+	if err != nil {
+		return nil, fmt.Errorf("the workspace registry can't be read: %w", err)
+	}
+	var roots []string
+	for _, name := range gc.RegisteredNames() {
+		if r := gc.Registry[name].Root; filepath.IsAbs(r) {
+			roots = append(roots, filepath.Clean(r))
+		}
+	}
+	sort.Strings(roots)
+	var out []wakeCandidate
+	for _, root := range roots {
+		if _, err := os.Stat(root); err != nil {
+			continue
+		}
+		maps, err := workspace.ListSessionMappings(root)
+		if err != nil {
+			fmt.Fprintf(errOut, "niwa wake: the sessions of workspace %s can't be read: %v\n", root, err)
+			continue
+		}
+		for _, m := range maps {
+			if m.Origin != workspace.MappingOriginDispatch || !workspace.ValidSessionID(m.SessionID) {
+				continue
+			}
+			out = append(out, wakeCandidate{Root: root, SessionID: m.SessionID})
+		}
+	}
+	return out, nil
+}
+
+// runWakePass runs one pass: for each dispatched session, the waits read,
+// and for a wait in effect with a met item that the session's record doesn't
+// show woken, one wake through retaskCore. The pass writes no record; the
+// wake's hooks do, under the instance lock. It prints one line per session it
+// acted on or couldn't read.
+func runWakePass(ctx context.Context, home string, out io.Writer) error {
+	cands, err := wakeCandidates(home, os.Stderr)
+	if err != nil {
+		return err
+	}
+	gate := newAnswerGate(home, wakePassBudget)
+	for _, c := range cands {
+		wakeOne(ctx, home, gate, c, out)
+	}
+	return nil
+}
+
+// wakeOne reads one session's wait and, when it is due, wakes it.
+func wakeOne(ctx context.Context, home string, gate *answerGate, c wakeCandidate, out io.Writer) {
+	// A workspace with no waits table has nothing for the pass to read.
+	if !gate.waitsConnected(c.Root) {
+		return
+	}
+	v, err := wakeResolve(c.Root, c.SessionID)
+	if err != nil {
+		fmt.Fprintf(out, "%s: skipped: %s\n", c.SessionID, refusalWord(err))
+		return
+	}
+	if v.Record == nil {
+		return
+	}
+	m := observe.Marker{
+		SessionID:     v.running(),
+		DispatchID:    v.Record.DispatchID,
+		WorkspaceRoot: c.Root,
+		Instance:      v.InstancePath,
+	}
+	a := gate.waits(m)
+	switch {
+	case a.Kind == wake.CantTell:
+		fmt.Fprintf(out, "%s: can't tell its wait: %s\n", c.SessionID, a.Reason)
+		logWake(home, wake.Entry{Event: wake.EventCantTell, SessionID: c.SessionID, Workspace: c.Root, Reason: a.Reason})
+		return
+	case a.Kind == wake.NoWait, len(a.MetItems()) == 0:
+		return
+	}
+	// A wait the record shows woken gets nothing more; the hooks check
+	// this again under the lock.
+	if rec, err := wake.ReadRecord(home, c.SessionID); err == nil && rec.WaitID == a.WaitID && wake.Woken(rec.State) {
+		return
+	}
+	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID})
+	res, err := wakeRetaskCore(ctx, v, w.caller(a))
+	switch {
+	case err == nil && res.Outcome == retaskDelivered:
+		refreshActivityCheckpointAs(ctx, v.Root, v.SessionID, v.running(), "wake", io.Discard)
+		fmt.Fprintf(out, "%s: woken for wait %s\n", c.SessionID, a.WaitID)
+		return
+	}
+	reason := res.State
+	if reason == "" {
+		reason = refusalWord(err)
+	}
+	fmt.Fprintf(out, "%s: not woken for wait %s: %s\n", c.SessionID, a.WaitID, reason)
+	if w.logged == "" {
+		logWake(home, wake.Entry{Event: wake.EventRefused, WaitID: a.WaitID, SessionID: c.SessionID, Workspace: c.Root, Reason: reason})
+	}
+}
+
+// sessionWakeFact is the wake object a listing row shows for a dispatched
+// session: nil when it has no wake record, state unknown when the record
+// can't be read. The read takes no lock: a record is replaced whole by a
+// rename, so it is the old one or the new one.
+func sessionWakeFact(home, sessionID string) *clidoc.WakeFact {
+	if home == "" {
+		return &clidoc.WakeFact{State: clidoc.WakeStateUnknown}
+	}
+	r, err := wake.ReadRecord(home, sessionID)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil
+	case err != nil:
+		return &clidoc.WakeFact{State: clidoc.WakeStateUnknown}
+	}
+	f := &clidoc.WakeFact{State: r.State, Reason: r.Reason, WaitID: r.WaitID}
+	if t := r.Since(); t != nil {
+		f.Since = t.UTC().Format(time.RFC3339)
+	}
+	return f
+}
+
+// logWake appends e to the wake log; a line that can't be written is said on
+// stderr and lost, never a wake.
+func logWake(home string, e wake.Entry) {
+	if err := wake.AppendLog(home, e); err != nil {
+		fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
+	}
+}

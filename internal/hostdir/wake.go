@@ -31,6 +31,14 @@ func WakeOnPath(home string) string {
 	return filepath.Join(WakeDir(home), wakeOnName)
 }
 
+// IsWakeOnPathShape reports whether p ends the way WakeOnPath does, under
+// some home: .niwa/wake/on. It checks the tail only; the caller checks that p
+// is absolute and clean.
+func IsWakeOnPathShape(p string) bool {
+	wake := filepath.Dir(p)
+	return filepath.Base(p) == wakeOnName && filepath.Base(wake) == wakeDirName && filepath.Base(filepath.Dir(wake)) == ".niwa"
+}
+
 // WakeNeededPath is the stamp, ~/.niwa/wake/needed, that every launch writing
 // a session mapping touches. It only means "a wake daemon should run"; it is
 // never how a session is found.

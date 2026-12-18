@@ -148,6 +148,9 @@ type sessionListRow struct {
 	// <target> --json reports for it. Every other row has neither.
 	Mode     *clidoc.ModeFact `json:"mode,omitempty"`
 	Activity *clidoc.Activity `json:"activity,omitempty"`
+	// Wake is a dispatched session's wake record (sessionWakeFact), left
+	// out when the session has none.
+	Wake *clidoc.WakeFact `json:"wake,omitempty"`
 }
 
 func runSessions(cmd *cobra.Command, args []string) error {
@@ -272,6 +275,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			mode.Answered = modeAnswered(userHomeDir(), modeCmd, c.SessionID)
 			act := sessionActivity(c, now)
 			row.Mode, row.Activity = &mode, &act
+			row.Wake = sessionWakeFact(userHomeDir(), c.SessionID)
 		}
 		if c.InstancePath != "" {
 			if _, err := os.Lstat(c.InstancePath); err == nil {
