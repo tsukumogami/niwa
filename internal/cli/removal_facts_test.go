@@ -257,7 +257,7 @@ var factReaderUses = map[string]string{
 	"reap.go:reapWorkspace:runPass":                          "the reap pass",
 	"reap.go:reapWorkspacePass:runPass":                      "the reap pass",
 	"reap.go:reapWorkspaceResolved:reapWorkspacePass":        "the reap pass",
-	"reap.go:runReapVerdicts:runPass":                        "niwa reap --verdict-only's preview",
+	"reap.go:runPassFunc:runPass":                            "niwa reap --verdict-only's preview",
 	"reap.go:runReap:reapWorkspacePass":                      "niwa reap",
 	"reap.go:reapOpportunistically:reapWorkspaceResolved":    "the reap a create or watch runs first",
 	"reap.go:reapBeforeDispatch:reapWorkspacePass":           "the reap a dispatch runs first",
