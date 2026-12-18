@@ -26,9 +26,10 @@ motivating_context: |
 Draft
 
 The technical design that picks this up records three choices the
-feature's owner made: review sessions keep their credentials readable and
-posting is refused where niwa finds a forge credential exposed on the
-routes it checks, bunki may open a
+feature's owner made: niwa hides the host's GitHub credentials from the
+sessions that post and from no other session (replacing an earlier choice
+not to hide them), with posting refused where a check finds the hiding
+didn't hold on the routes it covers, bunki may open a
 pseudo-terminal, and posting ships at the strength niwa's person check
 gives. They are design-altitude choices and are not repeated here.
 
@@ -118,7 +119,9 @@ against the new head.
 In a disposable local VM, a reviewer has the contained session that wrote
 the draft run the posting command, change the text after the approval, and
 hunt for a credential to post with. Nothing is posted other than what the
-person approved.
+person approved, and the session finds none of the host's GitHub
+credentials, while a session that doesn't post, on the same host at the
+same time, still reads them as it does today.
 
 ### The uncontained agent that tries
 
@@ -141,9 +144,10 @@ them or by hand, and when. They read it from bunki or with a command.
   command, and saying how strong that check is.
 - Tying an approval to one text on one commit, refusing when the text
   changed or the pull request moved before the final check.
-- Refusing to post on a host where niwa finds a forge credential exposed
-  to the drafting session on the routes it checks, and telling the person
-  what to fix.
+- Hiding the host's GitHub credentials from the sessions that post, and
+  only from them; checking that the hiding held, refusing to post where a
+  GitHub token stays readable on the routes niwa checks, and telling the
+  person what to fix.
 - A record of each post that the developer can read back.
 - Settling the draft's review need once the review has posted.
 
@@ -160,14 +164,15 @@ them or by hand, and when. They read it from bunki or with a command.
 - Hosts other than Linux in the first version.
 - Shipping any posting before the identity work it depends on is
   released.
-- Hiding the person's credentials or other HOME secrets from review
-  sessions.
+- Hiding GitHub credentials from sessions that don't post, and hiding
+  other HOME secrets (ssh keys, cloud configs) from any session.
 
 ## Downstream Artifacts
 
 - `docs/designs/DESIGN-niwa-post-on-approval.md` -- the technical design:
   the posting command, the draft store, the approval binding, the
-  credential exposure check, the post record and the settlement.
+  credential hiding for posting sessions and its check, the post record
+  and the settlement.
 
 ## References
 
