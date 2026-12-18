@@ -23,6 +23,10 @@ import (
 // maxRecordHashBytes and its size and modification time above that, a link
 // by its text, anything else by its type. A directory the status reported as
 // one entry is the fingerprint of what is under it.
+//
+// One residual is accepted: a file above maxRecordHashBytes rewritten to the
+// same size and modification time is not seen, since only its size and time
+// are compared.
 
 // maxFingerprintEntries bounds how many entries one directory's fingerprint
 // reads; more is a read that couldn't be made, which keeps.

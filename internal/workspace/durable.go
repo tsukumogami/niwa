@@ -172,7 +172,11 @@ type GitCommandFunc func(ctx context.Context, dir string, env []string, args ...
 // it the scan starts no git at all and lists every repository as at risk. fn
 // adds --ignore-submodules=all and --untracked-files=all to every status and
 // --no-show-signature to every log-family call itself, so the scan doesn't
-// pass them. A nil fn refuses every call, as no WithGitCommand does.
+// pass them. A nil fn refuses every call, as no WithGitCommand does. The
+// removal builder also passes core.ignorecase=false to every status, so a
+// caller using it should pass WithCaseTwins too; without it a tracked file
+// whose case differs only on disk is listed as untracked, which keeps the
+// instance rather than losing work.
 func WithGitCommand(fn GitCommandFunc) ScanOption {
 	return func(c *scanConfig) {
 		if fn == nil {

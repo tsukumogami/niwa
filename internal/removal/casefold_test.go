@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,5 +211,39 @@ func TestDropCaseTwins_KeepsWhatItCannotMatch(t *testing.T) {
 	}
 	if p := ParseTrackedPaths("a\x00b/c\x00"); len(p) != 2 || p[1] != "b/c" {
 		t.Fatalf("ParseTrackedPaths = %q", p)
+	}
+}
+
+// TestDropCaseTwinEntries_OnlyUntrackedEntriesAreDropped runs on any disk: a
+// second name for the tracked file is made with a hard link where the disk
+// tells the two names apart, and is the same name where it doesn't, so
+// os.SameFile holds either way. Only the untracked entry may be dropped; an
+// ignored or changed entry under the same name stays, and an index that
+// wasn't read drops nothing.
+func TestDropCaseTwinEntries_OnlyUntrackedEntriesAreDropped(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Readme.md"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(dir, "Readme.md"), filepath.Join(dir, "README.md")); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
+	index := []indexEntry{{Tag: 'H', Path: "Readme.md"}}
+	for _, tc := range []struct {
+		kind string
+		drop bool
+	}{{"untracked", true}, {"ignored", false}, {"changed", false}} {
+		in := []statusEntry{{Kind: tc.kind, Path: "README.md"}}
+		got := dropCaseTwinEntries(dir, in, index, nil)
+		if dropped := len(got) == 0; dropped != tc.drop {
+			t.Errorf("%s entry: dropped %v; want %v", tc.kind, dropped, tc.drop)
+		}
+	}
+	in := []statusEntry{{Kind: "untracked", Path: "README.md"}}
+	if got := dropCaseTwinEntries(dir, in, index, errors.New("index read failed")); len(got) != 1 {
+		t.Errorf("with a failed index read got %+v; want the entry kept", got)
+	}
+	if got := dropCaseTwinEntries(dir, []statusEntry{{Kind: "untracked", Path: "OTHER.md"}}, index, nil); len(got) != 1 {
+		t.Errorf("an untracked file with no tracked twin was dropped")
 	}
 }

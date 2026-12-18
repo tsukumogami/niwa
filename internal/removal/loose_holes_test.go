@@ -137,6 +137,36 @@ func TestRewritingAnIgnoredFileInPlaceIsADifference(t *testing.T) {
 	}
 }
 
+// TestASameLengthRewriteWithItsTimeRestoredIsADifference rewrites the file
+// with other bytes of the same length and puts its modification time back,
+// so only a comparison of content sees it: a size-and-time comparison would
+// report no difference.
+func TestASameLengthRewriteWithItsTimeRestoredIsADifference(t *testing.T) {
+	f := newFixture(t)
+	p := f.policy(t)
+	v := looseVerdict(t, f, p)
+	path := filepath.Join(f.clone, "cache.log")
+	before, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeLoose(t, path, "FIRST BYTES\n")
+	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("size %d time %v; want %d and %v", after.Size(), after.ModTime(), before.Size(), before.ModTime())
+	}
+	d := p.Env.TakeSnapshot(context.Background(), v, f.instance, f.instance, nil).RuleDifferences(v)
+	if !containsPart(d, "cache.log") {
+		t.Fatalf("differences %v; want one naming cache.log", d)
+	}
+}
+
 func TestCompareSnapshotsSeesAnInPlaceRewrite(t *testing.T) {
 	f := newFixture(t)
 	p := f.policy(t)
@@ -153,12 +183,6 @@ func TestCompareSnapshotsSeesAnInPlaceRewrite(t *testing.T) {
 // FIFO is fingerprinted by type without being opened, so the call returns
 // with no writer on the other end; /dev/null stands in for a device node,
 // which a test can't make without root.
-//
-// One accepted residual: a file above maxRecordHashBytes rewritten to the
-// same size and modification time is not seen. A tracked file whose on-disk
-// case differs from its index case is not a residual: the status reads drop
-// it as the tracked file itself (see casefold.go), so it neither adds a hold
-// nor hides one.
 func TestFingerprintKinds(t *testing.T) {
 	dir := t.TempDir()
 	writeLoose(t, filepath.Join(dir, "reg"), "hello\n")
