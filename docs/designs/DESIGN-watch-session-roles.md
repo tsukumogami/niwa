@@ -906,7 +906,57 @@ Deliverables:
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+**Untrusted text reaches new readers.**
+
+- *The pull request title.* It comes from the forge. Before it is saved
+  to the staged record, it is capped at 1024 bytes and its bidi marks and
+  control characters are removed. Display sanitizing runs again when it is
+  printed.
+- *The draft.* The contained review session writes it, so its content is
+  as untrusted as the pull request. `niwa watch draft` opens the path
+  from the record without following links, reads at most 1 MiB, and
+  removes every control character except newline and tab. bunki renders
+  it as plain text, labelled as written by the review.
+- *`review.koto_session`.* bunki uses it only when it equals
+  `anchor-<the row's own session id>`, so a tampered record can't redirect
+  the needs read to another session.
+
+**koto writes are host-only.** Every need and wait write goes through the
+fixed runner: an absolute binary, an environment of `HOME`, `KOTO_HOME` and
+`KOTO_WORKFLOWS_DIR`, and no `KOTO_ANCHOR`. The review sandbox has no koto
+binary or store path, so the review can't raise, settle, withdraw or
+rewrite its own needs or wait. Needs carry structural fields only: the
+handle, `owner/repo#n`, the drafted commit and a `sha256:` digest. No title
+or draft text enters koto's store.
+
+**The host attestation is a promise niwa keeps.** Recording the wait with
+`--ended-by-host niwa` tells every koto reader to trust it as armed. niwa
+keeps that promise by clearing the wait in the shared preWake hook before
+any turn, and a failed clear refuses the turn.
+
+**A review is never dispatched.** Its mapping's origin is `watch`, and
+`bindSession` reads it as not dispatched (reason `watch-mapping`), so it
+gets no grant. `instance from-hook` never replaces a `watch` mapping.
+Staging replaces only a mapping with no origin, never a `dispatch` one.
+
+**Actions stay inside containment.** A follow-up runs under the instance
+lock. It refuses a working session, and it refuses when the launch options
+or settings have changed from the digests recorded at staging, so the
+resumed session runs as it was contained. Discard is a fixed list of probed
+steps, run one review at a time. It checks for unpushed work first, never
+forces, and withdraws needs before removing anything.
+
+**Versions.** The need path runs only on a koto at or above
+`KotoReviewNeedMinVersion`, and decoders accept only `v: 1`. bunki gains two
+exact argv shapes in readonlycheck and nothing broader.
+
+**Residual risk.**
+
+- A draft can carry persuasive text meant to steer the person, and no
+  filter removes that. The label says who wrote it.
+- A future code path that sends a turn without going through preWake would
+  show a working review as armed. Reviewers of turn-delivery changes should
+  check for the clear.
 
 ## Consequences
 
