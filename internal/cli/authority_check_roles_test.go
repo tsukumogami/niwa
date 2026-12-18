@@ -83,6 +83,30 @@ func TestCheckRolesDispatchedWorker(t *testing.T) {
 	}
 }
 
+// TestCheckRolesOtherSessionInDispatchedInstance: asked about another
+// session id in a dispatched instance, check answers not-dispatched, and
+// that answer carries no machine object either: the instance holds the
+// gate's dispatch marker, so the answer is read from a worker's context.
+func TestCheckRolesOtherSessionInDispatchedInstance(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleCommandsPolicy(`"claude plugin list"`), "upkeep")
+	t.Setenv("CLAUDE_PROJECT_DIR", inst)
+	t.Setenv("NIWA_DISPATCH_MODE", "")
+	stubMachineIdentity(t, machineTestHost, nil)
+	const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+	m := checkJSONMembers(t, inst, other)
+	if state := checkMember(t, m, "state"); state != "not-dispatched" {
+		t.Fatalf("state = %v, want not-dispatched", state)
+	}
+	if _, ok := m["machine"]; ok {
+		t.Errorf("an answer in a dispatched instance carries machine: %s", m["machine"])
+	}
+	if text := checkText(t, inst, other); strings.Contains(text, "Machine:") || strings.Contains(text, machineTestHost) {
+		t.Errorf("an answer in a dispatched instance prints the machine:\n%s", text)
+	}
+}
+
 // TestCheckRolesNoRoleNoMember: a worker dispatched with no role has no
 // roles member and no Roles line.
 func TestCheckRolesNoRoleNoMember(t *testing.T) {

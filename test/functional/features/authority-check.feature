@@ -85,7 +85,6 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
-        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -117,7 +116,6 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
-        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
@@ -153,7 +151,6 @@ Feature: niwa authority check tells a dispatched session from any other session 
           "instance": "<instance>"
         },
         "grant": [],
-        "machine": "<machine>",
         "points": [
           {
             "point": "merge-pr",
