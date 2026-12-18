@@ -534,6 +534,14 @@ line above, naming the roles it holds:
 niwa: error: role triage is wider than the dispatcher's roles: the dispatcher holds roles upkeep, from the machine config as the session bound at this instance root
 ```
 
+At dispatch, niwa reads the `[[instance_roles]]` entries only from
+`.config/niwa/config.toml` under the account's home, as the system's user
+database gives it. `XDG_CONFIG_HOME` and `HOME` are the caller's to set for
+its own command, so when either names anywhere but that home and its
+`.config`, the session holds no machine role at dispatch. The gate reads
+the config the hook's own environment names, which a tool call can't change,
+and guards that directory.
+
 It grants no more authorities than any agent session nothing identifies. A
 person at a terminal at the same root is no agent session, so it still takes
 any declared role.

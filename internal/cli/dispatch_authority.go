@@ -794,12 +794,16 @@ var dispatchAccountHome = callerplace.AccountHome
 // agree), with no dispatch-mode variable and its project directory the
 // instance root.
 //
-// These are values the caller's environment gives, not the hook payload's
-// session id the gate reads, so a worker that clears its caller key and
-// dispatch mode and names the bound id could pass here; what it gains is
-// limited to handing out the roles the root's entries already give.
+// The entries come only from the account's own machine config (see
+// accountInstanceRoles), never from a config the caller's XDG_CONFIG_HOME or
+// HOME points at, so what the bound session can hand out is limited to the
+// roles that config's entries give the root.
 func boundRootCallerRoles(grants grantResolver, caller callerSession, inst workspace.FoundInstance) []string {
 	if os.Getenv(config.DispatchModeEnv) != "" {
+		return nil
+	}
+	entries := accountInstanceRoles(grants.policy)
+	if len(entries) == 0 {
 		return nil
 	}
 	id := caller.Var
@@ -816,9 +820,40 @@ func boundRootCallerRoles(grants grantResolver, caller callerSession, inst works
 		SessionID:    id,
 		ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
 		InstanceRoot: inst.Instance,
-		Entries:      grants.policy.InstanceRoles,
+		Entries:      entries,
 		Reads:        machineRoleReads(),
 	})
+}
+
+// accountInstanceRoles reads [[instance_roles]] from the account home's
+// .config/niwa/config.toml, the home taken from the user database, and
+// resolves them against the roles policy declares. The caller sets
+// XDG_CONFIG_HOME and HOME for its own command, and the gate guards the
+// machine config only where the hook finds it, so a config either variable
+// names elsewhere could say anything: when either names anywhere but the
+// account's home and its .config, there are no entries. Any read that fails
+// gives none.
+func accountInstanceRoles(policy authority.Policy) []authority.InstanceRoleEntry {
+	home, err := dispatchAccountHome()
+	if err != nil || !filepath.IsAbs(home) {
+		return nil
+	}
+	home = filepath.Clean(home)
+	if v := os.Getenv("HOME"); v != "" && filepath.Clean(v) != home {
+		return nil
+	}
+	configHome := filepath.Join(home, ".config")
+	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" && filepath.Clean(v) != configHome {
+		return nil
+	}
+	gc, err := config.LoadGlobalConfigFrom(filepath.Join(configHome, "niwa", "config.toml"))
+	if err != nil || gc == nil {
+		return nil
+	}
+	p := policy
+	p.RoleDiagnostics = nil
+	authority.ResolveInstanceRoles(&p, gc.InstanceRoles)
+	return p.InstanceRoles
 }
 
 // callerCapAt is callerCap outside every instance, and for a stripped caller
