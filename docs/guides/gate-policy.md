@@ -213,10 +213,21 @@ too.
 
 Name only commands that read state. A lifted command still runs whatever it
 runs: an entry that starts configured processes or loads code from the
-working tree lets the session do that unasked. A niwa older than the one that
-added the `commands` key refuses a workspace config that holds it, with
+working tree lets the session do that unasked. The entry's command word is a
+bare name, and the gate matches the name, not a program: a lifted line runs
+whatever program the session's `PATH` and working directory resolve that name
+to when the line runs, the working directory counting through any relative
+`PATH` entry such as `.`. A session that puts a program of that name earlier
+on its `PATH`, or works in a directory a relative entry finds one in, runs
+that program unasked.
+
+niwa 0.62.0 or later reads a role's `commands`. An older niwa refuses a
+workspace config that holds the key, with
 `invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
 rather than widening anything; update niwa on every host before you add one.
+`niwa authority check` lists the roles a session holds and the commands each
+gives it (see [Roles, the machine and the root
+session](authority-grants.md#roles-the-machine-and-the-root-session)).
 
 #### Entries refused at load
 

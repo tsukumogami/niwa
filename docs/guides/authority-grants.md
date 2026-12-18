@@ -1985,8 +1985,10 @@ so nothing reads a non-bound answer as if it came from a record. So do the
 since-when members and a point's `operations` and `refused`.
 
 `niwa.authority.check/v1` grows by adding members, never by changing one: the
-since-when members, `gate_table`, and a point's `operations` and `refused`
-came after the first v1 answers, each left out where it has nothing to say.
+since-when members, `gate_table`, a point's `operations` and `refused`, and
+`roles`, `machine` and `root_session` (see [Roles, the machine and the root
+session](#roles-the-machine-and-the-root-session)) came after the first v1
+answers, each left out where it has nothing to say.
 A reader ignores a member it doesn't know, and reads a missing `since` as
 unknown and a missing `refused` as false.
 
@@ -2085,7 +2087,8 @@ observed)`, and an id with no source prints `(no source, not observed)`.
 
 Asked no `--point`, a non-bound answer is the same as before points were
 answered outside `bound`: the plain text is unchanged in every state, and the
-JSON differs only by the `session` member.
+JSON differs only by the `session` member, apart from the roles, machine and
+root session facts below.
 
 It exits 0 for every state. It exits 1 with nothing on stdout for a `-C`
 that is empty, relative, missing or in no instance, a session id that isn't
@@ -2096,7 +2099,84 @@ to resolve the grant (see [When a role or the ceiling
 changes](#when-a-role-or-the-ceiling-changes)), and for a not-dispatched
 session asked a `--point` it loads it to resolve the points. Either way, a
 policy that can't be loaded exits 1 with nothing on stdout too, as `decide`
-does. It writes nothing.
+does. The roles, machine and root session facts never fail the answer: a
+read that fails leaves its fact out. It writes nothing.
+
+#### Roles, the machine and the root session
+
+Three more members say which roles a session holds, what the machine config
+would match it against, and whether it's the session bound at its instance
+root. `niwa authority check` adds them itself; the gate, the session
+watcher and `niwa watch` read the same answer without them.
+
+```json
+  "roles": [
+    {
+      "name": "upkeep",
+      "source": "launch record",
+      "commands": [
+        "claude plugin list"
+      ]
+    }
+  ],
+  "machine": {
+    "identity": "6F1E2A90-3B7C-4D21-9E55-0A1B2C3D4E5F",
+    "instance_created": "2026-11-02T10:14:03Z"
+  },
+  "root_session": {
+    "session_id": "5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13",
+    "bound": true
+  }
+```
+
+`roles` lists each role the session holds, in name order, with where it
+holds it from and the command entries that role lets past an ask rule now
+(see [Letting a role run an exact
+command](gate-policy.md#letting-a-role-run-an-exact-command)). A bound
+session's roles come from its record, with `source` `launch record`. A
+session niwa didn't dispatch holds roles only as the session a person bound
+at its instance root, from the machine config's `[[instance_roles]]`, with
+`source` `machine setting` (see [The session bound at an instance
+root](#the-session-bound-at-an-instance-root)). Those are decided as the
+gate decides them for a payload naming `--session`, with this process's
+`CLAUDE_PROJECT_DIR` and dispatch marker, so run `check` from the session
+itself to see what its gate sees. A role with no entries lists `commands` as
+`[]`. Once `niwa authority change` has withheld an authority from a session,
+the gate gives its roles no commands, and each role lists `commands` as
+`[]` with `"withheld": true`. A session holding no role has no `roles`
+member.
+
+`machine` is this host's identity and the instance's created time, the two
+values an `[[instance_roles]]` entry has to match. It's in every state, and
+each key is left out when it can't be read: a host with no identity has no
+`identity`, and with neither there's no `machine` member.
+
+`root_session` is only for a `not-dispatched` answer whose
+`CLAUDE_PROJECT_DIR` resolves to the instance root, the place the gate looks
+for the bound root session. `session_id` is the calling session's own id,
+read from the Claude Code session record of the nearest `claude` process
+above niwa, the way `niwa dispatch` places the bound session. `bound` is
+true only when `.niwa/root-session.json` passes the reader's checks, was
+written on this host and names that id. A session with no such record, a
+person at a terminal, a session in a repo inside the instance and every
+dispatched answer have no `root_session`. Comparing `session_id` with
+`--session` shows whether you asked about the session you're running in.
+
+The plain answer prints the same facts after its state's lines:
+
+```text
+Roles: upkeep from launch record: "claude plugin list"
+Machine: identity 6F1E2A90-3B7C-4D21-9E55-0A1B2C3D4E5F, instance created 2026-11-02T10:14:03Z
+Root session: 5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13, bound
+```
+
+Roles are joined with `; `, and each says `no commands` when it has none or
+`commands withheld` once they're withheld. A host with no identity prints
+`no identity`, an unknown created time prints `no instance created time`,
+and an unbound session prints `not bound`. Command entries are always
+quoted, and a role name, identity or session id outside its expected shape
+is quoted with Go escaping, so a hand-edited value can't start a line of its
+own.
 
 #### The live level
 
@@ -2552,11 +2632,20 @@ Line by line:
 | `Escalation target:` | where a step the session can't take goes: the parent's address when one is recorded, else what the `Parent:` line names |
 | `Level:` | the live level, as `check` answers it; `unknown` for a value outside `autonomous`, `supervised` and `strict` |
 | `Permission mode:` | the mode the worker was launched with; `none passed` when the launch passed none and the agent's own settings decide it; `unknown from unrecorded`, as `niwa authority check` says it, when a re-delivered block can't read the launch record |
+| `Roles:` | only when the record holds a role: the role names, in name order, joined with `, `, as in `Roles: triage, upkeep`; followed by ` (commands withheld)` once `niwa authority change` has withheld an authority, since the gate then gives the roles no commands |
 | `Authority:` | one line per held authority this niwa knows, in the order `check` lists them: `Authority: <name> -- reason (operator text, from <source>): "<reason>"`, or `Authority: <name> -- reason: not given` |
 
 A session that holds nothing, or holds only authorities this niwa doesn't
 know, gets one `Authority: none` line in their place. The nine statements
 follow in every bound block.
+
+The `Roles:` line names roles only. The commands each role lets past an ask
+rule are in `niwa authority check` (see [Roles, the machine and the root
+session](#roles-the-machine-and-the-root-session)), which reads them from the
+current policy. A session holding no role gets no `Roles:` line, so its
+block is the one it got before roles were shown. The block never carries the
+machine identity. The session bound at an instance root holds its roles from
+the machine config and gets no block at all, since niwa didn't dispatch it.
 
 When the grant can't be read (a `record-unusable` answer, a lookup that
 fails, a state this build doesn't know) the block keeps its heading, drops
@@ -2659,8 +2748,10 @@ grant anything.
 
 Every value in the block that comes from outside a closed vocabulary goes
 through one cleaning rule before it's printed: the reason, the principal's
-name, the parent's session name and session id, and a permission mode that
-doesn't have the shape of a mode niwa passes. The rule:
+name, the parent's session name and session id, a permission mode that
+doesn't have the shape of a mode niwa passes, and a role name outside
+`^[a-z][a-z0-9-]{0,63}$` (one a hand-edited record could hold; a name in
+that shape prints bare). The rule:
 
 - turns every newline, line or paragraph separator and other whitespace into
   a space, and collapses runs of spaces to one, so a value is always one
