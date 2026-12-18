@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -475,6 +476,15 @@ func cleanupSession(ctx context.Context, c sessionCandidate, target string, disc
 		if err := recoverAside(c.InstancePath); err != nil {
 			return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted))
 		}
+		// The marker and .niwa/ are usable or the way out is by hand, and an
+		// earlier removal's staged remains and begun worktree removals are
+		// finished, all before any judgment.
+		if err := markerUnreadableError(c.InstancePath); err != nil {
+			return cleanupResult{}, cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted))
+		}
+		if err := removalPrelude(c.InstancePath); err != nil {
+			return cleanupResult{}, withAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+		}
 	}
 
 	// claude runs from an empty scratch directory, as it does for stop.
@@ -659,6 +669,22 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		return nil
 	}
 
+	// cleanupRecheck reads again what the scan read of the instance's
+	// worktrees and lists the processes a second time. A change found since
+	// the scan is held; a read that failed is could-not-check, and says only
+	// that it couldn't be read again.
+	cleanupRecheck := func(worktrees *destroyWorktrees, env *removal.Env) error {
+		if err := worktrees.recheck(ctx); err != nil {
+			if refusalAnswerOf(err) == clidoc.AnswerHeld {
+				_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s changed after the scan; nothing was removed", c.InstanceName)
+				return withAnswer(refusal, clidoc.AnswerHeld)
+			}
+			_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s couldn't be read again after the scan; nothing was removed", c.InstanceName)
+			return withAnswer(refusal, clidoc.AnswerCouldNotCheck)
+		}
+		return listingRefusal(env)
+	}
+
 	// The gate is asked with destroy's step: to the workspace's command a
 	// cleanup is a destroy of one instance.
 	gate := newRemovalGate(root, removeStepDestroy, errOut)
@@ -730,18 +756,9 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 
 		// The worktrees' recheck, split from their removal so it runs before
 		// the first removal of any kind, then a second listing, so a process
-		// that started in the instance during the scan keeps everything.
-		if err := worktrees.recheck(ctx); err != nil {
-			// A change found since the scan is held; a read that failed is
-			// could-not-check, and says only that it couldn't be read again.
-			if refusalAnswerOf(err) == clidoc.AnswerHeld {
-				_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s changed after the scan; nothing was removed", c.InstanceName)
-				return cleanupResult{}, withAnswer(refusal, clidoc.AnswerHeld)
-			}
-			_, refusal := refuse(retaskStateUnknown, "a worktree in instance %s couldn't be read again after the scan; nothing was removed", c.InstanceName)
-			return cleanupResult{}, withAnswer(refusal, clidoc.AnswerCouldNotCheck)
-		}
-		if err := listingRefusal(env); err != nil {
+		// that started in the instance during the scan keeps everything. The
+		// same re-read runs again once the marker is flipped.
+		if err := cleanupRecheck(worktrees, env); err != nil {
 			return cleanupResult{}, err
 		}
 	}
@@ -758,6 +775,27 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			// something is held, whatever word the reason carries.
 			_, refusal := refuse(retaskStateUnknown, "%s, so niwa won't ask Claude Code to remove session %s; nothing was removed%s", removal.ScrubEvidence(err.Error(), 400), c.ShortID, vetRemedy(err))
 			return cleanupResult{}, withAnswer(refusal, vetAnswer(err))
+		}
+	}
+
+	restoreMarker := func() {}
+	if p.onDisk {
+		var err error
+		// The flip to removing, after the last judgment and the vet that can
+		// refuse. Then the worktrees' recheck, split from their removal so it
+		// runs before the first removal of any kind, and a second listing,
+		// so a process that started in the instance during the scan keeps
+		// everything. A re-read that finds something restores the marker.
+		restoreMarker, err = beginRemoval(dir, func() error {
+			return cleanupRecheck(worktrees, env)
+		})
+		if err != nil {
+			var wr *workerRefusal
+			if !errors.As(err, &wr) {
+				// The flip itself failed: nothing was removed.
+				return cleanupResult{}, withAnswer(cleanupRefuseWith(target, cleanupIncomplete, err.Error(), cleanupVerbFound, nil, cleanupUntouchedRecords(cleanupNotAttempted)), clidoc.AnswerCouldNotCheck)
+			}
+			return cleanupResult{}, err
 		}
 	}
 
@@ -820,6 +858,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 		name, err := writeInstanceRemovalRecord(root, dir, created, releasedRels, waived)
 		if err != nil {
 			instance.Outcome = cleanupFailed
+			restoreMarker()
 			instance.Reason = "the removal record of the released and waived items couldn't be written, so the instance was kept"
 			detail := fmt.Sprintf(removalRecordUnwritten+": instance %s was kept: the removal record of the released and waived items couldn't be written: %v", c.InstanceName, err)
 			return cleanupResult{}, cleanupRefuseWith(target, removalRecordUnwritten, detail, cleanupVerbFound, nil, records())
@@ -830,6 +869,11 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.removeEntry {
 		if err := cleanupClaudeRm(ctx, c, target, p, worktrees, &entry, &instance, records); err != nil {
 			takeBackRemovalRecord(errOut, root, record)
+			// A claude rm that kept the entry removed nothing: the instance
+			// is as it was, so the marker goes back too.
+			if entry.Outcome != cleanupRemoved {
+				restoreMarker()
+			}
 			return cleanupResult{}, err
 		}
 	}
@@ -840,14 +884,24 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.onDisk {
 		worktreesDue := len(worktrees.toRemove()) > 0
 		if err := worktrees.removeChecked(errOut); err != nil {
+			// A claude rm that removed the entry already began the removal.
+			if !worktrees.removedAny && entry.Outcome != cleanupRemoved {
+				restoreMarker()
+			}
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
+		testhook.RemovalBeforeDelete(dir)
 		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {
 			var started *workspace.RemovalStartedError
-			if !worktreesDue && !errors.As(err, &started) {
+			errors.As(err, &started)
+			if !worktreesDue && started == nil {
 				takeBackRemovalRecord(errOut, root, record)
 			}
-			return incomplete(&instance, "the instance directory couldn't be removed")
+			reason := "the instance directory couldn't be removed"
+			if started != nil && started.Step != "" {
+				reason += ", at " + removal.ScrubEvidence(started.Step, 120)
+			}
+			return incomplete(&instance, reason)
 		}
 		instance.Outcome = cleanupRemoved
 	} else {

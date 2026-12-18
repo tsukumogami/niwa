@@ -33,11 +33,9 @@ func TryFileLockShared(path string) (func(), error) {
 
 // TombstoneLockPath returns the workspace's tombstone lock, in niwa's own
 // lock directory under home: ~/.niwa/locks/t-<32 hex>.lock, where the hex
-// is the 32 digits hostdir.WorkspaceKey puts after its "w-". A pass holds it
-// shared from the rename of an instance to its tombstone until the
-// tombstone is removed or renamed back, and recovery of a tombstone an
-// interrupted pass left takes it exclusively, so recovery never touches a
-// tombstone a live pass holds.
+// is the 32 digits hostdir.WorkspaceKey puts after its "w-". Recovery of a
+// tombstone an older niwa's interrupted pass left takes it exclusively. The
+// pass itself no longer renames an instance, so it holds nothing here.
 func TombstoneLockPath(home, workspaceRoot string) string {
 	key := strings.TrimPrefix(hostdir.WorkspaceKey(workspaceRoot), "w-")
 	return filepath.Join(home, ".niwa", "locks", "t-"+key+".lock")

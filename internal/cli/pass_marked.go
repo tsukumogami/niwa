@@ -362,23 +362,25 @@ func (a *passActor) lastMarkedSessionCheck(t passUnit, chosen []claudeSessionRow
 // removeMarkedSessions runs one claude rm for each of chosen, in order. Each
 // call lists the sessions again and vets the session's job directory right
 // before it runs (realRemoveClaudeSession), and none passes a force flag. The
-// first failure stops the rest and is returned as the disagreement.
-func (a *passActor) removeMarkedSessions(chosen []claudeSessionRow) *removal.Disagreement {
+// first failure stops the rest and is returned as the disagreement. The
+// count is how many calls had removed a session before that, so the caller
+// knows whether anything is already gone.
+func (a *passActor) removeMarkedSessions(chosen []claudeSessionRow) (int, *removal.Disagreement) {
+	removed := 0
 	for _, s := range chosen {
 		ctx := withRemovalSession(withClaudeCalls(a.ctx, a.claude), s.SessionID)
 		if _, err := removeClaudeSessionFunc(ctx, s.ID); err != nil {
-			return &removal.Disagreement{Step: markStepClaudeRm, Message: err.Error()}
+			return removed, &removal.Disagreement{Step: markStepClaudeRm, Message: err.Error()}
 		}
+		removed++
 	}
-	return nil
+	return removed, nil
 }
 
 // recordDisagreement records d against the unit's mark and returns it with
-// its time. It runs only once the instance is back at its own path: the
-// ledger is matched with the instance there, and one read while the
-// instance is away would be dropped. A ledger that can't be written, or an
-// instance left at its tombstone, leaves the ledger as it was; the kept line
-// still names the step.
+// its time. The ledger record is matched by the instance's path, and is
+// skipped when the directory is already gone. A ledger that can't be written
+// leaves the ledger as it was; the kept line still names the step.
 func (a *passActor) recordDisagreement(instancePath string, d removal.Disagreement) *removal.Disagreement {
 	d.At = time.Now().UTC()
 	if _, err := os.Lstat(instancePath); err == nil {
@@ -429,7 +431,7 @@ var oneUnitJobsRoot = func() (string, error) {
 // all-unit pass, for a command that names the unit itself. It reads the unit
 // as stopped and marked, or as a deleted session's, makes the same
 // launch-record check, asks the gate under step, vets each session's job
-// directory, and moves the instance to its tombstone and removes it, its
+// directory, and flips the instance to removing and removes it, its
 // worktrees first, exactly as the pass does. It has no all-unit deadline:
 // each step keeps its own bound (the gate's budget, the vet's ten seconds,
 // claude's timeouts). When lockHeld is true the caller holds the instance's

@@ -261,6 +261,10 @@ const (
 	// held: a create is running. The list command sets it; the workspace
 	// package can't take the lock.
 	ListStateBeingMade = "being-made"
+	// ListStateHalfRemoved is a removing marker, or a directory holding only
+	// an empty .niwa/ whose lock is free: a removal began and stopped.
+	// Running the same removal again finishes it.
+	ListStateHalfRemoved = "half-removed"
 )
 
 // EffectiveLifecycle is the lifecycle the state records, with the empty value
@@ -284,9 +288,9 @@ func listStateFor(lifecycle string) string {
 	switch lifecycle {
 	case LifecycleProvisioning:
 		return ListStateHalfMade
+	case LifecycleRemoving:
+		return ListStateHalfRemoved
 	}
-	// A removing marker has no list state yet: nothing writes one until
-	// removal is made retryable, which adds its own.
 	return ""
 }
 
@@ -476,6 +480,9 @@ func SaveState(dir string, state *InstanceState) error {
 		mode = info.Mode().Perm()
 	}
 
+	// Stale temp files go before this write adds its own.
+	sweepStaleStateTemps(stateDir)
+
 	f, err := os.CreateTemp(stateDir, stateTempPrefix+"*")
 	if err != nil {
 		return fmt.Errorf("writing instance state: %w", err)
@@ -511,9 +518,25 @@ func SaveState(dir string, state *InstanceState) error {
 		discard()
 		return fmt.Errorf("writing instance state: %w", err)
 	}
-	sweepStaleStateTemps(stateDir)
 
 	return nil
+}
+
+// SweepStateTempsLocked removes every temp file of a marker write in dir's
+// .niwa/, whatever its age. The caller holds the instance lock, which every
+// marker writer holds too, so a temp file found under it belongs to a write
+// that was killed.
+func SweepStateTempsLocked(dir string) {
+	stateDir := filepath.Join(dir, StateDir)
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), stateTempPrefix) && e.Type().IsRegular() {
+			_ = os.Remove(filepath.Join(stateDir, e.Name()))
+		}
+	}
 }
 
 // sweepStaleStateTemps removes the temp files an earlier killed write left in
@@ -558,6 +581,42 @@ func MarkProvisioning(dir string, created time.Time) error {
 		Repos:         map[string]RepoState{},
 		Lifecycle:     LifecycleProvisioning,
 	})
+}
+
+// MarkRemoving writes lifecycle removing into the marker of the instance at
+// dir through the atomic SaveState, and returns the lifecycle the marker held
+// before, so a caller that backs out before anything is deleted can put it
+// back with RestoreLifecycle. A marker already reading removing is left
+// alone. The marker must be readable: a directory whose marker can't be read
+// can't be flipped.
+func MarkRemoving(dir string) (prev string, err error) {
+	st, err := LoadState(dir)
+	if err != nil {
+		return "", err
+	}
+	prev = st.Lifecycle
+	if st.Lifecycle == LifecycleRemoving {
+		return prev, nil
+	}
+	st.Lifecycle = LifecycleRemoving
+	if err := SaveState(dir, st); err != nil {
+		return prev, err
+	}
+	return prev, nil
+}
+
+// RestoreLifecycle writes lifecycle back into the marker, undoing MarkRemoving
+// before anything was deleted.
+func RestoreLifecycle(dir, lifecycle string) error {
+	st, err := LoadState(dir)
+	if err != nil {
+		return err
+	}
+	if st.Lifecycle == lifecycle {
+		return nil
+	}
+	st.Lifecycle = lifecycle
+	return SaveState(dir, st)
 }
 
 // IsWorkspaceRoot reports whether dir is a workspace root, i.e. it carries
@@ -768,6 +827,18 @@ func EnumerateInstanceRecords(workspaceRoot string) ([]InstanceRecord, error) {
 			rec.State = listStateFor(st.EffectiveLifecycle())
 		}
 		records = append(records, rec)
+	}
+	// A directory holding only an empty .niwa/ has no marker: a removal that
+	// stopped at its last steps. It is listed too, so it can be found and
+	// finished.
+	if left, err := EnumerateLeftovers(workspaceRoot); err == nil {
+		for _, dir := range left {
+			records = append(records, InstanceRecord{
+				Name:  filepath.Base(dir),
+				Path:  dir,
+				State: ListStateHalfRemoved,
+			})
+		}
 	}
 	sort.Slice(records, func(i, j int) bool {
 		return records[i].Name < records[j].Name

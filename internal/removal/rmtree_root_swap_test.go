@@ -57,16 +57,3 @@ func TestRemoveWorktree_RefusesAnInstanceSwappedForALinkAfterTheCheck(t *testing
 	assertTargetKept(t, f.instance, target)
 	wantStop(t, err, "changed during the pass: .", true)
 }
-
-func TestRemoveMovedWorktree_RefusesATombstoneSwappedForALinkAfterTheCheck(t *testing.T) {
-	f := newWorktreeFixture(t)
-	if err := CheckWorktree(f.instance, f.wt, f.admin); err != nil {
-		t.Fatalf("check: %v", err)
-	}
-	tomb := movedWorktreeFixture(t, f)
-	moved := Worktree{Rel: "wt", WorkTree: f.wt, AdminDir: f.admin}.Moved(f.instance, tomb)
-	target := swapRootForLink(t, tomb)
-	err := RemoveMovedWorktree(tomb, []string{f.instance}, moved.WorkTree, moved.AdminDir)
-	assertTargetKept(t, tomb, target)
-	wantStop(t, err, "changed during the pass: .", true)
-}
