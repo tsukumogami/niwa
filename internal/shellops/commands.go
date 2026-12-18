@@ -1234,6 +1234,7 @@ var shellTextWrappers = map[string]bool{"watch": true, "script": true, "su": tru
 var writers = map[string]bool{
 	"tee": true, "cp": true, "install": true, "ln": true, "chmod": true, "chown": true, "chgrp": true,
 	"truncate": true, "dd": true, "mv": true, "rm": true, "rmdir": true, "unlink": true,
+	"link": true,
 }
 
 // dispatch decides what a command word runs.
@@ -2819,6 +2820,31 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 	return strings.Join(parts, sep), true
 }
 
+// cpLinks reports whether a cp's arguments ask for hard links: -l, or l
+// among combined short options (-al), or --link or an abbreviation of it
+// down to --l, anywhere before a -- (GNU cp reads options after its
+// operands too). Its sources then share an inode with the new names, so a
+// later write through a link writes the source, and the sources count as
+// written, as ln's do.
+func cpLinks(rest []arg) bool {
+	for _, a := range rest {
+		if !a.literal {
+			continue
+		}
+		switch {
+		case a.val == "--":
+			return false
+		case strings.HasPrefix(a.val, "--"):
+			if name, _, _ := strings.Cut(a.val, "="); len(name) >= 3 && strings.HasPrefix("--link", name) {
+				return true
+			}
+		case strings.HasPrefix(a.val, "-") && len(a.val) > 1 && strings.ContainsRune(a.val[1:], 'l'):
+			return true
+		}
+	}
+	return false
+}
+
 // writer records the literal targets of a write-capable command. Every
 // target goes to writes; a target whose content the command produces goes
 // to contentWrites too (tee, dd of=, and a cp, install, mv or ln whose
@@ -2840,13 +2866,10 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// short options such as -al): its sources then share their inode with
 	// the destination, so a later write through the link writes the
 	// source, and the sources count as written, as ln's do.
-	link := false
+	link := base == "cp" && cpLinks(rest)
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
-			if base == "cp" && (a.val == "--link" || !strings.HasPrefix(a.val, "--") && strings.ContainsRune(a.val[1:], 'l')) {
-				link = true
-			}
 			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
 				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
 				if targetLit {
@@ -2871,7 +2894,7 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 				c.addContentWrite(o.val, sc, via)
 			}
 		}
-	case "mv", "rm", "rmdir", "ln", "unlink", "truncate":
+	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate":
 		for _, o := range operands {
 			if o.literal {
 				c.addWrite(o.val, sc, via)

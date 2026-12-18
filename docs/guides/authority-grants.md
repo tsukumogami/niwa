@@ -496,17 +496,23 @@ The directory a worker dispatches from doesn't choose its cap. Inside an
 instance, niwa still places the caller: a session its caller key identifies
 is capped by the narrower of that instance's record and its own dispatch, so
 changing directory into an instance no dispatch made, or into a sibling's,
-adds no role, grant or tool server. An agent session nothing identifies,
-inside an instance no dispatch made, holds none, as it would at the
-workspace root; and when the workspace's session mappings can't be listed,
-niwa can't tell whether a dispatch made the instance, so it holds none
-there too. One route stays open: an agent session no caller key identifies,
-such as one dispatched before caller keys, inside a dispatched instance is
-capped by that instance's record, whichever instance it is. That keeps an
-old worker dispatching from its own instance, and it means such a worker
-that moves into a sibling's instance takes the sibling's cap. Dispatching
-it again under this niwa gives it a caller key and closes the route. Nothing adds a role once the
-record is written: `niwa retask`, `niwa resume` and `niwa authority change`
+adds no role, grant or tool server. An agent session that sets a caller key
+matching no session holds none, inside any instance, as it does at the
+workspace root. An agent session with no caller key holds none too, with one
+exception: when its own session record verifies it as a session dispatched
+before caller keys (its dispatch-written mapping records no key hash) and
+that mapping names the instance it's dispatching from, the instance's record
+caps it, so an old worker keeps dispatching from its own instance. A worker
+that unsets its key, sets a wrong one or sheds every agent variable under an
+agent ancestor, and a pre-key worker in another instance, borrow nothing
+from the instance they run in. When the workspace's session mappings can't
+be listed, niwa can't tell whether a dispatch made the instance, so it holds
+none there either. One route remains: a process with no agent variable and
+no agent among its ancestors counts as a person at a terminal, as it does at
+the workspace root, so it takes the cap of the instance it runs in, or none
+in an instance no dispatch made.
+
+Nothing adds a role once the record is written: `niwa retask`, `niwa resume` and `niwa authority change`
 take no `--role`, and the record and its copy under the workspace root's
 `.niwa-lineage-authority/`, which a resume or reset restores, are both
 gate-write (see the protected paths in `gate-policy.md`).

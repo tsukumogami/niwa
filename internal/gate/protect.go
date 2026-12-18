@@ -33,6 +33,10 @@ const (
 	MaxGlobEntries = 10000
 	// maxAnchorFiles bounds the files collected for the hard-link check.
 	maxAnchorFiles = 2000
+	// maxRecordCopies bounds the entries read from a launch record copy
+	// directory for the hard-link check, apart from maxAnchorFiles. Only
+	// a copy with more than one link is compared.
+	maxRecordCopies = 100000
 	// maxLinkHops bounds symlink resolution, as the kernel's ELOOP does.
 	maxLinkHops = 40
 )
@@ -270,6 +274,11 @@ type anchors struct {
 	niwaDirs []string
 	// files are single protected files.
 	files []string
+	// copyDirs are the workspace root's launch record copy directories.
+	// Their names protect them (patternProtected); for the hard-link check
+	// they're read on their own budget (maxRecordCopies), not the trees',
+	// since nothing removes copies and they would crowd the trees out.
+	copyDirs []string
 	// settingsDirs are directories whose settings*.json are protected
 	// (Claude Code's user directory when it isn't named .claude).
 	settingsDirs []string
@@ -290,10 +299,9 @@ func newAnchors(env PathEnv) *anchors {
 			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
 		}
 	}
-	// The workspace root's launch record copies come first, so the bounded
-	// walk in concreteFiles reaches them before the larger trees and a hard
-	// link to a copy is caught by inode.
-	addTree(env.WorkspaceRoot, ".niwa-lineage-authority")
+	if r := env.WorkspaceRoot; r != "" && filepath.IsAbs(r) {
+		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority")})
+	}
 	h := env.Home
 	addTree(h, ".niwa")
 	addTree(h, ".config", "niwa")
@@ -450,6 +458,37 @@ func (a *anchors) sameFile(p string) bool {
 	for _, f := range a.concreteFiles() {
 		if fi, err := os.Stat(f); err == nil && os.SameFile(info, fi) {
 			return true
+		}
+	}
+	return a.linkedCopy(info)
+}
+
+// linkedCopy reports whether info is one of the launch record copies under
+// another name. Each copy directory is flat: its entries are read on their
+// own budget, and only a regular file with more than one link is compared.
+func (a *anchors) linkedCopy(info os.FileInfo) bool {
+	for _, d := range a.copyDirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		if len(entries) > maxRecordCopies {
+			entries = entries[:maxRecordCopies]
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if n, ok := linkCount(fi); ok && n < 2 {
+				continue
+			}
+			if os.SameFile(info, fi) {
+				return true
+			}
 		}
 	}
 	return false

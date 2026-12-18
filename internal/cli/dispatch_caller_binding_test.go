@@ -233,14 +233,15 @@ func TestCallerBinding_PlainTerminalUnchanged(t *testing.T) {
 	}
 }
 
-// TestCallerBinding_InInstanceUnchanged: a dispatch from inside an instance is
-// capped by that instance's record, keyed or not, as before.
+// TestCallerBinding_InInstanceUnchanged: a dispatch from inside its own
+// instance by a session dispatched before caller keys, which its session
+// record verifies, is capped by that instance's record, as before.
 func TestCallerBinding_InInstanceUnchanged(t *testing.T) {
 	resetParentFrom(t)
 	root, _ := authorityWorkspace(t, r8aExample, "")
 	inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
 	keyedMapping(t, root, callerSessionID, inst, "")
-	agentSessionEnv(t, "")
+	agentSessionEnv(t, callerRecordDir(t, callerSessionID, inst))
 	t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
 	chdir(t, inst)
 	dispatchRoles = []string{"coordinator"}

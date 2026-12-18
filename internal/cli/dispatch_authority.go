@@ -584,22 +584,43 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	if !placed.RootAgent {
 		return anchored
 	}
-	if placed.KeySession != "" {
+	// holdsNone keeps an anchored instance's withheld-dispatch note, as
+	// callerCapAt's does, so that refusal still wins.
+	holdsNone := func(reason string) *authority.DispatcherCap {
+		none := &authority.DispatcherCap{Stripped: reason}
+		if anchored != nil && anchored.WithheldBy != "" {
+			none.WithheldBy, none.WithheldSource, none.WithheldByInstance, none.WithheldWord = anchored.WithheldBy, anchored.WithheldSource, true, anchored.WithheldWord
+		}
+		return none
+	}
+	switch {
+	case placed.KeySession != "":
 		if own := sessionCap(grants, placed.KeySession); own != nil {
 			return narrowerCap(anchored, own)
 		}
+		return holdsNone("the session the caller key matches has no dispatch-written mapping under its own id, so niwa can't read which dispatch caps it")
+	case placed.Key != "":
+		// A key that matches no session identifies nobody, here as at the
+		// workspace root.
+		return holdsNone(placed.RootReason)
 	}
-	if anchored == nil {
-		reason := placed.RootReason
-		if reason == "" {
-			reason = "this runs in an agent session inside an instance no dispatch made, and no dispatch-written mapping identifies the calling session; " + callerWayOut
+	// An agent session with no caller key. The instance's record caps it
+	// only when its own session record verifies it as a session dispatched
+	// before caller keys (its mapping records no key hash) into this same
+	// instance: a worker that drops its key, or a pre-key worker in another
+	// instance, borrows nothing.
+	if anchored != nil && cwdInstance.Instance != "" {
+		if legacy, _ := verifiedCallerSession(grants.root, placed); legacy != "" && mappingHasNoKey(grants.root, legacy) {
+			if m, err := workspace.ReadSessionMapping(grants.root, legacy); err == nil && mappingNamesInstance(m, cwdInstance.Instance) {
+				return anchored
+			}
 		}
-		return &authority.DispatcherCap{Stripped: reason}
 	}
-	// An agent session nothing identifies, inside a dispatched instance:
-	// that instance's record caps it, which keeps a session dispatched
-	// before caller keys working in its own instance.
-	return anchored
+	reason := placed.RootReason
+	if reason == "" {
+		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
+	}
+	return holdsNone(reason)
 }
 
 // callerCapAt is callerCap outside every instance, and for a stripped caller
