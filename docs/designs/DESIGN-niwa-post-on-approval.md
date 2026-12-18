@@ -90,7 +90,8 @@ This is a security design first. The component posts under a person's
 name, using that person's credential, on a host where agent sessions run
 as the same user. The rules it has to hold:
 
-- A contained session never holds the posting credential, never chooses
+- A contained session never gets a post while it can reach the posting
+  credential on a route niwa checks, never chooses
   the pull request a review goes to, and can't change the text after the
   person approved it.
 - Nothing is posted that a person didn't approve. An agent session that
@@ -436,7 +437,7 @@ starts a new captured draft and a new attempt in the same post file, so
   comments, submitting can't re-send them, and the pending review holds the
   pull request's one pending slot for as long as the draft is open.
 
-### Decision 3: Where posting runs, and posting only where the contained session can't hold the credential
+### Decision 3: Where posting runs, and posting only where niwa finds no credential exposed to the contained session
 
 Posting is a network act, so it happens outside the containment. The
 existing review design settled that its boundary is egress denial, not
@@ -522,9 +523,15 @@ wherever one is open. The routes, and how each is detected:
   any variable whose value starts with a GitHub token prefix (`ghp_`,
   `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`). Values are compared in
   memory and dropped; only the variable name and the process's command
-  name are recorded. A process whose environment niwa can't read (not
-  dumpable, in another PID namespace, gone mid-read and not proven gone)
-  counts as an exposure, so the check fails closed. The review launch
+  name are recorded. A non-dumpable process (gpg-agent, ssh-agent, a
+  keyring daemon) is unreadable to the review session as well, so it isn't
+  an exposure. A read that fails for any other reason niwa can't judge
+  counts as one, so the check fails closed, and the refusal names the
+  process with the fix "re-run once it has exited, or restart it". `send`
+  makes itself non-dumpable (`PR_SET_DUMPABLE` 0) before it resolves the
+  token, so neither its memory nor its environment is readable through
+  `/proc` or ptrace. The config scan follows git's `include.path` targets
+  and covers project settings inside the instance. The review launch
   already withholds credential-shaped names from the process it builds
   itself; that doesn't reach anything else.
 - **Token-shaped strings in known config files.** The person's git config
@@ -1180,7 +1187,7 @@ needs:
   residual-risk list names what remains: a credential that existed only
   between two checks.
 - **`claude --version` by absolute path.** The fence version key reads
-  `claude --version`. Resolve `claude` the way the `gh` fallback resolves
+  `claude --version`. Resolve `claude` the way `send`'s `gh` lookup resolves
   `gh`: from the standard system directories and the person's own install
   directory, never a directory inside an instance or one that comes first
   on an inherited `PATH`. A planted `claude` would otherwise choose the
