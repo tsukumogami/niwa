@@ -427,8 +427,8 @@ type StagedRecord struct {
 	// Staging sets it to the head the first turn starts on. A continuation
 	// that delivers moves DispatchedSHA and leaves this alone; the pass moves
 	// it to DispatchedSHA once it finds that turn finished: the session idle
-	// and the draft written after DeliveredAt. Read it through
-	// RecordDraftedCommit.
+	// and a draft the resumed turn wrote (DeliveredDraftDigest). Read it
+	// through RecordDraftedCommit.
 	DraftedCommit string `json:"drafted_commit,omitempty"`
 	// HeadCommit is the pull request's head the pass's last freshness check
 	// saw. Staging sets it to the staged head. Read it through
@@ -438,6 +438,10 @@ type StagedRecord struct {
 	// (RFC 3339 with nanoseconds, UTC). A draft written after it is the
 	// resumed turn's. Empty until a continuation delivers.
 	DeliveredAt string `json:"delivered_at,omitempty"`
+	// DeliveredDraftDigest is the SHA-256 (hex) of the draft file's bytes when
+	// a continuation delivered, or "" when there was no draft then. A draft
+	// whose bytes hash to something else was written by the resumed turn.
+	DeliveredDraftDigest string `json:"delivered_draft_digest,omitempty"`
 	// Mode and ModeSetBy are the session's mode and who set it: ModeAuto and
 	// ModeSetByWatch, written at staging. Read them through RecordMode and
 	// RecordModeSetBy.
@@ -507,21 +511,54 @@ func RecordHeadCommit(rec StagedRecord) string {
 	return rec.DispatchedSHA
 }
 
-// RecordMode is rec's mode; an older record reads ModeAuto.
+// RecordMode is rec's mode. Watch launches every review in ModeAuto and
+// nothing changes it, so that is the only word a review's mode reads: an
+// older record with none, and a record edited to hold any other value, read
+// ModeAuto too.
 func RecordMode(rec StagedRecord) string {
-	if rec.Mode != "" {
-		return rec.Mode
-	}
 	return ModeAuto
 }
 
-// RecordModeSetBy is who set rec's mode; an older record reads
-// ModeSetByNotRecorded.
+// RecordModeSetBy is who set rec's mode: ModeSetByWatch when the record says
+// so, ModeSetByNotRecorded for an older record and for any other value.
 func RecordModeSetBy(rec StagedRecord) string {
-	if rec.ModeSetBy != "" {
-		return rec.ModeSetBy
+	if rec.ModeSetBy == ModeSetByWatch {
+		return ModeSetByWatch
 	}
 	return ModeSetByNotRecorded
+}
+
+// ValidGitHubOwner reports whether s has the shape of a GitHub user or
+// organization name: 1 to 39 letters, digits and hyphens.
+func ValidGitHubOwner(s string) bool {
+	if s == "" || len(s) > 39 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ValidGitHubRepo reports whether s has the shape of a GitHub repository
+// name: 1 to 100 letters, digits, hyphens, underscores and dots, and not "."
+// or "..".
+func ValidGitHubRepo(s string) bool {
+	if s == "" || len(s) > 100 || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // RecordNeed is rec's need; a record no pass has written one on reads

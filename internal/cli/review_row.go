@@ -2,10 +2,14 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -22,11 +26,6 @@ import (
 // title and stamps when it delivered. niwa sessions only reads the record,
 // plus a no-follow look at the draft file; it makes no koto call and no
 // network call.
-
-// mappingOriginWatch is the origin a session mapping for a review would carry.
-// A mapping with it is never listed as its own row: the staged record is the
-// review's row.
-const mappingOriginWatch = "watch"
 
 // setStagedReviewFacts writes the facts a new review starts with: its role,
 // its cleaned title, the staged head as both the drafted and the seen head
@@ -51,13 +50,23 @@ type reviewDraftInfo struct {
 	ModTime time.Time
 }
 
-// readReviewDraft looks at rec's draft file without following a link.
-func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
+// reviewDraftPath is rec's draft file, or "" when the record names none niwa
+// would read.
+func reviewDraftPath(rec watch.StagedRecord) string {
 	path := rec.DraftPath
 	if path == "" && rec.InstancePath != "" {
 		path = filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)
 	}
 	if path == "" || !filepath.IsAbs(path) {
+		return ""
+	}
+	return path
+}
+
+// readReviewDraft looks at rec's draft file without following a link.
+func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
+	path := reviewDraftPath(rec)
+	if path == "" {
 		return reviewDraftInfo{}
 	}
 	fi, err := os.Lstat(path)
@@ -65,6 +74,35 @@ func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
 		return reviewDraftInfo{}
 	}
 	return reviewDraftInfo{Present: true, ModTime: fi.ModTime()}
+}
+
+// reviewDraftDigestLimit bounds how much of a draft is hashed. A draft is a
+// page of review text; a file larger than this is hashed no further, which
+// still tells two different drafts apart in practice.
+const reviewDraftDigestLimit = 8 << 20
+
+// reviewDraftDigest is the SHA-256 (hex) of rec's draft file's bytes, read
+// without following a link, or "" when there is no draft: no file, a link, a
+// file that isn't regular or is empty, or one that can't be read.
+func reviewDraftDigest(rec watch.StagedRecord) string {
+	path := reviewDraftPath(rec)
+	if path == "" {
+		return ""
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return ""
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, reviewDraftDigestLimit)); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // reviewFactsPass is one prune's reading of what it needs for every review's
@@ -160,7 +198,7 @@ func (p *reviewFactsPass) apply(rec watch.StagedRecord, head string) watch.Stage
 	// continuation has delivered on: it already reads its dispatched head, so
 	// there is nothing to move. A delivery pins it first (stampDelivery), and
 	// from then on the resumed turn's draft moves it here.
-	if rec.DraftedCommit != "" && rec.DraftedCommit != rec.DispatchedSHA && draft.Present && draftAfterDelivery(draft, rec.DeliveredAt) && isIdle() {
+	if rec.DraftedCommit != "" && rec.DraftedCommit != rec.DispatchedSHA && draft.Present && draftWrittenSinceDelivery(rec, draft) && isIdle() {
 		rec.DraftedCommit = rec.DispatchedSHA
 	}
 	finished := draft.Present && watch.RecordDraftedCommit(rec) == rec.DispatchedSHA && isIdle()
@@ -189,14 +227,29 @@ func setReviewNeed(rec *watch.StagedRecord, need, reason string) {
 	rec.Need, rec.NeedReason = need, reason
 }
 
-// draftAfterDelivery reports whether the draft was written after the
-// delivery deliveredAt records. A record no continuation delivered on has no
-// delivery to be after.
-func draftAfterDelivery(draft reviewDraftInfo, deliveredAt string) bool {
-	if deliveredAt == "" {
+// draftWrittenSinceDelivery reports whether the draft on disk is the resumed
+// turn's, written after the last delivery. A record no continuation delivered
+// on has no delivery to be after.
+//
+// The test is the draft's bytes, not its modification time: the delivery
+// recorded the digest of the draft it found (DeliveredDraftDigest, "" when
+// there was none), and a draft whose bytes hash differently was written
+// since. That holds on a filesystem whose timestamps are coarser than the time
+// between the delivery and the rewrite, and it never takes an old draft the
+// resumed turn left alone for a new one. One case is left to the clock: a
+// resumed turn that rewrites the draft with the very same bytes changes no
+// digest, so a modification time strictly after the delivery counts too. If
+// the clock can't tell either (same bytes, same second), the review keeps
+// reading stale, the safe side: it never reads fresh on a draft nobody can
+// show was written for the new head.
+func draftWrittenSinceDelivery(rec watch.StagedRecord, draft reviewDraftInfo) bool {
+	if rec.DeliveredAt == "" {
 		return true
 	}
-	t, err := time.Parse(time.RFC3339Nano, deliveredAt)
+	if reviewDraftDigest(rec) != rec.DeliveredDraftDigest {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339Nano, rec.DeliveredAt)
 	if err != nil {
 		return false
 	}
@@ -205,7 +258,9 @@ func draftAfterDelivery(draft reviewDraftInfo, deliveredAt string) bool {
 
 // stampDelivery records that a continuation delivered its prompt for head
 // now: the review's dispatched and head commits move to head, the title is
-// refreshed from the context the wake fetched, and the delivery time is kept.
+// refreshed from the context the wake fetched, and the delivery time and the
+// digest of the draft on disk at that moment are kept, so a later pass can
+// tell the resumed turn's draft from the one it was given.
 // The drafted commit stays where the last finished turn left it; a record
 // from before review facts were kept has none, so it is pinned to the head
 // the review was dispatched on, and the row reads stale until the resumed
@@ -217,6 +272,7 @@ func stampDelivery(rec *watch.StagedRecord, head, title string, now time.Time) {
 	rec.DispatchedSHA = head
 	rec.HeadCommit = head
 	rec.DeliveredAt = now.UTC().Format(time.RFC3339Nano)
+	rec.DeliveredDraftDigest = reviewDraftDigest(*rec)
 	rec.Title = watch.CleanTitle(title)
 }
 
@@ -277,11 +333,18 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 		row.Session.WorkspaceRoot = cleaned
 	}
 	row.Session.Agent = observedAgent
-	row.Mode = &clidoc.ModeFact{Value: watch.RecordMode(rec), SetBy: watch.RecordModeSetBy(rec)}
+	// The mode readers give only the documented words, whatever the record
+	// holds; the clean is a second guard on what reaches the MODE column.
+	mode := &clidoc.ModeFact{}
+	if v, ok := clidoc.Clean(watch.RecordMode(rec)); ok {
+		mode.Value = v
+	}
+	if v, ok := clidoc.Clean(watch.RecordModeSetBy(rec)); ok {
+		mode.SetBy = v
+	}
+	row.Mode = mode
 
 	review := &clidoc.Review{
-		Request:       fmt.Sprintf("%s/%s#%d", rec.Owner, rec.Repo, rec.Number),
-		URL:           fmt.Sprintf("https://github.com/%s/%s/pull/%d", rec.Owner, rec.Repo, rec.Number),
 		Handle:        row.Session.SessionName,
 		State:         watch.ReviewRowState(rec),
 		DraftedCommit: watch.RecordDraftedCommit(rec),
@@ -293,17 +356,24 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 	if title, ok := clidoc.Clean(watch.CleanTitle(rec.Title)); ok {
 		review.Title = title
 	}
-	if r, ok := clidoc.Clean(review.Request); ok {
-		review.Request = r
-	}
-	if u, ok := clidoc.Clean(review.URL); ok {
-		review.URL = u
+	// The request and its URL are built only from an owner and repository with
+	// GitHub's shape and a positive number; anything else leaves both empty,
+	// and so does a built value the clean rejects.
+	if watch.ValidGitHubOwner(rec.Owner) && watch.ValidGitHubRepo(rec.Repo) && rec.Number > 0 {
+		r, rok := clidoc.Clean(fmt.Sprintf("%s/%s#%d", rec.Owner, rec.Repo, rec.Number))
+		u, uok := clidoc.Clean(fmt.Sprintf("https://github.com/%s/%s/pull/%d", rec.Owner, rec.Repo, rec.Number))
+		if rok && uok {
+			review.Request, review.URL = r, u
+		}
 	}
 	review.Need, review.NeedReason = watch.RecordNeed(rec)
-	if review.Need != clidoc.ReviewNeedUnavailable {
+	switch {
+	case review.Need != clidoc.ReviewNeedUnavailable:
 		review.Need, review.NeedReason = clidoc.ReviewNeedNone, ""
-	} else if review.NeedReason != clidoc.ReviewNeedReasonKotoVersion && review.NeedReason != clidoc.ReviewNeedReasonNoSessionID {
-		review.NeedReason = ""
+	case review.NeedReason != clidoc.ReviewNeedReasonKotoVersion && review.NeedReason != clidoc.ReviewNeedReasonNoSessionID:
+		// An unavailable need always names a reason; one this niwa doesn't
+		// know is printed as unknown, never as the record's own word.
+		review.NeedReason = clidoc.ReviewNeedReasonUnknown
 	}
 	if !validCommit(review.DraftedCommit) {
 		review.DraftedCommit = ""

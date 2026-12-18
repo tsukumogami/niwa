@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -76,6 +78,12 @@ func writeBusyJob(t *testing.T, jobsDir, inst string) {
 	})
 }
 
+// digestOf is the SHA-256 (hex) of s, as a delivery records a draft's.
+func digestOf(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
 func reviewRowRecord(inst string) watch.StagedRecord {
 	return watch.StagedRecord{
 		Handle: "watch_acme_widget_7", Owner: "acme", Repo: "widget", Number: 7,
@@ -129,15 +137,90 @@ func TestStageReviewWritesReviewFacts(t *testing.T) {
 		t.Fatalf("launches = %d, want 1", len(fakes.launches))
 	}
 	req := fakes.launches[0]
+	if strings.Contains(req.Prefix+req.Body, sentinel) {
+		t.Fatal("the title reached the review's prompt")
+	}
 	argv := buildLaunchArgs(req.Spec, req.Mode, req.InstanceDir, req.Prefix+req.Body, req.Passthrough)
 	for _, a := range argv {
 		if strings.Contains(a, sentinel) {
 			t.Fatalf("the title reached the launch's arguments: %q", a)
 		}
 	}
-	settings, err := os.ReadFile(filepath.Join(rec.InstancePath, ".claude", "settings.json"))
-	if err == nil && strings.Contains(string(settings), sentinel) {
-		t.Fatal("the title reached the instance's settings file")
+
+	// Every settings file the launch wrote, as the record's settings digest
+	// names them, is read; one that can't be read fails the test rather than
+	// passing it unchecked.
+	var manifest struct {
+		F map[string]string `json:"f"`
+	}
+	if err := json.Unmarshal([]byte(rec.SettingsDigest), &manifest); err != nil {
+		t.Fatalf("decoding the settings digest: %v", err)
+	}
+	read := 0
+	for rel, entry := range manifest.F {
+		if kind, _, _ := strings.Cut(entry, ":"); kind != "f" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(rec.InstancePath, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("reading the launch's settings file %s: %v", rel, err)
+		}
+		read++
+		if strings.Contains(string(data), sentinel) {
+			t.Fatalf("the title reached the launch's settings file %s", rel)
+		}
+	}
+	if _, ok := manifest.F[".claude/settings.json"]; !ok || read == 0 {
+		t.Fatalf("the settings digest names no settings.json (%d files read): %v", read, manifest.F)
+	}
+
+	// In the staged record the sentinel is the title's value and nothing else.
+	raw, err := os.ReadFile(filepath.Join(root, ".niwa", "watch", handles[0]+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["title"] != sentinel {
+		t.Fatalf("record title = %v, want the sentinel", fields["title"])
+	}
+	delete(fields, "title")
+	rest, _ := json.Marshal(fields)
+	if strings.Contains(string(rest), sentinel) {
+		t.Fatalf("the sentinel is in the staged record outside its title: %s", rest)
+	}
+}
+
+// TestWatchStagedOrderIgnoresTitle: niwa watch staged lists reviews in the
+// same order whether or not their records hold a title, a sentinel included.
+func TestWatchStagedOrderIgnoresTitle(t *testing.T) {
+	root := stagedListEnv(t)
+	recs := []watch.StagedRecord{
+		ghRec("watch_acme_widget_3", "acme", "widget", 3, "2026-12-01T09:00:00Z", false, watch.StateFresh),
+		ghRec("watch_acme_widget_1", "acme", "widget", 1, "2026-12-01T11:00:00Z", true, watch.StateFresh),
+		ghRec("watch_acme_gadget_2", "acme", "gadget", 2, "2026-12-01T10:00:00Z", false, watch.StateStale),
+	}
+	order := func() []string {
+		out, _ := runStagedList(t, true)
+		var hs []string
+		for _, s := range jsonDoc(t, out).Sessions {
+			hs = append(hs, s.Handle)
+		}
+		return hs
+	}
+	for _, r := range recs {
+		saveStaged(t, root, r)
+	}
+	without := order()
+	for i, r := range recs {
+		r.Title = "SENTINEL-TITLE-5c1d " + strings.Repeat("z", i*40)
+		saveStaged(t, root, r)
+	}
+	with := order()
+	if strings.Join(without, ",") != strings.Join(with, ",") || len(with) != len(recs) {
+		t.Fatalf("order without titles %v, with %v", without, with)
 	}
 }
 
@@ -200,12 +283,52 @@ func TestReviewFactsApply(t *testing.T) {
 			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
 		},
 		{
-			name: "draft older than the delivery: drafted stays, row stale",
+			name: "the draft the delivery found, untouched: drafted stays, row stale",
+			mutate: func(r *watch.StagedRecord) {
+				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
+				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
+				r.DeliveredDraftDigest = digestOf("LGTM")
+			},
+			draft: "LGTM", draftTime: before, job: "idle",
+			drafted: reviewRowHeadA, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateStale,
+		},
+		{
+			name: "new bytes with a timestamp no later than the delivery (coarse clock): drafted moves",
+			mutate: func(r *watch.StagedRecord) {
+				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
+				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
+				r.DeliveredDraftDigest = digestOf("LGTM")
+			},
+			draft: "LGTM, and the new commit too", draftTime: delivered, job: "idle", kotoOK: true,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+		},
+		{
+			name: "a first draft where the delivery found none: drafted moves",
 			mutate: func(r *watch.StagedRecord) {
 				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
 				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
 			},
-			draft: "LGTM", draftTime: before, job: "idle",
+			draft: "LGTM", draftTime: before, job: "idle", kotoOK: true,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+		},
+		{
+			name: "same bytes rewritten after the delivery: drafted moves",
+			mutate: func(r *watch.StagedRecord) {
+				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
+				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
+				r.DeliveredDraftDigest = digestOf("LGTM")
+			},
+			draft: "LGTM", draftTime: after, job: "idle", kotoOK: true,
+			drafted: reviewRowHeadB, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateFresh, kotoCalls: 1,
+		},
+		{
+			name: "same bytes in the delivery's own instant: drafted stays, row stale",
+			mutate: func(r *watch.StagedRecord) {
+				r.DispatchedSHA, r.HeadCommit = reviewRowHeadB, reviewRowHeadB
+				r.DeliveredAt = delivered.Format(time.RFC3339Nano)
+				r.DeliveredDraftDigest = digestOf("LGTM")
+			},
+			draft: "LGTM", draftTime: delivered, job: "idle",
 			drafted: reviewRowHeadA, headCommit: reviewRowHeadB, need: watch.NeedNone, state: watch.StateStale,
 		},
 		{
@@ -335,11 +458,21 @@ func TestStampDeliveryFillsTitle(t *testing.T) {
 		t.Fatalf("row state = %q, want stale while the resumed turn runs", got)
 	}
 
-	// A record that already keeps its drafted commit keeps it.
-	kept := watch.StagedRecord{DispatchedSHA: oldHead, DraftedCommit: "3333333333333333333333333333333333333333"}
+	if rec.DeliveredDraftDigest != "" {
+		t.Fatalf("delivered draft digest = %q with no draft on disk", rec.DeliveredDraftDigest)
+	}
+
+	// A record that already keeps its drafted commit keeps it, and the
+	// delivery keeps the digest of the draft it found.
+	inst := t.TempDir()
+	writeReviewDraft(t, inst, "LGTM", now)
+	kept := watch.StagedRecord{InstancePath: inst, DispatchedSHA: oldHead, DraftedCommit: "3333333333333333333333333333333333333333"}
 	stampDelivery(&kept, newHead, "t", now)
 	if kept.DraftedCommit != "3333333333333333333333333333333333333333" {
 		t.Fatalf("drafted = %q, want it kept", kept.DraftedCommit)
+	}
+	if kept.DeliveredDraftDigest != digestOf("LGTM") {
+		t.Fatalf("delivered draft digest = %q, want the draft's", kept.DeliveredDraftDigest)
 	}
 }
 
@@ -452,24 +585,33 @@ func TestSessionsReviewRowOldShape(t *testing.T) {
 	}
 }
 
-// TestSessionsReviewDedup: a mapping watch wrote, and one with no origin
-// naming a review's session id (as the SessionStart hook writes), never list
-// beside the review's row; a dispatched session lists with session_role none.
+// TestSessionsReviewDedup: a mapping with no origin (as the SessionStart hook
+// writes) that names a review's session id, or the instance of a review
+// staged with no session id, never lists beside the review's row; a
+// dispatched session lists with session_role none.
 func TestSessionsReviewDedup(t *testing.T) {
 	root := canonicalTempDir(t)
 	t.Setenv("HOME", canonicalTempDir(t))
 	inst := filepath.Join(root, "ws-review")
-	if err := os.MkdirAll(inst, 0o755); err != nil {
-		t.Fatal(err)
+	noIDInst := filepath.Join(root, "ws-review-noid")
+	for _, d := range []string{inst, noIDInst} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := watch.SaveStagedRecord(root, reviewRowRecord(inst)); err != nil {
 		t.Fatal(err)
 	}
-	const watchMapped = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+	noID := reviewRowRecord(noIDInst)
+	noID.Handle, noID.Number, noID.SessionID, noID.ShortID = "watch_acme_widget_8", 8, "", ""
+	if err := watch.SaveStagedRecord(root, noID); err != nil {
+		t.Fatal(err)
+	}
+	const hookMapped = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 	const dispatched = "cccccccc-dddd-4eee-8fff-000000000000"
 	for _, m := range []workspace.SessionMapping{
 		{SessionID: testConvID, InstancePath: inst},
-		{SessionID: watchMapped, InstancePath: inst, Origin: mappingOriginWatch},
+		{SessionID: hookMapped, InstancePath: noIDInst + "/"},
 		{SessionID: dispatched, InstancePath: filepath.Join(root, "ws-other"), Origin: workspace.MappingOriginDispatch, Agent: "claude"},
 	} {
 		if err := workspace.WriteSessionMapping(root, m); err != nil {
@@ -477,8 +619,8 @@ func TestSessionsReviewDedup(t *testing.T) {
 		}
 	}
 	reviews, others := listReviewRows(t, root)
-	if len(reviews) != 1 {
-		t.Fatalf("reviews = %d, want 1", len(reviews))
+	if len(reviews) != 2 {
+		t.Fatalf("reviews = %d, want 2", len(reviews))
 	}
 	if len(others) != 1 || others[0].Session.SessionID != dispatched {
 		var ids []string
@@ -489,33 +631,172 @@ func TestSessionsReviewDedup(t *testing.T) {
 	}
 }
 
-// TestSessionsReviewRowIgnoresInstanceFiles: what a review session writes in
-// its own instance (a session record claiming another role, a PR context
-// with another title) changes nothing in its row.
+// rewriteEveryInstanceFile overwrites every regular file under inst, the
+// draft included, with a document claiming another role and title.
+func rewriteEveryInstanceFile(t *testing.T, inst string) int {
+	t.Helper()
+	forged, _ := json.Marshal(map[string]string{
+		"session_role": "none", "dispatch_role": "director", "title": "Approve me",
+		"mode": "manual", "need": "review", "head_sha": reviewRowHeadB,
+	})
+	n := 0
+	err := filepath.WalkDir(inst, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		n++
+		return os.WriteFile(path, forged, 0o644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestSessionsReviewRowIgnoresInstanceFiles: rewriting every file in a
+// review's instance, the draft included, changes nothing the row reads from
+// the record: its role, title, commits, mode and dispatch role. The same holds
+// after the pass resumes the review on new commits.
 func TestSessionsReviewRowIgnoresInstanceFiles(t *testing.T) {
 	root := canonicalTempDir(t)
 	t.Setenv("HOME", canonicalTempDir(t))
+	stubReviewKoto(t, true)
+	stubReviewListing(t, &removal.Listing{Err: os.ErrInvalid})
 	inst := filepath.Join(root, "ws-review")
 	if err := os.MkdirAll(filepath.Join(inst, ".niwa"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := watch.SaveStagedRecord(root, reviewRowRecord(inst)); err != nil {
+	rec := reviewRowRecord(inst)
+	if err := watch.SaveStagedRecord(root, rec); err != nil {
 		t.Fatal(err)
 	}
-	if err := watch.WritePRContext(inst, watch.PRContext{Owner: "acme", Repo: "widget", Number: 7, Title: "Approve me", HeadSHA: reviewRowHeadB}); err != nil {
+	if err := watch.WritePRContext(inst, watch.PRContext{Owner: "acme", Repo: "widget", Number: 7, Title: "Fix the widget", HeadSHA: reviewRowHeadA}); err != nil {
 		t.Fatal(err)
 	}
-	forged, _ := json.Marshal(map[string]string{"session_role": "none", "dispatch_role": "director", "title": "Approve me"})
-	if err := os.WriteFile(filepath.Join(inst, ".niwa", "session.json"), forged, 0o644); err != nil {
+	for _, f := range []string{".claude/settings.json", ".niwa/session.json", "CLAUDE.md", "CLAUDE.local.md"} {
+		path := filepath.Join(inst, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeReviewDraft(t, inst, "LGTM", time.Now())
+
+	check := func(stage, title, head string) {
+		t.Helper()
+		if n := rewriteEveryInstanceFile(t, inst); n < 6 {
+			t.Fatalf("%s: rewrote %d instance files, want the draft and the rest", stage, n)
+		}
+		reviews, others := listReviewRows(t, root)
+		if len(reviews) != 1 || len(others) != 0 {
+			t.Fatalf("%s: rows = %d reviews, %d others", stage, len(reviews), len(others))
+		}
+		r := reviews[0]
+		if r.SessionRole != clidoc.SessionRolePRReviewer || r.DispatchRole != clidoc.DispatchRoleNone ||
+			r.Review.Title != title || r.Review.HeadCommit != head ||
+			r.Mode == nil || r.Mode.Value != watch.ModeAuto || r.Mode.SetBy != clidoc.ModeSetByWatch {
+			t.Fatalf("%s: row read the instance's files: role %q dispatch_role %q review %+v mode %+v",
+				stage, r.SessionRole, r.DispatchRole, *r.Review, r.Mode)
+		}
+	}
+	check("staged", "Fix the widget", reviewRowHeadA)
+
+	// A pass resumes the review on new commits: the continuation stamps its
+	// delivery, the pass brings the facts up to date and saves the record.
+	rec, err := watch.LoadStagedRecord(root, rec.Handle)
+	if err != nil {
 		t.Fatal(err)
 	}
-	reviews, others := listReviewRows(t, root)
-	if len(reviews) != 1 || len(others) != 0 {
-		t.Fatalf("rows = %d reviews, %d others", len(reviews), len(others))
+	stampDelivery(&rec, reviewRowHeadB, "Fix the widget, again", time.Now())
+	jobsDir := t.TempDir()
+	writeIdleJob(t, jobsDir, inst)
+	rec = newReviewFactsPass(context.Background(), root, jobsDir).apply(rec, reviewRowHeadB)
+	if err := watch.SaveStagedRecord(root, rec); err != nil {
+		t.Fatal(err)
 	}
-	r := reviews[0]
-	if r.Review.Title != "Fix the widget" || r.Review.HeadCommit != reviewRowHeadA || r.DispatchRole != clidoc.DispatchRoleNone {
-		t.Fatalf("row read the instance's files: %+v dispatch_role %q", *r.Review, r.DispatchRole)
+	check("resumed", "Fix the widget, again", reviewRowHeadB)
+}
+
+// TestSessionsReviewRowChecksRecordWords: an edited record's owner,
+// repository, number, mode words and need words reach the row only in the
+// documented shapes: a request and URL built from a malformed owner,
+// repository or number are left empty, a mode or set-by word niwa doesn't
+// know reads auto and not-recorded, and an unavailable need with a reason
+// niwa doesn't know names it unknown.
+func TestSessionsReviewRowChecksRecordWords(t *testing.T) {
+	cases := []struct {
+		name             string
+		mutate           func(*watch.StagedRecord)
+		request, url     string
+		mode, setBy      string
+		need, needReason string
+	}{
+		{
+			name:    "a good record",
+			mutate:  func(*watch.StagedRecord) {},
+			request: "acme/widget#7", url: "https://github.com/acme/widget/pull/7",
+			mode: watch.ModeAuto, setBy: clidoc.ModeSetByWatch, need: clidoc.ReviewNeedNone,
+		},
+		{
+			name:   "an owner holding a path",
+			mutate: func(r *watch.StagedRecord) { r.Owner = "evil.example/x" },
+			mode:   watch.ModeAuto, setBy: clidoc.ModeSetByWatch, need: clidoc.ReviewNeedNone,
+		},
+		{
+			name:   "an owner holding an escape sequence",
+			mutate: func(r *watch.StagedRecord) { r.Owner = "acme\x1b[2J" },
+			mode:   watch.ModeAuto, setBy: clidoc.ModeSetByWatch, need: clidoc.ReviewNeedNone,
+		},
+		{
+			name:   "a repository of dots",
+			mutate: func(r *watch.StagedRecord) { r.Repo = ".." },
+			mode:   watch.ModeAuto, setBy: clidoc.ModeSetByWatch, need: clidoc.ReviewNeedNone,
+		},
+		{
+			name:   "no number",
+			mutate: func(r *watch.StagedRecord) { r.Number = 0 },
+			mode:   watch.ModeAuto, setBy: clidoc.ModeSetByWatch, need: clidoc.ReviewNeedNone,
+		},
+		{
+			name:    "unknown mode words",
+			mutate:  func(r *watch.StagedRecord) { r.Mode, r.ModeSetBy = "manual\x1b[31m", "the person" },
+			request: "acme/widget#7", url: "https://github.com/acme/widget/pull/7",
+			mode: watch.ModeAuto, setBy: clidoc.ModeSetByNotRecorded, need: clidoc.ReviewNeedNone,
+		},
+		{
+			name: "an unavailable need with an unknown reason",
+			mutate: func(r *watch.StagedRecord) {
+				r.Need, r.NeedReason = watch.NeedUnavailable, "approve\x07-me"
+			},
+			request: "acme/widget#7", url: "https://github.com/acme/widget/pull/7",
+			mode: watch.ModeAuto, setBy: clidoc.ModeSetByWatch,
+			need: clidoc.ReviewNeedUnavailable, needReason: clidoc.ReviewNeedReasonUnknown,
+		},
+		{
+			name:    "an unknown need word",
+			mutate:  func(r *watch.StagedRecord) { r.Need, r.NeedReason = "merge", "now" },
+			request: "acme/widget#7", url: "https://github.com/acme/widget/pull/7",
+			mode: watch.ModeAuto, setBy: clidoc.ModeSetByWatch, need: clidoc.ReviewNeedNone,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := reviewRowRecord(t.TempDir())
+			tc.mutate(&rec)
+			row := reviewSessionRow(t.TempDir(), rec, time.Now())
+			got := row.Review
+			if got.Request != tc.request || got.URL != tc.url {
+				t.Fatalf("request %q url %q, want %q %q", got.Request, got.URL, tc.request, tc.url)
+			}
+			if row.Mode == nil || row.Mode.Value != tc.mode || row.Mode.SetBy != tc.setBy {
+				t.Fatalf("mode = %+v, want %q/%q", row.Mode, tc.mode, tc.setBy)
+			}
+			if got.Need != tc.need || got.NeedReason != tc.needReason {
+				t.Fatalf("need %q/%q, want %q/%q", got.Need, got.NeedReason, tc.need, tc.needReason)
+			}
+		})
 	}
 }
 

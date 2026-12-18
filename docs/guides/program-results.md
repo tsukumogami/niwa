@@ -802,8 +802,8 @@ The review object:
 
 | Field | Value |
 |---|---|
-| `request` | The pull request as `owner/repo#number` |
-| `url` | `https://github.com/<owner>/<repo>/pull/<number>`, built from the request, never copied from a stored URL |
+| `request` | The pull request as `owner/repo#number`; empty when the record's owner, repository or number doesn't have GitHub's shape |
+| `url` | `https://github.com/<owner>/<repo>/pull/<number>`, built from the request, never copied from a stored URL; empty when `request` is |
 | `title` | The pull request's title as the watch pass last read it, with escape sequences, control characters, bidirectional marks and zero-width characters removed and cut to 1024 bytes; empty for a review staged before titles were kept, until its next continuation |
 | `handle` | The staged review's handle |
 | `state` | `halted` when its continuation is halted, `stale` when the pull request's head has moved past the commit the draft covers, `fresh` otherwise |
@@ -811,7 +811,7 @@ The review object:
 | `head_commit` | The pull request's head as the watch pass last read it |
 | `has_draft` | Whether the draft file is a regular file over zero bytes; a link is no draft |
 | `need` | What the review needs from a person: `none` or `unavailable` |
-| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with |
+| `need_reason` | Only with `unavailable`: `koto-version` when the review's session can't raise a need through the installed koto (older than 0.56.0, or none), `no-session-id` when the review has no session id to raise one with, `unknown` when the record names a reason this niwa doesn't know |
 
 Rows come from session records. A launch record joined to one, by session id
 and then by dispatch id, only fills in identity the session record lacks, and

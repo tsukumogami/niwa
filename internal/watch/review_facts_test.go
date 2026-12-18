@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +60,50 @@ func TestOldShapeRecordReadsDefaults(t *testing.T) {
 	}
 	if got := ReviewRowState(rec); got != StateFresh {
 		t.Errorf("row state = %q, want fresh", got)
+	}
+}
+
+// TestRecordModeWords: the mode readers give only the documented words,
+// whatever an edited record holds.
+func TestRecordModeWords(t *testing.T) {
+	for _, tc := range []struct{ mode, setBy, wantSetBy string }{
+		{ModeAuto, ModeSetByWatch, ModeSetByWatch},
+		{"", "", ModeSetByNotRecorded},
+		{"manual", "the person", ModeSetByNotRecorded},
+		{"auto\x1b[31m", "watch\u202e", ModeSetByNotRecorded},
+	} {
+		rec := StagedRecord{Mode: tc.mode, ModeSetBy: tc.setBy}
+		if got := RecordMode(rec); got != ModeAuto {
+			t.Errorf("mode %q reads %q, want auto", tc.mode, got)
+		}
+		if got := RecordModeSetBy(rec); got != tc.wantSetBy {
+			t.Errorf("set by %q reads %q, want %q", tc.setBy, got, tc.wantSetBy)
+		}
+	}
+}
+
+// TestValidGitHubOwnerAndRepo: an owner or repository holding anything
+// outside GitHub's shape is refused.
+func TestValidGitHubOwnerAndRepo(t *testing.T) {
+	for _, s := range []string{"acme", "a-b-1", strings.Repeat("a", 39)} {
+		if !ValidGitHubOwner(s) {
+			t.Errorf("owner %q refused", s)
+		}
+	}
+	for _, s := range []string{"", "a/b", "a.b", "a b", "a\x1b", strings.Repeat("a", 40)} {
+		if ValidGitHubOwner(s) {
+			t.Errorf("owner %q accepted", s)
+		}
+	}
+	for _, s := range []string{"widget", "a.b_c-1", ".github", strings.Repeat("a", 100)} {
+		if !ValidGitHubRepo(s) {
+			t.Errorf("repo %q refused", s)
+		}
+	}
+	for _, s := range []string{"", ".", "..", "a/b", "a b", "a\u202e", strings.Repeat("a", 101)} {
+		if ValidGitHubRepo(s) {
+			t.Errorf("repo %q accepted", s)
+		}
 	}
 }
 

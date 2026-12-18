@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -261,22 +262,28 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 		return nil, err
 	}
 	// Each review niwa watch staged is one row, built from its staged record.
-	// A mapping that stands for the same session is left out, so a review
-	// never lists twice: one watch wrote, and one with no origin naming a
-	// review's session id, as the SessionStart hook writes.
+	// A mapping with no origin, as the SessionStart hook writes, that stands
+	// for the same session is left out, so a review never lists twice: one
+	// naming a review's session id, and, for a review whose session id wasn't
+	// captured, one whose instance is the review's instance. A review
+	// instance holds only that review's session.
 	reviews := stagedReviewRecords(root)
 	if len(mappings) == 0 && len(reviews) == 0 {
 		return nil, nil
 	}
 	reviewIDs := map[string]bool{}
+	reviewInstances := map[string]bool{}
 	for _, rec := range reviews {
 		if rec.SessionID != "" {
 			reviewIDs[rec.SessionID] = true
 		}
+		if rec.InstancePath != "" && filepath.IsAbs(rec.InstancePath) {
+			reviewInstances[filepath.Clean(rec.InstancePath)] = true
+		}
 	}
 	var kept []workspace.SessionMapping
 	for _, m := range mappings {
-		if m.Origin == mappingOriginWatch || (m.Origin == "" && reviewIDs[m.SessionID]) {
+		if m.Origin == "" && (reviewIDs[m.SessionID] || (m.InstancePath != "" && reviewInstances[filepath.Clean(m.InstancePath)])) {
 			continue
 		}
 		kept = append(kept, m)

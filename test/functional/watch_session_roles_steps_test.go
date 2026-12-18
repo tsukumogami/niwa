@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/cucumber/godog"
 )
@@ -17,6 +19,12 @@ import (
 
 func registerWatchSessionRolesSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the staged review of "([^"]*)" has finished its turn$`, theStagedReviewHasFinishedItsTurn)
+	ctx.Step(`^the staged review of "([^"]*)" is still working on its turn$`, theStagedReviewIsStillWorking)
+	ctx.Step(`^the staged record of "([^"]*)" holds no session id$`, theStagedRecordHoldsNoSessionID)
+	ctx.Step(`^a stub process is running in the instance of the staged review of "([^"]*)"$`, aStubProcessRunsInTheReviewInstance)
+	ctx.Step(`^the stub process in the review's instance has ended$`, theStubProcessHasEnded)
+	ctx.Step(`^stand-ins that log their arguments are first on PATH for "([^"]*)"$`, standInsThatLogArgumentsAreFirstOnPath)
+	ctx.Step(`^the stand-ins logged "([^"]*)" and no process was given "([^"]*)"$`, theStandInsLoggedNoProcessGiven)
 	ctx.Step(`^the staged review of "([^"]*)" has written a draft$`, theStagedReviewHasWrittenADraft)
 	ctx.Step(`^the fake GitHub is stopped$`, theFakeGitHubIsStopped)
 	ctx.Step(`^source repo "([^"]*)" gains a commit on main and the fake GitHub moves every PR's head to it$`, theSourceRepoGainsACommitEveryHeadMovesTo)
@@ -69,6 +77,54 @@ func findStagedReview(s *testState, request string) (stagedReviewRecord, error) 
 // as Claude Code leaves a background session that ended its turn: done,
 // idle, nothing in flight, still rooted in the instance.
 func theStagedReviewHasFinishedItsTurn(ctx context.Context, request string) (context.Context, error) {
+	return ctx, rewriteReviewJob(ctx, request, map[string]any{
+		"state": "done", "tempo": "idle", "inFlight": map[string]any{"tasks": 0},
+	})
+}
+
+// theStagedReviewIsStillWorking rewrites the review session's job entry as
+// Claude Code shows a background session in the middle of a turn: running,
+// active, one task in flight. It holds the resumed turn open until a later
+// step finishes it.
+func theStagedReviewIsStillWorking(ctx context.Context, request string) (context.Context, error) {
+	return ctx, rewriteReviewJob(ctx, request, map[string]any{
+		"state": "running", "tempo": "active", "inFlight": map[string]any{"tasks": 1},
+	})
+}
+
+// rewriteReviewJob writes the job entry of request's review session with the
+// given activity fields, still rooted in the instance.
+func rewriteReviewJob(ctx context.Context, request string, activity map[string]any) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	rec, err := findStagedReview(s, request)
+	if err != nil {
+		return err
+	}
+	if len(rec.SessionID) < 8 {
+		return fmt.Errorf("the staged record of %s holds no session id", request)
+	}
+	dir := filepath.Join(s.homeDir, ".claude", "jobs", rec.SessionID[:8])
+	doc := map[string]any{"sessionId": rec.SessionID, "template": "bg", "cwd": rec.InstancePath}
+	for k, v := range activity {
+		doc[k] = v
+	}
+	state, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), state, 0o644); err != nil {
+		return fmt.Errorf("rewriting the job entry: %w", err)
+	}
+	return nil
+}
+
+// theStagedRecordHoldsNoSessionID removes the session id and short id from
+// request's staged record, as a pass leaves a review whose launch gave it no
+// session id to capture.
+func theStagedRecordHoldsNoSessionID(ctx context.Context, request string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil {
 		return ctx, fmt.Errorf("no test state")
@@ -77,20 +133,172 @@ func theStagedReviewHasFinishedItsTurn(ctx context.Context, request string) (con
 	if err != nil {
 		return ctx, err
 	}
-	if len(rec.SessionID) < 8 {
-		return ctx, fmt.Errorf("the staged record of %s holds no session id", request)
-	}
-	dir := filepath.Join(s.homeDir, ".claude", "jobs", rec.SessionID[:8])
-	state, err := json.Marshal(map[string]any{
-		"sessionId": rec.SessionID, "template": "bg", "state": "done", "tempo": "idle",
-		"cwd": rec.InstancePath, "inFlight": map[string]any{"tasks": 0},
+	return ctx, editStagedRecord(s, rec.Handle, func(doc map[string]any) {
+		delete(doc, "session_id")
+		delete(doc, "short_id")
 	})
+}
+
+// editStagedRecord rewrites the staged record of handle through edit.
+func editStagedRecord(s *testState, handle string, edit func(map[string]any)) error {
+	path := filepath.Join(s.workspaceRoot, ".niwa", "watch", handle+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("decoding %s: %w", path, err)
+	}
+	edit(doc)
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(out, '\n'), 0o600)
+}
+
+// standInLogName is the file, in the scenario's sandbox, each argument-logging
+// stand-in appends one line to per run: its name, then each argument, each
+// after a unit separator.
+const standInLogName = "stand-in-args.log"
+
+// standInScript logs its name and arguments, then runs the next program of
+// the same name on PATH after its own directory.
+const standInScript = `#!/bin/sh
+{
+  printf '%%s' %q
+  for a in "$@"; do printf '\037%%s' "$a"; done
+  printf '\n'
+} >> %q
+IFS=:
+for d in $PATH; do
+  [ "$d" = %q ] && continue
+  [ -x "$d/"%q ] && exec "$d/"%q "$@"
+done
+echo "stand-in: no "%q" after the stand-ins on PATH" >&2
+exit 127
+`
+
+// standInsThatLogArgumentsAreFirstOnPath puts a stand-in for each named
+// program found on the scenario's PATH into a directory placed first on it.
+// Each logs its arguments and runs the real program, so a later step can see
+// every argument the pass gave the programs it started. A name not on PATH
+// gets no stand-in, so a missing program stays missing.
+func standInsThatLogArgumentsAreFirstOnPath(ctx context.Context, names string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	var path string
+	for _, kv := range s.buildEnv() {
+		if strings.HasPrefix(kv, "PATH=") {
+			path = strings.TrimPrefix(kv, "PATH=")
+		}
+	}
+	dir := filepath.Join(s.sandbox, "arg-stand-ins")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return ctx, err
+	}
+	logPath := filepath.Join(s.sandbox, standInLogName)
+	for _, name := range strings.Split(names, ",") {
+		name = strings.TrimSpace(name)
+		found := false
+		for _, d := range filepath.SplitList(path) {
+			if fi, err := os.Stat(filepath.Join(d, name)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			continue
+		}
+		script := fmt.Sprintf(standInScript, name, logPath, dir, name, name, name)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+			return ctx, err
+		}
+	}
+	if s.pathPrefix == "" {
+		s.pathPrefix = dir
+	} else {
+		s.pathPrefix = dir + string(os.PathListSeparator) + s.pathPrefix
+	}
+	return ctx, nil
+}
+
+// theStandInsLoggedNoProcessGiven checks the stand-ins' log: each of the
+// comma-separated names ran at least once, and no logged argument holds
+// sentinel.
+func theStandInsLoggedNoProcessGiven(ctx context.Context, names, sentinel string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	data, err := os.ReadFile(filepath.Join(s.sandbox, standInLogName))
+	if err != nil {
+		return fmt.Errorf("reading the stand-ins' log: %w", err)
+	}
+	ran := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		name, _, _ := strings.Cut(line, "\037")
+		ran[name] = true
+	}
+	if strings.Contains(string(data), sentinel) {
+		return fmt.Errorf("a process the pass started was given %q:\n%s", sentinel, data)
+	}
+	for _, name := range strings.Split(names, ",") {
+		if name = strings.TrimSpace(name); !ran[name] {
+			return fmt.Errorf("the stand-in for %s never ran; logged: %v", name, ran)
+		}
+	}
+	return nil
+}
+
+// reviewStubProcs holds each scenario's stub process running in a review's
+// instance, keyed by the scenario's state.
+var reviewStubProcs sync.Map
+
+// aStubProcessRunsInTheReviewInstance starts a process whose working
+// directory is the review's instance, the way a review session with no id
+// niwa can name shows it is still working.
+func aStubProcessRunsInTheReviewInstance(ctx context.Context, request string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	rec, err := findStagedReview(s, request)
 	if err != nil {
 		return ctx, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "state.json"), state, 0o644); err != nil {
-		return ctx, fmt.Errorf("rewriting the job entry: %w", err)
+	cmd := exec.Command("sleep", "120")
+	cmd.Dir = rec.InstancePath
+	if err := cmd.Start(); err != nil {
+		return ctx, fmt.Errorf("starting a stub process in %s: %w", rec.InstancePath, err)
 	}
+	reviewStubProcs.Store(s, cmd)
+	s.cleanups = append(s.cleanups, func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		reviewStubProcs.Delete(s)
+	})
+	return ctx, nil
+}
+
+func theStubProcessHasEnded(ctx context.Context) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	v, ok := reviewStubProcs.Load(s)
+	if !ok {
+		return ctx, fmt.Errorf("no stub process is running in a review's instance")
+	}
+	cmd := v.(*exec.Cmd)
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
 	return ctx, nil
 }
 
@@ -177,26 +385,11 @@ func theStagedRecordIsRewrittenInTheOldShape(ctx context.Context, request string
 	if err != nil {
 		return ctx, err
 	}
-	path := filepath.Join(s.workspaceRoot, ".niwa", "watch", rec.Handle+".json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ctx, err
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return ctx, fmt.Errorf("decoding %s: %w", path, err)
-	}
-	for _, k := range reviewFactKeys {
-		delete(doc, k)
-	}
-	out, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return ctx, err
-	}
-	if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
-		return ctx, err
-	}
-	return ctx, nil
+	return ctx, editStagedRecord(s, rec.Handle, func(doc map[string]any) {
+		for _, k := range reviewFactKeys {
+			delete(doc, k)
+		}
+	})
 }
 
 // anOldShapeStagedReviewRecord writes a staged review record holding only

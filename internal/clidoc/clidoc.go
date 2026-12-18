@@ -170,6 +170,10 @@ const (
 
 	ReviewNeedReasonKotoVersion = "koto-version"
 	ReviewNeedReasonNoSessionID = "no-session-id"
+	// ReviewNeedReasonUnknown: the record holds an unavailable need with a
+	// reason this niwa doesn't know, so the row says the reason is unknown
+	// rather than print the record's word or none.
+	ReviewNeedReasonUnknown = "unknown"
 )
 
 // The words a review row's state takes.
