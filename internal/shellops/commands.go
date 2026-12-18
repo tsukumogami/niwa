@@ -2836,9 +2836,17 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		valueOpts = opts("--reference")
 	}
 	target, targetSet, targetLit := "", false, false
+	// link is a cp that makes hard links (-l, --link, or -l among combined
+	// short options such as -al): its sources then share their inode with
+	// the destination, so a later write through the link writes the
+	// source, and the sources count as written, as ln's do.
+	link := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
+			if base == "cp" && (a.val == "--link" || !strings.HasPrefix(a.val, "--") && strings.ContainsRune(a.val[1:], 'l')) {
+				link = true
+			}
 			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
 				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
 				if targetLit {
@@ -2870,6 +2878,14 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			}
 		}
 	case "cp", "install":
+		if link {
+			for _, o := range operands {
+				if o.literal {
+					c.addWrite(o.val, sc, via)
+				}
+			}
+			break
+		}
 		if !targetSet && len(operands) > 0 {
 			if o := operands[len(operands)-1]; o.literal {
 				c.addWrite(o.val, sc, via)

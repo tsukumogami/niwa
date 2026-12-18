@@ -490,7 +490,22 @@ niwa: error: role upkeep is wider than the dispatcher's roles: the dispatcher ho
 A role declared in the overlay is checked the same way. A dispatch with no
 dispatcher, such as a person's own from a terminal at the workspace root or
 from inside an instance no dispatch made, may name any declared role; an
-undeclared one is still refused as undeclared. Nothing adds a role once the
+undeclared one is still refused as undeclared.
+
+The directory a worker dispatches from doesn't choose its cap. Inside an
+instance, niwa still places the caller: a session its caller key identifies
+is capped by the narrower of that instance's record and its own dispatch, so
+changing directory into an instance no dispatch made, or into a sibling's,
+adds no role, grant or tool server. An agent session nothing identifies,
+inside an instance no dispatch made, holds none, as it would at the
+workspace root; and when the workspace's session mappings can't be listed,
+niwa can't tell whether a dispatch made the instance, so it holds none
+there too. One route stays open: an agent session no caller key identifies,
+such as one dispatched before caller keys, inside a dispatched instance is
+capped by that instance's record, whichever instance it is. That keeps an
+old worker dispatching from its own instance, and it means such a worker
+that moves into a sibling's instance takes the sibling's cap. Dispatching
+it again under this niwa gives it a caller key and closes the route. Nothing adds a role once the
 record is written: `niwa retask`, `niwa resume` and `niwa authority change`
 take no `--role`, and the record and its copy under the workspace root's
 `.niwa-lineage-authority/`, which a resume or reset restores, are both

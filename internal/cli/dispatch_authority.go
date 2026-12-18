@@ -562,13 +562,49 @@ func dispatcherCap(grants grantResolver, sessionVar string, parent *authority.Re
 // which sets no agent variable and has no agent above it, is the operator's
 // own dispatch and keeps the session variable's cap or none.
 //
-// Inside an instance the instance's record is the dispatcher, and a stripped
+// Inside an instance the instance's record caps the dispatch, and a stripped
 // caller holds none: it runs in an agent session that can't be identified.
 // A stripped caller in, or anchored to, an instance whose record leaves
 // dispatching out is still refused: the record is the instance's, not the
 // caller's, so unsetting the session variable never turns a refusal into a
-// launch.
+// launch. The working directory alone never chooses the cap, so the caller
+// is placed there too (inInstance): a session its caller key identifies is
+// capped by the narrower of the instance's record and its own dispatch, and
+// an agent session nothing identifies, in an instance no dispatch made,
+// holds none, as it would at the workspace root.
 func callerCap(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
+	if !cwdInInstance || caller.Stripped() {
+		return callerCapAt(grants, caller, parent, cwdInstance, cwdInInstance)
+	}
+	anchored := instanceCap(grants, parent, cwdInstance, cwdInInstance)
+	placed := caller
+	if !placed.rooted {
+		placed = placed.atRoot(grants.root)
+	}
+	if !placed.RootAgent {
+		return anchored
+	}
+	if placed.KeySession != "" {
+		if own := sessionCap(grants, placed.KeySession); own != nil {
+			return narrowerCap(anchored, own)
+		}
+	}
+	if anchored == nil {
+		reason := placed.RootReason
+		if reason == "" {
+			reason = "this runs in an agent session inside an instance no dispatch made, and no dispatch-written mapping identifies the calling session; " + callerWayOut
+		}
+		return &authority.DispatcherCap{Stripped: reason}
+	}
+	// An agent session nothing identifies, inside a dispatched instance:
+	// that instance's record caps it, which keeps a session dispatched
+	// before caller keys working in its own instance.
+	return anchored
+}
+
+// callerCapAt is callerCap outside every instance, and for a stripped caller
+// anywhere.
+func callerCapAt(grants grantResolver, caller callerSession, parent *authority.Record, cwdInstance workspace.FoundInstance, cwdInInstance bool) *authority.DispatcherCap {
 	// holdsNone is the cap of a caller that can't be identified: no named
 	// authority and no tool server. It carries an anchored instance's
 	// withheld-dispatch note, so that refusal still wins.
@@ -752,7 +788,11 @@ func instanceCap(grants grantResolver, parent *authority.Record, cwdInstance wor
 	if instance == "" {
 		return nil
 	}
-	if m, ok := dispatchMappingNaming(grants.root, instance); ok {
+	m, ok, err := dispatchMappingNaming(grants.root, instance)
+	if err != nil {
+		return &authority.DispatcherCap{Stripped: fmt.Sprintf("niwa can't list the workspace's session mappings (%v), so it can't tell whether a dispatch made this instance", err)}
+	}
+	if ok {
 		return &authority.DispatcherCap{DispatchID: m.DispatchID, Missing: true}
 	}
 	return nil
@@ -876,19 +916,19 @@ func narrowerMCPServers(anchored, session *authority.DispatcherCap) ([]string, b
 }
 
 // dispatchMappingNaming finds a dispatch-written session mapping whose
-// instance is instance, symlinks resolved. A store that can't be listed
-// names nothing.
-func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMapping, bool) {
+// instance is instance, symlinks resolved. A store that can't be listed is
+// an error, never "no dispatch made it".
+func dispatchMappingNaming(workspaceRoot, instance string) (workspace.SessionMapping, bool, error) {
 	mappings, err := workspace.ListSessionMappings(workspaceRoot)
 	if err != nil {
-		return workspace.SessionMapping{}, false
+		return workspace.SessionMapping{}, false, err
 	}
 	for _, m := range mappings {
 		if m.Origin == workspace.MappingOriginDispatch && mappingNamesInstance(m, instance) {
-			return m, true
+			return m, true, nil
 		}
 	}
-	return workspace.SessionMapping{}, false
+	return workspace.SessionMapping{}, false, nil
 }
 
 // checkParentFrom applies --parent-from's checks: the same as `niwa authority

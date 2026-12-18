@@ -290,6 +290,10 @@ func newAnchors(env PathEnv) *anchors {
 			a.files = append(a.files, filepath.Join(append([]string{base}, parts...)...))
 		}
 	}
+	// The workspace root's launch record copies come first, so the bounded
+	// walk in concreteFiles reaches them before the larger trees and a hard
+	// link to a copy is caught by inode.
+	addTree(env.WorkspaceRoot, ".niwa-lineage-authority")
 	h := env.Home
 	addTree(h, ".niwa")
 	addTree(h, ".config", "niwa")
