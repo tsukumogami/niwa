@@ -311,6 +311,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the reviewer commits in the noted review's pr-clone
+    And the noted review's session is deleted from the Agent View
     And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was destroyed"
@@ -348,6 +349,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When a stash is made in the noted review's pr-clone
+    And the noted review's session is deleted from the Agent View
     And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was destroyed"
@@ -383,6 +385,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When an untracked file is made in the noted review's pr-clone
+    And the noted review's session is deleted from the Agent View
     And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was destroyed"
@@ -418,6 +421,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the noted review's review-head record is deleted
+    And the noted review's session is deleted from the Agent View
     And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was destroyed"
@@ -452,6 +456,11 @@ Feature: niwa destroy refuses what niwa reap keeps
     Then the exit code is 0
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
+    And I run niwa destroy on the noted review instance from the workspace root
+    Then the exit code is 1
+    And the error output contains "is still running"
+    And the noted review instance still exists
+    When the noted review's session is deleted from the Agent View
     And I run niwa destroy on the noted review instance from the workspace root
     Then the exit code is 0
     And the noted review instance is gone
@@ -1224,6 +1233,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the reviewer commits in the noted review's pr-clone
+    And the noted review's session is deleted from the Agent View
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was <done>"
@@ -1267,6 +1277,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When a stash is made in the noted review's pr-clone
+    And the noted review's session is deleted from the Agent View
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was <done>"
@@ -1307,6 +1318,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When an untracked file is made in the noted review's pr-clone
+    And the noted review's session is deleted from the Agent View
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was <done>"
@@ -1347,6 +1359,7 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the noted review's review-head record is deleted
+    And the noted review's session is deleted from the Agent View
     And I run niwa <command> on the noted review instance from the workspace root
     Then the exit code is 1
     And the error output contains "nothing was <done>"
