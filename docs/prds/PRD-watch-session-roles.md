@@ -278,8 +278,10 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   report that mode and `set_by` for a review session. A review staged
   before this feature reports mode `auto` with `set_by` `not-recorded`
   until a pass resumes it, which records `watch`. Recording the mode
-  sets no Claude permission mode and leaves the review's launch options and
-  containment settings byte-for-byte unchanged. The `auto` mode is what
+  sets no Claude permission mode and, with the rule for permission prompts
+  in auto sessions switched off, leaves the review's launch options and
+  containment settings byte-for-byte unchanged; with it on, they change
+  only as that rule changes them for every auto session (R40). The `auto` mode is what
   puts a review under the rule for permission prompts in auto sessions;
   what that rule does with a given prompt is decided by the containment
   posture, not by the review's role (R40).
@@ -466,8 +468,10 @@ builds them.
   read returns for that tree, whatever the label of the session that raised
   each one. A review session has no parent, so it is its own tree and its
   `review` need counts there. Choosing a role in the filter never changes
-  any of these counts: with two review needs and one other open, the band
-  shows three with the filter on All and three with it on PR reviewer.
+  any of these counts: with two review needs and one other open, the
+  band's counts are one for each review's tree and one for the other
+  session's tree, three in all, with the filter on All and the same with
+  it on PR reviewer.
 - **R29. A review in the list.** A review session's row shows its pull
   request's title and the words "started by niwa". Opening it shows the
   draft first, then the session's conversation, and says when the draft is
@@ -669,7 +673,8 @@ same for the needs read, and returns what the test gives it.
   rewrites every file in the instance, including the draft, and the row
   still reports `pr-reviewer`. After a pass resumes a review on new commits,
   and after a follow-up, its row still reports `pr-reviewer`.
-- [ ] **AC12.** For a review session and a dispatched session, the
+- [ ] **AC12.** With the rule for permission prompts in auto sessions
+  switched off, for a review session and a dispatched session, the
   containment settings digest, the launch options and the Claude Code
   permission mode recorded for the session (not niwa's `auto` or
   `interactive` mode, which R14 adds for reviews) are identical to those a build
@@ -845,9 +850,10 @@ same for the needs read, and returns what the test gives it.
   reviews and nothing else, in both Waiting on you and Sessions, and shows
   the number of sessions hidden. bunki ran no niwa command that writes when
   the filter changed.
-- [ ] **AC36 [bunki].** With two review needs and one other need open, the
-  needs band shows three with the filter on All, three with it on PR
-  reviewer, and three with it on worker.
+- [ ] **AC36 [bunki].** With two review needs and one other need open (on
+  a worker's tree), the needs band shows a count of one on each review's
+  tree and one on the worker's tree, three in all, with the filter on All,
+  and the same counts with it on PR reviewer and with it on worker.
 - [ ] **AC37 [bunki].** In a workspace where no review was ever staged, the
   role filter doesn't offer PR reviewer and no session shows that label.
   With only worker sessions listed, the filter offers All and worker
@@ -969,7 +975,7 @@ same for the needs read, and returns what the test gives it.
   Pre-release check: with the rule switched on, the same pass writes the
   same rule settings for a review session as for a dispatched auto session
   under the same posture, and no setting niwa writes for a review names its
-  role. In every case, with `niwa observe run` running and its acting side
+  role. In both the live run and the pre-release check, with `niwa observe run` running and its acting side
   armed (`niwa observe arm`), the session watcher's marker directory holds
   no marker for the review's session, its log has no line naming that
   session, and the session isn't stopped, woken or retasked.
