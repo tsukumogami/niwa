@@ -182,7 +182,7 @@ func TestSessionsHelpNamesSessionRole(t *testing.T) {
 	}
 }
 
-// A session dispatched with no role reads none in ROLE.
+// A session dispatched with no role reads a dash in ROLE.
 func TestListRoleCell(t *testing.T) {
 	for _, c := range []struct {
 		row  sessionListRow
@@ -190,7 +190,7 @@ func TestListRoleCell(t *testing.T) {
 	}{
 		{sessionListRow{SessionRole: clidoc.SessionRolePRReviewer, DispatchRole: clidoc.DispatchRoleNone}, clidoc.SessionRolePRReviewer},
 		{sessionListRow{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleWorker}, clidoc.DispatchRoleWorker},
-		{sessionListRow{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleNone}, clidoc.DispatchRoleNone},
+		{sessionListRow{SessionRole: clidoc.SessionRoleNone, DispatchRole: clidoc.DispatchRoleNone}, "-"},
 		{sessionListRow{SessionRole: clidoc.SessionRoleNone}, "-"},
 	} {
 		if got := listRoleCell(c.row); got != c.want {

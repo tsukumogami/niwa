@@ -890,7 +890,8 @@ nothing changes it after launch: a rename leaves it as it is, and `niwa
 resume` keeps the one in the launch record.
 
 The text listing has a ROLE column after SESSION. It reads `pr-reviewer` on a
-review row and the row's `dispatch_role` on every other row, `none` included.
+review row and the row's `dispatch_role` on every other row, with a dash for
+`none`.
 
 ### niwa.workspace.check/v1
 

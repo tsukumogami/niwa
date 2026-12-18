@@ -69,7 +69,8 @@ dispatch and a record written before niwa recorded roles, and is never guessed
 from the session's name or its children.
 
 The text listing has a ROLE column: pr-reviewer for a review niwa watch
-staged, and the session's dispatch_role for every other row.
+staged, the session's dispatch_role for every other row, and a dash for a
+dispatch_role of none.
 
 --session-role pr-reviewer lists only the reviews, and --session-role none
 only every other row. The flag can be given more than once to list the rows
@@ -580,11 +581,14 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 	_ = tw.Flush()
 }
 
-// listRoleCell is the ROLE cell: pr-reviewer for a review row, and the
-// row's dispatch_role, none included, for every other row.
+// listRoleCell is the ROLE cell: pr-reviewer for a review row, the row's
+// dispatch_role for every other row, and a dash when that role is none.
 func listRoleCell(r sessionListRow) string {
 	if r.SessionRole == clidoc.SessionRolePRReviewer {
 		return clidoc.SessionRolePRReviewer
+	}
+	if r.DispatchRole == clidoc.DispatchRoleNone {
+		return "-"
 	}
 	return sessionsDash(r.DispatchRole)
 }
