@@ -537,7 +537,7 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	}
 	keepFor := func(k keepWhy) unitTake { return keepAs(k.Answer, k.Reason) }
 	// fail keeps the unit for a step that couldn't finish: a read that
-	// changed or failed, a lock, a rename or a removal. No item is held.
+	// changed or failed, a lock, a flip to removing or a removal. No item is held.
 	fail := func(reason string) unitTake { return keepAs(clidoc.AnswerCouldNotCheck, reason) }
 	// disagree keeps a marked unit for a step that refused the reap, with
 	// the instance at its own path, and records the refusal against the

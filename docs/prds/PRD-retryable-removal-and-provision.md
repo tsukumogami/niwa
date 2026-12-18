@@ -167,7 +167,7 @@ same leftover means the same state label in `niwa list` and the same set of
 items kept on a retry.
 
 **R10. The design settles the marker question.** The design
-(`docs/designs/DESIGN-retryable-removal-and-provision.md`) says whether
+(`docs/designs/current/DESIGN-retryable-removal-and-provision.md`) says whether
 the marker is removed last or the directory is renamed aside first (as the
 reap pass already does), and why, including what each choice leaves behind
 after a stop at every step.
