@@ -172,14 +172,14 @@ the same refusal on every pass.
   as the switch marker records them, and one line per dispatched session with
   a wake record, giving its state, reason and wait id. With the switch never
   set, it says the switch is off and names no one.
-- [ ] A `held` record never replaces a `claimed`, `delivered` or
-  `sent-unconfirmed` record for the same wait id. Once the switch is turned
-  on, the next run delivers the held wake and the record moves to
-  `delivered`.
-- [ ] A run that finds the session's record `claimed` for the wait it reads,
+- [ ] A `held` record never replaces a `delivered` or `sent-unconfirmed`
+  record for the same wait id, nor a `claimed` record whatever its wait id.
+  Once the switch is turned on, the next run delivers the held wake and the
+  record moves to `delivered`.
+- [ ] A run that finds the session's record `claimed`, whatever its wait id,
   while it holds the instance lock, marks the record `spent` and logs one
-  `outcome-lost` line with the session and wait id. It sends no turn, and no
-  later run sends one for that wait id. The pass passes a `claimed` record to
+  `outcome-lost` line with the session and the record's own wait id. It sends
+  no turn, and no later run sends one for that wait id. The pass passes a `claimed` record to
   the wake's hooks rather than skipping it before the lock.
 - [ ] `retaskCore` no longer discards an error from a caller's PostCommit
   hook. It writes the error to stderr with the session id and the caller kind,

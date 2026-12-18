@@ -152,16 +152,17 @@ func (w *wakeRun) hold(s workerSnapshot, rec *wake.Record) error {
 	return wakeRefusal(wakeReasonSwitchOff, "the wake pass is off on this host; the wake is held")
 }
 
-// spend marks a claim a dead claimer left as spent and logs outcome-lost,
-// then refuses: the wait's one wake may have been sent, so none is sent now.
+// spend marks a claim a dead claimer left as spent and logs outcome-lost for
+// the claim's own wait, then refuses: that wait's one wake may have been
+// sent, so none is sent now, and this pass sends nothing either.
 func (w *wakeRun) spend(s workerSnapshot, rec wake.Record) error {
 	now := w.now().UTC()
 	rec.State, rec.Reason, rec.SettledAt = wake.StateSpent, wakeReasonOutcomeLost, &now
 	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(s.View.InstancePath), rec); err != nil {
 		return wakeRefusal(wakeReasonRecord, "the dead claim couldn't be marked spent (%v)", err)
 	}
-	w.log(wake.Entry{At: now, Event: wake.EventOutcomeLost, Met: rec.Met, Outcome: wake.StateSpent})
-	return wakeRefusal(wakeReasonOutcomeLost, "wait %s was claimed by a run that ended before it settled; it is spent and gets no wake", w.target.WaitID)
+	w.log(wake.Entry{At: now, Event: wake.EventOutcomeLost, WaitID: rec.WaitID, Met: rec.Met, Outcome: wake.StateSpent})
+	return wakeRefusal(wakeReasonOutcomeLost, "wait %s was claimed by a run that ended before it settled; it is spent and gets no wake", rec.WaitID)
 }
 
 // log appends e for this run's session and wait, and remembers its event so
@@ -184,8 +185,13 @@ func (w *wakeRun) logChanged(e wake.Entry) {
 	}
 }
 
+// fill sets the run's session and workspace, and its wait unless the entry
+// names one (an outcome-lost line names the dead claim's own wait).
 func (w *wakeRun) fill(e *wake.Entry) {
-	e.WaitID, e.SessionID, e.Workspace = w.target.WaitID, w.target.SessionID, w.target.Root
+	if e.WaitID == "" {
+		e.WaitID = w.target.WaitID
+	}
+	e.SessionID, e.Workspace = w.target.SessionID, w.target.Root
 }
 
 // checkWait reads the wait again and refuses unless it is the wait the pass
@@ -231,13 +237,13 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	if err != nil {
 		return err
 	}
-	if rec != nil && rec.WaitID == w.target.WaitID {
-		switch {
-		case rec.State == wake.StateClaimed:
-			return w.spend(s, *rec)
-		case wake.Settled(rec.State):
-			return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
-		}
+	// Under the instance lock any claim is a dead one, whatever its wait id:
+	// a live run claims and settles inside one hold of the lock.
+	if rec != nil && rec.State == wake.StateClaimed {
+		return w.spend(s, *rec)
+	}
+	if rec != nil && rec.WaitID == w.target.WaitID && wake.Settled(rec.State) {
+		return wakeRefusal(wakeReasonAlreadyWoken, "wait %s was %s already", w.target.WaitID, rec.State)
 	}
 	if s.State != stoppedWithEntry {
 		return wakeRefusal(wakeReasonRunning, "the session is %s; the wake pass wakes only a stopped session", s.State)

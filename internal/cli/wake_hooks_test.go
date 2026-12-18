@@ -327,20 +327,23 @@ func TestWakeHoldNeverReplacesAWokenRecord(t *testing.T) {
 	})
 }
 
-// With the switch off, a claim for another wait is left as it is: holding
-// would overwrite it, and the claim could then never be marked spent.
+// With the switch off, a hold leaves a claim for another wait as it is:
+// overwriting it would drop the claim before a pass could mark it spent.
+// (preStop spends any claim before it would hold; preDeliver and hold itself
+// are the paths that reach it.)
 func TestWakeHoldLeavesAnotherWaitsClaim(t *testing.T) {
 	ctx := context.Background()
 	other := wake.Record{WaitID: "other-wait", State: wake.StateClaimed}
-	for _, hook := range []string{"preStop", "preDeliver"} {
-		t.Run(hook, func(t *testing.T) {
+	for _, path := range []string{"preDeliver", "hold"} {
+		t.Run(path, func(t *testing.T) {
 			w, home := wakeTestRun(t)
 			w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
 			writeTestRecord(t, home, other)
 			snap := wakeTestSnapshot(stoppedWithEntry)
 			var err error
-			if hook == "preStop" {
-				err = w.preStop(ctx, snap)
+			if path == "hold" {
+				rec := other
+				err = w.hold(snap, &rec)
 			} else {
 				err = w.preDeliver(ctx, snap)
 			}
@@ -451,15 +454,33 @@ func TestWakeDeadClaimIsSpent(t *testing.T) {
 	}
 }
 
-// A claim for an earlier wait isn't this wait's dead claim.
-func TestWakeClaimForAnotherWaitIsNotSpent(t *testing.T) {
+// A dead claim for an earlier wait is spent too, whatever its wait id: the
+// line names that wait, this pass sends nothing, and the next one goes on
+// with the new wait.
+func TestWakeClaimForAnotherWaitIsSpent(t *testing.T) {
+	ctx := context.Background()
+	const earlier = "w-000000000000"
 	w, home := wakeTestRun(t)
-	writeTestRecord(t, home, wake.Record{WaitID: "w-000000000000", State: wake.StateClaimed})
-	if err := w.preStop(context.Background(), wakeTestSnapshot(stoppedWithEntry)); err != nil {
+	writeTestRecord(t, home, wake.Record{WaitID: earlier, State: wake.StateClaimed, Met: []string{"time"}})
+	snap := wakeTestSnapshot(stoppedWithEntry)
+	if got := hookReason(t, w.preStop(ctx, snap)); got != wakeReasonOutcomeLost {
+		t.Fatalf("reason = %q", got)
+	}
+	rec := readTestRecord(t, home)
+	if rec.State != wake.StateSpent || rec.WaitID != earlier {
+		t.Fatalf("record = %s for %s, want spent for %s", rec.State, rec.WaitID, earlier)
+	}
+	entries, err := wake.ReadLog(home)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := readTestRecord(t, home).State; got != wake.StateClaimed {
-		t.Fatalf("state = %q", got)
+	if len(entries) != 1 || entries[0].Event != wake.EventOutcomeLost || entries[0].WaitID != earlier {
+		t.Fatalf("log = %+v", entries)
+	}
+	w2, _ := wakeTestRun(t)
+	w2.home = home
+	if err := w2.preStop(ctx, snap); err != nil {
+		t.Fatalf("next pass for the new wait: %v", err)
 	}
 }
 

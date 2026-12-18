@@ -1583,8 +1583,10 @@ reads `claimed` when the next pass takes the lock means a wake stopped
 between the two (niwa was killed, say), and niwa can't tell whether the turn
 reached the session. Rather than risk a second turn, the pass hands that
 session to the wake's steps as usual, and they mark the record `spent` with
-the reason `outcome-lost`, log one `outcome-lost` line with the session and
-wait id, and send nothing. No later pass sends that wait.
+the reason `outcome-lost`, whatever its wait id, log one `outcome-lost` line
+with the session and the record's own wait id, and send nothing that pass.
+No later pass sends that wait; the session's current wait, if it's another,
+goes ahead on the next pass.
 
 **The wake log.** `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
 `niwa.wake.log/v1` object per line: `held`, `delivered`, `sent-unconfirmed`,
