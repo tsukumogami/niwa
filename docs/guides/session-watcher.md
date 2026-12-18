@@ -1228,7 +1228,10 @@ and the
 facts view shows `own-record` with the command as its source, so it's
 visible that the command deferred. Only `mode` takes the word; on another
 question it's an unreadable answer. A backend that's there but can't answer
-should exit non-zero or answer `undecided`, which stay can't tell.
+should exit non-zero or answer `undecided`, which stay can't tell. An adapter
+must never map its own errors to `own-record`: a store it can't reach, a
+credential that's refused or a reply it can't parse is a failure, not an
+absent backend. Only "the backend isn't installed" maps to `own-record`.
 
 **When the mode command can't answer.** For a dialog, its failures read as
 any question's do (see above): `answer-failed`, `answer-timeout`,

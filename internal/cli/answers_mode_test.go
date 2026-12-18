@@ -493,3 +493,63 @@ func TestModeAnswerFinalSayOverridesAnAgentSetRecord(t *testing.T) {
 	f.setExtra(t, "mode", `,"basis":"activity"`)
 	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=interactive]", "basis": "activity", "mode_source": "workspace"})
 }
+
+// Without final_say a mode command that fails or runs past its time leaves
+// the session with the answer gate's failure words, exactly as before the
+// key existed: nothing acts and the dialog stays standing.
+func TestModeAnswerFailureWithoutFinalSayLeavesTheSession(t *testing.T) {
+	cases := []struct {
+		name, script, reason string
+		budget               time.Duration
+	}{
+		{"non-zero exit", "cat >/dev/null\necho 'koto: no anchor' >&2\nexit 3\n", "answer-failed", 0},
+		{"past the budget", modeAnswerScript(`"answer":"auto"`), "answer-timeout", time.Millisecond},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.budget > 0 {
+				prev := answerPassBudget
+				answerPassBudget = c.budget
+				t.Cleanup(func() { answerPassBudget = prev })
+			}
+			f := newAnswerFixture(t, "")
+			cmd := f.script(t, "mode.sh", c.script)
+			f.writeConfig(t, answersTable("mode", cmd))
+			before := f.state(t)
+			wantLine(t, f.pass(t), map[string]any{"session": answerTestSession, "decision": "leave", "reason": c.reason, "question": "mode", "command": cmd, "attempts": 0})
+			st := f.state(t)
+			if st.Class != before.Class || !st.FirstSeen.Equal(before.FirstSeen) || st.Attempts != 0 || !st.InFlight.IsZero() {
+				t.Errorf("the dialog's kept state moved: %+v", st)
+			}
+		})
+	}
+}
+
+// Without final_say a mode answer's since is never read: one that isn't an
+// RFC 3339 time, or isn't a string at all, is ignored as before.
+func TestModeAnswerMalformedSinceWithoutFinalSayIsIgnored(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, answersTable("mode", cmd))
+	f.setWord(t, "mode", "auto")
+	for _, extra := range []string{`,"since":"tuesday"`, `,"since":42`} {
+		f.setExtra(t, "mode", extra)
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"}, "mode_source")
+	}
+}
+
+// Under final_say, where niwa's own auto record decides and its set time
+// won't parse, the dialog wait can't be counted: the pass can't tell rather
+// than count from no time at all.
+func TestModeAnswerFinalSayUnparseableSetAtCantTell(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "own-record")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: "not a time"})
+	line := f.pass(t)
+	wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "mode-unreadable", "question": "mode", "command": cmd}, "mode_source")
+	if st := f.state(t); st.Attempts != 0 || !st.InFlight.IsZero() || !st.AutoSince.IsZero() {
+		t.Errorf("kept state %+v, want nothing acted and no auto_since", st)
+	}
+}

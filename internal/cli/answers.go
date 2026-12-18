@@ -317,8 +317,10 @@ type answerDoc struct {
 	Basis  *string `json:"basis"`
 	Holder *string `json:"holder"`
 	// Since is a mode answer's time the session last turned auto, RFC 3339.
-	// A mode command with final_say must give it with auto.
-	Since *string `json:"since"`
+	// A mode command with final_say must give it with auto. It is kept raw
+	// and read only under final_say, so without the key an answer of any
+	// shape reads as before.
+	Since json.RawMessage `json:"since"`
 	// Identities and Owners are question-owner's lists: the questions whose
 	// owner line has ended, for orphaned, and who owns them, for owned.
 	Identities []string `json:"identities"`
@@ -507,11 +509,6 @@ func readAnswer(out *capBuffer, question, sessionID, callID string) (answerDoc, 
 	if question == observe.QuestionMode {
 		if !modeLabel(a.Basis) || !modeLabel(a.Holder) {
 			return answerDoc{}, "a mode answer's basis or holder is given but isn't 1 to 64 characters from A-Z a-z 0-9 . _ : -"
-		}
-		if a.Since != nil {
-			if _, err := time.Parse(time.RFC3339, *a.Since); err != nil {
-				return answerDoc{}, "a mode answer's since isn't an RFC 3339 time"
-			}
 		}
 	}
 	if question == observe.QuestionOwner {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -197,31 +198,45 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 		return out, v
 	}
 	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)
-	if !c.FinalSay {
+	// final_say governs dialogs only: the removal rule (d nil) reads the
+	// answer the same with or without it, and without it since is never
+	// read, so an answer reads byte for byte as before.
+	if !c.FinalSay || d == nil {
 		return out, v
 	}
-	if out.Mode == observe.ModeAuto && a.Since == nil {
+	if out.Mode == observe.ModeAuto && len(a.Since) == 0 {
 		out.Fail, out.Detail = observe.WhyAnswerUnreadable, "an auto answer gives no since, which a mode command with final_say must"
 		return out, v
+	}
+	var since time.Time
+	if len(a.Since) > 0 {
+		var s string
+		err := json.Unmarshal(a.Since, &s)
+		at, perr := time.Parse(time.RFC3339, s)
+		if err != nil || perr != nil {
+			out.Fail, out.Detail = observe.WhyAnswerUnreadable, "a mode answer's since isn't an RFC 3339 time"
+			return out, v
+		}
+		since = at
 	}
 	if out.Mode != observe.ModeOwnRecord && handSetFact(fact) && out.Basis != observe.ModeBasisHand {
 		out.HandKept = true
 	}
 	switch {
 	case out.Decides() && out.Mode == observe.ModeAuto:
-		out.AutoSince = notAfter(modeSince(*a.Since), now)
+		out.AutoSince = notAfter(since, now)
 	case !out.Decides() && !fact.Unreadable && fact.Value == observe.ModeAuto:
-		if at, err := time.Parse(time.RFC3339, fact.SetAt); err == nil {
-			out.AutoSince = notAfter(at, now)
+		// niwa's own record decides an auto mode: its time starts the
+		// wait. A time that won't parse leaves the wait unknown, so niwa
+		// can't tell rather than count from nothing.
+		at, err := time.Parse(time.RFC3339, fact.SetAt)
+		if err != nil {
+			out.Fail, out.Detail = observe.WhyModeUnreadable, "niwa's mode record holds a set time that doesn't parse, so the dialog wait can't be counted"
+			return out, v
 		}
+		out.AutoSince = notAfter(at, now)
 	}
 	return out, v
-}
-
-// modeSince parses an answer's since, already checked to be RFC 3339.
-func modeSince(s string) time.Time {
-	at, _ := time.Parse(time.RFC3339, s)
-	return at
 }
 
 // notAfter is at, or now when at is later: a time in the future reads as now.
