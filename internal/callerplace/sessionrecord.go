@@ -59,7 +59,8 @@ import (
 // every record niwa itself keeps. An agent that rewrites ~/.claude/sessions,
 // or plants a record there for a pid it controls, can claim any keyless
 // dispatched session in the workspace, and with it that session's dispatch
-// subtree. The gate's protected paths don't cover that directory. A caller
+// subtree. The gate's protected paths cover that directory, so an agent tool
+// call can't write it, but a process the user runs outside the gate can. A caller
 // key can't be forged that way, which is why
 // this is a fallback for keyless sessions only: a session whose mapping holds
 // a key hash is placed by its key alone, never by a record, and
@@ -96,13 +97,28 @@ var (
 )
 
 // unmarkedEnvs are the variables no process on the walk to the bound root
-// session's claude process may have started with.
-var unmarkedEnvs = []string{config.CallerKeyEnv}
+// session's claude process may have started with: the caller key and the
+// dispatch mode, which a dispatched session's processes carry.
+var unmarkedEnvs = []string{config.CallerKeyEnv, config.DispatchModeEnv}
 
 // NearestSessionRecordID is the session id in the Claude Code session record
-// of the nearest claude process above niwa.
+// of the nearest claude process above niwa, read from the account's sessions
+// directory under the same checks as PlaceWithSessionRecord's, or none. The
+// walk to that process refuses one on the way that started with the caller
+// key or the dispatch mode. It names the session running the command
+// without any variable the caller sets choosing it; the record is still a
+// file the caller's own user can write, which is why the gate protects the
+// sessions directory.
 func NearestSessionRecordID() (string, bool) {
-	return "", false
+	pid, ok := unmarkedAgentProcess()
+	if !ok {
+		return "", false
+	}
+	sid, err := readSessionRecord(claudeSessionsDir(), pid)
+	if err != nil || !workspace.ValidSessionID(sid) {
+		return "", false
+	}
+	return sid, true
 }
 
 // accountHome is the current account's home directory from the system's user

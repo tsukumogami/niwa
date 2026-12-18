@@ -517,7 +517,9 @@ instance is missed:
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots and the shell startup files.
+  shell snapshots, Claude Code's per-process session records
+  (`sessions/` under `~/.claude/` or `CLAUDE_CONFIG_DIR`, which niwa places
+  a caller by) and the shell startup files.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads

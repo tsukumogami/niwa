@@ -569,14 +569,24 @@ its own id, as `claude --resume <id>` does, gets its roles' commands. niwa
 doesn't bound it. Clear the binding (`niwa authority bind-root --clear`) when
 the session's work is done.
 
-At dispatch, niwa reads the bound session from the caller's environment (its
-session variable or its session record, and `CLAUDE_PROJECT_DIR`), not from a
-hook payload. A worker that changes into the bound root, clears its caller
-key and dispatch mode, sets `CLAUDE_PROJECT_DIR` to the root and names the
-bound id can pass that check. What it gains is
-handing a child the roles the root's entries already give, never an
-authority; the gate, which reads the payload's session id, still gives the
-worker itself nothing.
+At dispatch there's no hook payload, so niwa places the caller the way it
+places a session dispatched before caller keys. It walks up from itself to
+the nearest `claude` process, and gives no machine role when any process on
+the way, that one included, started with `NIWA_CALLER_KEY` or
+`NIWA_DISPATCH_MODE` in its environment, or can't be read. It then reads that
+process's own Claude Code session record, `sessions/<pid>.json` under the
+account's `.claude` (from the user database, never from `HOME` or
+`CLAUDE_CONFIG_DIR` naming elsewhere), and the session id there must be the
+bound id. The session variable and job record, when set, must agree with it,
+but they never choose it, so a worker naming the bound id in its own
+variables gets nothing. The sessions directory is gate-write.
+
+The limit is the same-user trust the session record placement has. The
+record is a file your own user can write. The gate stops an agent's tool
+call from writing it, but a process the user runs outside the gate (a
+program the agent built and started, say) could plant a record naming the
+bound id for a claude process it controls. What that buys is handing a child
+the roles the root's entries already give, never an authority.
 
 `--parent-from` only chooses which instance is the dispatcher; it never adds
 to what may be passed on. Run from outside every instance by a session whose
@@ -1187,11 +1197,13 @@ The record is a file the same user can write, as is every store niwa keeps.
 An agent that rewrites `~/.claude/sessions`, or plants a record there for a
 `claude` process it starts, can claim any keyless dispatched session in the
 workspace and act on that session's subtree. A record written anywhere else
-is never read, but the gate's protected paths (see
-[gate-policy.md](gate-policy.md)) don't cover `~/.claude/sessions` either,
-so nothing but the same-user limit below stands between an agent and that
-directory. The other commands that place their caller don't read the
-record for that reason. The match is there so a manager started before
+is never read, and the gate's protected paths (see
+[gate-policy.md](gate-policy.md)) cover `~/.claude/sessions` and
+`sessions/` under `CLAUDE_CONFIG_DIR`, so an agent's tool call can't write
+there. A process the user runs outside the gate still can, so the same-user
+limit below stands. The other commands that place their caller don't read
+the record for that reason, except dispatch placing the session bound at an
+instance root. The match is there so a manager started before
 caller keys can stop, clean up and retire its own workers without being
 dispatched again. It isn't a boundary against a same-user process set on
 getting past it (see [What placement leaves open](#what-placement-leaves-open)).

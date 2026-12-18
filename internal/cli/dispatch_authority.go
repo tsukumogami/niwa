@@ -790,9 +790,8 @@ var dispatchAccountHome = callerplace.AccountHome
 
 // boundRootCallerRoles is the roles the machine config gives the caller as
 // the session bound at the instance root, or none. The caller is the
-// session its variable or its record names (both, when both are set, must
-// agree), with no dispatch-mode variable and its project directory the
-// instance root.
+// session its nearest claude process's session record names, with no
+// dispatch-mode variable and its project directory the instance root.
 //
 // The entries come only from the account's own machine config (see
 // accountInstanceRoles), never from a config the caller's XDG_CONFIG_HOME or
@@ -806,14 +805,19 @@ func boundRootCallerRoles(grants grantResolver, caller callerSession, inst works
 	if len(entries) == 0 {
 		return nil
 	}
-	id := caller.Var
-	if caller.RecordID != "" && !caller.RecordElsewhere {
-		if id != "" && id != caller.RecordID {
-			return nil
-		}
-		id = caller.RecordID
+	// The caller is the session the nearest claude process's own session
+	// record names, found by a walk that refuses a process started with the
+	// caller key or the dispatch mode. Its variables and job record are the
+	// caller's to set, so they never choose the id; when set, they must
+	// agree with it.
+	id, ok := callerplace.NearestSessionRecordID()
+	if !ok {
+		return nil
 	}
-	if !workspace.ValidSessionID(id) {
+	if caller.Var != "" && caller.Var != id {
+		return nil
+	}
+	if caller.RecordID != "" && !caller.RecordElsewhere && caller.RecordID != id {
 		return nil
 	}
 	return authority.MachineRoles(authority.MachineRoleQuery{
