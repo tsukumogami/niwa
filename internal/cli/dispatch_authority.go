@@ -604,18 +604,11 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 		// workspace root.
 		return holdsNone(placed.RootReason)
 	}
-	// An agent session with no caller key. The instance's record caps it
-	// only when its own session record verifies it as a session dispatched
-	// before caller keys (its mapping records no key hash) into this same
-	// instance: a worker that drops its key, or a pre-key worker in another
-	// instance, borrows nothing.
-	if anchored != nil && cwdInstance.Instance != "" {
-		if legacy, _ := verifiedCallerSession(grants.root, placed); legacy != "" && mappingHasNoKey(grants.root, legacy) {
-			if m, err := workspace.ReadSessionMapping(grants.root, legacy); err == nil && mappingNamesInstance(m, cwdInstance.Instance) {
-				return anchored
-			}
-		}
-	}
+	// An agent session with no caller key holds none in any instance, as at
+	// the root. Its session record and variables are values another worker
+	// can set (a keyed worker can point its record directory at a pre-key
+	// sibling's), so they can't vouch for it; a session dispatched before
+	// caller keys gets the restart advice through RootReason.
 	reason := placed.RootReason
 	if reason == "" {
 		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
@@ -700,7 +693,7 @@ func (c callerSession) atRoot(root string) callerSession {
 		case legacy == "":
 			c.RootReason = why
 		case mappingHasNoKey(root, legacy):
-			c.RootReason = legacySessionReason(root, legacy)
+			c.RootReason = legacySessionReason(legacy)
 		default:
 			_, reason := callerplace.KeySession(root, "")
 			c.RootReason = reason + "; " + callerWayOut
@@ -721,15 +714,9 @@ func mappingHasNoKey(root, sessionID string) bool {
 }
 
 // legacySessionReason says why sessionID, dispatched before the binding,
-// holds none at the root, and the ways out. Inside an instance the
-// instance's own record caps a dispatch, with no caller key involved, so
-// when its mapping names one the reason points there first.
-func legacySessionReason(root, sessionID string) string {
-	inside := ""
-	if m, err := workspace.ReadSessionMapping(root, sessionID); err == nil && m.InstancePath != "" && filepath.IsAbs(m.InstancePath) {
-		inside = fmt.Sprintf("run niwa dispatch from inside its instance %s, where that instance's record caps the child, ", m.InstancePath)
-	}
-	return fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it at the workspace root; %srestart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", sessionID, inside)
+// holds none, at the root or in any instance, and the ways out.
+func legacySessionReason(sessionID string) string {
+	return fmt.Sprintf("the calling session %s was dispatched before the binding existed, so it carries no caller key and niwa can't verify it, at the workspace root or inside any instance; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session", sessionID)
 }
 
 // verifiedCallerSession is the session a keyless caller's session record

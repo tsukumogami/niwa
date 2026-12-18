@@ -281,7 +281,11 @@ dispatcher is found the way the parent link is:
   now is the most the child may get. A record that resolves to nothing, or one
   in a later schema version, passes on nothing. An instance with no record that a
   dispatch-written session mapping still names was dispatched and lost its
-  record, so it passes on nothing too.
+  record, so it passes on nothing too. An agent session there is still
+  placed by its caller key: the instance's record only narrows what that
+  session's own dispatch holds, and an agent session with no key that
+  identifies it holds none (see the working-directory note under role
+  caps below).
 - At the workspace root there's no instance to read, so the dispatcher is the
   calling session. Inside an agent session, that session is the one its
   caller key identifies (see [Who is calling](#who-is-calling)), and a
@@ -358,21 +362,17 @@ terminal:
 - a Codex chat at the root, which sets no agent variable but runs under the
   `codex` process.
 
-**A session dispatched before the binding existed holds none when it
-dispatches from the workspace root.** Its mapping records no key and it
-carries none, so niwa can't verify it, whatever its job record says. The
-warning names the session, its instance and the ways out:
+**A session dispatched before the binding existed holds none.** Its mapping
+records no key and it carries none, so niwa can't verify it, whatever its
+job record says, at the workspace root or inside any instance, its own
+included. The warning names the session and the ways out:
 
 ```text
-niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: the calling session e1e1e1e1-1111-4111-8111-e1e1e1e1e1e1 was dispatched before the binding existed, so it carries no caller key and niwa can't verify it at the workspace root; run niwa dispatch from inside its instance /home/dev/ws/ws-caller, where that instance's record caps the child, restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session
+niwa dispatch: warning: the calling session isn't verified, so the parent session is recorded as stripped and the dispatch holds no named authority: the calling session e1e1e1e1-1111-4111-8111-e1e1e1e1e1e1 was dispatched before the binding existed, so it carries no caller key and niwa can't verify it, at the workspace root or inside any instance; restart the session under this niwa by dispatching it again, or run niwa dispatch from a terminal outside any agent session
 ```
 
-After upgrading, restart a live session that dispatches from the root
-(a coordinator, say) by dispatching it again, so it carries a key. Its
-dispatches from inside an instance are unchanged: there the instance's
-authority record caps the child and no key is read, so such a session can
-still pass on what its own dispatch holds by running `niwa dispatch` from
-its instance directory.
+After upgrading, restart every live session that dispatches (a coordinator,
+say) by dispatching it again, so it carries a key.
 
 **A resumed session is still the same session.** When Claude Code resumes a
 background job, the session runs under a new id: `CLAUDE_CODE_SESSION_ID`
@@ -412,8 +412,9 @@ with the warning.
 
 Nothing changes for an operator's own dispatch from a plain terminal, which
 sets none of the agent variables, has no agent above it and carries no key,
-or for a dispatch from inside an instance, which is capped by the instance's
-record.
+including one from inside an instance, which is capped by the instance's
+record. An agent session dispatching from inside an instance needs its key
+there too.
 
 The key is a secret the same user's processes can still reach, so the
 binding holds against a caller that sets values, not one that reads another
@@ -498,19 +499,18 @@ is capped by the narrower of that instance's record and its own dispatch, so
 changing directory into an instance no dispatch made, or into a sibling's,
 adds no role, grant or tool server. An agent session that sets a caller key
 matching no session holds none, inside any instance, as it does at the
-workspace root. An agent session with no caller key holds none too, with one
-exception: when its own session record verifies it as a session dispatched
-before caller keys (its dispatch-written mapping records no key hash) and
-that mapping names the instance it's dispatching from, the instance's record
-caps it, so an old worker keeps dispatching from its own instance. A worker
-that unsets its key, sets a wrong one or sheds every agent variable under an
-agent ancestor, and a pre-key worker in another instance, borrow nothing
-from the instance they run in. When the workspace's session mappings can't
-be listed, niwa can't tell whether a dispatch made the instance, so it holds
-none there either. One route remains: a process with no agent variable and
-no agent among its ancestors counts as a person at a terminal, as it does at
-the workspace root, so it takes the cap of the instance it runs in, or none
-in an instance no dispatch made.
+workspace root. An agent session with no caller key holds none in any
+instance, its own included. Its session record and variables can't vouch
+for it, since another worker can set them all, down to pointing its record
+directory at a pre-key sibling's. So a worker that unsets its key, sets a
+wrong one or sheds every agent variable under an agent ancestor borrows
+nothing from the instance it runs in, and a session dispatched before
+caller keys holds none until it's restarted under this niwa by dispatching
+it again. When the workspace's session mappings can't be listed, niwa can't
+tell whether a dispatch made the instance, so it holds none there either.
+Only a person at a terminal takes an instance's cap without a key: a
+process with no agent variable and no agent among its ancestors takes the
+cap of the instance it runs in, or none in an instance no dispatch made.
 
 Nothing adds a role once the record is written: `niwa retask`, `niwa resume` and `niwa authority change`
 take no `--role`, and the record and its copy under the workspace root's

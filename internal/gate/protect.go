@@ -131,6 +131,7 @@ var globWriters = map[string]bool{
 	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
 	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
 	"cp": true, "install": true,
+	"link": false, "gln": false, "gcp": true,
 }
 
 // GlobWrites returns write targets for the glob operands of write-capable
@@ -467,6 +468,9 @@ func (a *anchors) sameFile(p string) bool {
 // linkedCopy reports whether info is one of the launch record copies under
 // another name. Each copy directory is flat: its entries are read on their
 // own budget, and only a regular file with more than one link is compared.
+// Past the budget niwa can't tell which copy a multiply-linked target
+// shares its inode with, so such a target counts as one (fails closed); a
+// target with one link is no copy's other name.
 func (a *anchors) linkedCopy(info os.FileInfo) bool {
 	for _, d := range a.copyDirs {
 		entries, err := os.ReadDir(d)
@@ -474,7 +478,10 @@ func (a *anchors) linkedCopy(info os.FileInfo) bool {
 			continue
 		}
 		if len(entries) > maxRecordCopies {
-			entries = entries[:maxRecordCopies]
+			if n, ok := linkCount(info); !ok || n > 1 {
+				return true
+			}
+			continue
 		}
 		for _, e := range entries {
 			if !e.Type().IsRegular() {

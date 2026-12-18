@@ -1234,8 +1234,12 @@ var shellTextWrappers = map[string]bool{"watch": true, "script": true, "su": tru
 var writers = map[string]bool{
 	"tee": true, "cp": true, "install": true, "ln": true, "chmod": true, "chown": true, "chgrp": true,
 	"truncate": true, "dd": true, "mv": true, "rm": true, "rmdir": true, "unlink": true,
-	"link": true,
+	"link": true, "gcp": true, "gln": true,
 }
+
+// gnuWriterNames are the names coreutils installs its programs under on
+// macOS (Homebrew's g prefix), mapped to the program they run.
+var gnuWriterNames = map[string]string{"gcp": "cp", "gln": "ln"}
 
 // dispatch decides what a command word runs.
 func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int, via string, in *stdin) {
@@ -2825,11 +2829,12 @@ func (c *classifier) literalText(words []arg, sep string, argvW []string, sc *sc
 // down to --l, anywhere before a -- (GNU cp reads options after its
 // operands too). Its sources then share an inode with the new names, so a
 // later write through a link writes the source, and the sources count as
-// written, as ln's do.
+// written, as ln's do. A non-literal argument before a -- may expand to -l,
+// so it counts as one.
 func cpLinks(rest []arg) bool {
 	for _, a := range rest {
 		if !a.literal {
-			continue
+			return true
 		}
 		switch {
 		case a.val == "--":
@@ -2850,6 +2855,9 @@ func cpLinks(rest []arg) bool {
 // to contentWrites too (tee, dd of=, and a cp, install, mv or ln whose
 // source is content the line made: see contentSource).
 func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
+	if name, ok := gnuWriterNames[base]; ok {
+		base = name
+	}
 	var operands []arg
 	valueOpts := map[string]bool{}
 	switch base {

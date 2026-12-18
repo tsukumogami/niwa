@@ -455,17 +455,22 @@ tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
 `dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir` and
 `ln` and `link`, and of a `cp` that makes hard links (`-l` or `l` among
-combined short options such as `-al`, anywhere before a `--`, or `--link` or
-an abbreviation of it), since its sources then share an inode with the new
-name. Paths are compared after resolving `..` and every symlink, and an
-existing file with more than one link also by device and inode against the
-protected files that exist: the settings files, the instance's and
-workspace root's `authority.json` and `workspace.toml`, the niwa binaries on
-`PATH` and the files in the protected trees under the home directory, up to
-2,000 files; and, on a budget of their own, the launch record copies under
-`.niwa-lineage-authority/` that have more than one link, so a workspace with
-many copies doesn't push the home trees past the bound. A non-literal target
-(`> "$F"`) isn't treated as a gate write.
+combined short options such as `-al`, anywhere before a `--`, `--link` or
+an abbreviation of it, or any non-literal argument before a `--`, which may
+expand to `-l`), since its sources then share an inode with the new name.
+`gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
+`cp` and `ln`. Paths are compared after resolving `..` and every symlink,
+and an existing file with more than one link also by device and inode
+against the protected files that exist: the settings files, the instance's
+and workspace root's `authority.json` and `workspace.toml`, the niwa
+binaries on `PATH` and the files in the protected trees under the home
+directory, up to 2,000 files; and, on a budget of their own (100,000
+entries), the launch record copies under `.niwa-lineage-authority/` that
+have more than one link, so a workspace with many copies doesn't push the
+home trees past the bound. Past that budget niwa can't tell which copy a
+file shares its inode with, so any existing file with more than one link
+counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
+write.
 
 ## `niwa gate hook`
 
