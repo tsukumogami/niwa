@@ -2214,7 +2214,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				j := i + 1
 				var cmd, probe []arg
 				for ; j < len(rest); j++ {
-					if rest[j].val == ";" || rest[j].val == "+" {
+					// find ends the command at a ; or at a + right after
+					// {}; a + anywhere else is one of its words.
+					if rest[j].literal && (rest[j].val == ";" || rest[j].val == "+" && j > i+1 && rest[j-1].literal && rest[j-1].val == "{}") {
 						break
 					}
 					if !strings.Contains(rest[j].val, "{}") {
@@ -2303,7 +2305,7 @@ leading:
 			break
 		}
 		switch v := a.val; {
-		case v == "-H" || v == "-L" || v == "-P" || v == "-E" || v == "-X" || v == "-s" || v == "-x" || v == "-d" || strings.HasPrefix(v, "-O"):
+		case findFlagGroup(v) || strings.HasPrefix(v, "-O"):
 		case v == "-D" && i+1 < len(rest):
 			i++
 		case v == "-f" && i+1 < len(rest):
@@ -2327,6 +2329,20 @@ leading:
 		paths = []arg{{val: ".", literal: true}}
 	}
 	return paths
+}
+
+// findFlagGroup reports a word of find's leading flags, alone or grouped
+// in one word: -L, -HL, -sx.
+func findFlagGroup(v string) bool {
+	if len(v) < 2 || v[0] != '-' {
+		return false
+	}
+	for i := 1; i < len(v); i++ {
+		if strings.IndexByte("HLPEXsxd", v[i]) < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // findMatch stands for a file find matches, or a name xargs reads from a

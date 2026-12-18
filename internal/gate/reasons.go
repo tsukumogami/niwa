@@ -44,9 +44,13 @@ const (
 
 // Fixed reasons.
 const (
-	reasonGateWrite       = "gate-write: a write to the gate's own files"
-	reasonDispatchHarness = "niwa dispatch with a harness other than claude, which runs no gate"
-	reasonUnlistedScript  = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
+	reasonGateWrite = "gate-write: a write to the gate's own files"
+	// reasonGateWriteEncloses is for a target that holds the gate's files
+	// rather than being one. No workspace setting lifts gate-write, so the
+	// reason is all a session gets: it names the narrower target to use.
+	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa or .claude below it), and no workspace setting lifts that; name the repository directory instead of . or a directory above it"
+	reasonDispatchHarness   = "niwa dispatch with a harness other than claude, which runs no gate"
+	reasonUnlistedScript    = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )
 
 // rewriteHints says what to write instead of an unresolved operation, by its

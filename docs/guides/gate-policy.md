@@ -489,6 +489,21 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+`rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
+operand under `--read-batch`, its sources under `--remove-source-files`, the
+files `--log-file`, `--write-batch` and `--only-write-batch` name, and the
+`--backup-dir`, `--partial-dir` and `--temp-dir` directories, both as given
+and under the destination. `find` writes the paths it searches when its
+expression holds `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir`
+whose command writes the file it's given, through a wrapper or a shell's
+`-c` text too, and when it feeds `xargs` running such a command; `-fprint`,
+`-fprint0`, `-fprintf` and `-fls` write the file they name.
+
+So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
+or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
+No workspace setting lifts `gate-write`, so the reason says the path holds
+the gate's files and to name the repository directory instead.
+
 ## `niwa gate hook`
 
 ```
