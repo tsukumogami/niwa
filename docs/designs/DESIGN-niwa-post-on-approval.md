@@ -532,7 +532,7 @@ wherever one is open. The routes, and how each is detected:
   whose environment niwa can't read for another reason counts as an
   exposure, so the check fails closed, and the refusal names the process
   with the fix "restart it from a shell that doesn't export a token, or
-  stop it while posting". `send`
+  end it, then start a new review session". `send`
   makes itself non-dumpable (`PR_SET_DUMPABLE` 0) before it resolves the
   token, so neither its memory nor its environment is readable through
   `/proc` or ptrace. The config scan follows git's `include.path` targets
@@ -559,6 +559,9 @@ wherever one is open. The routes, and how each is detected:
   person's git config, read on the host. `gh auth git-credential` falls
   under gh's own store, the cache and keyring helpers under the socket
   route, and `store --file <path>` is checked like the credential files.
+  A cache helper with a non-default `--socket` path, or a non-default
+  D-Bus session address, is an exposure, since the probe tries only the
+  default sockets.
   Any other helper is an exposure unless the workspace declares the paths
   it keeps its secret in, which niwa then checks the same way.
 - **Sockets.** No unix-socket allowance, as today, plus a live probe from
@@ -567,7 +570,8 @@ wherever one is open. The routes, and how each is detected:
   review launch (stage, continuation or wake) when its cache has no pass
   for the current version key, before the review session starts. It
   launches a one-shot headless Claude Code session with the review
-  stanza's own sandbox settings, Bash as its only tool and a fixed probe
+  stanza's own sandbox settings plus one write allowance for its result
+  directory, Bash as its only tool and a fixed probe
   script niwa ships, which tries both sockets and writes what happened to
   a file in a fresh temporary directory; niwa reads that file and removes
   the directory. The directory has an unpredictable name, mode 0700, and
@@ -584,7 +588,7 @@ wherever one is open. The routes, and how each is detected:
   exist), the outcome and its time. A new
   Claude Code or sandbox setting changes the key, so the next launch
   probes again. Only a pass is cached; a failure is probed again at the
-  next launch. The probe has a 60-second limit. A probe that hasn't
+  next launch. niwa stops the probe launch after 60 seconds. A probe that hasn't
   passed, can't run or times out is an
   exposure, and so is any platform but Linux until the Keychain has its
   own probe (#1205). Since every post depends on it, the probe's first
@@ -651,6 +655,9 @@ The fixes:
   the entry and use `gh auth setup-git` or a keyring helper instead;
 - an unknown helper: declare its paths in the workspace, or switch to one
   niwa knows;
+- a stale fence check (Claude Code upgraded or a socket appeared since
+  the launch): wake or continue the session, so a fresh launch checks
+  again;
 - a socket probe that hasn't passed, or a platform other than Linux:
   nothing the person can change; that host doesn't post.
 
@@ -1342,7 +1349,10 @@ These remain and are stated in the guide that ships with posting:
 - **A credential that exists only between two checks.** The launch checks
   and `send`'s own check see the host at those moments. A plain-text token
   written after a launch and removed before the send could be read by the
-  open session and not seen by either check. The token-prefix refusal on
+  open session and not seen by either check. So could a keyring or cache
+  socket that appears after a launch and is gone again before the send:
+  the version key doesn't change, and the probe never tested it. The
+  token-prefix refusal on
   outgoing text still catches a GitHub token pasted as is.
 - **A check that can't see a route.** The exposure check covers the
   routes Decision 3 lists: every process environment of the user, the
