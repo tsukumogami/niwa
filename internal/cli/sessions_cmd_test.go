@@ -770,7 +770,7 @@ func TestSessionsPrintsATable(t *testing.T) {
 		t.Errorf("workspace row = %q", lines[1])
 	}
 	f := strings.Fields(lines[4])
-	if len(f) != 6 || f[0] != tgtAlpha.handle || f[1] != tgtAlpha.instanceName || f[2] != sessionExistsYes || f[3] != "yes" || f[5] != tgtAlpha.sessionName {
+	if len(f) != 7 || f[0] != tgtAlpha.handle || f[1] != clidoc.DispatchRoleNone || f[2] != tgtAlpha.instanceName || f[3] != sessionExistsYes || f[4] != "yes" || f[6] != tgtAlpha.sessionName {
 		t.Errorf("session row = %q", lines[4])
 	}
 }

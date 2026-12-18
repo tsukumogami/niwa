@@ -133,6 +133,61 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     And the sessions JSON has 1 row with session_role "none" and no review
 
   @critical
+  Scenario: --session-role lists only the reviews or only the rest, and ROLE says which row is which
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    When I run "niwa sessions --session-role pr-reviewer --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has 0 rows in all
+    Given a fake claude for dispatch that mints a new session per launch
+    When I run "niwa dispatch hello-task --detach --name helper --dispatch-role manager" from the workspace root
+    Then the exit code is 0
+    Given a staged review record for "acme/widget#9" written before review facts were kept
+    When I run "niwa sessions --session-role pr-reviewer --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has 1 row in all
+    And the sessions JSON has a pr-reviewer row for "acme/widget#9" with:
+      | url | https://github.com/acme/widget/pull/9 |
+    When I run "niwa sessions --session-role pr-reviewer" from the workspace root
+    Then the exit code is 0
+    And the sessions table has 1 row
+    And the sessions table row holding "acme/widget#9" has ROLE "pr-reviewer"
+    When I run "niwa sessions --session-role none --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has 1 row in all
+    And the sessions JSON has 1 row with session_role "none" and no review
+    When I run "niwa sessions --session-role none" from the workspace root
+    Then the exit code is 0
+    And the sessions table has 1 row
+    And the sessions table row holding "helper" has ROLE "manager"
+    When I run "niwa sessions --session-role pr-reviewer --session-role none --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has 2 rows in all
+    When I run "niwa sessions" from the workspace root
+    Then the exit code is 0
+    And the sessions table has 2 rows
+    And the sessions table row holding "acme/widget#9" has ROLE "pr-reviewer"
+    And the sessions table row holding "helper" has ROLE "manager"
+    When I run "niwa sessions --session-role worker" from the workspace root
+    Then the exit code is 2
+    And the output is empty
+    And the error output contains "pr-reviewer or none"
+    When I run "niwa sessions --session-role pr-reviewer --session-role bogus --json" from the workspace root
+    Then the exit code is 2
+    And the output contains '"reason":"usage"'
+    And the output does not contain "niwa.session.list"
+    When I run "niwa sessions helper --session-role pr-reviewer" from the workspace root
+    Then the exit code is 2
+    And the output is empty
+
+  @critical
   Scenario: a review resumed on a moved head reads stale while its resumed turn runs, then fresh once it drafts
     Given a clean niwa environment
     And a local git server is set up
