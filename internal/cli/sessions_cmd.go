@@ -240,6 +240,7 @@ func listSessions(roots []registryRoot, errOut io.Writer, now time.Time) session
 // contribute nothing. The error is the session store's, when it can't be
 // read.
 func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error) {
+	modeCmd := workspaceModeCommand(root)
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
 		return nil, err
@@ -268,6 +269,7 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 			// The same reads niwa sessions <target> makes, so the two agree.
 			// Each reads only this row's files, and a failure is this row's.
 			mode := sessionModeFact(c.WorkspaceRoot, c)
+			mode.Answered = modeAnswered(userHomeDir(), modeCmd, c.SessionID)
 			act := sessionActivity(c, now)
 			row.Mode, row.Activity = &mode, &act
 		}

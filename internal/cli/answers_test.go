@@ -524,16 +524,18 @@ func TestAnswerGateKeptHold(t *testing.T) {
 	})
 }
 
-// TestAnswerGateMode is step 4: mode is asked first; interactive holds the
-// session with workspace-held and asks nothing else, and auto lets the other
-// questions run.
+// TestAnswerGateMode is step 4, as the mode command now works: it is asked
+// first, before niwa's own mode row, and its answer is the session's mode in
+// both directions. interactive leaves the session as niwa's interactive row
+// does, naming the command, and asks nothing else; auto lets the other
+// questions run, even where niwa's own record says interactive.
 func TestAnswerGateMode(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "word.sh", wordScript)
 	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
 	f.setWord(t, "mode", "interactive")
 	f.setWord(t, "leave-standing", "go")
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "question": "mode", "command": cmd, "detail": "answered interactive", "answers": "[mode=interactive]"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=interactive]"})
 	if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
 		t.Errorf("asked %v, want mode alone", got)
 	}
@@ -547,11 +549,12 @@ func TestAnswerGateMode(t *testing.T) {
 		t.Errorf("asked %v, want mode then leave-standing", got)
 	}
 
-	// niwa's own interactive row comes first: the command isn't asked.
+	// niwa's own record says interactive, but the command is asked first
+	// and its auto is the session's mode.
 	f.facts.Mode.Value = observe.ModeInteractive
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
-	if got := f.asked(t); len(got) != 0 {
-		t.Errorf("asked %v about a session niwa leaves", got)
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]"})
+	if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
+		t.Errorf("asked %v about a session niwa's own record calls interactive, want mode then leave-standing", got)
 	}
 }
 
@@ -759,8 +762,8 @@ func TestAnswerGateReadsOnlyRegisteredWorkspaces(t *testing.T) {
 	})
 }
 
-// TestActAnswersFinishAsksModeOnly: a finishing act's gate asks mode and
-// nothing else, and the act path never writes the kept state.
+// TestActAnswersFinishAsksModeOnly: a finishing act asks mode (actMode, before
+// niwa's own mode row) and its gate's answers ask nothing else, and the act path never writes the kept state.
 func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "word.sh", wordScript)
@@ -770,8 +773,13 @@ func TestActAnswersFinishAsksModeOnly(t *testing.T) {
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
 	before := f.state(t)
 
-	v, err := actAnswers(newActAnswerGate(f.home, true), m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
-	if err != nil || v.Leave || fmt.Sprint(v.Answers) != "[mode=auto]" {
+	g := newActAnswerGate(f.home, true)
+	mode, err := actMode(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	if err != nil || mode.Mode != "auto" || fmt.Sprint(mode.Answers) != "[mode=auto]" {
+		t.Fatalf("finish: mode %+v, err %v", mode, err)
+	}
+	v, err := actAnswers(g, m, observe.UnstickRequest{Class: f.class, Finish: true}, f.now)
+	if err != nil || v.Leave || len(v.Answers) != 0 {
 		t.Fatalf("finish: verdict %+v, err %v", v, err)
 	}
 	if got := f.asked(t); fmt.Sprint(got) != "[mode]" {

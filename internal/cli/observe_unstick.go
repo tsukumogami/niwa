@@ -145,10 +145,26 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		if err := observeAuthorityCheck(m); err != nil {
 			return err
 		}
-		if err := observeFactsRefusal(observeFactsNow(m), req.Class, time.Now()); err != nil {
+		// The workspace's mode command, when one is configured, is asked
+		// before niwa's own mode row: its answer is the session's mode, and
+		// one it couldn't give refuses the act.
+		g := newActAnswerGate(userHomeDir(), req.Finish)
+		facts := observeFactsNow(m)
+		mode, err := actMode(g, m, req, time.Now())
+		answers = append(answers, mode.Answers...)
+		if err != nil {
 			return err
 		}
-		v, err := actAnswers(newActAnswerGate(userHomeDir(), req.Finish), m, req, time.Now())
+		if mode.Configured {
+			facts.Mode = observe.Fact[string]{Value: mode.Mode, OK: true}
+		}
+		if err := observeFactsRefusal(facts, req.Class, time.Now()); err != nil {
+			if hr, ok := err.(*retaskHookRefusal); ok && mode.Configured && hr.Reason == string(observe.WhyInteractive) {
+				hr.Answer, hr.Question, hr.Command = true, observe.QuestionMode, mode.Command
+			}
+			return err
+		}
+		v, err := actAnswers(g, m, req, time.Now())
 		answers = append(answers, v.Answers...)
 		return err
 	}

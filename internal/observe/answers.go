@@ -104,3 +104,59 @@ func (st *UnstickState) applyAnswer(v AnswerVerdict) {
 func (st *UnstickState) clearAnswers() {
 	st.CallID, st.AnswerHold, st.AnswerReleased = "", nil, nil
 }
+
+// ModeAnswer is what a workspace's mode command said about a session. The
+// mode command is asked before niwa's own mode row, and its answer is the
+// session's mode in both directions: interactive leaves the session, auto
+// lets the table go on even where niwa's own record says interactive.
+// Configured false means the session's workspace configures no mode command,
+// and niwa's own record stands exactly as before. With Fail set the command
+// couldn't answer (a non-zero exit, an answer that can't be read, a run past
+// its time, or undecided): the decision is cant-tell with Fail as its reason
+// and the session is left as it is.
+// Basis and Holder are the answer's optional fields: why it answered so, and
+// who holds the session. Answers are the question=word pairs read.
+type ModeAnswer struct {
+	Configured bool
+	Mode       string
+	Basis      string
+	Holder     string
+	Command    string
+	Fail       DecisionReason
+	Detail     string
+	Answers    []string
+}
+
+// The bases a mode answer can give that niwa reads itself. Any other basis is
+// shown and goes through the rules for the mode answered.
+const (
+	// ModeBasisLease is an interactive answer a live lease gives: someone
+	// holds the session (Holder names them).
+	ModeBasisLease = "lease"
+	// ModeBasisNoRecord is an interactive answer given only because the
+	// command's backend holds no record of the session's mode: it reads
+	// interactive for a dialog, but on its own keeps nothing.
+	ModeBasisNoRecord = "no-record"
+)
+
+// Note is the answer as the session's kept state records it, at at.
+func (a ModeAnswer) Note(at time.Time) *ModeNote {
+	return &ModeNote{
+		At: at.UTC(), Command: a.Command, Answer: a.Mode, Basis: a.Basis, Holder: a.Holder,
+		CantTell: a.Fail, Detail: a.Detail,
+	}
+}
+
+// ModeNote is the last answer a workspace's mode command gave about a
+// session, kept in its state so niwa's view of the session can show it: the
+// answer, its basis and holder, the command as its source, and when it was
+// asked; or, with CantTell set, why it couldn't answer.
+type ModeNote struct {
+	At       time.Time      `json:"at"`
+	Command  string         `json:"command,omitempty"`
+	Answer   string         `json:"answer,omitempty"`
+	Basis    string         `json:"basis,omitempty"`
+	Holder   string         `json:"holder,omitempty"`
+	CantTell DecisionReason `json:"cant_tell,omitempty"`
+	Detail   string         `json:"detail,omitempty"`
+}

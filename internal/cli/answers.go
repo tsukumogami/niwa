@@ -190,8 +190,9 @@ func (g *answerGate) active(root string) bool {
 }
 
 // decide asks m's workspace's commands about its session standing on d, with
-// the kept state st, and returns the verdict. The order is mode; then, when
-// st holds a hold, reason-gone (or leave-standing, whose go reads as gone);
+// the kept state st, and returns the verdict. The mode command was asked
+// before this, with niwa's own mode row (mode). The order is: when st holds
+// a hold, reason-gone (or leave-standing, whose go reads as gone);
 // otherwise leave-standing, unless a gone released this dialog already.
 func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.UnstickState, now time.Time) observe.AnswerVerdict {
 	l := g.load(m.WorkspaceRoot)
@@ -205,16 +206,9 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 		// recording a release.
 		return observe.AnswerVerdict{DropHold: st.AnswerHold != nil}
 	}
+	// The mode command isn't asked here: it is asked before niwa's own
+	// mode row (mode), and its answer is the session's mode.
 	var v observe.AnswerVerdict
-	if cfg.Mode.Configured() {
-		word, ok := g.ask(&v, m, d, observe.QuestionMode, cfg.Mode, nil)
-		if !ok {
-			return v
-		}
-		if word == answerInteractive {
-			return holdVerdict(v, observe.QuestionMode, cfg.Mode, "answered interactive")
-		}
-	}
 	if g.finishOnly {
 		return v
 	}
@@ -292,6 +286,10 @@ type answerDoc struct {
 	CallID    *string `json:"call_id"`
 	Answer    string  `json:"answer"`
 	Reason    string  `json:"reason"`
+	// Basis and Holder are a mode answer's optional fields: why it
+	// answered so, and who holds the session. Both may be left out.
+	Basis  string `json:"basis"`
+	Holder string `json:"holder"`
 	// Identities and Owners are question-owner's lists: the questions whose
 	// owner line has ended, for orphaned, and who owns them, for owned.
 	Identities []string `json:"identities"`
@@ -458,6 +456,11 @@ func readAnswer(out *capBuffer, question, sessionID, callID string) (answerDoc, 
 		return answerDoc{}, fmt.Sprintf("%q is not an answer %s takes", scrubGateText(a.Answer, 40), question)
 	case a.Answer == answerLeave && strings.TrimSpace(a.Reason) == "":
 		return answerDoc{}, "a leave answer gives no reason"
+	}
+	if question == observe.QuestionMode {
+		if !modeAnswerWord(a.Basis) || !modeAnswerWord(a.Holder) {
+			return answerDoc{}, "a mode answer's basis or holder is not 1 to 64 characters from A-Z a-z 0-9 . _ : -"
+		}
 	}
 	if question == observe.QuestionOwner {
 		if why := checkOwnerLists(a); why != "" {
