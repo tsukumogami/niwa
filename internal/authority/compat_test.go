@@ -15,6 +15,10 @@ import (
 	// change: that tag's internal/authority, copied unchanged (see the
 	// directory's frozen.go for the commit).
 	old "github.com/tsukumogami/niwa/internal/authority/testdata/v0560"
+	// The reader of niwa v0.60.0, the latest release before the pass-on
+	// right: that tag's internal/authority, copied unchanged (see the
+	// directory's frozen.go for the commit).
+	v060 "github.com/tsukumogami/niwa/internal/authority/testdata/v0600"
 )
 
 // The tests here hold this build's changed records to what an older niwa on
@@ -503,5 +507,339 @@ func TestTheWidestHistoryFitsTheRecordLimit(t *testing.T) {
 	}
 	if _, err := got.MarshalJSON(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The tests below hold the records the pass-on right leads this build to
+// write to what niwa v0.60.0, the latest release before the right, makes of
+// them: a carrier reads as valid and holding nothing, so passing nothing on;
+// an entry that came through the right is kept as unknown and never held;
+// and v0.60.0 never holds more than this build does. Each record is built
+// through this build's writers: Resolve and CapByDispatcher as dispatch
+// runs them, the pass_on member as dispatch sets it, and Apply as niwa
+// authority change runs it.
+
+const (
+	carrierDispatchID = "9b2e4f60-1c3d-4a5b-8e7f-0a1b2c3d4e5f"
+	workerDispatchID  = "5d6e7f80-2a3b-4c5d-9e8f-1a2b3c4d5e6f"
+)
+
+// passOnPolicy lets every authority at level autonomous, with no roles and no
+// root share: whatever a reader holds, it holds through the record.
+func passOnPolicy() Policy {
+	return currentTestPolicy(Authorities())
+}
+
+// dispatchedRecord is what dispatch writes for req under p, capped by cap,
+// before the pass-on right is added: Resolve, CapByDispatcher, and the
+// identity stamped on it.
+func dispatchedRecord(t *testing.T, p Policy, req Request, cap *DispatcherCap, id, parent string) Record {
+	t.Helper()
+	rec, err := Resolve(p, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, err = CapByDispatcher(rec, req, cap); err != nil {
+		t.Fatal(err)
+	}
+	rec.DispatchID = id
+	rec.ParentDispatchSource = ParentSourceNone
+	if parent != "" {
+		rec.ParentDispatchID, rec.ParentDispatchSource = parent, ParentSourceCwd
+		rec.ParentSessionID = "session_carrier-1"
+	}
+	return rec
+}
+
+// carrierRecords are a carrier of merge-pr as this build writes one: given
+// the right at dispatch (the member set on the dispatched record, as
+// writeDispatchPassOn sets it), and given it in place by a person through
+// Apply.
+func carrierRecords(t *testing.T) map[string]Record {
+	t.Helper()
+	p := passOnPolicy()
+	atDispatch := dispatchedRecord(t, p, Request{}, nil, carrierDispatchID, "")
+	atDispatch.PassOn = []PassOnEntry{{Authority: MergePR, Since: changeAt.Format(time.RFC3339)}}
+	inPlace := dispatchedRecord(t, p, Request{}, nil, carrierDispatchID, "")
+	if _, err := Apply(&inPlace, ChangeRequest{AddPassOn: []Authority{MergePR}}, changeAt, personAtTerminal); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]Record{"at dispatch": atDispatch, "in place": inPlace}
+}
+
+// v060Read parses b through v0.60.0, failing when it can't, when it reads
+// another level, or when its marshal can't write what it read.
+func v060Read(t *testing.T, b []byte) v060.Record {
+	t.Helper()
+	rec, err := ParseRecord(b)
+	if err != nil {
+		t.Fatalf("this build can't read the record: %v\n%s", err, b)
+	}
+	orec, err := v060.ParseRecord(b)
+	if err != nil {
+		t.Fatalf("v0.60.0 reads the record as %v\n%s", err, b)
+	}
+	if orec.Level.String() != rec.Level.String() {
+		t.Fatalf("v0.60.0 reads level %s, this build %s\n%s", orec.Level, rec.Level, b)
+	}
+	if _, err := orec.MarshalJSON(); err != nil {
+		t.Fatalf("v0.60.0 can't print the record: %v", err)
+	}
+	return orec
+}
+
+func v060Policy(p Policy) v060.Policy {
+	op := v060.Policy{
+		BaseLevel:      (*v060.Level)(p.BaseLevel),
+		OverlayLevel:   (*v060.Level)(p.OverlayLevel),
+		MachineLevel:   (*v060.Level)(p.MachineLevel),
+		Roles:          map[string][]v060.Authority{},
+		RootDeclared:   p.RootDeclared,
+		RootLevel:      (*v060.Level)(p.RootLevel),
+		MCPServers:     p.MCPServers,
+		BaseCeiling:    v060List(p.BaseCeiling),
+		OverlayCeiling: v060List(p.OverlayCeiling),
+		MachineCeiling: v060List(p.MachineCeiling),
+		RootGrant:      v060List(p.RootGrant),
+	}
+	for role, list := range p.Roles {
+		op.Roles[role] = v060Authorities(list)
+	}
+	return op
+}
+
+func v060Authorities(list []Authority) []v060.Authority {
+	out := make([]v060.Authority, 0, len(list))
+	for _, a := range list {
+		out = append(out, v060.Authority(a))
+	}
+	return out
+}
+
+func v060List(list *[]Authority) *[]v060.Authority {
+	if list == nil {
+		return nil
+	}
+	out := v060Authorities(*list)
+	return &out
+}
+
+func v060Names(list []v060.Authority) []string {
+	out := []string{}
+	for _, a := range list {
+		out = append(out, string(a))
+	}
+	return out
+}
+
+// v060Caps are dispatcher caps as v0.60.0 builds them, which have only Held:
+// none, nothing held, and everything held, the widest a dispatcher could be.
+func v060Caps() map[string]*v060.DispatcherCap {
+	auto := v060.Autonomous
+	return map[string]*v060.DispatcherCap{
+		"no dispatcher":                nil,
+		"a dispatcher holding nothing": {Level: &auto},
+		"a dispatcher holding all":     {Held: v060Authorities(Authorities()), Level: &auto},
+	}
+}
+
+// v060Held is every authority v0.60.0 holds for orec under p: its live read
+// under each cap in v060Caps, and its record-alone fallback.
+func v060Held(p Policy, orec v060.Record) map[string][]string {
+	out := map[string][]string{}
+	op := v060Policy(p)
+	for name, cap := range v060Caps() {
+		out["live, "+name] = v060Names(v060.HeldAuthorities(v060.CurrentGrant(op, orec, cap)))
+	}
+	out["record alone"] = v060Names(v060.RecordedHeld(op, orec))
+	return out
+}
+
+func TestFrozenV060ReadsACarrierAsHoldingNothing(t *testing.T) {
+	for name, rec := range carrierRecords(t) {
+		t.Run(name, func(t *testing.T) {
+			b := marshalRecord(t, rec)
+			if !bytes.Contains(b, []byte(`"pass_on": [`)) {
+				t.Fatalf("the carrier's record carries no pass_on member:\n%s", b)
+			}
+			orec := v060Read(t, b)
+			for _, p := range []Policy{passOnPolicy(), generousPolicy()} {
+				for read, held := range v060Held(p, orec) {
+					if len(held) != 0 {
+						t.Errorf("v0.60.0's %s read holds %v for the carrier", read, held)
+					}
+				}
+			}
+			// What v0.60.0 holds for the carrier is all it caps a child to,
+			// so a child asking for merge-pr is refused: v0.60.0 reads the
+			// carrier as passing nothing on.
+			auto := v060.Autonomous
+			cap := &v060.DispatcherCap{Held: v060.HeldAuthorities(v060.CurrentGrant(v060Policy(passOnPolicy()), orec, nil)), Level: &auto, MayDispatch: true}
+			req := v060.Request{Grants: []v060.Authority{v060.MergePR}}
+			resolved, err := v060.Resolve(v060Policy(passOnPolicy()), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := v060.CapByDispatcher(resolved, req, cap); err == nil {
+				t.Error("v0.60.0 lets the carrier's child hold merge-pr")
+			}
+		})
+	}
+}
+
+// passedRecords are the records whose merge-pr entry came through the
+// right, as this build writes them, each with the cap it holds it under: a
+// worker dispatched by a carrier (pass-on:dispatcher), a grandchild
+// dispatched by that worker (pass-on:lineage), and a session a carrier, or
+// such a worker, added merge-pr to in place.
+func passedRecords(t *testing.T) []passedRecord {
+	t.Helper()
+	p := passOnPolicy()
+	auto := Autonomous
+	carrierCap := &DispatcherCap{DispatchID: carrierDispatchID, PassOn: []Authority{MergePR}, Level: &auto, MayDispatch: true}
+	workerCap := &DispatcherCap{DispatchID: workerDispatchID, Held: []Authority{MergePR}, Derived: []Authority{MergePR}, Level: &auto, MayDispatch: true}
+	grant := Request{Grants: []Authority{MergePR}}
+
+	worker := dispatchedRecord(t, p, grant, carrierCap, workerDispatchID, carrierDispatchID)
+	grandchild := dispatchedRecord(t, p, grant, workerCap, testDispatchID, workerDispatchID)
+
+	addedBy := func(cap *DispatcherCap, by string) Record {
+		rec := dispatchedRecord(t, p, Request{}, cap, testDispatchID, cap.DispatchID)
+		share := ShareBound{Held: cap.Held, PassOn: cap.PassOn, Derived: cap.Derived, Level: auto}
+		req := ChangeRequest{
+			Add:        []Authority{MergePR},
+			AddSources: AdditionSources([]Authority{MergePR}, share),
+			Held:       HeldAuthorities(CurrentGrant(p, rec, cap)),
+		}
+		actor := Actor{Kind: ActorSession, SessionID: by, DispatchID: cap.DispatchID, Via: ViaCallerKey}
+		if _, err := Apply(&rec, req, changeAt, actor); err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+
+	return []passedRecord{
+		{"a carrier's worker", worker, carrierCap, SourcePassOnDispatcher, ""},
+		{"a worker's grandchild", grandchild, workerCap, SourcePassOnLineage, ""},
+		{"added in place by the carrier", addedBy(carrierCap, "session_carrier-1"), carrierCap, SourcePassOnDispatcher, carrierDispatchID},
+		{"added in place by a worker", addedBy(workerCap, "session_worker-1"), workerCap, SourcePassOnLineage, workerDispatchID},
+	}
+}
+
+type passedRecord struct {
+	name   string
+	rec    Record
+	cap    *DispatcherCap
+	source Source
+	// by is the dispatch the change history names, for one added in place.
+	by string
+}
+
+func TestFrozenV060HoldsNoPassedEntry(t *testing.T) {
+	for _, tc := range passedRecords(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			want := []GrantEntry{{Authority: MergePR, Sources: []Source{tc.source}}}
+			if got := tc.rec.Grant; len(got) != 1 || !reflect.DeepEqual(got[0].Authority, MergePR) || !slices.Equal(got[0].Sources, want[0].Sources) {
+				t.Fatalf("this build wrote the grant %v, want merge-pr from %s alone", got, tc.source)
+			}
+			// This build holds it under the cap it was given by, and not on
+			// its record alone.
+			p := passOnPolicy()
+			if got := HeldAuthorities(CurrentGrant(p, tc.rec, tc.cap)); !slices.Equal(got, []Authority{MergePR}) {
+				t.Fatalf("this build holds %v under its dispatcher, want merge-pr", got)
+			}
+			if got := RecordedHeld(p, tc.rec); len(got) != 0 {
+				t.Fatalf("this build holds %v on the record alone", got)
+			}
+
+			b := marshalRecord(t, tc.rec)
+			orec := v060Read(t, b)
+			for _, g := range orec.Grant {
+				if g.Authority == v060.MergePR {
+					t.Errorf("v0.60.0 reads merge-pr into its grant from %v", g.Sources)
+				}
+			}
+			kept := false
+			for _, g := range orec.UnknownGrant {
+				if g.Authority == string(MergePR) && slices.Equal(g.Sources, []string{string(tc.source)}) {
+					kept = true
+				}
+			}
+			if !kept {
+				t.Errorf("v0.60.0 doesn't keep the entry as unknown: %v", orec.UnknownGrant)
+			}
+			ob, err := orec.MarshalJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(ob, []byte(string(tc.source))) {
+				t.Errorf("v0.60.0 drops the entry when it writes the record:\n%s", ob)
+			}
+			for _, q := range []Policy{p, generousPolicy()} {
+				for read, held := range v060Held(q, orec) {
+					if slices.Contains(held, string(MergePR)) {
+						t.Errorf("v0.60.0's %s read holds merge-pr (%v)", read, held)
+					}
+				}
+			}
+
+			if tc.by != "" {
+				if orec.Change == nil || len(orec.Change.History) != 1 {
+					t.Fatalf("v0.60.0 reads the change as %+v", orec.Change)
+				}
+				h := orec.Change.History[0]
+				if h.Unreadable || h.By.DispatchID != tc.by || !slices.Equal(v060Names(h.Added), []string{string(MergePR)}) {
+					t.Errorf("v0.60.0 reads the history entry as %+v, want merge-pr added by %s", h, tc.by)
+				}
+			}
+		})
+	}
+}
+
+// An entry with the dispatch source as well as a pass-on one is held on
+// both releases, through dispatch: a person added merge-pr in place to a
+// worker that already held it through the right. v0.60.0 reads it as this
+// build does, so it never holds more.
+func TestFrozenV060HoldsADispatchAndPassOnEntryAsThisBuildDoes(t *testing.T) {
+	for _, tc := range passedRecords(t)[:2] {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := tc.rec
+			// The person's change is judged live after the dispatcher lost
+			// the right, so the worker holds nothing and merge-pr is an
+			// addition: the dispatch source joins the passed one.
+			req := ChangeRequest{Add: []Authority{MergePR}, Held: []Authority{}}
+			if _, err := Apply(&rec, req, changeAt, personAtTerminal); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.Grant) != 1 || !slices.Contains(rec.Grant[0].Sources, SourceDispatch) || !slices.Contains(rec.Grant[0].Sources, tc.source) {
+				t.Fatalf("grant %v, want merge-pr from dispatch and %s", rec.Grant, tc.source)
+			}
+			b := marshalRecord(t, rec)
+			orec := v060Read(t, b)
+			p := passOnPolicy()
+			auto := Autonomous
+			for _, cap := range []*DispatcherCap{nil, tc.cap, {Level: &auto}, {Held: Authorities(), Level: &auto}} {
+				newer := HeldAuthorities(CurrentGrant(p, rec, cap))
+				var oc *v060.DispatcherCap
+				if cap != nil {
+					oc = &v060.DispatcherCap{Held: v060Authorities(cap.Held), Level: (*v060.Level)(cap.Level)}
+				}
+				older := v060Names(v060.HeldAuthorities(v060.CurrentGrant(v060Policy(p), orec, oc)))
+				// Under the carrier's cap v0.60.0, which caps by Held
+				// alone, is narrower; it is never wider.
+				if slices.Contains(older, string(MergePR)) && !slices.Contains(newer, MergePR) {
+					t.Errorf("under cap %+v v0.60.0 holds %v and this build %v", cap, older, newer)
+				}
+				if cap == nil && (!slices.Contains(older, string(MergePR)) || !slices.Contains(newer, MergePR)) {
+					t.Errorf("with no dispatcher v0.60.0 holds %v and this build %v, want merge-pr on both", older, newer)
+				}
+			}
+			if older := v060Names(v060.RecordedHeld(v060Policy(p), orec)); !slices.Equal(older, []string{string(MergePR)}) {
+				t.Errorf("v0.60.0 holds %v on the record alone, want merge-pr", older)
+			}
+			if newer := RecordedHeld(p, rec); !slices.Equal(newer, []Authority{MergePR}) {
+				t.Errorf("this build holds %v on the record alone, want merge-pr", newer)
+			}
+		})
 	}
 }

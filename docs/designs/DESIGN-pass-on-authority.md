@@ -24,7 +24,7 @@ decision: |
   A session asking for the right is refused with person-only.
 rationale: |
   A separate member leaves every held answer, the gate's included, on today's
-  code path, and v0.57.0 ignores it and keeps its bytes. Marking passed
+  code path, and v0.60.0 ignores it and keeps its bytes. Marking passed
   entries with sources older readers don't know is what makes the
   record-alone fallback and mixed-version hosts fail narrow at every level,
   which a member on the carrier alone can't. Reading the right from the root
@@ -77,7 +77,7 @@ right so that no existing reader counts it as held (R1, R26): the gate,
 `check`, `decide`, `niwa list --json` and the authority block keep answering
 for a carrier of `merge-pr` exactly as for a session without it, and only
 `show` and `check` add a statement (R19, R20). The latest release before this
-one, v0.57.0, must read the same bytes as valid, holding and passing nothing,
+one, v0.60.0, must read the same bytes as valid, holding and passing nothing,
 read a child as holding no more than this release does, and keep the bytes
 when it rewrites the record (R25). Every write goes through
 `RewriteAuthorityRecord` (R24).
@@ -105,10 +105,10 @@ review `niwa watch` stages (R22, R23). The record stays advisory (R28).
 ## Decision Drivers
 
 - **No existing reader may count the right as held.** `CurrentGrant`,
-  `RecordedHeld`, `HeldAuthorities`, the gate's binding and v0.57.0's frozen
+  `RecordedHeld`, `HeldAuthorities`, the gate's binding and v0.60.0's frozen
   copies of them must all leave it out. This rules out anything that puts the
   right into `grant` with a known source.
-- **Older niwa on the same host fails narrow.** A record shape v0.57.0 reads
+- **Older niwa on the same host fails narrow.** A record shape v0.60.0 reads
   as malformed refuses lookups and dispatches; one it reads as wider breaks
   the never-wider promise. The shape has to land between those: valid,
   narrower.
@@ -137,13 +137,13 @@ review `niwa watch` stages (R22, R23). The record stays advisory (R28).
 Resolved inline.
 
 The carrier's record needs to say which authorities it may pass on, in a form
-that v0.57.0 reads as valid, holding nothing and passing nothing, and that
+that v0.60.0 reads as valid, holding nothing and passing nothing, and that
 survives a rewrite by that release byte for byte. The child's record needs to
 say which of its grant entries came only through its dispatcher's right, so
 that the record-alone fallback and older readers can leave those entries out
 while this release holds them for as long as the dispatcher still passes them.
 
-v0.57.0's `parseV1` reads only the members it names and ignores the rest, and
+v0.60.0's `parseV1` reads only the members it names and ignores the rest, and
 `mergeMarshaled` in `internal/workspace/authority_rewrite.go` keeps every
 member the typed record doesn't own. A grant source must be `dispatch` or
 `<kind>:<name>` with both halves matching the 32-character name pattern; an
@@ -180,7 +180,7 @@ an ordinary `grant` entry whose only source is `pass-on:dispatcher`. A session
 further down, given an authority its dispatcher holds only through such an
 entry, gets the source `pass-on:lineage`. When the dispatcher holds the
 authority outright, the entry gets `dispatch` as today, and no `pass-on:`
-source. v0.57.0 doesn't know the `pass-on` kind, so it files either entry
+source. v0.60.0 doesn't know the `pass-on` kind, so it files either entry
 under `unknown_grant` and holds nothing from it, on the live walk and on its
 fallback alike. This release knows the kind and holds the entry only under
 the rules in Decision 2.
@@ -197,7 +197,7 @@ the rules in Decision 2.
   real grants included, and `RewriteAuthorityRecord` and restore refuse a
   newer-version record.
 - **A plain `dispatch` source on the child's entry**: rejected because
-  `RecordedHeld`, in this release and in v0.57.0, would keep holding the
+  `RecordedHeld`, in this release and in v0.60.0, would keep holding the
   authority whenever the walk can't reach the dispatcher, after the right was
   removed.
 
@@ -248,7 +248,7 @@ that can't see the carrier leaves it out:
 
 `CurrentGrant` keeps `dispatch`, root-share and role sources against
 `cap.Held` as today. With a nil cap a `pass-on:` source is never held, and
-`authority.RecordedHeld`, the fallback, never holds one. v0.57.0 knows neither
+`authority.RecordedHeld`, the fallback, never holds one. v0.60.0 knows neither
 name and holds neither. So removing the right reaches a grandchild on the live
 walk (its dispatcher stops holding the authority) and on the fallback (its
 entry is marked) alike. The child's own `passable` is empty unless a person
@@ -283,7 +283,7 @@ two grant-addition bounds, deliberately, to `childShare`.
   on, though both allow it.
 - **Mark only the carrier's direct children**: rejected because a grandchild
   given the authority under the never-wider rule would get a plain `dispatch`
-  source, which `RecordedHeld` and v0.57.0 keep after the right is removed.
+  source, which `RecordedHeld` and v0.60.0 keep after the right is removed.
 - **Refuse giving a passed authority onward**: rejected because the
   requirements let the child give what it holds under the never-wider rule.
 
@@ -431,7 +431,7 @@ every older niwa hold neither.
 The pieces cover each other's gaps. The separate member keeps the carrier's
 own held answer untouched, so the gate, `check` and `decide` need no change for
 the carrier. The sources below the carrier are what let the fallback and
-v0.57.0 fail narrow at every level, which the separate member alone
+v0.60.0 fail narrow at every level, which the separate member alone
 couldn't. Reading the right only
 from the root copy closes the instance-copy route to widening children, and
 the live re-cap means removing the right, or narrowing the ceiling or the
@@ -532,7 +532,7 @@ niwa authority change    │                │      held: unchanged path
   and the notice line naming the passable set.
 - **`internal/authority/rootshare.go`**: unchanged; a test pins that
   `RootRecord` writes no `pass_on`.
-- **`internal/authority/testdata/v0570/`**: a frozen copy of v0.57.0's record
+- **`internal/authority/testdata/v0600/`**: a frozen copy of v0.60.0's record
   reader, `CurrentGrant`, `RecordedHeld` and `MarshalJSON`, beside the
   existing `v0560`, for the compatibility tests.
 
@@ -621,7 +621,7 @@ its dispatchers, the fallback holds neither entry.
 
 The order follows what each phase needs to compile and what each leaves
 true. Types and the older-reader tests come first, because every later phase
-depends on the record shape staying safe for v0.57.0. The resolver comes
+depends on the record shape staying safe for v0.60.0. The resolver comes
 next, so that read-back has a live answer to print. Read-back lands before
 any command can give the right, so no build ever lets a person give a right
 that `show` and `check` can't report.
@@ -631,7 +631,7 @@ that `show` and `check` can't report.
 Add `pass_on`, both `pass-on:` sources, `DispatcherCap.PassOn` and
 `DispatcherCap.Derived`, the lenient reader, marshalling, `CurrentGrant`'s
 source rules, `RecordedHeld`'s exclusion and `DerivedAuthorities`. Freeze
-v0.57.0's reader under `internal/authority/testdata/v0570` and add
+v0.60.0's reader under `internal/authority/testdata/v0600` and add
 compatibility tests: the carrier record parses as valid, holding nothing; a
 `pass-on:dispatcher` or `pass-on:lineage` entry is held by neither the frozen
 `CurrentGrant` nor `RecordedHeld`; a rewrite keeps the member's bytes. Nothing
@@ -640,7 +640,7 @@ writes the member yet, so nothing user-visible changes.
 Deliverables:
 - `internal/authority/record.go`, `internal/authority/current.go`,
   `internal/authority/check.go` (cap fields and `CapByDispatcher`)
-- `internal/authority/testdata/v0570/`, `internal/authority/compat_test.go`
+- `internal/authority/testdata/v0600/`, `internal/authority/compat_test.go`
 
 ### Phase 2: Resolver
 
@@ -766,9 +766,9 @@ it already passed.
 
 ### Negative
 
-- On a host that also runs v0.57.0, a worker's passed authority doesn't work
+- On a host that also runs v0.60.0, a worker's passed authority doesn't work
   under the older binary: it reads the entry as unknown and holds nothing.
-- If v0.57.0 rewrites a worker's record, the passed entry moves to
+- If v0.60.0 rewrites a worker's record, the passed entry moves to
   `unknown_grant` and stays there, so the worker loses the authority for good
   even under this release.
 - `held` and `childShare` are two functions callers must pick between, and
