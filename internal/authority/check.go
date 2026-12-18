@@ -309,6 +309,11 @@ type CheckDoc struct {
 	// principal is the bound record's principal, which the authority block
 	// names. It isn't part of the document. Only CheckBound sets it.
 	principal *PrincipalDoc
+	// roles are the role names the bound record holds (HeldRoles).
+	roles []string
+	// withheld says the record's change withholds at least one authority,
+	// which takes the roles' commands away (RoleCommandRoles).
+	withheld bool
 }
 
 // CheckNotDispatched is the answer for a session that isn't its instance's
@@ -430,6 +435,11 @@ func CheckBound(binding Binding, rec Record, parent *CheckParent, perm LaunchPer
 		mcpText:              MCPServersText(rec),
 		dispatchLine:         rec.DispatchLine(),
 		principal:            rec.Principal,
+		roles:                append([]string{}, rec.Roles...),
+	}
+	if rec.Change != nil {
+		d.roles = append([]string{}, rec.Change.Roles...)
+		d.withheld = len(rec.Change.Withheld) > 0
 	}
 	if !rec.HoldsAllMCPServers() {
 		servers := append([]string{}, rec.MCPServers...)
@@ -509,6 +519,25 @@ func (d CheckDoc) Held() []Authority {
 		names[i] = g.Authority
 	}
 	return knownHeldNames(names)
+}
+
+// HeldRoles returns the role names a bound answer's launch record holds,
+// read from the change member when niwa authority change changed the
+// record, as CurrentGrant reads them. Any other answer holds none.
+func (d CheckDoc) HeldRoles() []string {
+	return append([]string{}, d.roles...)
+}
+
+// RoleCommandRoles returns the roles whose commands the session holds: its
+// held roles, or none once niwa authority change has withheld any
+// authority from it. The change command can't take a role away, so
+// withholding is the narrowing a person has, and a narrowed session keeps
+// no command a role would let past an ask rule.
+func (d CheckDoc) RoleCommandRoles() []string {
+	if d.withheld {
+		return nil
+	}
+	return d.HeldRoles()
 }
 
 // MarshalJSON writes the document indented, as `niwa authority show --json`

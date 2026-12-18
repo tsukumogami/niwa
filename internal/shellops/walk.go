@@ -94,6 +94,11 @@ type classifier struct {
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
 	declAssoc bool // assign is reading a declare -A argument
+	// firstCalls are the calls that can be a line's First command, one per
+	// reading of the line (firstCall); inFirst is set while walkCall is in
+	// one of them and no Command has been recorded for it yet.
+	firstCalls map[*syntax.CallExpr]bool
+	inFirst    bool
 	// xtrace: the line turns set -x on; heldPS4 the PS4 values assigned
 	// before it did (see setXtrace).
 	xtrace  bool
@@ -138,7 +143,7 @@ func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
 		Commands: dedupe(c.cmds, func(x Command) string {
-			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via
+			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
 		}),
 		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
@@ -650,6 +655,16 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
+		if depth == 0 && via == "" {
+			// The line itself, not text a command runs: its first call
+			// may be First.
+			if call := firstCall(f); call != nil {
+				if c.firstCalls == nil {
+					c.firstCalls = map[*syntax.CallExpr]bool{}
+				}
+				c.firstCalls[call] = true
+			}
+		}
 		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
@@ -2437,4 +2452,62 @@ func pickVia(outer, inner string) string {
 		return outer
 	}
 	return inner
+}
+
+// firstCall returns the call that runs first on a parsed line when nothing
+// can run before it: the leftmost call of the first statement, followed
+// through the left side of &&, || and a pipeline only. It returns nil when
+// that call has an assignment prefix or no words, when the first statement
+// or any statement on the way is a coprocess or carries a redirect whose
+// word or here-document expands (its substitution runs first), or when
+// the leftmost command is anything but a call (a loop, a group, a
+// subshell, an if, a function, time, an arithmetic command and the rest).
+func firstCall(f *syntax.File) *syntax.CallExpr {
+	if f == nil || len(f.Stmts) == 0 {
+		return nil
+	}
+	s := f.Stmts[0]
+	for {
+		if s == nil || s.Coprocess {
+			return nil
+		}
+		for _, r := range s.Redirs {
+			if !plainWord(r.Word) || !plainWord(r.Hdoc) {
+				return nil
+			}
+		}
+		switch cmd := s.Cmd.(type) {
+		case *syntax.CallExpr:
+			if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 {
+				return nil
+			}
+			return cmd
+		case *syntax.BinaryCmd:
+			s = cmd.X
+		default:
+			return nil
+		}
+	}
+}
+
+// plainWord reports whether w, when present, expands nothing: it is made
+// only of literal text, single-quoted text and double-quoted literal text.
+func plainWord(w *syntax.Word) bool {
+	if w == nil {
+		return true
+	}
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, q := range p.Parts {
+				if _, ok := q.(*syntax.Lit); !ok {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

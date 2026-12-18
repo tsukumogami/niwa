@@ -62,7 +62,7 @@ func TestValidateConfig_ReasonKeyStaysUnknownElsewhere(t *testing.T) {
 		"coordinator": map[string]any{"authorities": list("merge-pr"), "reasn": "x"},
 	}}, RawLayer{}, RawLayer{})
 	msg := ce.Error()
-	if !strings.Contains(msg, `[authority.roles.coordinator] key "reasn"`) || !strings.Contains(msg, "authorities, reason") {
+	if !strings.Contains(msg, `[authority.roles.coordinator] key "reasn"`) || !strings.Contains(msg, "authorities, commands, reason") {
 		t.Errorf("error %q does not name the misspelt key and the accepted keys", msg)
 	}
 	ce = configErr(t, RawLayer{Root: map[string]any{"reason": "x"}}, RawLayer{}, RawLayer{})
