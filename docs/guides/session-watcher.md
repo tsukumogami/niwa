@@ -1098,12 +1098,16 @@ before. A `workspace.toml` that can't be read may configure a mode command,
 so a removal can't tell the mode: it keeps the unit as below, with
 `answers-config-unreadable`.
 
-**A mode set by hand.** When niwa's own record says a person or an agent
-set the mode by hand (`niwa mode set`, origin `hand` in the request), the
-removal rule keeps to that record whatever the command answers, in either
+**A mode set by hand.** When niwa's own record says a person set the mode
+by hand (`niwa mode set`, origin `hand` and `set_by` `person` in the
+request), the removal rule keeps to that record whatever the command answers, in either
 direction, unless the answer's `basis` is `hand`: a later set by hand in the
 command's backend, which then wins. A hand-set `interactive` keeps the unit
-with its usual keep even when the command answers `auto`.
+with its usual keep even when the command answers `auto`. A person's set
+niwa recorded before it placed callers (shown as unverified) is treated the
+same. A set an agent made gets no such protection, whether its setter or its
+attribution says agent: an agent that switches itself to auto still reads
+interactive when the command says someone's there, so the answer stands.
 
 A pass that asks keeps the last answer in the session's kept state. `niwa sessions <target>` shows it, under `--json` as
 `mode.answered` (`answer`, `basis`, `holder`, `source` (the command), `at`,

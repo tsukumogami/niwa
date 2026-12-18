@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/attribution"
 )
 
 // A workspace's mode command answers for a session's mode in the one mode
@@ -176,14 +178,17 @@ func TestModeAnswerUnreadableRecordKeepsWithoutARealBasis(t *testing.T) {
 	}
 }
 
-// A mode niwa recorded as set by hand stands against an answer whose basis
-// isn't hand, in either direction: an auto answer from the record, or with
+// A mode a person set by hand (attributed to a person, or unverified) stands
+// against an answer whose basis isn't hand, in either direction: an auto answer from the record, or with
 // no-record, doesn't drop a hand-set interactive. An answer whose basis is
 // hand (a later hand set in the backend) wins.
 func TestModeAnswerNeverOverridesAHandSetRecord(t *testing.T) {
 	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
-	for _, by := range []string{"person", "agent"} {
-		hand := SessionMode{Value: "interactive", SetBy: by, SetAt: at.Add(-time.Hour)}
+	for by, who := range map[string]*attribution.Attribution{
+		"person":             {Kind: attribution.Person, Evidence: "controlling terminal"},
+		"person, unverified": nil,
+	} {
+		hand := SessionMode{Value: "interactive", SetBy: "person", SetAt: at.Add(-time.Hour), Attribution: who}
 		want := evaluateAt(answerUnit(t, hand, nil), at)
 		if want.Kind != Keep {
 			t.Fatalf("%s's interactive with no command: %s; want keep", by, want.Kind)
@@ -199,9 +204,30 @@ func TestModeAnswerNeverOverridesAHandSetRecord(t *testing.T) {
 		}
 		// The other direction: a hand-set auto isn't kept by an
 		// interactive answer whose basis isn't hand.
-		handAuto := SessionMode{Value: "auto", SetBy: by, SetAt: at.Add(-time.Hour)}
+		handAuto := SessionMode{Value: "auto", SetBy: "person", SetAt: at.Add(-time.Hour), Attribution: who}
 		if v := evaluateAt(answerUnit(t, handAuto, &ModeAnswer{Mode: "interactive", Basis: "record", Command: "c", At: at}), at); v.Kind != Reap {
 			t.Errorf("%s's auto, interactive basis record: %s %+v; want reap", by, v.Kind, v.Checks)
+		}
+	}
+}
+
+// A mode an agent set with niwa mode set gets no protection from the
+// command's answer: an agent that switched itself to auto still reads
+// interactive while the command's backend says someone's there. An
+// agent-set auto with an interactive answer, basis activity, keeps the unit,
+// whether the agent shows by its setter or only by its attribution.
+func TestModeAnswerOverridesAnAgentSetRecord(t *testing.T) {
+	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
+	agent := &attribution.Attribution{Kind: attribution.Agent, Session: "0b000000-0000-4000-8000-00000000000b", Evidence: "agent ancestor"}
+	for name, m := range map[string]SessionMode{
+		"set_by agent":           {Value: "auto", SetBy: "agent", SetAt: at.Add(-time.Hour), Attribution: agent},
+		"attributed to an agent": {Value: "auto", SetBy: "person", SetAt: at.Add(-time.Hour), Attribution: agent},
+	} {
+		if v := evaluateAt(answerUnit(t, m, nil), at); v.Kind != Reap {
+			t.Fatalf("%s: auto with no command: %s; want reap", name, v.Kind)
+		}
+		if v := evaluateAt(answerUnit(t, m, &ModeAnswer{Mode: "interactive", Basis: "activity", Command: "c", At: at}), at); v.Kind != Keep {
+			t.Errorf("%s: auto, interactive basis activity: %s %+v; want keep", name, v.Kind, v.Checks)
 		}
 	}
 }
