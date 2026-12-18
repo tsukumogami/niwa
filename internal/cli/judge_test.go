@@ -16,6 +16,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 func checksNamed(v removal.Verdict, name removal.CheckName) []removal.Check {
@@ -483,6 +484,11 @@ func TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures(t *testing.T) {
 			passGit(t, f.clone, "stash", "push", "-q")
 		}, "stash"},
 		{"unpushed branch", func(t *testing.T, f passFixture) { f.commitUnpushed(t, "never-pushed") }, "never-pushed"},
+		{"linked worktree", func(t *testing.T, f passFixture) {
+			passGit(t, f.clone, "commit", "-q", "--allow-empty", "-m", "base")
+			passGit(t, f.clone, "worktree", "add", "-q", "-b", "side", filepath.Join(f.inst, "tools", "app-side"))
+			writeTestFile(t, filepath.Join(f.inst, "tools", "app-side", "side.txt"), "x\n")
+		}, "side.txt"},
 		{"clean", func(t *testing.T, f passFixture) {}, ""},
 	}
 	for _, fx := range fixtures {
@@ -554,5 +560,31 @@ func TestIgnoredFilesSettingThatMatchesNothingChangesNothing(t *testing.T) {
 	setDestroyFlags(t, false, false, "")
 	if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
 		t.Fatalf("unforced destroy refused with nothing ignored present: %v\n%s", err, stderr.String())
+	}
+}
+
+// A loss about a branch's forge state is a forge item, any other loss a scan
+// item, and one the scan couldn't verify is could-not-check.
+func TestQuestionItemsClassifyForgeAndScanLosses(t *testing.T) {
+	scan := workspace.InstanceScan{Repos: []workspace.RepoScan{{Name: "app", Losses: []workspace.Loss{
+		{Kind: workspace.LossUnlanded, Detail: "branch a: its pull request closed without landing"},
+		{Kind: workspace.LossUnverified, Detail: "branch b: the forge didn't answer"},
+		{Kind: workspace.LossUntracked, Detail: "1 untracked file"},
+	}}}}
+	items := newHandRefusal("inst", scan, removal.Verdict{}).questionItems()
+	var forge, scanItems, couldNot int
+	for _, c := range items {
+		switch c.Name {
+		case removal.CheckForge:
+			forge++
+		case removal.CheckScan:
+			scanItems++
+		}
+		if !c.Held() {
+			couldNot++
+		}
+	}
+	if forge != 2 || scanItems != 1 || couldNot != 1 {
+		t.Fatalf("items %s: forge %d scan %d could-not-check %d; want 2, 1, 1", describeItems(items), forge, scanItems, couldNot)
 	}
 }
