@@ -1634,6 +1634,7 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		DispatchRole:    dispatchRole,
 		Attribution:     launchRecordAttribution(workspaceRoot),
 	}
+	launchRecord.RecordParentDispatch = launchRecordParentDispatch(workspaceRoot, dispatchID, launchRecord.Attribution)
 	// The record keeps each directory as the caller wrote it, and the PATH
 	// the worker would have had without them, so a resume can rebuild and
 	// check the composed PATH exactly. Its plugin directories are the merged

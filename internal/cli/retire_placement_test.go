@@ -155,15 +155,21 @@ func TestRetire_APersonsKeptUnitNamesThePerson(t *testing.T) {
 }
 
 // A link the dispatcher only claimed grants nothing: the worker isn't in the
-// coordinator's subtree, so the coordinator is refused.
+// coordinator's subtree, so the coordinator is refused. The worker has no
+// verified dispatcher, and the coordinator may be the session that
+// dispatched it, so the refusal sends it to a person and never names "the
+// session that dispatched it" as who runs the command.
 func TestRetire_AnAgentOutsideTheSubtreeIsRefused(t *testing.T) {
 	for _, source := range []string{linksource.Handed, linksource.Mapped, linksource.Unverified} {
 		t.Run(source, func(t *testing.T) {
 			f := newRetireFixture(t, true)
 			f.asCoordinator(t, source)
 			doc, _ := f.refusal(t, "test-ws-pass")
-			if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, "the session that dispatched it, or a person, runs niwa retire test-ws-pass") {
-				t.Fatalf("refusal %+v; want session-context naming who runs niwa retire", doc)
+			if doc.Reason != clidoc.ReasonSessionContext || !strings.Contains(doc.Detail, outsideSubtreeNoDispatcher+" niwa retire test-ws-pass") {
+				t.Fatalf("refusal %+v; want session-context sending niwa retire to a person", doc)
+			}
+			if strings.Contains(doc.Detail, "the session that dispatched it") {
+				t.Fatalf("refusal %q names the session that dispatched it, which may be the caller", doc.Detail)
 			}
 			f.unmarked(t)
 		})

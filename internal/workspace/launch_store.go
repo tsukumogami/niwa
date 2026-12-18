@@ -86,7 +86,17 @@ type LaunchRecord struct {
 	// on a record written before niwa placed callers, and omitempty keeps
 	// such a record byte-identical.
 	Attribution *attribution.Attribution `json:"attribution,omitempty"`
-	WrittenAt   time.Time                `json:"written_at"`
+	// RecordParentDispatch is the dispatch id of the session that ran the
+	// dispatch, when niwa placed that caller by its Claude Code session
+	// record: a manager dispatched before caller keys, which carries no key
+	// and so leaves the lineage entry's parent links stripped or none. It is
+	// "" for every other caller. The dispatch subtree follows it only for a
+	// worker whose lineage entry names no other parent, and only to a
+	// session whose mapping holds no caller key hash (see
+	// callerplace.ReadLinks). omitempty keeps records without one
+	// byte-identical.
+	RecordParentDispatch string    `json:"record_parent_dispatch,omitempty"`
+	WrittenAt            time.Time `json:"written_at"`
 }
 
 // LaunchEnvironment is the PATH and plugin directories niwa dispatch launched
@@ -162,6 +172,9 @@ func WriteLaunchRecord(root string, rec LaunchRecord) error {
 		if err := a.Check(ValidSessionID); err != nil {
 			return fmt.Errorf("launch record: %w", err)
 		}
+	}
+	if err := checkRecordParentDispatch(rec); err != nil {
+		return err
 	}
 	rec.Schema = LaunchRecordSchema
 	if rec.WrittenAt.IsZero() {
@@ -398,7 +411,26 @@ func decodeLaunchRecord(f io.Reader, dispatchID string) (LaunchRecord, error) {
 			return LaunchRecord{}, fmt.Errorf("launch record: %w", err)
 		}
 	}
+	if err := checkRecordParentDispatch(rec); err != nil {
+		return LaunchRecord{}, err
+	}
 	return rec, nil
+}
+
+// checkRecordParentDispatch refuses a record whose RecordParentDispatch is
+// set but isn't a dispatch id, or names the record's own dispatch.
+func checkRecordParentDispatch(rec LaunchRecord) error {
+	p := rec.RecordParentDispatch
+	if p == "" {
+		return nil
+	}
+	if !authority.ValidDispatchID(p) {
+		return errors.New("launch record: record_parent_dispatch is not a dispatch id")
+	}
+	if p == rec.DispatchID {
+		return errors.New("launch record: record_parent_dispatch names the record's own dispatch")
+	}
+	return nil
 }
 
 // LaunchRecordEntry is one file in the launch store as ListLaunchRecords

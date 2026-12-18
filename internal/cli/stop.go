@@ -152,14 +152,35 @@ func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target s
 	case !place.Identified():
 		return refuse(clidoc.ReasonUnboundSession, "this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so a person runs niwa %s; %s", place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, run, undone)
 	}
-	subtree, err := callerplace.Subtree(c.WorkspaceRoot, place.Session)
+	links, err := callerplace.ReadLinks(c.WorkspaceRoot)
 	if err != nil {
-		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: %v; %s", place.Session, err, undone)
+		return refuse(retaskStateUnknown, "the dispatch subtree of session %s, which runs this, can't be read: the session mappings can't be read (%v); %s", place.Session, err, undone)
 	}
-	if !subtree[c.SessionID] {
-		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; the session that dispatched it, or a person, runs niwa %s; %s", place.Session, run, undone)
+	if !links.Subtree(place.Session)[c.SessionID] {
+		return refuse(clidoc.ReasonSessionContext, "the session isn't in the dispatch subtree of session %s, which runs this; %s niwa %s; %s", place.Session, outsideSubtreeRoute(links, c.SessionID), run, undone)
 	}
 	return nil
+}
+
+// outsideSubtreeNoDispatcher is outsideSubtreeRoute for a session no
+// followed link places under a dispatcher.
+const outsideSubtreeNoDispatcher = "niwa holds no verified record of which session dispatched it, and it never matches a dispatcher by process id, since a process id can be reused; so no session can show it may act on it, and a person runs"
+
+// outsideSubtreeRoute says who runs a command on session, outside the
+// caller's subtree, in place of the caller; the text goes before "niwa
+// <command>". A session a followed link places under a dispatcher is in that
+// dispatcher's subtree, and the caller is neither it nor above it, so that
+// session or a person runs it. A session with no such link has no
+// dispatcher niwa can name: a manager with no caller key dispatched it before
+// niwa recorded such a dispatcher, its only link is one the dispatcher
+// claimed, or no dispatch started it. The caller may then be the session
+// that dispatched it, so the text must not send it back to itself: only a
+// person runs the command.
+func outsideSubtreeRoute(links callerplace.Links, session string) string {
+	if links.HasDispatcher(session) {
+		return "the session that dispatched it, or a person, runs"
+	}
+	return outsideSubtreeNoDispatcher
 }
 
 // stopOutcome is what a stop did.

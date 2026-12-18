@@ -338,3 +338,224 @@ func TestStopAKeyedManagerStopsItsSubtree(t *testing.T) {
 		t.Fatalf("claude stop ran %v; want one stop", f.stops)
 	}
 }
+
+// seedUnlinkedWorker gives s, already seeded, the lineage entry niwa dispatch
+// writes when a manager with no caller key dispatches it from the workspace
+// root: no key identified the manager, so neither parent link has an id.
+func seedUnlinkedWorker(t *testing.T, root string, s tgtSession) {
+	t.Helper()
+	if err := workspace.CreateLineageEntry(root, lineage.Entry{
+		DispatchID:     s.dispatchID,
+		Instance:       s.instanceName,
+		Agent:          "claude",
+		Origin:         lineage.OriginDispatch,
+		WrittenAt:      "2026-12-16T12:00:00Z",
+		SessionID:      s.sessionID,
+		ParentSession:  lineage.Link{Source: linksource.None},
+		ParentDispatch: lineage.Link{Source: linksource.None},
+		Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustNone},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unlinkedLineageFixture is stopLineageFixture with tgtAlpha's lineage entry
+// written as a keyless manager's dispatch from the workspace root writes it.
+func unlinkedLineageFixture(t *testing.T) *stopFixture {
+	t.Helper()
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedUnlinkedWorker(t, f.root, tgtAlpha)
+	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	return f
+}
+
+// A worker whose records don't say which session dispatched it is in no
+// session's subtree. The manager that ran the dispatch is refused, and the
+// refusal must not send it to "the session that dispatched it", which may be
+// the session refused: only a person can stop it.
+func TestStopAWorkerWithNoRecordedDispatcherGoesToAPerson(t *testing.T) {
+	f := unlinkedLineageFixture(t)
+	asKeylessClaude(t, lineageManagerA)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if strings.Contains(wr.Detail, "the session that dispatched it") {
+		t.Errorf("refusal names the session that dispatched it, which may be the caller: %s", wr.Detail)
+	}
+	if !strings.Contains(wr.Detail, "a person runs niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
+	}
+}
+
+// seedRecordLinkedWorker is seedUnlinkedWorker plus the launch record niwa
+// dispatch writes when it placed that keyless manager by its Claude Code
+// session record: one that names the manager's dispatch. An empty
+// recordParent writes the launch record a dispatch before that link did.
+func seedRecordLinkedWorker(t *testing.T, root string, s tgtSession, recordParent string) {
+	t.Helper()
+	seedUnlinkedWorker(t, root, s)
+	rec := workspace.LaunchRecord{
+		DispatchID:   s.dispatchID,
+		SessionID:    s.sessionID,
+		Agent:        string(agent.AgentClaude),
+		InstanceName: s.instanceName,
+		Attribution:  &attribution.Attribution{Kind: attribution.Agent, Evidence: "process 4211 is claude"},
+		WrittenAt:    time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC),
+	}
+	if recordParent != "" {
+		rec.Attribution = &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: callerplace.EvidenceSessionRecordPrefix + "4211"}
+		rec.RecordParentDispatch = recordParent
+	}
+	if err := workspace.WriteLaunchRecord(root, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// recordLineageFixture is stopLineageFixture with tgtAlpha's lineage entry
+// written as a keyless manager's dispatch from the workspace root writes it,
+// and its launch record naming recordParent.
+func recordLineageFixture(t *testing.T, recordParent string) *stopFixture {
+	t.Helper()
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedRecordLinkedWorker(t, f.root, tgtAlpha, recordParent)
+	stopPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
+	return f
+}
+
+// A manager with no caller key that dispatched a worker from the workspace
+// root stops it: the worker's lineage entry names no parent, and its launch
+// record names the manager's dispatch.
+func TestStopAKeylessManagerStopsAWorkerItDispatchedFromTheRoot(t *testing.T) {
+	f := recordLineageFixture(t, lineageManagerADispatch)
+	asKeylessClaude(t, lineageManagerA)
+	if out, err := f.run(t, "--json", tgtAlpha.sessionID); err != nil {
+		t.Fatalf("manager A couldn't stop the worker it dispatched: %v\n%s", err, out)
+	}
+	if len(f.stops) != 1 {
+		t.Fatalf("claude stop ran %v; want one stop", f.stops)
+	}
+}
+
+// Another manager with no caller key is still refused that worker, and the
+// refusal sends it to the session that dispatched it, which niwa knows.
+func TestStopAKeylessManagerIsRefusedAWorkerAnotherDispatchedFromTheRoot(t *testing.T) {
+	f := recordLineageFixture(t, lineageManagerADispatch)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, "")
+	asKeylessClaude(t, lineageManagerB)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, lineageManagerB) || !strings.Contains(wr.Detail, "the session that dispatched it, or a person, runs niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't name manager %s and who runs the stop", wr.Detail, lineageManagerB)
+	}
+}
+
+// A keyed manager is refused it too: a record links only to the keyless
+// manager it names.
+func TestStopAKeyedManagerIsRefusedAKeylessManagersRootWorker(t *testing.T) {
+	f := recordLineageFixture(t, lineageManagerADispatch)
+	seedLineageManager(t, f.root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	withoutAgentVariables(t)
+	t.Setenv(config.CallerKeyEnv, lineageManagerBKey)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+}
+
+// A worker dispatched before niwa kept the link has a launch record that
+// names no dispatcher, and is refused to its manager as the red test's
+// worker with no launch record is.
+func TestStopAWorkerWhoseLaunchRecordNamesNoDispatcherGoesToAPerson(t *testing.T) {
+	f := recordLineageFixture(t, "")
+	asKeylessClaude(t, lineageManagerA)
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
+	}
+}
+
+// A worker dispatched before niwa kept record_parent_dispatch goes to a
+// person even when its launch record places the dispatch on the manager's
+// Claude Code session record and that record's process id is the manager's
+// live one: a process id can be reused, so a match on it proves nothing.
+func TestStopAPreFixWorkerIsNotAcceptedOnAProcessIDMatch(t *testing.T) {
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedUnlinkedWorker(t, f.root, tgtAlpha)
+	if err := workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{
+		DispatchID:   tgtAlpha.dispatchID,
+		SessionID:    tgtAlpha.sessionID,
+		Agent:        string(agent.AgentClaude),
+		InstanceName: tgtAlpha.instanceName,
+		Attribution:  &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: callerplace.EvidenceSessionRecordPrefix + "4211"},
+		WrittenAt:    time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopPlace = func(root string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: callerplace.EvidenceSessionRecordPrefix + "4211"}
+	}
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
+	}
+	if !strings.Contains(wr.Detail, "never matches a dispatcher by process id") {
+		t.Errorf("refusal %q doesn't say a process id match isn't trusted", wr.Detail)
+	}
+	if strings.Contains(wr.Detail, "the session that dispatched it") {
+		t.Errorf("refusal %q names the refused session as its dispatcher", wr.Detail)
+	}
+}
+
+// Dispatch keeps the dispatching manager's dispatch in the launch record
+// when it placed a keyless manager by its Claude Code session record, and
+// keeps nothing for any other caller.
+func TestLaunchRecordParentDispatch(t *testing.T) {
+	root := t.TempDir()
+	seedLineageManager(t, root, lineageManagerA, lineageManagerADispatch, "")
+	seedLineageManager(t, root, lineageManagerB, lineageManagerBDispatch, callerplace.KeyHash(lineageManagerBKey))
+	const self = "a9a9a9a9-a9a9-4a9a-8a9a-a9a9a9a9a9a9"
+	byRecord := callerplace.EvidenceSessionRecordPrefix + "4211"
+	for _, tc := range []struct {
+		name string
+		self string
+		a    *attribution.Attribution
+		want string
+	}{
+		{"keyless manager placed by its record", self, &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: byRecord}, lineageManagerADispatch},
+		{"keyed manager", self, &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerB, Evidence: byRecord}, ""},
+		{"placed by caller key", self, &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: callerplace.EvidenceCallerKey}, ""},
+		{"session with no mapping", self, &attribution.Attribution{Kind: attribution.Agent, Session: "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a0", Evidence: byRecord}, ""},
+		{"the worker's own dispatch", lineageManagerADispatch, &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: byRecord}, ""},
+		{"a person", self, &attribution.Attribution{Kind: attribution.Person, Evidence: callerplace.EvidenceTerminalNoAgent}, ""},
+		{"no attribution", self, nil, ""},
+	} {
+		if got := launchRecordParentDispatch(root, tc.self, tc.a); got != tc.want {
+			t.Errorf("%s: parent dispatch = %q; want %q", tc.name, got, tc.want)
+		}
+	}
+
+	// End to end through the placement dispatch makes: a keyless manager's
+	// Claude Code session record places it.
+	asKeylessClaude(t, lineageManagerA)
+	a := launchRecordAttribution(root)
+	if a == nil || a.Session != lineageManagerA {
+		t.Fatalf("attribution = %+v; want manager A placed by its session record", a)
+	}
+	if got := launchRecordParentDispatch(root, self, a); got != lineageManagerADispatch {
+		t.Errorf("parent dispatch = %q; want manager A's %q", got, lineageManagerADispatch)
+	}
+}
