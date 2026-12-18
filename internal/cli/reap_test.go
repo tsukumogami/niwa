@@ -83,10 +83,10 @@ func writeJobEntry(t *testing.T, jobsDir, sessionID string) {
 // was asked to destroy, without touching the filesystem. It restores the
 // original on cleanup and returns a pointer to the recorded slice.
 //
-// The reap removes an instance through its tombstone rather than through
-// destroyInstanceFunc, so the stub stands in for that removal too: it
-// records the instance's own path and renames the tombstone back, leaving
-// the filesystem as a destroy that did nothing would.
+// The reap removes an instance in place through the destroy plan rather than
+// through destroyInstanceFunc, so the stub stands in for that removal too: it
+// records the instance's own path and removes nothing, leaving the filesystem
+// as a destroy that did nothing would.
 func stubDestroyAll(t *testing.T) *[]string {
 	t.Helper()
 	var destroyed []string
@@ -95,15 +95,14 @@ func stubDestroyAll(t *testing.T) *[]string {
 		destroyed = append(destroyed, path)
 		return nil
 	}
-	prevTomb := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, tomb string) error {
+	prevTomb := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		destroyed = append(destroyed, p.Dir())
-		_, err := workspace.UntombstoneInstance(p.Root(), tomb)
-		return err
+		return nil
 	}
 	t.Cleanup(func() {
 		destroyInstanceFunc = prev
-		removeTombstoneFunc = prevTomb
+		removeInstanceFunc = prevTomb
 	})
 	stubProcessListing(t)
 	return &destroyed

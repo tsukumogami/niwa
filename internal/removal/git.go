@@ -1198,8 +1198,8 @@ func tipSet(refs []lsRef) map[string]bool {
 }
 
 // cachedLsRemote returns the pass's answer for url, made once per URL per
-// pass by call and shared by every evaluation in the pass, the tombstone
-// re-check's included.
+// pass by call and shared by every evaluation in the pass, the check after
+// the flip's included.
 func (e *Env) cachedLsRemote(ctx context.Context, url string, call func() ([]lsRef, error)) lsRemoteResult {
 	e.mu.Lock()
 	if res, ok := e.lsRemote[url]; ok {

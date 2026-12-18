@@ -105,7 +105,7 @@ func TestMarkBeingMade(t *testing.T) {
 		"free":     workspace.ListStateHalfMade,
 		"held":     workspace.ListStateBeingMade,
 		"ready":    "",
-		"removing": "",
+		"removing": workspace.ListStateHalfRemoved,
 	}
 	for _, r := range records {
 		if r.State != want[r.Name] {

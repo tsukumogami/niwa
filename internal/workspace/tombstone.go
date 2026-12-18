@@ -12,12 +12,15 @@ import (
 	"strings"
 )
 
-// The tombstone is an instance's last name before it is deleted. A pass
-// that has checked an instance renames it to a tombstone in the same
-// directory, checks it again there, and only then removes it, so a writer
-// that arrives after the last check finds no path to write to: a path
-// opened under the old name gets "no such file". A difference found on the
-// tombstone renames it back.
+// The tombstone is a name an older niwa gave an instance before deleting it:
+// its reap pass renamed a checked instance to a tombstone in the same
+// directory, checked it again there, and removed it, renaming it back on a
+// difference. The reap pass no longer renames; it flips the instance's
+// marker to removing and removes in place. What stays here is the recovery
+// of a tombstone an older niwa's interrupted pass left (ListTombstones,
+// ParseTombstoneName, UntombstoneInstance), and TombstoneInstance, which
+// builds such a leftover for the tests of that recovery. They stay so a
+// leftover from an older niwa still recovers.
 //
 // A tombstone is <root>/.niwa-tombstone-<instance>-<8 hex>. The name starts
 // with ".niwa-", which EnumerateInstances skips, so a tombstone is never

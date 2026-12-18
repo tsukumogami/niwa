@@ -550,7 +550,23 @@ func vetDestroySessions(ctx context.Context, cc *claudeCalls, workspaceRoot stri
 // no-follow walk, so a session is never removed ahead of a worktree removal
 // that could still stop the destroy.
 func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string) {
-	removeOwningSessionsListed(context.Background(), reporter, workspaceRoot, instanceDirs, listClaudeSessionsFunc, false)
+	_, settle := removeOwningSessionsListed(context.Background(), reporter, workspaceRoot, instanceDirs, listClaudeSessionsFunc, false)
+	settleRemovedSessions(workspaceRoot, reporter.Writer(), settle)
+}
+
+// settleRemovedSessions runs the workspace's on-reap command for each session
+// whose agent entry is gone and then settles its record: the record is
+// deleted once the command succeeds, and a failed command keeps it for the
+// next reap. It runs after the instance's directory is removed, on every
+// route, so a command that looks at the instance's path sees it gone.
+func settleRemovedSessions(workspaceRoot string, out io.Writer, mappings []workspace.SessionMapping) {
+	if len(mappings) == 0 {
+		return
+	}
+	onReap := newOnReapStep(workspaceRoot, out)
+	for _, m := range mappings {
+		onReap.settle(m)
+	}
 }
 
 // removeOwningSessionsListed is removeOwningSessions reading the sessions
@@ -559,22 +575,26 @@ func removeOwningSessions(reporter *workspace.Reporter, workspaceRoot string, in
 // it runs with; a failure, the job-directory vet's included, is reported
 // with its reason scrubbed and keeps the session and its mapping.
 //
+// The on-reap command and the record's deletion are not run here: the sessions
+// whose agent entry is gone are returned in settle, and the caller runs
+// settleRemovedSessions once the instance directory is gone.
+//
 // rootGoes says the workspace root is meant to go after this step (niwa
 // destroy --workspace), which would take the kept mappings and the on-reap
 // configuration with it. Whether it does go is known only once the root's
 // removal has run, so for a running session kept here nothing is said about
 // its on-reap command: its id is returned instead, and the caller tells
 // each one with reportKeptOnReap once it knows.
-func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list claudeSessionLister, rootGoes bool) (keptRunning []string) {
+func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporter, workspaceRoot string, instanceDirs []string, list claudeSessionLister, rootGoes bool) (keptRunning []string, settle []workspace.SessionMapping) {
 	owners := owningClaudeMappings(reporter, workspaceRoot, instanceDirs)
 	if len(owners) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	rows, err := list(ctx)
 	if err != nil {
 		reporter.Warn("could not check the Claude sessions these instances own (%v); left them in place", err)
-		return nil
+		return nil, nil
 	}
 	byID := make(map[string]claudeSessionRow, len(rows))
 	for _, r := range rows {
@@ -592,7 +612,7 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 		row, listed := byID[m.SessionID]
 		if !listed {
 			// Already deleted from the agents view; only the mapping is left.
-			onReap.settle(m)
+			settle = append(settle, m)
 			continue
 		}
 		// The id comes from another program's output and becomes an argv
@@ -622,9 +642,9 @@ func removeOwningSessionsListed(ctx context.Context, reporter *workspace.Reporte
 			continue
 		}
 		reporter.Log("removed Claude session %s; its transcript is kept: niwa resume %s", row.ID, m.SessionID)
-		onReap.settle(m)
+		settle = append(settle, m)
 	}
-	return keptRunning
+	return keptRunning, settle
 }
 
 // reportKeptOnReap tells when the on-reap command runs for a running session

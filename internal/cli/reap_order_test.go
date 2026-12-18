@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/removal"
-	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The order of a reap's last steps: no on-reap command runs until every keep
@@ -45,33 +45,27 @@ func assertNoSessionStep(t *testing.T, fake *fakeClaudeSessions, log string) {
 	}
 }
 
-// A unit kept at the tombstone lock or at the tombstone check, both after
-// the destroy is prepared, has had no session removed and no on-reap run.
+// A unit kept at the flip or at the check after it, both after the destroy is
+// prepared, has had no session removed and no on-reap run, and its marker
+// reads ready again.
 func TestPassOrder_ALaterKeepRemovesNoSessionAndRunsNoOnReap(t *testing.T) {
-	t.Run("tombstone lock held", func(t *testing.T) {
-		f, home, fake, log := laterKeepFixture(t)
-		release, err := workspace.TryFileLock(workspace.TombstoneLockPath(home, f.root), lockTestHolder)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(release)
-		keptAtActing(t, f, "the tombstone lock is held")
+	t.Run("flip refused", func(t *testing.T) {
+		f, _, fake, log := laterKeepFixture(t)
+		prev := markRemovingFunc
+		markRemovingFunc = func(string) (string, error) { return "", errors.New("the marker can't be written") }
+		t.Cleanup(func() { markRemovingFunc = prev })
+		keptAtActing(t, f, "its marker couldn't be written")
 		assertNoSessionStep(t, fake, log)
 	})
-	t.Run("tombstone check", func(t *testing.T) {
+	t.Run("check after the flip", func(t *testing.T) {
 		f, _, fake, log := laterKeepFixture(t)
-		// A file written once the pass takes the tombstone lock, after the
-		// re-read and the worktree step: the check on the tombstone finds it.
-		prev := tryTombstoneLockFunc
-		tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-			if shared {
-				if err := os.WriteFile(filepath.Join(f.clone, "late.txt"), []byte("late\n"), 0o644); err != nil {
-					t.Error(err)
-				}
+		// A file written right before the flip, after the re-read and the
+		// worktree step: the check after the flip finds it.
+		atFlip(t, func() {
+			if err := os.WriteFile(filepath.Join(f.clone, "late.txt"), []byte("late\n"), 0o644); err != nil {
+				t.Error(err)
 			}
-			return prev(root, shared)
-		}
-		t.Cleanup(func() { tryTombstoneLockFunc = prev })
+		})
 		keptAtActing(t, f, "changed during the pass: tools/app/late.txt")
 		assertNoSessionStep(t, fake, log)
 	})
