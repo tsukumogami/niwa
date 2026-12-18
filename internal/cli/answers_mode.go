@@ -204,12 +204,15 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 	if !c.FinalSay || d == nil {
 		return out, v
 	}
-	if out.Mode == observe.ModeAuto && len(a.Since) == 0 {
+	// since is read on an auto answer only: nothing else needs it, so an
+	// interactive answer that gives a malformed one isn't refused for it.
+	givesSince := len(a.Since) > 0 && string(a.Since) != "null"
+	if out.Mode == observe.ModeAuto && !givesSince {
 		out.Fail, out.Detail = observe.WhyAnswerUnreadable, "an auto answer gives no since, which a mode command with final_say must"
 		return out, v
 	}
 	var since time.Time
-	if len(a.Since) > 0 {
+	if out.Mode == observe.ModeAuto {
 		var s string
 		err := json.Unmarshal(a.Since, &s)
 		at, perr := time.Parse(time.RFC3339, s)
@@ -229,6 +232,11 @@ func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, now time.T
 		// niwa's own record decides an auto mode: its time starts the
 		// wait. A time that won't parse leaves the wait unknown, so niwa
 		// can't tell rather than count from nothing.
+		// A launch record written without a time (an older dispatch's)
+		// gives none: the wait counts from the dialog's first sighting.
+		if fact.SetAt == "" {
+			break
+		}
 		at, err := time.Parse(time.RFC3339, fact.SetAt)
 		if err != nil {
 			out.Fail, out.Detail = observe.WhyModeUnreadable, "niwa's mode record holds a set time that doesn't parse, so the dialog wait can't be counted"

@@ -1128,10 +1128,14 @@ table, as without `final_say`. `final_say` is refused on any other table.
 
 Under `final_say` an `auto` answer must give `since`, the RFC 3339 time the
 session last turned auto (a time in the future reads as now); an `auto`
-without it is unreadable.. The 10-minute dialog wait counts from the later of
+without it is unreadable. `since` is read on `auto` only; another answer's is
+ignored. The 10-minute dialog wait counts from the later of
 the pass that first saw the dialog and that time, so a dialog that stood
 through a lease isn't moved the moment the lease lapses. Where niwa's own
-record decides an auto mode, the record's `set_at` is the time.. The session's
+record decides an auto mode, the record's `set_at` is the time. A launch
+record written without one (an older dispatch's) gives no time, and the wait
+counts from the dialog alone; a `set_at` that doesn't parse is a can't tell,
+`mode-unreadable`. The session's
 kept state holds it as `auto_since`, and an act's re-check that reads a later
 one refuses with `mode-changed`.
 

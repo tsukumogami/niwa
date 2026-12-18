@@ -553,3 +553,31 @@ func TestModeAnswerFinalSayUnparseableSetAtCantTell(t *testing.T) {
 		t.Errorf("kept state %+v, want nothing acted and no auto_since", st)
 	}
 }
+
+// Under final_say since is read on an auto answer only: an interactive
+// answer with a malformed since still leaves the session as interactive.
+func TestModeAnswerFinalSayIgnoresSinceOnInteractive(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "interactive")
+	for _, extra := range []string{`,"since":"tuesday"`, `,"since":42`} {
+		f.setExtra(t, "mode", extra)
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "mode_source": "workspace"})
+	}
+}
+
+// Under final_say, where niwa's own auto record decides and it's a launch
+// record written without a time (an older dispatch's), the dialog wait
+// counts from the dialog's first sighting alone.
+func TestModeAnswerFinalSayEmptySetAtCountsFromFirstSeen(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "own-record")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByDispatch})
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "mode_source": "niwa"})
+	if st := f.state(t); !st.AutoSince.IsZero() {
+		t.Errorf("auto_since %v, want none", st.AutoSince)
+	}
+}
