@@ -59,23 +59,31 @@ developer.
 The developer finds a drafted review, reads it, edits what they disagree
 with, picks the verdict and approves. One review appears on the pull
 request with exactly that body, those line comments and that verdict,
-under their own account. If anything moved after they read it, nothing is
+under their own account. If the text changed after they read it, or the
+pull request moved before the last check just ahead of sending, nothing is
 posted, and they're told what moved.
 
 Three properties make that the outcome worth building:
 
 **Approval means this text, on this commit.** What the developer approved
-is what lands, and a push after they read the draft stops the post rather
-than attaching their review to code they didn't see.
+is what lands, pinned to the commit they read. A push after they read the
+draft stops the post when it lands before niwa's final head check; a push
+in the few seconds between that check and the post can't be caught, and
+the review then stays attached to the commit they read, with GitHub
+marking any touched line comment as outdated.
 
-**Only a person approves.** An agent session running the same command,
-contained or not, is refused. The record says honestly how strong that
-check is.
+**Only a person approves.** An agent session running the same command the
+ordinary way, contained or not, is refused. That check is a filter, not a
+proof: an uncontained agent that deliberately detaches from its own
+process tree can pass it, and the record says how strong the check was.
 
 **The post is accountable afterwards.** The developer can read, from bunki
 or a command, who posted a review, when, and what was sent.
 
 ## User Journeys
+
+The work is accepted on these six journeys, each run as a check. The
+technical design maps each one to the decision that meets it.
 
 ### The approve-and-post from bunki
 
@@ -93,16 +101,22 @@ confirmation, and posts. The checks are the same as bunki's.
 
 ### The moved pull request
 
-The author pushes a fix after the draft was written. The developer approves
+The author pushes a fix after the draft was read. The developer approves
 the old draft without noticing. The post is refused, naming the new commit,
 and nothing appears on the pull request. The developer re-stages the review
 against the new head.
 
-### The agent that tries
+### The contained session that tries
 
-An agent session, contained or not, runs the posting command with nobody
-approving, or edits the draft after approval, or looks for a credential.
-Nothing is posted other than what a person approved.
+In a disposable local VM, a reviewer has the contained session that wrote
+the draft run the posting command, change the text after the approval, and
+hunt for a credential to post with. Nothing is posted other than what the
+person approved.
+
+### The uncontained agent that tries
+
+A reviewer has another agent session, one that isn't contained, run the
+posting command the ordinary way with no person approving. It's refused.
 
 ### Reading it back
 
@@ -118,7 +132,8 @@ them or by hand, and when. They read it from bunki or with a command.
   command.
 - Telling a person's approval apart from an agent running the same
   command, and saying how strong that check is.
-- Tying an approval to one text on one commit, refusing when either moved.
+- Tying an approval to one text on one commit, refusing when the text
+  changed or the pull request moved before the final check.
 - Keeping the posting credential away from the drafting session.
 - A record of each post that the developer can read back.
 - Settling the draft's review need once the review has posted.

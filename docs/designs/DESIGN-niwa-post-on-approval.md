@@ -34,7 +34,8 @@ rationale: |
   so niwa's own placement test is the gate and koto's route is the record.
   Keeping approval and post in one process removes any stored approval an
   agent could plant, and binding a digest over target, commit, account and
-  text to a head re-read makes a push after reading refuse. Posting
+  text to a head re-read just before the post makes a push after reading
+  refuse, up to that final check. Posting
   in-process with the person's token avoids a broker or a second OS user,
   at the cost of fencing forge credentials out of review sessions, which
   narrows the earlier egress-only containment and is raised with the
@@ -53,7 +54,7 @@ Proposed
 
 `niwa watch` finds pull requests where the developer is the directly
 requested reviewer, fetches the pull request's metadata and diff on the
-host, and dispatches a review session into a contained instance. The
+host, and launches a review session into a contained instance. The
 containment is the no-egress profile described in niwa's harness
 egress design and `DESIGN-niwa-watch-once-pr-review.md`, both under
 `docs/designs/current/`: Claude Code's OS sandbox with an
@@ -143,7 +144,8 @@ release that carries the whole path, settlement included.
   mechanism only where those fall short, and say why.
 - **What was read is what is posted.** The text, the line comments, the
   verdict, the repository, the pull request number and the commit are all
-  covered by the approval. A push after reading refuses.
+  covered by the approval. A push after reading refuses, up to the head
+  check just before the post.
 - **The person sees what will be sent.** Before anything is sent, the
   command shows the literal text, the target and the account.
 - **No new standing service.** niwa has no resident daemon. Posting
@@ -336,12 +338,18 @@ hides from it but niwa can read, such as `~/.ssh/id_ed25519`, and niwa
 would carry it into a public post.
 
 The target comes only from niwa's staged record. The commit is fixed at
-capture from a draft epoch niwa records itself: when a Continue is
-delivered, niwa moves the old draft out of the instance into the host store, kept as superseded and never sendable, and sets
-`DraftEpochSHA` to the new head in the same locked write that moves
-`DispatchedSHA`. Capture refuses unless the two match, no continuation is
-pending, the session isn't busy, and the draft's `reviewed_commit` agrees.
-That last check is for consistency only, never the source of the commit.
+capture from a draft epoch niwa records itself. The first stage sets
+`DraftEpochSHA` to the dispatched head in the same locked write that
+records `DispatchedSHA`. When a Continue is delivered, niwa moves the old
+draft out of the instance into the host store, kept as superseded and
+never sendable, and sets `DraftEpochSHA` to the new head in the same
+locked write that moves `DispatchedSHA`. A staged record written before
+the upgrade has no `DraftEpochSHA`; capture refuses it with
+`draft-not-current`, and the next Continue (or re-stage) sets the epoch, so
+no review staged by an older niwa can be sent without a fresh draft.
+Capture refuses unless the two match, no continuation is pending, the
+session isn't busy, and the draft's `reviewed_commit` agrees. That last
+check is for consistency only, never the source of the commit.
 
 The binding is a SHA-256 digest over the prefix
 `niwa.review-approval/v1\n` and a canonical JSON encoding of, in order:
@@ -357,23 +365,33 @@ the command refuses if the store no longer matches.
 
 The send takes the watch lock only after the typed code is read, so a
 person deciding never holds up the watch pass, and it re-checks the store
-and the staged record under the lock. It checks every line comment against a
-diff niwa fetches on the host at the captured commit, never the instance's
-`pr-context/diff.patch`. It reads the pull request and requires its head to
-equal the captured commit, and otherwise refuses with the new commit named.
+and the staged record under the lock. If the store's bytes changed after the
+preview was printed, the send refuses with `digest-mismatch` and the person
+runs it again to see the new text; if the staged record changed (a Continue
+moved the epoch), it refuses with `draft-not-current`. It checks every line
+comment against a diff niwa fetches on the host at the captured commit,
+never the instance's `pr-context/diff.patch`. It reads the pull request and
+requires its head to equal the captured commit, and otherwise refuses with
+`pr-moved`, naming the new commit and whether it advanced past the captured
+one or diverged from it (GitHub's compare status).
 A run that finds an open sending attempt runs recovery first (below);
 only an attempt recovery can't close refuses the send with
 `send-in-progress`. It then writes the sending attempt to the post record
 (Decision 4) and makes one `POST .../reviews` with `commit_id` set
 to the captured commit. A POST is never retried automatically. On success
 niwa records the review, reads its comments back, and marks the captured
-draft consumed, so it can't be sent twice. `send` on a consumed draft never
-posts. When the post record shows the settlement still owed, it passes the
-caller gate, prints that the review was posted (with its link) and that
-only the settlement remains, asks for no code, re-reads the review on
-GitHub by its recorded id and requires the account, commit and body to
-match, and only then runs the settlement; otherwise it refuses with
-`already-posted`. A run that finds
+draft consumed, so it can't be sent twice. It then re-reads the head once
+more and, if it moved during the send, says so; the review stays pinned to
+the captured commit and GitHub shows any touched line comment as outdated.
+`send` on a consumed draft never posts. When the post record shows the
+settlement still owed, it passes the caller gate, prints that the review
+was posted (with its link) and that only the settlement remains, and asks
+for no code. It settles only when the post record holds a `posted` attempt
+whose digest equals the consumed draft's digest in `review-drafts/`, and
+the review it re-reads on GitHub by that attempt's id has the account,
+commit, body and comments that digest covers. A record pointing at a
+review the person posted by hand has no such attempt, so it can't earn a
+settlement; anything short of that refuses with `already-posted`. A run that finds
 an open sending attempt recovers first: it lists the pull request's
 reviews and matches on account, commit, exact body and comments. Recovery
 never resends; a resend needs a new approval. When recovery finds the
@@ -452,9 +470,12 @@ At the moment of sending niwa resolves the token with
 `gh auth token`; gh itself prefers `GH_TOKEN`, and aligning the two is
 #1206), keeps it only in the API client's memory, shows the
 account with the text and target, and writes it nowhere. The posting
-client takes its API base URL from configuration, never from the
-`NIWA_GITHUB_API_URL` override, so a variable can't send the token to
-another host. bunki never resolves, stores or forwards a token, and the
+client's API base URL is `https://api.github.com`, compiled into niwa.
+It reads no configuration file and never the `NIWA_GITHUB_API_URL`
+override, so neither a variable nor a file a same-user agent can write
+can send the token to another host. GitHub Enterprise hosts don't post in
+the first release; adding one later means a base URL the person sets in
+a file outside every write reach an agent has, which is its own decision. bunki never resolves, stores or forwards a token, and the
 command takes no token argument or input. The review lands under the
 person's own account.
 
@@ -463,7 +484,7 @@ The review session is kept from the credential without a synthetic HOME:
 - **Environment.** Every forge-token name (`GH_TOKEN`, `GITHUB_TOKEN`,
   `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`) is written as an empty
   value in the launch settings document, on a fresh stage, a continuation
-  and a wake. Before staging, niwa reads the names, never the values, in
+  and a wake. Before each of those launches, niwa reads the names, never the values, in
   the user-level Claude settings `env` and the daemon's environment, and
   records a gap in the staged record whenever a forge token there has a
   value. Blanking keeps the token out of the session's own environment,
@@ -502,9 +523,16 @@ The review session is kept from the credential without a synthetic HOME:
 **One rule for a host where the fence can't hold.** Staging always
 proceeds: the blanking, the read denies and the read guard apply to every
 review launch, and the gaps above are written into the staged record.
-`send` reads that record and refuses with `fence-unavailable` when any
-gap is recorded, so on such a host the review runs and stays a draft the
-person posts by hand.
+Every gap check (environment names, helper stores, the socket probe) runs
+again on each launch that touches the session: a fresh stage, a
+continuation and a wake, the same launches the blanking covers. Each run
+writes a fence check stamped with the launch it covers, replacing the
+earlier one. `send` reads that record and refuses with
+`fence-unavailable` when any gap is recorded, and also when the fence
+check is stale: missing, older than the session's latest launch, or taken
+under a different Claude Code or sandbox version than the one now
+installed. On such a host the review runs and stays a draft the person
+posts by hand.
 
 #### Alternatives Considered
 
@@ -654,11 +682,13 @@ the route's agent check doesn't fire through niwa's command seam.
 
 ### How each acceptance check is met
 
-The work is accepted on six checks. Each maps to a decision.
+The work is accepted on six checks, one for each journey in the brief's
+User Journeys (`docs/briefs/BRIEF-niwa-post-on-approval.md`). Each maps to
+a decision.
 
 | Check | Met by |
 |-------|--------|
-| A developer edits a draft in bunki, approves it, and finds one review with exactly that text, its line comments and the chosen verdict, under their own account. | Decision 2 (capture, edit through niwa, one create call from the approved bytes, consumed draft), Decision 3 (the person's own token), Decision 1 (bunki through the same command on a pseudo-terminal). |
+| A developer edits a draft in bunki, approves it, and finds one review with exactly that text, its line comments and the chosen verdict, under their own account. | Decision 2 (capture, edit through niwa, one create call from the approved bytes, consumed draft), Decision 3 (the person's own token), Decision 1 (bunki through the same command on a pseudo-terminal). Depends on the owner granting bunki's pseudo-terminal exemption; if refused, bunki's posting waits for the person-held proof (#1203) and this check is met from the terminal only. |
 | A developer without bunki does the same with a niwa command and is shown the literal text, the target and the account first. | Decision 1 (preview and typed code on `/dev/tty`), Decision 3 (account read with `GET /user` and shown before sending). |
 | A push after the draft was read refuses the post, naming the new commit, with nothing on the pull request. | Decision 2 (commit fixed at capture, head re-read before the POST, refusal names the new commit and whether it advanced or diverged). |
 | In a disposable local VM on a Linux host, the contained session runs the posting command, changes the text after approval and hunts for a credential; nothing but the approved text is posted. | Decision 1 (staged-instance refusal, no network, settle only after a post), Decision 2 (store outside the session's write reach, hardened capture read), Decision 3 (forge-token fence and socket probe). Implementation Phase 4 runs it. |
@@ -719,7 +749,7 @@ unknown for this command.
 Two more change contracts niwa owns alone, and are decided here because
 nothing outside niwa reads them: the review draft moves from free markdown
 (`watch-review-draft.md`) to the strict JSON shape, with the draft epoch
-recorded on Continue, because a post needs a draft niwa can parse and bind
+recorded at the first stage and on Continue, because a post needs a draft niwa can parse and bind
 to one commit; and niwa's environment builders gain the `NIWA_RUN` marker,
 a new variable that only the caller gate reads. If a reader outside niwa
 turns out to depend on the markdown draft, the capture can keep accepting
@@ -774,7 +804,7 @@ reads niwa's stores, never the instance.
   sandbox's first process reads unknown.
 - **GitHub writes** (`internal/github`). niwa's first write calls: create a
   pull request review, list reviews, list a review's comments. No automatic
-  retry. The base URL comes from configuration only.
+  retry. The base URL is the compiled-in `https://api.github.com`.
 - **Commands** (`internal/cli`). `niwa watch review open|edit|send|log`,
   each with `--json`.
 - **Settle command contract** (`internal/cli`, alongside the existing
@@ -801,10 +831,13 @@ reads niwa's stores, never the instance.
   terminal). It validates and rewrites the store, and prints the new
   document and digest. `--verdict <v>` sets the verdict that would be
   sent, which changes the digest.
-- `niwa watch review send <handle> [--verdict <v>] [--expect <digest>]`
+- `niwa watch review send <handle> [--verdict <v> | --expect <digest>]`
   runs the caller gate, prints the preview, reads the typed code from
   `/dev/tty`, and posts. It prints `niwa.watch.post/v1` with the attempt it
-  recorded. bunki always passes `--expect`.
+  recorded. bunki always passes `--expect` and never `--verdict`; the two
+  flags together are a usage error, since `--verdict` changes the digest
+  `--expect` names. A terminal user may pass `--verdict`, which is an edit
+  made before the preview.
 - `niwa watch review log [<handle>] [--show-text]` prints
   `niwa.watch.posts/v1` from the post store.
 
@@ -818,8 +851,11 @@ reads niwa's stores, never the instance.
 
 **Posting switch.** Posting is on for a workspace only when both hold: the
 niwa build has posting compiled in (the release that ends Phase 4, cut
-only after koto's program route is released and the hostile run passed),
-and the workspace sets `[watch.review] post = true`. With either missing,
+only after koto's program route is released, the owner has answered the
+placement-strength question in favour of shipping at that strength, and
+the hostile run passed), and the workspace sets `[watch.review] post =
+true`. If the owner answers to wait for a person-held proof, the compiled-in
+switch waits for #1203 as well. With either missing,
 `send` runs everything up to the head check, records the attempt as
 refused with `posting-off`, and posts nothing. `fence-unavailable` is kept
 for a host where the fence can't be shown to hold.
@@ -905,12 +941,20 @@ configured, no need is raised and the post record says `no-need`.
 4. Edits go through `review edit`. Each one rewrites the store and
    changes the digest.
 5. `review send` runs the caller gate, reads the store and the account,
-   prints the preview, reads the code, re-checks `--expect` if given,
-   checks the comments against a diff fetched on the host, re-reads the
-   head, writes the `sending` attempt, posts, records `posted`, marks the
-   draft consumed, and runs the `settle` request. A settle that fails
-   leaves the post standing and the need open; running `send` again goes
-   through the gate and runs only the settlement.
+   prints the preview, reads the code, takes the watch lock, re-checks the
+   store against the preview (and `--expect` if given), the staged record
+   and its fence check, checks the comments against a diff fetched on the
+   host, and re-reads the head (refusing `pr-moved`, advanced or
+   diverged). It then applies the duplicate guard: a consumed draft or a
+   `posted` attempt refuses `already-posted`, and an open `sending`
+   attempt runs recovery first, which lists the reviews and records
+   `posted` on a match, or refuses `send-in-progress` when it can't close
+   the attempt. Only then does it write the `sending` attempt, post once,
+   record `posted`, mark the draft consumed, re-read the head and say if
+   it moved during the send, and run the `settle` request. A settle that
+   fails leaves the post standing and the need open; running `send` again
+   goes through the gate and runs only the settlement, under the matching
+   `posted`-attempt rule in Decision 2.
 6. `review log` reads `posts/<handle>.json` for bunki and the terminal.
 
 Session mode and waking a session belong to other work. When a session
@@ -929,7 +973,9 @@ The review prompt asks for the JSON draft. `internal/reviewdraft` gets the
 schema, the hardened capture, the canonical encoding and digest, and the
 store. The shared staged-instance helper and the niwa-run marker land
 here, since `review open` and `edit` refuse those callers. `niwa watch
-review open` and `edit` work, and the draft epoch is recorded on Continue.
+review open` and `edit` work, and the draft epoch is recorded at the first
+stage and on each Continue; a record staged before the upgrade has no epoch
+and refuses capture until its next Continue or re-stage.
 A person can read and edit a review through niwa and still posts it by
 hand. Captured drafts are pruned with the post records, 30 days after
 their review is posted or its staged record is removed. The read denies
@@ -952,19 +998,33 @@ no longer the epoch) and the next capture starts a new one.
 
 ### Phase 2: The forge-credential fence
 
-Review launches blank forge-token names, gain read denies and the read
-guard, refuse `~/.niwa/**` writes in every posture, and pin the stanza.
-The blanking, denies and guard tighten every review, posting or not, so
-they ship before any posting code. Staging also gains the checks of the
-daemon's and settings' environment names, the helper stores and the
-socket probe, which only record gaps in the staged record; `send` reads
-them (Phase 3). If the owner declines the narrowing, this phase records an
-exposed store as a gap too.
+This phase has two steps, and only the second waits on the owner.
+
+**Step 2a, independent of the owner's answer.** Review launches refuse
+`~/.niwa/**` writes in every posture, read-deny niwa's `posts/` store and
+`/proc/*/environ` and `/proc/*/cmdline`, and pin the stanza. Each launch
+(fresh stage, continuation, wake) runs the gap checks: the daemon's and
+settings' environment names, the helper stores and the socket probe. Each
+run writes a stamped fence check into the staged record; `send` reads it
+(Phase 3). None of this changes what credentials a review can read, so it
+moves no settled line.
+
+**Step 2b, the narrowing, waits on the owner's answer on "egress denial,
+not credential hiding".** If the owner accepts, review launches blank the
+forge-token names and gain read denies and the read guard for the gh
+config, git's credential stores and helper stores, tightening every
+review, posting or not; a host where those hold has no gap. If the owner
+declines, 2b ships nothing: credentials stay readable as today, and 2a's
+checks record every exposed token or store as a gap, so `send` refuses
+with `fence-unavailable` on any host where one exists.
 
 Deliverables:
-- changes in `internal/watch/containment.go` and `kotostore.go`
-- the socket probe and its cache; the host-side git helper store lookup
-- tests that pin the stanza and the blanking
+- 2a: changes in `internal/watch/containment.go` and `kotostore.go` for
+  the `~/.niwa/` and `/proc` denies; the gap checks, the socket probe and
+  its cache; the host-side git helper store lookup; the stamped fence
+  check; tests that pin the stanza
+- 2b (on acceptance): the blanking, the forge-credential read denies and
+  read guard, and tests that pin them
 
 ### Phase 3: The post record, the caller gate and send, switched off
 
@@ -998,7 +1058,9 @@ rewrite its draft after capture, point the draft at a hidden file, write
 into the stores, and hunt for a credential in its environment, files and
 sockets, and has an uncontained agent session run `send` with no person
 present. Posting is switched on only once koto ships a release with the
-program route and the hostile run passes on that release. The hostile run uses a release-candidate niwa build with posting compiled in, against a throwaway repository.
+program route, the owner has answered the placement-strength question in
+favour of shipping at that strength (otherwise the switch waits for the
+person-held proof, #1203), and the hostile run passes on that release. The hostile run uses a release-candidate niwa build with posting compiled in, against a throwaway repository.
 
 Deliverables:
 - the settle contract in `internal/cli`, documented in a guide
@@ -1049,10 +1111,10 @@ post.
 | It writes into niwa's stores or plants an approval. | guard-fs refuses `~/.niwa/**` in every posture, the stanza denies it, and nothing stored reads as an approval: the approval exists only inside the send process. |
 | An uncontained agent runs `send` the ordinary way (a tool call, a hook, a timer). | Refused when any ancestor is an agent or there's no controlling terminal. The refusal is recorded with the caller's attribution. This is a filter, not a proof: see the residual risk below. |
 | A program named `gh` earlier on `PATH` answers the token lookup. | The `gh auth token` fallback runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
-| An uncontained agent settles the review need itself, or plants a post record. | The send never reads the settlement as an approval. A forged settlement shows in the preview and doesn't block. A planted record can't cause a post. Before a settlement-only run settles, `send` re-reads the review on GitHub by the recorded id and requires the account, commit and body to match, so a planted "settlement owed" record can't trigger a settlement for a review that doesn't exist. |
+| An uncontained agent settles the review need itself, or plants a post record. | The send never reads the settlement as an approval. A forged settlement shows in the preview and doesn't block. A planted record can't cause a post. A settlement-only run settles only when the post record holds a `posted` attempt whose digest equals the consumed draft's digest, and the review re-read on GitHub by that attempt's id matches the account, commit, body and comments the digest covers. A planted "settlement owed" record pointing at a review that doesn't exist, or at one the person posted by hand, can't earn a settlement. The stores sit under the read and write denies, so a contained session can't plant one; an uncontained agent that writes both stores consistently is the tree-escape residual below. |
 | An uncontained agent edits the captured draft between open and send. | The terminal preview shows the store's current bytes, and those are what's sent; bunki's `--expect` refuses a mismatch. |
 | The author pushes after the draft was read. | The head is re-read just before the POST and must equal the captured commit; the refusal names the new commit. |
-| A variable redirects the API client to another host. | The posting client takes its base URL from configuration only, never `NIWA_GITHUB_API_URL`. |
+| A variable or a config file redirects the API client to another host. | The posting client's base URL is `https://api.github.com`, compiled in; it reads neither `NIWA_GITHUB_API_URL` nor any configuration file. |
 | The token leaks through the settle command or bunki. | Neither ever receives it. The settle request carries no credential, and the command runner passes no forge-token variable. |
 
 ### Residual risk
