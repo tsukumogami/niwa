@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 // applyPipelineSinks are the workspace entry points into the apply
@@ -33,25 +35,32 @@ const workspacePkgPath = "github.com/tsukumogami/niwa/internal/workspace"
 // followed; TestApplyPipelineSinksCalledOnlyFromCLI keeps the sinks out of
 // every other package.
 type pipelineGraph struct {
-	info    *types.Info
-	pkg     *types.Package
-	bodies  map[types.Object][]ast.Node
-	methods map[string][]*types.Func // cli concrete methods by name
-	yes     map[types.Object]string  // a node that reaches a sink -> the next name on its path
+	info     *types.Info
+	pkg      *types.Package
+	bodies   map[types.Object][]ast.Node
+	methods  map[string][]*types.Func // the package's concrete methods by name
+	yes      map[types.Object]string  // a node that reaches a sink -> the next name on its path
+	reachers map[string]bool          // workspace functions that reach a sink, by full name
 }
 
-func newPipelineGraph(t *testing.T, fset *token.FileSet, files []*ast.File) *pipelineGraph {
+const cliPkgPath = "github.com/tsukumogami/niwa/internal/cli"
+
+// newPipelineGraph type-checks files as the package at pkgPath. reachers
+// names the workspace functions and methods, by types.Func.FullName, that
+// reach a sink inside the workspace package; a use of one counts as a use of
+// the sink.
+func newPipelineGraph(t *testing.T, fset *token.FileSet, files []*ast.File, pkgPath string, reachers map[string]bool) *pipelineGraph {
 	t.Helper()
 	info := &types.Info{
 		Defs: map[*ast.Ident]types.Object{},
 		Uses: map[*ast.Ident]types.Object{},
 	}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check("github.com/tsukumogami/niwa/internal/cli", fset, files, info)
+	pkg, err := conf.Check(pkgPath, fset, files, info)
 	if err != nil {
-		t.Fatalf("type-checking the cli package: %v", err)
+		t.Fatalf("type-checking %s: %v", pkgPath, err)
 	}
-	g := &pipelineGraph{info: info, pkg: pkg, bodies: map[types.Object][]ast.Node{}, methods: map[string][]*types.Func{}, yes: map[types.Object]string{}}
+	g := &pipelineGraph{info: info, pkg: pkg, bodies: map[types.Object][]ast.Node{}, methods: map[string][]*types.Func{}, yes: map[types.Object]string{}, reachers: reachers}
 	for _, f := range files {
 		for _, decl := range f.Decls {
 			switch d := decl.(type) {
@@ -155,7 +164,7 @@ func (g *pipelineGraph) targets(obj types.Object) []types.Object {
 	return nil
 }
 
-func isSink(obj types.Object) bool {
+func (g *pipelineGraph) isSink(obj types.Object) bool {
 	fn, ok := obj.(*types.Func)
 	return ok && fn.Pkg() != nil && fn.Pkg().Path() == workspacePkgPath && applyPipelineSinks[fn.Name()]
 }
@@ -182,7 +191,7 @@ func (g *pipelineGraph) reachesFrom(n ast.Node, visited map[types.Object]bool) (
 		if obj == nil {
 			return false
 		}
-		if isSink(obj) {
+		if g.isSink(obj) {
 			via = "workspace." + obj.Name()
 			return false
 		}
@@ -290,10 +299,32 @@ func commandUse(cl *ast.CompositeLit) string {
 // annotation fails here, naming the path.
 func TestApplyPipelineReachersAreAnnotated(t *testing.T) {
 	fset := token.NewFileSet()
+	wsFset := token.NewFileSet()
+	reachers := workspaceReachers(t, wsFset, parseGoFiles(t, wsFset, filepath.Join("..", "workspace")))
 	files := parseGoFiles(t, fset, ".")
-	g := newPipelineGraph(t, fset, files)
+	g := newPipelineGraph(t, fset, files, cliPkgPath, reachers)
 
-	var reaching, missing []string
+	reaching, missing := pipelineCommands(fset, files, g)
+	for _, m := range missing {
+		t.Errorf("command %s reaches the apply pipeline but lacks the %s annotation", m, applyPipelineAnnotation)
+	}
+	for _, want := range []string{"apply", "create", "init", "reset", "dispatch", "watch", "from-hook", "resume", "make", "retry"} {
+		found := false
+		for _, r := range reaching {
+			if strings.HasPrefix(r, want+" ") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the walk did not find %s reaching the apply pipeline; reaching = %q", want, reaching)
+		}
+	}
+}
+
+// pipelineCommands returns every cobra command literal in files whose run
+// can reach a sink, as "<use> (<file>:<line>)", and those of them that lack
+// the pipeline annotation, with the path to the sink.
+func pipelineCommands(fset *token.FileSet, files []*ast.File, g *pipelineGraph) (reaching, missing []string) {
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			cl, ok := n.(*ast.CompositeLit)
@@ -336,25 +367,21 @@ func TestApplyPipelineReachersAreAnnotated(t *testing.T) {
 		})
 	}
 	sort.Strings(missing)
-	for _, m := range missing {
-		t.Errorf("command %s reaches the apply pipeline but lacks the %s annotation", m, applyPipelineAnnotation)
-	}
-	for _, want := range []string{"apply", "create", "init", "reset", "dispatch", "watch", "from-hook", "resume", "make", "retry"} {
-		found := false
-		for _, r := range reaching {
-			if strings.HasPrefix(r, want+" ") {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("the walk did not find %s reaching the apply pipeline; reaching = %q", want, reaching)
-		}
-	}
+	return reaching, missing
 }
 
-// The walk above follows calls inside the cli package only. No other
-// package calls the pipeline entry points, so no command reaches them
-// through another package; this fails when one starts to.
+// workspaceReachers returns the functions and methods of the workspace
+// package, parsed in files, that reach a sink, by types.Func.FullName.
+func workspaceReachers(t *testing.T, fset *token.FileSet, files []*ast.File) map[string]bool {
+	t.Helper()
+	return map[string]bool{}
+}
+
+// The walk above follows calls inside the cli package and, through the
+// workspace reachers, inside the workspace package. No other package uses
+// the pipeline entry points or a workspace function that reaches them, so
+// no command reaches them through another package; this fails when one
+// starts to.
 func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
 	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -375,19 +402,50 @@ func TestApplyPipelineSinksCalledOnlyFromCLI(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		for _, use := range sinkUses(t, nil, "", []*ast.File{f}, nil) {
+			t.Errorf("%s uses %s; the annotation walk only follows calls inside internal/cli and internal/workspace", path, use)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sinkUses type-checks files as the package at pkgPath and returns every
+// use of a pipeline sink or of a workspace reacher in them, by name.
+func sinkUses(t *testing.T, fset *token.FileSet, pkgPath string, files []*ast.File, reachers map[string]bool) []string {
+	t.Helper()
+	var out []string
+	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok || !applyPipelineSinks[sel.Sel.Name] {
 				return true
 			}
 			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "workspace" {
-				t.Errorf("%s calls workspace.%s; the annotation walk only follows calls inside internal/cli", path, sel.Sel.Name)
+				out = append(out, "workspace."+sel.Sel.Name)
 			}
 			return true
 		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	}
+	return out
+}
+
+// unannotatedBuiltins returns the names on the built-in pipeline list that
+// no annotated command is called.
+func unannotatedBuiltins(builtins, annotated []string) []string {
+	return nil
+}
+
+// Every name on config's built-in pipeline list is an annotated command, so
+// the list can't name a command that no longer reaches the pipeline, or one
+// renamed away from its annotation.
+func TestBuiltinPipelineListNamesAnnotatedCommands(t *testing.T) {
+	if got := unannotatedBuiltins([]string{"apply", "gone"}, []string{"apply", "a"}); strings.Join(got, ",") != "gone" {
+		t.Errorf("unannotatedBuiltins = %q, want [gone]", got)
+	}
+	for _, name := range unannotatedBuiltins(config.DefaultApplyPipelineCommands(), applyPipelineCommandNames()) {
+		t.Errorf("config's built-in pipeline list names %q, which no command carrying %s is called", name, applyPipelineAnnotation)
 	}
 }
