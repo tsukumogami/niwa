@@ -309,7 +309,7 @@ would carry it into a public post.
 
 The target comes only from niwa's staged record. The commit is fixed at
 capture from a draft epoch niwa records itself: when a Continue is
-delivered, niwa moves the old draft out of the instance and sets
+delivered, niwa moves the old draft out of the instance into the host store, kept as superseded and never sendable, and sets
 `DraftEpochSHA` to the new head in the same locked write that moves
 `DispatchedSHA`. Capture refuses unless the two match, no continuation is
 pending, the session isn't busy, and the draft's `reviewed_commit` agrees.
@@ -527,8 +527,10 @@ before the HTTP call, and refuses with `post-record-unwritten` when it
 can't. After the call it rewrites the attempt as `posted` or `failed`. A
 failure where the request may have reached GitHub is `failed` with `sent`
 set to `unknown`, and the next attempt looks for the review before sending
-again. No check that lets a post through reads the record. The one read
-before a send is the duplicate guard, which can only stop a send.
+again. No check that lets a post through reads the record. `send` reads
+it for the duplicate guard, for recovery and for the settlement-owed path;
+each of those can only stop a send or finish one already made, never let a
+new post through.
 
 The file holds the handle, repository, pull request number, instance name
 and creation time, and review session id. Each attempt holds:
@@ -672,6 +674,15 @@ tighten existing rules: guard-fs refuses writes under `~/.niwa/` in every
 posture for review sessions (it used to prompt in the ask posture), and
 the ancestor walk reads a walk that ends at a sandbox's first process as
 unknown for this command.
+
+Two more change contracts niwa owns alone, and are decided here because
+nothing outside niwa reads them: the review draft moves from free markdown
+(`watch-review-draft.md`) to the strict JSON shape, with the draft epoch
+recorded on Continue, because a post needs a draft niwa can parse and bind
+to one commit; and niwa's environment builders gain the `NIWA_RUN` marker,
+a new variable that only the caller gate reads. If a reader outside niwa
+turns out to depend on the markdown draft, the capture can keep accepting
+it for reading while only the JSON shape can be sent.
 
 ## Solution Architecture
 
