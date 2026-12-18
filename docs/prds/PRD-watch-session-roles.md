@@ -479,8 +479,9 @@ builds them.
   records and the instance's draft file.
 - **R36. Documented.** `docs/guides/program-results.md` documents
   `session_role` and its words, the review row's keys, the role filter, the
-  `niwa watch draft` and single-review `niwa watch discard` output, and the
-  `watch` word of the mode's `set_by`. It also corrects two passages that
+  `niwa watch draft` and single-review `niwa watch discard` output, the
+  `watch` word of the mode's `set_by`, and the `watch` origin of a review's
+  session mapping (R38). It also corrects two passages that
   read as if review sessions were already listed: the guide's line that a
   session gets `dispatch_role` `none` when "niwa didn't dispatch it (a
   `niwa watch` review ...)", and the `niwa sessions` help's "Other rows,
@@ -525,8 +526,9 @@ builds them.
   gets no mapping, as it gets no need (R15). A review staged before this
   feature, or whose session id a later pass captures, gets its mapping
   from the next pass, whatever the review's state; that pass writes a
-  mapping for every staged record that has a captured session id and no
-  mapping. Discard (R22) removes the mapping just
+  mapping for every staged record that has a captured session id, no
+  mapping, and an instance that still exists. A review a discard left
+  part-way, with its instance already removed, gets no new mapping. Discard (R22) removes the mapping just
   before the staged record. When a review's need is
   settled other than by discard, that wake is what resumes the review
   session. This document makes the session findable; the wake itself, and
@@ -870,7 +872,10 @@ same for the needs read, and returns what the test gives it.
   record holds, and no dispatch id. A staged record written before this
   feature, with a captured session id and no mapping, has that mapping
   after the next pass. A review whose session id wasn't captured has none.
-  After `niwa watch discard <handle> --yes` the mapping is gone. In every
+  After `niwa watch discard <handle> --yes` the mapping is gone. After the
+  discard in AC30a's first step, with the seam failing the mapping's
+  removal, removing the mapping by hand and running a pass leaves no
+  mapping for that review. In every
   case `niwa sessions --json` lists one row for the review, with
   `session_role` `pr-reviewer` and `dispatch_role` `none`.
 - [ ] **AC49.** With one review staged and its session live (stub agent),
