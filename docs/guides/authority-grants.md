@@ -1543,8 +1543,8 @@ what this niwa reads:
 - **A passed entry**, sourced only `pass-on:dispatcher` or `pass-on:lineage`,
   has sources v0.60.0 doesn't know, so it keeps the entry as an unknown grant
   and never holds it: a worker or grandchild loses the passed authority under
-  the older binary. An entry that also carries `dispatch`, such as a person's
-  in-place `--add` to a worker, is held by v0.60.0 where this niwa holds it.
+  the older binary. An entry that also carries `dispatch` is held by v0.60.0
+  where this niwa holds it.
   If v0.60.0 rewrites a worker's record, the passed entry moves to
   `unknown_grant` and stays there: this niwa reads `unknown_grant` as never
   held too, so the worker doesn't get the authority back when the host is
