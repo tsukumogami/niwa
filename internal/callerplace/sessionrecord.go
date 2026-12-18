@@ -87,7 +87,23 @@ var (
 	// claudeSessionsDir is Claude Code's sessions directory, "" when there
 	// is none to read.
 	claudeSessionsDir = func() string { return accountSessionsDir(accountHome, os.Getenv) }
+	// unmarkedAgentProcess is the pid of the nearest claude process above
+	// niwa, found by a walk on which no process started with any of
+	// unmarkedEnvs.
+	unmarkedAgentProcess = func() (int, bool) {
+		return nearestAgentProcess(os.Getpid(), walkReader(), os.Getppid, "claude", unmarkedEnvs...)
+	}
 )
+
+// unmarkedEnvs are the variables no process on the walk to the bound root
+// session's claude process may have started with.
+var unmarkedEnvs = []string{config.CallerKeyEnv}
+
+// NearestSessionRecordID is the session id in the Claude Code session record
+// of the nearest claude process above niwa.
+func NearestSessionRecordID() (string, bool) {
+	return "", false
+}
 
 // accountHome is the current account's home directory from the system's user
 // database. It reads no environment variable.
@@ -142,10 +158,11 @@ func accountSessionsDir(home func() (string, error), getenv func(string) string)
 // claude process and sessionsDir as Claude Code's sessions directory, for
 // tests. A pid of 0 finds no claude process.
 func StubSessionRecord(pid int, sessionsDir string) (restore func()) {
-	prevProc, prevDir := agentProcess, claudeSessionsDir
+	prevProc, prevUnmarked, prevDir := agentProcess, unmarkedAgentProcess, claudeSessionsDir
 	agentProcess = func() (int, bool) { return pid, pid > 0 }
+	unmarkedAgentProcess = func() (int, bool) { return pid, pid > 0 }
 	claudeSessionsDir = func() string { return sessionsDir }
-	return func() { agentProcess, claudeSessionsDir = prevProc, prevDir }
+	return func() { agentProcess, unmarkedAgentProcess, claudeSessionsDir = prevProc, prevUnmarked, prevDir }
 }
 
 // PlaceWithSessionRecord is Place, except that an agent Place can't identify
@@ -304,13 +321,13 @@ func openOwnedDir(dirfd int, path string) (int, error) {
 // nearestAgentProcess walks self's ancestors, with the ancestry walk's
 // pid-reuse checks, to the first one running binary. Every process on the
 // way, that one included, must have environment names the walk can read and
-// none named keyEnv: a process started with the caller key means the caller
-// runs in a keyed session. That is a best-effort early stop; recordSession's
+// none named in keyEnvs: a process started with the caller key means the
+// caller runs in a keyed session. That is a best-effort early stop; recordSession's
 // refusal of a mapping with a key hash is what keeps a record from placing a
 // keyed session (see the package comment). Any ancestor that
 // can't be read, or that may be a reused pid, ends it with none found, and so
 // does a parent of self that changed while the walk ran (ppid).
-func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func() int, binary, keyEnv string) (int, bool) {
+func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func() int, binary string, keyEnvs ...string) (int, bool) {
 	sig := agentSignals{binaries: map[string]bool{binary: true}, installDirs: agentInstallDirs}
 	me, err := read(self)
 	if err != nil {
@@ -323,8 +340,10 @@ func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func()
 			return 0, false
 		}
 		for _, n := range info.EnvNames {
-			if n == keyEnv {
-				return 0, false
+			for _, k := range keyEnvs {
+				if n == k {
+					return 0, false
+				}
 			}
 		}
 		if sig.agentBinary(info) == binary {

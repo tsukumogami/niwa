@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 )
 
 // boundRootDispatch is a workspace declaring roleCapWorkspace's roles with
@@ -31,11 +34,63 @@ func boundRootDispatch(t *testing.T, roles ...string) (string, *dispatchFakes) {
 		t.Fatal(err)
 	}
 	agentSessionEnv(t, callerRecordDir(t, callerSessionID, inst))
+	stubBoundSessionRecord(t, lineageClaudePID, callerSessionID)
 	t.Setenv("NIWA_CALLER_KEY", "")
 	t.Setenv("NIWA_DISPATCH_MODE", "")
 	t.Setenv("CLAUDE_PROJECT_DIR", inst)
 	chdir(t, inst)
 	return inst, f
+}
+
+// stubBoundSessionRecord makes pid the nearest claude process above niwa,
+// with a Claude Code session record naming session in a sessions directory
+// of the test's own. A pid of 0 finds no claude process, and an empty
+// session writes no record.
+func stubBoundSessionRecord(t *testing.T, pid int, session string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if session != "" && pid > 0 {
+		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/somewhere","kind":"interactive"}`, pid, session)
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(callerplace.StubSessionRecord(pid, dir))
+}
+
+// TestDispatchBoundRootPlacedByItsSessionRecord: the bound session is the
+// one the nearest claude process's own session record names, not one the
+// caller's variables or job record name. With both of those naming the
+// bound id, a session record naming another session, no record, or no
+// claude process found (as when a process on the way started with the
+// caller key or the dispatch mode) holds no machine role.
+func TestDispatchBoundRootPlacedByItsSessionRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		pid     int
+		session string
+	}{
+		{"the record names another session", lineageClaudePID, "f2f2f2f2-2222-4222-8222-f2f2f2f2f2f2"},
+		{"no record for the claude process", lineageClaudePID, ""},
+		{"no claude process found", 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, f := boundRootDispatch(t, "upkeep")
+			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
+			stubBoundSessionRecord(t, tc.pid, tc.session)
+			dispatchRoles = []string{"upkeep"}
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil || !strings.Contains(err.Error(), "role upkeep is wider than the dispatcher's roles: the dispatcher holds no role") {
+				t.Fatalf("err = %v, want the refusal holding no role\n%s", err, stderr)
+			}
+			if f.provisionCalled != 0 {
+				t.Errorf("provisioned %d times before refusing", f.provisionCalled)
+			}
+		})
+	}
 }
 
 // accountMachineConfig makes a temporary directory the account's home, as
@@ -172,6 +227,7 @@ func TestDispatchUnboundRootSessionHoldsNoRole(t *testing.T) {
 	}{
 		{"another session's record", func(t *testing.T, inst string) {
 			agentSessionEnv(t, callerRecordDir(t, "f2f2f2f2-2222-4222-8222-f2f2f2f2f2f2", inst))
+			stubBoundSessionRecord(t, lineageClaudePID, "f2f2f2f2-2222-4222-8222-f2f2f2f2f2f2")
 		}},
 		{"no project directory", func(t *testing.T, _ string) { t.Setenv("CLAUDE_PROJECT_DIR", "") }},
 		{"another project directory", func(t *testing.T, _ string) { t.Setenv("CLAUDE_PROJECT_DIR", t.TempDir()) }},
