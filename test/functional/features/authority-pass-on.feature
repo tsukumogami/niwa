@@ -324,6 +324,7 @@ Feature: a person can give a session the right to pass an authority on without h
       | anchor flags        | caller flags        |
       | --pass-on merge-pr  | --grant close-issue |
       | --grant close-issue | --grant merge-pr    |
+      | --grant merge-pr    | --pass-on merge-pr  |
 
   @critical @pass-on
   Scenario: a carrier adds the authority it passes on to its running child, and a dispatcher without the right can't
