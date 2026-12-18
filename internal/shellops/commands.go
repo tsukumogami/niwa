@@ -2213,11 +2213,19 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			case lit && (v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir"):
 				j := i + 1
 				var cmd, probe []arg
+				// short is the first word that might end the command once
+				// the line runs: a run-time word (it may be ;), or a + after
+				// one (it may be {}). The long reading is classified, and
+				// the scan for find's own primaries restarts there too.
+				short := -1
 				for ; j < len(rest); j++ {
 					// find ends the command at a ; or at a + right after
 					// {}; a + anywhere else is one of its words.
 					if rest[j].literal && (rest[j].val == ";" || rest[j].val == "+" && j > i+1 && rest[j-1].literal && rest[j-1].val == "{}") {
 						break
+					}
+					if short < 0 && (!rest[j].literal || rest[j].val == "+" && j > i+1 && !rest[j-1].literal) {
+						short = j
 					}
 					if !strings.Contains(rest[j].val, "{}") {
 						cmd, probe = append(cmd, rest[j]), append(probe, rest[j])
@@ -2237,6 +2245,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 					}
 				}
 				i = j
+				if short >= 0 {
+					i = short
+				}
 			}
 		}
 		if writes {
@@ -2292,7 +2303,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 
 // findPaths returns the paths find searches: the words after its leading
 // options (-H, -L, -P, BSD's -E, -X, -s, -x and -d, GNU's -D <debug> and
-// -O<level>, and BSD's -f <path>, which names one) up to the first word of
+// -O<level>, and BSD's -f, which names one attached or as the next word and
+// may end a group such as -xf; any group of the flag letters counts) up to
+// the first word of
 // its expression, a word starting with - or (, ! or ,. With none, find
 // searches the current directory.
 func findPaths(rest []arg) []arg {
@@ -2308,9 +2321,15 @@ leading:
 		case findFlagGroup(v) || strings.HasPrefix(v, "-O"):
 		case v == "-D" && i+1 < len(rest):
 			i++
-		case v == "-f" && i+1 < len(rest):
-			i++
-			paths = append(paths, rest[i])
+		case findFlagF(v) >= 0:
+			// BSD's f, alone or ending a flag group, names a path:
+			// attached (-f<path>, -xf<path>) or the next word.
+			if p := v[findFlagF(v)+1:]; p != "" {
+				paths = append(paths, arg{val: p, literal: true})
+			} else if i+1 < len(rest) {
+				i++
+				paths = append(paths, rest[i])
+			}
 		case v == "--":
 			i++
 			break leading
@@ -2343,6 +2362,24 @@ func findFlagGroup(v string) bool {
 		}
 	}
 	return true
+}
+
+// findFlagF returns the index of BSD find's f in a leading word made of
+// flag letters and then f, with or without a path after it (-f, -xf,
+// -f<path>, -sxf<path>), or -1 for any other word.
+func findFlagF(v string) int {
+	if len(v) < 2 || v[0] != '-' {
+		return -1
+	}
+	for i := 1; i < len(v); i++ {
+		switch {
+		case v[i] == 'f':
+			return i
+		case strings.IndexByte("HLPEXsxd", v[i]) < 0:
+			return -1
+		}
+	}
+	return -1
 }
 
 // findMatch stands for a file find matches, or a name xargs reads from a
