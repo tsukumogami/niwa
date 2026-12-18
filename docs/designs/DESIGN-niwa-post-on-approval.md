@@ -1092,6 +1092,34 @@ Deliverables:
 bunki's side (the review screen, the pseudo-terminal, reading the log) is
 bunki's own work and calls these commands as they land.
 
+### Implementation notes
+
+Three points the design leaves to the builder, each with the behaviour it
+needs:
+
+- **Recovery runs under the watch lock.** Data Flow step 5 runs recovery
+  of an open `sending` attempt before the typed code, and recovery writes
+  the post record. Two `send` runs started together could both recover the
+  same attempt. Recovery takes the same watch lock `send` takes after the
+  code, and re-reads the post record once it holds it. If the attempt is
+  already closed, it exits with the state it found instead of writing
+  again.
+- **A credential created while a session runs.** The gap checks run at
+  each stage, continuation and wake. A forge credential the person creates
+  while a review session is open isn't seen until that session's next
+  launch, and with the narrowing declined no read deny covers the gap. The
+  fence check's staleness rule doesn't catch this, because no launch has
+  happened. `send` reruns the cheap file-presence gap checks itself before
+  the post and refuses `fence-unavailable` on a new gap; the stamped check
+  still carries the socket probe and version key. The residual-risk list
+  names the window between a credential appearing and the next `send`.
+- **`claude --version` by absolute path.** The fence version key reads
+  `claude --version`. Resolve `claude` the way the `gh` fallback resolves
+  `gh`: from the standard system directories and the person's own install
+  directory, never a directory inside an instance or one that comes first
+  on an inherited `PATH`. A planted `claude` would otherwise choose the
+  version key and could make a stale check look current.
+
 ## Security Considerations
 
 ### Threat model
@@ -1166,6 +1194,10 @@ These remain and are stated in the guide that ships with posting:
 - **The seconds between the head check and the POST.** GitHub can't make
   them atomic. A push there isn't refused, and the review stays pinned to
   the commit the person read.
+- **A credential created while a review session runs.** `send` reruns the
+  file-presence gap checks, so it refuses once the credential exists, but
+  the open session could read the credential in the window before that
+  `send` (Implementation notes).
 - **Platforms.** The claim holds on Linux with the socket probe passed.
   Other platforms don't post until the Keychain has its own probe.
 
