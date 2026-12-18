@@ -298,7 +298,7 @@ func (g *answerGate) finalSayMode(m observe.Marker, d *observe.Dialog, now time.
 // dialog.
 func (a *observerAnswers) mode(m observe.Marker, d observe.Dialog, now time.Time) observe.ModeAnswer {
 	if a.gate == nil {
-		a.gate = a.newGate()
+		a.gate = newAnswerGate(a.home, answerPassBudget)
 	}
 	return a.gate.finalSayMode(m, &d, now)
 }
