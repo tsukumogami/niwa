@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -1143,6 +1144,44 @@ type GlobalOverride struct {
 type GlobalConfigOverride struct {
 	Global     GlobalOverride            `toml:"global"`
 	Workspaces map[string]GlobalOverride `toml:"workspaces"`
+	// Warnings names each key the personal config may not set and that
+	// was ignored: authority, gate and instance_roles, under [global] and
+	// each [workspaces.<name>]. A personal config can't add a role, a
+	// role_liftable entry or a machine role assignment.
+	Warnings []string `toml:"-"`
+}
+
+// personalPolicyKeys are the keys a personal config may not set, under
+// [global] or [workspaces.<name>]: policy belongs to the workspace config
+// and the machine config.
+var personalPolicyKeys = []string{"authority", "gate", "instance_roles"}
+
+// personalPolicyWarnings names each personal policy key the file sets, once
+// per table, in file order.
+func personalPolicyWarnings(md toml.MetaData) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, key := range md.Keys() {
+		var table []string
+		switch {
+		case len(key) >= 2 && key[0] == "global":
+			table = key[:2]
+		case len(key) >= 3 && key[0] == "workspaces":
+			table = key[:3]
+		default:
+			continue
+		}
+		if !slices.Contains(personalPolicyKeys, table[len(table)-1]) {
+			continue
+		}
+		name := strings.Join(table, ".")
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, "personal config key "+name+" is ignored: roles, role_liftable, gate rules and machine role assignments come from the workspace and machine configs only")
+	}
+	return out
 }
 
 // ParseGlobalConfigOverride parses TOML bytes into a GlobalConfigOverride and
@@ -1150,9 +1189,11 @@ type GlobalConfigOverride struct {
 // must not contain ".." traversal or be absolute paths.
 func ParseGlobalConfigOverride(data []byte) (*GlobalConfigOverride, error) {
 	var cfg GlobalConfigOverride
-	if err := toml.Unmarshal(data, &cfg); err != nil {
+	md, err := toml.Decode(string(data), &cfg)
+	if err != nil {
 		return nil, fmt.Errorf("parsing global config override: %w", err)
 	}
+	cfg.Warnings = personalPolicyWarnings(md)
 	if err := validateGlobalOverridePaths("global", cfg.Global); err != nil {
 		return nil, err
 	}

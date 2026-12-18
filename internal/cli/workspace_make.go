@@ -34,8 +34,9 @@ func newWorkspaceMakeCmd() *cobra.Command {
 	// repos-empty.
 	var specs []string
 	cmd := &cobra.Command{
-		Use:   "make [--json] --repo <spec> [--repo <spec> ...] <name> <folder>",
-		Short: "Make a workspace from a list of repositories",
+		Use:         "make [--json] --repo <spec> [--repo <spec> ...] <name> <folder>",
+		Annotations: map[string]string{applyPipelineAnnotation: "true"},
+		Short:       "Make a workspace from a list of repositories",
 		Long: `Make a workspace in a folder from a list of repositories, register it under
 its name and create its first instance, <folder>/<name>, with every repository
 cloned.

@@ -241,8 +241,9 @@ func resolveReviewPlan(ctx context.Context, mode string) (reviewPlan, error) {
 }
 
 var watchCmd = &cobra.Command{
-	Use:   "watch",
-	Short: "Stage review agents for PRs you were directly requested on",
+	Use:         "watch",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Stage review agents for PRs you were directly requested on",
 	Long: `watch --once performs a single poll-and-dispatch pass: it finds open PRs
 on GitHub where you are the directly-requested reviewer (intersected with the
 repos in your niwa workspace), and for each new one dispatches a review agent

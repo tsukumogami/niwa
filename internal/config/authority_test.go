@@ -146,26 +146,25 @@ authorities = ["merge-pr"]
 	if p.OverlayCeiling == nil || len(*p.OverlayCeiling) != 0 {
 		t.Errorf("overlay ceiling = %v", p.OverlayCeiling)
 	}
-	if !reflect.DeepEqual(p.Roles, map[string][]authority.Authority{"coordinator": {authority.MergePR}}) {
-		t.Errorf("an overlay role changed the roles: %v", p.Roles)
+	if !reflect.DeepEqual(p.Roles, map[string][]authority.Authority{"coordinator": {authority.MergePR}, "x": {authority.MergePR}}) {
+		t.Errorf("roles = %v, want the base role and the overlay's new role", p.Roles)
 	}
-	tombstones := 0
+	if r := p.ResolvedRoles["x"]; r.Layer != authority.RoleLayerOverlay {
+		t.Errorf("overlay role x layer = %q, want overlay", r.Layer)
+	}
 	for _, w := range warnings {
 		if strings.Contains(w, "[authority.roles]") {
-			tombstones++
+			t.Errorf("warnings = %v, want no roles tombstone", warnings)
 		}
-	}
-	if tombstones != 1 {
-		t.Errorf("warnings = %v, want the roles tombstone once", warnings)
 	}
 	for _, w := range o.TombstoneWarnings() {
 		if strings.Contains(w, "authority") {
-			t.Errorf("TombstoneWarnings also reports the roles table: %q", w)
+			t.Errorf("TombstoneWarnings reports the roles table: %q", w)
 		}
 	}
 	all := AuthorityWarnings(res.Config, o, nil)
-	if len(all) != 2 {
-		t.Errorf("AuthorityWarnings = %v, want the invalid key and the tombstone", all)
+	if len(all) != 1 {
+		t.Errorf("AuthorityWarnings = %v, want the invalid key alone", all)
 	}
 }
 

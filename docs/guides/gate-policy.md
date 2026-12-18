@@ -175,6 +175,8 @@ under `claude` is still asked:
 | `env claude plugin list`, `sh -c 'claude plugin list'` | `ask` | a wrapper or shell text decides what runs |
 | `claude plugin $X`, `claude plugin l*` | `ask` | a word known only at run time |
 | `cd /tmp && claude plugin list`, `true; claude plugin list` | `ask` | something runs before the command |
+| `claude plugin list` with a carriage return anywhere on the line | `ask` | a CR can hide what the line shows |
+| `=claude plugin list` | `ask` | zsh expands `=cmd` to a path |
 
 A role entry matches only the whole command line it names, and only when it
 is the line's first command with nothing run before it: the leftmost command
@@ -214,6 +216,82 @@ working tree lets the session do that unasked. A niwa older than the one that
 added the `commands` key refuses a workspace config that holds it, with
 `invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
 rather than widening anything; update niwa on every host before you add one.
+
+#### Entries refused at load
+
+niwa checks every role entry once, when it loads the policy, and drops the
+ones that are unsafe or would do nothing. A dropped entry never reaches a
+session, and the rest of the policy still loads: a bad entry never makes a
+gated command fail. Each drop is a diagnostic with a severity and a reason.
+`niwa apply`, `niwa authority policy` and `niwa gate explain` print the
+diagnostics on stderr, and `niwa authority policy` also lists them in its
+output (`role_diagnostics` in `--json`):
+
+```
+warning: base role upkeep entry "gh pr view 1" dropped (error: authority-covered, rule "gh pr view")
+```
+
+| Reason | Severity | The entry |
+|---|---|---|
+| `shell-syntax` | error | holds a word outside `[A-Za-z0-9._,:=@/+-]+`, or a word starting with `~` or `#` (`echo $X`, `ls *`, `gh "pr" checks`, `cat ~/x`) |
+| `apply-pipeline` | error | starts with `niwa`, in any case, and names a command that reaches the apply pipeline (`apply`, `create`, `init`, `reset`, `dispatch`, `watch`, `from-hook`, `resume`, `make`, `retry`), as any later word |
+| `deny-covered` | error | is covered by a `deny` rule or a built-in deny rule (`niwa release add`) |
+| `authority-covered` | error | is covered by a `[gate.commands.authority]` rule; the diagnostic names the rule |
+| `not-liftable` | warning | is in an overlay role and isn't word for word a base `role_liftable` entry |
+| `uncovered` | warning | is covered by no `ask` rule, so it would change nothing |
+| `base-role-redefined` | warning | (a whole role) is an overlay role with a base role's name; the overlay's copy is ignored and the base role stands |
+| `role-liftable-in-overlay` | warning | (a whole list) is a `role_liftable` list in an overlay, which is ignored |
+| `wrong-type` | warning | (a whole role) is an overlay role with a value of the wrong type, such as `commands = 5`, or the overlay's `[authority.roles]` isn't a table; the role is ignored, the diagnostic says what was wrong, and the base roles and the overlay's other roles still load |
+
+A command that reaches the apply pipeline fetches config someone else
+controls and runs repo setup scripts, so no role may run it unasked. That
+covers `niwa dispatch`, `niwa watch`, `niwa resume`, `niwa instance
+from-hook`, `niwa workspace make` and `niwa workspace retry` as well as the
+four apply commands, since each can provision an instance. The check reads an
+annotation on niwa's own commands. A test type-checks the cli package, walks
+what each command's run calls, and fails when a command that can reach the
+pipeline's entry points lacks the annotation, so a new command can't slip
+past it. The check matches the command's name as any word after `niwa`, so it
+also drops an entry that only mentions one of those words; that errs on the
+side of asking.
+
+A base role of the wrong type still fails the whole policy, as any invalid
+base value does; only an overlay role is dropped with a warning, so a broken
+overlay can't take the workspace's own roles down.
+
+#### Overlay roles and `role_liftable`
+
+An overlay may add roles of its own under `[authority.roles]`, with
+authorities and commands. It can't change a base role: an overlay role with a
+base role's name is ignored whole. An overlay role's command entries lift
+only when the base config allows them, word for word, in its
+`role_liftable` list:
+
+```toml
+# workspace.toml
+[gate.commands]
+ask           = ["claude"]
+role_liftable = ["claude mcp list", "claude doctor"]
+
+# the overlay
+[authority.roles.fleet]
+authorities = []
+commands    = ["claude mcp list", "claude MCP list"]
+```
+
+`fleet` lifts `claude mcp list`. `claude MCP list` is dropped as
+`not-liftable`, since case counts. Only the base config may set
+`role_liftable`; an overlay's list is ignored with a warning, so an overlay
+can't allow its own entries. Each `role_liftable` entry gets the error checks
+above, and an entry that fails one is dropped from the list. Base roles
+aren't limited by the list: a base role entry an `ask` rule covers lifts
+whether or not `role_liftable` names it.
+
+Role names compare exactly: `niwa dispatch --role Upkeep` is refused when the
+config declares `upkeep`. A personal config (`~/.config/niwa/config.toml`)
+can't add roles or rules: an `authority`, `gate` or `instance_roles` key under
+its `[global]` or `[workspaces.<name>]` is ignored with a warning naming the
+key.
 
 ### Layers
 
