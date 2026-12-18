@@ -432,9 +432,10 @@ Key assumptions:
 
 - An empty value for a variable in the launch settings document overrides
   the value the session inherits from the daemon, and gh treats an empty
-  `GH_TOKEN` as unset. If not, the gap is recorded and `send` refuses
-  with `fence-unavailable` while the daemon's environment carries a forge
-  token.
+  `GH_TOKEN` as unset. That keeps the token out of the session's own
+  environment only: a daemon whose environment carries a forge token is a
+  gap either way, and `send` refuses with `fence-unavailable` on that
+  host until the daemon is restarted without it.
 - The seccomp socket block loads on a Linux host and blocks the D-Bus and
   credential-cache sockets. A live probe gates it.
 - The first release's security claim is Linux only.
@@ -467,7 +468,9 @@ The review session is kept from the credential without a synthetic HOME:
   but the daemon's environment stays readable as the same user through
   `/proc/<pid>/environ`, so a daemon carrying a forge token is a gap
   whatever the blanking does. The read denies and the read guard below
-  also cover `/proc/*/environ` and `/proc/*/cmdline`.
+  also cover `/proc/*/environ` and `/proc/*/cmdline`, but only as a second
+  layer: a glob over `/proc` can't be shown to catch every path to the
+  same file, so those denies don't close the gap and the rule stands.
 - **Files.** The review filesystem stanza gains read denies, and the
   review gains the read guard on Read, Glob and Grep, on literal resolved
   paths: the gh config directory as gh resolves it, `~/.git-credentials`,
@@ -1115,8 +1118,7 @@ open` and `edit` make one `GET /user` read to show the account.
 - After capture, edits made in the instance file are ignored until the
   person asks for a re-capture.
 - Posting works only on Linux at first, and only on hosts where the fence
-  holds: a forge token in the daemon's environment that can't be
-  overridden, a git helper niwa can't place, or a failed socket probe each
+  holds: any forge token in the daemon's environment, a git helper niwa can't place, or a failed socket probe each
   make `send` refuse with `fence-unavailable` there; the review itself
   still runs.
 - A person typing the command from inside an agent chat is refused, and
