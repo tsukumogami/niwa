@@ -22,4 +22,9 @@ const (
 	// destroy, which pass the instance's own path. A command that exits
 	// non-zero makes the write count as failed.
 	StageRemovalRecord = "removal-record"
+	// StageBeforeDelete is cleanup and destroy right before they delete the
+	// instance's directory, after the flip, the removal record, claude rm and
+	// the worktree walk. The command gets the instance's own path as
+	// NIWA_PLANT_INSTANCE_PATH; what it prints and how it exits are ignored.
+	StageBeforeDelete = "before-delete"
 )

@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/removal"
+	"github.com/tsukumogami/niwa/internal/testhook"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
@@ -889,6 +890,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 			}
 			return incomplete(&instance, "a worktree in the instance couldn't be removed, so the instance was kept")
 		}
+		testhook.RemovalBeforeDelete(dir)
 		if err := workspace.DestroyInstance(root, dir, workspace.WithDestroyReporter(workspace.NewReporter(errOut))); err != nil {
 			var started *workspace.RemovalStartedError
 			errors.As(err, &started)
