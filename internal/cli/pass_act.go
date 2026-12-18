@@ -39,7 +39,7 @@ import (
 //     a session Claude Code lists still exists, stopped or running, and
 //     its instance goes only once the session is deleted. The reap removes
 //     no Claude session itself, except for a unit on its retire mark, whose
-//     stopped sessions it removes at step 10b, each vetted here first;
+//     stopped sessions it removes at step 9b, each vetted here first;
 //  4. the worktrees inside the instance, each linked worktree niwa's walk
 //     found there, read on the instance's own path with nothing removed:
 //     its repository's configuration (Env.RecheckConfig), its HEAD and
