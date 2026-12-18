@@ -16,6 +16,7 @@ goals: |
   time. A finished draft raises koto's `review` need so the list of what waits
   on the person shows it from a record, and the session runs under exactly
   the containment it has today.
+upstream: docs/briefs/BRIEF-watch-session-roles.md
 ---
 
 # PRD: watch session roles
