@@ -1,8 +1,10 @@
 package gate
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -95,5 +97,54 @@ func TestRecordCopyHardLinks(t *testing.T) {
 		if len(gateWrites(cmd, inst, env)) == 0 {
 			t.Errorf("%s: no gate-write (the comparison case)", cmd)
 		}
+	}
+}
+
+// TestRecordCopyHardLinksPastTheBound: nothing removes record copies, so a
+// long-lived workspace holds more of them than the shared anchor walk
+// reads. The copies are read on their own, so a link to the last of them,
+// and a link to a file in a protected home tree, are both still caught.
+func TestRecordCopyHardLinksPastTheBound(t *testing.T) {
+	env, inst := protectFixture(t)
+	copyDir := filepath.Join(env.WorkspaceRoot, ".niwa-lineage-authority")
+	n := maxAnchorFiles + 100
+	last := ""
+	for i := 0; i < n; i++ {
+		last = filepath.Join(copyDir, fmt.Sprintf("%08d-0000-4000-8000-000000000000.json", i))
+		writeFile(t, last, "{}\n")
+	}
+	config := filepath.Join(env.Home, ".config", "niwa", "config.toml")
+	writeFile(t, config, "x = 1\n")
+	for name, src := range map[string]string{"the last copy": last, "the niwa config": config} {
+		link := filepath.Join(inst, "repo", strings.ReplaceAll(name, " ", "-")+".lnk")
+		if err := os.Link(src, link); err != nil {
+			t.Skipf("hard links unavailable: %v", err)
+		}
+		if !ProtectedWrite(link, env) {
+			t.Errorf("a hard link to %s, with %d copies, isn't protected", name, n)
+		}
+	}
+}
+
+// TestHardLinkFormsAreWrites: every way of asking cp for a hard link, and
+// link(1), counts its source as written, so the link it makes to a record
+// copy is gate-write.
+func TestHardLinkFormsAreWrites(t *testing.T) {
+	env, inst := protectFixture(t)
+	writeFile(t, filepath.Join(env.WorkspaceRoot, ".niwa-lineage-authority", recordCopyDispatch+".json"), "{}\n")
+	src := "../.niwa-lineage-authority/" + recordCopyDispatch + ".json"
+	for _, cmd := range []string{
+		"cp " + src + " h.json -l",
+		"cp --lin " + src + " h.json",
+		"cp --li " + src + " h.json",
+		"link " + src + " h.json",
+	} {
+		if len(gateWrites(cmd, inst, env)) == 0 {
+			t.Errorf("%s: no gate-write", cmd)
+		}
+	}
+	// A plain copy reads its source and writes only the new name.
+	if ops := gateWrites("cp "+src+" h.json", inst, env); len(ops) != 0 {
+		t.Errorf("a plain cp from a copy is gate-write: %v", ops)
 	}
 }

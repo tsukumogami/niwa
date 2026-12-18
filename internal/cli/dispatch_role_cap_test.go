@@ -402,6 +402,65 @@ func TestDispatchRoleCap_PreKeyWorkerInItsOwnInstance(t *testing.T) {
 	}
 }
 
+// TestDispatchRoleCap_UnidentifiedWorkerInASibling: a worker that drops or
+// changes its caller key, or sheds every agent variable under an agent
+// ancestor, can't be identified, so a sibling's instance it runs in gives
+// it nothing: no role, no grant. The instance's record counts only for a
+// session dispatched before caller keys, verified as dispatched into that
+// same instance.
+func TestDispatchRoleCap_UnidentifiedWorkerInASibling(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, root string)
+		grant []string
+	}{
+		{name: "a keyed worker with its key unset", setup: func(t *testing.T, root string) {
+			keyedWorker(t, root)
+			t.Setenv("NIWA_CALLER_KEY", "")
+		}},
+		{name: "a keyed worker with its key unset, asking a grant", grant: []string{"merge-pr"}, setup: func(t *testing.T, root string) {
+			keyedWorker(t, root)
+			t.Setenv("NIWA_CALLER_KEY", "")
+		}},
+		{name: "a keyed worker with a wrong key", setup: func(t *testing.T, root string) {
+			keyedWorker(t, root)
+			t.Setenv("NIWA_CALLER_KEY", "2222222222222222222222222222222222222222222222222222222222222222")
+		}},
+		{name: "a keyed worker with no variables under an agent ancestor", setup: func(t *testing.T, root string) {
+			keyedWorker(t, root)
+			plainTerminalEnv(t)
+			t.Setenv("NIWA_CALLER_KEY", "")
+			t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+				return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "claude (pid 1)"}
+			}))
+		}},
+		{name: "a pre-key worker from its own instance", setup: func(t *testing.T, root string) {
+			own := installedInstance(t, root, "test-ws-old", roleParentRecord(t, false))
+			keyedMapping(t, root, callerSessionID, own, "")
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, own))
+			t.Setenv("NIWA_CALLER_KEY", "")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, roleCapWorkspace, "")
+			tc.setup(t, root)
+			chdir(t, installedInstance(t, root, "test-ws-sibling", roleParentRecord(t, false, "reviewer", "upkeep")))
+			dispatchGrants = tc.grant
+			if tc.grant == nil {
+				dispatchRoles = []string{"upkeep"}
+			}
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil || !strings.Contains(err.Error(), "the dispatcher holds no") {
+				t.Fatalf("err = %v, want a refusal holding nothing\n%s", err, stderr)
+			}
+			if f.provisionCalled != 0 {
+				t.Errorf("provisioned %d times before refusing", f.provisionCalled)
+			}
+		})
+	}
+}
+
 // TestInstanceCapUnlistableStore: when the session store can't be listed,
 // niwa can't tell whether a dispatch made the instance, so the instance
 // caps at nothing rather than counting as one no dispatch made.
