@@ -482,6 +482,44 @@ func TestStopAWorkerWhoseLaunchRecordNamesNoDispatcherGoesToAPerson(t *testing.T
 	}
 }
 
+// A worker dispatched before niwa kept record_parent_dispatch goes to a
+// person even when its launch record places the dispatch on the manager's
+// Claude Code session record and that record's process id is the manager's
+// live one: a process id can be reused, so a match on it proves nothing.
+func TestStopAPreFixWorkerIsNotAcceptedOnAProcessIDMatch(t *testing.T) {
+	f := newStopFixture(t)
+	tgtSeed(t, f.root, tgtAlpha)
+	f.job(t, tgtAlpha.sessionID, stopJob(tgtAlpha.sessionID, stopJobBusy))
+	f.before = []claudeSessionRow{stopLiveRow(tgtAlpha)}
+	f.after = []claudeSessionRow{stopDoneRow(tgtAlpha)}
+	seedLineageManager(t, f.root, lineageManagerA, lineageManagerADispatch, "")
+	seedUnlinkedWorker(t, f.root, tgtAlpha)
+	if err := workspace.WriteLaunchRecord(f.root, workspace.LaunchRecord{
+		DispatchID:   tgtAlpha.dispatchID,
+		SessionID:    tgtAlpha.sessionID,
+		Agent:        string(agent.AgentClaude),
+		InstanceName: tgtAlpha.instanceName,
+		Attribution:  &attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: callerplace.EvidenceSessionRecordPrefix + "4211"},
+		WrittenAt:    time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stopPlace = func(root string) attribution.Attribution {
+		return attribution.Attribution{Kind: attribution.Agent, Session: lineageManagerA, Evidence: callerplace.EvidenceSessionRecordPrefix + "4211"}
+	}
+	out, err := f.run(t, "--json", tgtAlpha.sessionID)
+	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
+	}
+	if !strings.Contains(wr.Detail, "never matches a dispatcher by process id") {
+		t.Errorf("refusal %q doesn't say a process id match isn't trusted", wr.Detail)
+	}
+	if strings.Contains(wr.Detail, "the session that dispatched it") {
+		t.Errorf("refusal %q names the refused session as its dispatcher", wr.Detail)
+	}
+}
+
 // Dispatch keeps the dispatching manager's dispatch in the launch record
 // when it placed a keyless manager by its Claude Code session record, and
 // keeps nothing for any other caller.

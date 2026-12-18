@@ -164,7 +164,7 @@ func lineageRefusal(verb, run, acts, undone string, c sessionCandidate, target s
 
 // outsideSubtreeNoDispatcher is outsideSubtreeRoute for a session no
 // followed link places under a dispatcher.
-const outsideSubtreeNoDispatcher = "niwa holds no verified record of which session dispatched it, so no session can show it may act on it, and a person runs"
+const outsideSubtreeNoDispatcher = "niwa holds no verified record of which session dispatched it, and it never matches a dispatcher by process id, since a process id can be reused; so no session can show it may act on it, and a person runs"
 
 // outsideSubtreeRoute says who runs a command on session, outside the
 // caller's subtree, in place of the caller; the text goes before "niwa

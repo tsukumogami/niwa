@@ -900,9 +900,12 @@ entry, the worker's authority or the cap on what it may be granted.
 
 A worker such a manager dispatched from the root before `niwa dispatch`
 kept that link has no record of who dispatched it, so no session's subtree
-holds it. The refusal says niwa holds no verified record of which session
-dispatched it and sends the command to a person, since the session refused
-may be the one that dispatched it. It says the same for a worker whose only
+holds it. niwa doesn't match such a worker to its dispatcher by the process
+id an older launch record names: a process id can be reused after a restart,
+so a match proves nothing. The refusal says niwa holds no verified record of
+which session dispatched it and never matches a dispatcher by process id,
+and sends the command to a person, since the session refused may be the one
+that dispatched it. It says the same for a worker whose only
 link is one its dispatcher claimed (`handed`, `mapped` or `unverified`). A
 worker that does have a verified dispatcher, outside the caller's subtree,
 is refused with "the session that dispatched it, or a person" as who runs
