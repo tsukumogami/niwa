@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   `niwa watch` stages a contained review session for each pull request a
   developer is asked to review, and that session can only leave a draft:
@@ -13,13 +13,40 @@ problem: |
   security boundary: the session that wrote the draft, and any other agent
   session on the host, must not be able to post, change the approved text,
   pick the target or reach the credential.
+decision: |
+  One niwa command, `niwa watch review send`, run by a person from a
+  terminal or by bunki through a pseudo-terminal, does the whole approval
+  in one process. niwa captures the session's strict JSON draft into a
+  host store the session can't write, shows the literal text, target,
+  commit and account, and takes a typed code. It re-reads the pull
+  request's head, writes a post record, and makes one create-review call
+  pinned to the captured commit, with the person's own token held only in
+  memory. After a successful post it settles the draft's koto review need
+  through a workspace-configured command that uses koto's program route.
+  Review sessions get GitHub tokens and git credential stores fenced out,
+  and a host where that fence can't be shown to hold refuses to post. The
+  caller gate rests on niwa's person placement, which is a filter rather
+  than a proof, and the record says so. Nothing posts until koto's program
+  route ships in a release and a hostile run in a disposable VM passes.
+rationale: |
+  koto's program route records a person's act through a program but its
+  agent check doesn't fire through niwa's command seam and can be cleared,
+  so niwa's own placement test is the gate and koto's route is the record.
+  Keeping approval and post in one process removes any stored approval an
+  agent could plant, and binding a digest over target, commit, account and
+  text to a head re-read makes a push after reading refuse. Posting
+  in-process with the person's token avoids a broker or a second OS user,
+  at the cost of fencing forge credentials out of review sessions, which
+  narrows the earlier egress-only containment and is raised with the
+  owner. Settling only after a post keeps a counted settlement from ever
+  confirming a review that didn't land.
 ---
 
 # DESIGN: Posting a review on a person's approval
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
