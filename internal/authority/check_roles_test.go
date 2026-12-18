@@ -152,7 +152,8 @@ func TestCheckMachineRoles(t *testing.T) {
 // TestCheckMachine: the machine object carries the identity and the
 // instance's created time, RFC 3339 in UTC; a host with no identity has no
 // identity key; with neither there is no machine object. The plain answer
-// prints a Machine line.
+// prints a Machine line. Only a not-dispatched answer carries it: a
+// dispatched worker's answer never does (TestCheckMachineNotForDispatched).
 func TestCheckMachine(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -174,7 +175,6 @@ func TestCheckMachine(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for state, d := range map[string]authority.CheckDoc{
-				"bound":          bound(blockRecord(), nil),
 				"not-dispatched": authority.CheckNotDispatched(authority.ReasonNoMapping, nil),
 			} {
 				d.SetMachine(tc.identity, tc.created)
@@ -200,6 +200,20 @@ func TestCheckMachine(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCheckMachineNotForDispatched: a bound answer, a dispatched worker's,
+// takes no machine object and prints no Machine line, so the host identity
+// and the instance's created time never reach a dispatched session.
+func TestCheckMachineNotForDispatched(t *testing.T) {
+	d := bound(blockRecord(), nil)
+	d.SetMachine(rolesTestHost, rolesTestCreated)
+	if _, ok := checkMembers(t, d)["machine"]; ok {
+		t.Errorf("a bound answer carries a machine object:\n%s", mustJSON(t, d))
+	}
+	if strings.Contains(d.Text(), "Machine:") || strings.Contains(d.Text(), rolesTestHost) {
+		t.Errorf("a bound answer prints the machine:\n%s", d.Text())
 	}
 }
 

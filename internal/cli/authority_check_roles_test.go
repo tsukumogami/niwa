@@ -55,6 +55,7 @@ func TestCheckRolesDispatchedWorker(t *testing.T) {
 	t.Setenv("CLAUDE_PROJECT_DIR", inst)
 	t.Setenv("NIWA_DISPATCH_MODE", "")
 	stubBoundSessionRecord(t, lineageClaudePID, showSessionA)
+	stubMachineIdentity(t, machineTestHost, nil)
 
 	m := checkJSONMembers(t, inst, showSessionA)
 	want := []any{map[string]any{"name": "upkeep", "source": "launch record", "commands": []any{"claude plugin list"}}}
@@ -63,6 +64,9 @@ func TestCheckRolesDispatchedWorker(t *testing.T) {
 	}
 	if _, ok := m["root_session"]; ok {
 		t.Errorf("a dispatched answer carries root_session: %s", m["root_session"])
+	}
+	if _, ok := m["machine"]; ok {
+		t.Errorf("a dispatched answer carries machine: %s", m["machine"])
 	}
 	if state := checkMember(t, m, "state"); state != "bound" {
 		t.Fatalf("state = %v, want bound", state)
@@ -73,6 +77,9 @@ func TestCheckRolesDispatchedWorker(t *testing.T) {
 	}
 	if strings.Contains(text, "Root session:") {
 		t.Errorf("a dispatched answer prints a Root session line:\n%s", text)
+	}
+	if strings.Contains(text, "Machine:") {
+		t.Errorf("a dispatched answer prints a Machine line:\n%s", text)
 	}
 }
 
