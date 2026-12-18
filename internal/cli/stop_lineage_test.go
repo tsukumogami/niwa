@@ -309,7 +309,7 @@ func TestStopRefusesCallersThatMayNotStop(t *testing.T) {
 			stopPlace = func(string) attribution.Attribution { return tc.place }
 			out, err := f.run(t, "--json", tgtAlpha.sessionID)
 			wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, tc.want)
-			if !strings.Contains(wr.Detail, "a person, runs niwa stop") && !strings.Contains(wr.Detail, "a person runs niwa stop") {
+			if !strings.Contains(wr.Detail, "agent session, runs niwa stop") && !strings.Contains(wr.Detail, "a person runs niwa stop") {
 				t.Errorf("refusal %q names no stop a person runs", wr.Detail)
 			}
 			if strings.Contains(wr.Detail, "claude ") {
@@ -453,7 +453,7 @@ func TestStopAKeylessManagerIsRefusedAWorkerAnotherDispatchedFromTheRoot(t *test
 	asKeylessClaude(t, lineageManagerB)
 	out, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
-	if !strings.Contains(wr.Detail, lineageManagerB) || !strings.Contains(wr.Detail, "the session that dispatched it, or a person, runs niwa stop "+tgtAlpha.sessionID) {
+	if !strings.Contains(wr.Detail, lineageManagerB) || !strings.Contains(wr.Detail, "a session above it in its dispatch lineage, or a person from a terminal outside any agent session, runs niwa stop "+tgtAlpha.sessionID) {
 		t.Errorf("refusal %q doesn't name manager %s and who runs the stop", wr.Detail, lineageManagerB)
 	}
 }
@@ -477,7 +477,7 @@ func TestStopAWorkerWhoseLaunchRecordNamesNoDispatcherGoesToAPerson(t *testing.T
 	asKeylessClaude(t, lineageManagerA)
 	out, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
-	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+"a person runs niwa stop "+tgtAlpha.sessionID) {
 		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
 	}
 }
@@ -509,7 +509,7 @@ func TestStopAPreFixWorkerIsNotAcceptedOnAProcessIDMatch(t *testing.T) {
 	}
 	out, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
-	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+"a person runs niwa stop "+tgtAlpha.sessionID) {
 		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
 	}
 	if !strings.Contains(wr.Detail, "never matches a dispatcher by process id") {

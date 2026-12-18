@@ -197,16 +197,21 @@ var (
 	// reset restore into an instance, and which the gate's binding and the
 	// grant resolver read.
 	fRecordCopies = foldKey(".niwa-lineage-authority")
-	// fNiwaLineage is the workspace root's lineage store, which the grant
-	// resolver reads to find a session's dispatcher.
-	fNiwaLineage = foldKey(".niwa-lineage")
-	fMCP         = foldKey(".mcp.json")
-	fGit         = foldKey(".git")
-	fHooks       = foldKey("hooks")
-	fConfig      = foldKey("config")
-	fSettings    = foldKey("settings")
-	fJSON        = foldKey(".json")
-	fNiwaBin     = foldKey("niwa")
+	// fLineage is the workspace root's lineage store
+	// (workspace.LineageDirName). niwa stop, cleanup and retire walk the
+	// dispatch subtree from every entry in it, ended dispatches included,
+	// and the grant resolver reads it to find a session's dispatcher, so a
+	// rewritten entry could move another dispatch's sessions into a caller's
+	// subtree or hand a session another dispatcher. niwa writes the entries
+	// itself.
+	fLineage  = foldKey(".niwa-lineage")
+	fMCP      = foldKey(".mcp.json")
+	fGit      = foldKey(".git")
+	fHooks    = foldKey("hooks")
+	fConfig   = foldKey("config")
+	fSettings = foldKey("settings")
+	fJSON     = foldKey(".json")
+	fNiwaBin  = foldKey("niwa")
 )
 
 func isClaudeDir(c string) bool {
@@ -225,10 +230,11 @@ func isSettings(c string) bool {
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
-// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every
-// .niwa-launch and .niwa-lineage directory; every .niwa-lineage-authority
-// directory, where the workspace root keeps the launch record copies a
-// resume or reset restores and the gate binds from; every .mcp.json; and a
+// .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every
+// .niwa-lineage-authority directory, where the workspace root keeps the
+// launch record copies a resume or reset restores and the gate binds from;
+// every .niwa-lineage directory, the lineage store the dispatch subtree is
+// walked from; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -246,7 +252,7 @@ func patternProtected(cs []string) bool {
 			if i == last || !openNiwaDir(cs[i+1]) || i+1 == last {
 				return true
 			}
-		case fNiwaLaunch, fNiwaLineage, fRecordCopies:
+		case fNiwaLaunch, fRecordCopies, fLineage:
 			return true
 		case fMCP:
 			if i == last {
@@ -281,7 +287,8 @@ type anchors struct {
 	niwaDirs []string
 	// files are single protected files.
 	files []string
-	// copyDirs are the workspace root's launch record copy directories.
+	// copyDirs are the workspace root's launch record copy directory and
+	// its lineage store, flat directories nothing prunes.
 	// Their names protect them (patternProtected); for the hard-link check
 	// they're read on their own budget (maxRecordCopies), not the trees',
 	// since nothing removes copies and they would crowd the trees out.
@@ -307,7 +314,7 @@ func newAnchors(env PathEnv) *anchors {
 		}
 	}
 	if r := env.WorkspaceRoot; r != "" && filepath.IsAbs(r) {
-		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority")})
+		a.copyDirs = withResolved([]string{filepath.Join(r, ".niwa-lineage-authority"), filepath.Join(r, ".niwa-lineage")})
 	}
 	h := env.Home
 	addTree(h, ".niwa")
@@ -442,7 +449,7 @@ func holdsProtected(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".mcp.json", ".git"} {
+	for _, n := range []string{".claude", ".niwa", ".niwa-launch", ".niwa-lineage-authority", ".niwa-lineage", ".mcp.json", ".git"} {
 		if exists(filepath.Join(dir, n)) {
 			return true
 		}

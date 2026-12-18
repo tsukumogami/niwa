@@ -430,12 +430,16 @@ instance is missed:
   cache under `~/.claude/plugins/`;
 - every `.niwa/` directory under the workspace root, except the checkouts
   under `.niwa/worktrees/` and the briefs under `.niwa/dispatch-briefs/`,
-  every `.niwa-launch/` directory, every `.niwa-lineage/` directory (the
-  lineage store), every `.niwa-lineage-authority/` directory (where the
-  workspace root keeps the copy of each dispatch's launch record: `check`
-  and the gate decide a bound session from it, and `niwa resume` and `niwa
-  reset` restore it, so a session can't add a role to either),
-  `~/.niwa/` (the verdict log included) and `~/.config/niwa/`;
+  every `.niwa-launch/` directory, every `.niwa-lineage-authority/`
+  directory (where the workspace root keeps the copy of each dispatch's
+  launch record: `check` and the gate decide a bound session from it, and
+  `niwa resume` and `niwa reset` restore it, so a session can't add a role
+  to either), every `.niwa-lineage/` directory (the workspace root's lineage
+  store, which `niwa stop`, `niwa cleanup` and `niwa retire` walk the
+  dispatch subtree from and the grant resolver reads, so a session can't
+  rewrite an entry to move another dispatch's sessions into its own subtree;
+  niwa writes the entries itself), `~/.niwa/` (the verdict log included) and
+  `~/.config/niwa/`;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
@@ -466,8 +470,9 @@ against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
 directory, up to 2,000 files; and, on a budget of their own (100,000
-entries), the launch record copies under `.niwa-lineage-authority/` that
-have more than one link, so a workspace with many copies doesn't push the
+entries each), the launch record copies under `.niwa-lineage-authority/`
+and the lineage entries under `.niwa-lineage/` that
+have more than one link, so a workspace with many of them doesn't push the
 home trees past the bound. Past that budget niwa can't tell which copy a
 file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
