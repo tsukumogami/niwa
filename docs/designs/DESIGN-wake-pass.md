@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A session niwa starts can declare, through koto, what it's waiting for and
   then stop. koto rings the session's wake file when a need it waits on is
@@ -12,13 +12,36 @@ problem: |
   and niwa's removal can take a unit whose session is stopped on something
   only koto holds. niwa needs a pass that wakes these sessions, once each,
   without the session watcher's stuck-session act deciding anything.
+decision: |
+  A host daemon, `niwa wake run`, finds every dispatched worker and `niwa
+  watch` review through registered workspaces' session mappings, reads each
+  stopped session's koto wait through a new `[session.answers.waits]` table,
+  computes pull-request checks itself, and delivers one turn per wait id
+  through `retaskCore` under a new caller kind `wake`, claimed under the
+  instance lock `retaskCore` already takes. A per-host switch, `niwa wake
+  on`, starts off; while it's off every wake is recorded and shown as held.
+  Stopping a session on an open question dialog stays behind `niwa observe
+  arm` and ships only if a VM probe passes. The removal keep reads the same
+  table when it judges a unit. koto learns the wake program from a launch
+  variable its start hook records, names it as what ends signal-less `time`
+  and `checks` items, and refuses items nothing would end.
+rationale: |
+  Reusing `retaskCore` and its lock makes once-per-wait an exclusion every
+  existing wake path already honours, instead of a second lock that callers
+  could skip. Reading through the workspace's answer seam keeps niwa from
+  calling koto and keeps the trust rule koto's own read uses. A separate
+  daemon covers reviews, which the observer's markers never see, without
+  changing the observer's scope or budget. Separating the wake switch from
+  the arm lets idle wakes run on a host the owner confirmed, while the one
+  act that declines an open call keeps the stricter gate. Crash recovery is
+  at most once, trading a rare lost wake for never sending two.
 ---
 
 # DESIGN: The wake pass
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
