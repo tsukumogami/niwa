@@ -290,14 +290,22 @@ func (p *DestroyPlan) Remove(at string) error {
 // missing instance. It runs only after the directory's removal succeeded,
 // never before, so a removal that stops part way never loses a live wake; a
 // stop between the two leaves a record for a missing instance, which the
-// wake pass spends as lost if it was claimed. Every route reaches here
-// holding the instance's lock, which a record's write and removal need. The
-// mappings live under the workspace root, so they are read after the
-// directory is gone, and a path's canonical form is the same after it is
-// deleted. A failure is reported and never fails the destroy.
+// wake pass spends as lost if it was claimed. The reap, destroy, cleanup
+// and reset reach here holding the instance's lock, which a wake record's
+// write takes. The rollbacks after a failed dispatch or resume and a
+// discarded watch review don't hold it; they remove an instance no wake can
+// be under way in (no launch succeeded there, and the wake pass skips
+// reviews), and a wake that raced one would only leave a record for a
+// missing instance, the same state a stop above leaves. The mappings live
+// under the workspace root, so they are read after the directory is gone,
+// and a path's canonical form is the same after it is deleted. A failure is
+// reported and never fails the destroy.
 func removeInstanceWakeRecords(root, dir string, r *Reporter) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
+		if r != nil {
+			r.Warn("could not find the home directory to remove the wake records of %s: %v", filepath.Base(dir), err)
+		}
 		return
 	}
 	mappings, err := ListSessionMappings(root)

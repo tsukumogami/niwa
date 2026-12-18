@@ -99,8 +99,10 @@ type KotoWait struct {
 	// WaitID is the wait's id, for a wait in effect.
 	WaitID string
 	// HasTime is true when the wait has a time item. TimeAt is the earliest
-	// time item's time, and TimeBad is true when a time item's time didn't
-	// parse; either way the wait's date then comes from its time items.
+	// time item's time that parsed, and TimeBad is true when any time item's
+	// time didn't parse. Either way the wait's date then comes from its time
+	// items: a TimeBad wait has no date and is due at once, whatever TimeAt
+	// holds, since the item that didn't parse may be the earliest.
 	HasTime bool
 	TimeAt  time.Time
 	TimeBad bool

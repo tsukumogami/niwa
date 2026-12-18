@@ -145,6 +145,7 @@ Feature: niwa reap keeps a unit whose session is in use
     When I run "niwa reap --verdict-only" from the workspace root
     Then the exit code is 0
     And the output keeps the unit of session "01a70000-0000-7000-8000-0000000000d4" for its koto wait "w-0123456789ab", looking again "2999-01-01T00:00:00Z"
+    And session "01a70000-0000-7000-8000-0000000000d4" has a wake record
     Given the unit and records of session "01a70000-0000-7000-8000-0000000000d4" are recorded
     When I run niwa reap from the workspace root
     Then the exit code is 0
