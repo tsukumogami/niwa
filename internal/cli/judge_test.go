@@ -457,3 +457,102 @@ func describeEvidence(checks []removal.Check) string {
 	}
 	return strings.Join(parts, "; ")
 }
+
+// TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures runs one fixture per
+// refusal reason through the verdict pass's question, an unforced destroy and
+// cleanup: where the question names the reason as an item, both commands
+// refuse and leave the instance, and where it finds nothing, destroy goes
+// ahead.
+func TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures(t *testing.T) {
+	fixtures := []struct {
+		name  string
+		setup func(t *testing.T, f passFixture)
+		want  string // text an item must carry; empty when removable
+	}{
+		{"modified file", func(t *testing.T, f passFixture) {
+			writeTestFile(t, filepath.Join(f.clone, "README"), "changed\n")
+		}, "README"},
+		{"untracked file", func(t *testing.T, f passFixture) {
+			writeTestFile(t, filepath.Join(f.clone, "notes.txt"), "x\n")
+		}, "notes.txt"},
+		{"stash", func(t *testing.T, f passFixture) {
+			writeTestFile(t, filepath.Join(f.clone, "kept.txt"), "x\n")
+			passGit(t, f.clone, "add", "kept.txt")
+			passGit(t, f.clone, "commit", "-q", "--allow-empty", "-m", "base")
+			writeTestFile(t, filepath.Join(f.clone, "kept.txt"), "y\n")
+			passGit(t, f.clone, "stash", "push", "-q")
+		}, "stash"},
+		{"unpushed branch", func(t *testing.T, f passFixture) { f.commitUnpushed(t, "never-pushed") }, "never-pushed"},
+		{"clean", func(t *testing.T, f passFixture) {}, ""},
+	}
+	for _, fx := range fixtures {
+		t.Run(fx.name, func(t *testing.T) {
+			f := newPassFixture(t)
+			t.Setenv("HOME", filepath.Dir(f.jobsDir))
+			fx.setup(t, f)
+
+			u := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+			if fx.want == "" {
+				if u.Verdict.Kind != removal.Reap {
+					t.Fatalf("clean fixture: %s; want removable", describeItems(u.Verdict.Checks))
+				}
+				chdirTo(t, f.root)
+				stderr := quietDestroyCmd()
+				setDestroyFlags(t, false, false, "")
+				if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
+					t.Fatalf("unforced destroy refused what the question calls removable: %v\n%s", err, stderr.String())
+				}
+				return
+			}
+			if u.Verdict.Kind != removal.Keep || !strings.Contains(describeEvidence(u.Verdict.Checks), fx.want) {
+				t.Fatalf("question: %s %q; want held naming %q", describeItems(u.Verdict.Checks), describeEvidence(u.Verdict.Checks), fx.want)
+			}
+			for _, c := range u.Verdict.Checks {
+				if c.Name == "" {
+					t.Errorf("an item has no name: %+v", c)
+				}
+			}
+			chdirTo(t, f.root)
+			stderr := quietDestroyCmd()
+			setDestroyFlags(t, false, false, "")
+			err := runDestroy(destroyCmd, []string{"test-ws-pass"})
+			if err == nil {
+				t.Fatalf("unforced destroy removed what the question holds:\n%s", stderr.String())
+			}
+			if !strings.Contains(err.Error(), fx.want) {
+				t.Errorf("destroy's refusal does not name %q: %v", fx.want, err)
+			}
+			if _, err := os.Stat(f.inst); err != nil {
+				t.Fatalf("destroy refused but the instance is gone: %v", err)
+			}
+			if _, _, err := runCleanupCommand(t, "--workspace", f.root, "test-ws-pass"); err == nil {
+				t.Errorf("cleanup removed what the question holds")
+			}
+			if _, err := os.Stat(f.inst); err != nil {
+				t.Fatalf("cleanup refused but the instance is gone: %v", err)
+			}
+		})
+	}
+}
+
+// A pattern in the ignored-files setting that matches no file changes
+// neither answer: the same fixture stays removable for the question and for
+// an unforced destroy.
+func TestIgnoredFilesSettingThatMatchesNothingChangesNothing(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	passGit(t, f.clone, "config", "core.excludesFile", "/dev/null")
+	writeTestFile(t, filepath.Join(f.clone, ".git", "info", "exclude"), "*.cache\n")
+	f.appendConfig(t, "\n[session.removal]\nignored_files = \"unique\"\n")
+
+	u := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	if u.Verdict.Kind != removal.Reap {
+		t.Fatalf("no ignored file present: %s; want removable", describeItems(u.Verdict.Checks))
+	}
+	chdirTo(t, f.root)
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	if err := runDestroy(destroyCmd, []string{"test-ws-pass"}); err != nil {
+		t.Fatalf("unforced destroy refused with nothing ignored present: %v\n%s", err, stderr.String())
+	}
+}

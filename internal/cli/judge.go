@@ -17,7 +17,12 @@ import (
 //
 // niwa destroy (unforced), niwa cleanup and niwa reap --verdict-only each
 // answer it. They share the stages and the words, so a fixture one of them
-// refuses is refused by the others for the same named reasons:
+// refuses is refused by the others for the same named reasons. The sharing
+// is of the stages' own code (preflightKept, runDestroyScan, the rule), not
+// of one wrapper: destroy and cleanup also prompt, take the instance lock and
+// act on a verdict, which a wrapper around the question would have to know
+// about, so each keeps its own flow and
+// TestQuestionDestroyAndCleanupAgreeOnTheSameFixtures pins that they agree:
 //
 //  1. the workspace's before_remove command (the gate), asked once;
 //  2. the running-session listing;

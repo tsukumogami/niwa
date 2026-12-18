@@ -231,25 +231,38 @@ The count line on stderr says how many trees were trimmed.
 reap runs on demand and is also invoked opportunistically at the start of
 niwa create, niwa dispatch, and niwa watch so session fan-out self-bounds.
 
-With --verdict-only, reap removes nothing. It judges every instance of the
-workspace, or only the <instance> named, under the same lock and with the
-same checks a reap would use at that moment, and prints each one's verdict
-(keep or reap), every check that keeps it with the paths and evidence it
-names, the build trees a trim would remove or keep, and the class of every
-path. An instance reap would never remove is listed too, kept by its
-liveness. With [session.over] configured, it asks the over command about each
-stopped unit with no valid mark a reap would ask, and shows the answer and
-the mark an over answer would write; such a unit is judged on that mark, as
-the next reap would judge it. It writes no mark and removes one the command
-writes during the call. A working unit and a marked unit aren't asked. It
-runs no pre-removal or on-reap command,
-settles no session record and sweeps no worktree; one it doesn't reach
-within the 30 seconds is printed as not reached. --json prints the same as a
-niwa.verdicts/v1 document. When the workspace's removal settings are
-invalid, or the pass can't run, it says so on stderr, prints no verdict in
-either form and exits 3. Whenever it prints a document, in either form, it
-exits 0 whatever the verdicts say; a usage error exits 1. An <instance> argument and --json are accepted only with
---verdict-only.`,
+With --verdict-only, reap removes nothing. It asks, for every instance of the
+workspace or only the <instance> named, the question niwa destroy and niwa
+cleanup ask: what would keep it? It asks the workspace's before_remove
+command once (it may refuse or fail to answer), lists the running sessions,
+scans the linked worktrees and the repositories, with the forge's findings,
+and applies the removal rule, with liveness on, which destroy leaves out. It
+prints each instance's verdict (keep or reap) and every item that keeps it:
+the check that named it (gate, session, scan, forge, lock, or one of the
+rule's own checks), its paths and evidence, and its answer, held when it
+holds something or could-not-check when the check couldn't run. The
+instance's removal answer is the items' answer together, held beating
+could-not-check. A unit the 30-second pass didn't finish is could-not-check,
+never partly removable. The document's judgment member names the families the
+question is made of: scan, hand, gate, session, liveness. It also shows the
+build trees a trim would remove or keep and the class of every path. An
+instance reap would never remove is listed too, kept by its liveness. The
+question reads the instance's lock and never takes it: a lock held by another
+command is a could-not-check item, "the instance is being changed". The one
+exception is a workspace with [session.over] configured, which asks the over
+command under the lock a reap takes. That command, for a stopped unit with no
+valid mark, is asked as a reap would ask it, and its answer and the mark it
+would write are shown; such a unit is judged on that mark. reap writes no
+mark and removes one the command writes during the call. A working unit and a
+marked unit aren't asked. It runs no on-reap command, settles no session
+record and sweeps no worktree; one it doesn't reach within the 30 seconds is
+printed as not reached. --json prints the same as a niwa.verdicts/v1
+document, in which a reader that ignores unknown members still reads every
+older field. When the workspace's removal settings are invalid, or the pass
+can't run, it says so on stderr, prints no verdict in either form and exits
+3. Whenever it prints a document, in either form, it exits 0 whatever the
+verdicts say; a usage error exits 1. An <instance> argument and --json are
+accepted only with --verdict-only.`,
 	Args:          reapArgs,
 	SilenceErrors: true,
 	SilenceUsage:  true,

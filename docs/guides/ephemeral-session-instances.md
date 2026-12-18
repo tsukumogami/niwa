@@ -548,6 +548,13 @@ The same keeps apply to the cleanup after a failed `niwa dispatch` and to a
 `niwa watch` stage that fails or is discarded. A cleanup whose facts read
 runs out of time keeps the unit with `its sessions' facts could not be
 read`. `niwa reap --verdict-only` shows each keep without removing anything.
+It asks the question `niwa destroy` and `niwa cleanup` ask: the
+`before_remove` command once, the running sessions, the worktree and
+repository scans with the forge's findings, and the rule, naming each reason
+as an item (`gate`, `session`, `scan`, `forge`, `lock`) that is held or could
+not be checked. It reads the instance's lock and never takes it, except in a
+workspace with `[session.over]` configured. See `program-results.md` for the
+document.
 
 `niwa destroy`, `niwa cleanup` and `niwa reset` ignore these keeps. Each is
 a person's direct request, and removes or resets the instance whatever its
