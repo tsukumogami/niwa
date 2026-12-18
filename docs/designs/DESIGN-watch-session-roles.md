@@ -232,7 +232,10 @@ never yields two rows. The staged record gains host-written fields, each
   finished: the session idle and the draft written after the delivery.
   While the resumed turn runs, the row therefore reads `stale` with the old
   `drafted_commit` and the new `head_commit`, as the PRD's AC15 asks. A
-  follow-up doesn't move it. Older records read `dispatched_sha`.
+  follow-up doesn't move it. Staging sets it to the head the first turn
+  starts on, since there's no earlier draft to be out of date against, so a
+  new review reads `fresh` with `has_draft` false until its first draft
+  lands. Older records read `dispatched_sha`.
 - `head_commit`, the head the last pass's freshness check saw. `state` reads
   `halted` when the review is halted, `stale` when `head_commit` differs
   from `drafted_commit`, and `fresh` otherwise.
