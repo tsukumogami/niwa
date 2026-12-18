@@ -771,6 +771,38 @@ type DispatcherCap struct {
 	// caps none.
 	MCPServers    []string
 	AllMCPServers bool
+	// Roles are the roles the dispatcher holds, the only ones it may hand a
+	// child (see RecordRoles and HeldRoles). A cap built without them holds
+	// none, so the zero value fails closed like MCPServers.
+	Roles []string
+}
+
+// RecordRoles fills the cap's roles from the dispatcher's record: the
+// roles it was dispatched with, or a changed record's change member, which
+// lists every role the session holds. A record niwa authority change has
+// withheld any authority from holds none to hand on, as the gate gives such
+// a session no role commands (CheckDoc.RoleCommandRoles).
+func (c *DispatcherCap) RecordRoles(rec Record) {
+	roles := rec.Roles
+	if rec.Change != nil {
+		roles = rec.Change.Roles
+		if len(rec.Change.Withheld) > 0 {
+			roles = nil
+		}
+	}
+	c.Roles = nil
+	if len(roles) > 0 {
+		c.Roles = dedupSorted(roles)
+	}
+}
+
+// HeldRoles is the roles the cap lets a child take, sorted. A missing
+// record and a caller niwa can't identify hold none.
+func (c DispatcherCap) HeldRoles() []string {
+	if c.Missing || c.Stripped != "" {
+		return []string{}
+	}
+	return append([]string{}, dedupSorted(c.Roles)...)
 }
 
 // RecordDispatch fills the cap's dispatch fields from the dispatcher's
@@ -852,7 +884,9 @@ type WiderThanDispatcherError struct {
 	// MCPServers are the --mcp-server names the dispatcher's share
 	// doesn't hold.
 	MCPServers []string
-	Cap        DispatcherCap
+	// Roles are the --role names the dispatcher doesn't hold.
+	Roles []string
+	Cap   DispatcherCap
 }
 
 func (e *WiderThanDispatcherError) Error() string {
@@ -885,7 +919,25 @@ func (e *WiderThanDispatcherError) Error() string {
 	for _, n := range e.MCPServers {
 		lines = append(lines, mcpOffenderLine(n, e.Cap))
 	}
+	for _, r := range e.Roles {
+		lines = append(lines, fmt.Sprintf("role %s is wider than the dispatcher's roles: %s", r, e.heldRolesText()))
+	}
 	return strings.Join(lines, "\n")
+}
+
+// heldRolesText says which roles the dispatcher holds, for a role refusal.
+func (e *WiderThanDispatcherError) heldRolesText() string {
+	switch {
+	case e.Cap.Stripped != "":
+		return "the dispatcher holds no role: " + e.Cap.Stripped
+	case e.Cap.Missing:
+		return fmt.Sprintf("the dispatcher's record is missing or can't be used, so it holds no role (dispatch %s)", e.Cap.DispatchID)
+	}
+	held := e.Cap.HeldRoles()
+	if len(held) == 0 {
+		return fmt.Sprintf("the dispatcher holds no role (dispatch %s)", e.Cap.DispatchID)
+	}
+	return fmt.Sprintf("the dispatcher holds roles %s (dispatch %s)", strings.Join(held, ", "), e.Cap.DispatchID)
 }
 
 // CapByDispatcher applies the dispatcher's share to a resolved child: a
@@ -902,7 +954,8 @@ func (e *WiderThanDispatcherError) Error() string {
 // any other dispatcher holds dispatching only when the cap does
 // (HeldDispatch), unless --no-dispatch left it out, with source dispatcher.
 // A --mcp-server the dispatcher's share doesn't hold refuses it too, in the
-// same error; with no --mcp-server the child takes the dispatcher's tool
+// same error, and so does every role the child asks for that the dispatcher
+// doesn't hold (HeldRoles), whatever the role grants; with no --mcp-server the child takes the dispatcher's tool
 // servers, with source dispatcher. A nil cap is a dispatch with no dispatcher record to compare against,
 // which it returns unchanged: the root share caps that one (CapByRootShare).
 func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, error) {
@@ -948,11 +1001,20 @@ func CapByDispatcher(resolved Record, req Request, cap *DispatcherCap) (Record, 
 		}
 		refusal.Offenders = append(refusal.Offenders, Offender{Authority: g.Authority, Routes: routes})
 	}
+	heldRoles := map[string]bool{}
+	for _, r := range cap.HeldRoles() {
+		heldRoles[r] = true
+	}
+	for _, r := range resolved.Roles {
+		if !heldRoles[r] {
+			refusal.Roles = append(refusal.Roles, r)
+		}
+	}
 	out := resolved
 	out.Grant = marked
 	out.MCPServers = append([]string{}, resolved.MCPServers...)
 	refusal.MCPServers = capMCPServers(&out, req, *cap)
-	if refusal.Level != nil || len(refusal.Offenders) > 0 || len(refusal.MCPServers) > 0 {
+	if refusal.Level != nil || len(refusal.Offenders) > 0 || len(refusal.MCPServers) > 0 || len(refusal.Roles) > 0 {
 		refusal.Cap = *cap
 		return Record{}, &refusal
 	}
