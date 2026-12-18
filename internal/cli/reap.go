@@ -391,7 +391,8 @@ const (
 )
 
 // runPassFunc is the pass runReapVerdicts runs; a test swaps it to hand back
-// a pass that judged no unit.
+// a pass that judged no unit. It reads session facts, so the reader guard in
+// removal_facts_test.go lists it and every caller of it by name.
 var runPassFunc = runPass
 
 // reapNoDocument is the error of a failure that produced no verdict document.
