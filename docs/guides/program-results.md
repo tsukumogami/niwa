@@ -1135,8 +1135,11 @@ and `forge` items (each repository's, before the linked worktrees'), and for an
 instance another command holds the lock of, a lone `lock` check. The preview
 adds liveness, which destroy doesn't read, so a unit the rule reads as having a
 live session or an unreadable one is held by `liveness` where an unforced
-destroy has no such check. An instance no session is mapped to isn't held for
-that alone: the preview judges it as destroy does.
+destroy has no such check. An instance no session is mapped to, or one a
+non-ephemeral mapping names, isn't held for that alone: the preview judges it as
+destroy does, by the session listing, the process tree and the other checks.
+The one deliberate difference from destroy is the process-tree check: a process
+whose working directory is inside the instance keeps it.
 
 It reads the instance's lock and never takes it: an instance another niwa
 command holds is a `lock` check, `could-not-check`, "the instance is being
@@ -1153,7 +1156,8 @@ whatever its verdicts say (a keep is an answer, not a failure); `3` when no
 document could be produced (removal settings it can't read, instances or the
 working directory it can't read, or a named instance the pass found no unit
 for), with the reason on standard error and nothing on standard output; `1` for a usage
-error, as for every niwa command.
+error, as for every niwa command. An instance name that isn't in the workspace
+is a usage error (exit 1).
 
 ### The unit object in niwa list --json
 

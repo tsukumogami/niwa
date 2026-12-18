@@ -430,6 +430,64 @@ func TestQuestionAgreesWithDestroyOnAnUnmappedInstance(t *testing.T) {
 	})
 }
 
+// A mapped instance that isn't ephemeral is judged by the question as an
+// unforced destroy judges it: removed when its session isn't running, held
+// by the session item when it is. The selection class decides neither.
+func TestQuestionAgreesWithDestroyOnAMappedNonEphemeralInstance(t *testing.T) {
+	setup := func(t *testing.T, running bool) string {
+		root := destroyTestSetup(t, []string{"beta"})
+		t.Setenv("HOME", t.TempDir())
+		instance := filepath.Join(root, "beta")
+		if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{
+			SessionID: ownerSID, InstanceName: "beta", InstancePath: instance,
+			Created: time.Now(), Ephemeral: false, Agent: "claude", SessionName: "fix-thing",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fake := fakeClaudeSessions{}
+		if running {
+			fake.rows = []claudeSessionRow{runningRow(ownerSID)}
+		}
+		installFakeClaudeSessions(t, &fake)
+		return root
+	}
+	t.Run("session not running", func(t *testing.T) {
+		root := setup(t, false)
+		u := verdictByName(t, questionOver(t, root), "beta")
+		if u.Verdict.Kind != removal.Reap || len(u.Verdict.Checks) != 0 {
+			t.Fatalf("question checks %s; want removed", describeItems(u.Verdict.Checks))
+		}
+		chdirTo(t, root)
+		quietDestroyCmd()
+		setDestroyFlags(t, false, false, "")
+		if err := runDestroy(destroyCmd, []string{"beta"}); err != nil {
+			t.Fatalf("unforced destroy refused an instance the question removes: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "beta")); err == nil {
+			t.Error("beta is still there")
+		}
+	})
+	t.Run("session running", func(t *testing.T) {
+		root := setup(t, true)
+		u := verdictByName(t, questionOver(t, root), "beta")
+		if u.Verdict.Kind != removal.Keep || len(checksNamed(u.Verdict, removal.CheckSession)) == 0 {
+			t.Fatalf("question checks %s; want a session item", describeItems(u.Verdict.Checks))
+		}
+		if len(checksNamed(u.Verdict, removal.CheckLiveness)) != 0 {
+			t.Errorf("question checks %s; the selection class alone must not keep", describeItems(u.Verdict.Checks))
+		}
+		chdirTo(t, root)
+		quietDestroyCmd()
+		setDestroyFlags(t, false, false, "")
+		if err := runDestroy(destroyCmd, []string{"beta"}); err == nil {
+			t.Fatal("unforced destroy removed an instance the question holds")
+		}
+		if _, err := os.Stat(filepath.Join(root, "beta")); err != nil {
+			t.Fatalf("destroy refused but the instance is gone: %v", err)
+		}
+	})
+}
+
 // A live process working inside an unmapped instance still keeps it under
 // the question: only the missing mapping stopped counting. (The session
 // listing is read through session mappings in destroy and the question

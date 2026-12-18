@@ -501,8 +501,8 @@ func TestPassVerdictOnlyPrintsTheLivenessKeep(t *testing.T) {
 		t.Errorf("unmapped instance %+v; want removed, as destroy has it", dev)
 	}
 	nonEphemeral := verdictByName(t, res.Verdicts, "test-ws-other")
-	if first, _ := nonEphemeral.Verdict.First(); first.Name != removal.CheckLiveness || !strings.Contains(first.Evidence, "ephemeral") {
-		t.Errorf("non-ephemeral instance %+v; want kept on liveness", nonEphemeral)
+	if !nonEphemeral.Reached || nonEphemeral.Verdict.Kind != removal.Reap || len(nonEphemeral.Verdict.Checks) != 0 {
+		t.Errorf("non-ephemeral instance %+v; want removed, as destroy has it (its session isn't running)", nonEphemeral)
 	}
 	if len(*f.destroyed) != 0 {
 		t.Errorf("destroyed %v", *f.destroyed)

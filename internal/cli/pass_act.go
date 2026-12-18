@@ -418,7 +418,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 	// niwa watch recorded for it; a record that can't be read keeps.
 	unit.ReviewHeads, unit.ReviewHeadsErr = loadReviewHeads(a.root, t.InstancePath)
 	switch {
-	case a.verdictOnly && t.unmapped:
+	case a.verdictOnly && t.asDestroy:
 		// The question must equal unforced destroy, which removes an
 		// instance no session is mapped to. The missing mapping alone is
 		// no liveness keep here; the session listing, the process tree and

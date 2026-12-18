@@ -246,9 +246,11 @@ could-not-check. A unit the 30-second pass didn't finish is could-not-check,
 never partly removable. The document's judgment member names the families the
 question is made of: scan, hand, gate, session, liveness. It also shows the
 build trees a trim would remove or keep and the class of every path. An
-instance no session mapping names is judged as niwa destroy judges it, so its
-missing mapping alone keeps nothing; a mapped instance reap would never
-remove (one that isn't ephemeral) is listed too, kept by its liveness. The
+instance no session mapping names, or a mapping names without being
+ephemeral, is judged as niwa destroy judges it: the session listing, the
+process tree and the other checks decide, not how reap would have selected
+it. The one deliberate difference from destroy is the process-tree check: a
+process whose working directory is inside the instance keeps it. The
 question reads the instance's lock and never takes it: a lock held by another
 command is a could-not-check item, "the instance is being changed". The one
 exception is a workspace with [session.over] configured, which asks the over
@@ -265,7 +267,8 @@ older field. When the workspace's removal settings are invalid, or the pass
 can't run, or the instances can't be listed or the working directory can't be
 read, or a named instance has no unit to judge, it says so on stderr, prints
 no verdict in either form and exits 3. Whenever it prints a document, in either
-form, it exits 0 whatever the verdicts say; a usage error exits 1. An <instance> argument and --json are
+form, it exits 0 whatever the verdicts say; a usage error exits 1, and an
+instance name that isn't in the workspace is a usage error (exit 1). An <instance> argument and --json are
 accepted only with --verdict-only.`,
 	Args:          reapArgs,
 	SilenceErrors: true,
