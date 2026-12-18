@@ -281,7 +281,20 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   sets no Claude permission mode and leaves the review's launch options and
   containment settings byte-for-byte unchanged. How a permission prompt in
   an auto review session is handled is decided by its containment posture,
-  not by this mode (Decisions and Trade-offs).
+  not by this mode (R40).
+- **R40. The posture, not the role, decides a review's permission
+  prompts.** A permission prompt in an auto review session is handled by
+  the rule for permission prompts in auto sessions, which the requirements
+  for what waits on the person own, exactly as for any other auto session
+  niwa starts: `session_role` `pr-reviewer` neither exempts a review from
+  that rule nor adds a case to it. With that rule switched on, under the
+  operator-approval posture, a prompt in a review session for a step a
+  person approves is raised as a blocking need addressed to the person,
+  under the review's koto session, and the step isn't declined. With the
+  rule off, the prompt is handled as it is today (AC50). The session
+  watcher never acts on a review session: it doesn't stop, wake, retask or
+  answer one, or write a marker for it, because its scope is sessions
+  `niwa dispatch` starts and R39 keeps review sessions out of that scope.
 
 ### The review need
 
@@ -405,7 +418,12 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
 - **R24. No half-removed review.** `niwa cleanup` given a review session
   refuses, names `niwa watch discard <handle>`, and changes nothing. The
   same holds for `niwa retire` and `niwa reap`: neither removes a review
-  session's instance while its staged record is in place, as today.
+  session's instance while its staged record is in place, as today. That
+  holds after the review's Claude session is deleted too, when its mapping
+  (R38) names a session that no longer exists: `niwa reap` leaves the
+  instance, the mapping and the staged record in place and removes none of
+  them, and `niwa watch discard <handle>` remains the way to remove the
+  review.
 
 ### Containment
 
@@ -462,8 +480,9 @@ builds them.
   discard, not `niwa cleanup`.
 - **R31. An Integrations button.** bunki's window has an Integrations button
   that opens the Integrations screen, where the review source is looked
-  after, in the same window in place of the session view. What that screen shows and does is specified by the source-setup
-  requirements (`PRD-watch-source-setup.md`), not here.
+  after, in the same window in place of the session view. What that screen
+  shows and does is specified by the later requirements for turning PR
+  reviews on and off, not here.
 - **R32. bunki holds no copy.** Everything bunki shows for a review session
   comes from a niwa or koto command a terminal user can run, read when
   bunki shows it, and every action bunki takes on one runs such a command.
@@ -471,7 +490,7 @@ builds them.
 ### Non-functional
 
 - **R33. The command path stands alone.** Every requirement in R1 to R25
-  and R37 to R39 is met with bunki not installed, through the commands
+  and R37 to R40 is met with bunki not installed, through the commands
   those requirements name; where one also names bunki (as R25 does for a
   follow-up sent from bunki), only that bunki case needs bunki. Each bunki
   requirement from R26 to R32 that changes or reads a session reaches its
@@ -547,7 +566,9 @@ builds them.
   part-way, with its instance already removed, gets no new mapping. Discard (R22) removes the mapping just
   before the staged record. When a review's need is
   settled other than by discard, that wake is what resumes the review
-  session. This document makes the session findable; the wake itself, and
+  session. That wake finds a session by its session mapping and reap key,
+  never by a dispatched mark, so a review is reachable without one (R39).
+  This document makes the session findable; the wake itself, and
   what it checks before resuming a contained session, are specified with
   the requirements for what waits on the person, not here.
 - **R39. A review session is never marked dispatched.** A review session is
@@ -556,7 +577,13 @@ builds them.
   carries no dispatch id; and no session-watcher marker is written for it.
   The session watcher's scope therefore stays as `docs/guides/session-watcher.md`
   states it, with review sessions outside it, and `niwa authority check`
-  doesn't bind a review session to a dispatch grant. Having a mapping
+  doesn't bind a review session to a dispatch grant. A mapping with no
+  origin word, as hook-written and developer-written mappings carry today,
+  is read as it is today: as not written by dispatch, so it neither gains
+  the dispatched mark nor loses any handling it has. Mappings `niwa
+  dispatch` writes already carry the origin `dispatch` and are read as
+  before. No review mapping ever lacks the word, since this feature writes
+  `watch` on every one it creates. Having a mapping
   changes none of R5 (one row per review), R2 (`dispatch_role` `none`),
   R24 (`niwa cleanup`, `niwa retire` and `niwa reap` don't remove a review
   that has a staged record), or R13.
@@ -638,8 +665,9 @@ same for the needs read, and returns what the test gives it.
   still reports `pr-reviewer`. After a pass resumes a review on new commits,
   and after a follow-up, its row still reports `pr-reviewer`.
 - [ ] **AC12.** For a review session and a dispatched session, the
-  containment settings digest, the launch options and the Claude
-  permission mode recorded for the session are identical to those a build
+  containment settings digest, the launch options and the Claude Code
+  permission mode recorded for the session (not niwa's `auto` or
+  `interactive` mode, which R14 adds for reviews) are identical to those a build
   of niwa from the commit before this feature records for the same inputs.
 
 ### Reading and mode
@@ -662,8 +690,9 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC16.** A draft file holding `a\x1b[1mb\r\nc\td` is printed as
   `ab`, a newline, then `c`, a tab and `d`. A draft holding a sentinel string is followed by a pass and a
   follow-up, and the sentinel is absent from every prompt, launch settings
-  file and staged record niwa writes, and from the arguments of every
-  process the pass starts.
+  file and staged record niwa writes, from the arguments of every
+  process the pass starts, and from the content of the `review` need that
+  pass raises as koto returns it (R17).
 - [ ] **AC17.** `niwa sessions --json` reports `mode` `auto` with `set_by`
   `watch` for each review row, and `niwa sessions <handle>` reports the same
   instead of refusing the session as not dispatched.
@@ -812,8 +841,8 @@ same for the needs read, and returns what the test gives it.
   the number of sessions hidden. bunki ran no niwa command that writes when
   the filter changed.
 - [ ] **AC36 [bunki].** With two review needs and one other need open, the
-  needs band shows three with the filter on All and three with it on PR
-  reviewer.
+  needs band shows three with the filter on All, three with it on PR
+  reviewer, and three with it on worker.
 - [ ] **AC37 [bunki].** In a workspace where no review was ever staged, the
   role filter doesn't offer PR reviewer and no session shows that label.
   With only worker sessions listed, the filter offers All and worker
@@ -832,7 +861,11 @@ same for the needs read, and returns what the test gives it.
 - [ ] **AC40 [bunki].** From bunki the developer discards one review, after a
   confirmation naming it and saying nothing is sent to GitHub. It's gone
   from bunki and from `niwa sessions`. bunki ran `niwa watch discard`
-  naming that review and did not run `niwa cleanup`.
+  naming that review and did not run `niwa cleanup`. Discarding two reviews
+  together shows one confirmation naming both, then runs `niwa watch
+  discard <name> --yes` once for each; with the stand-in `niwa` keeping the
+  second, bunki shows the first discarded and the second kept with the
+  reason the stand-in returned.
 - [ ] **AC41 [bunki].** For each value bunki shows for a review (label,
   title, draft, need count), the stand-in `niwa` or `koto` returned that
   value in the call bunki made to show it; with the stand-in changed to
@@ -906,13 +939,29 @@ same for the needs read, and returns what the test gives it.
   for live sessions. `niwa authority check --json`, run as the review
   session, reports `state` `not-dispatched`. `niwa reap` and `niwa retire <handle>` run in
   that workspace leave the review's instance, staged record and mapping in
-  place.
+  place. With the review's Claude session then deleted (its job entry gone)
+  and its staged record still in place, `niwa reap` leaves the instance,
+  the staged record and the mapping in place; after `niwa watch discard
+  <handle> --yes` none of the three remains. A mapping written with no
+  origin word before this feature reads in `niwa authority check --json`
+  with the same `state` a build from the base commit reports for it, and
+  a mapping with origin `dispatch` still reads as dispatched.
 - [ ] **AC50.** With no rule for permission prompts in auto sessions
   switched on, and under the operator-approval posture, a review staged with
   this feature records mode `auto` (AC17) and the settings niwa writes for
   its session are byte-for-byte those the same pass writes on the base
   commit this feature branches from, so the out-of-instance write still reaches a permission prompt
   (AC22a).
+- [ ] **AC51.** With the rule for permission prompts in auto sessions
+  switched on, under the operator-approval posture, a review session (stub
+  agent) that reaches the out-of-instance write's permission prompt leaves
+  koto listing an open blocking need addressed to the person, under the
+  review's koto session, naming that prompt; the stub agent records no
+  denial and is still at the prompt. The same holds for a dispatched auto
+  session given the same prompt, so the review gets no case of its own.
+  With `niwa observe run` running and its acting side armed, the session
+  watcher writes no marker and no decision line for the review's session
+  and doesn't stop, wake or retask it.
 
 ## Out of Scope
 
@@ -946,13 +995,17 @@ same for the needs read, and returns what the test gives it.
 This is for the product owner. It touches a line another plan settled, so
 this document doesn't decide it.
 
-1. **If bunki's plans don't take the label and filter.** The role label, the
-   role filter and the Integrations button (R26, R27, R31) are proposed to
-   bunki's own plan, which today has role tags only for who coordinates a
-   session. If bunki declines them, this feature can't close on its niwa half
-   alone, because every capability is to be met from bunki and from a
-   command. The niwa half is built and usable either way. The choice
-   between the label and an exception to that rule is the owner's.
+1. **If bunki's plans don't take the bunki half.** Everything R26 to R32
+   asks of bunki is proposed to bunki's own plan: the role label, the role
+   filter and the Integrations button (R26, R27, R31), which that plan
+   today has no place for, since its role tags cover only who coordinates
+   a session; and the review row and draft view (R29), follow-up and
+   discard from bunki (R30), and the list that reads only records, which
+   the first Known Limitation waits on. If bunki declines any of them, this
+   feature can't close on its niwa half alone, because every capability is
+   to be met from bunki and from a command. The niwa half is built and
+   usable either way. The choice between taking them and an exception to
+   that rule is the owner's.
 
 ## Known Limitations
 
@@ -1027,20 +1080,21 @@ declined; it's raised as a blocking need the person settles. Until that rule
 is switched on, nothing declines anything and today's behaviour stands. The
 session watcher never acts on a review session at all, since its scope is
 sessions `niwa dispatch` starts (`docs/guides/session-watcher.md`), which
-R39 keeps true. So R14 records auto, and the review keeps its out-of-instance
-write under operator-approval.
+R39 keeps true. So R14 records auto, the review keeps its out-of-instance
+write under operator-approval, and R40 states the rule as a requirement.
 
-**A finished review's stop is armed by a wait niwa records.** The same
-requirements count a stop as armed only when koto holds a wait on that
+**A finished review's stop is armed by a wait niwa records.** The
+requirements for what waits on the person count a stop as armed only when koto holds a wait on that
 session that will signal it, with no exemption by role. niwa raises the
 need, so niwa records the wait on it too (R37); a review session never has
 a write path to declare one itself.
 
 **The wake for a settled review need is the one for every niwa-started
-session.** The same requirements' wake covers every session niwa starts,
-the watcher's reviews included, so this document adds no wake of its own.
-It gives review sessions the mapping and reap key that wake needs to find
-them (R38), and keeps them out of everything that marks a session
+session.** The wake in the requirements for what waits on the person
+covers every session niwa starts, the watcher's reviews included, so this
+document adds no wake of its own. That wake finds a session by its session
+mapping and reap key, never by a dispatched mark. This document gives
+review sessions the mapping and reap key it needs to find them (R38), and keeps them out of everything that marks a session
 dispatched (R39), so the session watcher's scope and the posture decision
 above stay as they are.
 
