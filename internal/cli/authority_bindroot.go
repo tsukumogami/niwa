@@ -58,8 +58,10 @@ func newAuthorityBindRootCmd() *cobra.Command {
 
 Run it from the instance root, at a terminal, naming the session by id. It
 prints the id and binds it only once you type the same id back. niwa never
-picks the session itself, and the gate denies this command to every session,
-so only a person at a terminal can bind one. --clear removes the binding.
+picks the session itself. The gate denies this command to every session,
+and it refuses a caller it places as an agent (an agent's variables, or a
+claude or codex process above it) even with a terminal, so only a person at
+a terminal can bind one. --clear removes the binding.
 
 The binding is .niwa/root-session.json; it records the session id, when it
 was bound and this host's identity.`,
@@ -73,9 +75,16 @@ was bound and this host's identity.`,
 			if !clear && !cmd.Flags().Changed("session") {
 				return errors.New("bind-root: --session is required; niwa never picks the session to bind")
 			}
-			root, err := bindRootInstanceRoot()
+			root, wsRoot, err := bindRootInstanceRoot()
 			if err != nil {
 				return err
+			}
+			// A terminal doesn't make the caller a person: script or a pty
+			// gives one to whatever it runs. An agent's variables or a
+			// claude or codex ancestor refuse it whatever the streams are,
+			// so this holds even where the gate doesn't see the command.
+			if p := bindRootPlace(wsRoot); p.Kind == attribution.Agent {
+				return fmt.Errorf("bind-root: the caller is an agent session (%s); a person runs this from their own terminal, never a session", p.Evidence)
 			}
 			if !bindRootIsTerminal(cmd.InOrStdin()) || !bindRootIsTerminal(cmd.OutOrStdout()) {
 				return errors.New("bind-root: standard input and output must be a terminal; a person runs this, never a session")
@@ -125,26 +134,26 @@ was bound and this host's identity.`,
 	return cmd
 }
 
-// bindRootInstanceRoot is the instance root the working directory is, or
-// the refusal when it's anywhere else: a directory inside an instance, a
-// workspace root, a directory in no workspace.
-func bindRootInstanceRoot() (string, error) {
+// bindRootInstanceRoot is the instance root the working directory is, with
+// its workspace root, or the refusal when it's anywhere else: a directory
+// inside an instance, a workspace root, a directory in no workspace.
+func bindRootInstanceRoot() (string, string, error) {
 	refuse := errors.New("bind-root: run it from an instance root")
 	cwd, err := os.Getwd()
 	if err != nil {
-		return "", refuse
+		return "", "", refuse
 	}
 	cwd, err = filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return "", refuse
+		return "", "", refuse
 	}
 	found, ok, err := workspace.FindInstance(cwd)
 	if err != nil || !ok {
-		return "", refuse
+		return "", "", refuse
 	}
 	inst, err := filepath.EvalSymlinks(found.Instance)
 	if err != nil || inst != cwd {
-		return "", refuse
+		return "", "", refuse
 	}
-	return inst, nil
+	return inst, found.WorkspaceRoot, nil
 }
