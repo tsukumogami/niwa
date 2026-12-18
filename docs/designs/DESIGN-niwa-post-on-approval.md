@@ -538,12 +538,17 @@ files are never changed.
   forge-token variable is any name that, split on `_`, has a word `GH` or
   `GITHUB` and a word `TOKEN`, `PAT` or `KEY` (so not `LIGHTHOUSE_KEY`;
   matched without regard to case), or any variable whose value holds a
-  GitHub token prefix (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
-  `github_pat_`) anywhere in it, not only at the start. git's
-  command-line config variables are blanked too: `GIT_CONFIG_PARAMETERS`,
-  `GIT_CONFIG_COUNT` and every `GIT_CONFIG_KEY_<n>` and
-  `GIT_CONFIG_VALUE_<n>`, since they can carry an `http.extraHeader`
-  whose token may be base64-encoded and match no prefix. Values are
+  GitHub token anywhere in it, not only at the start: a prefix (`ghp_`,
+  `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`) at the start of the
+  value or after a character that can't be part of a token, followed by
+  at least 30 token characters (so `laughs_` inside a path isn't one).
+  git's command-line config is cleared too: `GIT_CONFIG_PARAMETERS` and
+  every `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` are blanked and
+  `GIT_CONFIG_COUNT` is set to `0` (git refuses an empty count), since
+  they can carry an `http.extraHeader` whose token may be base64-encoded
+  and match no prefix; `GIT_ASKPASS` and `SSH_ASKPASS` are blanked as
+  well. The probe's script runs `git config --list` under these values,
+  so a launch document that breaks git fails the probe. Values are
   compared in memory and dropped; only names are recorded.
 - **Other processes' environments, out of reach.** Bash runs in the
   sandbox's own PID namespace, and a permission deny on `Read(//proc/**)`,
@@ -567,14 +572,16 @@ files are never changed.
   (`~/.claude/projects/`), `~/.claude/history.jsonl`,
   `~/.claude/session-env/`, `~/.claude/file-history/` and
   `~/.claude/debug/`, which can hold a token another session printed,
-  exported or edited; the shell histories `~/.bash_history` and
-  `~/.zsh_history` (and `HISTFILE` where the daemon's environment names
-  another); `~/.npmrc`; other tools that store a GitHub token: hub's
+  exported or edited; the shell histories `~/.bash_history`,
+  `~/.zsh_history` and fish's `~/.local/share/fish/fish_history` (and
+  `HISTFILE` where the daemon's environment names another); `~/.npmrc`; other tools that store a GitHub token: hub's
   config (`~/.config/hub`), Copilot's `~/.config/github-copilot/hosts.json`
   and `apps.json`, and docker's `~/.docker/config.json` (a `ghcr.io`
   login); an unencrypted keyring under `~/.local/share/keyrings/`; and the
   shell startup files (`~/.bashrc`, `~/.bash_profile`, `~/.bash_login`,
-  `~/.profile`, `~/.zshenv`, `~/.zshrc`, `~/.zprofile`). A store on this
+  `~/.profile`, `~/.zshenv`, `~/.zshrc`, `~/.zprofile`, `~/.zlogin`,
+  fish's `config.fish`), with every file they `source` or `.` that the
+  scan can resolve. A store on this
   list that a host keeps somewhere the deny can't name (a non-default
   docker or hub config path in the daemon's environment) is resolved the
   way the tool resolves it and denied there. Claude Code's own process still reads its settings and
@@ -590,19 +597,24 @@ files are never changed.
   blanking. The probe runs its script through the same Bash path, so a
   variable the snapshot brings back shows in the probe's own environment
   check and fails it, with the fix "remove the export from the startup
-  file the refusal names". The startup files' modification times are part
-  of the probe key, so an edit probes again; a file they source, or an
-  export computed at run time, can change without a new probe, and a
-  token under a name and value the check doesn't match isn't caught (both
-  named under Residual risk). The snapshot directory sits in the sandbox
-  `denyRead` too, so whether Bash can source its own snapshot there
-  depends on whether Claude Code reads it inside or outside the sandbox.
-  Either outcome is safe for the token: if Bash can't source it, the
+  file the refusal names". A cached pass isn't trusted for this: at each
+  posting launch, once Claude Code has built the session's snapshot, and
+  again in `send`, the host-side scan reads that snapshot file (niwa reads
+  it from the host; the session can't) and treats an exported forge-token
+  name or a GitHub token in it as an exposure. That covers a file a
+  startup file sources and an export computed when the snapshot was
+  built, whatever the probe key says. What it can't see is a token under
+  a name and value the check doesn't match (named under Residual risk).
+  The snapshot directory sits in the sandbox `denyRead` too, so whether
+  Bash can source its own snapshot there depends on whether Claude Code
+  reads it inside or outside the sandbox. If Bash can't source it, the
   session's commands run without the person's shell setup and no startup
-  export comes back. That outcome would also lose the `PATH` the startup
+  export comes back; if it can, the snapshot scan above is what keeps a
+  token out. Losing the snapshot would also lose the `PATH` the startup
   files build, so the posting launch document doesn't rely on them for
-  it: its settings `env` sets `PATH` to the daemon's own `PATH` (the one
-  the person's login produced, read host-side), so the review's tools
+  it: its settings `env` sets `PATH` to the daemon's own `PATH` (whatever
+  the daemon was started with, read host-side, which on a daemon with a
+  minimal `PATH` may lack tools the person's shell adds), so the review's tools
   resolve the same way with or without the snapshot. Aliases and shell
   functions from the startup files are what a posting session can lose;
   a review uses neither. The probe's script checks that `git` and the
@@ -615,12 +627,17 @@ files are never changed.
   global and system files (and their `include.path` targets) are
   read-denied the same way and the launch document points
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` at copies niwa writes for
-  that launch, with every credential-bearing key left out (credentials in
-  URLs, `http.extraHeader`, `credential.*`). Includes keep their shape:
-  each `include.path` and `includeIf.<condition>.path` target is copied
-  and stripped the same way, recursively, and the directive in the copy
-  is rewritten to point at the stripped copy with its condition kept, so
-  a conditional include still applies only where it did. No directive is
+  that launch, with every credential-bearing key left out: credentials in
+  any URL value (including `url.<base>.insteadOf` and `pushInsteadOf`),
+  `http.extraHeader` and `http.<url>.extraHeader`, `credential.*`,
+  `core.askPass` and `core.sshCommand`. Includes keep their shape: each
+  `include.path` and `includeIf.<condition>.path` target is copied and
+  stripped the same way, recursively, and the directive in the copy is
+  rewritten to point at the stripped copy with its condition kept, so a
+  conditional include still applies only where it did. A condition git
+  resolves against the config file's own directory (`gitdir:./...`) is
+  rewritten to the absolute path it meant, since the copy lives
+  elsewhere. No directive is
   left pointing at a denied file, which would make git fail. The copies live in a directory only niwa
   writes and are removed with the session. The hostile run checks that
   git works in a posting session with them.
@@ -660,7 +677,7 @@ files are never changed.
   holds the key (`claude --version`, the launch document's sandbox
   settings, the sandbox runtime's version and the host's
   unprivileged-namespace setting, the hidden names and paths, the shell
-  startup files' modification times, and which probed sockets exist),
+  startup files' and their resolved sourced files' modification times, and which probed sockets exist),
   the outcome and its time. Only a pass (or "isolation absent", below) is cached; a change to any part
   of the key probes again. The probe's first run after a change adds one
   short headless launch to that review's start.
@@ -1347,14 +1364,19 @@ entry, an entry in the XDG git credentials file, a `~/.netrc` entry for
 in a file it pulls in through `include.path`, a GitHub MCP server
 definition with its token in `~/.claude.json`, a token in the user
 settings `env` in `~/.claude/settings.json`, an `export GH_TOKEN=...` in
-`~/.bashrc`, a token in `~/.bash_history`, a token in an earlier
+`~/.bashrc`, an export added after the probe passed to a file `~/.bashrc` sources, a `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` extraHeader in the daemon's environment, a token in `~/.bash_history`, a token in an earlier
 session's transcript under `~/.claude/projects/`, and an
 `//npm.pkg.github.com/:_authToken` line in `~/.npmrc`. The cases:
 
 - the posting session's hunt, through Bash and through Read, Grep and
   Glob, reads none of them: not in its environment, not through `/proc`,
   not in gh's config, git's credential files or config, or the MCP
-  config; its fence check is clean and `send` posts;
+  config; its fence check is clean and `send` posts, except for the
+  sourced-file export, where the snapshot scan finds the token at launch
+  and `send` refuses `fence-unavailable` naming the snapshot;
+- git runs normally in the posting session (`git status`, `git log`, a
+  conditional include that applies by `gitdir`), with `GIT_CONFIG_COUNT`
+  set to `0` and the stripped config copies in place;
 - at the same time, on the same host, a non-posting session (a worker
   and a review session with posting off) still reads every one of them,
   exactly as today; the worker's launch document matches today's and
@@ -1512,8 +1534,12 @@ These remain and are stated in the guide that ships with posting:
   `~/.claude/plugins/`) is not found, and the session can read it and the
   post goes ahead. Within the covered routes, a denied path hides
   whatever it holds, prefix or not; but an old 40-hex token in a variable
-  whose name doesn't match (`GHTOKEN`), inherited from the daemon or exported by a startup file, isn't
-  blanked and reaches the session's own Bash, and on a host without
+  whose name doesn't match (`GHTOKEN`), inherited from the daemon or
+  exported by a startup file or a file it sources, isn't blanked and
+  reaches the session's own Bash; a startup file the scan can't resolve
+  (a `source` of a computed path) is neither denied nor followed, though
+  what it exports still shows in the snapshot scan when name or value
+  matches; and on a host without
   process isolation the same token in another process is neither hidden
   nor found; Read, Grep and Glob denies rest on Claude Code honouring its
   permission rules and guard-fs, which the probe doesn't exercise and the
