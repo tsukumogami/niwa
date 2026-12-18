@@ -1,14 +1,21 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tsukumogami/niwa/internal/hostdir"
+	"github.com/tsukumogami/niwa/internal/lineage"
+	"github.com/tsukumogami/niwa/internal/observe"
+	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // answerSecretDecls declares the stand-in provider and three secrets for an
@@ -176,5 +183,103 @@ func TestModeAnswerBasisOrHolderHoldingASecretIsUnreadable(t *testing.T) {
 			}
 			f.assertNoSecretText(t)
 		})
+	}
+}
+
+// Only a secret value of 8 bytes or more refuses a basis or holder: a short
+// one equal to an ordinary label, here "lease", doesn't refuse that label,
+// while a long value in the same answer's holder still does.
+func TestModeAnswerShortSecretDoesNotRefuseALabel(t *testing.T) {
+	useHookStubVault(t)
+	decls := answerSecretDecls + "SHORT_KEY = \"vault://team/short\"\n"
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "mode.sh", modeAnswerScript(`"answer":"interactive","basis":"lease","holder":"someone"`))
+	f.writeConfig(t, answersTable("mode", cmd, `secrets = ["SHORT_KEY", "STORE_ACCESS_KEY"]`)+decls)
+	line := f.pass(t)
+	if line["reason"] == "answer-unreadable" || line["basis"] != "lease" {
+		t.Fatalf("a 5-byte secret refused basis lease: %v", line)
+	}
+
+	f = newAnswerFixture(t, "")
+	cmd = f.script(t, "mode.sh", modeAnswerScript(`"answer":"interactive","basis":"lease","holder":"'"$STORE_ACCESS_KEY"'"`))
+	f.writeConfig(t, answersTable("mode", cmd, `secrets = ["SHORT_KEY", "STORE_ACCESS_KEY"]`)+decls)
+	wantLine(t, f.pass(t), map[string]any{"reason": "answer-unreadable", "detail": "a mode answer's basis or holder holds a secret value"}, "basis", "holder")
+	f.assertNoSecretText(t)
+}
+
+// A question-owner answer's lists are redacted after they're checked, so a
+// kept identity can hold ***. The worker's kept state still reads back with
+// it, and the next passes compare it as the same note: no new line, no
+// refusal, no failure. An owner that held a secret reads back as *** too.
+func TestOwnerListsHoldingARedactedSecretReadBack(t *testing.T) {
+	useHookStubVault(t)
+	f := newAnswerFixture(t, "")
+	claudeDir := filepath.Join(f.home, "claude-config")
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	jobs := filepath.Join(claudeDir, "jobs")
+	if err := os.MkdirAll(filepath.Join(jobs, answerTestSession[:8]), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(claudeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobs, answerTestSession[:8], "state.json"), []byte(`{"sessionId":"`+answerTestSession+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const workerD, parentD = "0b9a3c1e-5f2d-4a7b-8c6e-1d2f3a4b5c6d", "1c8b2d0f-6e3c-4b8a-9d7f-2e3f4a5b6c7d"
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: workerD, WorkspaceRoot: f.root, Instance: f.inst, DispatchedAt: f.now.Add(-time.Hour)}
+	if err := observe.WriteMarker(hostdir.ObserverWatchedDir(f.home), m); err != nil {
+		t.Fatal(err)
+	}
+	entry := func(dispatch, session, parentDispatch, parentSession string) lineage.Entry {
+		src := lineage.SourceNone
+		if parentSession != "" {
+			src = lineage.SourceObserved
+		}
+		return lineage.Entry{
+			DispatchID: dispatch, SessionID: session, Instance: "ws-1", Agent: "claude", Origin: lineage.OriginDispatch,
+			WrittenAt:      "2026-12-14T08:00:00Z",
+			ParentSession:  lineage.Link{ID: parentSession, Source: src},
+			ParentDispatch: lineage.Link{ID: parentDispatch, Source: src},
+			Principal:      lineage.Principal{Source: lineage.SourceNone, Trust: lineage.TrustObserved},
+		}
+	}
+	for _, e := range []lineage.Entry{entry(parentD, orphanParentS, "", ""), entry(workerD, answerTestSession, parentD, orphanParentS)} {
+		if err := workspace.CreateLineageEntry(f.root, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := f.script(t, "owner.sh", answerJSON(ownerEcho+`,"answer":"orphaned","identities":["`+orphanParentS+`/'"$STORE_ACCESS_KEY"'"]`))
+	f.writeConfig(t, answersTable("question_owner", cmd, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
+
+	cfg := f.config()
+	cfg.Reader = listingRunner{runner.Listing{Rows: []runner.Row{{ID: answerTestSession[:8], SessionID: answerTestSession, PID: 4243, Status: "idle", State: "working"}}}}
+	w := observe.NewWatcher(cfg, "v")
+	for range 9 {
+		if err := w.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(2 * time.Minute)
+	}
+	var words []string
+	for _, l := range f.decisionLines(t) {
+		words = append(words, fmt.Sprint(l["decision"], "/", l["reason"]))
+	}
+	if strings.Join(words, ",") != "leave/parent-gone-waiting,would-act/orphaned" {
+		t.Fatalf("lines = %v, want the would-act once and no line after it", words)
+	}
+	st, err := observe.ReadUnstickState(f.home, answerTestSession)
+	if err != nil {
+		t.Fatalf("the kept state doesn't read back: %v", err)
+	}
+	if st.Orphan == nil || !slices.Equal(st.Orphan.Identities, []string{orphanParentS + "/***"}) {
+		t.Fatalf("kept orphan note %+v", st.Orphan)
+	}
+	f.assertNoSecretText(t)
+
+	owner := f.script(t, "owned.sh", answerJSON(ownerEcho+`,"answer":"owned","owners":["'"$STORE_ACCESS_KEY"'"]`))
+	f.writeConfig(t, answersTable("question_owner", owner, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
+	if a := ownerAsk(f, f.now); a.Fail != "" || !slices.Equal(a.Owners, []string{"***"}) {
+		t.Fatalf("owned answer %+v, want the owner redacted", a)
 	}
 }

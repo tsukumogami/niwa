@@ -442,7 +442,7 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 		return fail(observe.WhyAnswerFailed, "could not start: "+scrubGateText(redactWith(redact, r.Err.Error()), maxAnswerReason))
 	}
 
-	a, why := readAnswer(stdout, question, m.SessionID, callID, redact)
+	a, why := readAnswer(stdout, question, m.SessionID, callID, redact, secrets)
 	if why != "" {
 		return fail(observe.WhyAnswerUnreadable, why)
 	}
@@ -468,9 +468,9 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 // what couldn't be read, "" when nothing. redact (nil when the command has no
 // secrets) is applied to any of the answer's own text why quotes, before it's
 // cut and quoted, so no part of a secret value reaches why; a mode answer's
-// basis or holder that holds a secret value is refused as unreadable, since
-// both are shown and kept as given.
-func readAnswer(out *capBuffer, question, sessionID, callID string, redact func(string) string) (answerDoc, string) {
+// basis or holder that holds a secret value of 8 bytes or more is refused as
+// unreadable, since both are shown and kept as given.
+func readAnswer(out *capBuffer, question, sessionID, callID string, redact func(string) string, secrets *workspace.HookSecrets) (answerDoc, string) {
 	if out.over {
 		return answerDoc{}, "the answer is over 64 KiB"
 	}
@@ -507,7 +507,7 @@ func readAnswer(out *capBuffer, question, sessionID, callID string, redact func(
 		if !modeLabel(a.Basis) || !modeLabel(a.Holder) {
 			return answerDoc{}, "a mode answer's basis or holder is given but isn't 1 to 64 characters from A-Z a-z 0-9 . _ : -"
 		}
-		if holdsSecret(redact, a.Basis) || holdsSecret(redact, a.Holder) {
+		if holdsSecret(secrets, a.Basis) || holdsSecret(secrets, a.Holder) {
 			return answerDoc{}, "a mode answer's basis or holder holds a secret value"
 		}
 	}
@@ -772,8 +772,13 @@ func redactWith(redact func(string) string, s string) string {
 	return redact(s)
 }
 
-// holdsSecret reports whether the optional field s holds a value redact
-// replaces.
-func holdsSecret(redact func(string) string, s *string) bool {
-	return redact != nil && s != nil && redact(*s) != *s
+// minRefusedSecret is the shortest secret value a mode answer's basis or
+// holder is refused for holding. A shorter one could be an ordinary label
+// (lease, hand), and refusing it would refuse every answer that used it.
+const minRefusedSecret = 8
+
+// holdsSecret reports whether the optional field s holds a secret value at
+// least minRefusedSecret bytes long.
+func holdsSecret(secrets *workspace.HookSecrets, s *string) bool {
+	return s != nil && secrets.Holds(*s, minRefusedSecret)
 }
