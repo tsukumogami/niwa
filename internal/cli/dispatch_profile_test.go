@@ -36,6 +36,10 @@ const profileFixtureRoot = "<workspace>"
 // hook's fallback arm carries in the settings document.
 const profileFixtureNiwa = "<niwa>"
 
+// profileFixtureHome stands in for the suite's sandbox home, which the wake
+// switch path (KOTO_WAKE_WATCHER_ON) carries in the settings document.
+const profileFixtureHome = "<home>"
+
 // profileFixtureCase is one launch shape: what the workspace declares, what
 // the machine config turns on, and which agent is launched.
 type profileFixtureCase struct {
@@ -84,8 +88,12 @@ func runProfileFixtureDispatch(t *testing.T, c profileFixtureCase, prep func(t *
 	if err != nil {
 		t.Fatal(err)
 	}
+	home := userHomeDir()
 	for i, el := range argv {
 		el = strings.ReplaceAll(el, got.root, profileFixtureRoot)
+		if home != "" {
+			el = strings.ReplaceAll(el, home, profileFixtureHome)
+		}
 		argv[i] = strings.ReplaceAll(el, filepath.ToSlash(self), profileFixtureNiwa)
 	}
 	got.req, got.argv = req, argv

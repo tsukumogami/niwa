@@ -124,7 +124,7 @@ func (d resumeWakeDeliverer) Deliver(ctx context.Context, s workerSnapshot, prom
 		// left out of the wake.
 		unset = append(slices.Clone(unset), retaskModelEnv)
 	}
-	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials}
+	shape := launchEnvShape{Unset: unset, KotoDispatcher: true, WithholdCredentials: s.View.WithholdCredentials, WakeWatcherOn: wakeWatcherOnPath()}
 	env := resumeEnvShaped(os.Environ(), shape, recorded)
 	return retaskWakeFunc(ctx, bin, argv, s.View.InstancePath, env, stderr)
 }

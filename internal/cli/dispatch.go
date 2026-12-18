@@ -1210,6 +1210,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		SessionStateDir: workspace.SessionStateDir(workspaceRoot),
 		// The worker's own caller key; its hash goes in the mapping at (11).
 		CallerKey: mintCallerKey(cmd.ErrOrStderr()),
+		// niwa's wake pass is the program that ends this session's waits.
+		WakeWatcherOn: wakeWatcherOnPath(),
 	}
 	// A caller's --environment PATH directories go first on the worker's
 	// PATH, in both halves. They are the worker's alone: niwa's own lookups,
@@ -1614,6 +1616,8 @@ func runDispatch(cmd *cobra.Command, args []string) (retErr error) {
 		}
 		return fmt.Errorf("niwa: error: writing dispatch session mapping: %w", err)
 	}
+	// A mapped session is one a wake pass may have to end a wait for.
+	touchWakeNeeded(cmd.ErrOrStderr(), "niwa dispatch")
 
 	// (11a) Record what the worker was launched with, outside the instance,
 	// so a later resume can bring it back in the same posture after the
