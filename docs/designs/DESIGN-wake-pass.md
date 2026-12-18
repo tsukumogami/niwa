@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   A session niwa starts can declare, through koto, what it's waiting for and
   then stop. koto rings the session's wake file when a need it waits on is
@@ -41,7 +41,7 @@ rationale: |
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
