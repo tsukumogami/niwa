@@ -397,8 +397,9 @@ Key assumptions:
 
 - An empty value for a variable in the launch settings document overrides
   the value the session inherits from the daemon, and gh treats an empty
-  `GH_TOKEN` as unset. If not, staging a review that can lead to a post
-  refuses while the daemon's environment carries a forge token.
+  `GH_TOKEN` as unset. If not, the gap is recorded and `send` refuses
+  with `fence-unavailable` while the daemon's environment carries a forge
+  token.
 - The seccomp socket block loads on a Linux host and blocks the D-Bus and
   credential-cache sockets. A live probe gates it.
 - The first release's security claim is Linux only.
@@ -683,8 +684,9 @@ reads niwa's stores, never the instance.
   workspace configures a settle command, the review need's reference.
   Continue moves the old draft into the host store before it moves
   `DispatchedSHA`. Launching a review applies the forge-credential fence
-  (environment blanking, read denies, read guard) on every review, and,
-  only when posting is switched on, refuses where the fence can't hold.
+  (environment blanking, read denies, read guard) on every review and
+  records any gap where the fence can't be shown to hold; it never
+  refuses a review for that.
 - **Draft store** (`internal/reviewdraft`, a new package, with the
   directory in `internal/hostdir`). Schema, strict read, hardened capture
   from the instance, the canonical encoding and digest, and the captured,
@@ -794,8 +796,10 @@ comments]`. Golden vectors live with the package.
 existing configured-command runner with its fixed environment and
 timeout. Requests (`niwa.review-need.request/v1`) have a `kind`:
 
-- `raise`, at staging: the target, commit and the options niwa offers
-  (`posted`, `discarded`). Answer: the need's reference, or `failed`.
+- `raise`, at staging: the target, commit and the one option niwa
+  settles, `posted`. Answer: the need's reference, or `failed`. A review
+  the person never posts leaves the need open for the person to settle
+  or close in koto; niwa doesn't settle anything it didn't post.
 - `read`, before a preview and on retry: the need's state. Answer:
   `open`, or settled with who settled it, the program and the option. A
   `read` that fails or times out never blocks the post: the preview says
@@ -848,7 +852,9 @@ here, since `review open` and `edit` refuse those callers. `niwa watch
 review open` and `edit` work, and the draft epoch is recorded on Continue.
 A person can read and edit a review through niwa and still posts it by
 hand. Captured drafts are pruned with the post records, 30 days after
-their review is posted or discarded.
+their review is posted or its staged record is removed. The read denies
+and the guard-fs refusal for `review-drafts/` land in this phase with the
+store itself, ahead of the rest of the fence in Phase 2.
 
 Deliverables:
 - `internal/reviewdraft`, the `review-drafts/` directory in `internal/hostdir`
