@@ -215,7 +215,87 @@ wake turn after the next run.
 
 ### Step 4: removal keeps an instance whose session waits on koto until the wait's keep date
 
-The reap keeps a stopped unit whose wait has an unmet item, dated from the earliest `time` item's `at` or from the wait's `recorded_at` plus the keep, and drops the reaped instance's wake record.
+**Goal**: A stopped dispatched worker parked on a koto wait keeps its
+instance through the reap, so the wake pass still has somewhere to send the
+turn. The keep says which wait holds the unit and when a person should look
+at it again, and a wait niwa can't read keeps the unit rather than letting it
+go. Once the instance is removed, by the reap or by a person's `niwa
+destroy`, `niwa cleanup` or `niwa reset`, its sessions leave no wake record
+behind.
+
+**Acceptance Criteria**:
+
+- [ ] When the hold check judges a unit, `unitSessionFacts` asks the
+  workspace's `[session.answers.waits]` command about each session mapped to
+  the unit, on the unit's existing 20-second answer gate, and asks again in
+  the re-read after the flip to `removing`. The answer arrives on a new
+  `SessionFacts.KotoWait`. The removal keep never calls the forge and never
+  reuses the wake pass's last read.
+- [ ] A wait in effect keeps the unit whatever its items say, met or not,
+  with a `held` keep whose evidence is `held by session <id>: waits on koto
+  (<wait id>)`. The keep's look-again date is fixed by the wait, never by the
+  time of the reap: the earliest `time` item's `at` when the wait has one,
+  and otherwise the wait's `recorded_at` plus the keep length below. An `at`
+  in the future is trusted as the date. `wake.ReadWaits` reads the wait's
+  `recorded_at` for this, which step 1 didn't need. A date that can't be parsed (an `at`
+  or a missing or unparseable `recorded_at`) gives no date, and the keep is
+  due at once.
+- [ ] The kept line uses the wording every dated keep already prints, for
+  example `niwa: kept test-ws-7: held: hold check: held by session <id>:
+  waits on koto (w-0123456789ab); look again 2026-12-26T12:00:00Z`, with `,
+  due` appended once the date has passed. Past the date the keep still keeps,
+  as every dated session keep does. The unit goes only once koto reports no
+  wait in effect, the session is deleted, or a person removes it by hand.
+- [ ] The keep length comes from a new optional `[session.removal]
+  wait_keep` key, a positive Go duration such as `"336h"`. Left out, it is
+  336h, the 14 days `KeepReview` already gives niwa's own wait record and an
+  interactive mode. A value that doesn't parse or isn't positive is a
+  configuration error naming the key, as `trim_after` is.
+- [ ] A waits read that can't be told keeps the unit with a `could not
+  check` keep, `session <id>: its koto wait can't be read (<reason>)`, looked
+  at again `AnswerReview` (one hour) after the ask, as the mode command's
+  can't-tell keep is. A workspace configuration that can't be read is can't
+  tell. A workspace with no `[session.answers.waits]` table isn't: it adds no
+  keep and no error, and niwa's own wait record decides as it does today.
+- [ ] Any one keep keeps the unit. A separate change will add a keep for a
+  session's open asks, and the two compose: either one, alone or with the
+  other, keeps the unit, and each prints its own kept line. Neither change
+  may make one keep's presence or absence suppress the other.
+- [ ] Every removal route (the reap, `niwa destroy`, `niwa cleanup`, `niwa
+  reset`, and the cleanup after a failed dispatch or a discarded `niwa
+  watch` stage) removes the wake record of each session mapped to the
+  instance with `wake.RemoveRecord`. It does this after the instance directory
+  is gone, under the instance lock the route already holds, and before the
+  on-reap command and the session record are settled. A record already gone
+  is no error. A failed removal prints a warning naming the session and
+  doesn't fail the route. The record is never removed before the directory:
+  a removal that then stopped would lose a live wake. A crash between the two
+  leaves a record for a missing instance, which nothing can wake, and which a
+  later pass that finds it `claimed` under the lock spends as lost, as step 3
+  does.
+- [ ] `niwa reap --verdict-only` shows the koto wait keeps and the
+  can't-tell keep without removing anything or touching a wake record.
+- [ ] Unit tests cover `sessionKeeps` for a wait in effect with and without
+  a `time` item, a future `at`, an unparseable `at` and a missing
+  `recorded_at`, a can't-tell read, the unconfigured workspace, a `wait_keep`
+  value and its load-time refusals, a koto wait keep beside a wait-record
+  keep, and the record removal running after the directory is gone and never
+  before it.
+
+**Check**: Run the new `@critical` scenario in `test/functional/features/`
+with `make test-functional-critical`. A stopped dispatched worker whose
+stand-in `waits` command reports a wait in effect with a `time` item is kept
+by `niwa reap`, which prints the `waits on koto` kept line with that item's
+`at` as the look-again date. With the stand-in switched to report no wait,
+the next `niwa reap` removes the instance, and the session's file under
+`~/.niwa/wake/sessions/` is gone.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/wake/waits.go`, `internal/removal/session_keep.go`,
+`internal/cli/removal_facts.go`, `internal/cli/destroy_session.go`,
+`internal/config/session.go`, `docs/guides/ephemeral-session-instances.md`,
+`docs/guides/session-watcher.md`, `test/functional/features/`
 
 ### Step 5: a met checks item wakes the session once the pull request's checks finish
 
