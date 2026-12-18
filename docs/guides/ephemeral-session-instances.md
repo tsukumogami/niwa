@@ -364,8 +364,10 @@ Files niwa wrote into the instance don't count as work. That includes every
 file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
 root, and whatever the workspace's setup scripts write there. Right after
-`niwa dispatch` or the session-start hook provisions an instance, before
-anything else writes there and before a session works in it, niwa records
+any command provisions an instance (`niwa create`, `niwa init`, `niwa
+reset`, `niwa workspace make`, a `niwa resume` that restores the instance,
+`niwa dispatch`, the session-start hook and `niwa watch`), before anything
+else writes there and before a session works in it, niwa records
 each of those files in the instance's managed files with the hash of its
 bytes, its size and its modification time. The rule passes such a file only
 while it still holds those bytes, so a copy a session changed, a file added

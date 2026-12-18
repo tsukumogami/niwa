@@ -10,6 +10,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Issue 1209: niwa watch discard kept review instances that held nothing of
@@ -42,6 +43,11 @@ func provisionWithSetupScript(t *testing.T) {
 		p := filepath.Join(res.Path, filepath.FromSlash(setupScriptToolRel))
 		writeTestFile(t, p, setupScriptToolBytes)
 		if err := os.Chmod(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Written after the real provisioner returned, so recorded here as
+		// Create's own record does for a real setup script's output.
+		if err := workspace.RecordProvisionedFiles(res.Path); err != nil {
 			t.Fatal(err)
 		}
 		return res, nil

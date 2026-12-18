@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/watch"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // Issue 1034: niwa's plugin pre-warm writes .claude/settings.local.json at
@@ -41,6 +42,12 @@ func provisionWithPrewarm(t *testing.T) {
 			return res, err
 		}
 		writePrewarmLocalSettings(t, res.Path)
+		// The stand-in writes after the real provisioner returned, so it
+		// records what it wrote as Create's own record does for the real
+		// pre-warm.
+		if err := workspace.RecordProvisionedFiles(res.Path); err != nil {
+			t.Fatal(err)
+		}
 		return res, nil
 	}
 	t.Cleanup(func() { provisionInstanceFunc = prev })
