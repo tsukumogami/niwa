@@ -357,22 +357,22 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   checks that the record's handle is one niwa issues and that its instance
   path is one of the workspace's own instances, and checks for unpushed
   work, since it never asks Claude Code to discard unpushed work. Only when
-  every check passes does it record the pull request as handled at the
-  head the last pass recorded for it, so the next pass doesn't stage it
-  again, and then withdraw the review's open `review` need, if one is open
-  (a settled need is left as settled). Only once no need for the review is
-  open does it remove that need's wait if it's still unsignalled (a
-  signalled wait stays in koto's record, as R37 says), stop and remove the
-  session, and remove its instance, staged record and `watch` mapping
-  (R38), in that order, never passing a force option. If one of those
-  removals fails, the command names what's left and exits 1. Running it
-  again on the same handle resumes there: it takes both locks again, skips
-  the handle, path and unpushed-work checks and the withdrawal when the
-  record shows the need already withdrawn or settled and the instance
-  already gone, runs them when the instance is still there, and removes
-  only what's left; when nothing is left it prints the review as
-  discarded and exits 0. The per-source form does the same for each review
-  it discards. A review that
+  every check passes does it withdraw each `review` need koto lists as open
+  for the review (two after a replacement left part-way, R18; a settled
+  need is left as settled). Only once koto lists none open does it record
+  the pull request as handled at the head the last pass recorded for it,
+  so the next pass doesn't stage it again, and then remove each of the
+  review's waits that's still unsignalled (a signalled wait stays in
+  koto's record, as R37 says), stop and remove the session, and remove its
+  instance, staged record and `watch` mapping (R38), in that order, never
+  passing a force option. If one of those steps fails, the command names
+  what's left and exits 1. Running it again on the same handle resumes:
+  it takes the pass lock; while the instance is still there it also takes
+  the instance lock and runs the path and unpushed-work checks; it asks
+  koto which needs are still open and withdraws only those; and it does
+  only the steps whose target is still there. When nothing is left it
+  prints the review as discarded and exits 0. The per-source form does the
+  same for each review it discards. A review that
   fails a check (another holder of either lock, a failed handle or path
   check, unpushed work), or whose need koto won't withdraw, is kept whole,
   need included, named with the reason, and the command exits 1.
@@ -490,9 +490,11 @@ builds them.
   open, the row's `review.need` reads `unavailable` with a `need_reason`
   naming the wait, and each later pass records the missing wait before
   doing anything else for that review. When niwa
-  replaces a need (R18), it raises the new need and its wait before it
-  withdraws the old need and then removes the old need's wait, so a failure
-  part-way leaves every open need with its wait. On discard (R22), niwa
+  replaces a need (R18), it raises the new need and records its wait
+  before it withdraws the old need and then removes the old need's wait;
+  if the new need's wait is refused, the old need isn't withdrawn in that
+  pass. A failure part-way therefore leaves the old need with its wait
+  open, with or without the new one. On discard (R22), niwa
   removes the wait only after koto has withdrawn the need; a review kept
   because koto won't withdraw the need keeps its wait as well. Settling the
   need, by whoever settles it, signals the wait; niwa doesn't remove a
@@ -513,9 +515,9 @@ builds them.
   a captured session id. Discard (R22) removes the mapping last, after
   the staged record. When a review's need is
   settled other than by discard, that wake is what resumes the review
-  session, under the checks R21 lists. This document makes the session
-  findable; the wake itself is specified with the requirements for what
-  waits on the person, not here.
+  session. This document makes the session findable; the wake itself, and
+  what it checks before resuming a contained session, are specified with
+  the requirements for what waits on the person, not here.
 - **R39. A review session is never marked dispatched.** A review session is
   never started through `niwa dispatch`, and nothing niwa writes for it
   marks it dispatched: its mapping's origin is `watch`, never `dispatch`; it
@@ -732,13 +734,15 @@ same for the needs read, and returns what the test gives it.
   `watch` mapping, need and the need's wait are all still there.
   `niwa watch discard --source github --json` with one review discardable
   and one holding unpushed work prints both and exits 1.
-- [ ] **AC30a.** With the staged record made read-only so its removal
-  fails, `niwa watch discard <handle> --yes --json` withdraws the need,
-  removes the wait, the session and the instance, names the staged record
-  and the mapping as left, and exits 1. With the record writable again, the
-  same command exits 0, prints the review as discarded, and leaves no
-  staged record and no mapping; koto shows the need withdrawn once, and
-  the pull request is still recorded as handled. For a review whose need
+- [ ] **AC30a.** With a test seam that fails the staged record's removal,
+  `niwa watch discard <handle> --yes --json` withdraws the need, records
+  the pull request as handled, removes the wait, the session and the
+  instance, names the staged record and the mapping as left, and exits 1.
+  With the seam off, the same command makes no second withdrawal call to
+  koto (the need is no longer open), exits 0, prints the review as
+  discarded, and leaves no staged record and no mapping; the pull request
+  is still recorded as handled. With two needs open after a replacement
+  left part-way, a discard withdraws both and leaves no unsignalled wait. For a review whose need
   the person settled before the discard, the discard exits 0, the need
   still reads settled, its wait still reads signalled, and the session,
   instance, staged record and mapping are gone.
@@ -826,7 +830,9 @@ same for the needs read, and returns what the test gives it.
   `need`, naming that need. After a follow-up's new draft replaces the
   need, one wait names the new need and none names the old one. With koto
   replaced by a stand-in that fails the old need's withdrawal, both needs
-  are open and each has its wait. With a stand-in that records the need
+  are open and each has its wait. With a stand-in that refuses the new
+  need's wait during a replacement, the old need and its wait are still
+  open after the pass. With a stand-in that records the need
   and refuses the wait, the need is open with no wait and the row's
   `review.need` reads `unavailable` with a `need_reason` naming the wait;
   with the real koto back, the next pass records the wait and the row reads
