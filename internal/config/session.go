@@ -579,11 +579,18 @@ type SessionAnswersConfig struct {
 // in Env that is set in niwa's environment, NIWA_ANSWER_CONTRACT,
 // NIWA_QUESTION, NIWA_SESSION_ID and NIWA_DISPATCH_ID. Timeout bounds one
 // run: DefaultAnswerTimeout when empty, at most MaxAnswerTimeout.
+//
+// Secrets names workspace secrets the command receives, as for
+// [session.on_reap] (see ValidateHookSecrets): each is resolved once per
+// pass or act, out of its budget, and set only in the command's process
+// environment, and its value is redacted from what niwa keeps of the
+// command's output and from any reason it gives.
 type SessionAnswerCommand struct {
 	Command string   `toml:"command,omitempty"`
 	Timeout string   `toml:"timeout,omitempty"`
 	Path    string   `toml:"path,omitempty"`
 	Env     []string `toml:"env,omitempty"`
+	Secrets []string `toml:"secrets,omitempty"`
 }
 
 // Configured reports whether the table names a command.
@@ -887,7 +894,8 @@ func DeclaredSecretNames(cfg *WorkspaceConfig) map[string]bool {
 }
 
 // ValidateHookSecrets applies the load-time refusals for the secrets lists of
-// [session.on_reap] and [session.before_remove].
+// [session.on_reap] and [session.before_remove], and of each
+// [session.answers] table.
 //
 // These lists are the one way a credential reaches a removal command. Their
 // values are never on a command line or in a file niwa writes, so the
@@ -906,6 +914,10 @@ func ValidateHookSecrets(cfg *WorkspaceConfig) error {
 	}{
 		{HookSecretsFields[0], cfg.Session.OnReap.Secrets, cfg.Session.OnReap.Env},
 		{HookSecretsFields[1], cfg.Session.BeforeRemove.Secrets, cfg.Session.BeforeRemove.Env},
+		{"session.answers.mode.secrets", cfg.Session.Answers.Mode.Secrets, cfg.Session.Answers.Mode.Env},
+		{"session.answers.leave_standing.secrets", cfg.Session.Answers.LeaveStanding.Secrets, cfg.Session.Answers.LeaveStanding.Env},
+		{"session.answers.reason_gone.secrets", cfg.Session.Answers.ReasonGone.Secrets, cfg.Session.Answers.ReasonGone.Env},
+		{"session.answers.question_owner.secrets", cfg.Session.Answers.QuestionOwner.Secrets, cfg.Session.Answers.QuestionOwner.Env},
 	} {
 		seen := make(map[string]bool, len(list.secrets))
 		for _, name := range list.secrets {
