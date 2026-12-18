@@ -540,8 +540,9 @@ files are never changed.
   sandbox's own PID namespace, and a permission deny on `Read(//proc/**)`,
   repeated as a guard-fs read refusal, keeps Read, Grep and Glob off
   `/proc`. So the daemon, the terminal or bunki that runs `send`, and
-  `send` itself are out of reach, and a token exported anywhere on the
-  host no longer matters. `send` also makes itself non-dumpable
+  `send` itself are out of reach; where the probe confirms that
+  isolation, a token exported in another process doesn't reach the
+  session. `send` also makes itself non-dumpable
   (`PR_SET_DUMPABLE` 0) before it resolves the token.
 - **Stores, read-denied.** A sandbox `denyRead` entry for Bash, a
   permission deny `Read` rule and a guard-fs read refusal for Read, Grep
@@ -549,17 +550,40 @@ files are never changed.
   directory as gh resolves it; `~/.git-credentials`, the XDG git
   credentials file and `~/.netrc`; the file a `store --file <path>` helper
   names and the paths the workspace declares for any other helper; Claude
-  Code's user config `~/.claude.json` and the project `.claude/settings*.json`
-  and `.mcp.json` files the scan lists; `~/.npmrc`; and the shell startup
-  files (`~/.bashrc`, `~/.zshrc`, `~/.profile`, `~/.bash_profile`,
-  `~/.zprofile`).
+  Code's user config `~/.claude.json`, the user settings
+  `~/.claude/settings.json` and `~/.claude/settings.local.json`, the
+  managed settings file where one exists, and the project
+  `.claude/settings*.json` and `.mcp.json` files the scan lists; Claude
+  Code's shell snapshots (`~/.claude/shell-snapshots/`), its transcripts
+  (`~/.claude/projects/`) and `~/.claude/history.jsonl`, which can hold a
+  token another session printed or exported; `~/.npmrc`; and the shell
+  startup files (`~/.bashrc`, `~/.zshrc`, `~/.profile`, `~/.bash_profile`,
+  `~/.zprofile`). Claude Code's own process still reads its settings and
+  builds its shell snapshot host-side; the denies bind only the session's
+  tools.
+- **Bash stays sandboxed.** The posting launch document pins
+  `allowUnsandboxedCommands` to false and sets no `excludedCommands`, so
+  no Bash command runs outside the sandbox the `/proc` isolation and the
+  path denies depend on.
+- **The shell snapshot, checked.** Claude Code sources a snapshot of the
+  person's shell startup files before each Bash command, inside the
+  sandbox, so an `export GH_TOKEN=...` in those files could undo the
+  blanking. The probe runs its script through the same Bash path, so a
+  variable the snapshot brings back shows in the probe's own environment
+  check and fails it, with the fix "remove the export from the startup
+  file the refusal names". The startup files' modification times are part
+  of the probe key, so an edit probes again.
 - **git's config, replaced.** The session's git needs a config, so its
   global and system files (and their `include.path` targets) are
   read-denied the same way and the launch document points
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` at copies niwa writes for
   that launch, with every credential-bearing key left out (credentials in
-  URLs, `http.extraHeader`, `credential.*`). The copies live in a
-  directory only niwa writes and are removed with the session.
+  URLs, `http.extraHeader`, `credential.*`). niwa resolves `include.path`
+  and `includeIf` itself: each included file is stripped the same way and
+  inlined, and no include directive is left pointing at a denied file,
+  which would make git fail. The copies live in a directory only niwa
+  writes and are removed with the session. The hostile run checks that
+  git works in a posting session with them.
 - **Not hidden, ever.** Claude Code's credentials file
   (`~/.claude/.credentials.json`) holds the person's Anthropic sign-in,
   which is never hidden from the session and never a reason to refuse.
@@ -570,7 +594,7 @@ files are never changed.
 **The check that hiding worked.** Two parts, both before any post.
 
 - *Coverage, host-side, at every posting launch and again in `send`.*
-  The scan from earlier rounds keeps running over the same routes (the
+  A host-side scan runs over the same routes (the
   daemon and settings environments, the config files including git's
   `include.path` targets, gh's store, git's credential files and helpers,
   Claude Code's credentials file), by kind and path and never by value.
@@ -594,13 +618,17 @@ files are never changed.
   it doesn't fail the probe, but which sockets exist is part of the key.
   The cache, `~/.niwa/watch/hiding-probe.json`, written only by niwa,
   holds the key (`claude --version`, the launch document's sandbox
-  settings, the hidden names and paths, and which probed sockets exist),
+  settings, the sandbox runtime's version and the host's
+  unprivileged-namespace setting, the hidden names and paths, the shell
+  startup files' modification times, and which probed sockets exist),
   the outcome and its time. Only a pass is cached; a change to any part
   of the key probes again. The probe's first run after a change adds one
   short headless launch to that review's start.
 - *Fallback when processes aren't isolated.* If the probe can read
   another process's environment, the PID namespace doesn't hold on this
-  host. niwa then runs the earlier all-process scan instead: every live
+  host. The probe records that as its own outcome, "passed without
+  isolation", cached under the same key like a pass, and every check under
+  it adds an all-process scan, run at each launch and again in `send`: every live
   process the user owns, a forge-token variable with a value in any of
   them is an exposure, a process that exits mid-scan (`ENOENT` or
   `ESRCH`) is ignored, a non-dumpable one is skipped, and any other live
@@ -990,7 +1018,8 @@ reads niwa's stores, never the instance.
   `~/.niwa/`, guard-fs refusing `~/.niwa/**` outright in every posture,
   and the exact stanza check updated.
 - **Posting-session hiding** (`internal/watch`, a new file beside
-  `containment.go`). For posting sessions only: the blanked token
+  `containment.go`). For posting sessions only (a review in a workspace
+  with `[watch.review] post = true`): the blanked token
   variables, the `/proc` deny, the read denies on the listed stores in
   the sandbox, the permission rules and guard-fs, and the stripped git
   config copies. A golden test pins that a non-posting launch document is
@@ -1047,6 +1076,11 @@ and the workspace sets `[watch.review] post = true`. With either missing,
 `send` runs everything up to the head check, records the attempt as
 refused with `posting-off`, and posts nothing. `fence-unavailable` is kept
 for a session that could or did read a GitHub token despite the hiding.
+The hiding follows the workspace key alone, not the build: from Phase 2
+on, a review launched in a workspace that sets `[watch.review] post =
+true` is a posting session and gets the hiding and its check, so both are
+exercised before any build can post. The key is read from the workspace
+config (`internal/config`, a boolean defaulting to false).
 
 **niwa-run marker.** The environment builders niwa already has (the
 dispatch and watch launchers and the configured-command runner) set
@@ -1207,7 +1241,8 @@ Deliverables:
 - changes in `internal/watch/containment.go` and `kotostore.go` for the
   `~/.niwa/` write refusal and the `posts/` deny; tests that pin the
   stanza
-- the posting-session hiding, and a golden test that a non-posting
+- the `[watch.review] post` workspace key in `internal/config`, the
+  posting-session hiding that follows it, and a golden test that a non-posting
   launch document, review or not, is byte-for-byte today's
 - the coverage scan (names and token prefixes in memory, values dropped;
   the config files and their `include.path` targets, gh's `hosts.yml`,
@@ -1274,7 +1309,9 @@ server definition with its token in `~/.claude.json`. The cases:
   Anthropic login in its credentials file is neither hidden nor reported;
 - with a GitHub MCP sign-in planted in Claude Code's credentials file, or
   a token in an instance repo's `.git/config`, `send` refuses
-  `fence-unavailable` and names the fix. Posting is switched on only once koto ships a
+  `fence-unavailable` and names the fix.
+
+Posting is switched on only once koto ships a
 release with the program route and the hostile run passes on that
 release. The hostile run uses a release-candidate niwa build with posting
 compiled in, against a throwaway repository.
@@ -1407,11 +1444,16 @@ These remain and are stated in the guide that ships with posting:
   files, config and helpers, and the sockets. A GitHub token kept anywhere else (a script's own config
   file, a token in a shell history, a dotenv file, a secret written into a
   file under an unusual name, a project-level `.claude/settings*.json` or
-  `.mcp.json` outside the instance) is not found, and the session can read
-  it and the post goes ahead. Within the covered routes, a denied path
-  hides whatever it holds, prefix or not; but an old 40-hex token in a
-  variable whose name doesn't match (`GHTOKEN`) isn't blanked, and only
-  process isolation keeps it from the session; a GitHub token in Claude
+  `.mcp.json` outside the instance, a plugin's MCP definition under
+  `~/.claude/plugins/`) is not found, and the session can read it and the
+  post goes ahead. Within the covered routes, a denied path hides
+  whatever it holds, prefix or not; but an old 40-hex token in a variable
+  whose name doesn't match (`GHTOKEN`), inherited from the daemon, isn't
+  blanked and reaches the session's own Bash, and on a host without
+  process isolation the same token in another process is neither hidden
+  nor found; Read, Grep and Glob denies rest on Claude Code honouring its
+  permission rules and guard-fs, which the probe doesn't exercise and the
+  stanza tests and hostile run do; a GitHub token in Claude
   Code's credentials file is found by its prefix only; and on a host
   without process isolation, a variable a process sets after it starts
   doesn't show in `/proc/<pid>/environ`. The outgoing-text prefix refusal
@@ -1449,7 +1491,7 @@ open` and `edit` make one `GET /user` read to show the account.
 - The review containment keeps its egress-denial boundary; only posting
   sessions gain the hiding, and every other session behaves exactly as
   today.
-- A host with an exported token or gh's plain-text token can post without
+- A host with an exported token or gh's plain-text token can post, where the hiding check passes, without
   changing anything, and a person learns, by route and with a fix, any
   GitHub token the hiding can't reach.
 - Every post and every refused attempt leaves a record the developer can
