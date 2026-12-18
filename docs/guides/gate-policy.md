@@ -234,18 +234,30 @@ warning: base role upkeep entry "gh pr view 1" dropped (error: authority-covered
 | Reason | Severity | The entry |
 |---|---|---|
 | `shell-syntax` | error | holds a word outside `[A-Za-z0-9._,:=@/+-]+`, or a word starting with `~` or `#` (`echo $X`, `ls *`, `gh "pr" checks`, `cat ~/x`) |
-| `apply-pipeline` | error | starts with `niwa`, in any case, and names a command that reaches the apply pipeline (`apply`, `create`, `init`, `reset`) |
+| `apply-pipeline` | error | starts with `niwa`, in any case, and names a command that reaches the apply pipeline (`apply`, `create`, `init`, `reset`, `dispatch`, `watch`, `from-hook`, `resume`, `make`, `retry`), as any later word |
 | `deny-covered` | error | is covered by a `deny` rule or a built-in deny rule (`niwa release add`) |
 | `authority-covered` | error | is covered by a `[gate.commands.authority]` rule; the diagnostic names the rule |
 | `not-liftable` | warning | is in an overlay role and isn't word for word a base `role_liftable` entry |
 | `uncovered` | warning | is covered by no `ask` rule, so it would change nothing |
 | `base-role-redefined` | warning | (a whole role) is an overlay role with a base role's name; the overlay's copy is ignored and the base role stands |
 | `role-liftable-in-overlay` | warning | (a whole list) is a `role_liftable` list in an overlay, which is ignored |
+| `wrong-type` | warning | (a whole role) is an overlay role with a value of the wrong type, such as `commands = 5`, or the overlay's `[authority.roles]` isn't a table; the role is ignored, the diagnostic says what was wrong, and the base roles and the overlay's other roles still load |
 
 A command that reaches the apply pipeline fetches config someone else
-controls and runs repo setup scripts, so no role may run it unasked. The
-check reads an annotation on niwa's own commands, and a test fails when one
-of the four loses it.
+controls and runs repo setup scripts, so no role may run it unasked. That
+covers `niwa dispatch`, `niwa watch`, `niwa resume`, `niwa instance
+from-hook`, `niwa workspace make` and `niwa workspace retry` as well as the
+four apply commands, since each can provision an instance. The check reads an
+annotation on niwa's own commands. A test type-checks the cli package, walks
+what each command's run calls, and fails when a command that can reach the
+pipeline's entry points lacks the annotation, so a new command can't slip
+past it. The check matches the command's name as any word after `niwa`, so it
+also drops an entry that only mentions one of those words; that errs on the
+side of asking.
+
+A base role of the wrong type still fails the whole policy, as any invalid
+base value does; only an overlay role is dropped with a warning, so a broken
+overlay can't take the workspace's own roles down.
 
 #### Overlay roles and `role_liftable`
 

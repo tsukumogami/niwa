@@ -9,8 +9,10 @@ import (
 // pipeline: it fetches the workspace config, the overlay or the personal
 // config, or runs repo setup scripts. A role entry naming such a command is
 // refused at load, so a role can never re-apply the workspace from config
-// someone else controls. TestApplyPipelineAnnotations fails when one of the
-// known pipeline commands lacks it.
+// someone else controls. TestApplyPipelineReachersAreAnnotated finds every
+// command whose run can reach workspace.NewApplier or
+// workspace.ReconcileAndReloadConfig, by what it calls, and fails when one
+// lacks it.
 const applyPipelineAnnotation = "niwa.apply-pipeline"
 
 func init() {
@@ -18,14 +20,15 @@ func init() {
 }
 
 // applyPipelineCommandNames walks the command tree and names every command
-// carrying the pipeline annotation. It runs when roles are filtered, after
-// every command has been added.
+// carrying the pipeline annotation, with its aliases. It runs when roles are
+// filtered, after every command has been added.
 func applyPipelineCommandNames() []string {
 	var out []string
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		if c.Annotations[applyPipelineAnnotation] == "true" {
 			out = append(out, c.Name())
+			out = append(out, c.Aliases...)
 		}
 		for _, sub := range c.Commands() {
 			walk(sub)

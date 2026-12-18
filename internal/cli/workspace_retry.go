@@ -28,8 +28,9 @@ const (
 
 func newWorkspaceRetryCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "retry [--json] [--workspace <root|name>] <instance> <repo>",
-		Short: "Clone a repository an instance recorded as not cloned",
+		Use:         "retry [--json] [--workspace <root|name>] <instance> <repo>",
+		Annotations: map[string]string{applyPipelineAnnotation: "true"},
+		Short:       "Clone a repository an instance recorded as not cloned",
 		Long: `Clone one repository into an existing instance that records it as not
 cloned, as niwa workspace make leaves a repository whose clone failed, and
 leave every other repository as it is.

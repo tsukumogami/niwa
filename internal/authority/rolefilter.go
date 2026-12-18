@@ -28,6 +28,7 @@ const (
 	ReasonNotLiftable           = "not-liftable"
 	ReasonBaseRoleRedefined     = "base-role-redefined"
 	ReasonRoleLiftableInOverlay = "role-liftable-in-overlay"
+	ReasonWrongType             = "wrong-type"
 )
 
 // RoleDiagnostic is one load-time report line about a role entry: an
@@ -42,6 +43,9 @@ type RoleDiagnostic struct {
 	Command  string
 	Reason   string
 	Rule     string
+	// Problem says what was wrong with an overlay role dropped as
+	// wrong-type.
+	Problem string
 }
 
 // String is the diagnostic as niwa prints it.
@@ -51,6 +55,10 @@ func (d RoleDiagnostic) String() string {
 		detail += ", rule " + quote(d.Rule)
 	}
 	switch {
+	case d.Reason == ReasonWrongType && d.Role == "":
+		return fmt.Sprintf("%s [authority.roles] ignored (%s): %s", d.Layer, detail, d.Problem)
+	case d.Reason == ReasonWrongType:
+		return fmt.Sprintf("%s role %s ignored (%s): %s", d.Layer, d.Role, detail, d.Problem)
 	case d.Reason == ReasonBaseRoleRedefined:
 		return fmt.Sprintf("%s role %s ignored (%s): the base config declares it, and an overlay can't change a base role", d.Layer, d.Role, detail)
 	case d.Reason == ReasonRoleLiftableInOverlay:

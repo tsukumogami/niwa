@@ -254,11 +254,40 @@ func (v *validator) list(raw any, key string) *[]Authority {
 // mergeOverlayRoles validates the overlay's [authority.roles] table and adds
 // each role whose name the base config doesn't declare to p, with layer
 // overlay. A role the base declares is ignored whole, with a
-// base-role-redefined warning. It returns p's role diagnostics so far.
+// base-role-redefined warning. An overlay role with a value of the wrong
+// type (or a roles value that isn't a table) is dropped with a wrong-type
+// warning instead of failing the policy, so a broken overlay never takes
+// the base roles down with it. It returns p's role diagnostics so far.
 func mergeOverlayRoles(p *Policy, v *validator, raw any) []RoleDiagnostic {
 	var diags []RoleDiagnostic
-	roles, reasons, resolved := v.roles(raw, RoleLayerOverlay)
-	for _, name := range sortedRoleNames(resolved) {
+	if raw == nil {
+		return nil
+	}
+	table, ok := raw.(map[string]any)
+	if !ok {
+		return []RoleDiagnostic{{Severity: SeverityWarning, Layer: RoleLayerOverlay, Reason: ReasonWrongType,
+			Problem: fmt.Sprintf("the value %s isn't a table of roles", quote(render(raw)))}}
+	}
+	names := make([]string, 0, len(table))
+	for name := range table {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		// Each role is judged on its own, so one role's problem drops that
+		// role only.
+		one := &validator{}
+		roles, reasons, resolved := one.roles(map[string]any{name: table[name]}, RoleLayerOverlay)
+		if len(one.problems) > 0 {
+			problems := make([]string, len(one.problems))
+			for i, e := range one.problems {
+				problems[i] = e.Error()
+			}
+			diags = append(diags, RoleDiagnostic{Severity: SeverityWarning, Layer: RoleLayerOverlay, Role: name, Reason: ReasonWrongType,
+				Problem: strings.Join(problems, "; ")})
+			continue
+		}
+		v.warnings = append(v.warnings, one.warnings...)
 		if _, ok := p.ResolvedRoles[name]; ok {
 			diags = append(diags, RoleDiagnostic{Severity: SeverityWarning, Layer: RoleLayerOverlay, Role: name, Reason: ReasonBaseRoleRedefined})
 			continue

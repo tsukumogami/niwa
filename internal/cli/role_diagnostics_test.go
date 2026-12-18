@@ -358,7 +358,7 @@ func TestRoleEntriesReachingThePipelineAreDropped(t *testing.T) {
 		"error/base/keeper/niwa instance from-hook/apply-pipeline",
 		"error/base/keeper/niwa watch/apply-pipeline",
 		"error/base/keeper/niwa resume x/apply-pipeline",
-		"warning/overlay/outer/niwa dispatch hi/not-liftable",
+		"error/overlay/outer/niwa dispatch hi/apply-pipeline",
 	}
 	for _, w := range want {
 		if n := countOf(got, w); n != 1 {

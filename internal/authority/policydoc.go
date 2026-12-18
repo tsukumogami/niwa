@@ -95,7 +95,8 @@ type policyRoleDoc struct {
 }
 
 // policyRoleDiagDoc is one role diagnostic in the policy document. rule is
-// the empty string when no command rule covered the entry.
+// the empty string when no command rule covered the entry. problem is set
+// only for a wrong-type overlay role and says what was wrong with it.
 type policyRoleDiagDoc struct {
 	Severity string `json:"severity"`
 	Layer    string `json:"layer"`
@@ -103,6 +104,7 @@ type policyRoleDiagDoc struct {
 	Command  string `json:"command"`
 	Reason   string `json:"reason"`
 	Rule     string `json:"rule"`
+	Problem  string `json:"problem,omitempty"`
 }
 
 type policyNoFlagDoc struct {
@@ -200,7 +202,7 @@ func (r PolicyReport) MarshalJSON() ([]byte, error) {
 	}
 	for _, d := range r.Policy.RoleDiagnostics {
 		doc.RoleDiagnostics = append(doc.RoleDiagnostics, policyRoleDiagDoc{
-			Severity: d.Severity, Layer: d.Layer, Role: d.Role, Command: d.Command, Reason: d.Reason, Rule: d.Rule,
+			Severity: d.Severity, Layer: d.Layer, Role: d.Role, Command: d.Command, Reason: d.Reason, Rule: d.Rule, Problem: d.Problem,
 		})
 	}
 	return json.MarshalIndent(doc, "", "  ")

@@ -48,9 +48,10 @@ var instanceCmd = &cobra.Command{
 // payload, validates session_id, and dispatches on hook_event_name to the
 // provisioning (SessionStart) or teardown (SessionEnd) path.
 var instanceFromHookCmd = &cobra.Command{
-	Use:    "from-hook",
-	Short:  "Internal: dispatch a Claude Code session hook (reads JSON on stdin)",
-	Hidden: true,
+	Use:         "from-hook",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Internal: dispatch a Claude Code session hook (reads JSON on stdin)",
+	Hidden:      true,
 	Long: `Internal entry point invoked directly by Claude Code's workspace-root
 SessionStart/SessionEnd hooks.
 

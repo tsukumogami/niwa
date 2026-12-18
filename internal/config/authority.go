@@ -106,8 +106,13 @@ func (g *GlobalConfig) AuthorityCeiling() (*[]authority.Authority, error) {
 // defaultApplyPipeline names the niwa commands known to reach the apply
 // pipeline. The commands carrying the cli's pipeline annotation are added to
 // it (SetApplyPipelineCommands), so a loader outside the cli still refuses
-// these.
-var defaultApplyPipeline = []string{"apply", "create", "init", "reset"}
+// these. The cli asserts this list names every annotated command.
+var defaultApplyPipeline = []string{"apply", "create", "init", "reset", "dispatch", "watch", "from-hook", "resume", "make", "retry"}
+
+// DefaultApplyPipelineCommands returns a copy of the built-in list.
+func DefaultApplyPipelineCommands() []string {
+	return append([]string{}, defaultApplyPipeline...)
+}
 
 var (
 	applyPipelineMu     sync.Mutex
