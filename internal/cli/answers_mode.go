@@ -11,10 +11,10 @@ import (
 	"github.com/tsukumogami/niwa/internal/removal"
 )
 
-// The mode question: [session.answers.mode], asked before niwa's own mode row
-// wherever niwa reads a session's mode for a decision, the observer's dialog
-// handling (the pass and an act's re-checks) and the removal rule's keep
-// check. With no mode command configured nothing here runs, and niwa's own
+// The mode question: [session.answers.mode]. The removal rule's keep check
+// reads its answer as the session's mode. For a dialog, the answer gate asks
+// it after niwa's own table has said act or would-act (the pass and an
+// act's re-checks), and its answer can only hold the session back. With no mode command configured nothing here runs, and niwa's own
 // record decides as it always has.
 //
 // The request carries niwa's own mode record and the latest person activity

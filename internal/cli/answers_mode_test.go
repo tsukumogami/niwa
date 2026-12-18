@@ -17,8 +17,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The mode command, [session.answers.mode], is asked before niwa's own mode
-// row, carries niwa's own record and a person's activity, and may answer with
+// The mode command, [session.answers.mode], is asked by the answer gate after
+// niwa's own table for a dialog, and by the removal rule; it carries niwa's own record and a person's activity, and may answer with
 // a basis and a holder. These tests run it through the observer's real pass
 // (answerFixture) and against a real dispatched session's records
 // (modeFixture).
