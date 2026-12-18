@@ -141,9 +141,10 @@ type passResult struct {
 // random order, and for each, under the instance's lock, re-reads liveness
 // and asks removal.Evaluate for a verdict. Only a unit the rule lets go goes
 // on to the workspace's [session.before_remove] gate and the acting steps
-// pass_act.go describes: the re-read, the on-reap command, the rename to a
-// tombstone and the check there, and the removal. A tombstone an
-// interrupted pass left is renamed back first, when no pass holds it.
+// pass_act.go describes: the flip of the instance's marker to removing, the
+// re-read after it, and the removal in place, then the on-reap command. A
+// tombstone an older niwa's interrupted pass left is renamed back first,
+// when no pass holds it.
 //
 // The whole pass runs under one deadline. A unit the pass can't reach before
 // it is left in place, and the next pass asks again; the random order keeps
@@ -197,6 +198,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// instance's name before selection, so the pass judges it as usual.
 		// The verdict-only mode leaves it where it is.
 		recoverTombstones(workspaceRoot, &res)
+		// A directory a removal left holding nothing but an empty .niwa/ has
+		// no marker to judge; its last steps are finished here.
+		finishLeftovers(workspaceRoot, &res)
 	}
 	var targets []passUnit
 	var stored []workspace.SessionMapping
@@ -353,8 +357,8 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		// every agent and not only one whose liveness is read from activity,
 		// and the two guards that spare an instance a worker is rooted in.
 		// The rule runs under the same lock, and the lock is held through the
-		// removal gate, the re-read, the on-reap command, the tombstone and
-		// its removal and the mapping's settlement, so no other niwa command
+		// removal gate, the flip, the re-read, the removal and then the
+		// on-reap command and the mapping's settlement, so no other niwa command
 		// can act on the instance between the rule's verdict and the
 		// instance being gone.
 		//
@@ -437,7 +441,7 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// It runs after the primary reclamation so the existing sweep keeps ownership
 	// of every mapped instance (DESIGN Decision 4). It starts only while the
 	// pass has time left, and each candidate goes through the same lock,
-	// rule, gate, re-read, tombstone and removal as a mapped unit.
+	// rule, gate, flip, re-read and removal as a mapped unit.
 	if err := a.backstop(now, &res); err != nil {
 		return res, err
 	}
@@ -445,14 +449,14 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 }
 
 // backstopTargetDeadline bounds the work on one backstop candidate: its
-// evaluation, re-read, tombstone check and removal. A variable so a test can
+// evaluation, flip, re-read and removal. A variable so a test can
 // shorten it.
 var backstopTargetDeadline = 30 * time.Second
 
 // backstop gathers the unmapped dispatch instances past the age backstop
 // and takes each through the rule under its instance's lock, with its
 // liveness read from the two rooted-worker guards, then through the gate
-// under step reap-backstop, the re-read, the tombstone and the removal. An
+// under step reap-backstop, the flip, the re-read and the removal. An
 // unmapped instance has no session, so no on-reap command runs and no
 // mapping is settled.
 //

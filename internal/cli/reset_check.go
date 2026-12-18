@@ -49,6 +49,12 @@ func checkResetUncommitted(ctx context.Context, workspaceRoot, instanceDir strin
 		return nil, nil, fmt.Errorf("loading instance state: %w", err)
 	}
 
+	// A removal that stopped leaves staged remains this check doesn't read:
+	// the instance is kept, naming the command that finishes it.
+	if reason := stagedRemainsReason(instanceDir); reason != "" {
+		return nil, []string{reason}, nil
+	}
+
 	var names []string
 	for name, repo := range state.Repos {
 		if repo.Cloned {

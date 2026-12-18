@@ -17,9 +17,9 @@ import (
 
 // A reap decides first and removes after: every check that can keep a unit
 // holding a linked worktree runs before the first worktree is removed, and
-// the worktrees are removed inside the tombstone by the no-follow walk alone,
-// after the check on the tombstone, the last configuration read and the last
-// session check. The reap removes no Claude session itself.
+// the worktrees are removed in place by the no-follow walk alone, after the
+// flip to removing, the check after it, the last configuration read and the
+// last session check. The reap removes no Claude session itself.
 
 // decideFixture is the pass fixture with a listing that doesn't hold its
 // session (deleted, so the session steps let it through), an on-reap
@@ -62,18 +62,11 @@ func onListing(t *testing.T, hook func(call int)) {
 	t.Cleanup(func() { listClaudeSessionsFunc = prev })
 }
 
-// onSharedTombstoneLock calls hook right before the pass takes the
-// tombstone lock shared, the step before the rename.
-func onSharedTombstoneLock(t *testing.T, hook func()) {
+// onFlip calls hook right before the pass's flip to removing, the step after
+// every check that can keep the unit and before the first removal.
+func onFlip(t *testing.T, hook func()) {
 	t.Helper()
-	prev := tryTombstoneLockFunc
-	tryTombstoneLockFunc = func(root string, shared bool) (func(), error) {
-		if shared {
-			hook()
-		}
-		return prev(root, shared)
-	}
-	t.Cleanup(func() { tryTombstoneLockFunc = prev })
+	atFlip(t, hook)
 }
 
 // realGit is the git on PATH with its links resolved.
@@ -89,15 +82,15 @@ func realGit(t *testing.T) string {
 	return real
 }
 
-// plantAtLastTombstoneRead puts a git on PATH that, on the stash listing of
-// the worktree at <tombstone>/wt (the last git call the check on the
-// tombstone makes), plants filter.x.clean in the repository's configuration
-// before it runs the call. Only a configuration read after the check on the
-// tombstone can see the key.
-func plantAtLastTombstoneRead(t *testing.T) {
+// plantAtLastFlipRead puts a git on PATH that, once armed (the flip arms it),
+// plants filter.x.clean in the linked worktree's repository the first time it
+// lists the worktree's stash: the last git call of the check after the flip.
+// Only the configuration read after that check can see the key.
+func plantAtLastFlipRead(t *testing.T) {
 	t.Helper()
 	real := realGit(t)
 	dir := canonicalTempDir(t)
+	armed := filepath.Join(dir, "armed")
 	script := fmt.Sprintf(`#!/bin/sh
 wt=""
 gd=""
@@ -110,18 +103,20 @@ for a in "$@"; do
 	esac
 done
 case "$wt" in
-*/%s*/wt)
-	if [ -n "$stash" ]; then
+*/wt)
+	if [ -n "$stash" ] && [ -e '%s' ]; then
+		rm -f '%s'
 		'%s' --git-dir="$gd" config filter.x.clean cat
 	fi
 	;;
 esac
 exec '%s' "$@"
-`, workspace.TombstonePrefix, real, real)
+`, armed, armed, real, real)
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	atFlip(t, func() { writeTestFile(t, armed, "x") })
 }
 
 // A keep at each check from the destroy's preparation to the last session
@@ -141,34 +136,18 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
 	})
-	t.Run("tombstone lock", func(t *testing.T) {
-		f, home, fake, log := decideFixture(t)
-		release, err := workspace.TryFileLock(workspace.TombstoneLockPath(home, f.root), lockTestHolder)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(release)
-		keptAtActing(t, f, "the tombstone lock is held")
+	t.Run("flip", func(t *testing.T) {
+		f, _, fake, log := decideFixture(t)
+		prev := markRemovingFunc
+		markRemovingFunc = func(string) (string, error) { return "", fmt.Errorf("the marker can't be written") }
+		t.Cleanup(func() { markRemovingFunc = prev })
+		keptAtActing(t, f, "its marker couldn't be written")
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
 	})
-	t.Run("rename", func(t *testing.T) {
+	t.Run("check after the flip", func(t *testing.T) {
 		f, _, fake, log := decideFixture(t)
-		// The workspace root made read-only right before the rename, so the
-		// rename fails.
-		onSharedTombstoneLock(t, func() {
-			if err := os.Chmod(f.root, 0o555); err != nil {
-				t.Error(err)
-			}
-		})
-		t.Cleanup(func() { _ = os.Chmod(f.root, 0o755) })
-		keptAtActing(t, f, "renaming it to its tombstone failed")
-		assertWorktreeIntact(t, f)
-		assertNoSessionStep(t, fake, log)
-	})
-	t.Run("tombstone check", func(t *testing.T) {
-		f, _, fake, log := decideFixture(t)
-		onSharedTombstoneLock(t, func() {
+		onFlip(t, func() {
 			writeTestFile(t, filepath.Join(f.clone, "late.txt"), "late\n")
 		})
 		keptAtActing(t, f, "changed during the pass: tools/app/late.txt")
@@ -177,7 +156,7 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 	})
 	t.Run("final configuration read", func(t *testing.T) {
 		f, _, fake, log := decideFixture(t)
-		plantAtLastTombstoneRead(t)
+		plantAtLastFlipRead(t)
 		keptAtActing(t, f, "repository configuration names a program: filter.x.clean")
 		assertWorktreeIntact(t, f)
 		assertNoSessionStep(t, fake, log)
@@ -212,14 +191,10 @@ func TestDecideFirst_AKeepAtEachCheckLeavesEveryWorktreeIntact(t *testing.T) {
 	})
 }
 
-// tombstonePathPart is what every path inside a tombstone holds.
-var tombstonePathPart = string(filepath.Separator) + workspace.TombstonePrefix
-
-// The worktree's removal inside the tombstone runs no git: a wrapper on
-// PATH logs no call from the walk's first open in the tombstone to the
-// tombstone's removal, no claude rm runs, and a directory outside the
-// tombstone is unchanged.
-func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
+// The worktree's removal runs no git: a wrapper on PATH logs no call from the
+// walk's start to the instance's removal, no claude rm runs, and a directory
+// outside the instance is unchanged. The walk runs in place, after the flip.
+func TestDecideFirst_TheInPlaceWalkCallsNoGit(t *testing.T) {
 	f, fake := swapPassUnit(t)
 	log := gitCallLog(t)
 	out := removaltest.NewOutside(t)
@@ -228,17 +203,21 @@ func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
 		return strings.Count(string(b), "\n")
 	}
 	start, end := -1, -1
-	t.Cleanup(removal.SetBeforeOpenHook(func(p string) {
-		if start < 0 && strings.Contains(p, tombstonePathPart) {
+	prevRm := worktreeRemover
+	worktreeRemover = removerFunc(func(instance, tree, admin string) error {
+		if start < 0 {
 			start = lines()
+			assertMarkerReads(t, f.inst, workspace.LifecycleRemoving)
 		}
-	}))
-	prev := removeTombstoneFunc
-	removeTombstoneFunc = func(p *workspace.DestroyPlan, tomb string) error {
+		return prevRm.RemoveWorktree(instance, tree, admin)
+	})
+	t.Cleanup(func() { worktreeRemover = prevRm })
+	prev := removeInstanceFunc
+	removeInstanceFunc = func(p *workspace.DestroyPlan, at string) error {
 		end = lines()
-		return p.Remove(tomb)
+		return p.Remove(at)
 	}
-	t.Cleanup(func() { removeTombstoneFunc = prev })
+	t.Cleanup(func() { removeInstanceFunc = prev })
 
 	res, err := runPass(context.Background(), f.root, passActAll, passScope{JobsDir: f.jobsDir, Now: time.Now()})
 	if err != nil {
@@ -248,12 +227,12 @@ func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
 		t.Fatalf("reaped %d; want the unit removed\nstderr:\n%s", res.Reaped, f.stderr.String())
 	}
 	if start < 0 {
-		t.Fatal("the walk never opened a directory inside the tombstone: the worktree wasn't removed there")
+		t.Fatal("the worktree was never removed through the walk")
 	}
 	if end != start {
 		b, _ := os.ReadFile(log)
 		calls := strings.Split(strings.TrimSpace(string(b)), "\n")
-		t.Fatalf("git calls from the first worktree removal to the tombstone's removal: %q", calls[start:end])
+		t.Fatalf("git calls from the first worktree removal to the instance's removal: %q", calls[start:end])
 	}
 	if len(fake.removed) != 0 {
 		t.Fatalf("the reap ran claude rm: %q", fake.removed)
@@ -262,17 +241,25 @@ func TestDecideFirst_TheWalkInsideTheTombstoneCallsNoGit(t *testing.T) {
 	out.AssertUnchanged(t)
 }
 
-// A walk stopped inside the tombstone, by a directory swapped for a link
-// between the walk's read of its type and its open, keeps the unit: it is
-// renamed back with the path named, no claude rm runs, and the link's
-// target is unchanged.
-func TestDecideFirst_AWalkStoppedInsideTheTombstoneRenamesBack(t *testing.T) {
+// removerFunc is a worktree remover made of a function.
+type removerFunc func(instance, tree, admin string) error
+
+func (f removerFunc) RemoveWorktree(instance, tree, admin string) error {
+	return f(instance, tree, admin)
+}
+
+// A walk stopped in place, by a directory swapped for a link between the
+// walk's read of its type and its open, keeps the unit: nothing had been
+// removed, so the marker goes back to ready, the path is named, no claude rm
+// runs, and the link's target is unchanged.
+func TestDecideFirst_AWalkStoppedInPlaceRestoresTheMarker(t *testing.T) {
 	f, fake := swapPassUnit(t)
 	out := removaltest.NewOutside(t)
 	swapped := ""
 	var swapErr error
+	deep := filepath.Join(f.inst, "wt", "deep")
 	t.Cleanup(removal.SetBeforeOpenHook(func(p string) {
-		if swapped != "" || !strings.Contains(p, tombstonePathPart) || filepath.Base(p) != "deep" || filepath.Base(filepath.Dir(p)) != "wt" {
+		if swapped != "" || p != deep {
 			return
 		}
 		swapped = p
@@ -282,7 +269,7 @@ func TestDecideFirst_AWalkStoppedInsideTheTombstoneRenamesBack(t *testing.T) {
 	}))
 	keptAtActing(t, f, "changed during the pass: wt/deep")
 	if swapped == "" || swapErr != nil {
-		t.Fatalf("the swap inside the tombstone didn't run (%q, %v)", swapped, swapErr)
+		t.Fatalf("the swap inside the instance didn't run (%q, %v)", swapped, swapErr)
 	}
 	if len(fake.removed) != 0 {
 		t.Errorf("the reap ran claude rm: %q", fake.removed)

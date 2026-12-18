@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Accepted
+status: Done
 problem: |
   When a niwa removal or provision stops partway, what it leaves behind is
   not something niwa can name or finish. The directory isn't listed as what
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Accepted
+Done
 
 Framing for making a stopped removal or provision something niwa lists,
 names and can finish. It stops at the problem, the outcome, the journeys and

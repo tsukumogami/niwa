@@ -773,11 +773,11 @@ func stubDestroyRemoving(t *testing.T) {
 	t.Helper()
 	prev := destroyInstanceFunc
 	destroyInstanceFunc = func(path string) error { return os.RemoveAll(path) }
-	prevTomb := removeTombstoneFunc
-	removeTombstoneFunc = func(_ *workspace.DestroyPlan, tomb string) error { return os.RemoveAll(tomb) }
+	prevTomb := removeInstanceFunc
+	removeInstanceFunc = func(_ *workspace.DestroyPlan, tomb string) error { return os.RemoveAll(tomb) }
 	t.Cleanup(func() {
 		destroyInstanceFunc = prev
-		removeTombstoneFunc = prevTomb
+		removeInstanceFunc = prevTomb
 	})
 }
 
