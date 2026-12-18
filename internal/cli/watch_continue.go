@@ -434,8 +434,7 @@ func (wc *watchContinuation) postCommit(_ context.Context, _ workerSnapshot, r r
 		}
 		nr := wc.rec
 		nr.ContinuationHalted = ""
-		nr.DispatchedSHA = wc.head.SHA
-		stampDelivery(&nr, wc.prContext.Title, timeNow())
+		stampDelivery(&nr, wc.head.SHA, wc.prContext.Title, timeNow())
 		if err := saveStagedRecordFunc(wc.root, nr); err != nil {
 			wc.commitErr = fmt.Errorf("the review session for %s took the re-review prompt, but its staged record couldn't be written (%w); the staged review stays halted, so dismiss it with claude rm %s",
 				wc.prName(), err, wc.rec.ShortID)

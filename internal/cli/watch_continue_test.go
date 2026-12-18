@@ -456,7 +456,12 @@ func TestContinueReview_KeepsSessionIDs(t *testing.T) {
 	}
 	want := before
 	want.DispatchedSHA = watchCharHeadSHA
+	want.HeadCommit = watchCharHeadSHA
 	want.ContinuationHalted = ""
+	// The fixture keeps no drafted commit, so the delivery pins it to the head
+	// the review was dispatched on: the row reads stale until the resumed turn
+	// finishes a draft.
+	want.DraftedCommit = watchCharOldSHA
 	// A delivery stamps when it was sent and the pull request's title as the
 	// pass read it, cleaned for display.
 	if _, err := time.Parse(time.RFC3339Nano, after.DeliveredAt); err != nil {

@@ -199,9 +199,19 @@ func draftAfterDelivery(draft reviewDraftInfo, deliveredAt string) bool {
 	return draft.ModTime.After(t)
 }
 
-// stampDelivery records that a continuation delivered its prompt now and
-// refreshes the title from the context it fetched for the wake.
-func stampDelivery(rec *watch.StagedRecord, title string, now time.Time) {
+// stampDelivery records that a continuation delivered its prompt for head
+// now: the review's dispatched and head commits move to head, the title is
+// refreshed from the context the wake fetched, and the delivery time is kept.
+// The drafted commit stays where the last finished turn left it; a record
+// from before review facts were kept has none, so it is pinned to the head
+// the review was dispatched on, and the row reads stale until the resumed
+// turn finishes a draft.
+func stampDelivery(rec *watch.StagedRecord, head, title string, now time.Time) {
+	if rec.DraftedCommit == "" {
+		rec.DraftedCommit = rec.DispatchedSHA
+	}
+	rec.DispatchedSHA = head
+	rec.HeadCommit = head
 	rec.DeliveredAt = now.UTC().Format(time.RFC3339Nano)
 	rec.Title = watch.CleanTitle(title)
 }

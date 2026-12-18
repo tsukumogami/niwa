@@ -43,9 +43,17 @@ type reviewFakePR struct {
 // reviewFakeGitHub is a running fake: its server, and the head every PR
 // reports, which a scenario can move.
 type reviewFakeGitHub struct {
-	mu   sync.Mutex
-	head string
-	srv  *httptest.Server
+	mu    sync.Mutex
+	head  string
+	first string // the head every PR had when the fake started
+	srv   *httptest.Server
+}
+
+// heads reports the head the fake started with and the one it serves now.
+func (f *reviewFakeGitHub) heads() (first, now string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.first, f.head
 }
 
 // moveHead makes every PR report head from now on.
@@ -66,7 +74,7 @@ func newReviewFakeGitHub(owner, repo, head, cloneURL string, prs []reviewFakePR)
 }
 
 func startReviewFakeGitHub(owner, repo, head, cloneURL string, prs []reviewFakePR) *reviewFakeGitHub {
-	f := &reviewFakeGitHub{head: head}
+	f := &reviewFakeGitHub{head: head, first: head}
 	mu := &f.mu
 	var base string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -98,7 +98,7 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
     And the sessions JSON has 1 row with session_role "none" and no review
 
   @critical
-  Scenario: a pass that reads a moved head marks the review stale
+  Scenario: a review resumed on a moved head reads stale until its resumed turn drafts, then fresh
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "acme/widget" exists with a commit
@@ -116,19 +116,82 @@ Feature: a staged review lists as a pr-reviewer row in niwa sessions
       """
       watch_sandbox = "off"
       """
-    And a fake claude for dispatch that mints a new session per launch
+    And the copy-rule claude stub is on PATH
     And a fake GitHub requests my review on "acme/widget" PRs:
       | number | created_at           | draft | title          |
       | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
     When I run "niwa watch --once" from the workspace root
     Then the exit code is 0
     And the output contains "staged review for acme/widget#7"
-    Given the fake GitHub moves every PR's head to "fedcba9876543210fedcba9876543210fedcba98"
+    Given the staged review of "acme/widget#7" has written a draft
+    And source repo "acme/widget" gains a commit on main and the fake GitHub moves every PR's head to it
     When I run "niwa watch --once" from the workspace root
     Then the exit code is 0
     When I run "niwa sessions --json" from the workspace root
     Then the exit code is 0
     And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
-      | state       | stale                                    |
-      | head_commit | fedcba9876543210fedcba9876543210fedcba98 |
-      | need        | none                                     |
+      | state          | stale            |
+      | drafted_commit | <the first head> |
+      | head_commit    | <the moved head> |
+      | title          | Fix the widget   |
+    Given the staged review of "acme/widget#7" has written a draft
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | state          | fresh            |
+      | drafted_commit | <the moved head> |
+      | head_commit    | <the moved head> |
+
+  @critical
+  Scenario: a record kept before review facts gets its title and commits once a pass resumes it
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "acme/widget" exists with a commit
+    And a config repo "ws" exists with body:
+      """
+      [workspace]
+      name = "ws"
+
+      [repos.widget]
+      url = "{repo:acme/widget}"
+      """
+    When I run niwa init from config repo "ws"
+    Then the exit code is 0
+    Given the niwa machine config global table contains:
+      """
+      watch_sandbox = "off"
+      """
+    And the copy-rule claude stub is on PATH
+    And a fake GitHub requests my review on "acme/widget" PRs:
+      | number | created_at           | draft | title          |
+      | 7      | 2026-12-01T09:00:00Z | false | Fix the widget |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    And the output contains "staged review for acme/widget#7"
+    Given the staged record of "acme/widget#7" is rewritten as it was kept before review facts
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | title          |                  |
+      | drafted_commit | <the first head> |
+      | head_commit    | <the first head> |
+      | mode.set_by    | not-recorded     |
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | title | |
+    Given the staged review of "acme/widget#7" has written a draft
+    And source repo "acme/widget" gains a commit on main and the fake GitHub moves every PR's head to it
+    When I run "niwa watch --once" from the workspace root
+    Then the exit code is 0
+    When I run "niwa sessions --json" from the workspace root
+    Then the exit code is 0
+    And the sessions JSON has a pr-reviewer row for "acme/widget#7" with:
+      | title          | Fix the widget   |
+      | drafted_commit | <the first head> |
+      | head_commit    | <the moved head> |
+      | state          | stale            |

@@ -309,16 +309,37 @@ func TestReviewFactsUnreadableListingKeepsNone(t *testing.T) {
 }
 
 // TestStampDeliveryFillsTitle: a continuation's delivery fills the title of a
-// record written before titles were kept, and stamps when it delivered.
+// record written before titles were kept, stamps when it delivered, moves the
+// dispatched and head commits to the new head, and pins the drafted commit to
+// the head the review was dispatched on, so the row reads stale until the
+// resumed turn finishes a draft.
 func TestStampDeliveryFillsTitle(t *testing.T) {
-	rec := watch.StagedRecord{Owner: "acme", Repo: "widget", Number: 7}
+	const oldHead = "1111111111111111111111111111111111111111"
+	const newHead = "2222222222222222222222222222222222222222"
+	rec := watch.StagedRecord{Owner: "acme", Repo: "widget", Number: 7, DispatchedSHA: oldHead}
 	now := time.Date(2026, 12, 2, 3, 4, 5, 6, time.UTC)
-	stampDelivery(&rec, "New \x1b]0;evil\x07title", now)
+	stampDelivery(&rec, newHead, "New \x1b]0;evil\x07title", now)
 	if rec.Title != "New title" {
 		t.Fatalf("title = %q", rec.Title)
 	}
 	if rec.DeliveredAt != now.Format(time.RFC3339Nano) {
 		t.Fatalf("delivered at = %q", rec.DeliveredAt)
+	}
+	if rec.DispatchedSHA != newHead || rec.HeadCommit != newHead {
+		t.Fatalf("dispatched %q, head %q, want both %q", rec.DispatchedSHA, rec.HeadCommit, newHead)
+	}
+	if rec.DraftedCommit != oldHead {
+		t.Fatalf("drafted = %q, want the dispatched head %q", rec.DraftedCommit, oldHead)
+	}
+	if got := watch.ReviewRowState(rec); got != watch.StateStale {
+		t.Fatalf("row state = %q, want stale while the resumed turn runs", got)
+	}
+
+	// A record that already keeps its drafted commit keeps it.
+	kept := watch.StagedRecord{DispatchedSHA: oldHead, DraftedCommit: "3333333333333333333333333333333333333333"}
+	stampDelivery(&kept, newHead, "t", now)
+	if kept.DraftedCommit != "3333333333333333333333333333333333333333" {
+		t.Fatalf("drafted = %q, want it kept", kept.DraftedCommit)
 	}
 }
 

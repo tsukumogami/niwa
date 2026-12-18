@@ -19,8 +19,9 @@ func registerWatchSessionRolesSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the staged review of "([^"]*)" has finished its turn$`, theStagedReviewHasFinishedItsTurn)
 	ctx.Step(`^the staged review of "([^"]*)" has written a draft$`, theStagedReviewHasWrittenADraft)
 	ctx.Step(`^the fake GitHub is stopped$`, theFakeGitHubIsStopped)
-	ctx.Step(`^the fake GitHub moves every PR's head to "([^"]*)"$`, theFakeGitHubMovesEveryHead)
+	ctx.Step(`^source repo "([^"]*)" gains a commit on main and the fake GitHub moves every PR's head to it$`, theSourceRepoGainsACommitEveryHeadMovesTo)
 	ctx.Step(`^a staged review record for "([^"]*)" written before review facts were kept$`, anOldShapeStagedReviewRecord)
+	ctx.Step(`^the staged record of "([^"]*)" is rewritten as it was kept before review facts$`, theStagedRecordIsRewrittenInTheOldShape)
 	ctx.Step(`^the sessions JSON has a pr-reviewer row for "([^"]*)" with:$`, theSessionsJSONHasAReviewRow)
 	ctx.Step(`^the sessions JSON has (\d+) rows? with session_role "none" and no review$`, theSessionsJSONHasRowsWithNoRole)
 }
@@ -123,12 +124,78 @@ func theFakeGitHubIsStopped(ctx context.Context) (context.Context, error) {
 	return ctx, nil
 }
 
-func theFakeGitHubMovesEveryHead(ctx context.Context, head string) (context.Context, error) {
+// theSourceRepoGainsACommitEveryHeadMovesTo pushes one new commit to the
+// source repo's main on the local git server, so a review woken on it can
+// fetch it, and makes the fake GitHub serve it as every PR's head.
+func theSourceRepoGainsACommitEveryHeadMovesTo(ctx context.Context, name string) (context.Context, error) {
 	s := getState(ctx)
 	if s == nil || s.reviewFake == nil {
 		return ctx, fmt.Errorf("no review fake GitHub is running")
 	}
+	url, ok := s.repoURLs[name]
+	if !ok {
+		return ctx, fmt.Errorf("no source repo %q on the local git server", name)
+	}
+	work, err := os.MkdirTemp(s.gitServer.root, "review-head-*")
+	if err != nil {
+		return ctx, err
+	}
+	defer os.RemoveAll(work)
+	if out, err := fixtureGit(s.gitServer.root, "clone", "--quiet", url, work); err != nil {
+		return ctx, fmt.Errorf("cloning %s: %w\n%s", name, err, out)
+	}
+	if out, err := fixtureGitWorkTree(work, "checkout", "--quiet", "-B", "main", "refs/remotes/origin/main"); err != nil {
+		return ctx, fmt.Errorf("git checkout main: %w\n%s", err, out)
+	}
+	if err := commitAndPush(work, "main", "review-head-moves"); err != nil {
+		return ctx, err
+	}
+	head, err := revParse(work, "HEAD")
+	if err != nil {
+		return ctx, err
+	}
 	s.reviewFake.moveHead(head)
+	return ctx, nil
+}
+
+// reviewFactKeys are the keys a staged review record gained when review
+// facts began to be kept.
+var reviewFactKeys = []string{
+	"session_role", "title", "drafted_commit", "head_commit", "delivered_at",
+	"mode", "mode_set_by", "need", "need_reason",
+}
+
+// theStagedRecordIsRewrittenInTheOldShape removes every review-fact key from
+// request's staged record, leaving the record a pass wrote before those facts
+// were kept, its session and instance unchanged.
+func theStagedRecordIsRewrittenInTheOldShape(ctx context.Context, request string) (context.Context, error) {
+	s := getState(ctx)
+	if s == nil {
+		return ctx, fmt.Errorf("no test state")
+	}
+	rec, err := findStagedReview(s, request)
+	if err != nil {
+		return ctx, err
+	}
+	path := filepath.Join(s.workspaceRoot, ".niwa", "watch", rec.Handle+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ctx, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return ctx, fmt.Errorf("decoding %s: %w", path, err)
+	}
+	for _, k := range reviewFactKeys {
+		delete(doc, k)
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return ctx, err
+	}
+	if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
+		return ctx, err
+	}
 	return ctx, nil
 }
 
@@ -188,7 +255,8 @@ func sessionsListRows(s *testState) ([]map[string]any, error) {
 // theSessionsJSONHasAReviewRow checks the one pr-reviewer row for request:
 // each table row names a field of its review object (or dispatch_role, or
 // mode.value / mode.set_by) and the value it must hold. "<present>" accepts
-// any non-empty value.
+// any non-empty value; "<the first head>" is the head the fake GitHub
+// started with, and "<the moved head>" the one it serves now.
 func theSessionsJSONHasAReviewRow(ctx context.Context, request string, table *godog.Table) error {
 	s := getState(ctx)
 	if s == nil {
@@ -233,6 +301,20 @@ func theSessionsJSONHasAReviewRow(ctx context.Context, request string, table *go
 				return fmt.Errorf("%s: %s is empty:\n%s", request, field, s.stdout)
 			}
 			continue
+		}
+		if want == "<the first head>" || want == "<the moved head>" {
+			if s.reviewFake == nil {
+				return fmt.Errorf("%s: no review fake GitHub to read heads from", request)
+			}
+			first, moved := s.reviewFake.heads()
+			if want == "<the first head>" {
+				want = first
+			} else {
+				if moved == first {
+					return fmt.Errorf("%s: the fake GitHub's head never moved", request)
+				}
+				want = moved
+			}
 		}
 		if gotS != want {
 			return fmt.Errorf("%s: %s = %q, want %q:\n%s", request, field, gotS, want, s.stdout)
