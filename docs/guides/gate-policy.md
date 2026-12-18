@@ -369,12 +369,27 @@ denies any line holding `bind-root` as a whole word in any case, which
 catches wrappers the classifier doesn't see through (`script`, `timeout`,
 `setsid`, `stdbuf`), and any line where `authority` is followed by a word
 that's only the start of it (`bind-`, `bind-ro`), as in
-`printf 'niwa authority bind-%s' root | sh`. It also denies
-`grep bind-root docs`; that's the cost of reading the line as written. None
-of this reads the policy, so a `[gate]` table that can't load still leaves
-bind-root denied by `builtin:bind-root`. The
+`printf 'niwa authority bind-%s' root | sh`. A split shorter than that
+(`printf 'niwa authority b%s' ind-root | sh`) is caught another way: text a
+shell runs is unresolved when printf's format holds a `%` directive or an
+escape other than `\n`, or echo's words hold a backslash, and a line that
+names `authority` and runs unresolved shell text is denied by
+`builtin:bind-root`. It also denies `grep bind-root docs`, and a line that
+pipes formatted text naming `authority` into a shell; that's the cost of
+reading the line as written.
+
+bind-root stays denied while the policy can't load. None of these checks
+reads the policy, so a `[gate]` table with an error still gives
+`builtin:bind-root` for the command, rather than the failure verdict.
+
+The command doesn't rely on the gate alone. It refuses a caller it places
+as an agent, by an agent's session variables or the caller key, or by a
+`claude` or `codex` process above it, even when standard input and output
+are a terminal, as `script -q /dev/null` gives them. The
 binding, the `.niwa` directory holding it, the instance directory and the
-machine config's directory are all gate-write. See
+machine config's directory are all gate-write. So are the account home's
+`.config/niwa` and `.claude/sessions`, read from the user database as
+dispatch reads them, even when the hook's `HOME` names somewhere else. See
 [authority-grants.md](authority-grants.md) for which sessions get nothing and
 what a resumed session keeps.
 
@@ -532,14 +547,15 @@ instance is missed:
   rewrite an entry to move another dispatch's sessions into its own subtree;
   niwa writes the entries itself), `~/.niwa/` (the verdict log included),
   `~/.config/niwa/` and, when `XDG_CONFIG_HOME` puts the machine config
-  elsewhere, `$XDG_CONFIG_HOME/niwa/` too;
+  elsewhere, `$XDG_CONFIG_HOME/niwa/` too, and `.config/niwa/` under the
+  account's home from the user database when the hook's `HOME` differs;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
   shell snapshots, Claude Code's per-process session records
-  (`sessions/` under `~/.claude/` or `CLAUDE_CONFIG_DIR`, which niwa places
-  a caller by) and the shell startup files.
+  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
+  `.claude/`, which niwa places a caller by) and the shell startup files.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads

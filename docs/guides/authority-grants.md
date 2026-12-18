@@ -583,8 +583,10 @@ the way, that one included, started with `NIWA_CALLER_KEY` or
 `NIWA_DISPATCH_MODE` in its environment, or can't be read. It then reads that
 process's own Claude Code session record, `sessions/<pid>.json` under the
 account's `.claude` (from the user database, never from `HOME` or
-`CLAUDE_CONFIG_DIR` naming elsewhere), and the session id there must be the
-bound id. The session variable and job record, when set, must agree with it,
+`CLAUDE_CONFIG_DIR` naming elsewhere), with the file checks
+[Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys)
+lists, its `procStart` included, and the session id there must be the bound
+id. The session variable and job record, when set, must agree with it,
 but they never choose it, so a worker naming the bound id in its own
 variables gets nothing. The sessions directory is gate-write.
 
@@ -593,7 +595,11 @@ record is a file your own user can write. The gate stops an agent's tool
 call from writing it, but a process the user runs outside the gate (a
 program the agent built and started, say) could plant a record naming the
 bound id for a claude process it controls. What that buys is handing a child
-the roles the root's entries already give, never an authority.
+the roles the root's entries already give, never an authority. The same
+limit applies to binding: `bind-root` refuses a caller it places as an
+agent, by its variables or a `claude` or `codex` process above it, even with
+a terminal, so such a program would have to leave the agent's process tree
+and drop its variables first.
 
 `--parent-from` only chooses which instance is the dispatcher; it never adds
 to what may be passed on. Run from outside every instance by a session whose
@@ -1141,8 +1147,12 @@ act on its own workers, matched against what its dispatch already recorded:
    directories are each opened without following a symlink and must be
    directories the user owns. The record must be a regular file owned by the
    user and at most 64 KiB, opened without following a symlink. A `pid`
-   field, when it has one, must name that process. Its `sessionId` is the
-   candidate.
+   field, when it has one, must name that process, and its `procStart` must
+   be that process's start: on macOS the time `ps -o lstart` prints, in UTC,
+   to within a second; on Linux that time or the start field of
+   `/proc/<pid>/stat`. A record with no `procStart`, or one an earlier
+   process left under a pid the system has since reused, places nobody. Its
+   `sessionId` is the candidate.
 3. Exactly one session mapping must hold that session id. It must have
    origin `dispatch`, a dispatch id and no caller key hash. The launch record
    of that dispatch must name the same session.
