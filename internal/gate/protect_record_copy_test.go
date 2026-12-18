@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -49,6 +50,50 @@ func TestProtectedRecordCopies(t *testing.T) {
 			if v.Rule != RuleGateWrite {
 				t.Errorf("%s: rule %q, want gate-write", tc.cmd, v.Rule)
 			}
+		}
+	}
+}
+
+// TestRecordCopyHardLinks: a hard link to a record copy is the copy under
+// another name, so making one (cp -l, cp -al on the directory) and writing
+// through an existing one are gate-write, as they are for the instance's
+// own authority.json.
+func TestRecordCopyHardLinks(t *testing.T) {
+	env, inst := protectFixture(t)
+	root := env.WorkspaceRoot
+	copyDir := filepath.Join(root, ".niwa-lineage-authority")
+	copyFile := filepath.Join(copyDir, recordCopyDispatch+".json")
+	writeFile(t, copyFile, "{}\n")
+	linked := filepath.Join(inst, "repo", "linked.json")
+	if err := os.Link(copyFile, linked); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if !ProtectedWrite(linked, env) {
+		t.Error("an existing hard link to a record copy isn't protected")
+	}
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, tc := range []struct{ cmd, dir string }{
+		{"cp -l ../.niwa-lineage-authority/" + recordCopyDispatch + ".json h.json", inst},
+		{"cp -al ../.niwa-lineage-authority h4", inst},
+		{"echo x > repo/linked.json", inst},
+		{"tee repo/linked.json < payload.json", inst},
+	} {
+		ops := gateWrites(tc.cmd, tc.dir, env)
+		if len(ops) == 0 {
+			t.Errorf("%s: no gate-write", tc.cmd)
+			continue
+		}
+		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
+		wantVerdict(t, tc.cmd, v, VerdictDeny)
+		if v.Rule != RuleGateWrite {
+			t.Errorf("%s: rule %q, want gate-write", tc.cmd, v.Rule)
+		}
+	}
+	// The instance's own record, for comparison: the same payloads are
+	// already gate-write there.
+	for _, cmd := range []string{"cp -l .niwa/authority.json h.json", "cp -al .niwa h5"} {
+		if len(gateWrites(cmd, inst, env)) == 0 {
+			t.Errorf("%s: no gate-write (the comparison case)", cmd)
 		}
 	}
 }

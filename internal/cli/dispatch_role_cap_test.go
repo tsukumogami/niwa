@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -8,6 +10,8 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // roleCapWorkspace declares reviewer, which grants merge-pr, and upkeep and
@@ -258,5 +262,172 @@ func TestNoLaterCommandTakesARole(t *testing.T) {
 		if c.has("role") {
 			t.Errorf("niwa %s takes --role", c.name)
 		}
+	}
+}
+
+// keyedWorker sets up the calling session as a dispatched worker whose own
+// instance's record holds roles, identified by its caller key, and returns
+// that instance.
+func keyedWorker(t *testing.T, root string, roles ...string) string {
+	t.Helper()
+	own := installedInstance(t, root, "test-ws-caller", roleParentRecord(t, false, roles...))
+	keyedMapping(t, root, callerSessionID, own, callerTestKey)
+	agentSessionEnv(t, callerRecordDir(t, callerSessionID, own))
+	t.Setenv("NIWA_CALLER_KEY", callerTestKey)
+	return own
+}
+
+// TestDispatchRoleCap_WorkerInAnotherInstance: the directory a worker
+// dispatches from doesn't choose its cap. A worker its caller key
+// identifies is capped by its own dispatch wherever it runs: inside an
+// instance no dispatch made, and inside a sibling's instance, where the
+// narrower of the two applies.
+func TestDispatchRoleCap_WorkerInAnotherInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		own     []string
+		sibling *[]string // nil: an instance no dispatch made
+		asked   []string
+		grant   []string
+		ok      bool
+		want    string
+	}{
+		{name: "a loose instance, holding no role", asked: []string{"upkeep"},
+			want: "role upkeep is wider than the dispatcher's roles: the dispatcher holds no role"},
+		{name: "a loose instance, holding another role", own: []string{"triage"}, asked: []string{"upkeep"},
+			want: "role upkeep is wider than the dispatcher's roles: the dispatcher holds roles triage"},
+		{name: "a loose instance, holding the role", own: []string{"upkeep"}, asked: []string{"upkeep"}, ok: true},
+		{name: "a loose instance, a grant the worker doesn't hold", grant: []string{"merge-pr"},
+			want: "authority merge-pr (requested by --grant) is wider than the dispatcher's grant"},
+		{name: "a sibling holding the role", sibling: &[]string{"upkeep"}, asked: []string{"upkeep"},
+			want: "role upkeep is wider than the dispatcher's roles: the dispatcher holds no role"},
+		{name: "both holding the role", own: []string{"upkeep", "triage"}, sibling: &[]string{"upkeep"}, asked: []string{"upkeep"}, ok: true},
+		{name: "only the worker holding the role", own: []string{"triage"}, sibling: &[]string{"upkeep"}, asked: []string{"triage"},
+			want: "role triage is wider than the dispatcher's roles"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, roleCapWorkspace, "")
+			keyedWorker(t, root, tc.own...)
+			body := ""
+			if tc.sibling != nil {
+				body = roleParentRecord(t, false, (*tc.sibling)...)
+			}
+			chdir(t, installedInstance(t, root, "test-ws-other", body))
+			dispatchRoles, dispatchGrants = tc.asked, tc.grant
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("dispatch: %v\n%s", err, stderr)
+				}
+				if got := readRecord(t, f).Roles; !reflect.DeepEqual(got, tc.asked) {
+					t.Errorf("child roles = %v, want %v", got, tc.asked)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q\n%s", err, tc.want, stderr)
+			}
+			if f.provisionCalled != 0 {
+				t.Errorf("provisioned %d times before refusing", f.provisionCalled)
+			}
+		})
+	}
+}
+
+// TestDispatchRoleCap_UnmatchedAgentInALooseInstance: an agent session no
+// caller key identifies, inside an instance no dispatch made, holds no role
+// and no grant, as it would at the workspace root; the instance doesn't
+// stand in for the root share. A plain terminal there is still a person
+// with no dispatcher.
+func TestDispatchRoleCap_UnmatchedAgentInALooseInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		env   func(t *testing.T, loose string)
+		roles []string
+		grant []string
+	}{
+		{name: "a key that matches no mapping, asking a role", roles: []string{"upkeep"}, env: func(t *testing.T, loose string) {
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, loose))
+			t.Setenv("NIWA_CALLER_KEY", "2222222222222222222222222222222222222222222222222222222222222222")
+		}},
+		{name: "a key that matches no mapping, asking a grant", grant: []string{"merge-pr"}, env: func(t *testing.T, loose string) {
+			agentSessionEnv(t, callerRecordDir(t, callerSessionID, loose))
+			t.Setenv("NIWA_CALLER_KEY", "2222222222222222222222222222222222222222222222222222222222222222")
+		}},
+		{name: "an agent ancestor and no variables", roles: []string{"upkeep"}, env: func(t *testing.T, _ string) {
+			plainTerminalEnv(t)
+			t.Setenv("NIWA_CALLER_KEY", "")
+			t.Cleanup(callerplace.StubAncestry(func() callerplace.AncestryVerdict {
+				return callerplace.AncestryVerdict{Verdict: callerplace.AncestryAgent, Detail: "claude (pid 1)"}
+			}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetParentFrom(t)
+			root, f := authorityWorkspace(t, roleCapWorkspace, "")
+			loose := installedInstance(t, root, "test-ws-loose", "")
+			tc.env(t, loose)
+			chdir(t, loose)
+			dispatchRoles, dispatchGrants = tc.roles, tc.grant
+			_, stderr, err := runDispatchCmd(t, "do a thing")
+			if err == nil || !strings.Contains(err.Error(), "the dispatcher holds no") {
+				t.Fatalf("err = %v, want a refusal holding nothing\n%s", err, stderr)
+			}
+			if f.provisionCalled != 0 {
+				t.Errorf("provisioned %d times before refusing", f.provisionCalled)
+			}
+		})
+	}
+}
+
+// TestDispatchRoleCap_PreKeyWorkerInItsOwnInstance: a worker dispatched
+// before caller keys carries none, and inside its own instance that
+// instance's record still caps it, so it keeps handing out the roles it
+// holds.
+func TestDispatchRoleCap_PreKeyWorkerInItsOwnInstance(t *testing.T) {
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, roleCapWorkspace, "")
+	own := installedInstance(t, root, "test-ws-old", roleParentRecord(t, false, "upkeep"))
+	keyedMapping(t, root, callerSessionID, own, "")
+	agentSessionEnv(t, callerRecordDir(t, callerSessionID, own))
+	t.Setenv("NIWA_CALLER_KEY", "")
+	chdir(t, own)
+	dispatchRoles = []string{"upkeep"}
+	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	}
+	if got := readRecord(t, f).Roles; !reflect.DeepEqual(got, []string{"upkeep"}) {
+		t.Errorf("child roles = %v", got)
+	}
+}
+
+// TestInstanceCapUnlistableStore: when the session store can't be listed,
+// niwa can't tell whether a dispatch made the instance, so the instance
+// caps at nothing rather than counting as one no dispatch made.
+func TestInstanceCapUnlistableStore(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+	root := t.TempDir()
+	inst := filepath.Join(root, "inst")
+	sessions := filepath.Join(root, ".niwa", "sessions")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sessions, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(sessions, 0o700) })
+	resetParentFrom(t)
+	cap := instanceCap(grantResolver{root: root}, nil, workspace.FoundInstance{Instance: inst}, true)
+	if cap == nil {
+		t.Fatal("instanceCap = nil (no dispatcher), want a cap that holds nothing")
+	}
+	if got := cap.HeldRoles(); len(got) != 0 {
+		t.Errorf("held roles = %v, want none", got)
+	}
+	if len(cap.Held) != 0 {
+		t.Errorf("held authorities = %v, want none", cap.Held)
 	}
 }
