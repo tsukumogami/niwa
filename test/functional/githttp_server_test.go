@@ -47,13 +47,13 @@ func startGitHTTPServer(dir string) (*gitHTTPServer, error) {
 		Path: gitPath,
 		Args: []string{"http-backend"},
 		Dir:  g.root,
-		Env: []string{
+		Env: append([]string{
 			"GIT_PROJECT_ROOT=" + g.root,
 			"GIT_HTTP_EXPORT_ALL=1",
 			"GIT_CONFIG_NOSYSTEM=1",
 			"GIT_CONFIG_GLOBAL=/dev/null",
 			"HOME=" + dir,
-		},
+		}, fixtureGitNoAutoMaintenance...),
 		InheritEnv: []string{"PATH"},
 	}
 	g.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func (g *gitHTTPServer) repoDir(path string) (string, error) {
 		return "", err
 	}
 	cmd := exec.Command("git", "init", "-q", "--bare", dir)
-	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(append(os.Environ(), fixtureGitNoAutoMaintenance...), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git init --bare %s: %v\n%s", dir, err, out)
 	}

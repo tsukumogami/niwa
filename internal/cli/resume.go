@@ -43,8 +43,9 @@ func init() {
 }
 
 var resumeCmd = &cobra.Command{
-	Use:   "resume [--json] <target> [prompt]",
-	Short: "Bring a dispatched worker back in the posture it was dispatched with",
+	Use:         "resume [--json] <target> [prompt]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Bring a dispatched worker back in the posture it was dispatched with",
 	Long: `Resume a worker niwa dispatch launched, from the launch record dispatch
 wrote for it.
 

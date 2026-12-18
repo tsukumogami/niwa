@@ -197,14 +197,26 @@ Exit codes: 0 printed a document, 2 usage or a bad -C.`,
 					return usageError("--input must be a JSON object")
 				}
 			}
-			return runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
-				doc, entry := gateExplain(sessionID, dir, commands, tool, toolInput)
+			diags := make(chan []authority.RoleDiagnostic, 1)
+			err := runGateUnderWatchdog(cmd, gate.LogCallExplain, func() ([]byte, gate.LogEntry, error) {
+				doc, entry, d := gateExplain(sessionID, dir, commands, tool, toolInput)
+				diags <- d
 				b, err := json.Marshal(doc)
 				if err != nil {
 					return nil, entry, err
 				}
 				return append(b, '\n'), entry, nil
 			})
+			// The role diagnostics of the policy the verdicts were
+			// decided on, when the work finished in time.
+			select {
+			case d := <-diags:
+				for _, line := range d {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", line.String())
+				}
+			default:
+			}
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print one "+gate.ExplainSchemaV1+" JSON document (required)")
@@ -476,9 +488,10 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 }
 
 // gateExplain decides each command and the tool call as sessionID would see
-// them, before the ask rule, and returns the explain document and one log
-// entry for the call: its most restrictive verdict.
-func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry) {
+// them, before the ask rule, and returns the explain document, one log
+// entry for the call (its most restrictive verdict) and the role
+// diagnostics of the policy it decided on.
+func gateExplain(sessionID, dir string, commands []string, tool string, input map[string]any) (gate.ExplainDoc, gate.LogEntry, []authority.RoleDiagnostic) {
 	g := newGateContext(dir, sessionID)
 	doc := gate.NewExplainDoc(sessionID)
 	entry := gate.LogEntry{Call: gate.LogCallExplain, Session: sessionID, Instance: g.instanceName(), Tool: tool, Verdict: gate.VerdictNone}
@@ -513,7 +526,11 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 		entry.Operations = append(entry.Operations, k)
 	}
 	slices.Sort(entry.Operations)
-	return doc, entry
+	var diags []authority.RoleDiagnostic
+	if g.auth != nil {
+		diags = g.auth.policy.RoleDiagnostics
+	}
+	return doc, entry, diags
 }
 
 // gateRank orders verdicts so the log keeps the most restrictive.

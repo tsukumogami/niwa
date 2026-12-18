@@ -53,8 +53,9 @@ type createResult struct {
 }
 
 var createCmd = &cobra.Command{
-	Use:   "create [workspace-name]",
-	Short: "Create a new workspace instance",
+	Use:         "create [workspace-name]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Create a new workspace instance",
 	Long: `Create a new workspace instance from a workspace configuration.
 
 Without arguments, discovers .niwa/workspace.toml by walking up from the

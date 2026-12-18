@@ -749,13 +749,13 @@ Feature: niwa reap keeps a deleted session's instance that holds unpushed work
     And no output contains "ghp_"
     And no output contains "r8x2k7m4q9w3e6t1y5u0i2o8p4a6s3"
 
-  # The re-read before removal and the check on the tombstone. The test
-  # build's tombstone-lock hook stage runs its command after the re-read and
-  # before the rename to the tombstone, so a command that writes into the unit
-  # stands in for a writer that arrives in between.
+  # The re-read before removal and the check after the flip to removing. The
+  # test build's tombstone-lock hook stage runs its command after the re-read
+  # and before the flip, so a command that writes into the unit stands in for
+  # a writer that arrives in between.
 
   @critical
-  Scenario: a file written into a repository after the re-read renames the tombstone back and keeps the unit
+  Scenario: a file written into a repository after the re-read restores the marker and keeps the unit
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit
@@ -790,7 +790,7 @@ Feature: niwa reap keeps a deleted session's instance that holds unpushed work
     And a dispatch-origin mapping exists for session "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"
 
   @critical
-  Scenario: a commit made after the re-read that leaves git status clean renames the tombstone back and keeps the unit
+  Scenario: a commit made after the re-read that leaves git status clean restores the marker and keeps the unit
     Given a clean niwa environment
     And a local git server is set up
     And a source repo "myapp" exists with a commit

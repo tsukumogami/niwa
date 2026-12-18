@@ -135,8 +135,8 @@ type Verdict struct {
 	Checks []Check
 	Paths  []PathClass
 	// Repos is every repository the walk found, in path order, each with
-	// what the rule read in it. The re-read before removal and the check on
-	// the tombstone read these same repositories and compare, so the unit
+	// what the rule read in it. The re-read before removal and the check after
+	// the flip read these same repositories and compare, so the unit
 	// is never walked a second time.
 	Repos []RepoRead
 	// Released are the items the repository check let go only because a

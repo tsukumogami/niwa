@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -52,6 +53,10 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 		return nil, true
 	}
 	review := watchReviewNames(root)
+	// The workspace's mode command, when one is configured, answers for
+	// each session's mode in place of niwa's own record; one gate for the
+	// unit, so the configuration is read once and every ask shares a budget.
+	gate := newAnswerGate(userHomeDir(), answerActBudget)
 	var facts []removal.SessionFacts
 	for _, c := range joinSessionCandidates(workspace.CanonicalPath(root), mine, checkedLaunchRecords(root)) {
 		if ctx.Err() != nil {
@@ -61,10 +66,18 @@ func unitSessionFacts(ctx context.Context, root, instancePath, jobsDir string, n
 			continue
 		}
 		act := sessionActivity(c, now)
+		own := sessionModeFact(c.WorkspaceRoot, c)
+		mode := removalMode(own)
+		deleted := sessionDeleted(jobsDir, c)
+		if !deleted {
+			// A deleted session keeps nothing, so its mode isn't asked.
+			m := observe.Marker{SessionID: c.SessionID, DispatchID: c.DispatchID, WorkspaceRoot: c.WorkspaceRoot, Instance: c.InstancePath}
+			mode.Answer = removalModeAnswer(gate.mode(m, nil, func() (clidoc.ModeFact, clidoc.Activity) { return own, act }), now)
+		}
 		facts = append(facts, removal.SessionFacts{
 			ID:                   c.SessionID,
-			Deleted:              sessionDeleted(jobsDir, c),
-			Mode:                 removalMode(sessionModeFact(c.WorkspaceRoot, c)),
+			Deleted:              deleted,
+			Mode:                 mode,
 			Wait:                 removalWait(sessionHold(c.WorkspaceRoot, c.SessionID)),
 			Activity:             removalActivity(act),
 			UnattributedActivity: removalUnattributed(act),

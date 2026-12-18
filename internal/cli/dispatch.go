@@ -263,8 +263,9 @@ var dispatchAttach = func(spec agentplan.LaunchSpec, handle, workdir string) err
 }
 
 var dispatchCmd = &cobra.Command{
-	Use:   "dispatch [prompt]",
-	Short: "Launch a background worker in a fresh ephemeral instance",
+	Use:         "dispatch [prompt]",
+	Annotations: map[string]string{applyPipelineAnnotation: "true"},
+	Short:       "Launch a background worker in a fresh ephemeral instance",
 	Long: `dispatch creates a fresh ephemeral niwa instance, launches a background
 worker rooted inside it, captures the worker's session id, and records an
 ephemeral dispatch-origin mapping so the instance is reclaimed when the session

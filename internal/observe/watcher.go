@@ -740,6 +740,14 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		if verdict.Leave && reason == verdict.Reason {
 			line.Question, line.Command, line.Detail = verdict.Question, verdict.Command, verdict.Detail
 		}
+		if n := verdict.Mode; n != nil {
+			line.Basis, line.Holder = n.Basis, n.Holder
+			// A deferral (own-record) names the mode command, so the line
+			// shows the command handed the session to niwa's own record.
+			if n.Answer == ModeOwnRecord && !verdict.Leave {
+				line.Question, line.Command = QuestionMode, n.Command
+			}
+		}
 	}
 	return append(lines, line)
 }

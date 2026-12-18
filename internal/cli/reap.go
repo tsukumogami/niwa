@@ -173,12 +173,14 @@ fails keeps the instance too. Every claude call runs from an empty directory
 under ~/.niwa.
 
 An instance that passes is checked again right before it goes: reap reads
-its session, its processes and every repository again, renames the
-instance to <root>/.niwa-tombstone-<instance>-<hex>, and repeats the
-process, repository, ref and record checks there. Anything that changed in
-between renames it back and keeps it with "changed during the pass" and
-what changed. A tombstone a reap that was interrupted left behind is renamed
-back by the next reap that finds no other reap holding it.
+its session, its processes and every repository again, marks the instance
+as being removed in its own .niwa/instance.json, and repeats the process,
+repository, ref and record checks. Anything that changed in between puts the
+marker back and keeps the instance with "changed during the pass" and what
+changed. A reap that stops part way leaves a half-removed instance, which
+niwa list shows and the next reap finishes. A tombstone an older niwa's
+interrupted reap left behind is renamed back by the next reap that finds no
+other reap holding it.
 
 The same care applies to a dispatch instance with no mapping at all, which reap
 otherwise reclaims on age: it goes through the same checks, so one holding
@@ -1085,7 +1087,7 @@ func dispatchInstanceAge(instancePath string) (time.Time, bool) {
 
 // reapBackstop selects dispatch-named, unmapped, past-TTL orphan instances
 // under workspaceRoot and takes each through the removal rule, the gate
-// (step reap-backstop), the re-read, the tombstone and the removal, as the
+// (step reap-backstop), the flip, the re-read and the removal, as the
 // pass does after its mapped units, returning the count removed. It is that
 // stage of a pass run on its own, under the pass's deadline. There is no
 // mapping to delete (a backstop target is unmapped by definition). jobsDir

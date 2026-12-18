@@ -50,6 +50,7 @@ func (p hookStubProvider) Resolve(_ context.Context, ref vault.Ref) (secret.Valu
 		"store-secret": hookSecretValue,
 		"other":        hookOtherValue,
 		"multi":        hookMultiValue,
+		"short":        "lease",
 	}[ref.Key]
 	if !ok {
 		return secret.Value{}, vault.VersionToken{}, vault.ErrKeyNotFound

@@ -1152,7 +1152,7 @@ func parseStashes(out []byte) ([]string, error) {
 
 // RepoStatus is the status read of a repository with a work tree: every
 // modified, untracked and git-ignored entry, in its NUL-terminated form. The
-// re-read and the tombstone check repeat it and compare. Like every status,
+// re-read and the check after the flip repeat it and compare. Like every status,
 // it runs the configuration read again first (see repoStatus).
 func (e *Env) RepoStatus(ctx context.Context, gitDir, workTree string, excludesUnset bool) ([]statusEntry, string, error) {
 	return repoStatus(ctx, e, repoDirs{GitDir: gitDir, WorkTree: workTree}, callOpts{excludesUnset: excludesUnset})
@@ -1204,8 +1204,8 @@ type indexEntry struct {
 }
 
 // IndexFlags is the index read of a repository with a work tree: every
-// tracked path with its ls-files -v tag. The re-read and the tombstone check
-// repeat it and compare.
+// tracked path with its ls-files -v tag. The re-read and the check after
+// the flip repeat it and compare.
 func (e *Env) IndexFlags(ctx context.Context, gitDir, workTree string) ([]indexEntry, error) {
 	return listIndex(ctx, e, repoDirs{GitDir: gitDir, WorkTree: workTree}, callOpts{})
 }

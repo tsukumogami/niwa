@@ -446,7 +446,17 @@ keeps the unit for any of these:
   agent <session id>` for an agent's change, and `set by person, unverified`
   for a person's change recorded before niwa placed its caller. The keep is
   reviewed 14 days after the mode was set. A session with no recorded mode (`not-recorded`) isn't
-  kept for its mode.
+  kept for its mode. When the workspace configures a mode command
+  (`[session.answers.mode]`, see the session watcher guide), its answer
+  takes the place of niwa's record in this check: a live lease keeps the
+  unit for an hour after the ask, `no-record` alone keeps nothing, and a
+  command that can't answer keeps the unit with a could-not-check keep that
+  says `can't tell its mode`, names the session and looks again an hour
+  later. An answer of `own-record` leaves niwa's record to decide, a mode
+  a person set by hand stands against any answer whose basis isn't `hand`
+  (one an agent set doesn't), and a
+  mode record niwa can't read still keeps the unit unless the answer has a
+  basis of its own (`hand`, `lease` or `activity`).
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
   set.
@@ -710,13 +720,17 @@ stays until the session is deleted (`claude rm <id>`, or deleting it in Claude
 Code). The reap never removes a Claude session itself. A listing that fails
 keeps the unit too. The reap decides first and removes after. Every check that
 can still keep the unit runs before anything is removed: the reads of each
-worktree inside the instance, `PrepareDestroy`, the tombstone lock, the rename
-to the tombstone, the tombstone re-check, a last read of each worktree's
-repository configuration, and one last listing of Claude Code's sessions. A
-unit any of those keeps is renamed back with nothing removed: no worktree and
-no on-reap run. Only then are the worktrees removed inside the tombstone.
-Then the tombstone is removed, and the on-reap command runs last, once the
-instance is gone.
+worktree inside the instance, `PrepareDestroy` on the instance's own path, a
+last read of each worktree's repository configuration, and one last listing of
+Claude Code's sessions. The pass then flips the instance's marker to removing
+and reads again what it read before: a unit any of those keeps has its marker
+put back to ready with nothing removed: no worktree and no on-reap run. Only
+then are the worktrees removed in place, and each clone and entry moved into
+`.niwa/removing/` and deleted from there. The on-reap command runs last, once
+the instance is gone, then the session record is deleted. A reap that stops
+part way leaves a half-removed instance a later pass or `niwa destroy`
+finishes ([half-made and half-removed
+instances](half-made-and-half-removed.md)).
 
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
@@ -749,12 +763,12 @@ no such check.
 `docs/decisions/DECISION-jobdir-vet-system-binary-links-2026-12-03.md` records
 the system-binary shims.
 
-**The worktrees inside the instance.** Before the rename, the reap reads each
+**The worktrees inside the instance.** Before the flip, the reap reads each
 linked worktree niwa's walk found inside the instance: its repository's
 configuration is read again, its HEAD and refs must match what the re-read
-saw, and its `git status` must report nothing. On the tombstone it reads each
-one again by its new paths, and any difference keeps the unit. The removal
-comes after every check, inside the tombstone. It opens one directory at a
+saw, and its `git status` must report nothing. After the flip it reads each
+one again, and any difference keeps the unit. The removal comes after every
+check, in place. It opens one directory at a
 time relative to the one before it, never follows a link and runs no git, so
 a directory swapped for a link mid-removal stops it with "changed during the
 pass" and the path named, and nothing the link points to is touched. A locked
@@ -868,10 +882,10 @@ Bash gets past it.
   holds its worktree records, which the worktree sweep reads to decide a
   session has ended, and its `.niwa/dispatch-retain` hold marker. The
   removal rule still keeps an instance that holds work found nowhere else.
-- **The root's `.niwa-tombstone-*` entries.** A pass renames an instance to
-  `<root>/.niwa-tombstone-<instance>-<8 hex>`, checks it again there and only
-  then deletes it. A later pass recovers a tombstone an interrupted pass left.
-  An agent that can create or swap one controls what that recovery finds.
+- **The root's `.niwa-tombstone-*` entries.** A pass no longer renames an
+  instance to one, but a later pass still recovers a tombstone an older niwa's
+  interrupted pass left. An agent that can create or swap one controls what
+  that recovery finds.
 - **The workspace root's `.niwa-launch/session-state/`.** It holds one state
   file per dispatched session: its mode and the ledger of turns niwa itself
   put into its transcript ([The session-state
@@ -1318,7 +1332,7 @@ The record is a `niwa.pid/v1` document:
 working: a live session keeps its unit whatever else runs. Once the session
 is stopped or deleted, the liveness check leaves out each live process whose
 pid and start time match a record, and every other process in the instance
-still keeps the unit. The re-read before removal and the tombstone re-check
+still keeps the unit. The re-read before removal and the check after the flip
 take fresh process listings and apply the same records, so a registered
 helper doesn't block either and an unregistered process that appears late
 still keeps the unit. A record counts only when:
@@ -1628,8 +1642,8 @@ idle-grace reclaim, and the reaps `niwa dispatch`, `niwa create` and
 `niwa watch` run), the backstop (`reap-backstop`) and the worktree sweep
 (`worktree-sweep`). In a reap pass it runs after niwa's own checks (the
 ephemeral marker, the liveness rule and the removal rule) and before the
-re-read, the worktree reads, the rename and the tombstone check, and before
-anything is removed: the worktrees, the tombstone and
+re-read, the worktree reads, the flip and the check after it, and before
+anything is removed: the worktrees, the instance and
 the on-reap command. In
 the worktree sweep it runs after the unchanged check, right before the
 worktree is removed. `niwa destroy` asks it
@@ -2666,7 +2680,7 @@ root, and the root config installs again.
   decode, is never gone.
 - `niwa reap` doesn't remove through `niwa destroy --force`: each unit goes
   through the removal rule (`removal.Evaluate`), the pre-removal command when
-  one is declared, a re-read and a tombstone before it is deleted. The
+  one is declared, a re-read and a flip to removing before it is deleted. The
   mapped sweep takes only instances a mapping marks `ephemeral: true` whose
   session is gone, and the backstop only unmapped instances with a dispatch
   name past the TTL. A developer's normal instance has no such mapping and

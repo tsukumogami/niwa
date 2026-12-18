@@ -597,7 +597,7 @@ func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 
 	ctx, cancel := context.WithTimeout(ctx, passDeadline)
 	defer cancel()
-	return removal.EvaluateHand(ctx, unit, policy)
+	return withStagedRemains(removal.EvaluateHand(ctx, unit, policy), instanceDir)
 }
 
 // handReleased is every item a release let go for a hand removal, each once:

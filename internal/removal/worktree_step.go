@@ -25,17 +25,6 @@ type Worktree struct {
 	base string
 }
 
-// Moved is the worktree with its work tree and admin directory moved from
-// under from (the instance's path) to under to, as a rename of the instance
-// from from to to moves them, whichever form of the instance's path the walk
-// used. Rel stays as it is.
-func (w Worktree) Moved(from, to string) Worktree {
-	w.WorkTree = rebase(rebase(w.WorkTree, w.base, to), from, to)
-	w.AdminDir = rebase(rebase(w.AdminDir, w.base, to), from, to)
-	w.base = to
-	return w
-}
-
 // Worktree returns the repository as a linked worktree inside the instance,
 // and false for any other repository: a clone, one in the job directory, or
 // an admin directory whose working tree is gone.
