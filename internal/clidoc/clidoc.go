@@ -196,7 +196,6 @@ type Review struct {
 	HasDraft      bool   `json:"has_draft"`
 	Need          string `json:"need"`
 	NeedReason    string `json:"need_reason,omitempty"`
-	KotoSession   string `json:"koto_session,omitempty"`
 }
 
 // ValidDispatchRole reports whether r is a role niwa dispatch --dispatch-role

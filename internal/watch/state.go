@@ -468,20 +468,25 @@ const (
 	// why.
 	NeedUnavailable = "unavailable"
 	// NeedReasonKotoVersion: the installed koto is missing or older than
-	// KotoReviewNeedMinVersion, or refused the call a need makes.
+	// KotoReviewNeedMinVersion, so niwa makes no koto call for the review.
 	NeedReasonKotoVersion = "koto-version"
 	// NeedReasonNoSessionID: the review's session id wasn't captured, so
 	// there is no session to raise a need for.
 	NeedReasonNoSessionID = "no-session-id"
 )
 
-// RecordSessionRole is rec's session role. A review record written before
-// the field existed reads SessionRolePRReviewer: every review is one.
+// RecordSessionRole is rec's session role, the word niwa sessions lists the
+// review under. A review record written before the field existed reads
+// SessionRolePRReviewer: every review is one. So does a record holding a word
+// this niwa doesn't know, since the record is a file on disk and its row must
+// still carry one of the documented roles.
 func RecordSessionRole(rec StagedRecord) string {
-	if rec.SessionRole != "" {
+	switch rec.SessionRole {
+	case SessionRolePRReviewer:
 		return rec.SessionRole
+	default:
+		return SessionRolePRReviewer
 	}
-	return SessionRolePRReviewer
 }
 
 // RecordDraftedCommit is the head rec's last finished turn reviewed. A record

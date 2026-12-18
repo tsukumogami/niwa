@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+// TestRecordSessionRoleKeepsTheDocumentedWord: a record's role reads as it is
+// written when it is pr-reviewer, and a role word this niwa doesn't know,
+// written into the file by hand, reads pr-reviewer rather than reaching the
+// listing.
+func TestRecordSessionRoleKeepsTheDocumentedWord(t *testing.T) {
+	for _, stored := range []string{"", SessionRolePRReviewer, "director", "pr-reviewer\x1b[31m"} {
+		if got := RecordSessionRole(StagedRecord{SessionRole: stored}); got != SessionRolePRReviewer {
+			t.Errorf("role %q reads %q, want %q", stored, got, SessionRolePRReviewer)
+		}
+	}
+}
+
 // TestOldShapeRecordReadsDefaults: a staged review written before the review
 // facts existed still loads, and reads the role, commits, mode and need an
 // older record stands for.

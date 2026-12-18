@@ -156,6 +156,10 @@ func (p *reviewFactsPass) apply(rec watch.StagedRecord, head string) watch.Stage
 		}
 		return idle
 	}
+	// An empty drafted commit is a record from before review facts that no
+	// continuation has delivered on: it already reads its dispatched head, so
+	// there is nothing to move. A delivery pins it first (stampDelivery), and
+	// from then on the resumed turn's draft moves it here.
 	if rec.DraftedCommit != "" && rec.DraftedCommit != rec.DispatchedSHA && draft.Present && draftAfterDelivery(draft, rec.DeliveredAt) && isIdle() {
 		rec.DraftedCommit = rec.DispatchedSHA
 	}
@@ -244,7 +248,7 @@ func reviewSessionRow(root string, rec watch.StagedRecord, now time.Time) sessio
 	row := sessionListRow{
 		Exists:       sessionExistsUnknown,
 		DispatchRole: clidoc.DispatchRoleNone,
-		SessionRole:  clidoc.SessionRolePRReviewer,
+		SessionRole:  watch.RecordSessionRole(rec),
 	}
 	if workspace.ValidSessionID(rec.SessionID) {
 		row.Session.SessionID = rec.SessionID

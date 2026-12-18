@@ -1162,19 +1162,13 @@ func polledRequests(prs []github.PRRef) map[string]github.PRRef {
 }
 
 // recordAncestry resolves the ancestry of a staged record's dispatched SHA against
-// its PR's current head, on the trusted GitHub API. An identical head short-circuits
-// to Ancestor without a compare call. Any API error yields AncestryUnknown -- an
-// inconclusive result the freshness predicate treats conservatively (keeps the
-// review) rather than a fatal error, so a transient hiccup never discards a valid
-// staged review nor aborts the pass.
-func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) github.Ancestry {
-	ancestry, _ := recordAncestryHead(ctx, client, rec)
-	return ancestry
-}
-
-// recordAncestryHead is recordAncestry that also returns the head it read,
-// "" when it read none.
-func recordAncestryHead(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) (github.Ancestry, string) {
+// its PR's current head, on the trusted GitHub API, and returns the head it read
+// ("" when it read none), which the pass records as the review's head commit. An
+// identical head short-circuits to Ancestor without a compare call. Any API error
+// yields AncestryUnknown -- an inconclusive result the freshness predicate treats
+// conservatively (keeps the review) rather than a fatal error, so a transient
+// hiccup never discards a valid staged review nor aborts the pass.
+func recordAncestry(ctx context.Context, client prFreshnessClient, rec watch.StagedRecord) (github.Ancestry, string) {
 	head, err := client.GetPullHead(ctx, rec.Owner, rec.Repo, rec.Number)
 	if err != nil {
 		return github.AncestryUnknown, ""
@@ -1207,7 +1201,7 @@ func evalRecordFreshnessHead(ctx context.Context, client prFreshnessClient, requ
 	stillRequested := requested[id]
 	ancestry := github.AncestryUnknown
 	if stillRequested {
-		ancestry, head = recordAncestryHead(ctx, client, rec)
+		ancestry, head = recordAncestry(ctx, client, rec)
 	}
 	ok, reason = watch.Freshness(rec, stillRequested, ancestry)
 	return ok, reason, head
