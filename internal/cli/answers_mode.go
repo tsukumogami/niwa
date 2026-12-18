@@ -232,10 +232,17 @@ func notAfter(at, now time.Time) time.Time {
 	return at.UTC()
 }
 
-// handSetFact reports whether niwa's own mode record was set by hand: a
-// person or an agent changed it after launch (origin hand in the request).
+// handSetFact reports whether niwa's own mode record was set by a person's
+// hand after launch (niwa mode set, set_by person), the only record a
+// command answer can't override. A set an agent made, by its setter or its
+// attribution, isn't protected; a person's set with no attribution
+// (unverified) is, the safer choice. The removal rule applies the same
+// rule (removal.handSet).
 func handSetFact(f clidoc.ModeFact) bool {
-	return !f.Unreadable && f.Value != "" && (f.SetBy == clidoc.ModeSetByPerson || f.SetBy == clidoc.ModeSetByAgent)
+	if f.Unreadable || f.Value == "" || f.SetBy != clidoc.ModeSetByPerson {
+		return false
+	}
+	return f.Attribution == nil || f.Attribution.Kind != attribution.Agent
 }
 
 // modeOwnFacts reads niwa's own mode fact and activity for m's session as of

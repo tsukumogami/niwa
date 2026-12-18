@@ -176,7 +176,7 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 // mode check (see answerKeep), and niwa's record isn't read for it, with
 // three exceptions. An own-record answer defers: niwa's own record decides,
 // as with no command. A record set by hand stands against any answer whose
-// basis isn't hand. And a record niwa can't read still keeps unless the
+// basis isn't hand, when a person set it (handSet). And a record niwa can't read still keeps unless the
 // answer has a real basis (hand, lease or activity).
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
@@ -325,10 +325,17 @@ func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time
 	return c
 }
 
-// handSet reports whether niwa's own mode record was set by hand (origin
-// hand): by a person or an agent with niwa mode set, not by dispatch.
+// handSet reports whether niwa's own mode record was set by a person's hand
+// (niwa mode set, set_by person), the only record a command answer can't
+// override. A set an agent made, by its setter or by its attribution, isn't
+// protected: an agent that switches itself to auto still reads interactive
+// while the command's backend says someone's there. A person's set with no
+// attribution (unverified) keeps the protection, the safer choice.
 func handSet(m SessionMode) bool {
-	return !m.Unreadable && m.Value != "" && (m.SetBy == modeSetByPerson || m.SetBy == modeSetByAgent)
+	if m.Unreadable || m.Value == "" || m.SetBy != modeSetByPerson {
+		return false
+	}
+	return m.Attribution == nil || m.Attribution.Kind != attribution.Agent
 }
 
 // realBasis reports whether a is an answer with a basis of its own: a hand

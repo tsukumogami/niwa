@@ -379,7 +379,7 @@ func TestModeAnswerFinalSayNeverOverridesAHandSetRecord(t *testing.T) {
 	// The other direction: a hand-set auto stands against an interactive
 	// answer whose basis isn't hand.
 	f.facts.Mode.Value = observe.ModeAuto
-	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByAgent, SetAt: "2020-01-01T00:00:00Z"})
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: "2020-01-01T00:00:00Z"})
 	f.setWord(t, "mode", "interactive")
 	f.setExtra(t, "mode", `,"basis":"no-record"`)
 	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=interactive leave-standing=go]", "mode_source": "niwa"})
@@ -476,4 +476,20 @@ func TestActModeRefusesWhenTheModeTurnedAutoLater(t *testing.T) {
 	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyModeChanged) || hr.Question != observe.QuestionMode || hr.Command != cmd {
 		t.Fatalf("refusal %+v (%v)", hr, err)
 	}
+}
+
+// Under final_say a mode an agent set gets no protection from the answer:
+// an agent-set auto with the command answering interactive, basis activity,
+// reads interactive and leaves the dialog standing, with mode_source
+// workspace.
+func TestModeAnswerFinalSayOverridesAnAgentSetRecord(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd)+answersTable("leave_standing", cmd))
+	f.setWord(t, "leave-standing", "go")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByAgent, SetAt: "2020-01-01T00:00:00Z",
+		Attribution: &attribution.Attribution{Kind: attribution.Agent, Session: "0b000000-0000-4000-8000-00000000000b", Evidence: "agent ancestor"}})
+	f.setWord(t, "mode", "interactive")
+	f.setExtra(t, "mode", `,"basis":"activity"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=interactive]", "basis": "activity", "mode_source": "workspace"})
 }

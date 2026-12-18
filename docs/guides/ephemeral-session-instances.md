@@ -453,7 +453,8 @@ keeps the unit for any of these:
   command that can't answer keeps the unit with a could-not-check keep that
   says `can't tell its mode`, names the session and looks again an hour
   later. An answer of `own-record` leaves niwa's record to decide, a mode
-  set by hand stands against any answer whose basis isn't `hand`, and a
+  a person set by hand stands against any answer whose basis isn't `hand`
+  (one an agent set doesn't), and a
   mode record niwa can't read still keeps the unit unless the answer has a
   basis of its own (`hand`, `lease` or `activity`).
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
