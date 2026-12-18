@@ -71,7 +71,7 @@ func TestCleanupRefusesASiblingManagersWorker(t *testing.T) {
 // cleanupWayOutRunners is who the unpushed-work refusal names as running
 // --discard-unpushed: a manager decides what happens to its own workers'
 // unpushed work, and a person may decide for any session.
-const cleanupWayOutRunners = "the session that dispatched it, or a person"
+const cleanupWayOutRunners = "a session above it in its dispatch lineage, or a person from a terminal outside any agent session, runs"
 
 // The manager that dispatched a worker may discard the worker's unpushed
 // work, as the refusal says: --discard-unpushed from that manager removes

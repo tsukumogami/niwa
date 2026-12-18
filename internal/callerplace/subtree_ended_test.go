@@ -150,3 +150,58 @@ func TestSubtreeLeavesAPreParentRecordWorkerOut(t *testing.T) {
 		t.Error("a worker with no recorded dispatcher reads as having one")
 	}
 }
+
+// TestSubtreeThroughAnEndedRecordWorker: a worker a keyless manager
+// dispatched is linked to it by its launch record. Once that worker ends,
+// its mapping is gone but its lineage entry and launch record stay, so the
+// sessions it dispatched stay in the manager's subtree.
+func TestSubtreeThroughAnEndedRecordWorker(t *testing.T) {
+	root := t.TempDir()
+	byRecord := EvidenceSessionRecordPrefix + "4242"
+	manager := sessionOf("manager")
+	addSession(t, root, "manager", manager, "", "")
+	worker := addRecordWorker(t, root, "worker", linksource.None, "", "manager", byRecord)
+	addSession(t, root, "child", sessionOf("child"), "worker", linksource.Observed)
+	endSession(t, root, worker)
+
+	links, err := ReadLinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := sorted(manager, sessionOf("child")); !reflect.DeepEqual(keys(links.Subtree(manager)), want) {
+		t.Errorf("manager's subtree = %v, want %v", keys(links.Subtree(manager)), want)
+	}
+}
+
+// TestSubtreeRecordLinkBesideAMappedLink: a keyless manager that dispatched
+// from the workspace root under a niwa that recorded the link from its own
+// session's mapping left the worker's entry naming the manager's dispatch as
+// mapped, which isn't followed, beside a launch record that placed the
+// manager by its Claude Code session record. The record's link names the
+// same dispatch the entry does, so the entry names no other parent and the
+// record's link is followed: the manager reaches its own direct worker. A
+// mapped link naming another dispatch still gives no link.
+func TestSubtreeRecordLinkBesideAMappedLink(t *testing.T) {
+	root := t.TempDir()
+	byRecord := EvidenceSessionRecordPrefix + "4242"
+	manager := sessionOf("manager")
+	addSession(t, root, "manager", manager, "", "")
+	addSession(t, root, "other", sessionOf("other"), "", "")
+	worker := addRecordWorker(t, root, "worker", linksource.Mapped, "manager", "manager", byRecord)
+	elsewhere := addRecordWorker(t, root, "elsewhere", linksource.Mapped, "other", "manager", byRecord)
+
+	links, err := ReadLinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := links.Subtree(manager)
+	if !got[worker] {
+		t.Errorf("manager's subtree %v leaves out its own worker", keys(got))
+	}
+	if got[elsewhere] {
+		t.Error("a record link is followed beside a mapped link naming another dispatch")
+	}
+	if !links.HasDispatcher(worker) {
+		t.Error("the worker reads as having no dispatcher")
+	}
+}
