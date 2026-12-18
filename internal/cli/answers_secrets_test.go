@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,5 +105,76 @@ printf '{"schema":"niwa.session.answer/v1","question":"leave-standing","session_
 	h := f.state(t).AnswerHold
 	if h == nil || h.Reason != "held with ***" {
 		t.Fatalf("kept hold %+v, want the value redacted", h)
+	}
+}
+
+// assertNoSecretText fails when the first six bytes of a secret value, enough
+// to show its front survived a cut, reached the decision record or
+// the session's kept state.
+func (f *answerFixture) assertNoSecretText(t *testing.T) {
+	t.Helper()
+	kept, err := json.Marshal(f.state(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{"the kept state": string(kept)}
+	files, _ := filepath.Glob(filepath.Join(hostdir.ObserverRecordDir(f.home), "*.jsonl"))
+	for _, p := range files {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts["the observer's record"] += string(data)
+	}
+	for where, text := range texts {
+		for _, v := range []string{hookAccessValue, hookSecretValue} {
+			if strings.Contains(text, v[:6]) {
+				t.Errorf("the front of a secret value reached %s:\n%s", where, text)
+			}
+		}
+	}
+}
+
+// An answer word that isn't one the question takes is quoted, cut to 40
+// bytes, in the unreadable line. A secret value in it is redacted before
+// it's cut, so not even the value's front survives the cut.
+func TestAnswerSecretRedactedBeforeAnUnknownWordIsCut(t *testing.T) {
+	useHookStubVault(t)
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "secret.sh", `req=$(cat)
+call=$(printf '%s' "$req" | sed -n 's/.*"call_id":"\([^"]*\)".*/\1/p')
+printf '{"schema":"niwa.session.answer/v1","question":"leave-standing","session_id":"%s","call_id":"%s","answer":"%s"}\n' "$NIWA_SESSION_ID" "$call" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$STORE_ACCESS_KEY"
+`)
+	f.writeConfig(t, answersTable("leave_standing", cmd, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
+	line := f.pass(t)
+	wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "answer-unreadable", "question": "leave-standing"})
+	if d, _ := line["detail"].(string); !strings.Contains(d, "aaa***") {
+		t.Errorf("detail %q, want the value redacted before the cut", d)
+	}
+	f.assertNoSecretText(t)
+}
+
+// A mode answer's basis and holder are shown on the decision line and kept
+// as given, so one that holds a secret value is refused as unreadable, and
+// the value reaches neither the line nor the kept state.
+func TestModeAnswerBasisOrHolderHoldingASecretIsUnreadable(t *testing.T) {
+	for _, field := range []string{"basis", "holder"} {
+		t.Run(field, func(t *testing.T) {
+			useHookStubVault(t)
+			f := newAnswerFixture(t, "")
+			cmd := f.script(t, "mode.sh", modeAnswerScript(`"answer":"interactive","`+field+`":"'"$STORE_ACCESS_KEY"'"`))
+			f.writeConfig(t, answersTable("mode", cmd, `secrets = ["STORE_ACCESS_KEY"]`)+answerSecretDecls)
+			line := f.pass(t)
+			wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "answer-unreadable", "question": "mode", "command": cmd}, "basis", "holder")
+			if d, _ := line["detail"].(string); !strings.Contains(d, "holds a secret value") {
+				t.Errorf("detail %q", d)
+			}
+			for _, k := range []string{"basis", "holder"} {
+				if _, ok := line[k]; ok {
+					t.Errorf("the line carries %s: %v", k, line)
+				}
+			}
+			f.assertNoSecretText(t)
+		})
 	}
 }

@@ -439,10 +439,10 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 		}
 		return fail(observe.WhyAnswerFailed, fmt.Sprintf("exited with status %d", exitErr.ExitCode()))
 	default:
-		return fail(observe.WhyAnswerFailed, "could not start: "+scrubGateText(r.Err.Error(), maxAnswerReason))
+		return fail(observe.WhyAnswerFailed, "could not start: "+scrubGateText(redactWith(redact, r.Err.Error()), maxAnswerReason))
 	}
 
-	a, why := readAnswer(stdout, question, m.SessionID, callID)
+	a, why := readAnswer(stdout, question, m.SessionID, callID, redact)
 	if why != "" {
 		return fail(observe.WhyAnswerUnreadable, why)
 	}
@@ -465,8 +465,12 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 // readAnswer reads one answer from out, checked against the request: one JSON
 // object of the answer kind that echoes the question, the session and the
 // call, with a word the question takes, and a reason with leave. why says
-// what couldn't be read, "" when nothing.
-func readAnswer(out *capBuffer, question, sessionID, callID string) (answerDoc, string) {
+// what couldn't be read, "" when nothing. redact (nil when the command has no
+// secrets) is applied to any of the answer's own text why quotes, before it's
+// cut and quoted, so no part of a secret value reaches why; a mode answer's
+// basis or holder that holds a secret value is refused as unreadable, since
+// both are shown and kept as given.
+func readAnswer(out *capBuffer, question, sessionID, callID string, redact func(string) string) (answerDoc, string) {
 	if out.over {
 		return answerDoc{}, "the answer is over 64 KiB"
 	}
@@ -495,13 +499,16 @@ func readAnswer(out *capBuffer, question, sessionID, callID string) (answerDoc, 
 	case question != observe.QuestionOwner && (a.CallID == nil || *a.CallID != callID):
 		return answerDoc{}, "the answer doesn't echo the call id"
 	case !slices.Contains(answerWords[question], a.Answer):
-		return answerDoc{}, fmt.Sprintf("%q is not an answer %s takes", scrubGateText(a.Answer, 40), question)
+		return answerDoc{}, fmt.Sprintf("%q is not an answer %s takes", scrubGateText(redactWith(redact, a.Answer), 40), question)
 	case a.Answer == answerLeave && strings.TrimSpace(a.Reason) == "":
 		return answerDoc{}, "a leave answer gives no reason"
 	}
 	if question == observe.QuestionMode {
 		if !modeLabel(a.Basis) || !modeLabel(a.Holder) {
 			return answerDoc{}, "a mode answer's basis or holder is given but isn't 1 to 64 characters from A-Z a-z 0-9 . _ : -"
+		}
+		if holdsSecret(redact, a.Basis) || holdsSecret(redact, a.Holder) {
+			return answerDoc{}, "a mode answer's basis or holder holds a secret value"
 		}
 	}
 	if question == observe.QuestionOwner {
@@ -755,4 +762,18 @@ func (a *observerAnswers) newGate() *answerGate {
 		g.warn = func(line string) { fmt.Fprintln(log, line) }
 	}
 	return g
+}
+
+// redactWith is s with redact applied, or s when there's nothing to redact.
+func redactWith(redact func(string) string, s string) string {
+	if redact == nil {
+		return s
+	}
+	return redact(s)
+}
+
+// holdsSecret reports whether the optional field s holds a value redact
+// replaces.
+func holdsSecret(redact func(string) string, s *string) bool {
+	return redact != nil && s != nil && redact(*s) != *s
 }
