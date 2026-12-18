@@ -32,7 +32,7 @@ func bindRootItem(in Input) *item {
 			return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
 		}
 	}
-	if BindRootWord(in.Text) || bindRootSpliced(in.Text) {
+	if BindRootWord(in.Text) || bindRootSpliced(in.Text) || bindRootUnreadText(in) {
 		return &item{sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
 	}
 	for i := range in.Commands {
@@ -112,6 +112,31 @@ func bindRootSpliced(text string) bool {
 		}
 		if lw == "authority" {
 			authority = true
+		}
+	}
+	return false
+}
+
+// bindRootUnreadText holds when the line as written has the word authority
+// (case folded) and a shell runs text the classifier couldn't read, such as
+// printf output with a format directive (printf 'niwa authority b%s'
+// ind-root | sh). That text could finish bind-root however the line splits
+// it, and no prefix check can see every split. The cost: a line that pipes
+// formatted text naming authority into a shell is denied too.
+func bindRootUnreadText(in Input) bool {
+	authority := false
+	for _, w := range bindRootTokens(in.Text) {
+		if strings.EqualFold(w, "authority") {
+			authority = true
+			break
+		}
+	}
+	if !authority {
+		return false
+	}
+	for _, op := range in.Operations {
+		if !op.Resolved() && op.Reason == shellops.ReasonNonLiteralText {
+			return true
 		}
 	}
 	return false

@@ -770,8 +770,9 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			// The bind-root deny reads no policy, so a table that can't
 			// load still gives it, with its own rule, rather than a failure
 			// a shim may read as its own verdict.
-			if gate.BindRootDenied(in) {
-				return gateRoute{in: gate.Input{Instance: in.Instance, Commands: in.Commands, Text: in.Text}}
+			bindRoot := gate.Input{Instance: in.Instance, Commands: in.Commands, Text: in.Text, Operations: res.Operations}
+			if gate.BindRootDenied(bindRoot) {
+				return gateRoute{in: bindRoot}
 			}
 			// The two commands a session needs to learn why it is
 			// blocked get through: they change nothing, and refusing them
