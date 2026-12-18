@@ -267,6 +267,18 @@ func TestGateExplainHelpForms(t *testing.T) {
 		"niwa apply --instance --help",
 		"niwa apply -- --help",
 		"niwa watch schedule install --dry-run=false",
+		// pflag keeps a flag's last value, so a later --help=false or
+		// --dry-run=false turns the help or the dry run off and the
+		// command runs. Any value form or repeat of the flag is refused.
+		"niwa apply --help --help=false",
+		"niwa apply -h --help=false",
+		"niwa apply -h=true",
+		"niwa apply --help --help",
+		"niwa apply -h --help",
+		"niwa watch schedule install --dry-run --dry-run=false",
+		"niwa watch schedule install --dry-run=false --dry-run",
+		"niwa watch schedule install --dry-run=true",
+		"niwa watch schedule install --dry-run --dry-run",
 		"claude plugin --help",
 		"claude -h",
 		"claude --model x --help",
