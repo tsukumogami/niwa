@@ -278,15 +278,172 @@ func TestApplyPipelineAnnotations(t *testing.T) {
 		}
 	}
 	walk(rootCmd)
-	for _, name := range []string{"apply", "create", "init", "reset"} {
-		if !annotated["niwa "+name] {
-			t.Errorf("niwa %s reaches the apply pipeline but lacks the %s annotation", name, applyPipelineAnnotation)
+	for _, path := range pipelineCommandPaths {
+		if !annotated[path] {
+			t.Errorf("%s reaches the apply pipeline but lacks the %s annotation", path, applyPipelineAnnotation)
 		}
 	}
 	got := applyPipelineCommandNames()
-	for _, name := range []string{"apply", "create", "init", "reset"} {
+	for _, path := range pipelineCommandPaths {
+		name := path[strings.LastIndex(path, " ")+1:]
 		if !slices.Contains(got, name) {
 			t.Errorf("applyPipelineCommandNames() = %q, missing %s", got, name)
+		}
+	}
+	// The config package's own list, which a loader outside the cli uses,
+	// names every annotated command, so it can't drift from the tree.
+	defaults := config.DefaultApplyPipelineCommands()
+	for _, name := range got {
+		if !slices.Contains(defaults, name) {
+			t.Errorf("config.DefaultApplyPipelineCommands() = %q, missing annotated command %s", defaults, name)
+		}
+	}
+}
+
+// pipelineCommandPaths are the commands TestApplyPipelineReachersAreAnnotated
+// finds reaching the apply pipeline today.
+var pipelineCommandPaths = []string{
+	"niwa apply", "niwa create", "niwa init", "niwa reset", "niwa dispatch", "niwa watch",
+	"niwa instance from-hook", "niwa resume", "niwa workspace make", "niwa workspace retry",
+}
+
+// pipelineBase holds a base role naming each command that reaches the apply
+// pipeline besides apply, create, init and reset, and puts one of them on
+// role_liftable; pipelineOverlay names it from an overlay role.
+const pipelineBase = `
+[gate.commands]
+ask = ["niwa"]
+role_liftable = ["niwa dispatch hi"]
+
+[authority.roles.keeper]
+authorities = []
+commands = [
+  "niwa dispatch hi",
+  "niwa workspace make x y",
+  "niwa workspace retry a b",
+  "niwa instance from-hook",
+  "niwa watch",
+  "niwa resume x",
+  "niwa list",
+]
+`
+
+const pipelineOverlay = `
+[authority.roles.outer]
+authorities = []
+commands = ["niwa dispatch hi"]
+`
+
+// Every niwa command that reaches the apply pipeline is refused in a role,
+// from the base or through role_liftable, and never lifts.
+func TestRoleEntriesReachingThePipelineAreDropped(t *testing.T) {
+	setupPolicyWorkspace(t, policyFixture{workspace: pipelineBase, overlay: pipelineOverlay})
+	stdout, stderr, err := runPolicy(t, true)
+	if code := exitCode(t, err); code != 0 {
+		t.Fatalf("exit %d: %v\n%s", code, err, stderr)
+	}
+	var doc policyDiagDoc
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, stdout)
+	}
+	var got []string
+	for _, d := range doc.RoleDiagnostics {
+		got = append(got, strings.Join([]string{d.Severity, d.Layer, d.Role, d.Command, d.Reason}, "/"))
+	}
+	want := []string{
+		"error/base//niwa dispatch hi/apply-pipeline",
+		"error/base/keeper/niwa dispatch hi/apply-pipeline",
+		"error/base/keeper/niwa workspace make x y/apply-pipeline",
+		"error/base/keeper/niwa workspace retry a b/apply-pipeline",
+		"error/base/keeper/niwa instance from-hook/apply-pipeline",
+		"error/base/keeper/niwa watch/apply-pipeline",
+		"error/base/keeper/niwa resume x/apply-pipeline",
+		"warning/overlay/outer/niwa dispatch hi/not-liftable",
+	}
+	for _, w := range want {
+		if n := countOf(got, w); n != 1 {
+			t.Errorf("role_diagnostics carry %s %d times, want once; got %q", w, n, got)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("role_diagnostics = %q, want %d entries", got, len(want))
+	}
+
+	gateTestEnv(t)
+	w, inst := roleWorkspace(t, pipelineBase, "keeper", "outer")
+	writeAuthorityOverlay(t, w.root, pipelineOverlay)
+	refused := []string{
+		"niwa dispatch hi", "niwa workspace make x y", "niwa workspace retry a b",
+		"niwa instance from-hook", "niwa watch", "niwa resume x",
+	}
+	for i, r := range explainResults(t, inst, showSessionA, refused...) {
+		if strings.HasPrefix(r.Rule, "role:") || r.Verdict == gate.VerdictNone {
+			t.Errorf("%s = %+v, want the verdict with no role", refused[i], r)
+		}
+	}
+	if r := explainResults(t, inst, showSessionA, "niwa list")[0]; r.Rule != "role:keeper" {
+		t.Errorf("niwa list = %+v, want lifted by role:keeper", r)
+	}
+}
+
+// An overlay role of the wrong type is dropped with a wrong-type warning;
+// the policy still loads and the base roles and the overlay's good role
+// still work.
+func TestOverlayRoleOfTheWrongTypeIsDropped(t *testing.T) {
+	overlay := `
+[authority.roles.broken]
+authorities = []
+commands = 5
+
+[authority.roles.good]
+authorities = []
+commands = ["claude mcp list"]
+`
+	setupPolicyWorkspace(t, policyFixture{workspace: diagBase, overlay: overlay})
+	stdout, stderr, err := runPolicy(t, true)
+	if code := exitCode(t, err); code != 0 {
+		t.Fatalf("exit %d: %v\n%s", code, err, stderr)
+	}
+	var doc policyDiagDoc
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, stdout)
+	}
+	wrong := 0
+	for _, d := range doc.RoleDiagnostics {
+		if d.Reason == "wrong-type" {
+			wrong++
+			if d.Severity != "warning" || d.Layer != "overlay" || d.Role != "broken" {
+				t.Errorf("wrong-type diagnostic = %+v", d)
+			}
+		}
+	}
+	if wrong != 1 {
+		t.Errorf("wrong-type diagnostics = %d, want 1: %+v", wrong, doc.RoleDiagnostics)
+	}
+	roles := map[string][][]string{}
+	for _, r := range doc.Roles {
+		roles[r.Name] = r.Commands
+	}
+	if _, ok := roles["broken"]; ok {
+		t.Errorf("the broken overlay role was kept: %v", roles)
+	}
+	if c := roles["good"]; len(c) != 1 || strings.Join(c[0], " ") != "claude mcp list" {
+		t.Errorf("good commands = %q", c)
+	}
+	if c := roles["upkeep"]; len(c) != 2 {
+		t.Errorf("upkeep commands = %q, want the base role's two", c)
+	}
+	if !strings.Contains(stderr, `overlay role broken ignored (warning: wrong-type)`) {
+		t.Errorf("stderr lacks the wrong-type line:\n%s", stderr)
+	}
+
+	gateTestEnv(t)
+	w, inst := roleWorkspace(t, diagBase, "upkeep", "good")
+	writeAuthorityOverlay(t, w.root, overlay)
+	lifted := explainResults(t, inst, showSessionA, "claude plugin list", "claude mcp list")
+	for i, want := range []string{"role:upkeep", "role:good"} {
+		if lifted[i].Rule != want {
+			t.Errorf("lift %d = %+v, want %s", i, lifted[i], want)
 		}
 	}
 }
