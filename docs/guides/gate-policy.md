@@ -174,21 +174,24 @@ under `claude` is still asked:
 | `X=1 claude plugin list` | `ask` | an environment assignment on the command |
 | `env claude plugin list`, `sh -c 'claude plugin list'` | `ask` | a wrapper or shell text decides what runs |
 | `claude plugin $X`, `claude plugin l*` | `ask` | a word known only at run time |
-| `cd /tmp && claude plugin list` | `ask` | the line changes what a bare name runs before it |
+| `cd /tmp && claude plugin list`, `true; claude plugin list` | `ask` | something runs before the command |
 
-A role entry matches only the whole command line it names. It never matches
-through a word the shell expands, a word `xargs` adds, an alias, a shell
-function, or a line that sets `PATH`, runs `hash`, `source` or `.`, or changes
-directory before the command. Any statement that mentions `PATH` or `path`
-anywhere, in a word, an arithmetic expression, a parameter expansion or a
-subscript, counts as setting it, and so does a loop whose body mentions it
-anywhere. So `read PATH`, `printf -v PATH`, `unset PATH`, `let PATH=1`,
-`((PATH=1))`, `: ${PATH=/tmp}` and `a[PATH=1]=x` all take the lift away
-from the commands after them, and so does an unrelated word such as
-`cat mypath.txt`, which costs only a prompt. The rule covers `PATH` and
-`path` only: it doesn't cover `NODE_OPTIONS`, `BASH_ENV`, `ENV` or other
-variables that change what a program loads, so don't name a command whose
-behavior one of them can change. In a compound line each command is decided on
+A role entry matches only the whole command line it names, and only when it
+is the line's first command with nothing run before it: the leftmost command
+of the first statement, reached through `&&`, `||` and the first pipeline
+stage only. A command inside a loop, a function, a subshell, a `{ }` group,
+an `if` or `time`, a later pipeline stage, a command after `;`, `&`, `&&` or
+`||`, and a command whose statement carries a redirect that expands (such as
+`> $(...)`) are asked. Whatever runs earlier on a line can change what a bare
+name runs, in more ways than any list could name, so nothing earlier is
+trusted. It never matches through a word the shell expands, a word `xargs`
+adds, an assignment prefix or a wrapper either. `claude plugin list` and
+`claude plugin list; echo done` lift the first command; `true; claude plugin
+list` doesn't. The rule is about what runs before the command on the line:
+it doesn't see what an earlier command in the session did to `PATH`, the
+working directory or variables such as `NODE_OPTIONS`, `BASH_ENV` and `ENV`
+that change what a program loads, so don't name a command whose behavior one
+of those can change. In a compound line each command is decided on
 its own and the most restrictive verdict wins, so
 `claude plugin list && curl x` is still asked (or denied) for `curl`.
 

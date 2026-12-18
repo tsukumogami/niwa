@@ -10,6 +10,10 @@ import (
 // walkCall handles a simple command: its assignments, alias expansion, and
 // the dispatch on its command word.
 func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via string, in *stdin) {
+	// Only the first Command recorded for a First call can be First;
+	// anything the call goes on to run (a wrapper's tail) is not.
+	c.inFirst = c.firstCalls[call]
+	defer func() { c.inFirst = false }()
 	if len(call.Args) == 0 {
 		for _, a := range call.Assigns {
 			if a.Name != nil {
@@ -1232,16 +1236,6 @@ var writers = map[string]bool{
 	"truncate": true, "dd": true, "mv": true, "rm": true, "rmdir": true, "unlink": true,
 }
 
-// rebindingCommands are the command names that can change what a later
-// bare command name runs: by defining or dropping an alias, by filling or
-// clearing the command hash table, by running a file's text in this shell,
-// or by changing the directory a relative PATH entry resolves against.
-var rebindingCommands = map[string]bool{
-	"alias": true, "unalias": true, "hash": true, "rehash": true, "unhash": true,
-	"source": true, ".": true, "cd": true, "pushd": true, "popd": true, "chdir": true,
-	"enable": true, "functions": true, "autoload": true,
-}
-
 // dispatch decides what a command word runs.
 func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int, via string, in *stdin) {
 	if c.tripped || !c.step() || len(argv) == 0 {
@@ -1293,10 +1287,8 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	if w.glob && !w.literal {
 		argvW[0] = NonLiteral
 	}
-	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, Rebound: c.rebound || sc.lookupUnknown})
-	if rebindingCommands[base] {
-		c.rebound = true
-	}
+	c.cmds = append(c.cmds, Command{Argv: argvW, Patterns: patterns(argv), Assigns: assigns, Dir: sc.dirOrEmpty(), Via: nameVia, First: c.inFirst && nameVia == "" && len(assigns) == 0})
+	c.inFirst = false
 
 	if c.scripts[base] {
 		c.addOp(Operation{Kind: Script, Script: base, Argv: argvW, Dir: sc.dirOrEmpty(), Via: nameVia})

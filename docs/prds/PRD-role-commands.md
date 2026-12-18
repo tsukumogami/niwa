@@ -169,10 +169,16 @@ private fleet has nowhere to live except the public base config.
   an environment assignment; the first word as typed is not the command word the
   gate decides on (any wrapper, such as `env`, `command`, `nice`, `timeout` or
   `sudo`, or a `sh -c`, `bash -c` or `eval` string); any word is a run-time word (an
-  expansion such as `$X`, a glob such as `*`, or words `xargs` adds); or the
-  same line, before the command, defines a function or alias, sets or exports
-  `PATH`, runs `hash`, `source` or `.`, or changes directory. Such a command is
-  decided as if the session held no role.
+  expansion such as `$X`, a glob such as `*`, or words `xargs` adds); or
+  anything on the line runs before the command. A role entry matches only the
+  line's first command: the leftmost command of its first statement, reached
+  through `&&`, `||` and the first pipeline stage only. It never matches a
+  command inside a loop, function, subshell, group, `if` or `time`, a later
+  pipeline stage, a command after `;`, `&`, `&&` or `||`, or a command whose
+  statement carries a redirect that expands. What runs earlier on a line can
+  rebind what a bare name runs in more ways than a list can name, so no earlier
+  command is trusted. Such a command is decided as if the session held no role.
+  Commands after the first are decided on their own, as for any session.
 - **R4.** A role entry answers only an ask that an ask rule raises. It never
   answers an authority rule, a deny rule, an operation ask, or the unresolved
   rule. A command an authority rule binds stays with that authority.

@@ -180,10 +180,11 @@ command word must be bare (no `/`), the word count must be equal, each word
 must be equal byte for byte, `Assigns` must be empty, `Via` must be empty, and
 no word may be non-literal (a word `shellops` marks as `NonLiteral`: an
 expansion, a glob, or words `xargs` adds). The line around the command is pinned
-too: a role entry never matches when the same line defines a shell function or
-alias, assigns or exports `PATH`, runs `hash`, `source` or `.`, or changes
-directory before the command, since each of those changes what a bare command
-name runs. A "possible" match below means a `MatchCommand` match reached only
+too: a role entry matches only the line's first command, with nothing run
+before it (`shellops.Command.First`: the leftmost call of the first statement,
+through `&&`, `||` and the first pipeline stage only, with no assignment prefix
+and no redirect that expands). Anything earlier on the line could change what a
+bare command name runs, in more ways than a list of rebinding forms can name. A "possible" match below means a `MatchCommand` match reached only
 through a glob word, which the gate already treats as unresolved. Deny
 matches, built-in deny matches, authority matches, operation items from
 `opItem`, possible (glob) matches and unresolved items never get the closure,
@@ -800,9 +801,8 @@ reads, a wrapper, a `sh -c` string, or a word that expands at run time.
 `RoleMatch` refuses all of these: the command word must be bare, the word count
 and every word must be equal byte for byte, and `Assigns`, `Via` and
 non-literal words must be empty. What a bare name runs can also change earlier
-on the same line, so a role never matches on a line that defines a function or
-alias, sets or exports `PATH`, runs `hash`, `source` or `.`, or changes
-directory before the command. Entry words must fit the allowlist
+on the same line, so a role matches only the line's first command, with
+nothing run before it. Entry words must fit the allowlist
 `[A-Za-z0-9._,:=@/+-]+`, so brace expansion, `~`, `#`, quotes and operators
 can't make the shell run an argv other than the one the owner reviewed.
 Compound lines are decided per command with the most restrictive verdict, so a
@@ -841,7 +841,8 @@ servers, which is why neither appears in this design's examples. Whatever a
 lifted command can run, a session holding the role can run unasked, and from
 there it can reach files gate-write can't see. A lifted entry is also a bare
 name: it runs whatever the session's working directory and `PATH` resolve it
-to. The matcher refuses a line that changes either before the command, but a
+to. The matcher trusts only a line's first command, so nothing on the line
+changes either before it, but a
 change made earlier in the session, by an earlier command or a file the
 session wrote into a directory on `PATH`, isn't on the line and isn't seen. That is
 the owner's choice per entry, so the guides carry a vetting rule: a role or

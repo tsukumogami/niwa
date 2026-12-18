@@ -22,11 +22,12 @@ const RuleRolePrefix = "role:"
 // assignment (X=1 claude ...), one found through an indirection (sh -c
 // text, an alias, an exec slot: shellops.Command.Via), one holding a word
 // known only at run time (an expansion, a glob, the words xargs adds), one
-// something earlier on the line may have rebound (shellops.Command.Rebound:
-// a function or alias definition, a PATH write, hash, source, . or a
-// directory change), or one that is the wrapped tail of another command on
-// line (env claude ..., nice claude ..., command claude ...), since the
-// wrapper decides what runs and with what environment.
+// that isn't the line's first command with nothing run before it
+// (shellops.Command.First: anything earlier could rebind what a bare name
+// runs, so nothing earlier is trusted), or one that is the wrapped tail of
+// another command on the line (env claude ..., nice claude ...,
+// command claude ...), since the wrapper decides what runs and with what
+// environment.
 func RoleMatch(cmd shellops.Command, line []shellops.Command, entries []authority.RoleCommand) (authority.RoleCommand, bool) {
 	if len(entries) == 0 || !roleMatchable(cmd, line) {
 		return authority.RoleCommand{}, false
@@ -42,7 +43,7 @@ func RoleMatch(cmd shellops.Command, line []shellops.Command, entries []authorit
 // roleMatchable reports whether a command may be matched against role
 // entries at all.
 func roleMatchable(cmd shellops.Command, line []shellops.Command) bool {
-	if len(cmd.Argv) == 0 || len(cmd.Assigns) > 0 || cmd.Via != "" || cmd.Rebound {
+	if len(cmd.Argv) == 0 || len(cmd.Assigns) > 0 || cmd.Via != "" || !cmd.First {
 		return false
 	}
 	if strings.Contains(cmd.Argv[0], "/") {

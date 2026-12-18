@@ -94,11 +94,11 @@ type classifier struct {
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
 	declAssoc bool // assign is reading a declare -A argument
-	// rebound: the walk has passed something that can change what a bare
-	// command name runs (a function or alias definition, a PATH write, a
-	// hash, source or directory change), so every later Command is marked
-	// Rebound.
-	rebound bool
+	// firstCalls are the calls that can be a line's First command, one per
+	// reading of the line (firstCall); inFirst is set while walkCall is in
+	// one of them and no Command has been recorded for it yet.
+	firstCalls map[*syntax.CallExpr]bool
+	inFirst    bool
 	// xtrace: the line turns set -x on; heldPS4 the PS4 values assigned
 	// before it did (see setXtrace).
 	xtrace  bool
@@ -143,7 +143,7 @@ func (c *classifier) result() Result {
 	return Result{
 		Operations: c.ops,
 		Commands: dedupe(c.cmds, func(x Command) string {
-			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.Rebound)
+			return strings.Join(x.Argv, "\x01") + "|" + strings.Join(x.Assigns, "\x01") + "|" + x.Dir + "|" + x.Via + "|" + strconv.FormatBool(x.First)
 		}),
 		Writes: dedupe(c.writes, func(x WriteTarget) string { return x.Path + "|" + x.Dir + "|" + x.Via }),
 		Refs: dedupe(c.refs, func(x RefTarget) string {
@@ -655,6 +655,16 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
+		if depth == 0 && via == "" {
+			// The line itself, not text a command runs: its first call
+			// may be First.
+			if call := firstCall(f); call != nil {
+				if c.firstCalls == nil {
+					c.firstCalls = map[*syntax.CallExpr]bool{}
+				}
+				c.firstCalls[call] = true
+			}
+		}
 		c.walkStmts(f.Stmts, sc, depth, via)
 		c.zsh = outer
 	}
@@ -678,15 +688,8 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		bf, berr := parse(text, syntax.LangBash)
 		switch {
 		case zerr == nil && berr == nil:
-			// Each reading runs the line from the same start, so a
-			// rebinding the zsh reading passed doesn't mark the bash
-			// reading's earlier commands; after both, either's counts.
-			before := c.rebound
 			walk(zf, true, c.copy(sc))
-			afterZsh := c.rebound
-			c.rebound = before
 			walk(bf, false, sc)
-			c.rebound = c.rebound || afterZsh
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -759,15 +762,6 @@ type stdin struct {
 func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	if s == nil || !c.step() {
 		return
-	}
-	// A statement that mentions PATH or path anywhere in its parse tree
-	// (a word, an assignment, an arithmetic expression, a parameter
-	// expansion, a subscript, a here-document) may rebind the lookup, so
-	// it and everything after it on the line are marked rebound. The
-	// whole statement is checked before it is walked, so a loop whose
-	// body changes PATH after a command marks that command too.
-	if nodeMentionsPath(s) {
-		c.rebound = true
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.
@@ -884,7 +878,6 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.walkStmts(it.Stmts, sc, depth, via)
 		}
 	case *syntax.FuncDecl:
-		c.rebound = true
 		if cmd.Name != nil {
 			c.funcNames[cmd.Name.Value] = true
 		}
@@ -1670,9 +1663,6 @@ func (c *classifier) assign(a *syntax.Assign, sc *scope, depth int, via string) 
 	name := a.Name.Value
 	if name == "IFS" {
 		c.ifsSet = true
-	}
-	if name == "PATH" || name == "path" {
-		c.rebound = true
 	}
 	// An element, a keyed hash ([k]=v ...) or declare -A can rebind a
 	// command name through one of zsh's names, and so can a plain list to
@@ -2464,19 +2454,60 @@ func pickVia(outer, inner string) string {
 	return inner
 }
 
-// nodeMentionsPath reports whether any literal in n's parse tree, of any
-// node type, contains PATH or path.
-func nodeMentionsPath(n syntax.Node) bool {
-	found := false
-	syntax.Walk(n, func(n syntax.Node) bool {
-		if found {
-			return false
+// firstCall returns the call that runs first on a parsed line when nothing
+// can run before it: the leftmost call of the first statement, followed
+// through the left side of &&, || and a pipeline only. It returns nil when
+// that call has an assignment prefix or no words, when the first statement
+// or any statement on the way is a coprocess or carries a redirect whose
+// word or here-document expands (its substitution runs first), or when
+// the leftmost command is anything but a call (a loop, a group, a
+// subshell, an if, a function, time, an arithmetic command and the rest).
+func firstCall(f *syntax.File) *syntax.CallExpr {
+	if f == nil || len(f.Stmts) == 0 {
+		return nil
+	}
+	s := f.Stmts[0]
+	for {
+		if s == nil || s.Coprocess {
+			return nil
 		}
-		if l, ok := n.(*syntax.Lit); ok && (strings.Contains(l.Value, "PATH") || strings.Contains(l.Value, "path")) {
-			found = true
-			return false
+		for _, r := range s.Redirs {
+			if !plainWord(r.Word) || !plainWord(r.Hdoc) {
+				return nil
+			}
 		}
+		switch cmd := s.Cmd.(type) {
+		case *syntax.CallExpr:
+			if len(cmd.Assigns) > 0 || len(cmd.Args) == 0 {
+				return nil
+			}
+			return cmd
+		case *syntax.BinaryCmd:
+			s = cmd.X
+		default:
+			return nil
+		}
+	}
+}
+
+// plainWord reports whether w, when present, expands nothing: it is made
+// only of literal text, single-quoted text and double-quoted literal text.
+func plainWord(w *syntax.Word) bool {
+	if w == nil {
 		return true
-	})
-	return found
+	}
+	for _, p := range w.Parts {
+		switch p := p.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			for _, q := range p.Parts {
+				if _, ok := q.(*syntax.Lit); !ok {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }

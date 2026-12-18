@@ -178,12 +178,15 @@ type Command struct {
 	Assigns []string
 	Dir     string
 	Via     string
-	// Rebound is set when something earlier on the line can change what
-	// the command's bare name runs: a function or alias definition, a
-	// write to PATH, or a hash, source, . or directory change. A caller
-	// that trusts a command by its exact words (a role entry) must not
-	// trust a rebound one.
-	Rebound bool
+	// First is set only on the command of the line's first simple command
+	// when nothing runs before it: the leftmost command of the line's first
+	// statement, reached through && and || and the first pipeline stage
+	// only, with no assignment prefix and no redirect that expands. It is
+	// never set on a command inside a loop, a function, a subshell, a
+	// group, an if, a later pipeline stage, after ; or &, or reached
+	// through a wrapper or shell text. A caller that trusts a command by
+	// its exact words (a role entry) trusts only a First one.
+	First bool
 }
 
 // WriteTarget is a literal path a command writes, removes or renames: a
