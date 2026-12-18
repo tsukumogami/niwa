@@ -17,8 +17,8 @@ import (
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
-// The mode command, [session.answers.mode], is asked by the answer gate after
-// niwa's own table for a dialog, and by the removal rule; it carries niwa's own record and a person's activity, and may answer with
+// The mode command, [session.answers.mode], with final_say is asked before
+// niwa's own mode row; it carries niwa's own record and a person's activity, and may answer with
 // a basis and a holder. These tests run it through the observer's real pass
 // (answerFixture) and against a real dispatched session's records
 // (modeFixture).
@@ -34,15 +34,16 @@ printf '{"schema":"niwa.session.answer/v1","question":"mode","session_id":"%s","
 `
 }
 
-// A configured mode command's answer, with its basis and holder, is shown
-// on the decision line and kept in the session's state, where niwa's facts view shows it with the command as its
+// A configured mode command is asked first and its answer, with its basis and
+// holder, decides and is shown on the decision line and kept in the
+// session's state, where niwa's facts view shows it with the command as its
 // source. An answer that leaves both fields out is just as valid.
 func TestModeAnswerBasisAndHolderAreShownAndKept(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "mode.sh", modeAnswerScript(`"answer":"interactive","basis":"lease","holder":"desk-app"`))
-	f.writeConfig(t, answersTable("mode", cmd))
+	f.writeConfig(t, modeFinalSay(cmd))
 	wantLine(t, f.pass(t), map[string]any{
-		"decision": "leave", "reason": "workspace-held", "question": "mode", "command": cmd, "detail": "answered interactive",
+		"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd,
 		"basis": "lease", "holder": "desk-app", "answers": "[mode=interactive]",
 	})
 	n := f.state(t).ModeAnswer
@@ -61,29 +62,28 @@ func TestModeAnswerBasisAndHolderAreShownAndKept(t *testing.T) {
 	}
 
 	// No basis or holder is a valid answer too.
-	f.script(t, "mode.sh", modeAnswerScript(`"answer":"auto"`))
+	f.script(t, "mode.sh", modeAnswerScript(`"answer":"auto","since":"2020-01-01T00:00:00Z"`))
 	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"}, "basis", "holder")
 	if n := f.state(t).ModeAnswer; n == nil || n.Answer != "auto" || n.Basis != "" || n.Holder != "" {
 		t.Errorf("kept answer %+v", n)
 	}
 }
 
-// A mode command that can't answer leaves the session standing with the
-// answer gate's failure words, as any question does: the line names the
-// session, the question and the command, nothing acts, the dialog stays
-// standing in the kept state and the failure is kept as the session's last
-// answer. A basis or holder outside the label characters is an answer niwa
-// can't read.
-func TestModeAnswerFailureLeavesTheSession(t *testing.T) {
+// A mode command that can't answer leaves the session alone: the line is
+// cant-tell, names the session, the question and the command, nothing acts,
+// the dialog stays standing in the kept state and the can't tell is kept as
+// the session's last answer. A basis or holder outside the label characters
+// is an answer niwa can't read.
+func TestModeAnswerCantTellLeavesTheSession(t *testing.T) {
 	cases := []struct {
 		name, script, reason, detail string
 		budget                       time.Duration
 	}{
-		{"non-zero exit", "cat >/dev/null\necho 'koto: no anchor' >&2\nexit 3\n", "answer-failed", "koto: no anchor", 0},
+		{"non-zero exit", "cat >/dev/null\necho 'koto: no anchor' >&2\nexit 3\n", "mode-answer-failed", "koto: no anchor", 0},
 		{"unparseable", "cat >/dev/null\necho 'not json'\n", "answer-unreadable", "the answer is not a JSON object", 0},
 		{"bad holder", modeAnswerScript(`"answer":"interactive","basis":"lease","holder":"two words"`), "answer-unreadable", "a mode answer's basis or holder", 0},
-		{"undecided", modeAnswerScript(`"answer":"undecided"`), "answer-undecided", "", 0},
-		{"past the budget", modeAnswerScript(`"answer":"auto"`), "answer-timeout", detailBudgetSpent, time.Millisecond},
+		{"undecided", modeAnswerScript(`"answer":"undecided"`), "mode-answer-undecided", "", 0},
+		{"past the budget", modeAnswerScript(`"answer":"auto"`), "mode-answer-timeout", detailBudgetSpent, time.Millisecond},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -94,10 +94,10 @@ func TestModeAnswerFailureLeavesTheSession(t *testing.T) {
 			}
 			f := newAnswerFixture(t, "")
 			cmd := f.script(t, "mode.sh", c.script)
-			f.writeConfig(t, answersTable("mode", cmd))
+			f.writeConfig(t, modeFinalSay(cmd))
 			before := f.state(t)
 			line := f.pass(t)
-			wantLine(t, line, map[string]any{"session": answerTestSession, "reason": c.reason, "question": "mode", "command": cmd, "attempts": 0})
+			wantLine(t, line, map[string]any{"session": answerTestSession, "decision": "cant-tell", "reason": c.reason, "question": "mode", "command": cmd, "attempts": 0})
 			if d, _ := line["detail"].(string); !strings.Contains(d, c.detail) {
 				t.Errorf("detail %q, want it to hold %q", d, c.detail)
 			}
@@ -112,32 +112,31 @@ func TestModeAnswerFailureLeavesTheSession(t *testing.T) {
 	}
 }
 
-// A no-record answer reads interactive for a dialog: the session is held.
+// A no-record answer reads interactive for a dialog: the session is left.
 func TestModeAnswerNoRecordReadsInteractiveForADialog(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "mode.sh", modeAnswerScript(`"answer":"interactive","basis":"no-record"`))
-	f.writeConfig(t, answersTable("mode", cmd))
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "workspace-held", "basis": "no-record"})
+	f.writeConfig(t, modeFinalSay(cmd))
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "basis": "no-record"})
 }
 
-// An act asks the mode command again through the answer gate before its stop
-// and its wake; one that can't answer refuses the act with the gate's failure
-// word and the command.
-func TestActAnswersRefusesWhenTheModeCommandCantAnswer(t *testing.T) {
+// An act asks the mode command again before its stop and its wake; one that
+// can't answer refuses the act with its can't tell word and the command.
+func TestActModeRefusesWhenTheCommandCantAnswer(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "mode.sh", "cat >/dev/null\nexit 1\n")
-	f.writeConfig(t, answersTable("mode", cmd))
+	f.writeConfig(t, modeFinalSay(cmd))
 	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
-	_, err := actAnswers(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
 	var hr *retaskHookRefusal
-	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyAnswerFailed) || !hr.Answer || hr.Question != observe.QuestionMode || hr.Command != cmd {
+	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyModeAnswerFailed) || !hr.Answer || hr.Question != observe.QuestionMode || hr.Command != cmd {
 		t.Fatalf("refusal %+v (%v)", hr, err)
 	}
 
 	// No mode command: nothing is asked and nothing refuses.
 	f.writeConfig(t, "")
-	if v, err := actAnswers(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class}, f.now); err != nil || len(v.Answers) != 0 {
-		t.Fatalf("no command: %+v, %v", v, err)
+	if a, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class}, f.now); err != nil || a.Configured {
+		t.Fatalf("no command: %+v, %v", a, err)
 	}
 }
 
@@ -286,35 +285,31 @@ func TestModeRecordForEachOrigin(t *testing.T) {
 
 // An own-record answer defers to niwa: for that session in that pass niwa's
 // own mode row decides, in both directions, exactly as with no mode command.
-// No can't tell is written; the line names the command and carries
-// mode=own-record, and the kept answer shows it. A session niwa's own row
-// leaves is left before any command is asked. Only mode takes the word.
+// No can't tell is written; the line still names the command and carries
+// mode=own-record, and the kept answer shows it. Only mode takes the word.
 func TestModeAnswerOwnRecordDefersToNiwasRecord(t *testing.T) {
 	f := newAnswerFixture(t, "")
 	cmd := f.script(t, "word.sh", wordScript)
-	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
+	f.writeConfig(t, modeFinalSay(cmd)+answersTable("leave_standing", cmd))
 	f.setWord(t, "mode", "own-record")
 	f.setWord(t, "leave-standing", "go")
 
 	// niwa's own record says auto: the table goes on to leave-standing.
 	f.facts.Mode.Value = observe.ModeAuto
-	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "question": "mode", "command": cmd, "answers": "[mode=own-record leave-standing=go]"})
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=own-record leave-standing=go]"})
 	if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
 		t.Errorf("asked %v, want mode then leave-standing", got)
 	}
+
+	// niwa's own record says interactive: niwa's row leaves the session.
+	f.facts.Mode.Value = observe.ModeInteractive
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=own-record]"})
 	n := f.state(t).ModeAnswer
 	if n == nil || n.Answer != observe.ModeOwnRecord || n.CantTell != "" || n.Command != cmd {
 		t.Fatalf("kept answer %+v; want own-record from the command, no can't tell", n)
 	}
 	if a := modeAnswered(f.home, true, answerTestSession); a == nil || a.Answer != "own-record" || a.Source != cmd || a.CantTell != "" {
 		t.Errorf("facts view's answer %+v", a)
-	}
-
-	// niwa's own record says interactive: niwa's row leaves the session.
-	f.facts.Mode.Value = observe.ModeInteractive
-	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive"}, "answers", "question")
-	if got := f.asked(t); len(got) != 0 {
-		t.Errorf("asked %v about a session niwa leaves", got)
 	}
 
 	// Another question doesn't take the word.
@@ -343,5 +338,246 @@ func TestModeAnswerLeavesAHandSetInteractiveDialogStanding(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(f.root, ".niwa", "answers", "asked")); err == nil {
 			t.Errorf("basis %s: the mode command was asked about a session niwa leaves", basis)
 		}
+	}
+}
+
+// ownModeFacts makes niwa's own mode record, as the mode request carries it,
+// fact for the rest of the test.
+func ownModeFacts(t *testing.T, fact clidoc.ModeFact) {
+	t.Helper()
+	prev := modeOwnFacts
+	modeOwnFacts = func(observe.Marker, time.Time) (clidoc.ModeFact, clidoc.Activity) { return fact, clidoc.Activity{} }
+	t.Cleanup(func() { modeOwnFacts = prev })
+}
+
+// Under final_say an answer never overrides a niwa mode record a person or
+// agent set by hand, in either direction, unless its own basis is hand. A
+// hand-set interactive record with the command answering auto (basis record,
+// then basis no-record) still reads interactive and leaves the dialog
+// standing, with mode_source niwa; an auto answer whose basis is hand wins.
+func TestModeAnswerFinalSayNeverOverridesAHandSetRecord(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd)+answersTable("leave_standing", cmd))
+	f.setWord(t, "leave-standing", "go")
+	f.facts.Mode.Value = observe.ModeInteractive
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeInteractive, SetBy: clidoc.ModeSetByPerson, SetAt: "2026-12-12T01:00:00Z"})
+
+	f.setWord(t, "mode", "auto")
+	for _, basis := range []string{"record", "no-record"} {
+		f.setExtra(t, "mode", oldSince+`,"basis":"`+basis+`"`)
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "answers": "[mode=auto]", "basis": basis, "mode_source": "niwa"}, "question", "command")
+		if got := f.asked(t); fmt.Sprint(got) != "[mode]" {
+			t.Errorf("basis %s: asked %v, want mode alone", basis, got)
+		}
+	}
+
+	// The command's backend says a person set auto by hand: it wins.
+	f.setExtra(t, "mode", oldSince+`,"basis":"hand"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto leave-standing=go]", "basis": "hand", "mode_source": "workspace"})
+
+	// The other direction: a hand-set auto stands against an interactive
+	// answer whose basis isn't hand.
+	f.facts.Mode.Value = observe.ModeAuto
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: "2020-01-01T00:00:00Z"})
+	f.setWord(t, "mode", "interactive")
+	f.setExtra(t, "mode", `,"basis":"no-record"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=interactive leave-standing=go]", "mode_source": "niwa"})
+}
+
+// Under final_say an auto answer must say since when; one that doesn't, or
+// whose since isn't an RFC 3339 time, is an answer niwa can't read.
+func TestModeAnswerFinalSayAutoNeedsSince(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "auto")
+	for extra, detail := range map[string]string{
+		"":                   "gives no since",
+		`,"since":"tuesday"`: "since isn't an RFC 3339 time",
+	} {
+		f.setExtra(t, "mode", extra)
+		line := f.pass(t)
+		wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "answer-unreadable", "question": "mode", "command": cmd}, "mode_source")
+		if d, _ := line["detail"].(string); !strings.Contains(d, detail) {
+			t.Errorf("detail %q, want it to hold %q", d, detail)
+		}
+	}
+
+	// Without final_say since isn't needed.
+	f.writeConfig(t, answersTable("mode", cmd))
+	f.setExtra(t, "mode", "")
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"})
+}
+
+// Under final_say the dialog wait counts from the later of the dialog's
+// first sighting and when the mode last turned auto: the answer's since (a
+// future one reads as now), or niwa's own record's time where niwa's record
+// decides. The time is kept as the session's auto_since.
+func TestModeAnswerFinalSayWaitCountsFromAutoSince(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "auto")
+
+	// The dialog has stood past the wait, but the lease lapsed 5 minutes
+	// ago.
+	lapsed := f.now.Add(-5 * time.Minute)
+	f.setExtra(t, "mode", `,"since":"`+lapsed.Format(time.RFC3339)+`","basis":"lease-lapsed"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon", "mode_source": "workspace"})
+	if st := f.state(t); !st.AutoSince.Equal(lapsed) {
+		t.Errorf("auto_since %v, want %v", st.AutoSince, lapsed)
+	}
+
+	// A since in the future reads as now.
+	f.setExtra(t, "mode", `,"since":"2030-01-01T00:00:00Z"`)
+	passAt := f.now
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon"})
+	if st := f.state(t); !st.AutoSince.Equal(passAt) {
+		t.Errorf("auto_since %v, want the pass's now %v", st.AutoSince, passAt)
+	}
+
+	// Long enough ago: the wait counts from the dialog again.
+	f.setExtra(t, "mode", `,"since":"`+f.now.Add(-time.Hour).Format(time.RFC3339)+`"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"})
+
+	// own-record: niwa's own record decides, and its time counts.
+	f.setWord(t, "mode", "own-record")
+	f.setExtra(t, "mode", "")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: f.now.Add(-3 * time.Minute).Format(time.RFC3339)})
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "too-soon", "mode_source": "niwa"})
+
+	// Without final_say nothing moves the wait.
+	f.writeConfig(t, answersTable("mode", cmd))
+	f.setWord(t, "mode", "auto")
+	f.setExtra(t, "mode", `,"since":"`+lapsed.Format(time.RFC3339)+`"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there"}, "mode_source")
+}
+
+// An act's re-check under final_say refuses with mode-changed when the
+// fresh answer says the mode turned auto later than the decision read.
+func TestActModeRefusesWhenTheModeTurnedAutoLater(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "auto")
+	decided := f.now.Add(-time.Hour)
+	f.setAutoSince(t, decided)
+	m := observe.Marker{SessionID: answerTestSession, DispatchID: "d-answer-test", WorkspaceRoot: f.root, Instance: f.inst}
+
+	f.setExtra(t, "mode", `,"since":"`+decided.Format(time.RFC3339)+`"`)
+	if _, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now); err != nil {
+		t.Fatalf("the same since refused: %v", err)
+	}
+
+	f.setExtra(t, "mode", `,"since":"`+f.now.Add(-time.Minute).Format(time.RFC3339)+`"`)
+	_, err := actMode(newActAnswerGate(f.home, false), m, observe.UnstickRequest{Class: f.class, CallID: answerTestCall}, f.now)
+	var hr *retaskHookRefusal
+	if !errors.As(err, &hr) || hr.Reason != string(observe.WhyModeChanged) || hr.Question != observe.QuestionMode || hr.Command != cmd {
+		t.Fatalf("refusal %+v (%v)", hr, err)
+	}
+}
+
+// Under final_say a mode an agent set gets no protection from the answer:
+// an agent-set auto with the command answering interactive, basis activity,
+// reads interactive and leaves the dialog standing, with mode_source
+// workspace.
+func TestModeAnswerFinalSayOverridesAnAgentSetRecord(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd)+answersTable("leave_standing", cmd))
+	f.setWord(t, "leave-standing", "go")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByAgent, SetAt: "2020-01-01T00:00:00Z",
+		Attribution: &attribution.Attribution{Kind: attribution.Agent, Session: "0b000000-0000-4000-8000-00000000000b", Evidence: "agent ancestor"}})
+	f.setWord(t, "mode", "interactive")
+	f.setExtra(t, "mode", `,"basis":"activity"`)
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=interactive]", "basis": "activity", "mode_source": "workspace"})
+}
+
+// Without final_say a mode command that fails or runs past its time leaves
+// the session with the answer gate's failure words, exactly as before the
+// key existed: nothing acts and the dialog stays standing.
+func TestModeAnswerFailureWithoutFinalSayLeavesTheSession(t *testing.T) {
+	cases := []struct {
+		name, script, reason string
+		budget               time.Duration
+	}{
+		{"non-zero exit", "cat >/dev/null\necho 'koto: no anchor' >&2\nexit 3\n", "answer-failed", 0},
+		{"past the budget", modeAnswerScript(`"answer":"auto"`), "answer-timeout", time.Millisecond},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.budget > 0 {
+				prev := answerPassBudget
+				answerPassBudget = c.budget
+				t.Cleanup(func() { answerPassBudget = prev })
+			}
+			f := newAnswerFixture(t, "")
+			cmd := f.script(t, "mode.sh", c.script)
+			f.writeConfig(t, answersTable("mode", cmd))
+			before := f.state(t)
+			wantLine(t, f.pass(t), map[string]any{"session": answerTestSession, "decision": "leave", "reason": c.reason, "question": "mode", "command": cmd, "attempts": 0})
+			st := f.state(t)
+			if st.Class != before.Class || !st.FirstSeen.Equal(before.FirstSeen) || st.Attempts != 0 || !st.InFlight.IsZero() {
+				t.Errorf("the dialog's kept state moved: %+v", st)
+			}
+		})
+	}
+}
+
+// Without final_say a mode answer's since is never read: one that isn't an
+// RFC 3339 time, or isn't a string at all, is ignored as before.
+func TestModeAnswerMalformedSinceWithoutFinalSayIsIgnored(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, answersTable("mode", cmd))
+	f.setWord(t, "mode", "auto")
+	for _, extra := range []string{`,"since":"tuesday"`, `,"since":42`} {
+		f.setExtra(t, "mode", extra)
+		wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=auto]"}, "mode_source")
+	}
+}
+
+// Under final_say, where niwa's own auto record decides and its set time
+// won't parse, the dialog wait can't be counted: the pass can't tell rather
+// than count from no time at all.
+func TestModeAnswerFinalSayUnparseableSetAtCantTell(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "own-record")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByPerson, SetAt: "not a time"})
+	line := f.pass(t)
+	wantLine(t, line, map[string]any{"decision": "cant-tell", "reason": "mode-unreadable", "question": "mode", "command": cmd}, "mode_source")
+	if st := f.state(t); st.Attempts != 0 || !st.InFlight.IsZero() || !st.AutoSince.IsZero() {
+		t.Errorf("kept state %+v, want nothing acted and no auto_since", st)
+	}
+}
+
+// Under final_say since is read on an auto answer only: an interactive
+// answer with a malformed since still leaves the session as interactive.
+func TestModeAnswerFinalSayIgnoresSinceOnInteractive(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "interactive")
+	for _, extra := range []string{`,"since":"tuesday"`, `,"since":42`} {
+		f.setExtra(t, "mode", extra)
+		wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "mode_source": "workspace"})
+	}
+}
+
+// Under final_say, where niwa's own auto record decides and it's a launch
+// record written without a time (an older dispatch's), the dialog wait
+// counts from the dialog's first sighting alone.
+func TestModeAnswerFinalSayEmptySetAtCountsFromFirstSeen(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, modeFinalSay(cmd))
+	f.setWord(t, "mode", "own-record")
+	ownModeFacts(t, clidoc.ModeFact{Value: observe.ModeAuto, SetBy: clidoc.ModeSetByDispatch})
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "mode_source": "niwa"})
+	if st := f.state(t); !st.AutoSince.IsZero() {
+		t.Errorf("auto_since %v, want none", st.AutoSince)
 	}
 }

@@ -66,6 +66,11 @@ type UnstickState struct {
 	// about the session, or why it couldn't (answers.go). It is kept
 	// whatever the session's class, until the next answer replaces it.
 	ModeAnswer *ModeNote `json:"mode_answer,omitempty"`
+	// AutoSince is when the session's mode last turned auto, as the last
+	// pass under a mode command with final_say read it (ModeAnswer.AutoSince).
+	// The dialog wait counts from the later of it and FirstSeen, and an act
+	// refuses with mode-changed when its re-check reads a later one.
+	AutoSince time.Time `json:"auto_since,omitzero"`
 }
 
 // PendingWake is the wake still owed to a session an act stopped without

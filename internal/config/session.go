@@ -591,6 +591,10 @@ type SessionAnswerCommand struct {
 	Path    string   `toml:"path,omitempty"`
 	Env     []string `toml:"env,omitempty"`
 	Secrets []string `toml:"secrets,omitempty"`
+	// FinalSay, on the mode table only, makes the mode command's answer the
+	// session's mode for dialogs in both directions, asked before niwa's
+	// own mode row. Without it the answer can only hold a dialog back.
+	FinalSay bool `toml:"final_say,omitempty"`
 }
 
 // Configured reports whether the table names a command.
@@ -1062,6 +1066,9 @@ func validateSessionDeclaration(s SessionConfig) error {
 		}
 		if strings.ContainsRune(q.cmd.Path, 0) {
 			return fmt.Errorf("%s.path: holds a NUL byte", field)
+		}
+		if q.cmd.FinalSay && q.key != "mode" {
+			return fmt.Errorf("%s.final_say: only the mode table takes it", field)
 		}
 	}
 	if err := validateSessionRemoval(s.Removal); err != nil {

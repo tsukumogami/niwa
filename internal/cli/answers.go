@@ -203,8 +203,9 @@ func (g *answerGate) active(root string) bool {
 }
 
 // decide asks m's workspace's commands about its session standing on d, with
-// the kept state st, and returns the verdict. The order is mode; then, when
-// st holds a hold, reason-gone (or leave-standing, whose go reads as gone);
+// the kept state st, and returns the verdict. The order is mode (unless it
+// has final_say, which asks it before niwa's own mode row); then, when st
+// holds a hold, reason-gone (or leave-standing, whose go reads as gone);
 // otherwise leave-standing, unless a gone released this dialog already.
 func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.UnstickState, now time.Time) observe.AnswerVerdict {
 	l := g.load(m.WorkspaceRoot)
@@ -219,11 +220,12 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 		return observe.AnswerVerdict{DropHold: st.AnswerHold != nil}
 	}
 	var v observe.AnswerVerdict
-	if cfg.Mode.Configured() {
-		// The mode request carries niwa's own record and activity
-		// (answers_mode.go). Its answer only holds a session back:
-		// interactive holds it, auto and own-record let it go on.
-		mode, mv := g.modeVerdict(m, &d, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
+	if cfg.Mode.Configured() && !cfg.Mode.FinalSay {
+		// Without final_say the mode command is asked here, after the
+		// table: its answer only holds a session back. interactive holds
+		// it, auto and own-record let it go on. With final_say it was
+		// asked before niwa's own mode row instead (mode).
+		mode, mv := g.modeVerdict(m, &d, now, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
 		v = mv
 		v.Mode = mode.Note(now)
 		if mode.Fail != "" {
@@ -314,6 +316,11 @@ type answerDoc struct {
 	// answered so, and who holds the session. Both may be left out.
 	Basis  *string `json:"basis"`
 	Holder *string `json:"holder"`
+	// Since is a mode answer's time the session last turned auto, RFC 3339.
+	// A mode command with final_say must give it with auto. It is kept raw
+	// and read only under final_say, so without the key an answer of any
+	// shape reads as before.
+	Since json.RawMessage `json:"since"`
 	// Identities and Owners are question-owner's lists: the questions whose
 	// owner line has ended, for orphaned, and who owns them, for owned.
 	Identities []string `json:"identities"`
