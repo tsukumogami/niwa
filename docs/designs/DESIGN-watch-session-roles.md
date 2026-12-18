@@ -386,9 +386,12 @@ person's `KOTO_HOME` can't be read there.
 review's instance lock. It first reconciles the staged record with what koto
 reported. koto wins any disagreement, since the record's koto fields only
 cache what koto said for the listing to read. Whether the session is idle
-comes from the same activity reader the listing uses for dispatched rows,
-read here by the pass on the host. The listing itself still asks koto
-nothing. Then the pass runs R37's repair order:
+or working comes from the busy read the watch pass already makes before a
+continuation, `watch.ClassifySessionActivity` over the session's job state,
+read here by the pass on the host. A session it classifies busy is working;
+one it can't read counts as working too, so the pass never records a wait
+for a session it can't see. The listing itself still asks koto nothing.
+Then the pass runs R37's repair order:
 
 1. When the session is idle and the newest open `review` need isn't named
    in the wait in effect, `set` the wait with every open need. This is the
@@ -431,11 +434,17 @@ the session idle.
 **A turn niwa didn't start.** Review sessions already refuse messages from
 other sessions (the `niwa watch` exclusion and its deny hook), and niwa has
 no other way to send one a turn. A person can still type into a review,
-through Agent View or a resumed terminal. Each pass that finds a review
-working while a wait is in effect clears the wait, so such a turn reads
-armed for at most one pass interval. The instance lock, which every
-niwa-started turn takes, closes the window between the idle check and the
-`set` for niwa's own turns. Only a person's turn can fall in it.
+through Agent View or a resumed terminal. Every pass checks each review
+with that busy read before anything else for it. When it finds the review
+working while a wait is in effect, it clears the wait at once, before the
+repair order runs. So a person's turn reads armed for at most one pass
+interval: 5 minutes at the default `niwa watch schedule` interval, and
+whatever `--every` sets otherwise, from 2 minutes to 24 hours. That bound
+is accepted. niwa adds no other signal for it: no hook, no transcript
+watcher, nothing beyond the pass. The pass is the signal. The instance
+lock, which every niwa-started turn takes, closes the window between the
+idle check and the `set` for niwa's own turns. Only a person's turn can
+fall in it.
 
 **Crash safety.** Before the escalate, the pass saves `pending_raise{digest}`
 to the staged record. After a crash the next pass finds, in `decisions
@@ -479,21 +488,6 @@ This keeps R37: one wait, naming every open need, whenever the review
 session is idle, on the review's own session. Settling rings the review, withdrawing is followed by a
 `set` without the need, and the repair order never leaves the newest need
 unnamed.
-
-**Where this departs from the PRD's text.** The accepted PRD's R37 and AC47
-still say koto holds "exactly one wait" of kind `need` for each open need.
-koto keeps one wait per session, so per-need waits can't be held. The
-wording settled for this work is the one above: one wait, naming every open
-need, whenever the review session is idle. Each clause of AC47 that speaks
-of a need's wait reads as "the wait names that need". So "both needs are
-open and each has its wait" holds when the one wait names both. "Removes
-its wait" holds when a `set` drops that need from the item. "No
-unsignalled wait remains" holds when the wait is cleared. The stand-in
-cases keep their meaning. A refused `set` leaves the previous wait,
-naming the old need, in place. A failed removal is a `set` that still
-names the withdrawn need, retried each pass. The PRD's R37 and AC47 text
-should be amended to this wording. That's a change to the PRD, not part of
-this design.
 
 #### Alternatives Considered
 
@@ -1128,7 +1122,9 @@ exact argv shapes in readonlycheck and nothing broader.
 - A draft can carry persuasive text meant to steer the person, and no
   filter removes that. The label says who wrote it.
 - A turn a person types into a review reads armed until the next pass
-  clears it, at most one pass interval. A future niwa path that sends a
+  finds it working and clears the wait: at most one pass interval, 5
+  minutes at the default schedule. This bound is accepted, and niwa adds no
+  signal beyond the pass to shorten it. A future niwa path that sends a
   turn without preWake would read armed the same way, so reviewers of
   turn-delivery changes should check for the clear.
 - koto trusts `--ended-by-host` as niwa's word and doesn't check it. That
