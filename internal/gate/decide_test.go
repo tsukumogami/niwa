@@ -25,7 +25,7 @@ func classifyIn(cmd string, p Policy, dir string) Input {
 	r := shellops.Classify(cmd, o)
 	ops := append([]shellops.Operation{}, r.Operations...)
 	ops = append(ops, ResolveRefs(r.Refs)...)
-	return Input{Operations: ops, Commands: r.Commands, Instance: dir}
+	return Input{Operations: ops, Commands: r.Commands, Instance: dir, Text: cmd}
 }
 
 func classify(cmd string, p Policy) Input { return classifyIn(cmd, p, testInstance) }
