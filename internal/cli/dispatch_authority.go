@@ -783,6 +783,11 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	return none
 }
 
+// dispatchAccountHome is the account's home from the user database, the
+// only home dispatch reads [[instance_roles]] under. A variable so a test
+// can give it a temporary home.
+var dispatchAccountHome = callerplace.AccountHome
+
 // boundRootCallerRoles is the roles the machine config gives the caller as
 // the session bound at the instance root, or none. The caller is the
 // session its variable or its record names (both, when both are set, must
