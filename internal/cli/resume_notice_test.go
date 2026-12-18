@@ -40,7 +40,8 @@ func lastResumePrompt(t *testing.T, f *resumeFixture, n int) string {
 		switch {
 		case strings.HasPrefix(l, "arg:"):
 			args = append(args, strings.TrimPrefix(l, "arg:"))
-		case strings.HasPrefix(l, "mapping:"), strings.HasPrefix(l, "env:"):
+		case strings.HasPrefix(l, "mapping:"), strings.HasPrefix(l, "env:"),
+			strings.HasPrefix(l, "wake:"), strings.HasPrefix(l, "wake-on:"):
 		case len(args) > 0:
 			args[len(args)-1] += "\n" + l
 		}
