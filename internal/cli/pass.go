@@ -702,6 +702,9 @@ func removalPolicy(cfg *config.WorkspaceConfig, env *removal.Env) removal.Policy
 	for _, d := range r.Disposable {
 		p.Disposable = append(p.Disposable, d.Pattern)
 	}
+	for _, u := range r.Unique {
+		p.Unique = append(p.Unique, u.Pattern)
+	}
 	trees := map[string][]string{}
 	for name, o := range cfg.Repos {
 		if len(o.BuildTrees) > 0 {

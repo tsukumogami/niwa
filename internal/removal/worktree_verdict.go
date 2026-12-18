@@ -88,6 +88,7 @@ func (e *Env) EvaluateWorktree(ctx context.Context, q WorktreeQuery, p Policy) (
 	rp := repoPolicy{
 		ignoredUnique: p.IgnoredUnique,
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
+		unique:        p.Unique,
 		generated:     generated,
 		proof:         proofPolicy{cloneURLs: p.CloneURLs, cloneURLOf: p.CloneURL, prefixes: p.ProofRemotes},
 	}

@@ -614,6 +614,30 @@ trimmed, and that includes a unit kept because an agent's session records
 can't be found, such as when `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set to a
 relative path.
 
+### Counting paths as unique work
+
+`[[session.removal.disposable]]` and `[[session.removal.unique]]` take the same
+entries and the same glob grammar: `pattern`, and a `review` naming the review
+that added it (niwa checks only that it is non-empty). A disposable match lets
+the removal rule discard a path; a unique match makes the path work, so the
+unit is kept and the path is named.
+
+```toml
+[[session.removal.unique]]
+pattern = "notes/**"
+review = "plans live outside git"
+```
+
+A unique pattern wins over everything else that would let a path go: the
+git-ignored default, shipped and workspace disposable patterns, generated
+files and build trees. It applies in the clones, outside them and in a job
+directory, and in every route that removes an instance or a linked worktree:
+reap, destroy, cleanup, `niwa reap --verdict-only` and the worktree verdict.
+A unique pattern that matches a directory keeps the directory as it would
+keep any other unique one. It still applies when the workspace configuration
+can't be read, since it can only keep. The load refuses an entry with no
+`pattern` or no `review`, or a pattern that isn't a valid relative glob.
+
 Two `[session.removal]` keys control it:
 
 ```toml
@@ -860,7 +884,7 @@ Bash gets past it.
   URLs and the `[session.removal]` `proof_remotes` prefixes, which decide
   which hosts count as proof that a commit is pushed and which hosts get the
   person's credential helper. An agent that can write it chooses both. The
-  rest of `[session.removal]` (`disposable`, `ignored_files`, `job_scratch`)
+  rest of `[session.removal]` (`disposable`, `unique`, `ignored_files`, `job_scratch`)
   and each repository's `build_trees` decide which files the removal rule
   treats as disposable rather than as work. The same file holds the
   `[session.on_reap]` command, which a reap runs as the person after it

@@ -588,3 +588,45 @@ func TestQuestionItemsClassifyForgeAndScanLosses(t *testing.T) {
 		t.Fatalf("items %s: forge %d scan %d could-not-check %d; want 2, 1, 1", describeItems(items), forge, scanItems, couldNot)
 	}
 }
+
+// A path a [[session.removal.unique]] pattern matches keeps the unit even
+// though git ignores it, and the question, an unforced destroy and cleanup
+// all say so, naming the path.
+func TestUniqueRemovalPatternHoldsAnIgnoredFileForEveryRoute(t *testing.T) {
+	f := newPassFixture(t)
+	t.Setenv("HOME", filepath.Dir(f.jobsDir))
+	passGit(t, f.clone, "config", "core.excludesFile", "/dev/null")
+	writeTestFile(t, filepath.Join(f.clone, ".git", "info", "exclude"), "notes/\n")
+	writeTestFile(t, filepath.Join(f.clone, "notes", "plan.md"), "plan\n")
+
+	u := verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	if u.Verdict.Kind != removal.Reap {
+		t.Fatalf("default: %s; want removable", describeItems(u.Verdict.Checks))
+	}
+
+	f.appendConfig(t, "\n[[session.removal.unique]]\npattern = \"notes/**\"\nreview = \"keep plans\"\n")
+	u = verdictByName(t, runVerdictPass(t, f, "").Verdicts, "test-ws-pass")
+	if u.Verdict.Kind != removal.Keep || !strings.Contains(describeEvidence(u.Verdict.Checks), "notes/") {
+		t.Fatalf("question: %s %q; want held naming notes/", describeItems(u.Verdict.Checks), describeEvidence(u.Verdict.Checks))
+	}
+
+	chdirTo(t, f.root)
+	stderr := quietDestroyCmd()
+	setDestroyFlags(t, false, false, "")
+	err := runDestroy(destroyCmd, []string{"test-ws-pass"})
+	if err == nil {
+		t.Fatalf("unforced destroy removed a unit holding a unique path:\n%s", stderr.String())
+	}
+	if !strings.Contains(err.Error(), "notes/") {
+		t.Errorf("destroy's refusal does not name notes/: %v", err)
+	}
+	if _, err := os.Stat(f.inst); err != nil {
+		t.Fatalf("destroy refused but the instance is gone: %v", err)
+	}
+	if _, _, err := runCleanupCommand(t, "--workspace", f.root, "test-ws-pass"); err == nil {
+		t.Errorf("cleanup removed a unit holding a unique path")
+	}
+	if _, err := os.Stat(f.inst); err != nil {
+		t.Fatalf("cleanup refused but the instance is gone: %v", err)
+	}
+}

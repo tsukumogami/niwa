@@ -313,6 +313,10 @@ type Policy struct {
 	// Disposable are the workspace's own disposable patterns, matched
 	// beside the shipped ones.
 	Disposable []string
+	// Unique are the workspace's patterns for paths that count as unique
+	// work. A match keeps the unit and wins over every disposable reading.
+	// A configuration error leaves them in place: they can only keep.
+	Unique []string
 	// BuildTrees returns the build trees the workspace declares for a
 	// repository, as paths relative to its root ending in "/".
 	BuildTrees func(repo string) []string
