@@ -570,9 +570,10 @@ that dispatched it, may hold an authority when one dispatcher holds it and
 the other only passes it on, as long as the carrier is the one its parent
 link names: dispatch the worker with `--parent-from` a directory in the
 carrier's instance. A right is counted only for a child whose workspace-root
-copy and lineage entry both name the carrier as its parent, so a carrier
-that is only the calling session lets the worker launch but passes it
-nothing on its next read.
+copy and lineage entry both name the carrier as its parent. When the carrier
+is only the calling session, its right doesn't count at dispatch either, so
+the dispatch is refused as wider than the dispatcher's grant and nothing
+launches.
 
 #### The level a carrier needs
 

@@ -968,6 +968,13 @@ func sessionCap(grants grantResolver, sessionVar string) *authority.DispatcherCa
 // that is the one the dispatch can't escape. A share that leaves out
 // dispatching refuses the dispatch whichever cap carries it, the session's
 // first, even beside a missing record.
+//
+// A pass-on right counts only from the dispatch the child's parent link
+// names, which here is the anchored one: the resolver reads a right only
+// through that link, so a calling session that only carries an authority
+// would let the child launch with a grant it holds nothing of on its next
+// read. Its right is dropped unless it is the anchored dispatch, and the
+// grant is refused as wider than the dispatcher instead.
 func narrowerCap(anchored, session *authority.DispatcherCap) *authority.DispatcherCap {
 	switch {
 	case anchored == nil:
@@ -984,7 +991,11 @@ func narrowerCap(anchored, session *authority.DispatcherCap) *authority.Dispatch
 			WithheldBy: withheld.WithheldBy, WithheldSource: withheld.WithheldSource, WithheldByInstance: withheld.WithheldByInstance,
 			WithheldWord: withheld.WithheldWord}
 	}
-	held, passOn, derived := authority.CombineShares(*session, *anchored)
+	sessionShare := *session
+	if sessionShare.DispatchID != anchored.DispatchID {
+		sessionShare.PassOn = nil
+	}
+	held, passOn, derived := authority.CombineShares(sessionShare, *anchored)
 	// HeldLevel holds a cap with no level to strict; a larger Level is
 	// narrower, so the narrower of the two is the larger.
 	level := session.HeldLevel()
