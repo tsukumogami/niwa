@@ -452,7 +452,10 @@ keeps the unit for any of these:
   unit for an hour after the ask, `no-record` alone keeps nothing, and a
   command that can't answer keeps the unit with a could-not-check keep that
   says `can't tell its mode`, names the session and looks again an hour
-  later.
+  later. An answer of `own-record` leaves niwa's record to decide, a mode
+  set by hand stands against any answer whose basis isn't `hand`, and a
+  mode record niwa can't read still keeps the unit unless the answer has a
+  basis of its own (`hand`, `lease` or `activity`).
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
   set.

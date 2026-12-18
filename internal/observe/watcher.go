@@ -721,7 +721,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		mode = w.cfg.Mode(m, DialogFor(class, st.CallID, st.FirstSeen), now)
 		if mode.Configured {
 			st.ModeAnswer = mode.Note(now)
-			if mode.Fail == "" {
+			if mode.Decides() {
 				in.Facts.Mode = Fact[string]{Value: mode.Mode, OK: true}
 			}
 		}
@@ -764,7 +764,14 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	if mode.Configured {
 		line.Answers = slices.Clone(mode.Answers)
 		line.Basis, line.Holder = mode.Basis, mode.Holder
-		if mode.Fail != "" || reason == WhyInteractive {
+		// A deferral (own-record) names the command too, so the line shows
+		// the command handed the session to niwa's own record.
+		// A configuration that can't be read names no command, as the other
+		// questions' line for it doesn't.
+		switch {
+		case mode.Command == "":
+			line.Detail = mode.Detail
+		case mode.Fail != "" || reason == WhyInteractive || mode.Mode == ModeOwnRecord:
 			line.Question, line.Command, line.Detail = QuestionMode, mode.Command, mode.Detail
 		}
 	}

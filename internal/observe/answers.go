@@ -139,6 +139,19 @@ const (
 	ModeBasisNoRecord = "no-record"
 )
 
+// ModeOwnRecord is the mode answer that defers to niwa: the command's
+// backend isn't there, so niwa's own mode record decides for the session in
+// this pass, exactly as with no mode command configured. It's no can't tell.
+// Only the mode question takes it.
+const ModeOwnRecord = "own-record"
+
+// Decides reports whether the answer is the session's mode: a mode command
+// answered interactive or auto. An answer that deferred (own-record) or
+// couldn't be given doesn't, and neither does no command.
+func (a ModeAnswer) Decides() bool {
+	return a.Configured && a.Fail == "" && a.Mode != ModeOwnRecord
+}
+
 // Note is the answer as the session's kept state records it, at at.
 func (a ModeAnswer) Note(at time.Time) *ModeNote {
 	return &ModeNote{

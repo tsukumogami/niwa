@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -70,9 +71,11 @@ func TestModeAnswerLiveLeaseKeeps(t *testing.T) {
 }
 
 // A missing mode (no-record) alone keeps nothing, even though it reads
-// interactive for a dialog; nor does a dispatch lease that has lapsed, which
-// the command answers from the record that remains (auto) even while niwa's
-// own launch record says interactive; nor any auto answer.
+// interactive for a dialog; nor does an auto answer from the record that
+// remains while niwa's own launch record says interactive. The lease lives
+// in the command's backend, not in niwa, so a dispatch lease that has lapsed
+// reaches niwa only as such an answer (auto, basis record). Nor does any
+// auto answer.
 func TestModeAnswerThatDoesNotKeep(t *testing.T) {
 	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
 	dispatchInteractive := SessionMode{Value: "interactive", SetBy: "dispatch", SetAt: at.Add(-time.Hour)}
@@ -81,12 +84,10 @@ func TestModeAnswerThatDoesNotKeep(t *testing.T) {
 			&ModeAnswer{Mode: "interactive", Basis: "no-record", Command: "c", At: at}),
 		"no-record beside niwa's interactive": answerUnit(t, dispatchInteractive,
 			&ModeAnswer{Mode: "interactive", Basis: "no-record", Command: "c", At: at}),
-		"lapsed dispatch lease": answerUnit(t, dispatchInteractive,
+		"auto from the record over a dispatch interactive (a lapsed lease)": answerUnit(t, dispatchInteractive,
 			&ModeAnswer{Mode: "auto", Basis: "record", Holder: "dispatch", Command: "c", At: at}),
 		"auto": answerUnit(t, SessionMode{Value: "auto", SetBy: "dispatch", SetAt: at},
 			&ModeAnswer{Mode: "auto", Command: "c", At: at}),
-		"answered over an unreadable record": answerUnit(t, SessionMode{Unreadable: true},
-			&ModeAnswer{Mode: "auto", Basis: "record", Command: "c", At: at}),
 	}
 	for name, u := range cases {
 		if v := evaluateAt(u, at); v.Kind != Reap {
@@ -112,6 +113,95 @@ func TestModeAnswerOtherBasisKeepsAsInteractive(t *testing.T) {
 		}
 		if want := at.Add(KeepReview); !first.Review.Equal(want) || first.Due {
 			t.Errorf("basis %q: review %v due %v; want %v", basis, first.Review, first.Due, want)
+		}
+	}
+}
+
+// An own-record answer defers to niwa's own record: the keep is exactly the
+// one that record gives with no command, and no could-not-check keep is
+// added. An interactive record keeps with its usual reason; auto keeps
+// nothing.
+func TestModeAnswerOwnRecordKeepsAsNiwasRecord(t *testing.T) {
+	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
+	ownRecord := &ModeAnswer{Mode: ModeOwnRecord, Command: "c", At: at}
+	for _, own := range []SessionMode{
+		{Value: "interactive", SetBy: "dispatch", SetAt: at.Add(-time.Hour)},
+		{Value: "auto", SetBy: "dispatch", SetAt: at.Add(-time.Hour)},
+		{Value: "interactive", SetBy: "person", SetAt: at.Add(-time.Hour)},
+		{Value: "interactive", SetBy: "not-recorded"},
+		{Unreadable: true},
+	} {
+		want := evaluateAt(answerUnit(t, own, nil), at)
+		got := evaluateAt(answerUnit(t, own, ownRecord), at)
+		if got.Kind != want.Kind || fmt.Sprint(got.Checks) != fmt.Sprint(want.Checks) {
+			t.Errorf("%+v: own-record gave %s %+v; niwa's own record gives %s %+v", own, got.Kind, got.Checks, want.Kind, want.Checks)
+		}
+		for _, c := range got.Checks {
+			if strings.Contains(c.Evidence, "can't tell") {
+				t.Errorf("%+v: own-record gave a can't tell keep %q", own, c.Evidence)
+			}
+		}
+	}
+	v := evaluateAt(answerUnit(t, SessionMode{Value: "interactive", SetBy: "dispatch", SetAt: at}, ownRecord), at)
+	if first, _ := v.First(); v.Kind != Keep || !strings.Contains(first.Evidence, "mode interactive, set by dispatch") {
+		t.Errorf("own-record over a dispatch interactive: %s %+v; want niwa's usual keep", v.Kind, v.Checks)
+	}
+}
+
+// A mode record niwa can't read still keeps the unit, with its unreadable
+// reason, unless the answer has a real basis of its own (hand, lease or
+// activity): a read fault never lets a unit go.
+func TestModeAnswerUnreadableRecordKeepsWithoutARealBasis(t *testing.T) {
+	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
+	unreadable := SessionMode{Unreadable: true}
+	for name, a := range map[string]*ModeAnswer{
+		"no-record":  {Mode: "interactive", Basis: "no-record", Command: "c", At: at},
+		"no basis":   {Mode: "auto", Command: "c", At: at},
+		"own-record": {Mode: ModeOwnRecord, Command: "c", At: at},
+		"record":     {Mode: "auto", Basis: "record", Command: "c", At: at},
+		"can't tell": {Command: "c", CantTell: "answer-failed: exited with status 3", At: at},
+	} {
+		v := evaluateAt(answerUnit(t, unreadable, a), at)
+		found := false
+		for _, c := range v.Checks {
+			found = found || strings.Contains(c.Evidence, "session "+answerSession+": its mode record can't be read")
+		}
+		if v.Kind != Keep || !found {
+			t.Errorf("%s: verdict %s %+v; want the unreadable record's keep", name, v.Kind, v.Checks)
+		}
+	}
+	// An answer with a real basis stands in for the record.
+	if v := evaluateAt(answerUnit(t, unreadable, &ModeAnswer{Mode: "auto", Basis: "hand", Command: "c", At: at}), at); v.Kind != Reap {
+		t.Errorf("auto, basis hand, over an unreadable record: %s %+v; want reap", v.Kind, v.Checks)
+	}
+}
+
+// A mode niwa recorded as set by hand stands against an answer whose basis
+// isn't hand, in either direction: an auto answer from the record, or with
+// no-record, doesn't drop a hand-set interactive. An answer whose basis is
+// hand (a later hand set in the backend) wins.
+func TestModeAnswerNeverOverridesAHandSetRecord(t *testing.T) {
+	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
+	for _, by := range []string{"person", "agent"} {
+		hand := SessionMode{Value: "interactive", SetBy: by, SetAt: at.Add(-time.Hour)}
+		want := evaluateAt(answerUnit(t, hand, nil), at)
+		if want.Kind != Keep {
+			t.Fatalf("%s's interactive with no command: %s; want keep", by, want.Kind)
+		}
+		for _, basis := range []string{"record", "no-record", ""} {
+			v := evaluateAt(answerUnit(t, hand, &ModeAnswer{Mode: "auto", Basis: basis, Command: "c", At: at}), at)
+			if v.Kind != Keep || fmt.Sprint(v.Checks) != fmt.Sprint(want.Checks) {
+				t.Errorf("%s's interactive, auto basis %q: %s %+v; want its usual keep %+v", by, basis, v.Kind, v.Checks, want.Checks)
+			}
+		}
+		if v := evaluateAt(answerUnit(t, hand, &ModeAnswer{Mode: "auto", Basis: "hand", Command: "c", At: at}), at); v.Kind != Reap {
+			t.Errorf("%s's interactive, auto basis hand: %s %+v; want reap", by, v.Kind, v.Checks)
+		}
+		// The other direction: a hand-set auto isn't kept by an
+		// interactive answer whose basis isn't hand.
+		handAuto := SessionMode{Value: "auto", SetBy: by, SetAt: at.Add(-time.Hour)}
+		if v := evaluateAt(answerUnit(t, handAuto, &ModeAnswer{Mode: "interactive", Basis: "record", Command: "c", At: at}), at); v.Kind != Reap {
+			t.Errorf("%s's auto, interactive basis record: %s %+v; want reap", by, v.Kind, v.Checks)
 		}
 	}
 }

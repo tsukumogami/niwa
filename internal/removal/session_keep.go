@@ -101,14 +101,16 @@ type SessionMode struct {
 	Unreadable bool
 	// Answer is what the workspace's mode command said about the session,
 	// nil when the workspace configures none. When it is set, it is the
-	// session's mode and niwa's own record above keeps nothing.
+	// session's mode and niwa's own record above keeps nothing, unless it
+	// is ModeOwnRecord, which leaves niwa's record to decide.
 	Answer *ModeAnswer
 }
 
 // ModeAnswer is a workspace mode command's answer about a session, asked
 // when the removal read the session's facts.
 type ModeAnswer struct {
-	// Mode is "interactive" or "auto"; empty when CantTell is set.
+	// Mode is "interactive", "auto" or ModeOwnRecord; empty when CantTell
+	// is set.
 	Mode string
 	// Basis is why the command answered so, empty when it gave none.
 	// "lease" (someone holds the session) and "no-record" (the command's
@@ -128,9 +130,15 @@ type ModeAnswer struct {
 
 // The mode answer's bases this package reads.
 const (
+	modeBasisHand     = "hand"
 	modeBasisLease    = "lease"
+	modeBasisActivity = "activity"
 	modeBasisNoRecord = "no-record"
 )
+
+// ModeOwnRecord is the answer a mode command gives to defer to niwa: the
+// keep check then reads niwa's own record, as if no command answered.
+const ModeOwnRecord = "own-record"
 
 // SessionWait is a session's wait record: a session waiting on a person.
 type SessionWait struct {
@@ -165,7 +173,11 @@ func SessionKeeps(sessions []SessionFacts, now time.Time) []Check {
 // apart from the turns around it, and one whose mode or wait record can't be
 // read. When the workspace configures a mode command, its answer
 // (SessionMode.Answer) takes the place of niwa's own mode record in the same
-// mode check (see answerKeep), and niwa's record isn't read for it.
+// mode check (see answerKeep), and niwa's record isn't read for it, with
+// three exceptions. An own-record answer defers: niwa's own record decides,
+// as with no command. A record set by hand stands against any answer whose
+// basis isn't hand. And a record niwa can't read still keeps unless the
+// answer has a real basis (hand, lease or activity).
 func sessionKeeps(u Unit, p Policy) []Check {
 	sessions := append([]SessionFacts(nil), u.Sessions...)
 	sort.SliceStable(sessions, func(i, j int) bool { return sessions[i].ID < sessions[j].ID })
@@ -178,7 +190,18 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		// A fact that can't be read found nothing, so its keep doesn't
 		// say "held by".
 		unread := "session " + s.ID + ": "
-		if a := s.Mode.Answer; a != nil {
+		answer := s.Mode.Answer
+		if answer != nil && answer.Mode == ModeOwnRecord {
+			// The command deferred: niwa's own record decides, exactly as
+			// with no command configured.
+			answer = nil
+		}
+		if answer != nil && answer.CantTell == "" && handSet(s.Mode) && answer.Basis != modeBasisHand {
+			// A mode set by hand stands against any answer but one that
+			// says a later hand set it (basis hand).
+			answer = nil
+		}
+		if a := answer; a != nil {
 			// A workspace's mode command answers for the session: its
 			// answer is the mode, in place of niwa's own record.
 			if k, ok := answerKeep(s.ID, a, p.Now); ok {
@@ -199,7 +222,9 @@ func sessionKeeps(u Unit, p Policy) []Check {
 		if s.UnattributedUnreadable {
 			keeps = append(keeps, undatedKeep(unread+"its unattributed turn can't be read"))
 		}
-		if s.Mode.Unreadable && s.Mode.Answer == nil {
+		// A read fault never lets a unit go: only an answer with a real
+		// basis of its own stands in for a record niwa can't read.
+		if s.Mode.Unreadable && !realBasis(answer) {
 			keeps = append(keeps, undatedKeep(unread+"its mode record can't be read"))
 		}
 		if s.Wait.Unreadable {
@@ -298,4 +323,24 @@ func datedKeep(evidence string, set time.Time, span time.Duration, now time.Time
 		c.Evidence += ", due"
 	}
 	return c
+}
+
+// handSet reports whether niwa's own mode record was set by hand (origin
+// hand): by a person or an agent with niwa mode set, not by dispatch.
+func handSet(m SessionMode) bool {
+	return !m.Unreadable && m.Value != "" && (m.SetBy == modeSetByPerson || m.SetBy == modeSetByAgent)
+}
+
+// realBasis reports whether a is an answer with a basis of its own: a hand
+// set, a live lease or a person's activity in the command's backend. Only
+// such an answer stands in for a mode record niwa can't read.
+func realBasis(a *ModeAnswer) bool {
+	if a == nil || a.CantTell != "" {
+		return false
+	}
+	switch a.Basis {
+	case modeBasisHand, modeBasisLease, modeBasisActivity:
+		return true
+	}
+	return false
 }

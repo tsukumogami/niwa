@@ -282,3 +282,38 @@ func TestModeRecordForEachOrigin(t *testing.T) {
 		}
 	}
 }
+
+// An own-record answer defers to niwa: for that session in that pass niwa's
+// own mode row decides, in both directions, exactly as with no mode command.
+// No can't tell is written; the line still names the command and carries
+// mode=own-record, and the kept answer shows it. Only mode takes the word.
+func TestModeAnswerOwnRecordDefersToNiwasRecord(t *testing.T) {
+	f := newAnswerFixture(t, "")
+	cmd := f.script(t, "word.sh", wordScript)
+	f.writeConfig(t, answersTable("mode", cmd)+answersTable("leave_standing", cmd))
+	f.setWord(t, "mode", "own-record")
+	f.setWord(t, "leave-standing", "go")
+
+	// niwa's own record says auto: the table goes on to leave-standing.
+	f.facts.Mode.Value = observe.ModeAuto
+	wantLine(t, f.pass(t), map[string]any{"decision": "would-act", "reason": "nobody-there", "answers": "[mode=own-record leave-standing=go]"})
+	if got := f.asked(t); fmt.Sprint(got) != "[mode leave-standing]" {
+		t.Errorf("asked %v, want mode then leave-standing", got)
+	}
+
+	// niwa's own record says interactive: niwa's row leaves the session.
+	f.facts.Mode.Value = observe.ModeInteractive
+	wantLine(t, f.pass(t), map[string]any{"decision": "leave", "reason": "interactive", "question": "mode", "command": cmd, "answers": "[mode=own-record]"})
+	n := f.state(t).ModeAnswer
+	if n == nil || n.Answer != observe.ModeOwnRecord || n.CantTell != "" || n.Command != cmd {
+		t.Fatalf("kept answer %+v; want own-record from the command, no can't tell", n)
+	}
+	if a := modeAnswered(f.home, true, answerTestSession); a == nil || a.Answer != "own-record" || a.Source != cmd || a.CantTell != "" {
+		t.Errorf("facts view's answer %+v", a)
+	}
+
+	// Another question doesn't take the word.
+	f.facts.Mode.Value = observe.ModeAuto
+	f.setWord(t, "leave-standing", "own-record")
+	wantLine(t, f.pass(t), map[string]any{"reason": "answer-unreadable", "question": "leave-standing"})
+}

@@ -944,7 +944,7 @@ Three questions about a dialog can each have a command:
 
 | Table | Asks | Words |
 |-------|------|-------|
-| `mode` | is this session interactive or auto? | `interactive`, `auto`, `undecided` |
+| `mode` | is this session interactive or auto? | `interactive`, `auto`, `own-record`, `undecided` |
 | `leave_standing` | should this dialog be left standing? | `leave`, `go`, `undecided` |
 | `reason_gone` | has the reason for an earlier leave gone? | `gone`, `standing`, `undecided` |
 
@@ -1106,8 +1106,15 @@ mode row, so it works in both directions: `interactive` leaves a session
 niwa's own record calls auto, and `auto` lets the table go on for a session
 niwa's own record calls interactive. Without the table nothing here runs, and
 niwa's own record decides exactly as before. A `workspace.toml` that can't
-be read leaves niwa's own record to decide the mode; the other questions
-still read `answers-config-unreadable`.
+be read may configure a mode command, so niwa can't tell the mode: it reads
+`answers-config-unreadable`, and a removal keeps the unit as below.
+
+**A mode set by hand.** When niwa's own record says a person or an agent
+set the mode by hand (`niwa mode set`, origin `hand` in the request), the
+removal rule keeps to that record whatever the command answers, in either
+direction, unless the answer's `basis` is `hand`: a later set by hand in the
+command's backend, which then wins. A hand-set `interactive` keeps the unit
+with its usual keep even when the command answers `auto`.
 
 A pass asks once for each session it decides about on a dialog (not one a
 PermissionRequest hook owns), and keeps the last answer in the session's
@@ -1152,16 +1159,32 @@ niwa's own mode record and the latest person activity:
 ```
 
 `basis` says why the command answered as it did, and `holder` who holds the
-session; each is 1 to 64 characters from `A-Z a-z 0-9 . _ : -` when it's
-there, and an answer without them stays valid. Two bases mean something to
+session; each, when it's given, is 1 to 64 characters from `A-Z a-z 0-9 . _ : -`
+(an empty value is unreadable), and an answer without them stays valid. Two bases mean something to
 niwa. `lease` is a live lease someone holds: it keeps the unit, looked at
 again an hour after the ask. `no-record` says the command's backend holds no
 record of the session: it reads `interactive` for a dialog, but on its own
-keeps no unit. A lease that has lapsed isn't answered as a lease, so it's no
-reason to keep anything on its own. Any other basis goes through the rule
+keeps no unit. The lease lives in the command's backend, so one that has lapsed
+reaches niwa only as an answer with another basis (`auto` from the
+record, say), and is no reason to keep anything on its own. A mode record
+niwa can't read still keeps the unit (`its mode record can't be read`)
+unless the answer has a basis of its own: `hand`, `lease` or `activity`. A
+read fault never lets a unit go. Any other basis goes through the rule
 for the mode answered: `interactive` keeps the unit for 14 days, as niwa's
 own interactive mode does, and `auto` keeps nothing for the mode. The
 decision line carries `basis` and `holder`.
+
+**Deferring to niwa.** The `mode` question takes a fourth word,
+`own-record`: the command's backend isn't there, so niwa should use its own
+record. For that session in that pass niwa does exactly what it does with no
+mode command configured: its own mode row decides the dialog, and the
+removal rule's mode keep reads niwa's own record. No can't tell is written
+and nothing is logged as an error. The decision line still names the
+question and the command, with `mode=own-record` in its answers, and the
+facts view shows `own-record` with the command as its source, so it's
+visible that the command deferred. Only `mode` takes the word; on another
+question it's an unreadable answer. A backend that's there but can't answer
+should exit non-zero or answer `undecided`, which stay can't tell.
 
 **When the mode command can't answer.** niwa can't tell the mode, so it
 leaves the session alone: its dialog stays standing, no attempt is counted,
@@ -1169,14 +1192,17 @@ and the decision line is `cant-tell`, naming the session, the question and
 the command. A non-zero exit or a command that couldn't start reads
 `mode-answer-failed`, a run past its timeout or the budget
 `mode-answer-timeout`, `undecided` `mode-answer-undecided`, and output niwa
-can't read (a bad `basis` or `holder` included) `answer-unreadable`. An act
+can't read `answer-unreadable`: an answer about another session, and a
+`basis` or `holder` that's given but isn't 1 to 64 label characters (an empty
+one included), among them. An act
 whose re-check can't get an answer is refused with the same word. The
 removal rule keeps the unit with a could-not-check keep that says `can't
 tell its mode` and names the session and the reason, looked at again an hour
 after the ask, as its listing shows.
 
 **An example adapter.** This command answers from a session-mode store
-when one is installed, and from niwa's own record otherwise. It uses koto's
+when one is installed, and answers `own-record` otherwise, so niwa's own record
+decides with no error. It uses koto's
 `koto session mode get` as the store: it passes niwa's record and activity
 as the caller's values, maps `interactive` to the answer, `because` to the
 basis and the deciding lease's holder to the holder, and exits non-zero when
@@ -1192,7 +1218,7 @@ command = ".niwa/answers/mode.sh"
 ```sh
 #!/bin/sh
 # .niwa/answers/mode.sh: answer niwa's mode question from koto, or from
-# niwa's own record when koto isn't installed.
+# niwa's own record (own-record) when koto isn't installed.
 set -eu
 req=$(cat)
 field() { printf '%s' "$req" | jq -r "$1"; }
@@ -1204,12 +1230,7 @@ answer() {
      + (if $b == "" then {} else {basis:$b} end) + (if $h == "" then {} else {holder:$h} end)'
 }
 if ! command -v koto >/dev/null 2>&1; then
-  [ "$(field .record_unreadable)" = true ] && { echo "niwa's mode record can't be read" >&2; exit 1; }
-  case $(field '.record.mode // ""') in
-    auto) answer auto record "" ;;
-    interactive) answer interactive record "" ;;
-    *) answer interactive no-record "" ;;
-  esac
+  answer own-record "" ""
   exit 0
 fi
 set -- koto session mode get "$session"

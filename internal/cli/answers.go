@@ -79,7 +79,7 @@ const maxOwnerEntry = 200
 
 // answerWords are the words each question takes.
 var answerWords = map[string][]string{
-	observe.QuestionMode:          {answerInteractive, answerAuto, answerUndecided},
+	observe.QuestionMode:          {answerInteractive, answerAuto, observe.ModeOwnRecord, answerUndecided},
 	observe.QuestionLeaveStanding: {answerLeave, answerGo, answerUndecided},
 	observe.QuestionReasonGone:    {answerGone, answerStanding, answerUndecided},
 	observe.QuestionOwner:         {observe.OwnerOrphaned, observe.OwnerOwned, observe.OwnerNone, observe.OwnerUndecided},
@@ -288,8 +288,8 @@ type answerDoc struct {
 	Reason    string  `json:"reason"`
 	// Basis and Holder are a mode answer's optional fields: why it
 	// answered so, and who holds the session. Both may be left out.
-	Basis  string `json:"basis"`
-	Holder string `json:"holder"`
+	Basis  *string `json:"basis"`
+	Holder *string `json:"holder"`
 	// Identities and Owners are question-owner's lists: the questions whose
 	// owner line has ended, for orphaned, and who owns them, for owned.
 	Identities []string `json:"identities"`
@@ -458,8 +458,8 @@ func readAnswer(out *capBuffer, question, sessionID, callID string) (answerDoc, 
 		return answerDoc{}, "a leave answer gives no reason"
 	}
 	if question == observe.QuestionMode {
-		if !modeAnswerWord(a.Basis) || !modeAnswerWord(a.Holder) {
-			return answerDoc{}, "a mode answer's basis or holder is not 1 to 64 characters from A-Z a-z 0-9 . _ : -"
+		if !modeLabel(a.Basis) || !modeLabel(a.Holder) {
+			return answerDoc{}, "a mode answer's basis or holder is given but isn't 1 to 64 characters from A-Z a-z 0-9 . _ : -"
 		}
 	}
 	if question == observe.QuestionOwner {

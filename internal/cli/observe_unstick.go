@@ -155,11 +155,12 @@ func observerUnstick(ctx context.Context, m observe.Marker, req observe.UnstickR
 		if err != nil {
 			return err
 		}
-		if mode.Configured {
+		// An own-record answer leaves niwa's own record to decide.
+		if mode.Decides() {
 			facts.Mode = observe.Fact[string]{Value: mode.Mode, OK: true}
 		}
 		if err := observeFactsRefusal(facts, req.Class, time.Now()); err != nil {
-			if hr, ok := err.(*retaskHookRefusal); ok && mode.Configured && hr.Reason == string(observe.WhyInteractive) {
+			if hr, ok := err.(*retaskHookRefusal); ok && mode.Decides() && hr.Reason == string(observe.WhyInteractive) {
 				hr.Answer, hr.Question, hr.Command = true, observe.QuestionMode, mode.Command
 			}
 			return err

@@ -105,10 +105,15 @@ func modeActivityFor(a clidoc.Activity) *modeRequestActivity {
 	return &modeRequestActivity{At: a.At, Label: modeLabelTranscript}
 }
 
-// modeAnswerWord reports whether s is an empty basis or holder, or one of 1 to
-// 64 characters from A-Z a-z 0-9 . _ : -.
-func modeAnswerWord(s string) bool {
-	if len(s) > maxModeWord {
+// modeLabel reports whether a mode answer's basis or holder is left out (nil)
+// or, when given, 1 to 64 characters from A-Z a-z 0-9 . _ : -. A given empty
+// value isn't one.
+func modeLabel(p *string) bool {
+	if p == nil {
+		return true
+	}
+	s := *p
+	if s == "" || len(s) > maxModeWord {
 		return false
 	}
 	for _, r := range s {
@@ -140,12 +145,16 @@ func modeFailReason(why observe.DecisionReason) observe.DecisionReason {
 // mode asks m's workspace's mode command about its session, standing on d
 // (nil for the removal rule), and returns its answer. own reads niwa's own
 // mode fact and activity for the request; it is called only when a command
-// is configured. A workspace with no mode command, and one whose
-// configuration can't be read, answers not Configured: niwa's own record
-// stands, and the other questions say why a configuration can't be read.
+// is configured. A workspace with no mode command answers not Configured:
+// niwa's own record stands. One whose configuration can't be read may
+// configure one, so niwa can't tell: the answer is a can't tell
+// (answers-config-unreadable), which a removal keeps as could-not-check.
 func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clidoc.ModeFact, clidoc.Activity)) observe.ModeAnswer {
 	l := g.load(m.WorkspaceRoot)
-	if l.err != nil || !l.cfg.Mode.Configured() {
+	if l.err != nil {
+		return observe.ModeAnswer{Configured: true, Fail: observe.WhyAnswersConfigUnreadable, Detail: scrubGateText(l.err.Error(), maxAnswerReason)}
+	}
+	if !l.cfg.Mode.Configured() {
 		return observe.ModeAnswer{}
 	}
 	c := l.cfg.Mode
@@ -172,7 +181,7 @@ func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clido
 		out.Fail, out.Detail = modeFailReason(v.Reason), v.Detail
 		return out
 	}
-	out.Mode, out.Basis, out.Holder = a.Answer, a.Basis, a.Holder
+	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)
 	return out
 }
 
@@ -287,4 +296,12 @@ func modeAnsweredLine(a *clidoc.ModeAnswered) string {
 		}
 	}
 	return line + ", by " + strconv.Quote(a.Source) + " at " + a.At
+}
+
+// deref is *p, or "" when p is nil.
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
