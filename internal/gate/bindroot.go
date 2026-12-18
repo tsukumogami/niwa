@@ -19,6 +19,11 @@ const reasonBindRoot = "niwa authority bind-root is run by a person at a termina
 // bindRootWord is the subcommand word both checks look for.
 const bindRootWord = "bind-root"
 
+// BindRootDenied reports whether the call holds niwa authority bind-root by
+// either check, so Decide denies it by RuleBindRoot without the policy or
+// the binding.
+func BindRootDenied(in Input) bool { return bindRootItem(in) != nil }
+
 // bindRootItem returns the deny item for the call when the parsed check or
 // the word check finds niwa authority bind-root in it, nil otherwise.
 func bindRootItem(in Input) *item {
@@ -27,7 +32,7 @@ func bindRootItem(in Input) *item {
 			return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
 		}
 	}
-	if BindRootWord(in.Text) {
+	if BindRootWord(in.Text) || bindRootSpliced(in.Text) {
 		return &item{sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
 	}
 	for i := range in.Commands {
@@ -40,9 +45,9 @@ func bindRootItem(in Input) *item {
 	return nil
 }
 
-// BindRootCommand is the parsed check: a command whose program is niwa (by
-// file name, case folded) and whose words could run niwa authority
-// bind-root. It holds when, after niwa, a word is bind-root (case folded),
+// BindRootCommand is the parsed check: a command whose words could run niwa
+// authority bind-root. For a command whose program is niwa (by file name,
+// case folded) it holds when, after niwa, a word is bind-root (case folded),
 // or a word that is or could be authority is followed by a word that could
 // be bind-root. A run-time word (an expansion, or the words xargs adds)
 // could be either, and a glob word could be whatever it matches. Every
@@ -50,10 +55,17 @@ func bindRootItem(in Input) *item {
 // can't be told from a subcommand word without knowing how niwa parses it,
 // so niwa --instance x authority bind-root and niwa $X authority bind-root
 // are both found.
+//
+// For any other command, whose words may become a niwa line at run time
+// (built and piped to a shell, or run by a wrapper), it holds when a word
+// that is authority, or a glob matching it, is followed by a run-time word
+// that could be bind-root, so x authority bind-$X is found. A literal
+// bind-root anywhere is the word check's to find.
 func BindRootCommand(cmd shellops.Command) bool {
-	if len(cmd.Argv) == 0 || cmd.Argv[0] == shellops.NonLiteral || !strings.EqualFold(path.Base(cmd.Argv[0]), "niwa") {
+	if len(cmd.Argv) == 0 {
 		return false
 	}
+	isNiwa := cmd.Argv[0] != shellops.NonLiteral && strings.EqualFold(path.Base(cmd.Argv[0]), "niwa")
 	could := func(i int, word string) bool {
 		w := cmd.Argv[i]
 		if w != shellops.NonLiteral {
@@ -68,17 +80,48 @@ func BindRootCommand(cmd shellops.Command) bool {
 	authority := false
 	for i := 1; i < len(cmd.Argv); i++ {
 		w := cmd.Argv[i]
-		if w != shellops.NonLiteral && strings.EqualFold(w, bindRootWord) {
+		if isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, bindRootWord) {
 			return true
 		}
 		if authority && w == shellops.NonLiteral && could(i, bindRootWord) {
 			return true
 		}
-		if could(i, "authority") {
+		switch {
+		case isNiwa && could(i, "authority"):
+			authority = true
+		case !isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, "authority"):
+			authority = true
+		case !isNiwa && w == shellops.NonLiteral && i < len(cmd.Patterns) && cmd.Patterns[i] != "" && could(i, "authority"):
 			authority = true
 		}
 	}
 	return false
+}
+
+// bindRootSpliced is the line-as-written form of the run-time rule: after a
+// word authority (case folded), a later word that is bind- or a longer
+// start of bind-root, but not all of it, so bind-root can only be finished
+// at run time (x authority bind-$X, or a format string such as
+// printf 'niwa authority bind-%s' root | sh).
+func bindRootSpliced(text string) bool {
+	authority := false
+	for _, w := range bindRootTokens(text) {
+		lw := strings.ToLower(w)
+		if authority && len(lw) >= len("bind-") && len(lw) < len(bindRootWord) && strings.HasPrefix(bindRootWord, lw) {
+			return true
+		}
+		if lw == "authority" {
+			authority = true
+		}
+	}
+	return false
+}
+
+// bindRootTokens splits text into words of letters, digits, '_' and '-'.
+func bindRootTokens(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
+	})
 }
 
 // BindRootWord is the word check: bind-root as a whole word, case folded,
@@ -88,9 +131,7 @@ func BindRootCommand(cmd shellops.Command) bool {
 // at all is still denied. The cost is stated: grep bind-root docs is denied
 // too.
 func BindRootWord(text string) bool {
-	for _, w := range strings.FieldsFunc(text, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-')
-	}) {
+	for _, w := range bindRootTokens(text) {
 		if strings.EqualFold(w, bindRootWord) {
 			return true
 		}

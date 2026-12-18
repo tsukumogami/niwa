@@ -753,19 +753,26 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		}
 		res := shellops.Classify(text, opts)
 		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), env)
+		in.Commands = res.Commands
+		in.Text = text
 		if g.policyErr != nil {
+			// The bind-root deny reads no policy, so a table that can't
+			// load still gives it, with its own rule, rather than a failure
+			// a shim may read as its own verdict.
+			if gate.BindRootDenied(in) {
+				return gateRoute{in: gate.Input{Instance: in.Instance, Commands: in.Commands, Text: in.Text}}
+			}
 			// A write to the gate's own files is gated whatever the
 			// policy says, so it fails too.
 			if gate.CouldBeGated(res, tool) || len(writes) > 0 {
 				return gateRoute{failure: gate.FailurePolicy}
 			}
+			in.Commands, in.Text = nil, ""
 			return gateRoute{in: in}
 		}
 		// A re-run or dispatch keeps its target here; gateContext.decide
 		// reads its workflow only when that could change the verdict.
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
-		in.Commands = res.Commands
-		in.Text = text
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input
 		// hasn't been through readGatePayload, so it's checked here too.

@@ -362,10 +362,17 @@ niwa (by file name, in any case) followed by `bind-root`, or by a word that is
 or could be `authority` and then one that could be `bind-root`, so
 `niwa --instance x authority bind-root`, `env -i X=1 niwa ...`,
 `sh -c '...'`, `xargs niwa bind-root` and `niwa $X authority bind-root` are
-all denied. The word check denies any line holding `bind-root` as a whole word
-in any case, which catches wrappers the classifier doesn't see through
-(`script`, `timeout`, `setsid`, `stdbuf`). It also denies
-`grep bind-root docs`; that's the cost of reading the line as written. The
+all denied. Any other command whose words could become a niwa line at run
+time is held to the same rule: `authority` followed by a run-time word, as
+in `x authority bind-$X` or `x authority $X`, is denied. The word check
+denies any line holding `bind-root` as a whole word in any case, which
+catches wrappers the classifier doesn't see through (`script`, `timeout`,
+`setsid`, `stdbuf`), and any line where `authority` is followed by a word
+that's only the start of it (`bind-`, `bind-ro`), as in
+`printf 'niwa authority bind-%s' root | sh`. It also denies
+`grep bind-root docs`; that's the cost of reading the line as written. None
+of this reads the policy, so a `[gate]` table that can't load still leaves
+bind-root denied by `builtin:bind-root`. The
 binding, the `.niwa` directory holding it, the instance directory and the
 machine config's directory are all gate-write. See
 [authority-grants.md](authority-grants.md) for which sessions get nothing and
