@@ -954,10 +954,14 @@ posting can be switched on.
   branch and pull request it needs there, and deletes that repository
   when it finishes. Apart from the create call itself, every API call it
   makes names that repository; it never reads, writes or lists any other
-  repository, real or existing, and refuses to start if the generated
-  name already exists. The test's HTTP client goes through a recording
-  transport, and the test fails when any request is neither the create
-  call nor under `/repos/<account>/<generated-name>/`.
+  repository, real or existing. Before creating, it checks the generated
+  name with one `GET /repos/<account>/<generated-name>`, which the
+  transport allows, and refuses to start if that finds a repository; the
+  refusal only reads that name and writes nothing. The test's HTTP client
+  goes through a recording transport, and the test fails when any request
+  is neither exactly `POST /user/repos` (the create call) nor under
+  `/repos/<account>/<generated-name>` (that exact name, not one that only
+  starts with it).
 - [ ] The delete runs on every exit path: a passing run, a failed
   assertion, a panic, an API error mid-run and an interrupt (a deferred
   cleanup plus `t.Cleanup`, and a signal handler for an interrupt). When
