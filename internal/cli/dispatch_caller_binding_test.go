@@ -233,23 +233,28 @@ func TestCallerBinding_PlainTerminalUnchanged(t *testing.T) {
 	}
 }
 
-// TestCallerBinding_InInstanceUnchanged: a dispatch from inside an instance is
-// capped by that instance's record, keyed or not, as before.
-func TestCallerBinding_InInstanceUnchanged(t *testing.T) {
+// TestCallerBinding_PreKeySessionInItsInstance: a session dispatched before
+// caller keys holds none inside its own instance, as at the root, even when
+// its session record names it: another worker can point its record
+// directory there. The warning gives the restart advice.
+func TestCallerBinding_PreKeySessionInItsInstance(t *testing.T) {
 	resetParentFrom(t)
-	root, _ := authorityWorkspace(t, r8aExample, "")
+	root, f := authorityWorkspace(t, r8aExample, "")
 	inst := installedInstance(t, root, "test-ws-caller", parentRecord(t))
 	keyedMapping(t, root, callerSessionID, inst, "")
-	agentSessionEnv(t, "")
+	agentSessionEnv(t, callerRecordDir(t, callerSessionID, inst))
 	t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
 	chdir(t, inst)
-	dispatchRoles = []string{"coordinator"}
 	_, stderr, err := runDispatchCmd(t, "do a thing")
-	if err == nil {
-		t.Fatalf("a dispatch from inside a grantless instance got --role coordinator; want the never-wider refusal\n%s", stderr)
+	if err != nil {
+		t.Fatalf("dispatch: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(err.Error(), parentDispatchID) {
-		t.Errorf("refusal = %v, want it to name the instance's dispatch %s", err, parentDispatchID)
+	wantHeldToNone(t, f, "a pre-key session inside its own instance")
+	if !strings.Contains(stderr, "dispatched before the binding existed") || !strings.Contains(stderr, "dispatching it again") {
+		t.Errorf("the warning doesn't give the restart advice:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "from inside its instance") {
+		t.Errorf("the warning still points at the instance route:\n%s", stderr)
 	}
 }
 

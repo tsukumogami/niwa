@@ -160,7 +160,9 @@ func TestDispatchLineage_NeverKeyedWithoutAKeyMatch(t *testing.T) {
 			t.Setenv("CLAUDE_CODE_SESSION_ID", callerSessionID)
 			t.Setenv("NIWA_CALLER_KEY", "")
 			chdir(t, inst)
-		}, lineage.Link{ID: callerSessionID, Source: lineage.SourceObserved}, lineage.Link{ID: parentDispatchID, Source: lineage.SourceObserved}},
+			// A keyed worker that drops its key isn't verified: it holds
+			// none and its parent session is recorded as stripped.
+		}, lineage.Link{Source: lineage.SourceStripped}, lineage.Link{ID: parentDispatchID, Source: lineage.SourceObserved}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -354,10 +356,15 @@ func TestDispatchLineage_KeyedParentLeavesTheGrandchildUnchanged(t *testing.T) {
 		all := authority.Authorities()
 		childHeld = grantResolver{root: root, policy: authority.Policy{BaseCeiling: &all}}.grant(rec)
 
+		// The child dispatches the grandchild as the session its caller key
+		// identifies: an agent session nothing identifies holds none.
 		chdir(t, child)
-		agentSessionEnv(t, "")
+		if err := workspace.WriteSessionMapping(root, workspace.SessionMapping{SessionID: dispatchTestSessionID, InstancePath: child, Origin: workspace.MappingOriginDispatch, DispatchID: rec.DispatchID, CallerKeySHA256: callerKeyHash(callerTestKey)}); err != nil {
+			t.Fatal(err)
+		}
+		agentSessionEnv(t, callerRecordDir(t, dispatchTestSessionID, child))
 		t.Setenv("CLAUDE_CODE_SESSION_ID", dispatchTestSessionID)
-		t.Setenv("NIWA_CALLER_KEY", "")
+		t.Setenv("NIWA_CALLER_KEY", callerTestKey)
 		dispatchGrants = []string{grandchildGrant}
 		_, _, err := runDispatchCmd(t, "grandchild")
 		coordinatorLive("after the grandchild dispatch")

@@ -92,8 +92,7 @@ func TestCallerBinding_ResumedKeyedSessionKeepsItsGrant(t *testing.T) {
 // TestCallerBinding_ResumedPreChangeSessionNamesItsCause: a session
 // dispatched before the binding and resumed since still holds none at the
 // root, but the variable naming its resume id isn't taken for another
-// session: the reason is the missing key, with the way out through its own
-// instance.
+// session: the reason is the missing key, with the way out a restart.
 func TestCallerBinding_ResumedPreChangeSessionNamesItsCause(t *testing.T) {
 	resetParentFrom(t)
 	root, f := authorityWorkspace(t, r8aExample, "")
@@ -109,8 +108,11 @@ func TestCallerBinding_ResumedPreChangeSessionNamesItsCause(t *testing.T) {
 	if strings.Contains(stderr, "can't tell which session is calling") {
 		t.Errorf("the warning takes the resumed id for another session:\n%s", stderr)
 	}
-	if !strings.Contains(stderr, "dispatched before the binding existed") || !strings.Contains(stderr, "from inside its instance "+inst) {
-		t.Errorf("the warning doesn't name the missing key and the session's own instance:\n%s", stderr)
+	if !strings.Contains(stderr, "dispatched before the binding existed") || !strings.Contains(stderr, "dispatching it again") {
+		t.Errorf("the warning doesn't name the missing key and the restart:\n%s", stderr)
+	}
+	if strings.Contains(stderr, "from inside its instance") {
+		t.Errorf("the warning still points at the instance route, which holds none too:\n%s", stderr)
 	}
 }
 
