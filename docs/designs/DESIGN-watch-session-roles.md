@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A review session `niwa watch` stages lives only in a staged record under
   `.niwa/watch/`, outside the session mappings and launch records that
@@ -10,14 +10,37 @@ problem: |
   and maintain a koto `review` need and its wait from the host, and make
   it findable by the wake without marking it dispatched; bunki then needs
   to show, filter and act on those rows through niwa's and koto's commands.
+decision: |
+  The staged record becomes the review row's single source. The watch pass
+  writes the title, commits, mode, launch options digest and koto state
+  into it, and `niwa sessions` lists one row per record with
+  `session_role` and a `review` object. Each review gets a `watch`-origin
+  mapping carrying its reap key, and the reap's keep moves onto the staged
+  record. niwa raises review needs from the host against the review's own
+  koto anchor. One host-attested wait (`--ended-by-host niwa`) names every
+  open need whenever the session is idle, and niwa clears it before any
+  turn. Follow-up reuses the continuation's retask hooks and discard
+  becomes an ordered, probed step list. bunki adds a row field, a filter
+  applied while drawing, and typed runners for the draft and discard.
+rationale: |
+  Reading the record niwa already writes gives exactly one row per review
+  with no second store to keep in step. Raising needs on the review's own
+  anchor makes the review the raiser, so a settled need rings the session
+  the wake reads, which a niwa-owned root or child sessions can't do. The
+  host attestation, with the clear before every turn, is how a session
+  with no koto hook can read as armed without a working one ever doing so.
+  Reusing the continuation and teardown paths keeps containment in one
+  place. The parts that don't need koto ship first, and the need path
+  waits behind a version check for koto's release.
 upstream: docs/prds/PRD-watch-session-roles.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: watch session roles
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
