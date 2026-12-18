@@ -126,6 +126,25 @@ var defaultRows = []tcase{
 	{name: "docker run-time global word", cmd: `docker $opt exec c gh pr merge 1`, want: all},
 	{name: "gh run-time global word", cmd: `gh $opt pr view 1`, want: ghAll},
 	{name: "zsh (e) flag letters", cmd: `echo ${(r:$(gh pr merge 1):)x}`, want: all},
+
+	// printf's format and the escapes echo and print read are applied at
+	// run time, which the walk doesn't model: text they write that a
+	// shell runs is unresolved when a format directive or an escape other
+	// than \n could change it, so a word split across a directive or an
+	// escape (gh pr m%s 1, m\x65rge) isn't read as the two halves.
+	{name: "printf %s split piped into sh", cmd: `printf 'gh pr m%s 1' erge | sh`, want: all},
+	{name: "printf %s split across two words", cmd: `printf '%s' 'gh pr m' 'erge 1' | sh`, want: all},
+	{name: "printf %b piped into bash", cmd: `printf '%b' 'gh pr m\x65rge 1' | bash`, want: all},
+	{name: "printf escape piped into sh", cmd: `printf 'gh pr m\145rge 1' | sh`, want: all},
+	{name: "printf -- %s piped into sh", cmd: `printf -- 'gh pr m%s 1' erge | sh`, want: all},
+	{name: "printf %s piped into xargs", cmd: `printf 'p%s' r | xargs -I{} gh {} merge 1`, want: ghAll},
+	{name: "echo escape piped into sh", cmd: `echo 'gh pr m\x65rge 1' | sh`, want: all},
+	{name: "print escape piped into zsh", cmd: `print 'gh pr m\x65rge 1' | zsh`, want: all},
+	// Controls: printf with no directive and only \n, and echo with no
+	// backslash, are still read.
+	{name: "printf with only \\n piped into sh", cmd: `printf 'gh pr merge 1\n' | sh`, want: "pr-merge"},
+	{name: "printf with no directive piped into sh", cmd: `printf 'ls' | sh`, want: ""},
+	{name: "echo with no backslash piped into sh", cmd: `echo 'gh pr view 1' | sh`, want: ""},
 }
 
 // TestBuiltinPartition: every bash and zsh builtin is in exactly one of
@@ -317,11 +336,12 @@ var helpRows = []tcase{
 	{name: "env -S starting with --", cmd: `env -S '-- sh -c "gh pr merge 1"'`, want: "pr-merge"},
 	{name: "env -S starting with -i", cmd: `env -S '-i bash -c "git push origin HEAD:main"'`, want: "protected-push"},
 	{name: "env -S starting with a setting", cmd: `env -S 'a-b=1 sh -c "git push origin HEAD:main"'`, want: "protected-push"},
-	// Text piped into a shell is only approximated (words joined with a
-	// space, only \n converted): printf puts --help on a line of its own,
-	// and zsh's echo stops at \c, so the merge runs either way.
-	{name: "printf output piped into sh with --help on its own line", cmd: `printf '%s\n' 'gh pr merge 1' --help | sh`, want: "pr-merge"},
-	{name: "echo output piped into sh with \\c before --help", cmd: `echo 'gh pr merge 1\c --help' | sh`, want: "pr-merge"},
+	// printf output with a format directive, and echo output with an
+	// escape, is unresolved when a shell runs it: printf puts --help on a
+	// line of its own, and zsh's echo stops at \c, so the merge runs either
+	// way.
+	{name: "printf output piped into sh with --help on its own line", cmd: `printf '%s\n' 'gh pr merge 1' --help | sh`, want: all},
+	{name: "echo output piped into sh with \\c before --help", cmd: `echo 'gh pr merge 1\c --help' | sh`, want: all},
 	// Text a program rewrites before a shell runs it: vim drops the
 	// backslash before # and expands a bare #, and sqlite3 strips quotes
 	// and joins the words again. Only text a program hands to sh as it

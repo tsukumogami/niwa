@@ -55,6 +55,10 @@ func (d RoleDiagnostic) String() string {
 		detail += ", rule " + quote(d.Rule)
 	}
 	switch {
+	case d.Reason == ReasonInstanceRolesInvalid:
+		return fmt.Sprintf("%s [[instance_roles]] ignored (%s): %s, so no session gets a machine role", d.Layer, detail, d.Problem)
+	case d.Reason == ReasonUnknownRole:
+		return fmt.Sprintf("%s [[instance_roles]] role %s skipped (%s): no layer declares it, in %s", d.Layer, d.Role, detail, d.Problem)
 	case d.Reason == ReasonWrongType && d.Role == "":
 		return fmt.Sprintf("%s [authority.roles] ignored (%s): %s", d.Layer, detail, d.Problem)
 	case d.Reason == ReasonWrongType:

@@ -164,6 +164,12 @@ func AuthorityPolicy(cfg *WorkspaceConfig, overlay *WorkspaceOverlay, global *Gl
 	p, warnings, err := authority.ValidateConfig(base, overlay.AuthorityRawLayer(), global.AuthorityRawLayer())
 	warnings = append(warnings, authority.CeilingWarnings(p)...)
 	filterRoleCommands(&p, cfg, overlay, global)
+	if global != nil {
+		// The machine's [[instance_roles]] entries, read against the roles
+		// the workspace layers declare. They give the session bound at an
+		// instance root role commands only, never authorities.
+		authority.ResolveInstanceRoles(&p, global.InstanceRoles)
+	}
 	for _, d := range p.RoleDiagnostics {
 		warnings = append(warnings, d.String())
 	}

@@ -71,7 +71,7 @@ func TestCleanupRefusesASiblingManagersWorker(t *testing.T) {
 // cleanupWayOutRunners is who the unpushed-work refusal names as running
 // --discard-unpushed: a manager decides what happens to its own workers'
 // unpushed work, and a person may decide for any session.
-const cleanupWayOutRunners = "a session above it in its dispatch lineage, or a person from a terminal outside any agent session, runs"
+const cleanupWayOutRunners = "a session above it in its dispatch lineage, or a person from a terminal outside any agent session"
 
 // The manager that dispatched a worker may discard the worker's unpushed
 // work, as the refusal says: --discard-unpushed from that manager removes
@@ -232,10 +232,10 @@ func TestCleanupAKeyedManagerCleansUpItsSubtree(t *testing.T) {
 }
 
 // The unpushed-work refusal names the way out, niwa cleanup
-// --discard-unpushed, as what the session that dispatched the worker, or a
-// person, runs, in the text whether or not
-// a terminal is attached and in the document's detail.
-func TestCleanupUnpushedRefusalNamesTheDiscardItsDispatcherOrAPersonRuns(t *testing.T) {
+// --discard-unpushed, as what a session above it in its dispatch lineage,
+// or a person from a terminal outside any agent session, runs, in the text
+// whether or not a terminal is attached and in the document's detail.
+func TestCleanupUnpushedRefusalNamesTheDiscardASessionAboveOrAPersonRuns(t *testing.T) {
 	f := newCleanupFixture(t)
 	f.seed(t, tgtAlpha)
 	clone := cleanupCloneInto(t, f.inst)

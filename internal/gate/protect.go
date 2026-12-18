@@ -23,6 +23,15 @@ type PathEnv struct {
 	PATH            []string
 	NiwaBin         string
 	Cwd             string
+	// NiwaConfigDir is the directory niwa reads its machine config from,
+	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
+	// tree beside ~/.config/niwa, which stays protected either way.
+	NiwaConfigDir string
+	// AccountHome is the current account's home from the system's user
+	// database, which dispatch reads the machine config and Claude Code's
+	// session records from whatever HOME says. Its .config/niwa and
+	// .claude/sessions are protected beside Home's.
+	AccountHome string
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -319,6 +328,10 @@ func newAnchors(env PathEnv) *anchors {
 	h := env.Home
 	addTree(h, ".niwa")
 	addTree(h, ".config", "niwa")
+	// The machine config niwa actually reads, which XDG_CONFIG_HOME can put
+	// outside home: its [[instance_roles]] give roles, so it is guarded
+	// wherever it is, and home's stays guarded too.
+	addTree(env.NiwaConfigDir)
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
 	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
@@ -326,13 +339,21 @@ func newAnchors(env PathEnv) *anchors {
 	// places rather than only the one claudeconfig.Dir would pick.
 	addTree(h, ".claude", "plugins")
 	addTree(h, ".claude", "shell-snapshots")
+	// Claude Code's per-process session records, which niwa places a
+	// caller by: a planted record would name another session.
+	addTree(h, ".claude", "sessions")
+	// The account's home from the user database, which dispatch reads the
+	// machine config and the session records from whatever the hook's HOME
+	// says: both are guarded there too.
+	addTree(env.AccountHome, ".config", "niwa")
+	addTree(env.AccountHome, ".claude", "sessions")
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
 	for _, f := range startupFiles {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots"}, claudeDirs...) {
+		for _, d := range append([]string{"plugins", "shell-snapshots", "sessions"}, claudeDirs...) {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")
