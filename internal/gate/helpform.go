@@ -78,11 +78,31 @@ func HelpForm(cmd shellops.Command, line []shellops.Command, t FlagTable) bool {
 	if spec.RawArgs {
 		return false
 	}
-	found := false
+	// pflag keeps a flag's last value, so a later --help=false or
+	// --dry-run=false turns the help or the dry run off and the command
+	// runs. A value form of either flag anywhere on the line, or the flag
+	// given twice, gives no help form; the final value is never worked out.
+	for _, w := range cmd.Argv[1:] {
+		for _, p := range []string{"--help=", "-h=", "--dry-run="} {
+			if strings.HasPrefix(w, p) {
+				return false
+			}
+		}
+	}
+	found, helps, dryRuns := false, 0, 0
 	for ; i < len(cmd.Argv); i++ {
 		w := cmd.Argv[i]
 		if w == "--" {
 			break
+		}
+		if w == "--help" || w == "-h" {
+			helps++
+		}
+		if w == "--dry-run" {
+			dryRuns++
+		}
+		if helps > 1 || dryRuns > 1 {
+			return false
 		}
 		if len(w) < 2 || w[0] != '-' {
 			if hasSubcommands(t, path) {
