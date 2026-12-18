@@ -221,13 +221,18 @@ to when the line runs, the working directory counting through any relative
 on its `PATH`, or works in a directory a relative entry finds one in, runs
 that program unasked.
 
-niwa 0.62.0 or later reads a role's `commands`. An older niwa refuses a
-workspace config that holds the key, with
+niwa 0.61.0 is the first version that reads a role's `commands`. niwa 0.60.0
+and older refuse a workspace config that holds the key, with
 `invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
 rather than widening anything; update niwa on every host before you add one.
-`niwa authority check` lists the roles a session holds and the commands each
-gives it (see [Roles, the machine and the root
-session](authority-grants.md#roles-the-machine-and-the-root-session)).
+niwa 0.62.0 adds the rule that a dispatcher hands out only roles it holds,
+and the machine config's `[[instance_roles]]` (see below); update every host
+to 0.62.0 before you add an `[[instance_roles]]` entry. `niwa authority
+check` lists the roles a session holds and the commands each gives it (see
+[Roles, the machine and the root
+session](authority-grants.md#roles-the-machine-and-the-root-session)). A
+niwa 0.61.0 `check` has none of those members; they ship in the release
+after 0.61.0.
 
 #### Entries refused at load
 
@@ -331,7 +336,10 @@ roles            = ["upkeep"]
 that root's `.niwa/instance.json`, so an instance made later at the same path
 doesn't inherit the entry. `host` is this host's identity: `gethostuuid` on
 macOS, `/etc/machine-id` on Linux. Elsewhere niwa reads no identity, and no
-entry ever matches. `roles` names roles the workspace declares; a role no
+entry ever matches. To fill in `host` and `instance_created`, run `niwa
+authority check --json` from a session niwa didn't dispatch at the instance
+root: its `machine` member prints `identity` and `instance_created` as the
+entry needs them (a dispatched worker's answer has no `machine`). `roles` names roles the workspace declares; a role no
 layer declares is skipped with an `unknown-role` warning, and the entry's other
 roles stand. Anything else wrong with the table, in any entry (a missing key,
 an unknown key, a relative path, a value of the wrong type), drops the whole

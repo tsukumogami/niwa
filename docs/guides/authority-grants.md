@@ -2107,13 +2107,14 @@ read that fails leaves its fact out. It writes nothing.
 Three more members say which roles a session holds, what the machine config
 would match it against, and whether it's the session bound at its instance
 root. `niwa authority check` adds them itself; the gate, the session
-watcher and `niwa watch` read the same answer without them.
+watcher and `niwa watch` read the same answer without them. This is the
+answer for the session bound at an instance root:
 
 ```json
   "roles": [
     {
       "name": "upkeep",
-      "source": "launch record",
+      "source": "machine setting",
       "commands": [
         "claude plugin list"
       ]
@@ -2147,9 +2148,12 @@ the gate gives its roles no commands, and each role lists `commands` as
 member.
 
 `machine` is this host's identity and the instance's created time, the two
-values an `[[instance_roles]]` entry has to match. It's in every state, and
-each key is left out when it can't be read: a host with no identity has no
-`identity`, and with neither there's no `machine` member.
+values an `[[instance_roles]]` entry has to match. Only a `not-dispatched`
+answer carries it: a dispatched worker's answer, `bound` or
+`record-unusable`, has no `machine` member and prints no `Machine:` line, so
+the host identity doesn't reach a worker. Each key is left out when it can't
+be read: a host with no identity has no `identity`, and with neither there's
+no `machine` member.
 
 `root_session` is only for a `not-dispatched` answer whose
 `CLAUDE_PROJECT_DIR` resolves to the instance root, the place the gate looks
@@ -2165,7 +2169,7 @@ dispatched answer have no `root_session`. Comparing `session_id` with
 The plain answer prints the same facts after its state's lines:
 
 ```text
-Roles: upkeep from launch record: "claude plugin list"
+Roles: upkeep from machine setting: "claude plugin list"
 Machine: identity 6F1E2A90-3B7C-4D21-9E55-0A1B2C3D4E5F, instance created 2026-11-02T10:14:03Z
 Root session: 5b1e0c9a-2d7f-4e3a-9c41-7a0e8f6d2b13, bound
 ```
