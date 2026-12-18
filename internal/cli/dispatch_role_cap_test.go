@@ -382,9 +382,9 @@ func TestDispatchRoleCap_UnmatchedAgentInALooseInstance(t *testing.T) {
 }
 
 // TestDispatchRoleCap_PreKeyWorkerInItsOwnInstance: a worker dispatched
-// before caller keys carries none, and inside its own instance that
-// instance's record still caps it, so it keeps handing out the roles it
-// holds.
+// before caller keys carries none, so even inside its own instance it holds
+// none: every value that would vouch for it is one another worker can set.
+// The refusal says to restart it under this niwa.
 func TestDispatchRoleCap_PreKeyWorkerInItsOwnInstance(t *testing.T) {
 	resetParentFrom(t)
 	root, f := authorityWorkspace(t, roleCapWorkspace, "")
@@ -394,11 +394,18 @@ func TestDispatchRoleCap_PreKeyWorkerInItsOwnInstance(t *testing.T) {
 	t.Setenv("NIWA_CALLER_KEY", "")
 	chdir(t, own)
 	dispatchRoles = []string{"upkeep"}
-	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
-		t.Fatalf("dispatch: %v\n%s", err, stderr)
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil || !strings.Contains(err.Error(), "the dispatcher holds no role") {
+		t.Fatalf("err = %v, want a refusal holding no role\n%s", err, stderr)
 	}
-	if got := readRecord(t, f).Roles; !reflect.DeepEqual(got, []string{"upkeep"}) {
-		t.Errorf("child roles = %v", got)
+	if !strings.Contains(err.Error(), "dispatched before the binding existed") || !strings.Contains(err.Error(), "dispatching it again") {
+		t.Errorf("the refusal doesn't give the restart advice: %v", err)
+	}
+	if strings.Contains(err.Error(), "from inside its instance") {
+		t.Errorf("the refusal still points at the instance route: %v", err)
+	}
+	if f.provisionCalled != 0 {
+		t.Errorf("provisioned %d times before refusing", f.provisionCalled)
 	}
 }
 
@@ -458,6 +465,32 @@ func TestDispatchRoleCap_UnidentifiedWorkerInASibling(t *testing.T) {
 				t.Errorf("provisioned %d times before refusing", f.provisionCalled)
 			}
 		})
+	}
+}
+
+// TestDispatchRoleCap_KeyedWorkerBorrowsAPreKeyRecord: a keyed worker that
+// points its record directory at a pre-key sibling's, unsets its key and
+// moves into that sibling's instance looks, by every value it can set, like
+// the pre-key sibling. It takes nothing: no session without a caller key
+// counts as the instance's dispatcher.
+func TestDispatchRoleCap_KeyedWorkerBorrowsAPreKeyRecord(t *testing.T) {
+	const siblingSession = "f2f2f2f2-2222-4222-8222-f2f2f2f2f2f2"
+	resetParentFrom(t)
+	root, f := authorityWorkspace(t, roleCapWorkspace, "")
+	keyedWorker(t, root)
+	sibling := installedInstance(t, root, "test-ws-sibling", roleParentRecord(t, false, "reviewer", "upkeep"))
+	keyedMapping(t, root, siblingSession, sibling, "")
+	agentSessionEnv(t, callerRecordDir(t, siblingSession, sibling))
+	t.Setenv("CLAUDE_CODE_SESSION_ID", siblingSession)
+	t.Setenv("NIWA_CALLER_KEY", "")
+	chdir(t, sibling)
+	dispatchRoles = []string{"upkeep"}
+	_, stderr, err := runDispatchCmd(t, "do a thing")
+	if err == nil || !strings.Contains(err.Error(), "the dispatcher holds no") {
+		t.Fatalf("err = %v, want a refusal holding nothing\n%s", err, stderr)
+	}
+	if f.provisionCalled != 0 {
+		t.Errorf("provisioned %d times before refusing", f.provisionCalled)
 	}
 }
 

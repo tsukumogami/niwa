@@ -126,6 +126,34 @@ func TestRecordCopyHardLinksPastTheBound(t *testing.T) {
 	}
 }
 
+// TestRecordCopyWalkFailsClosed: past the copies' own budget niwa can't
+// tell which copies a multiply-linked file shares an inode with, so it
+// counts such a file as protected. A file with one link is no copy's other
+// name and stays a plain write.
+func TestRecordCopyWalkFailsClosed(t *testing.T) {
+	old := maxRecordCopies
+	maxRecordCopies = 5
+	t.Cleanup(func() { maxRecordCopies = old })
+	env, inst := protectFixture(t)
+	copyDir := filepath.Join(env.WorkspaceRoot, ".niwa-lineage-authority")
+	for i := 0; i < maxRecordCopies+1; i++ {
+		writeFile(t, filepath.Join(copyDir, fmt.Sprintf("%08d-0000-4000-8000-000000000000.json", i)), "{}\n")
+	}
+	single := filepath.Join(inst, "repo", "single.txt")
+	writeFile(t, single, "x\n")
+	if ProtectedWrite(single, env) {
+		t.Error("a file with one link is protected past the copies' budget")
+	}
+	linked := filepath.Join(inst, "repo", "linked.txt")
+	writeFile(t, linked, "x\n")
+	if err := os.Link(linked, linked+".2"); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	if !ProtectedWrite(linked, env) {
+		t.Error("a multiply-linked file isn't protected past the copies' budget")
+	}
+}
+
 // TestHardLinkFormsAreWrites: every way of asking cp for a hard link, and
 // link(1), counts its source as written, so the link it makes to a record
 // copy is gate-write.
@@ -138,6 +166,12 @@ func TestHardLinkFormsAreWrites(t *testing.T) {
 		"cp --lin " + src + " h.json",
 		"cp --li " + src + " h.json",
 		"link " + src + " h.json",
+		// A non-literal argument may expand to -l.
+		`cp "$OPT" ` + src + " h.json",
+		"cp $OPT " + src + " h.json",
+		// The GNU names coreutils takes on macOS.
+		"gcp -l " + src + " h.json",
+		"gln " + src + " h.json",
 	} {
 		if len(gateWrites(cmd, inst, env)) == 0 {
 			t.Errorf("%s: no gate-write", cmd)

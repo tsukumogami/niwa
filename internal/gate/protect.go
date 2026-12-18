@@ -25,6 +25,11 @@ type PathEnv struct {
 	Cwd             string
 }
 
+// maxRecordCopies bounds the entries read from a launch record copy
+// directory for the hard-link check, apart from maxAnchorFiles. Only a copy
+// with more than one link is compared. A variable so a test can lower it.
+var maxRecordCopies = 100000
+
 // Work bounds, counted so a verdict doesn't depend on the host's speed.
 const (
 	// MaxGlobMatches and MaxGlobEntries bound a literal glob's expansion;
@@ -33,10 +38,6 @@ const (
 	MaxGlobEntries = 10000
 	// maxAnchorFiles bounds the files collected for the hard-link check.
 	maxAnchorFiles = 2000
-	// maxRecordCopies bounds the entries read from a launch record copy
-	// directory for the hard-link check, apart from maxAnchorFiles. Only
-	// a copy with more than one link is compared.
-	maxRecordCopies = 100000
 	// maxLinkHops bounds symlink resolution, as the kernel's ELOOP does.
 	maxLinkHops = 40
 )
