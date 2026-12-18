@@ -948,11 +948,12 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
-		// The wake pass never stops a session that isn't waiting on a
-		// person: a live idle one may have background work its stop would
-		// kill. Its PreStop already refuses such a session; this guard holds
-		// whatever a hook does.
-		if c.Kind == retaskCallerWake && snap.State != liveWaiting {
+		// The wake pass wakes only a stopped session: it never stops one. A
+		// live idle session may have background work a stop would kill, and
+		// stopping a session waiting on a person needs the armed observer,
+		// which a later wake step brings. Its PreStop and Accepts already
+		// refuse every live session; this guard holds whatever a hook does.
+		if c.Kind == retaskCallerWake {
 			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
 		}
 		row, ok := findSessionRow(rows, v.running())
@@ -1118,12 +1119,11 @@ func retaskLedgerKind(callerKind string) string {
 		return workspace.LedgerKindWatchContinue
 	case retaskCallerObserve:
 		return workspace.LedgerKindObserve
-	case retaskCallerWake:
-		// The wake pass's turn is an ordinary retask entry: an older niwa
-		// may refuse a kind it doesn't know, and where the wake came from
-		// is in the wake record and the wake log, not the ledger.
-		return workspace.LedgerKindRetask
 	}
+	// The CLI and the wake pass both write an ordinary retask entry. For a
+	// wake that is deliberate: an older niwa may refuse a kind it doesn't
+	// know, and where the wake came from is in the wake record and the wake
+	// log, not the ledger.
 	return workspace.LedgerKindRetask
 }
 

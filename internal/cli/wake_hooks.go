@@ -45,7 +45,7 @@ type wakeTarget struct {
 	WaitID     string
 }
 
-// wakeRun is one wake's hooks and what they did. outcome is the log event
+// wakeRun is one wake's hooks and what they did. logged is the log event
 // the hooks wrote for the run, empty when they wrote none, so the pass logs
 // only a refusal the hooks didn't.
 type wakeRun struct {

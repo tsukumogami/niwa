@@ -20,14 +20,12 @@ const RecordSchema = "niwa.wake.record/v1"
 // maxRecord bounds a record read. A real one is well under a kilobyte.
 const maxRecord = 16 << 10
 
-// The states a wake record holds.
+// The states a wake record holds. A wake is claimed just before its turn is
+// sent and settles as delivered or sent-unconfirmed after it.
 const (
-	StateHeld            = "held"
 	StateClaimed         = "claimed"
 	StateDelivered       = "delivered"
 	StateSentUnconfirmed = "sent-unconfirmed"
-	StateRefused         = "refused"
-	StateSpent           = "spent"
 )
 
 // Woken reports whether state says a wake for its wait was claimed or sent,
@@ -48,21 +46,17 @@ type Record struct {
 	State            string     `json:"state"`
 	Reason           string     `json:"reason,omitempty"`
 	Met              []string   `json:"met,omitempty"`
-	HeldSince        *time.Time `json:"held_since,omitempty"`
 	ClaimedAt        *time.Time `json:"claimed_at,omitempty"`
 	SettledAt        *time.Time `json:"settled_at,omitempty"`
 }
 
 // Since is when the record's state began: when it settled, else when it was
-// claimed, else when it was first held. It is nil when none is set.
+// claimed. It is nil when neither is set.
 func (r Record) Since() *time.Time {
-	switch {
-	case r.SettledAt != nil:
+	if r.SettledAt != nil {
 		return r.SettledAt
-	case r.ClaimedAt != nil:
-		return r.ClaimedAt
 	}
-	return r.HeldSince
+	return r.ClaimedAt
 }
 
 // sessionIDPattern is niwa's session-id grammar, checked before an id names a

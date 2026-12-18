@@ -111,7 +111,7 @@ func TestReadRecordRefusesAnotherSession(t *testing.T) {
 func TestWoken(t *testing.T) {
 	for state, want := range map[string]bool{
 		StateClaimed: true, StateDelivered: true, StateSentUnconfirmed: true,
-		StateHeld: false, StateRefused: false, StateSpent: false, "": false,
+		"held": false, "refused": false, "spent": false, "": false,
 	} {
 		if Woken(state) != want {
 			t.Errorf("Woken(%q) = %v, want %v", state, !want, want)
