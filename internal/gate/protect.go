@@ -342,6 +342,11 @@ func newAnchors(env PathEnv) *anchors {
 	// Claude Code's per-process session records, which niwa places a
 	// caller by: a planted record would name another session.
 	addTree(h, ".claude", "sessions")
+	// The account's home from the user database, which dispatch reads the
+	// machine config and the session records from whatever the hook's HOME
+	// says: both are guarded there too.
+	addTree(env.AccountHome, ".config", "niwa")
+	addTree(env.AccountHome, ".claude", "sessions")
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
 	for _, f := range startupFiles {

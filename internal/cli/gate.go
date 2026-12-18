@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -728,7 +729,9 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	if p, err := config.GlobalConfigPath(); err == nil {
 		niwaConfigDir = filepath.Dir(p)
 	}
+	accountHome, _ := callerplace.AccountHome()
 	return gate.PathEnv{
+		AccountHome:     accountHome,
 		NiwaConfigDir:   niwaConfigDir,
 		WorkspaceRoot:   g.root,
 		Instance:        g.found.Instance,

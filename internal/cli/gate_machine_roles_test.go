@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/gate"
 )
 
@@ -407,5 +408,23 @@ func TestGateMachineConfigUnderXDG(t *testing.T) {
 				t.Errorf("%s result %d = %+v, want deny by gate-write", p, i, res)
 			}
 		}
+	}
+}
+
+// TestGatePathEnvAccountHome: the gate's protected paths name the account's
+// home from the user database, whatever the hook's HOME says, so the
+// directories dispatch reads there are guarded.
+func TestGatePathEnvAccountHome(t *testing.T) {
+	want, err := callerplace.AccountHome()
+	if err != nil || want == "" {
+		t.Skipf("no account home in the user database: %v", err)
+	}
+	t.Setenv("HOME", t.TempDir())
+	env := (&gateContext{}).pathEnv(t.TempDir())
+	if env.AccountHome != want {
+		t.Fatalf("AccountHome = %q, want %q", env.AccountHome, want)
+	}
+	if p := filepath.Join(want, ".config", "niwa", "config.toml"); !gate.ProtectedWrite(p, env) {
+		t.Errorf("ProtectedWrite(%s) = false with HOME elsewhere", p)
 	}
 }
