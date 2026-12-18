@@ -176,6 +176,7 @@ func thePersonalOverlayRepoIsGitInitialized(ctx context.Context) (context.Contex
 		return ctx, fmt.Errorf("creating personal overlay dir: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "init")
+	cmd.Env = append(os.Environ(), fixtureGitNoAutoMaintenance...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return ctx, fmt.Errorf("git init: %w: %s", err, out)
 	}
