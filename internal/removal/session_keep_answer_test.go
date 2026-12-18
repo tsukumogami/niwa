@@ -32,13 +32,13 @@ func evaluateAt(u Unit, now time.Time) Verdict {
 func TestModeAnswerCantTellKeepsWithALookAgainDate(t *testing.T) {
 	at := time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC)
 	u := answerUnit(t, SessionMode{Value: "auto", SetBy: "dispatch", SetAt: at.Add(-time.Hour)},
-		&ModeAnswer{Command: ".niwa/mode.sh", CantTell: "mode-answer-failed: koto exited 3", At: at})
+		&ModeAnswer{Command: ".niwa/mode.sh", CantTell: "answer-failed: koto exited 3", At: at})
 	v := evaluateAt(u, at)
 	first, _ := v.First()
 	if v.Kind != Keep || len(v.Checks) != 1 || first.Name != CheckHold {
 		t.Fatalf("verdict %s %+v; want one hold check", v.Kind, v.Checks)
 	}
-	for _, want := range []string{"can't tell", answerSession, `".niwa/mode.sh"`, "mode-answer-failed"} {
+	for _, want := range []string{"can't tell", answerSession, `".niwa/mode.sh"`, "answer-failed"} {
 		if !strings.Contains(first.Evidence, want) {
 			t.Errorf("evidence %q doesn't say %q", first.Evidence, want)
 		}

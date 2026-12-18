@@ -126,22 +126,6 @@ func modeLabel(p *string) bool {
 	return true
 }
 
-// modeFailReason is the mode question's reason word for a run that settled
-// nothing: the gate's leave words become the mode's can't tell words, since a
-// mode command that can't answer leaves niwa unable to tell the mode. The
-// cant-tell words (an unreadable answer) stay as they are.
-func modeFailReason(why observe.DecisionReason) observe.DecisionReason {
-	switch why {
-	case observe.WhyAnswerFailed:
-		return observe.WhyModeAnswerFailed
-	case observe.WhyAnswerTimeout:
-		return observe.WhyModeAnswerTimeout
-	case observe.WhyAnswerUndecided:
-		return observe.WhyModeAnswerUndecided
-	}
-	return why
-}
-
 // mode asks m's workspace's mode command about its session, standing on d
 // (nil for the removal rule), and returns its answer. own reads niwa's own
 // mode fact and activity for the request; it is called only when a command
@@ -150,12 +134,20 @@ func modeFailReason(why observe.DecisionReason) observe.DecisionReason {
 // configure one, so niwa can't tell: the answer is a can't tell
 // (answers-config-unreadable), which a removal keeps as could-not-check.
 func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clidoc.ModeFact, clidoc.Activity)) observe.ModeAnswer {
+	a, _ := g.modeVerdict(m, d, own)
+	return a
+}
+
+// modeVerdict is mode, with the verdict the run left: on a run that settled
+// nothing it holds the leave that says why, as any question's does.
+func (g *answerGate) modeVerdict(m observe.Marker, d *observe.Dialog, own func() (clidoc.ModeFact, clidoc.Activity)) (observe.ModeAnswer, observe.AnswerVerdict) {
+	var v observe.AnswerVerdict
 	l := g.load(m.WorkspaceRoot)
 	if l.err != nil {
-		return observe.ModeAnswer{Configured: true, Fail: observe.WhyAnswersConfigUnreadable, Detail: scrubGateText(l.err.Error(), maxAnswerReason)}
+		return observe.ModeAnswer{Configured: true, Fail: observe.WhyAnswersConfigUnreadable, Detail: scrubGateText(l.err.Error(), maxAnswerReason)}, v
 	}
 	if !l.cfg.Mode.Configured() {
-		return observe.ModeAnswer{}
+		return observe.ModeAnswer{}, v
 	}
 	c := l.cfg.Mode
 	fact, act := own()
@@ -163,7 +155,6 @@ func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clido
 	if d != nil {
 		callID = d.CallID
 	}
-	var v observe.AnswerVerdict
 	a, ok := g.runRequest(&v, m, observe.QuestionMode, c, func(req answerRequest) any {
 		mr := modeRequest{
 			Schema: req.Schema, Question: req.Question, SessionID: req.SessionID,
@@ -178,11 +169,11 @@ func (g *answerGate) mode(m observe.Marker, d *observe.Dialog, own func() (clido
 	}, callID)
 	out := observe.ModeAnswer{Configured: true, Command: answerCommandName(c), Answers: v.Answers}
 	if !ok {
-		out.Fail, out.Detail = modeFailReason(v.Reason), v.Detail
-		return out
+		out.Fail, out.Detail = v.Reason, v.Detail
+		return out, v
 	}
 	out.Mode, out.Basis, out.Holder = a.Answer, deref(a.Basis), deref(a.Holder)
-	return out
+	return out, v
 }
 
 // modeOwnFacts reads niwa's own mode fact and activity for m's session as of
@@ -200,35 +191,6 @@ var modeOwnFacts = func(m observe.Marker, now time.Time) (clidoc.ModeFact, clido
 // with niwa's own facts read as of now.
 func (g *answerGate) sessionMode(m observe.Marker, d *observe.Dialog, now time.Time) observe.ModeAnswer {
 	return g.mode(m, d, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
-}
-
-// mode is Config.Mode: the pass's gate asks the mode command on the pass's
-// budget, once for each session the pass decides about on a dialog.
-func (a *observerAnswers) mode(m observe.Marker, d observe.Dialog, now time.Time) observe.ModeAnswer {
-	if a.gate == nil {
-		a.gate = newAnswerGate(a.home, answerPassBudget)
-	}
-	return a.gate.sessionMode(m, &d, now)
-}
-
-// actMode asks the hook's gate the mode question about m's session, with its
-// dialog's first-seen time read from the gate's home's unstick store. A
-// workspace with no mode command reads no state and answers not Configured.
-// A command that couldn't answer returns the refusal that stops the act.
-func actMode(g *answerGate, m observe.Marker, req observe.UnstickRequest, now time.Time) (observe.ModeAnswer, error) {
-	if l := g.load(m.WorkspaceRoot); l.err != nil || !l.cfg.Mode.Configured() {
-		return observe.ModeAnswer{}, nil
-	}
-	st, err := observe.ReadUnstickState(g.home, m.SessionID)
-	if err != nil {
-		return observe.ModeAnswer{}, &retaskHookRefusal{Reason: string(observe.WhyAttemptsUnreadable), Detail: "the session's kept state couldn't be read for the workspace's mode command"}
-	}
-	d := observe.DialogFor(req.Class, req.CallID, st.FirstSeen)
-	a := g.sessionMode(m, &d, now)
-	if a.Fail != "" {
-		return a, &retaskHookRefusal{Reason: string(a.Fail), Detail: a.Detail, Answer: true, Question: observe.QuestionMode, Command: a.Command}
-	}
-	return a, nil
 }
 
 // removalModeAnswer is the removal rule's form of a mode answer, asked at at:

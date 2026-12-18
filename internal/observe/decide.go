@@ -91,17 +91,6 @@ const (
 	WhyAnswersConfigUnreadable DecisionReason = "answers-config-unreadable"
 )
 
-// The reason words a workspace's mode command gives when it can't answer
-// (Config.Mode). The mode command is asked before niwa's own mode row, so a
-// run that settles nothing is a can't tell: the session is left as it is and
-// its dialog standing. An answer that can't be read, or a configuration that
-// can't be, gives the answer words above, which are cant-tell already.
-const (
-	WhyModeAnswerFailed    DecisionReason = "mode-answer-failed"
-	WhyModeAnswerTimeout   DecisionReason = "mode-answer-timeout"
-	WhyModeAnswerUndecided DecisionReason = "mode-answer-undecided"
-)
-
 // ConditionLedgerMissing is the condition a disarmed line names when a
 // delivered wake found no observe entry in the delivery ledger, or the ledger
 // couldn't be read. The other conditions it can name are the summary's four
@@ -325,13 +314,13 @@ type decisionReasonRow struct {
 var decisionReasons = []decisionReasonRow{
 	{WhyPromptOwned, DecisionLeave, "the session stands on a permission prompt or question dialog, and a plugin directory it was dispatched with (`niwa dispatch --environment` `plugin_dirs`) installs a PermissionRequest hook, which owns the dialog and may be holding it open for a person elsewhere; the line carries `would: leave-alone`, and the observer never stops the session for it"},
 	{WhyPromptOwnerUnreadable, DecisionCantTell, "the session stands on a permission prompt or question dialog, and its launch record or a plugin directory it was dispatched with couldn't be read, so whether a PermissionRequest hook owns the dialog is unknown; the line carries `would: leave-alone`, and the session is left as it is"},
-	{WhyModeUnreadable, DecisionCantTell, "the session's mode couldn't be read, and no workspace `mode` command answered for it"},
+	{WhyModeUnreadable, DecisionCantTell, "the session's mode couldn't be read"},
 	{WhyHoldUnreadable, DecisionCantTell, "whether the session holds a wait record couldn't be read"},
 	{WhyAttemptsUnreadable, DecisionCantTell, "the session's kept state (its dialog, first-seen time, attempt count and wakes) or the host's act history couldn't be read; the file is left as it is"},
 	{WhyActivityUnreadable, DecisionCantTell, "when a person was last active in the session couldn't be read"},
 	{WhyUnattributedUnreadable, DecisionCantTell, "the time of the session's last unattributed turn couldn't be read: a human-labelled turn a resume started, which niwa can't tell from a person's"},
 	{WhyAgeUnknown, DecisionCantTell, "the kept state holds no first-seen time for the dialog"},
-	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode; with a workspace `mode` command configured, the command answered `interactive` (the line names it, with the answer's basis and holder when it gave them)"},
+	{WhyInteractive, DecisionLeave, "the session runs in interactive mode, or its launch record names no mode"},
 	{WhyHeld, DecisionLeave, "the session holds a wait record and stands on a question dialog, or on a permission prompt with a question among its pending calls"},
 	{WhyAttemptsUsed, DecisionLeave, "the session's attempt count has reached 3"},
 	{WhyDailyLimit, DecisionLeave, "the session had 6 delivered wakes in the last 24 hours, an act still in flight counting as one, whatever its attempt count reset to"},
@@ -346,14 +335,11 @@ var decisionReasons = []decisionReasonRow{
 	{WhyNoAuthority, DecisionLeave, "niwa's authority check (`niwa authority check`, asked about the point `observe-unstick`) refused the act before it stopped or woke the session: the session isn't its instance's dispatched session with a usable authority record, or its level gives that point to its dispatcher or a person rather than to the session itself. The watcher is neither, so it leaves the session to whoever decides for it"},
 	{WhyAuthorityUnreadable, DecisionCantTell, "niwa's authority check couldn't answer for the session (its mapping or the authority policy couldn't be read), so the act was refused before it stopped or woke the session"},
 	{WhyTranscriptUndecided, DecisionCantTell, "the session is recorded at a permission prompt from Claude Code's status record alone (`status-record-permission`), while its transcript grew with no call pending or couldn't be read; the table isn't run, the session's kept state is left as it is, and the observer decides again once the transcript settles the prompt"},
-	{WhyWorkspaceHeld, DecisionLeave, "a command the workspace configures under `[session.answers]` held the session: `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason. A `mode` command's `interactive` reads `interactive`, since its answer is the session's mode"},
+	{WhyWorkspaceHeld, DecisionLeave, "a command the workspace configures under `[session.answers]` held the session: `mode` answered `interactive`, `leave-standing` answered `leave`, or a reason it gave hasn't gone; the line names the question, the command and the reason"},
 	{WhyAnswerFailed, DecisionLeave, "a workspace answering command exited non-zero or couldn't be started; the line names the question and the command, and quotes the last line it wrote to stderr"},
 	{WhyAnswerTimeout, DecisionLeave, "a workspace answering command ran past its time limit and was killed with its process group, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); a skipped ask goes first on the next pass"},
 	{WhyAnswerUndecided, DecisionLeave, "a workspace answering command answered `undecided`"},
 	{WhyAnswerUnreadable, DecisionCantTell, "a workspace answering command's answer couldn't be read: not one JSON object, over 64 KiB, an answer word the question doesn't take, a `session_id`, `call_id` or `question` that doesn't echo the request, or a `leave` with no reason"},
-	{WhyModeAnswerFailed, DecisionCantTell, "the workspace's `mode` command, asked before niwa's own mode, exited non-zero or couldn't be started; the session is left as it is, the line names the command and quotes the last line it wrote to stderr, and a removal keeps the session's unit"},
-	{WhyModeAnswerTimeout, DecisionCantTell, "the workspace's `mode` command ran past its time limit, or the time left in the pass or act couldn't fit it (detail `pass budget spent`); the session is left as it is, and a skipped ask goes first on the next pass"},
-	{WhyModeAnswerUndecided, DecisionCantTell, "the workspace's `mode` command answered `undecided`, which isn't a mode; the session is left as it is"},
 	{WhyAnswersConfigUnreadable, DecisionCantTell, "the workspace's `.niwa/workspace.toml` exists but couldn't be read or parsed, so its `[session.answers]` couldn't be; no command starts"},
 	{WhyLineageUnreadable, DecisionCantTell, "an idle worker's dispatch lineage couldn't be read, so its parent couldn't be named"},
 	{WhyParentUnknown, DecisionLeave, "an idle worker's lineage names no parent niwa can check: no parent link, a link whose source isn't `observed` or `keyed`, or a parent that isn't a Claude session; written only when it ends a line before it"},

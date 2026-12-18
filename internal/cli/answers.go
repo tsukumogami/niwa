@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
@@ -190,9 +191,8 @@ func (g *answerGate) active(root string) bool {
 }
 
 // decide asks m's workspace's commands about its session standing on d, with
-// the kept state st, and returns the verdict. The mode command was asked
-// before this, with niwa's own mode row (mode). The order is: when st holds
-// a hold, reason-gone (or leave-standing, whose go reads as gone);
+// the kept state st, and returns the verdict. The order is mode; then, when
+// st holds a hold, reason-gone (or leave-standing, whose go reads as gone);
 // otherwise leave-standing, unless a gone released this dialog already.
 func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.UnstickState, now time.Time) observe.AnswerVerdict {
 	l := g.load(m.WorkspaceRoot)
@@ -206,9 +206,21 @@ func (g *answerGate) decide(m observe.Marker, d observe.Dialog, st observe.Unsti
 		// recording a release.
 		return observe.AnswerVerdict{DropHold: st.AnswerHold != nil}
 	}
-	// The mode command isn't asked here: it is asked before niwa's own
-	// mode row (mode), and its answer is the session's mode.
 	var v observe.AnswerVerdict
+	if cfg.Mode.Configured() {
+		// The mode request carries niwa's own record and activity
+		// (answers_mode.go). Its answer only holds a session back:
+		// interactive holds it, auto and own-record let it go on.
+		mode, mv := g.modeVerdict(m, &d, func() (clidoc.ModeFact, clidoc.Activity) { return modeOwnFacts(m, now) })
+		v = mv
+		v.Mode = mode.Note(now)
+		if mode.Fail != "" {
+			return v
+		}
+		if mode.Mode == answerInteractive {
+			return holdVerdict(v, observe.QuestionMode, cfg.Mode, "answered interactive")
+		}
+	}
 	if g.finishOnly {
 		return v
 	}

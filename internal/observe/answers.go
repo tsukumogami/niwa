@@ -80,10 +80,16 @@ type AnswerVerdict struct {
 	DropHold bool
 	Release  bool
 	Answers  []string
+	// Mode is the mode command's answer as the session's kept state
+	// records it, nil when no mode command was asked.
+	Mode *ModeNote
 }
 
 // applyAnswer applies a pass verdict's hold changes to the session's state.
 func (st *UnstickState) applyAnswer(v AnswerVerdict) {
+	if v.Mode != nil {
+		st.ModeAnswer = v.Mode
+	}
 	if v.DropHold {
 		st.AnswerHold = nil
 		if v.Release {
@@ -106,14 +112,12 @@ func (st *UnstickState) clearAnswers() {
 }
 
 // ModeAnswer is what a workspace's mode command said about a session. The
-// mode command is asked before niwa's own mode row, and its answer is the
-// session's mode in both directions: interactive leaves the session, auto
-// lets the table go on even where niwa's own record says interactive.
-// Configured false means the session's workspace configures no mode command,
-// and niwa's own record stands exactly as before. With Fail set the command
-// couldn't answer (a non-zero exit, an answer that can't be read, a run past
-// its time, or undecided): the decision is cant-tell with Fail as its reason
-// and the session is left as it is.
+// removal rule reads it as the session's mode (package removal); a dialog's
+// answer gate reads it only to hold a session back. Configured false means
+// the session's workspace configures no mode command, and niwa's own record
+// stands exactly as before. With Fail set the command couldn't answer (a
+// non-zero exit, an answer that can't be read, a run past its time,
+// undecided, or a configuration that can't be read), and Fail is the reason.
 // Basis and Holder are the answer's optional fields: why it answered so, and
 // who holds the session. Answers are the question=word pairs read.
 type ModeAnswer struct {
@@ -145,7 +149,7 @@ const (
 // Only the mode question takes it.
 const ModeOwnRecord = "own-record"
 
-// Decides reports whether the answer is the session's mode: a mode command
+// Decides reports whether the answer gives a mode: a mode command
 // answered interactive or auto. An answer that deferred (own-record) or
 // couldn't be given doesn't, and neither does no command.
 func (a ModeAnswer) Decides() bool {

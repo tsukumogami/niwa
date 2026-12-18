@@ -99,7 +99,7 @@ func TestRemovalModeCantTellKeepsWithADate(t *testing.T) {
 	}
 	c := res.Kept[0].Check
 	if c.Class != removal.KeepCouldNotCheck || c.Due || c.Review.Before(before.Add(removal.AnswerReview).Add(-time.Second)) ||
-		!strings.Contains(c.Evidence, "mode-answer-failed: koto: store unreadable") || !strings.Contains(c.Evidence, "; look again "+c.Review.Format(time.RFC3339)) {
+		!strings.Contains(c.Evidence, "answer-failed: koto: store unreadable") || !strings.Contains(c.Evidence, "; look again "+c.Review.Format(time.RFC3339)) {
 		t.Fatalf("keep %+v; want a could-not-check keep looked at again %s after the ask", c, removal.AnswerReview)
 	}
 }
@@ -137,7 +137,7 @@ func TestRemovalModeLiveLeaseKeepsAndAutoFromTheRecordDoesNot(t *testing.T) {
 // reason, and has a date to look again.
 func TestRemovalModeCantTellForEachFailure(t *testing.T) {
 	cases := []struct{ name, body, extra, reason string }{
-		{"timeout", "sleep 5\n", "timeout = \"1s\"\n", "mode-answer-timeout"},
+		{"timeout", "sleep 5\n", "timeout = \"1s\"\n", "answer-timeout"},
 		{"bad output", "echo 'not json'\n", "", "answer-unreadable: the answer is not a JSON object"},
 		{"another session", `printf '%s\n' '{"schema":"niwa.session.answer/v1","question":"mode","session_id":"0b000000-0000-4000-8000-00000000000b","call_id":"","answer":"auto"}'` + "\n", "", "answer-unreadable"},
 		{"empty basis", modeAnswerBody(`"answer":"auto","basis":""`), "", "answer-unreadable: a mode answer's basis or holder is given but isn't 1 to 64 characters"},

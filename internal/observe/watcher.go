@@ -19,7 +19,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -152,15 +151,6 @@ type Config struct {
 	// the state; the pass applies the verdict's hold changes to the state it
 	// writes anyway. Package cli supplies it. Nil asks nothing.
 	Answers func(m Marker, d Dialog, st UnstickState, now time.Time) AnswerVerdict
-	// Mode asks the mode command m's workspace configures under
-	// [session.answers.mode] about a session standing on d, before the
-	// table's own mode row, and returns its answer (ModeAnswer). The pass
-	// calls it once per session it decides about on a dialog, unless
-	// another owner holds the dialog. A configured answer is the session's
-	// mode, and one that couldn't be given is a can't tell. Package cli
-	// supplies it. Nil, or an answer that isn't Configured, leaves niwa's
-	// own mode as it is.
-	Mode func(m Marker, d Dialog, now time.Time) ModeAnswer
 	// AnswersActive reports whether Answers can do anything for m's session
 	// but carry on: its workspace configures a command, or its configuration
 	// can't be read. The pass reads a question dialog's call from the
@@ -713,23 +703,7 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 	st.resetAttemptsOnActivity(in.Facts.LastPersonActivity)
 	in.StateOK, in.FirstSeen = true, st.FirstSeen
 	in.Attempts, in.Wakes, in.InFlight = st.Attempts, st.Wakes, st.InFlight
-	// The workspace's mode command is asked before the table's own mode
-	// row: its answer is the session's mode, and an answer it couldn't
-	// give is a can't tell that leaves the session as it is.
-	var mode ModeAnswer
-	if w.cfg.Mode != nil && in.PromptOwner == PromptOwnerNone {
-		mode = w.cfg.Mode(m, DialogFor(class, st.CallID, st.FirstSeen), now)
-		if mode.Configured {
-			st.ModeAnswer = mode.Note(now)
-			if mode.Decides() {
-				in.Facts.Mode = Fact[string]{Value: mode.Mode, OK: true}
-			}
-		}
-	}
 	decision, reason := Decide(in)
-	if mode.Configured && mode.Fail != "" {
-		decision, reason = DecisionCantTell, mode.Fail
-	}
 	// The answer gate is asked only about a session the table would get
 	// moving, and can only turn that into a leave.
 	var verdict AnswerVerdict
@@ -761,24 +735,18 @@ func (w *Watcher) decide(m Marker, class Class, endedFree, question bool, callID
 		Would:    promptOwnerWould(reason),
 		Attempts: st.Attempts,
 	}
-	if mode.Configured {
-		line.Answers = slices.Clone(mode.Answers)
-		line.Basis, line.Holder = mode.Basis, mode.Holder
-		// A deferral (own-record) names the command too, so the line shows
-		// the command handed the session to niwa's own record.
-		// A configuration that can't be read names no command, as the other
-		// questions' line for it doesn't.
-		switch {
-		case mode.Command == "":
-			line.Detail = mode.Detail
-		case mode.Fail != "" || reason == WhyInteractive || mode.Mode == ModeOwnRecord:
-			line.Question, line.Command, line.Detail = QuestionMode, mode.Command, mode.Detail
-		}
-	}
 	if asked {
-		line.Answers = append(line.Answers, verdict.Answers...)
+		line.Answers = verdict.Answers
 		if verdict.Leave && reason == verdict.Reason {
 			line.Question, line.Command, line.Detail = verdict.Question, verdict.Command, verdict.Detail
+		}
+		if n := verdict.Mode; n != nil {
+			line.Basis, line.Holder = n.Basis, n.Holder
+			// A deferral (own-record) names the mode command, so the line
+			// shows the command handed the session to niwa's own record.
+			if n.Answer == ModeOwnRecord && !verdict.Leave {
+				line.Question, line.Command = QuestionMode, n.Command
+			}
 		}
 	}
 	return append(lines, line)
