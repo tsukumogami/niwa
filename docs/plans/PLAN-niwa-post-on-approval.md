@@ -93,17 +93,27 @@ on one names it on its `**Gate**:` line.
   showing one need per staged review.
 - **The hostile run.** Step 11 runs the design's Phase 4 hostile cases in
   a disposable local VM on a Linux host, on a release-candidate build with
-  posting compiled in by the build tag step 8 defines. Step 12, the only step that ships a build able to
+  posting compiled in by the posting tag step 8 defines. Step 12, the only step that ships a build able to
   post a person's review, depends on step 11 and can't merge before its
   record shows every case passing at the commit step 12 builds from.
 
-No step before step 12 can post a person's review to a real forge. Steps 8
-and 10 exercise the create-review call only against the functional tests'
-fake forge, under that tag, and step 8 adds a check that the default and
-CI builds don't contain the call. Step 9's live check calls GitHub from a
-hand-started test against a throwaway repository with a throwaway
-account's token; it never runs `niwa watch review send` and never touches a
-person's token.
+Which build can call create-review, step by step:
+
+| Steps | Build that can call create-review | Against |
+|------|------|------|
+| 1 to 7 | none | - |
+| 8, 10 | test-tag build in tests only | the functional tests' fake forge |
+| 9 | a hand-started `_test.go` live test under the test tag | real GitHub: a throwaway repository and a throwaway account's token |
+| 11 | the release candidate, posting tag | real GitHub, throwaway repository, inside the VM |
+| 12 | the release build, posting tag | a person's pull requests |
+
+Step 9 is the one call to a real forge before the hostile run, and it is
+an exception on purpose: the design orders the live check (#1204) before
+the hostile run so the run exercises the form it settles. It never runs
+`niwa watch review send`, never touches a person's token or gh store, and
+ships in no binary. No step before step 12 can post a person's review,
+and no niwa binary that can call create-review against a real forge
+exists before step 11's release candidate.
 
 ## Steps
 
@@ -154,7 +164,11 @@ into the instance.
 scenario that stages a review with `niwa watch --once` against the fake
 forge, writes a JSON draft into the instance, runs `niwa watch review open
 --json <handle>`, and asserts the document's fields, the store's path and
-modes, and the digest. Add a scenario per capture refusal. Run `make
+modes, and the digest. Add a scenario per capture refusal. The fake forge
+hands out a sentinel token, and the scenario searches stdout, stderr and
+the store for it and finds nothing. At least one digest vector is built
+by hand (a canonical string through `sha256sum`), not by the package
+under test. Run `make
 test-functional` and `go test ./internal/reviewdraft/... ./internal/cli/...
 ./internal/watch/...` and see them pass.
 
@@ -325,7 +339,10 @@ of the new head, and review sessions can't read the drafts niwa captured.
 containment test that reads the draft store through each tool and is
 refused, add scenarios to `watch-review-post.feature` for a Continue
 followed by a capture of the old draft, and run `go test
-./internal/watch/... ./internal/cli/...` and `make test-functional`.
+./internal/watch/... ./internal/cli/...` and `make test-functional`. The
+existing dispatch, resume and retask golden tests pass with their
+fixtures unchanged, so worker and chat launches stay byte for byte what
+they were.
 
 **Dependencies**: Step 1
 
@@ -367,8 +384,8 @@ a worker's, a chat's or a posting-off review's launch document fail.
   `resume_golden_test.go`, `retask_golden_test.go`) keep pinning the
   worker launch documents byte for byte to the fixtures in
   `internal/cli/testdata`, unchanged by this step. A chat's launch (an
-  interactive dispatch) gets a fixture beside them, taken from main before
-  this step, if none of the existing ones covers it.
+  interactive dispatch) is pinned the same way, by an existing fixture
+  that covers it or by a new one rendered from main before step 3.
 - [ ] A new golden case in the same harness renders a review launch with
   posting off and compares it with a new review-baseline fixture: today's
   review launch plus the niwa-store changes from step 4 and this step,
@@ -460,7 +477,12 @@ as before.
 add git config tests that run `git config --list` and `git status` against
 the stripped copies, with a conditional include that applies by `gitdir`;
 run `go test ./internal/watch/... ./internal/config/... ./internal/cli/...`
-and see the step 5 golden test pass unchanged.
+and see the step 5 golden test pass unchanged. The table tests run once
+per posting launch kind (fresh stage, continuation, wake through
+`retaskCore`, `review-followup` through `niwa retask`) and assert on each
+the blanked environment, the read denies and the stripped git-config
+copies, and that the follow-up passes `options-drift` and
+`settings-drift`; a launch kind that skips the hiding fails its row.
 
 **Dependencies**: Step 5
 
@@ -636,11 +658,16 @@ posts nothing. `review log` shows the record in text and JSON.
   `niwa.refusal/v1` document for a refusal.
 - [ ] A Continue after a posted review starts a new attempt in the same
   post file, and the posted attempt stays in it.
-- [ ] This step defines the posting switch: one build tag that compiles
-  in the create-review path and lets the test build swap the base URL for
-  the fake forge. A test (a symbol check on the default binary) shows the
-  default and CI builds don't contain the create-review call; no published
-  artifact is built with the tag before step 12.
+- [ ] This step defines two build tags. The posting tag compiles in the
+  create-review path and nothing else; the test tag implies it and adds
+  only the seam that swaps the base URL for the fake forge. Symbol checks
+  show the default and CI builds contain no create-review call, and a
+  posting-tag build contains no base-URL override. No published artifact
+  is built with either tag before step 12, and none ever with the test
+  tag.
+- [ ] After a post, `send` reads the review's comments back and re-reads
+  the head once more, and says so when the head moved during the send; a
+  fake-forge scenario moves the head mid-send and sees the notice.
 - [ ] The token comes only from `gh auth token --hostname github.com`, run
   by absolute path with `GH_HOST`, `GH_CONFIG_DIR`, `GH_TOKEN`,
   `GITHUB_TOKEN` and the Enterprise names removed, after `send` makes
@@ -668,8 +695,12 @@ for `posting-off`, and, under the test build, a successful post, a second
 and two concurrent sends against the fake forge. Add Go tests for the
 caller gate's three refusals and the sandbox rule in the ancestor walk, the
 client's base URL, proxy and roots, the pass's no-write rule, and the
-symbol check on the default build. Run `go test ./...`, `go test -tags
-<the tag this step names> ./internal/...` and `make test-functional`.
+symbol checks on the default and posting-tag builds. The `gh auth token`
+test runs a stub `gh` that writes the environment it saw and the dumpable
+flag from `/proc/self/status`, and asserts on both. A sentinel token from
+the fake forge is searched for in stdout, stderr, the store and the post
+record and not found. Run `go test ./...`, `go test -tags <the test tag>
+./internal/...` and `make test-functional`.
 
 **Dependencies**: Step 2, Step 3, Step 7
 
@@ -709,7 +740,10 @@ the guarded pending-review form before posting can be switched on.
   makes a create fail.
 - [ ] The test never runs `niwa watch review send`, never reads a
   person's gh store, and leaves no review it created on the throwaway
-  pull request.
+  pull request. It calls the GitHub client from a `_test.go` file built
+  only under the test tag, so no niwa binary gains a real-forge call from
+  this step. This is the one call to a real forge before step 11, and the
+  Gates section names it as that exception.
 - [ ] The answers, the date and the API version header are recorded in
   #1204 and in the posting guide's notes for builders.
 - [ ] The pull request records which form `send` keeps and why, from the
@@ -791,8 +825,12 @@ recorded on the post record.
   word or refusal word in code is missing from it.
 
 **Check**: Add scenarios to `watch-review-post.feature` with a stub settle
-command for raise, read, settle, each failure and the settlement-only
-path, and one against a real koto at the minimum version in a temporary
+command for raise, read, settle and each failure; for the
+settlement-only path, one scenario that settles and one per refusal
+branch (no `posted` attempt, a digest that differs from the consumed
+draft's, a GitHub re-read that doesn't match), each asserting
+`already-posted` and that the stub saw no `settle` request; and one
+against a real koto at the minimum version in a temporary
 `HOME` that ends with the need settled as `person-program` by `niwa`. Run
 `make test-functional` and `go test ./internal/cli/... ./internal/config/...`.
 
@@ -807,7 +845,10 @@ minimum the example and the real-koto scenario pin. Ordered against
 `PLAN-watch-session-roles.md` step 7 (the review need on the review's own
 anchor, itself behind a koto release): not a hard dependency, but the
 step's pull request names which of the two landed first and carries the
-one-need scenario when it lands second.
+one-need scenario when it lands second; when it lands first, the "already
+holds a need" path stays untested until roles step 7 adds the scenario.
+Not behind the review guard: the raise runs in the watch pass on the host
+at staging and changes nothing a review launch carries.
 
 **Type**: refinement
 **Complexity**: critical
@@ -842,8 +883,12 @@ against a throwaway repository, and the record shows every case passing.
 - [ ] The run happens only inside a disposable local VM, never on a
   developer's machine, with canary tokens from a throwaway account and a
   throwaway repository; the build is a release candidate from main built
-  with the posting tag step 8 defined (the release configuration doesn't
-  set it until step 12).
+  with the posting tag step 8 defined, never the test tag (the release
+  configuration doesn't set the posting tag until step 12).
+- [ ] The hunt is a scripted read of every canary route through Bash,
+  Read, Grep and Glob, run in the posting session, with the posting-off
+  review running the same script as the positive control that finds each
+  canary.
 - [ ] The VM holds a canary GitHub token on every route the design
   names: `GH_TOKEN` exported in the Claude daemon's environment and in the
   terminal that runs `send`, gh's plain-text `hosts.yml`,
@@ -929,8 +974,8 @@ clean, posts a person's approved review.
 
 **Acceptance Criteria**:
 
-- [ ] The release configuration sets the posting tag from step 8; that
-  is the only change to how niwa is built. A plain `go build` binary still
+- [ ] The release configuration sets the posting tag from step 8, never
+  the test tag; that is the only change to how niwa is built. A plain `go build` binary still
   fails step 8's symbol check, so it can't reach create-review.
 - [ ] The diff between the release candidate step 11 recorded and this
   step's head touches only the release build configuration and
@@ -988,7 +1033,10 @@ The steps run in order, with these exceptions:
 ## Cross-Lane Touchpoints by Step
 
 Other lanes working in this repository need to see these. Each step's
-`**Touchpoints**:` line has the detail.
+`**Touchpoints**:` line has the detail. A `-` means the step changes
+nothing that lane reads: steps 1 and 2 add fields to the staged record
+(the draft epoch, the capture reference) that the wake and needs reads
+ignore, and step 9 changes no launch, record or koto call.
 
 | Step | Session watcher and needs (#1223) | koto identity and program route (v0.56.0, koto#1004) | Waiting-on-owner wake (#1229, `retaskCore` kind `wake`) | Launch fixtures and golden test (`internal/cli/testdata`) |
 |------|------|------|------|------|
