@@ -32,7 +32,9 @@ import (
 // hash of the file's real bytes. Equal normalized bytes and hashes of the real
 // bytes mean the digest is the one the earlier code took for the same inputs.
 // Run with -update-session-roles-base to rewrite the files; that is only right
-// on the commit the fixtures were captured from.
+// when a change from main alters every launch on its own (as the wake watcher
+// variables did), and the rewritten files should then differ only by that
+// change.
 
 var updateSessionRolesBase = flag.Bool("update-session-roles-base", false, "rewrite testdata/session_roles_base from the launches the base fixture tests run")
 
@@ -51,15 +53,18 @@ type baseFixture struct {
 	DigestEntries  []baseFixtureFile `json:"digest_entries,omitempty"`
 }
 
-// normalizeBase replaces the run's workspace root and the test binary's path
-// with placeholders.
-func normalizeBase(t *testing.T, s, root string) string {
+// normalizeBase replaces the run's workspace root, its home (when given) and
+// the test binary's path with placeholders.
+func normalizeBase(t *testing.T, s, root, home string) string {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	s = strings.ReplaceAll(s, root, profileFixtureRoot)
+	if home != "" {
+		s = strings.ReplaceAll(s, home, profileFixtureHome)
+	}
 	return strings.ReplaceAll(s, filepath.ToSlash(self), profileFixtureNiwa)
 }
 
@@ -129,7 +134,7 @@ func reviewDigestEntries(t *testing.T, root string, rec watch.StagedRecord) []ba
 			if hex.EncodeToString(real[:]) != sum {
 				t.Fatalf("the digest's hash of %s isn't the hash of its bytes on disk", rel)
 			}
-			e.Content = normalizeBase(t, string(data), root)
+			e.Content = normalizeBase(t, string(data), root, "")
 		} else if kind != "d" {
 			// A link or another kind: its whole entry is the fixture.
 			e.Kind = entry
@@ -160,7 +165,7 @@ func TestSessionRolesBase_ReviewLaunchMatchesBase(t *testing.T) {
 	req := fakes.launches[0]
 	argv := buildLaunchArgs(req.Spec, req.Mode, req.InstanceDir, req.Prefix+req.Body, req.Passthrough)
 	for i, el := range argv {
-		argv[i] = normalizeBase(t, el, root)
+		argv[i] = normalizeBase(t, el, root, home)
 	}
 	handles, err := watch.ListStagedHandles(root)
 	if err != nil || len(handles) != 1 {
