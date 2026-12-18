@@ -198,13 +198,16 @@ var (
 	fNiwaLaunch = foldKey(".niwa-launch")
 	// fRecordCopies is the workspace root's directory of launch record
 	// copies (workspace.AuthorityCopyDirName), which niwa resume and niwa
-	// reset restore into an instance.
+	// reset restore into an instance, and which the gate's binding and the
+	// grant resolver read.
 	fRecordCopies = foldKey(".niwa-lineage-authority")
 	// fLineage is the workspace root's lineage store
 	// (workspace.LineageDirName). niwa stop, cleanup and retire walk the
-	// dispatch subtree from every entry in it, ended dispatches included, so
-	// a rewritten entry could move another dispatch's sessions into a
-	// caller's subtree. niwa writes the entries itself.
+	// dispatch subtree from every entry in it, ended dispatches included,
+	// and the grant resolver reads it to find a session's dispatcher, so a
+	// rewritten entry could move another dispatch's sessions into a caller's
+	// subtree or hand a session another dispatcher. niwa writes the entries
+	// itself.
 	fLineage  = foldKey(".niwa-lineage")
 	fMCP      = foldKey(".mcp.json")
 	fGit      = foldKey(".git")
@@ -233,9 +236,9 @@ func isSettings(c string) bool {
 // agents; every .niwa directory except the checkouts under
 // .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every
 // .niwa-lineage-authority directory, where the workspace root keeps the
-// launch record copies a resume or reset restores; every .niwa-lineage
-// directory, the lineage store the dispatch subtree is walked from; every
-// .mcp.json; and a
+// launch record copies a resume or reset restores and the gate binds from;
+// every .niwa-lineage directory, the lineage store the dispatch subtree is
+// walked from; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1

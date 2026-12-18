@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -820,6 +822,37 @@ func TestValidProfileName(t *testing.T) {
 	for _, bad := range []string{"", "-lead", "Coordinator", "co ord", "co_ord", "co\nord", "\x1b[31m"} {
 		if ValidProfileName(bad) {
 			t.Errorf("ValidProfileName(%q) = true, want false", bad)
+		}
+	}
+}
+
+// TestLoadForPolicyWarnsOnRefusedKeys: the unknown keys Load refuses under
+// [session.answers] and the document source's layout are warnings under
+// LoadForPolicy, which the gate and authority readers use, so a config
+// written for a newer niwa doesn't fail them.
+func TestLoadForPolicyWarnsOnRefusedKeys(t *testing.T) {
+	for _, body := range []string{
+		"[session.answers.mode]\ncommand = \"m\"\nadded_later = true\n",
+		"[session.answers.added_later]\ncommand = \"x\"\n",
+	} {
+		path := filepath.Join(t.TempDir(), "workspace.toml")
+		if err := os.WriteFile(path, []byte(sessionConfigWith(body)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "added_later") {
+			t.Errorf("Load: err = %v, want a refusal naming added_later\n%s", err, body)
+		}
+		res, err := LoadForPolicy(path)
+		if err != nil {
+			t.Errorf("LoadForPolicy: %v\n%s", err, body)
+			continue
+		}
+		found := false
+		for _, w := range res.Warnings {
+			found = found || strings.Contains(w, "added_later")
+		}
+		if !found {
+			t.Errorf("LoadForPolicy warnings %q lack added_later", res.Warnings)
 		}
 	}
 }

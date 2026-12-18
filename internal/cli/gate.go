@@ -120,7 +120,9 @@ present with a different value, makes the payload unreadable too.
 When niwa can't decide (a payload it can't read, a [gate] policy that can't
 load for a call that could be gated, a binding the call needed that failed,
 a stall past 1.5 s, or an internal error) it prints verdict deny with
-"failure" set, for every session.
+"failure" set, for every session. A policy failure carries "cause", the error
+that stopped the policy loading. While the policy can't load, niwa version
+and niwa gate explain still get none, so a blocked session can read why.
 
 Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
@@ -165,7 +167,9 @@ or deny), the rule that produced it, the reason, and the check answer used
 
 There is no payload, so the verdict is the one before the ask rule: an ask a
 dispatched session would see turned to deny in a mode that doesn't prompt
-carries ask_needs_prompting_mode. Relative paths resolve against -C.
+carries ask_needs_prompting_mode. Relative paths resolve against -C. A
+result that failed because the policy can't load carries the load error as
+its cause.
 
 Every explain call is appended to ~/.niwa/gate.log.
 
@@ -473,8 +477,8 @@ func gateHook(dir string, stdin io.Reader) (gate.HookDoc, gate.LogEntry) {
 	entry := gate.LogEntry{Call: gate.LogCallHook, Session: p.SessionID, Instance: g.instanceName(), Tool: p.ToolName}
 	r := g.route(p.ToolName, input, cwd)
 	if r.failure != "" {
-		doc := gate.FailureDoc(r.failure)
-		entry.Verdict, entry.Reason, entry.Failure = doc.Verdict, doc.Reason, r.failure
+		doc := gate.FailureDocCause(r.failure, r.cause)
+		entry.Verdict, entry.Reason, entry.Failure, entry.Cause = doc.Verdict, doc.Reason, r.failure, doc.Cause
 		return doc, entry
 	}
 	_, v := g.decide(r.in, gate.PayloadMode(p.PermissionMode))
@@ -499,16 +503,16 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 	add := func(command, tool string, r gateRoute) {
 		var v gate.Verdict
 		if r.failure != "" {
-			f := gate.FailureDoc(r.failure)
+			f := gate.FailureDocCause(r.failure, r.cause)
 			v = gate.Verdict{Verdict: f.Verdict, Reason: f.Reason}
-			entry.Failure = r.failure
+			entry.Failure, entry.Cause = r.failure, f.Cause
 		} else {
 			r.in, v = g.decide(r.in, gate.ModeUnknown)
 			if v.Failure != "" {
 				entry.Failure = v.Failure
 			}
 		}
-		doc.Add(command, tool, r.in.Operations, v)
+		doc.AddCause(command, tool, r.in.Operations, v, r.cause)
 		for _, k := range v.Operations {
 			kinds[k] = true
 		}
@@ -705,6 +709,13 @@ func (g *gateContext) bind() (gate.Binding, error) {
 type gateRoute struct {
 	in      gate.Input
 	failure string
+	cause   string
+}
+
+// policyFailure is the route for a call a policy that can't load fails:
+// failure policy, with the load error as its cause.
+func (g *gateContext) policyFailure() gateRoute {
+	return gateRoute{failure: gate.FailurePolicy, cause: g.policyErr.Error()}
 }
 
 // pathEnv is what the protected-path resolver needs about this host.
@@ -762,10 +773,16 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			if gate.BindRootDenied(in) {
 				return gateRoute{in: gate.Input{Instance: in.Instance, Commands: in.Commands, Text: in.Text}}
 			}
+			// The two commands a session needs to learn why it is
+			// blocked get through: they change nothing, and refusing them
+			// leaves the session no way to read the cause.
+			if len(writes) == 0 && gate.NiwaDiagnostic(res, env.NiwaBin) {
+				return gateRoute{in: in}
+			}
 			// A write to the gate's own files is gated whatever the
 			// policy says, so it fails too.
 			if gate.CouldBeGated(res, tool) || len(writes) > 0 {
-				return gateRoute{failure: gate.FailurePolicy}
+				return g.policyFailure()
 			}
 			in.Commands, in.Text = nil, ""
 			return gateRoute{in: in}
@@ -782,13 +799,13 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		}
 		if gate.ProtectedWrite(p, env) {
 			if g.policyErr != nil {
-				return gateRoute{failure: gate.FailurePolicy}
+				return g.policyFailure()
 			}
 			in.Operations = []shellops.Operation{{Kind: shellops.GateWrite, Argv: []string{tool}}}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {
-			return gateRoute{failure: gate.FailurePolicy}
+			return g.policyFailure()
 		}
 		in.Operations = gate.ClassifyTool(tool, input, g.policy)
 	}

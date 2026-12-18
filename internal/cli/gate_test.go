@@ -550,6 +550,10 @@ func (r emptyCountingReader) Record(string) (authority.Record, bool, error) {
 	r.hit()
 	return authority.Record{}, false, nil
 }
+func (r emptyCountingReader) RootRecord(string, string) (authority.Record, bool, error) {
+	r.hit()
+	return authority.Record{}, false, nil
+}
 func (r emptyCountingReader) CapturePending(string) (authority.BindPending, bool) {
 	r.hit()
 	return authority.BindPending{}, false

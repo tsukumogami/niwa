@@ -46,6 +46,9 @@ type LogEntry struct {
 	Reason     string
 	Operations []shellops.Kind
 	Failure    string
+	// Cause is a failure's cause (see FailureDocCause): niwa's own error
+	// text about the config, never the command.
+	Cause string
 }
 
 type logLine struct {
@@ -59,6 +62,7 @@ type logLine struct {
 	Reason     string   `json:"reason,omitempty"`
 	Operations []string `json:"operations,omitempty"`
 	Failure    string   `json:"failure,omitempty"`
+	Cause      string   `json:"cause,omitempty"`
 }
 
 // ShouldLog reports whether a call is logged: every explain call, and a
@@ -107,6 +111,7 @@ func encodeLogLine(e LogEntry) []byte {
 		Rule:     cleanText(capReason(e.Rule)),
 		Reason:   cleanText(capReason(e.Reason)),
 		Failure:  logField(e.Failure),
+		Cause:    CleanCause(e.Cause),
 	}
 	for _, k := range e.Operations {
 		l.Operations = append(l.Operations, kindName(k))
@@ -123,7 +128,7 @@ func encodeLogLine(e LogEntry) []byte {
 		case 0:
 			l.Operations = nil
 		case 1:
-			l.Rule, l.Reason = "", ""
+			l.Rule, l.Reason, l.Cause = "", "", ""
 		}
 	}
 	return nil

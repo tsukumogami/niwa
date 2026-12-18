@@ -110,9 +110,8 @@ func TestRetaskWakeClaudeNotDispatched(t *testing.T) {
 // task.
 func TestRetaskWakeClaudeRecordUnusable(t *testing.T) {
 	root, inst, _ := hookDispatch(t, r8aExample)
-	if err := os.WriteFile(workspace.AuthorityRecordPath(inst), []byte("{broken"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Both copies, the root copy check reads among them.
+	writeRawRecord(t, inst, "{broken")
 	if doc, err := checkSession(dispatchTestSessionID, inst, nil); err != nil || doc.State != authority.StateRecordUnusable {
 		t.Fatalf("check answers %q (%v), want record-unusable", doc.State, err)
 	}

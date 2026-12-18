@@ -13,10 +13,13 @@ const (
 
 // fakeBindReader answers Bind's reads from fields.
 type fakeBindReader struct {
-	mapping      *BindMapping
-	mappingErr   error
-	record       *Record
-	recordErr    error
+	mapping    *BindMapping
+	mappingErr error
+	record     *Record
+	recordErr  error
+	// instanceOnly models a dispatch an older niwa made: the record exists
+	// only in the instance copy, with no copy at the workspace root.
+	instanceOnly bool
 	pending      *BindPending
 	lineage      map[string]BindLineage
 	running      bool
@@ -49,6 +52,17 @@ func (f *fakeBindReader) Record(string) (Record, bool, error) {
 		return Record{}, false, nil
 	}
 	return *f.record, true, nil
+}
+
+// RootRecord answers with the same record Record does, as a dispatch writes
+// both copies, unless instanceOnly says there is no root copy. It ignores the
+// dispatch asked for, so a record naming another dispatch models a root copy
+// whose content names another dispatch than the one it is kept under.
+func (f *fakeBindReader) RootRecord(string, string) (Record, bool, error) {
+	if f.instanceOnly {
+		return Record{}, false, nil
+	}
+	return f.Record("")
 }
 
 func (f *fakeBindReader) CapturePending(string) (BindPending, bool) {
@@ -124,6 +138,10 @@ func TestBindEvidenceOrder(t *testing.T) {
 			StateRecordUnusable, "", ReasonRecordMalformed},
 		{"mapping, other dispatch", &fakeBindReader{mapping: &BindMapping{FromDispatch: true, NamesInstance: true, DispatchID: bindDispatchB}, record: bindRecord(bindDispatchA)},
 			StateRecordUnusable, "", ReasonRecordOtherDispatch},
+		{"mapping, instance copy only", &fakeBindReader{mapping: &BindMapping{FromDispatch: true, NamesInstance: true, DispatchID: bindDispatchA}, record: bindRecord(bindDispatchA), instanceOnly: true},
+			StateRecordUnusable, "", ReasonRootCopyMissing},
+		{"mapping, instance copy only of another dispatch", &fakeBindReader{mapping: &BindMapping{FromDispatch: true, NamesInstance: true, DispatchID: bindDispatchB}, record: bindRecord(bindDispatchA), instanceOnly: true},
+			StateRecordUnusable, "", ReasonRecordMissing},
 		{"lineage", &fakeBindReader{record: bindRecord(bindDispatchA), lineage: map[string]BindLineage{bindDispatchA: {Instance: "ws-1", SessionID: bindSessionA}}},
 			StateBound, BindingLineage, ""},
 		{"lineage for another instance", &fakeBindReader{record: bindRecord(bindDispatchA), lineage: map[string]BindLineage{bindDispatchA: {Instance: "ws-2", SessionID: bindSessionA}}},

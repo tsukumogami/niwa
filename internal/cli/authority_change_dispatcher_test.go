@@ -72,7 +72,7 @@ func (f *dispatcherFixture) writeChild(t *testing.T, root, inst authority.Record
 	if err := workspace.WriteAuthorityCopy(f.root, root); err != nil {
 		t.Fatal(err)
 	}
-	writeShowRecord(t, f.instance, inst)
+	writeInstanceCopy(t, f.instance, inst)
 }
 
 // as makes the change command place its caller as a.
