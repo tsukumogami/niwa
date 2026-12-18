@@ -20,6 +20,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/runner"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // The answer gate: [session.answers.*] in the workspace configuration, asked
@@ -113,6 +114,13 @@ type answerGate struct {
 	// a stop that already ended the dialog.
 	finishOnly bool
 	configs    map[string]answersLoad
+	// secrets are each workspace's resolved secrets, keyed by root and
+	// question: resolved once per gate (one pass or one act check), on the
+	// first run that lists them, out of the gate's budget.
+	secrets map[string]*stepSecrets
+	// warn prints the line that names a secret that didn't resolve; never
+	// a value.
+	warn func(string)
 	// skipped are the sessions whose asks the budget couldn't fit, in the
 	// order they were skipped.
 	skipped []string
@@ -123,10 +131,14 @@ type answerGate struct {
 type answersLoad struct {
 	cfg config.SessionAnswersConfig
 	err error
+	// ws is the whole workspace configuration, which a secrets list
+	// resolves against; nil when none was read.
+	ws *config.WorkspaceConfig
 }
 
 func newAnswerGate(home string, budget time.Duration) *answerGate {
-	return &answerGate{home: home, budget: budget, configs: map[string]answersLoad{}}
+	return &answerGate{home: home, budget: budget, configs: map[string]answersLoad{}, secrets: map[string]*stepSecrets{},
+		warn: func(line string) { fmt.Fprintln(os.Stderr, line) }}
 }
 
 // answerNow is the gate's clock for the time its runs spend, a variable so a
@@ -174,7 +186,7 @@ func (g *answerGate) load(root string) answersLoad {
 	cfg, err := loadWorkspaceConfig(root)
 	switch {
 	case err == nil:
-		l.cfg = cfg.Session.Answers
+		l.cfg, l.ws = cfg.Session.Answers, cfg
 	case errors.Is(err, fs.ErrNotExist):
 	default:
 		l.err = err
@@ -368,11 +380,20 @@ func (g *answerGate) run(v *observe.AnswerVerdict, m observe.Marker, d observe.D
 // the common fields, and reads its answer, checked to echo callID unless the
 // question is question-owner, whose request has no call.
 func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, question string, c config.SessionAnswerCommand, build func(answerRequest) any, callID string) (answerDoc, bool) {
+	// A secrets list is resolved once per gate, out of its budget, and
+	// every value is redacted from what niwa keeps of the run: the
+	// stderr line, any detail, and the answer's reason and lists.
+	var redact func(string) string
 	fail := func(why observe.DecisionReason, detail string) (answerDoc, bool) {
+		if redact != nil {
+			detail = redact(detail)
+		}
 		v.Leave, v.Reason = true, why
 		v.Question, v.Command, v.Detail = question, answerCommandName(c), detail
 		return answerDoc{}, false
 	}
+	secrets := g.answerSecrets(m.WorkspaceRoot, question, c)
+	redact = secretsRedactor(secrets)
 	timeout := c.TimeoutDuration()
 	if g.used+timeout > g.budget {
 		if !slices.Contains(g.skipped, m.SessionID) {
@@ -399,7 +420,7 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 	r := runConfiguredCommand(configuredCommand{
 		Dir:     m.WorkspaceRoot,
 		Command: strings.TrimSpace(c.Command),
-		Env:     answerEnv(c, question, m),
+		Env:     withSecrets(answerEnv(c, question, m), secrets, c.Secrets),
 		Timeout: timeout,
 		Stdin:   bytes.NewReader(body),
 		Stdout:  stdout,
@@ -413,7 +434,7 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 		return fail(observe.WhyAnswerTimeout, fmt.Sprintf("timed out after %s", timeout))
 	case r.Err == nil, exitedZeroHoldingPipe(r.Err):
 	case errors.As(r.Err, &exitErr):
-		if line := lastLine(stderr.String()); line != "" {
+		if line := lastLine(stderr.redactedString(redact)); line != "" {
 			return fail(observe.WhyAnswerFailed, scrubGateText(line, maxAnswerReason))
 		}
 		return fail(observe.WhyAnswerFailed, fmt.Sprintf("exited with status %d", exitErr.ExitCode()))
@@ -424,6 +445,15 @@ func (g *answerGate) runRequest(v *observe.AnswerVerdict, m observe.Marker, ques
 	a, why := readAnswer(stdout, question, m.SessionID, callID)
 	if why != "" {
 		return fail(observe.WhyAnswerUnreadable, why)
+	}
+	if redact != nil {
+		a.Reason = redact(a.Reason)
+		for i := range a.Identities {
+			a.Identities[i] = redact(a.Identities[i])
+		}
+		for i := range a.Owners {
+			a.Owners[i] = redact(a.Owners[i])
+		}
 	}
 	v.Answers = append(v.Answers, question+"="+a.Answer)
 	if a.Answer == answerUndecided {
@@ -605,6 +635,9 @@ func actAnswers(g *answerGate, m observe.Marker, req observe.UnstickRequest, now
 // pass decides first. The watcher calls it from the pass's goroutine only.
 type observerAnswers struct {
 	home string
+	// log is the observer's log, where a pass's gate writes its secrets
+	// warning; nil leaves the gate's default (stderr).
+	log  io.Writer
 	gate *answerGate
 	next []string
 }
@@ -613,7 +646,7 @@ type observerAnswers struct {
 // gate that active built while the pass read its sources is replaced, so every
 // pass decides on the configuration as it is when its decisions start.
 func (a *observerAnswers) begin(time.Time) []string {
-	a.gate = newAnswerGate(a.home, answerPassBudget)
+	a.gate = a.newGate()
 	first := a.next
 	a.next = nil
 	return first
@@ -624,7 +657,7 @@ func (a *observerAnswers) begin(time.Time) []string {
 // for a session the gate can ask about. It spends no budget.
 func (a *observerAnswers) active(m observe.Marker) bool {
 	if a.gate == nil {
-		a.gate = newAnswerGate(a.home, answerPassBudget)
+		a.gate = a.newGate()
 	}
 	return a.gate.active(m.WorkspaceRoot)
 }
@@ -640,7 +673,7 @@ func (a *observerAnswers) end() {
 // decide is Config.Answers.
 func (a *observerAnswers) decide(m observe.Marker, d observe.Dialog, st observe.UnstickState, now time.Time) observe.AnswerVerdict {
 	if a.gate == nil {
-		a.gate = newAnswerGate(a.home, answerPassBudget)
+		a.gate = a.newGate()
 	}
 	return a.gate.decide(m, d, st, now)
 }
@@ -685,7 +718,41 @@ func (g *answerGate) owner(m observe.Marker, parent string, goneSince time.Time)
 // budget.
 func (a *observerAnswers) owner(m observe.Marker, parent string, goneSince, _ time.Time) observe.OwnerAnswer {
 	if a.gate == nil {
-		a.gate = newAnswerGate(a.home, answerPassBudget)
+		a.gate = a.newGate()
 	}
 	return a.gate.owner(m, parent, goneSince)
+}
+
+// answerSecrets resolves the secrets question's command c lists, once per
+// gate for each workspace and question, as a removal step resolves its
+// command's: names declared in the workspace's configuration only, from the
+// same layers, bounded by the time the gate has left and charged to it. A
+// name that doesn't resolve is named in one warning line; the command runs
+// without it. nil when the table lists none.
+func (g *answerGate) answerSecrets(root, question string, c config.SessionAnswerCommand) *workspace.HookSecrets {
+	if len(c.Secrets) == 0 {
+		return nil
+	}
+	key := root + "\x00" + question
+	s := g.secrets[key]
+	if s == nil {
+		s = &stepSecrets{}
+		g.secrets[key] = s
+	}
+	if !s.done {
+		start := answerNow()
+		s.get(root, g.load(root).ws, c.Secrets, g.budget-g.used, "answers "+question, g.warn)
+		g.used += answerNow().Sub(start)
+	}
+	return s.secrets
+}
+
+// newGate is a pass's gate, warning into the observer's log.
+func (a *observerAnswers) newGate() *answerGate {
+	g := newAnswerGate(a.home, answerPassBudget)
+	if a.log != nil {
+		log := a.log
+		g.warn = func(line string) { fmt.Fprintln(log, line) }
+	}
+	return g
 }
