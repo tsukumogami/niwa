@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/tsukumogami/niwa/internal/release"
 	"github.com/tsukumogami/niwa/internal/testhook"
@@ -113,11 +114,19 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		repos = append(repos, opened{r: r, t: t, rc: rc, res: res, ok: ok})
 	}
 
-	for _, o := range repos {
-		r, res := o.r, o.res
-		if o.ok {
-			res = p.Env.readRepo(ctx, o.t, rp, o.rc)
+	// Each repository's reads are its own: its git calls, its own scratch
+	// stores and its own network calls. They run a few at a time, since one
+	// repository spends most of its time waiting on its proof remote, and
+	// their results are judged below in path order, as they always were.
+	results := make([]repoResult, len(repos))
+	readRepos(len(repos), repoReadWidth, func(i int) {
+		results[i] = repos[i].res
+		if repos[i].ok {
+			results[i] = p.Env.readRepo(ctx, repos[i].t, rp, repos[i].rc)
 		}
+	})
+	for i, o := range repos {
+		r, res := o.r, results[i]
 		repoKeeps := res.keeps
 		s.addReleased(res.released)
 		read := RepoRead{
@@ -148,6 +157,34 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		s.classes.paths = append(s.classes.paths, res.classes...)
 	}
 	return keeps
+}
+
+// repoReadWidth bounds how many repositories checkRepositories reads at
+// once.
+const repoReadWidth = 4
+
+// readRepos runs read(i) for each i below n, at most width at a time, and
+// returns once every one has returned.
+func readRepos(n, width int, read func(i int)) {
+	if width < 1 {
+		width = 1
+	}
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < width && w < n; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				read(i)
+			}
+		}()
+	}
+	for i := 0; i < n; i++ {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
 }
 
 // checkPrunedIndex reads the index of a worktree whose working tree is gone,
