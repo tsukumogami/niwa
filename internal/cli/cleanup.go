@@ -90,12 +90,14 @@ registry name.
 
 A person at a terminal may clean up any session. A dispatched session may
 clean up only a session in its own dispatch subtree: itself, one it
-dispatched, or one dispatched through those (its own session is refused
+dispatched, or one dispatched through those, even after the session
+between them has ended (its own session is refused
 while it runs, like any running session). A session dispatched before
 caller keys is matched by its Claude Code session record, as niwa stop
 matches it. Any other caller, a script or cron job with no terminal
 included, is refused before anything else is checked, and the refusal names
-the cleanup a person runs.
+the cleanup a person runs, from a terminal outside any agent session: a
+niwa cleanup typed after ! in an agent session runs as that session.
 
 Every check runs before anything is removed. A session that is still running
 is refused (stop it first with niwa stop), as is one whose state can't be

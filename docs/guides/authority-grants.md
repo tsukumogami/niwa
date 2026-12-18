@@ -988,7 +988,13 @@ What each placement may do:
 - An identified agent acts on its own session and on its dispatch subtree:
   the sessions it dispatched through a link niwa verified (a lineage entry
   whose parent source is `keyed` or `observed`), the ones they dispatched,
-  and so on. A `handed`, `mapped` or `unverified` link isn't followed. Its
+  and so on. A `handed`, `mapped` or `unverified` link isn't followed. The
+  walk is over dispatch ids read from every lineage entry, so it goes
+  through a dispatcher that has ended: a reap removes that session's
+  mapping but not its lineage entry, and the sessions it dispatched stay in
+  the subtree of whoever dispatched it. A dispatch id survives the
+  session's id changing on a compaction or `niwa resume`, so the subtree
+  does too. Only sessions still mapped are in it. Its
   changes are recorded under its own session. Naming a session outside the
   subtree refuses with `session-context`, and releasing what a person asked
   for refuses with `person-set`.
@@ -1009,8 +1015,11 @@ an agent there.
 A refusal addressed to an agent tells it to ask a person. Some cases a person
 runs into:
 
-- `! niwa retire` typed into a Claude Code chat runs under `claude`, so it's
-  placed as that chat's agent. Run it from a separate terminal.
+- `! niwa retire` (or `! niwa stop`, `! niwa cleanup`) typed into a Claude
+  Code chat runs under `claude`, with the session's environment, so niwa
+  can't tell it from the agent's own command and places it as that chat's
+  agent. Run it from a terminal outside any agent session. Every refusal
+  that sends the command to a person says so.
 - A call with no controlling terminal is unknown and refused.
 - On a Linux host whose `/proc` is mounted with `hidepid`, niwa can't read
   the processes above your shell that belong to root (`sshd` and `init`
@@ -1085,7 +1094,12 @@ A worker such a manager dispatched from the root before `niwa dispatch`
 kept that link has no record of who dispatched it, so no session's subtree
 holds it. niwa doesn't match such a worker to its dispatcher by the process
 id an older launch record names: a process id can be reused after a restart,
-so a match proves nothing. The refusal says niwa holds no verified record of
+so a match proves nothing. Its mapping's `parent_session_id` is the
+dispatcher's own word, which any process of the same user could have
+written, so it places the worker in no subtree either. Nothing made at
+dispatch time names its dispatcher, and no session can be verified as that
+dispatcher afterwards, so removing such a worker is a person's job, and
+stays one. The refusal says niwa holds no verified record of
 which session dispatched it and never matches a dispatcher by process id,
 and sends the command to a person, since the session refused may be the one
 that dispatched it. It says the same for a worker whose only

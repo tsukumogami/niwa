@@ -477,7 +477,7 @@ func TestStopAWorkerWhoseLaunchRecordNamesNoDispatcherGoesToAPerson(t *testing.T
 	asKeylessClaude(t, lineageManagerA)
 	out, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
-	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+"a person runs niwa stop "+tgtAlpha.sessionID) {
 		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
 	}
 }
@@ -509,7 +509,7 @@ func TestStopAPreFixWorkerIsNotAcceptedOnAProcessIDMatch(t *testing.T) {
 	}
 	out, err := f.run(t, "--json", tgtAlpha.sessionID)
 	wr := assertStopRefused(t, f, out, err, tgtAlpha.sessionID, clidoc.ReasonSessionContext)
-	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+" niwa stop "+tgtAlpha.sessionID) {
+	if !strings.Contains(wr.Detail, outsideSubtreeNoDispatcher+"a person runs niwa stop "+tgtAlpha.sessionID) {
 		t.Errorf("refusal %q doesn't send the stop to a person", wr.Detail)
 	}
 	if !strings.Contains(wr.Detail, "never matches a dispatcher by process id") {

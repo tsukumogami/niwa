@@ -12,11 +12,18 @@ import (
 // The dispatch subtree is built over dispatch ids, which survive a resume.
 // Session ids don't: niwa resume re-keys a mapping to the session's new id
 // while the sessions it dispatched still name the old one as their parent
-// session. Each mapping's lineage entry names the dispatch that started its
-// session's dispatcher as parent_dispatch, and that link is followed only
-// when niwa verified it: source keyed or observed. A link the dispatcher
-// only claimed (handed, mapped, unverified), and a lineage entry that is
-// missing, unreadable or of a later version, is never followed.
+// session. Each lineage entry names the dispatch that started its session's
+// dispatcher as parent_dispatch, and that link is followed only when niwa
+// verified it: source keyed or observed. A link the dispatcher only claimed
+// (handed, mapped, unverified), and a lineage entry that is missing,
+// unreadable or of a later version, is never followed.
+//
+// The links are read from every lineage entry in the store, not only from
+// the entries of mapped sessions. A reap removes a session's mapping when it
+// removes its unit, but nothing removes its lineage entry, so the walk goes
+// through a dispatcher that has ended to the sessions it dispatched: they
+// stay in the subtree of whoever dispatched it. Only a mapped session is
+// ever in a subtree, since a session with no mapping has nothing to act on.
 //
 // One more link is followed: the one a launch record keeps when niwa placed
 // the dispatching caller by its Claude Code session record
@@ -35,7 +42,10 @@ import (
 type Links struct {
 	// dispatchOf is each mapped session's dispatch id.
 	dispatchOf map[string]string
-	// children is each dispatch id's directly dispatched sessions.
+	// sessionsOf is each dispatch id's mapped sessions.
+	sessionsOf map[string][]string
+	// children is each dispatch id's directly dispatched dispatch ids, from
+	// every lineage entry whether its session is mapped or not.
 	children map[string][]string
 	// named is each session id's sessions by the parent_session_id their
 	// mappings claim, verified or not. Only NamedChildren reads it.
@@ -50,15 +60,38 @@ func followedSource(source string) bool {
 	return source == linksource.Keyed || source == linksource.Observed
 }
 
-// ReadLinks reads root's session mappings and the lineage entry of each. An
-// error means the mappings couldn't be listed; an entry that can't be read
-// only drops its link.
+// ReadLinks reads root's session mappings and every lineage entry. An error
+// means the mappings or the lineage store couldn't be listed; an entry that
+// can't be read only drops its link.
 func ReadLinks(root string) (Links, error) {
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
 		return Links{}, err
 	}
-	l := Links{dispatchOf: map[string]string{}, children: map[string][]string{}, named: map[string][]string{}, linked: map[string]bool{}}
+	entries, err := workspace.ListLineageEntries(root)
+	if err != nil {
+		return Links{}, err
+	}
+	l := Links{dispatchOf: map[string]string{}, sessionsOf: map[string][]string{}, children: map[string][]string{}, named: map[string][]string{}, linked: map[string]bool{}}
+	// parentOf is each readable lineage entry's followed parent dispatch,
+	// and unrecorded each readable entry that names none.
+	parentOf := map[string]string{}
+	unrecorded := map[string]bool{}
+	for _, r := range entries {
+		if r.Err != nil || r.Entry.Parsed.LaterVersion {
+			continue
+		}
+		parent := r.Entry.Parsed.Entry.ParentDispatch
+		if parent.ID == "" {
+			unrecorded[r.DispatchID] = true
+			continue
+		}
+		if !followedSource(parent.Source) || !authority.ValidDispatchID(parent.ID) || parent.ID == r.DispatchID {
+			continue
+		}
+		parentOf[r.DispatchID] = parent.ID
+		l.children[parent.ID] = append(l.children[parent.ID], r.DispatchID)
+	}
 	// keyless maps each dispatch id a dispatch-written mapping with no caller
 	// key hash names to that mapping's session: the only sessions a launch
 	// record's link may name. cli.launchRecordParentDispatch applies the same
@@ -81,23 +114,15 @@ func ReadLinks(root string) (Links, error) {
 			continue
 		}
 		l.dispatchOf[m.SessionID] = m.DispatchID
+		l.sessionsOf[m.DispatchID] = append(l.sessionsOf[m.DispatchID], m.SessionID)
 		if m.Origin == workspace.MappingOriginDispatch && m.CallerKeySHA256 == "" {
 			keyless[m.DispatchID] = m.SessionID
 		}
-		stored, found, err := workspace.ReadLineageEntry(root, m.DispatchID)
-		if err != nil || !found || stored.Parsed.LaterVersion {
-			continue
-		}
-		parent := stored.Parsed.Entry.ParentDispatch
-		if parent.ID == "" {
+		if _, ok := parentOf[m.DispatchID]; ok {
+			l.linked[m.SessionID] = true
+		} else if unrecorded[m.DispatchID] {
 			unlinked = append(unlinked, m)
-			continue
 		}
-		if !followedSource(parent.Source) || !authority.ValidDispatchID(parent.ID) || parent.ID == m.DispatchID {
-			continue
-		}
-		l.children[parent.ID] = append(l.children[parent.ID], m.SessionID)
-		l.linked[m.SessionID] = true
 	}
 	for _, m := range unlinked {
 		rec, err := workspace.ReadLaunchRecordChecked(root, m.DispatchID)
@@ -113,10 +138,22 @@ func ReadLinks(root string) (Links, error) {
 			!strings.HasPrefix(rec.Attribution.Evidence, EvidenceSessionRecordPrefix) {
 			continue
 		}
-		l.children[p] = append(l.children[p], m.SessionID)
+		l.children[p] = append(l.children[p], m.DispatchID)
 		l.linked[m.SessionID] = true
 	}
 	return l, nil
+}
+
+// childDispatches is the dispatch ids d dispatched directly, d itself left
+// out.
+func (l Links) childDispatches(d string) []string {
+	var out []string
+	for _, c := range l.children[d] {
+		if c != d {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // HasDispatcher reports whether a followed link places session under the
@@ -127,17 +164,19 @@ func (l Links) HasDispatcher(session string) bool {
 	return l.linked[session]
 }
 
-// Children is the sessions session dispatched directly, through a followed
-// link. None for a session with no mapping or no dispatch id.
+// Children is the mapped sessions session dispatched directly, through a
+// followed link. None for a session with no mapping or no dispatch id.
 func (l Links) Children(session string) []string {
 	d, ok := l.dispatchOf[session]
 	if !ok {
 		return nil
 	}
 	var out []string
-	for _, c := range l.children[d] {
-		if c != session {
-			out = append(out, c)
+	for _, c := range l.childDispatches(d) {
+		for _, s := range l.sessionsOf[c] {
+			if s != session {
+				out = append(out, s)
+			}
 		}
 	}
 	return out
@@ -164,11 +203,13 @@ func (l Links) NamedChildren(session string) []string {
 
 // Subtree is every session in the dispatch subtree under session, session
 // itself included: the sessions it dispatched, the ones they dispatched, and
-// so on, through followed links only.
+// so on, through followed links only, and through a dispatcher that has
+// ended: the walk is over dispatch ids, and only the sessions still mapped
+// are in the result.
 func Subtree(root, session string) (map[string]bool, error) {
 	l, err := ReadLinks(root)
 	if err != nil {
-		return nil, fmt.Errorf("the session mappings can't be read, so niwa can't tell which sessions %s dispatched (%v)", session, err)
+		return nil, fmt.Errorf("the session mappings or lineage entries can't be read, so niwa can't tell which sessions %s dispatched (%v)", session, err)
 	}
 	return l.Subtree(session), nil
 }
@@ -176,14 +217,25 @@ func Subtree(root, session string) (map[string]bool, error) {
 // Subtree is Subtree over links already read.
 func (l Links) Subtree(session string) map[string]bool {
 	out := map[string]bool{session: true}
-	queue := []string{session}
+	d, ok := l.dispatchOf[session]
+	if !ok {
+		return out
+	}
+	// seen guards the walk against a loop the entries describe: each is
+	// written by any process of the same user.
+	seen := map[string]bool{d: true}
+	queue := []string{d}
 	for len(queue) > 0 {
-		s := queue[0]
+		cur := queue[0]
 		queue = queue[1:]
-		for _, c := range l.Children(s) {
-			if !out[c] {
-				out[c] = true
-				queue = append(queue, c)
+		for _, c := range l.childDispatches(cur) {
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			queue = append(queue, c)
+			for _, s := range l.sessionsOf[c] {
+				out[s] = true
 			}
 		}
 	}
