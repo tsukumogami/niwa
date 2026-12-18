@@ -551,10 +551,11 @@ does. It doesn't design bunki's screens.
   with koto's host end-mode (`--ended-by-host niwa`): that names who may
   end it, and is separate from niwa ending it. In the same pass that raises
   a need (R15, R18), niwa records the wait right after the need when the
-  session is idle. When the pass finds the session working, it raises or
-  replaces the need, records no wait, and the row's `review.need` reads
-  `open`; the first later pass that finds the session idle records the
-  wait. Recording the wait, below, always means doing so while the session
+  session is idle. When the pass finds the session working, it raises the
+  new need, records no wait, withdraws no older need, and the row's
+  `review.need` reads `open`; the first later pass that finds the session
+  idle records the wait and then finishes any replacement in the repair
+  order below. Recording the wait, below, always means doing so while the session
   is idle. If koto records the need but refuses the wait, the
   need stays open, the previous wait (if any) stays as it was, the row's
   `review.need` reads `unavailable` with a `need_reason` naming the wait,
@@ -968,10 +969,13 @@ same for the needs read, and returns what the test gives it.
   review with an open need finds the wait ended (`koto wait show` reads it
   cleared) before the turn's first transcript event, and the first pass
   that finds the session idle after the turn records the wait naming the
-  need again. The same holds for a continuation on new commits and for a
-  turn sent through `retaskCore` under every caller kind it serves: each
-  finds the wait ended before its first transcript event, or is refused
-  with nothing sent. With a wait in effect from an idle pass, and a stub
+  need again. The same holds for every path that can send a review a
+  turn: a continuation on new commits, a follow-up, a plain `niwa retask`,
+  the session observer's wake, an authority change's notice and the wake
+  that resumes a review once its need is settled. Each, aimed at a review
+  with an open need, finds the wait ended before its first transcript
+  event, or is refused with nothing sent; a test that sends through every
+  path the build has fails when one is missing from it. With a wait in effect from an idle pass, and a stub
   agent then started working on a turn niwa didn't send, the next pass
   ends that wait and records none. With a stand-in that refuses to end the
   wait, the follow-up is refused with nothing sent, and so is a

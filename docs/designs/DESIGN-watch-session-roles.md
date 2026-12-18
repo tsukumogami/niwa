@@ -396,7 +396,9 @@ Then the pass runs R37's repair order:
 1. When the session is idle and the newest open `review` need isn't named
    in the wait in effect, `set` the wait with every open need. This is the
    missing wait, recorded first. A pass that finds the session working
-   records no wait, so a working review never reads as armed. Not
+   records no wait, so a working review never reads as armed. It still
+   raises a new need for a new draft, withdraws no older need, and leaves
+   the replacement for the first idle pass's repair. Not
    recording a wait because the session is working isn't a failure: the
    row reads `open` for an open need, and the first idle pass records the
    wait.
@@ -494,7 +496,17 @@ The pass sets `need` in this order, as the PRD's R7 asks. A review whose
 draft isn't finished yet reads `none`: niwa hasn't tried to raise a need,
 whatever the koto version or session id. Once the draft is finished, a
 review with no captured session id reads `unavailable` with
-`no-session-id`. A review with an id, while the installed koto is older
+`no-session-id`. A draft is finished when the draft file is non-empty and
+the session is idle. With a session id, idle comes from
+`watch.ClassifySessionActivity`, as above. With no session id there is no
+job state to read, so the pass reads idle from the instance instead:
+`removal.ReadLiveness` with a process listing reports the instance's tree
+quiet and finds no live job rooted in it, the same readings the reap
+already makes. A tree it can't read counts as working, so such a review
+stays `none`.
+That read decides only whether `none` becomes `no-session-id`. It never
+records a wait, since a review with no id has no anchor and no wait. A
+review with an id, while the installed koto is older
 than `KotoReviewNeedMinVersion` or missing, reads `unavailable` with
 `koto-version`. Only after both checks pass does the pass call koto, and
 its outcome decides `open`, `none` or one of the other reasons.

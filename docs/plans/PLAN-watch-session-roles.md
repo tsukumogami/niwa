@@ -54,7 +54,7 @@ one behaviour on that row:
 - the koto need and wait;
 - bunki's button, its review view, and its label, filter and needs read.
 
-Tests and guide text go in the step whose behaviour they cover.
+Tests and guide text go in the step whose behaviour they cover. Each step's check also runs a scenario or test for every PRD criterion that the PRD Criteria by Step section places on it.
 
 ## Steps
 
@@ -66,7 +66,7 @@ Tests and guide text go in the step whose behaviour they cover.
 
 - [ ] After `niwa watch --once` stages `acme/widget#1` from the fake forge, `niwa sessions --json` exits 0 and prints a `niwa.session.list/v1` document holding exactly one row for that review, with `session_role` `pr-reviewer` and `dispatch_role` `none`.
 - [ ] That row's `review` object carries `request` `acme/widget#1`, the title the fake forge served, `state` `fresh`, and `drafted_commit` and `head_commit` both equal to the pull request's head.
-- [ ] While the review's first turn hasn't finished a draft, the row reads `need` `none` with no `need_reason`. Once the fake claude has written a draft and gone idle, the next `niwa watch --once` makes it read `need` `unavailable` with `need_reason` `koto-version`. A review staged with no captured session id, once its draft is finished, reads `unavailable` with `no-session-id` instead.
+- [ ] While the review's first turn hasn't finished a draft, the row reads `need` `none` with no `need_reason`. Once the fake claude has written a draft and gone idle, the next `niwa watch --once` makes it read `need` `unavailable` with `need_reason` `koto-version`. A review staged with no captured session id, once its draft is non-empty and the instance's process tree is quiet, reads `unavailable` with `no-session-id` instead, and reads `none` while a stub process still runs in the instance.
 - [ ] The same row carries `has_draft` `true` when the review's draft file is a regular file larger than zero bytes and `false` when it is missing or empty, `mode` `auto` and `mode_set_by` `watch`.
 - [ ] After the fake forge moves the pull request's head to a new commit and `niwa watch --once` runs again, the row's `head_commit` is the new commit, `drafted_commit` is still the old one, and `state` is `stale`. Once the resumed turn has finished and written a draft after the delivery, the next `niwa watch --once` moves `drafted_commit` to the new head and `state` reads `fresh`.
 - [ ] The row's `review.url` is `https://github.com/acme/widget/pull/1`, the URL built from the record's own owner, repo and number, even when the staged record has been edited to hold a different URL.
@@ -121,7 +121,10 @@ Tests and guide text go in the step whose behaviour they cover.
 
 - [ ] With one staged review and one dispatched session listed, `niwa sessions --session-role pr-reviewer --json` prints exactly the review's row, and `--session-role none --json` prints exactly the dispatched row.
 - [ ] `niwa sessions --session-role worker` exits 2 with a usage error naming the two accepted words, and prints no rows.
-- [ ] The text table has a ROLE column that reads `pr-reviewer` for the review and `-` for the dispatched session, and the review's other columns no longer read as an undispatched dash row.
+- [ ] `--session-role pr-reviewer --session-role none` lists both rows, and each form gives the same rows in text and with `--json`.
+- [ ] `--session-role ""`, `--session-role pr-reviewer --session-role bogus` and `niwa sessions <target> --session-role pr-reviewer` each exit 2 with a usage error and print no rows.
+- [ ] The text table has a ROLE column that reads `pr-reviewer` for the review and the dispatched session's own `dispatch_role` word (`manager` for one dispatched as a manager), and each review row prints its request and title.
+- [ ] In a workspace where no review was ever staged, `niwa sessions` and `--session-role pr-reviewer` exit 0, and the latter prints no rows.
 - [ ] `docs/guides/program-results.md` documents `--session-role`, and neither of the two passages that read as if reviews were already listed remains: the line that a session gets `dispatch_role` `none` when "niwa didn't dispatch it (a `niwa watch` review ...)", and the `niwa sessions` help's "Other rows, niwa watch reviews among them, show a dash".
 - [ ] `niwa sessions --help` names `--session-role` and its two words.
 
@@ -291,11 +294,15 @@ The steps run in order, with these exceptions:
 
 ## PRD Criteria by Step
 
-Each PRD acceptance criterion that no single requirement step obviously owns is placed here:
+Every acceptance criterion in the PRD is placed on one step, or split across the steps named. A step is done only when each criterion placed on it passes as the PRD writes it, every clause included; the step's own criteria above add to those and never replace them. A [live] criterion is placed by its pre-release check, which the step runs; its live run happens once before release. A [bunki] criterion runs in bunki's suite.
 
-- The title cleaning and title sentinel (AC8), the instance rewrite not changing the role (AC11), and the launch settings unchanged against the base (AC12, AC50): step 1.
-- CI with no bunki installed (AC44): step 1 sets the job, and each later niwa step's scenarios join it.
-- The stale passages and help texts (AC46, R36): step 3 removes the two passages and adds the `session_role` page test; steps 3 to 6 each update their command's help.
-- The draft cleaning (AC16's first case) and the no-network run under `unshare -n` (AC45): step 4.
-- The role after a follow-up (AC11) and the containment tests re-run after a follow-up (AC33's pre-release check): step 5.
-- The draft sentinel through a pass, a follow-up and the need (AC16's second case) and the two-pass comparison (AC23): step 7.
+- Step 1: AC1 (pre-release check), AC2, AC6, AC7, AC8, AC10, AC11 (instance rewrite and resume), AC12, AC17 (the listed row), AC44 (the job, which later niwa steps join), AC50.
+- Step 2: AC48, AC49.
+- Step 3: AC3, AC4, AC5, AC9, AC46 (the passages, the `session_role` page test and the `niwa sessions` help).
+- Step 4: AC13, AC14, AC15, AC16 (the draft cleaning), AC17 (`niwa sessions <handle>`), AC18, AC45, AC46 (the `niwa watch draft` help).
+- Step 5: AC11 (after a follow-up), AC24 (pre-release check), AC25, AC26, AC29 (the `niwa retask` half), AC33 (pre-release check), AC46 (the `niwa retask` help).
+- Step 6: AC27 (without its koto clauses), AC28, AC29 (the `niwa watch discard` half), AC30, AC30a, AC31, AC32, AC46 (the `niwa watch discard` help).
+- Step 7: AC16 (the sentinel through a pass, a follow-up and the need), AC19 (pre-release check), AC20, AC21, AC22, AC22a (pre-release check), AC23, AC27 (its koto clauses), AC47, AC51 (pre-release check).
+- Step 8: AC42.
+- Step 9: AC38, AC39, AC40, AC41 (title and draft).
+- Step 10: AC34, AC35, AC36, AC37, AC41 (label and need count), AC43.
