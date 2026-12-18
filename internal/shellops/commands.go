@@ -2326,6 +2326,11 @@ leading:
 			// attached (-f<path>, -xf<path>) or the next word.
 			if p := v[findFlagF(v)+1:]; p != "" {
 				paths = append(paths, arg{val: p, literal: true})
+				if findFPrimaries[v] {
+					// The same word is a GNU primary (-follow, -fls x),
+					// and GNU find then searches the current directory.
+					paths = append(paths, arg{val: ".", literal: true})
+				}
 			} else if i+1 < len(rest) {
 				i++
 				paths = append(paths, rest[i])
@@ -2362,6 +2367,14 @@ func findFlagGroup(v string) bool {
 		}
 	}
 	return true
+}
+
+// findFPrimaries are GNU find primaries that BSD find reads as -f with an
+// attached path when one comes first; GNU find reads them as its expression
+// and searches the current directory.
+var findFPrimaries = map[string]bool{
+	"-false": true, "-follow": true, "-fstype": true, "-fls": true,
+	"-fprint": true, "-fprint0": true, "-fprintf": true,
 }
 
 // findFlagF returns the index of BSD find's f in a leading word made of
