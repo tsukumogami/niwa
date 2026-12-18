@@ -322,8 +322,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   so a failure part-way leaves at most the old need or both open, never
   none; the row then reads `unavailable` and the next pass finishes the
   replacement: whenever more than one `review` need is open for a review,
-  a pass withdraws every one except the need naming the current digest,
-  whether or not the draft changed since the last pass. Discarding the review (R22) withdraws its need, so it
+  a pass withdraws every one except the one niwa raised most recently
+  (whose digest the staged record holds), and removes their waits, before
+  it does anything else for the review, so one need is always left open. Discarding the review (R22) withdraws its need, so it
   leaves the person's list. Withdrawn means koto no longer lists it in
   `koto decisions open` for the person.
 - **R19. No notification of its own.** niwa sends no notification, sound or
@@ -521,8 +522,9 @@ builds them.
   signal its wait: niwa removes that wait itself, as above. niwa doesn't remove a
   signalled wait, which stays in koto's record as signalled. The review
   session can't write, change or remove the wait, as R17 says of the need.
-  A review with no open need holds no unsignalled wait, so its stop is
-  unarmed; that's the case before its first need is raised, while its need
+  Apart from a wait whose removal failed and is being retried (above, and
+  in R22), a review with no open need holds no unsignalled wait, so its
+  stop is unarmed; that's the case before its first need is raised, while its need
   reads `unavailable` with none open, and after its need is settled and
   before a new draft raises another.
 - **R38. Findable by the wake, without being dispatched.** When niwa stages
@@ -858,7 +860,9 @@ same for the needs read, and returns what the test gives it.
   `need`, naming that need. After a follow-up's new draft replaces the
   need, one wait names the new need and none names the old one. With koto
   replaced by a stand-in that fails the old need's withdrawal, both needs
-  are open and each has its wait. With a stand-in that refuses the new
+  are open and each has its wait; with the real koto back and the draft
+  unchanged, the next pass withdraws the old need and removes its wait,
+  leaving the new need and its wait open. With a stand-in that refuses the new
   need's wait during a replacement, the old need and its wait are still
   open after the pass. With a stand-in that withdraws the old need but
   fails its wait's removal, the row reads `unavailable` naming the wait;
