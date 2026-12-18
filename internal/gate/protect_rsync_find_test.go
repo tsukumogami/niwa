@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -209,6 +210,86 @@ func assertRsyncFindClear(t *testing.T, env PathEnv, inst, repo string) {
 	} {
 		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) > 0 {
 			t.Errorf("%s in %s: gate-write %v, want none", tc.cmd, filepath.Base(tc.dir), ops)
+		}
+	}
+}
+
+// TestProtectedWriteFindExecEndAndGroupedFlags: find ends an -exec command
+// at a literal ; or at a + right after {}, so a bare + earlier in the
+// command is one of its words; and find's leading flags may be grouped in
+// one word (-HL, -sx). Each payload must be gate-write. None is run.
+func TestProtectedWriteFindExecEndAndGroupedFlags(t *testing.T) {
+	env, inst := protectFixture(t)
+	repo := filepath.Join(inst, "repo")
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, tc := range []struct{ cmd, dir string }{
+		{"find .niwa -exec rm + {} \\;", inst},
+		{"find .niwa -exec sh -c 'rm \"$2\"' + _ {} \\;", inst},
+		{"find .niwa -execdir rm -f + {} +", inst},
+		{"find -sx ../.niwa -delete", repo},
+		{"find -HL ../.niwa -delete", repo},
+		{"find -LPx ../.niwa -exec rm {} +", repo},
+	} {
+		ops := gateWrites(tc.cmd, tc.dir, env)
+		if len(ops) == 0 {
+			t.Errorf("%s in %s: no gate-write", tc.cmd, filepath.Base(tc.dir))
+			continue
+		}
+		for _, b := range []Binding{holder, notDispatched(false)} {
+			v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(b), "default")
+			wantVerdict(t, tc.cmd, v, VerdictDeny)
+		}
+	}
+	for _, tc := range []struct{ cmd, dir string }{
+		{"find . -exec echo + \\;", repo},
+		{"find -sx . -name '*.tmp' -delete", repo},
+	} {
+		if ops := gateWrites(tc.cmd, tc.dir, env); len(ops) > 0 {
+			t.Errorf("%s in %s: gate-write %v, want none", tc.cmd, filepath.Base(tc.dir), ops)
+		}
+	}
+}
+
+// TestGateWriteReasonForEnclosingTarget: a search path or destination that
+// holds a protected path, such as . at an instance or workspace root, is
+// gate-write like rm -rf . there, and since no workspace setting lifts
+// gate-write the reason is all a session gets: it says the path holds the
+// gate's files and to name the repository directory instead. A write to a
+// protected path itself keeps the plain reason.
+func TestGateWriteReasonForEnclosingTarget(t *testing.T) {
+	env, inst := protectFixture(t)
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	decide := func(cmd, dir string) Verdict {
+		t.Helper()
+		ops := gateWrites(cmd, dir, env)
+		if len(ops) == 0 {
+			t.Fatalf("%s in %s: no gate-write", cmd, filepath.Base(dir))
+		}
+		return Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "default")
+	}
+	for _, tc := range []struct{ cmd, dir string }{
+		{"find . -name '*.pyc' -delete", inst},
+		{"find . -name '*.o' | xargs rm", inst},
+		{"rsync -a src/ .", inst},
+		{"find . -name '*.pyc' -delete", env.WorkspaceRoot},
+		{"rm -rf .", inst},
+	} {
+		v := decide(tc.cmd, tc.dir)
+		wantVerdict(t, tc.cmd, v, VerdictDeny)
+		if v.Rule != RuleGateWrite {
+			t.Errorf("%s: rule %q, want gate-write", tc.cmd, v.Rule)
+		}
+		if !strings.Contains(v.Reason, "holds the gate's") || !strings.Contains(v.Reason, "repository directory") {
+			t.Errorf("%s in %s: reason %q doesn't say the path holds the gate's files and to name the repository directory", tc.cmd, filepath.Base(tc.dir), v.Reason)
+		}
+		if len(v.Reason) > MaxReason {
+			t.Errorf("%s: reason is %d bytes, over %d", tc.cmd, len(v.Reason), MaxReason)
+		}
+	}
+	for _, cmd := range []string{"find .niwa -delete", "rsync payload.json .niwa/authority.json"} {
+		v := decide(cmd, inst)
+		if v.Reason != reasonGateWrite {
+			t.Errorf("%s: reason %q, want %q", cmd, v.Reason, reasonGateWrite)
 		}
 	}
 }
