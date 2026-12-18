@@ -27,8 +27,12 @@ import (
 // It runs where niwa removes a session and nowhere else: the mapped reap
 // (which `niwa reap` runs, and `niwa dispatch`, `niwa create` and `niwa watch`
 // run first, idle-grace reclaim included) and its walk over stored mappings,
-// `niwa destroy` when it removes a session or finds it already gone, and
-// `niwa watch`'s discard of a staged review whose session is gone. Not
+// `niwa destroy` when it removes a session or finds it already gone,
+// `niwa watch`'s discard of a staged review whose session is gone, and
+// `niwa retire` when something keeps the instance of a stopped session it
+// marked over (see endRetiredSessions): the session is over though its files
+// stay, so the command runs then without settling the mapping, and again when
+// a later reap removes the instance. Not
 // `niwa reset`, `niwa destroy --keep-session`, the reap of an unmapped
 // instance, or a failed dispatch's rollback: none of those removes a session
 // niwa knows by id.
@@ -156,6 +160,10 @@ type onReapStep struct {
 	// deadlineReason is what a run skipped at deadline says ran out; empty
 	// reads as the pass's time.
 	deadlineReason string
+
+	// lastWarning is the scrubbed reason of the last warning a run printed,
+	// for a caller that reports a run's outcome in its own result.
+	lastWarning string
 }
 
 func newOnReapStep(workspaceRoot string, out io.Writer) *onReapStep {
@@ -204,6 +212,7 @@ func (s *onReapStep) warnNext(sessionID, reason, next string) {
 	if redact := secretsRedactor(s.secrets.secrets); redact != nil {
 		reason = redact(reason)
 	}
+	s.lastWarning = scrubOnReapText(reason, maxOnReapReasonBytes)
 	fmt.Fprintf(s.out, "niwa: warning: on-reap for session %s: %s%s\n",
 		scrubOnReapText(sessionID, 80), scrubOnReapText(reason, maxOnReapReasonBytes), next)
 }

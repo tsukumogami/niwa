@@ -145,6 +145,76 @@ With this, a release session holding `cut-release` runs
 - The values are authority names only, never `allow`, `ask` or `deny`: the
   decision stays tied to a grant. With no table, nothing changes.
 
+### Letting a role run an exact command
+
+A role can carry exact command lines beside its authorities. A dispatched
+session holding the role runs each of those lines without being asked, even
+where an `ask` rule covers it:
+
+```toml
+[authority.roles.upkeep]
+authorities = []
+commands    = ["claude plugin list"]
+
+[gate.commands]
+ask = ["claude"]
+```
+
+A session dispatched with `niwa dispatch --role upkeep` runs
+`claude plugin list` with no prompt, and `niwa gate explain` reports it as
+`none` with rule `role:upkeep` and a reason naming the entry. Everything else
+under `claude` is still asked:
+
+| Command | Verdict | Why |
+|---|---|---|
+| `claude plugin list` | `none`, rule `role:upkeep` | the entry, word for word |
+| `claude plugin list --json` | `ask` | an extra word |
+| `claude Plugin list` | `ask` | words compare byte for byte, case included |
+| `/usr/bin/claude plugin list` | `ask` | the command word must be bare, with no path |
+| `X=1 claude plugin list` | `ask` | an environment assignment on the command |
+| `env claude plugin list`, `sh -c 'claude plugin list'` | `ask` | a wrapper or shell text decides what runs |
+| `claude plugin $X`, `claude plugin l*` | `ask` | a word known only at run time |
+| `cd /tmp && claude plugin list`, `true; claude plugin list` | `ask` | something runs before the command |
+
+A role entry matches only the whole command line it names, and only when it
+is the line's first command with nothing run before it: the leftmost command
+of the first statement, reached through `&&`, `||` and the first pipeline
+stage only. A command inside a loop, a function, a subshell, a `{ }` group,
+an `if` or `time`, a later pipeline stage, a command after `;`, `&`, `&&` or
+`||`, and a command whose statement carries a redirect that expands (such as
+`> $(...)`) are asked. Whatever runs earlier on a line can change what a bare
+name runs, in more ways than any list could name, so nothing earlier is
+trusted. It never matches through a word the shell expands, a word `xargs`
+adds, an assignment prefix or a wrapper either. `claude plugin list` and
+`claude plugin list; echo done` lift the first command; `true; claude plugin
+list` doesn't. The rule is about what runs before the command on the line:
+it doesn't see what an earlier command in the session did to `PATH`, the
+working directory or variables such as `NODE_OPTIONS`, `BASH_ENV` and `ENV`
+that change what a program loads, so don't name a command whose behavior one
+of those can change. In a compound line each command is decided on
+its own and the most restrictive verdict wins, so
+`claude plugin list && curl x` is still asked (or denied) for `curl`.
+
+A role entry answers only an `ask` rule. A `deny` rule, the built-in deny
+rules, a `[gate.commands.authority]` rule, an operation such as
+`gh run rerun` or a push, and the unresolved rule decide exactly as they
+would for a session with no role.
+A session that doesn't hold the role, a session whose record can't be used,
+and a session niwa didn't dispatch get no lift. The role's commands are read
+from the current config on every call, so removing an entry takes it away
+from a running session at once. Once `niwa authority change` withholds any
+authority from a session, the session keeps its roles but none of their
+commands: the change command can't take a role away, so withholding is how a
+person narrows a running session, and the narrowing covers role commands
+too.
+
+Name only commands that read state. A lifted command still runs whatever it
+runs: an entry that starts configured processes or loads code from the
+working tree lets the session do that unasked. A niwa older than the one that
+added the `commands` key refuses a workspace config that holds it, with
+`invalid [authority.roles.<name>] key "commands"`, which refuses dispatch
+rather than widening anything; update niwa on every host before you add one.
+
 ### Layers
 
 The base table, from `workspace.toml`, declares. An overlay's `[gate]` may
@@ -312,7 +382,7 @@ wants to know whether a step needs a person.
 | `results[].command` or `.tool` | What was decided |
 | `results[].operations[]` | `kind`, `resolved`, `could_be`, `via`, `argv` and, for an unresolved operation, its `reason` |
 | `results[].verdict` | `none`, `ask` or `deny` |
-| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor` |
+| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
 
