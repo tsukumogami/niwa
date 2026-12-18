@@ -145,7 +145,7 @@ func deepCopyInstance(in config.InstanceConfig) config.InstanceConfig {
 
 // deepCopyAnswerCommand clones one [session.answers] table.
 func deepCopyAnswerCommand(in config.SessionAnswerCommand) config.SessionAnswerCommand {
-	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env)}
+	return config.SessionAnswerCommand{Command: in.Command, Timeout: in.Timeout, Path: in.Path, Env: slices.Clone(in.Env), FinalSay: in.FinalSay}
 }
 
 // deepCopySession clones the agent-neutral session declaration down to the

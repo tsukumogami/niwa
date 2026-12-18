@@ -1217,6 +1217,39 @@ A kept unit keeps its mark, and the next `niwa reap` carries on from it. A lock
 another niwa command holds refuses and writes no mark; try again once it's
 done.
 
+A kept unit's session is over all the same: it's stopped and marked over, and
+only its files stay. So when the workspace declares
+[`[session.on_reap]`](#sessionon_reap), retire runs that command for each
+session mapped to the kept instance, once it has read their liveness again
+under the lock, and prints one line for each:
+
+- `niwa: ran the on-reap command for session <id>: its session is over, though
+  its instance is kept`
+- `niwa: warning: the on-reap command didn't succeed for session <id>
+  (<reason>), so what it closes for the session is still open and the session
+  reads as running; a later niwa reap runs it again once it removes the
+  instance`
+
+This is what closes a session's koto anchor when a file outside the
+repositories, an unpushed branch or another check keeps its instance, so the
+questions it raised read as raised by a finished session. The session's record
+stays, and `niwa sessions` still lists the session, until a reap removes the
+instance; that reap runs the command again, and a failed run at retire counts
+no failure against the record. A session that started working again gets no
+run, and its line says why. The command's own output and warnings go to
+standard error, as a reap's do.
+
+The runs are made while retire holds the instance's lock, so a retire on a kept
+unit can take up to the on-reap command's timeout for each session, within the
+step's 30-second budget, before it lets the lock go.
+
+The second run isn't always a no-op. If someone resumes a retired session
+under the same session id before the instance is removed, koto opens a
+successor to the closed anchor, and a repeat `koto session anchor close` for
+the same key doesn't reach that successor, so it stays open and the session's
+questions keep reading as raised by a running session. Don't resume a session
+you've retired; dispatch the follow-up work instead.
+
 When the over command's last answer for the unit was not over, retire refuses
 with `not-over` unless `--override-not-over` is given. Only a person may
 override: an agent is refused with `session-context` before any code is asked
@@ -1335,7 +1368,12 @@ that state some other tool keeps per session can be closed when the session
 goes. Two pieces make that work: a key every session niwa starts carries, and
 the command itself. In a reap the command runs last, after the session and the
 instance are both gone, and never for a unit a check keeps; the instance path
-it's given names the instance's former location.
+it's given names the instance's former location. The one exception is `niwa
+retire`: a stopped session it marks over is over even when a check keeps its
+instance, so retire runs the command for it then, and the reap that later
+removes the instance runs it again (see [`niwa retire`](#niwa-retire)). A
+command that closes per-session state should take a second run for a session
+it already closed as success.
 
 ### `NIWA_REAP_KEY`
 
@@ -1386,7 +1424,8 @@ instance may already be gone), in its own process group, with stdin at
 - `NIWA_INSTANCE_PATH`, the instance the session ran in, by its original
   path: a record of where the instance was, not a directory to work in. A
   reap runs the command after the instance is removed, so the path names its
-  former location;
+  former location. For the run `niwa retire` makes on a kept unit, the
+  instance still exists there;
 - each name in `env` that is set in niwa's environment;
 - each name in `secrets` that resolves (see "Secrets for the removal commands"
   below).

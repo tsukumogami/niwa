@@ -1142,9 +1142,11 @@ units no pass has reached first, then the ones reached longest ago.
 | `disagreement` | A step after the rule that refused the removal on the mark: `step`, `message` and `at`. Left out when there was none |
 | `attribution` | Who marked the unit, from the mark retire wrote (see [Attribution](#attribution)). Left out when the mark carries none |
 | `released` | When the instance was removed, every item a release let go, in the released shape (see [niwa.cleanup/v1](#niwacleanupv1)). Left out when there is none |
+| `on_reap` | When something kept the instance and the workspace declares an on-reap command, the run retire made for each session mapped to it: `session_id`, `succeeded` (`true` when the command ran and exited 0) and `reason`, why it didn't succeed or wasn't run, left out when it succeeded. Left out when the instance was removed or no command is declared |
 
 A kept unit is a success, exit 0: retire did what it does, which is write the
-mark and try. The strings in `kept_by`, `kept_reason` and `disagreement` came
+mark and try. So is an on-reap run that didn't succeed: `succeeded` is `false`
+and the text output carries a warning line for it. The strings in `kept_by`, `kept_reason` and `disagreement` came
 from the unit or a command and were scrubbed; show them to a person and never
 parse them.
 
