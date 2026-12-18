@@ -430,7 +430,10 @@ instance is missed:
   cache under `~/.claude/plugins/`;
 - every `.niwa/` directory under the workspace root, except the checkouts
   under `.niwa/worktrees/` and the briefs under `.niwa/dispatch-briefs/`,
-  every `.niwa-launch/` directory, `~/.niwa/` (the verdict log included) and
+  every `.niwa-launch/` directory, every `.niwa-lineage/` directory (the
+  lineage store) and every `.niwa-lineage-authority/` directory (the root
+  copies of the authority records, which `check` and the gate decide a
+  bound session from), `~/.niwa/` (the verdict log included) and
   `~/.config/niwa/`;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
