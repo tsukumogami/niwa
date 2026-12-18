@@ -304,7 +304,8 @@ type CheckDoc struct {
 	// SetMachineRoles). Left out when the session holds no role.
 	RoleEntries []CheckRole `json:"roles,omitempty"`
 	// Machine is this host's identity and the instance's created time, as
-	// a machine config's [[instance_roles]] entry names them (SetMachine).
+	// a machine config's [[instance_roles]] entry names them, for a session
+	// niwa didn't dispatch only (SetMachine).
 	Machine *CheckMachine `json:"machine,omitempty"`
 	// RootSession is, for a session niwa didn't dispatch at an instance
 	// root, its own id and whether the root binding names it
@@ -424,8 +425,14 @@ func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckR
 
 // SetMachine records this host's identity and the instance's created time,
 // either of which may be unknown ("" and the zero time). With neither the
-// answer carries no machine object.
+// answer carries no machine object. Only a not-dispatched answer takes it:
+// a bound or record-unusable answer is a dispatched worker's, which writes
+// no [[instance_roles]] entry, so the host identity never reaches one.
 func (d *CheckDoc) SetMachine(identity string, created time.Time) {
+	if d.State != StateNotDispatched {
+		d.Machine = nil
+		return
+	}
 	m := CheckMachine{Identity: identity}
 	if !created.IsZero() {
 		m.InstanceCreated = created.UTC().Format(time.RFC3339Nano)
