@@ -122,6 +122,7 @@ const goldenPolicyCLI = `{
   "roles": [
     {
       "name": "coordinator",
+      "layer": "base",
       "authorities": [
         "merge-pr",
         "close-issue",
@@ -130,9 +131,11 @@ const goldenPolicyCLI = `{
       "outside_ceiling": [
         "close-issue",
         "cut-release"
-      ]
+      ],
+      "commands": []
     }
   ],
+  "role_diagnostics": [],
   "no_flag_dispatch": {
     "level": "strict",
     "level_source": "machine",

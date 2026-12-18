@@ -31,6 +31,7 @@ const goldenPolicy = `{
   "roles": [
     {
       "name": "coordinator",
+      "layer": "base",
       "authorities": [
         "merge-pr",
         "close-issue",
@@ -40,9 +41,11 @@ const goldenPolicy = `{
         "merge-pr",
         "close-issue",
         "cut-release"
-      ]
+      ],
+      "commands": []
     }
   ],
+  "role_diagnostics": [],
   "no_flag_dispatch": {
     "level": "supervised",
     "level_source": "workspace",
