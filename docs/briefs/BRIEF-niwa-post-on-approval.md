@@ -27,7 +27,8 @@ Draft
 
 The technical design that picks this up records three choices the
 feature's owner made: review sessions keep their credentials readable and
-posting is refused where a forge credential is exposed, bunki may open a
+posting is refused where niwa finds a forge credential exposed on the
+routes it checks, bunki may open a
 pseudo-terminal, and posting ships at the strength niwa's person check
 gives. They are design-altitude choices and are not repeated here.
 
@@ -51,8 +52,10 @@ is a security boundary, not a convenience. The post goes out under the
 person's name with the person's credential, on a host where agent sessions
 run as the same user. Any approach has to keep the drafting session from
 posting, from changing the approved text and from choosing the target,
-must not post at all for a session that could reach the credential, and
-has to refuse other agent sessions that run the posting command. Without that, "approve and post" becomes a way
+must not post for a session that could reach the credential in any place
+it knows to check, and has to refuse other agent sessions that run the
+posting command. A credential kept somewhere no check looks is a residual
+the design names. Without that, "approve and post" becomes a way
 for an agent to speak as the developer. An uncontained agent running as
 the same user can already post with the person's own tools, so against it
 the feature can only refuse the ordinary route and say how strong that
@@ -138,8 +141,9 @@ them or by hand, and when. They read it from bunki or with a command.
   command, and saying how strong that check is.
 - Tying an approval to one text on one commit, refusing when the text
   changed or the pull request moved before the final check.
-- Refusing to post on a host where the drafting session could reach a
-  forge credential, and telling the person what to fix.
+- Refusing to post on a host where niwa finds a forge credential exposed
+  to the drafting session on the routes it checks, and telling the person
+  what to fix.
 - A record of each post that the developer can read back.
 - Settling the draft's review need once the review has posted.
 

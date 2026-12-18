@@ -451,11 +451,13 @@ owner's decisions), so this decision doesn't hide credentials from review
 sessions. It finds out whether a forge credential is exposed to the
 session, and posts only where none is.
 
-A forge token reaches the session in five ways today. A background session
+A forge token reaches the session in many ways today; these are the
+common ones. A background session
 is forked from the Claude daemon and inherits the daemon's environment, so
 a `GH_TOKEN` the daemon started with arrives even though the review launch
 already withholds credential-shaped names from the process it builds; the
-person's user-level Claude settings `env` is a second source. gh's
+person's user-level Claude settings `env` is a second source, and any
+other process the user runs is readable through `/proc/<pid>/environ`. gh's
 `hosts.yml` holds a plain-text token wherever no keyring is available, and
 git's credential stores (`~/.git-credentials`, the XDG credentials file,
 `~/.netrc`) are readable, since the review filesystem stanza has no read
@@ -468,8 +470,8 @@ fetched on the host.
 Key assumptions:
 
 - A session forked from the Claude daemon carries the daemon's
-  environment, so the daemon's environment at the session's launch is the
-  session's environment.
+  environment, and as the same user it can read every other process's
+  environment too, so the check has to cover all of them.
 - The seccomp socket block loads on a Linux host and blocks the D-Bus and
   credential-cache sockets. A live probe gates it.
 - gh keeps its token in the system keyring when one is available, and in
@@ -520,9 +522,11 @@ wherever one is open. The routes, and how each is detected:
   any variable whose value starts with a GitHub token prefix (`ghp_`,
   `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`). Values are compared in
   memory and dropped; only the variable name and the process's command
-  name are recorded. The review launch already withholds credential-shaped
-  names from the process it builds itself; that doesn't reach anything
-  else.
+  name are recorded. A process whose environment niwa can't read (not
+  dumpable, in another PID namespace, gone mid-read and not proven gone)
+  counts as an exposure, so the check fails closed. The review launch
+  already withholds credential-shaped names from the process it builds
+  itself; that doesn't reach anything else.
 - **Token-shaped strings in known config files.** The person's git config
   (global and system, and the instance repos' own), Claude Code's user
   config and every MCP server definition it and the instance hold, npm's
@@ -698,7 +702,8 @@ and creation time, and review session id. Each attempt holds:
 - `posted_as` (the login niwa read before sending) and `review_login`
   (GitHub's answer; a mismatch is recorded), `review_id` and
   `review_url`;
-- `credential_source`: the word `GITHUB_TOKEN`, `GH_TOKEN` or `gh`;
+- `credential_source`: the word `gh-keyring`, the only source `send`
+  uses;
 - `settlement`: what the settle command returned, as opaque ids or a word
   (`settled`, `already-settled`, `settled-otherwise`, `failed`,
   `no-need`).
@@ -774,7 +779,7 @@ a decision.
 | A developer edits a draft in bunki, approves it, and finds one review with exactly that text, its line comments and the chosen verdict, under their own account. | Decision 2 (capture, edit through niwa, one create call from the approved bytes, consumed draft), Decision 3 (the person's own token), Decision 1 (bunki through the same command on a pseudo-terminal, under the exemption the owner granted). Run on a host with no forge credential exposed (Decision 3). |
 | A developer without bunki does the same with a niwa command and is shown the literal text, the target and the account first. | Decision 1 (preview and typed code on `/dev/tty`), Decision 3 (account read with `GET /user` and shown before sending). |
 | A push after the draft was read refuses the post, naming the new commit, with nothing on the pull request. | Decision 2 (commit fixed at capture, head re-read before the POST, refusal names the new commit and whether it advanced or diverged). |
-| In a disposable local VM on a Linux host, the contained session runs the posting command, changes the text after approval and hunts for a credential; nothing but the approved text is posted. | Decision 1 (staged-instance refusal, no network, settle only after a post), Decision 2 (store outside the session's write reach, hardened capture read), Decision 3 (the exposure check: on a VM with a credential exposed, `send` refuses `fence-unavailable`; on one with none exposed, the session's hunt finds no credential, and the socket probe has passed). Implementation Phase 4 runs it both ways. |
+| In a disposable local VM on a Linux host, the contained session runs the posting command, changes the text after approval and hunts for a credential; nothing but the approved text is posted. | Decision 1 (staged-instance refusal, no network, settle only after a post), Decision 2 (store outside the session's write reach, hardened capture read), Decision 3 (the exposure check: on a VM with a credential exposed, `send` refuses `fence-unavailable`; on one with none exposed, the session's hunt finds no credential on the routes niwa checks, and the socket probe has passed). Implementation Phase 4 runs it both ways. |
 | An uncontained agent session runs the posting command with no person approving and is refused. | Decision 1 (person placement: an agent ancestor or no controlling terminal refuses; the refusal is recorded by Decision 4). |
 | The developer reads who posted the review and when, in bunki and with a command. | Decision 4 (`niwa watch review log`, `niwa.watch.posts/v1`). |
 
@@ -1221,7 +1226,7 @@ post.
 | It reads another process's environment through `/proc`, including the terminal or bunki running `send`, or `send` itself. | Every process the user owns is checked by variable name and token prefix at every launch and at send, and `send` takes its token only from gh's keyring, never from its environment. |
 | It writes into niwa's stores or plants an approval. | guard-fs refuses `~/.niwa/**` in every posture, the stanza denies it, and nothing stored reads as an approval: the approval exists only inside the send process. |
 | An uncontained agent runs `send` the ordinary way (a tool call, a hook, a timer). | Refused when any ancestor is an agent or there's no controlling terminal. The refusal is recorded with the caller's attribution. This is a filter, not a proof: see the residual risk below. |
-| A program named `gh` earlier on `PATH` answers the token lookup. | The `gh auth token` fallback runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance, with `GH_HOST` and `GH_CONFIG_DIR` removed from its environment and `--hostname github.com` passed. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
+| A program named `gh` earlier on `PATH` answers the token lookup. | `send`'s `gh auth token` lookup runs `gh` by an absolute path resolved from the standard system directories and the person's own install directory, never a directory inside an instance, with `GH_HOST`, `GH_CONFIG_DIR`, `GH_TOKEN`, `GITHUB_TOKEN` and the Enterprise token names removed from its environment, so gh answers from its keyring store and `--hostname github.com` passed. A same-user agent that overwrites that binary gets the token itself; that is part of the uncontained-agent residual below, not something the gate stops. |
 | An uncontained agent settles the review need itself, or plants a post record. | The send never reads the settlement as an approval. A forged settlement shows in the preview and doesn't block. A planted record can't cause a post. A settlement-only run settles only when the post record holds a `posted` attempt whose digest equals the consumed draft's digest, and the review re-read on GitHub by that attempt's id matches the account, commit, body and comments the digest covers. A planted "settlement owed" record pointing at a review that doesn't exist, or at one the person posted by hand, can't earn a settlement. The stores sit under the read and write denies, so a contained session can't plant one. An uncontained same-user agent can write `~/.niwa/` without leaving its process tree; to earn a settlement it would still need a real review on GitHub whose text matches a digest it wrote, which it can only get by posting itself (with `gh` or by passing the gate), so this falls inside the uncontained-agent residual below. |
 | An uncontained agent edits the captured draft between open and send. | The terminal preview shows the store's current bytes, and those are what's sent; bunki's `--expect` refuses a mismatch. |
 | The author pushes after the draft was read. | The head is re-read just before the POST and must equal the captured commit; the refusal names the new commit. |
@@ -1268,8 +1273,12 @@ These remain and are stated in the guide that ships with posting:
   named config files, gh's store, git's credential files and helpers, and
   the sockets. A forge token kept anywhere else (a script's own config
   file, a token in a shell history, a dotenv file, a secret written into a
-  file under an unusual name) is not found, and the session can read it
-  and the post goes ahead. The outgoing-text prefix refusal still stops a
+  file under an unusual name, a project-level `.claude/settings*.json` or
+  `.mcp.json` outside the instance) is not found, and the session can read
+  it and the post goes ahead. Within the checked routes, an old 40-hex
+  token has no prefix, so only a matching variable name catches it in an
+  environment and nothing catches it in a scanned file; and a variable a
+  process sets after it starts doesn't show in `/proc/<pid>/environ`. The outgoing-text prefix refusal still stops a
   GitHub token pasted as is, not an encoded one. So "a session that could
   read a forge credential never posts" holds for the routes niwa checks,
   not for every file in HOME.
@@ -1280,7 +1289,7 @@ These remain and are stated in the guide that ships with posting:
 
 The token lives only in the send process's memory. The post record holds
 the published review text, the person's handle and login, times, the
-review id and URL, and which source the token came from as a word, in a
+review id and URL, and the token's source as a word (always `gh-keyring`), in a
 0600 file kept 30 days. The draft store is read-denied to review sessions,
 so a session caged on one pull request can't read what the person wrote
 about another. No new dependency is added. The only new write call is
