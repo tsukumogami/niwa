@@ -345,3 +345,18 @@ func finishMarked(rootFd int, instance, adminRel string) error {
 	}
 	return finishAdminDir(w, rootFd, aParent, aName, afd, adminRel)
 }
+
+// WorktreeBegun reports whether the worktree whose admin directory is
+// adminDir carries a begun mark: a walk that failed after deleting something
+// leaves it, one that failed before its first delete clears it. A caller
+// whose walk returned an error reads it to tell whether the instance has
+// started to lose files, since from then on the marker must not go back.
+func WorktreeBegun(adminDir string) bool {
+	p := filepath.Join(adminDir, WorktreeMarkName)
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 32 {
+		return false
+	}
+	b, err := os.ReadFile(p)
+	return err == nil && strings.TrimSpace(string(b)) == markBegun
+}

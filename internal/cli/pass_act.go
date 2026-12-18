@@ -729,6 +729,10 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	for _, w := range deepestFirst(worktrees) {
 		walked = true
 		if err := worktreeRemover.RemoveWorktree(t.InstancePath, w.WorkTree, w.AdminDir); err != nil {
+			// A walk that began leaves its begun mark and counts as a removal.
+			if removal.WorktreeBegun(w.AdminDir) {
+				removedAny = true
+			}
 			if !removedAny {
 				restoreMarker()
 			}

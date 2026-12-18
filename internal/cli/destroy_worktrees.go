@@ -256,6 +256,12 @@ func (d *destroyWorktrees) removeChecked(out io.Writer) error {
 	}
 	for _, w := range deepestFirst(d.toRemove()) {
 		if err := worktreeRemover.RemoveWorktree(d.instance, w.WorkTree, w.AdminDir); err != nil {
+			// A walk that deleted something before it stopped leaves its
+			// begun mark: the instance has started to lose files, so the
+			// marker stays removing and the next run finishes the worktree.
+			if removal.WorktreeBegun(w.AdminDir) {
+				d.removedAny = true
+			}
 			return withAnswer(destroyWorktreeStop(w, err.Error()), removeStepAnswer(err))
 		}
 		d.removedAny = true
