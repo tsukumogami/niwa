@@ -52,7 +52,9 @@ var dispatchInstanceNameRe = regexp.MustCompile(`\+[a-z0-9_]*-[0-9a-f]{8}$`)
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW, when it has one, at
 // $HOME/dispatch-launch-compact-window, for the dispatch-profile scenarios,
 // and its PATH at $HOME/dispatch-launch-path, for the launch-environment
-// scenarios.
+// scenarios. It appends its KOTO_WAKE_WATCHER and KOTO_WAKE_WATCHER_ON, each
+// "unset" when absent, as one line to $HOME/launch-wake-vars, which keeps
+// every launch rather than the last.
 //
 // Every --bg also records the launch argv twice: the joined line at
 // $HOME/dispatch-launch-argv, which the substring steps read, and the same
@@ -113,6 +115,7 @@ func dispatchFakeClaudeScript(behaviour string) string {
   rm -f "$HOME/dispatch-launch-otel"; [ "${OTEL_RESOURCE_ATTRIBUTES+set}" = set ] && printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" > "$HOME/dispatch-launch-otel"
   rm -f "$HOME/dispatch-launch-compact-window"; [ "${CLAUDE_CODE_AUTO_COMPACT_WINDOW+set}" = set ] && printf '%s' "$CLAUDE_CODE_AUTO_COMPACT_WINDOW" > "$HOME/dispatch-launch-compact-window"
   printf '%s' "$PATH" > "$HOME/dispatch-launch-path"
+  printf '%s %s\n' "${KOTO_WAKE_WATCHER-unset}" "${KOTO_WAKE_WATCHER_ON-unset}" >> "$HOME/launch-wake-vars"
   # If the prompt is a spill pointer, resolve it from / rather than from the
   # instance dir. An instance-relative path would resolve here and must not.
   spill=$(printf '%s' "$*" | sed -n 's/^file: \(.*\)$/\1/p' | head -1)

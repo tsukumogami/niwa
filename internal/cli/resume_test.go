@@ -48,6 +48,8 @@ const resumeStubScript = `#!/bin/sh
   for a in "$@"; do printf 'arg:%s\n' "$a"; done
   if [ -f "$RESUME_STUB_MAPPING" ]; then echo mapping:yes; else echo mapping:no; fi
   echo "env:$RESUME_TEST_ANCHOR"
+  echo "wake:${KOTO_WAKE_WATCHER-unset}"
+  echo "wake-on:${KOTO_WAKE_WATCHER_ON-unset}"
   echo --end--
 } >> "$RESUME_STUB_LOG"
 sid=""

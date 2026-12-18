@@ -2496,6 +2496,39 @@ launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
 hook: the hook's context says the correction was not written and why.
 
+### The koto wake watcher
+
+Every session niwa launches tells koto that niwa's wake pass is the one
+that ends its waits. A dispatched worker, a `niwa watch` review, a session
+brought back by `niwa resume` and a worker woken by `niwa retask` (a watch
+continuation included) each run with two variables:
+
+- `KOTO_WAKE_WATCHER=niwa`.
+- `KOTO_WAKE_WATCHER_ON`, the absolute path of `~/.niwa/wake/on`, the
+  host's wake switch. The path is set whether or not the switch is on: koto
+  reads the file when it decides who ends a wait.
+
+Both go in the process environment and in the settings document's env. Any
+value the caller exports for either name is dropped first, and a
+`[session.dispatch_env]` passthrough of either name has no effect, so a
+session never names a watcher niwa didn't set. When niwa can't find the home
+directory, a launch sets neither.
+
+A dispatch writes both into the launch record. `niwa resume` and
+`niwa retask` put the recorded values back. A record written before niwa set
+them gets the current host's values. A record whose `KOTO_WAKE_WATCHER` isn't
+`niwa`, or whose `KOTO_WAKE_WATCHER_ON` isn't an absolute, clean path ending
+in `.niwa/wake/on`, refuses the resume with `invalid-record`.
+
+A dispatch or resume that writes a session mapping also touches
+`~/.niwa/wake/needed`, a private stamp that tells later niwa commands a wake
+daemon may be due. A stamp that can't be written prints a warning and the
+launch goes on. Anything at that path that isn't a regular file is refused,
+never followed.
+
+A koto that doesn't know these variables ignores them, so a session
+launched against it behaves as before.
+
 ## Context-aware `niwa apply`
 
 Hosting the session hooks, the permission posture, and a root `CLAUDE.md` makes

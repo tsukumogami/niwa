@@ -2033,7 +2033,7 @@ func watchDocumentLaunch(instancePath, slug, prompt, model, pluginDir string, en
 // carries no lineage.
 func watchLaunchEnv(root, reapKey string) launchEnvShape {
 	passthrough, unset := loadDispatchEnvLists(root)
-	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true}
+	return launchEnvShape{Passthrough: passthrough, Unset: unset, ReapKey: reapKey, WithholdCredentials: true, WakeWatcherOn: wakeWatcherOnPath()}
 }
 
 // reportWithheldEnv tells the operator which variables a review session was
