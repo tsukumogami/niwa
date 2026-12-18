@@ -268,6 +268,8 @@ type managedFile struct {
 
 // managedStat is the size and modification time, in nanoseconds since the
 // Unix epoch, recorded with a managed file's hash.
+// It mirrors workspace.FileStat, which writes the record; the two
+// are tied by their JSON keys, since removal doesn't import workspace.
 type managedStat struct {
 	Size    int64 `json:"size"`
 	MtimeNS int64 `json:"mtime_ns"`
