@@ -207,8 +207,9 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   - `drafted_commit`: the commit the session last reviewed;
   - `has_draft`: whether the draft file is non-empty;
   - `need`: `unavailable` when niwa's last attempt to raise, replace or
-    withdraw the review's need failed for any reason (no Claude session id,
-    koto missing or refusing, the store not writable); otherwise `open`
+    withdraw the review's need, or to record its wait (R37), failed for any
+    reason (no Claude session id, koto missing or refusing, the store not
+    writable); otherwise `open`
     when a `review` need is open for it and `none` when none is. A review
     for which niwa hasn't yet tried, because no draft has been finished,
     reads `none`.
@@ -356,15 +357,22 @@ authority grant shortcuts. So the role gets a field and a flag of its own.
   checks that the record's handle is one niwa issues and that its instance
   path is one of the workspace's own instances, and checks for unpushed
   work, since it never asks Claude Code to discard unpushed work. Only when
-  every check passes does it withdraw the review's `review` need, and only
-  once the need is withdrawn does it remove the need's wait (R37), stop and
-  remove the session, and remove its instance, staged record and `watch`
-  mapping (R38), never passing a force option. If any of those removals
-  fails after the need is withdrawn, the command names what's left and
-  exits 1, and running it again on the same handle removes the rest; the
-  per-source form does the same for each review it discards. It
-  keeps the pull request recorded as handled at the head the last pass
-  recorded for it, so the next pass doesn't stage it again. A review that
+  every check passes does it record the pull request as handled at the
+  head the last pass recorded for it, so the next pass doesn't stage it
+  again, and then withdraw the review's open `review` need, if one is open
+  (a settled need is left as settled). Only once no need for the review is
+  open does it remove that need's wait if it's still unsignalled (a
+  signalled wait stays in koto's record, as R37 says), stop and remove the
+  session, and remove its instance, staged record and `watch` mapping
+  (R38), in that order, never passing a force option. If one of those
+  removals fails, the command names what's left and exits 1. Running it
+  again on the same handle resumes there: it takes both locks again, skips
+  the handle, path and unpushed-work checks and the withdrawal when the
+  record shows the need already withdrawn or settled and the instance
+  already gone, runs them when the instance is still there, and removes
+  only what's left; when nothing is left it prints the review as
+  discarded and exits 0. The per-source form does the same for each review
+  it discards. A review that
   fails a check (another holder of either lock, a failed handle or path
   check, unpushed work), or whose need koto won't withdraw, is kept whole,
   need included, named with the reason, and the command exits 1.
@@ -502,8 +510,8 @@ builds them.
   niwa starts finds it. A review whose Claude session id wasn't captured
   gets no mapping, as it gets no need (R15). A review staged before this
   feature gets its mapping from the first pass that reads its record with
-  a captured session id. Discard (R22) removes the mapping with the
-  staged record, after the need and wait are gone. When a review's need is
+  a captured session id. Discard (R22) removes the mapping last, after
+  the staged record. When a review's need is
   settled other than by discard, that wake is what resumes the review
   session, under the checks R21 lists. This document makes the session
   findable; the wake itself is specified with the requirements for what
@@ -720,10 +728,20 @@ same for the needs read, and returns what the test gives it.
   path isn't one of the workspace's instances; another process holds the
   review's instance lock; a watch pass holds the pass lock; the record's
   handle isn't one niwa issues; `koto` exits non-zero when asked to
-  withdraw the need. In each, the session, instance, staged record, need
-  and the need's wait are all still there. `niwa watch discard --source github --json` with
-  one review discardable and one holding unpushed work prints both and
-  exits 1.
+  withdraw the need. In each, the session, instance, staged record,
+  `watch` mapping, need and the need's wait are all still there.
+  `niwa watch discard --source github --json` with one review discardable
+  and one holding unpushed work prints both and exits 1.
+- [ ] **AC30a.** With the staged record made read-only so its removal
+  fails, `niwa watch discard <handle> --yes --json` withdraws the need,
+  removes the wait, the session and the instance, names the staged record
+  and the mapping as left, and exits 1. With the record writable again, the
+  same command exits 0, prints the review as discarded, and leaves no
+  staged record and no mapping; koto shows the need withdrawn once, and
+  the pull request is still recorded as handled. For a review whose need
+  the person settled before the discard, the discard exits 0, the need
+  still reads settled, its wait still reads signalled, and the session,
+  instance, staged record and mapping are gone.
 - [ ] **AC31.** `niwa watch discard <handle> --source github` exits 2 with a
   usage error and discards nothing.
 - [ ] **AC32.** `niwa cleanup <handle>` on a review session refuses, names
@@ -835,7 +853,8 @@ same for the needs read, and returns what the test gives it.
   session, reports `state` `not-dispatched`. `niwa reap` and `niwa retire <handle>` run in
   that workspace leave the review's instance, staged record and mapping in
   place.
-- [ ] **AC50.** Under the operator-approval posture, a review staged with
+- [ ] **AC50.** With no rule for permission prompts in auto sessions
+  switched on, and under the operator-approval posture, a review staged with
   this feature records mode `auto` (AC17) and the settings niwa writes for
   its session are byte-for-byte those the same pass writes on the base
   commit this feature branches from, so the out-of-instance write still reaches a permission prompt
@@ -892,8 +911,9 @@ this document doesn't decide it.
 - **The listing joins two kinds of record.** Review rows come from staged
   records, and dispatched rows from session mappings with their launch
   records. A review's `created` time and liveness come from its staged
-  record alone, whether or not it has a `watch` mapping (R38), which holds
-  less than a dispatched session records.
+  record alone, whether or not it has a `watch` mapping (R38). A staged
+  record holds less than a dispatched session's mapping and launch record
+  do, so a review row has fewer of those facts filled in.
 - **Follow-ups wait for an idle session.** A follow-up can't interrupt a
   review that's working (R21). The developer sends it once the turn ends.
 - **Out-of-date drafts aren't refreshed by a follow-up.** A follow-up runs on
