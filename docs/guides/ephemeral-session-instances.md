@@ -1289,7 +1289,7 @@ The record is a `niwa.pid/v1` document:
 working: a live session keeps its unit whatever else runs. Once the session
 is stopped or deleted, the liveness check leaves out each live process whose
 pid and start time match a record, and every other process in the instance
-still keeps the unit. The re-read before removal and the tombstone re-check
+still keeps the unit. The re-read before removal and the check after the flip
 take fresh process listings and apply the same records, so a registered
 helper doesn't block either and an unregistered process that appears late
 still keeps the unit. A record counts only when:
@@ -1593,8 +1593,8 @@ idle-grace reclaim, and the reaps `niwa dispatch`, `niwa create` and
 `niwa watch` run), the backstop (`reap-backstop`) and the worktree sweep
 (`worktree-sweep`). In a reap pass it runs after niwa's own checks (the
 ephemeral marker, the liveness rule and the removal rule) and before the
-re-read, the worktree reads, the rename and the tombstone check, and before
-anything is removed: the worktrees, the tombstone and
+re-read, the worktree reads, the flip and the check after it, and before
+anything is removed: the worktrees, the instance and
 the on-reap command. In
 the worktree sweep it runs after the unchanged check, right before the
 worktree is removed. `niwa destroy` asks it
@@ -2631,7 +2631,7 @@ root, and the root config installs again.
   decode, is never gone.
 - `niwa reap` doesn't remove through `niwa destroy --force`: each unit goes
   through the removal rule (`removal.Evaluate`), the pre-removal command when
-  one is declared, a re-read and a tombstone before it is deleted. The
+  one is declared, a re-read and a flip to removing before it is deleted. The
   mapped sweep takes only instances a mapping marks `ephemeral: true` whose
   session is gone, and the backstop only unmapped instances with a dispatch
   name past the TTL. A developer's normal instance has no such mapping and

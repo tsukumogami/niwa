@@ -197,8 +197,8 @@ func (l *Listing) Within(dir string) []Process {
 // (the working directory or an open file there) that the earlier listing
 // didn't find within any of earlierDirs, told apart by PID and start time.
 // The directories are the same unit before and after a rename: a process
-// the earlier listing found in the instance and the later one finds in its
-// tombstone is the same process and not new. earlierDirs names the
+// the earlier listing found in the instance and the later one finds under
+// another path is the same process and not new. earlierDirs names the
 // instance in every form the earlier listing could report it in (as given
 // and with its links resolved), since once it is renamed its resolved form
 // can no longer be read. A later listing that is missing or failed is an

@@ -123,7 +123,10 @@ const maxRecordEntries = 4096
 
 // TakeSnapshot reads the unit the verdict v describes, with the instance
 // that was at instancePath when the rule ran now found at at: the instance's
-// own path for the re-read and for the check after the flip. Each repository in v.Repos
+// own path for the re-read and for the check after the flip (the pass reads
+// both at instancePath now; at stays a separate argument so a snapshot of an
+// instance read under another path still compares by relative path). Each
+// repository in v.Repos
 // whose Rel is in skip is left out; the worktrees a pass removes in between
 // are named there. Repositories in the job directory are read where they
 // are.
