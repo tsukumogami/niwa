@@ -63,6 +63,12 @@ type resumeWakeDeliverer struct {
 func (d resumeWakeDeliverer) Accepts(state workerState, callerKind string) bool {
 	switch callerKind {
 	case retaskCallerCLI, retaskCallerWatch, retaskCallerObserve, retaskCallerAuthorityChange:
+	case retaskCallerWake:
+		// The wake pass delivers to a stopped worker. A live idle one is
+		// accepted only so the wake's PreStop sees it under the lock and
+		// refuses it: the wake never stops an idle session. A live waiting
+		// one is a later step's (clearing a settled need's dialog).
+		return state == stoppedWithEntry || state == liveIdle
 	default:
 		return false
 	}

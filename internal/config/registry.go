@@ -26,6 +26,13 @@ type GlobalConfig struct {
 	Env    HostEnvTable    `toml:"env,omitempty"`
 	Claude HostClaudeTable `toml:"claude,omitempty"`
 
+	// InstanceRoles is [[instance_roles]]: the entries that give the session
+	// bound at an instance root role commands. It is hand-edited only (niwa
+	// config set and unset refuse it) and kept undecoded, so a malformed
+	// table reaches authority.ResolveInstanceRoles as a warning instead of
+	// failing the whole file, and every rewrite of this file keeps it.
+	InstanceRoles any `toml:"instance_roles,omitempty"`
+
 	// authorityUnknownKeys are the authority_-prefixed keys under [global]
 	// this build doesn't know. They're invalid values for the authority
 	// policy, since a misspelt narrowing key would leave policy wider.

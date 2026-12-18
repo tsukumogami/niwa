@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Planned
 problem: |
   `niwa watch` stages a contained review session for each pull request a
   developer is asked to review, and that session can only leave a draft:
@@ -60,7 +60,7 @@ upstream: docs/briefs/BRIEF-niwa-post-on-approval.md
 
 ## Status
 
-Proposed
+Planned
 
 ## Context and Problem Statement
 

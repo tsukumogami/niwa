@@ -23,6 +23,15 @@ type PathEnv struct {
 	PATH            []string
 	NiwaBin         string
 	Cwd             string
+	// NiwaConfigDir is the directory niwa reads its machine config from,
+	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
+	// tree beside ~/.config/niwa, which stays protected either way.
+	NiwaConfigDir string
+	// AccountHome is the current account's home from the system's user
+	// database, which dispatch reads the machine config and Claude Code's
+	// session records from whatever HOME says. Its .config/niwa and
+	// .claude/sessions are protected beside Home's.
+	AccountHome string
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -83,6 +92,38 @@ func ProtectedWrite(p string, env PathEnv) bool {
 	return a.sameFile(resolved)
 }
 
+// WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
+// wake pass's tree under a .niwa directory: .niwa/wake itself, its switch
+// marker (on), its needed stamp, its records under sessions/ or its log. It
+// is matched as written and with every symlink resolved. A relative p
+// resolves against env.Cwd, as ProtectedWrite does.
+func WakeWrite(p string, env PathEnv) bool {
+	if p == "" {
+		return false
+	}
+	if !filepath.IsAbs(p) {
+		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
+			return inWakeTree(splitFold(filepath.Clean(p)))
+		}
+		p = filepath.Join(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	return inWakeTree(splitFold(p)) || inWakeTree(splitFold(resolvePath(p)))
+}
+
+var fWake = foldKey("wake")
+
+// inWakeTree reports whether cs, a folded path, names .niwa/wake or a path
+// under it.
+func inWakeTree(cs []string) bool {
+	for i := 0; i+1 < len(cs); i++ {
+		if cs[i] == fNiwa && cs[i+1] == fWake {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveWrites returns a gate-write operation for each write target that is
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. A target's relative path resolves against
@@ -105,7 +146,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		default:
 			e.Cwd = ""
 		}
-		hit, encloses := false, false
+		hit, wakeHit, encloses := false, false, false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -114,13 +155,19 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 					break
 				}
 				hit = ProtectedWrite(m, e)
+				wakeHit = hit && WakeWrite(m, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
-			encloses = hit && enclosesProtected(w.Path, e)
+			wakeHit = hit && WakeWrite(w.Path, e)
+			encloses = hit && !wakeHit && enclosesProtected(w.Path, e)
 		}
 		if hit {
-			out = append(out, shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses})
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses}
+			if wakeHit {
+				op.Reason = ReasonWakeFiles
+			}
+			out = append(out, op)
 		}
 	}
 	return out
@@ -252,13 +299,16 @@ var (
 	fNiwaLaunch = foldKey(".niwa-launch")
 	// fRecordCopies is the workspace root's directory of launch record
 	// copies (workspace.AuthorityCopyDirName), which niwa resume and niwa
-	// reset restore into an instance.
+	// reset restore into an instance, and which the gate's binding and the
+	// grant resolver read.
 	fRecordCopies = foldKey(".niwa-lineage-authority")
 	// fLineage is the workspace root's lineage store
 	// (workspace.LineageDirName). niwa stop, cleanup and retire walk the
-	// dispatch subtree from every entry in it, ended dispatches included, so
-	// a rewritten entry could move another dispatch's sessions into a
-	// caller's subtree. niwa writes the entries itself.
+	// dispatch subtree from every entry in it, ended dispatches included,
+	// and the grant resolver reads it to find a session's dispatcher, so a
+	// rewritten entry could move another dispatch's sessions into a caller's
+	// subtree or hand a session another dispatcher. niwa writes the entries
+	// itself.
 	fLineage  = foldKey(".niwa-lineage")
 	fMCP      = foldKey(".mcp.json")
 	fGit      = foldKey(".git")
@@ -287,9 +337,9 @@ func isSettings(c string) bool {
 // agents; every .niwa directory except the checkouts under
 // .niwa/worktrees/ and the briefs under .niwa/dispatch-briefs/; every .niwa-launch directory; every
 // .niwa-lineage-authority directory, where the workspace root keeps the
-// launch record copies a resume or reset restores; every .niwa-lineage
-// directory, the lineage store the dispatch subtree is walked from; every
-// .mcp.json; and a
+// launch record copies a resume or reset restores and the gate binds from;
+// every .niwa-lineage directory, the lineage store the dispatch subtree is
+// walked from; every .mcp.json; and a
 // .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
@@ -374,6 +424,10 @@ func newAnchors(env PathEnv) *anchors {
 	h := env.Home
 	addTree(h, ".niwa")
 	addTree(h, ".config", "niwa")
+	// The machine config niwa actually reads, which XDG_CONFIG_HOME can put
+	// outside home: its [[instance_roles]] give roles, so it is guarded
+	// wherever it is, and home's stays guarded too.
+	addTree(env.NiwaConfigDir)
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
 	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and
@@ -381,13 +435,21 @@ func newAnchors(env PathEnv) *anchors {
 	// places rather than only the one claudeconfig.Dir would pick.
 	addTree(h, ".claude", "plugins")
 	addTree(h, ".claude", "shell-snapshots")
+	// Claude Code's per-process session records, which niwa places a
+	// caller by: a planted record would name another session.
+	addTree(h, ".claude", "sessions")
+	// The account's home from the user database, which dispatch reads the
+	// machine config and the session records from whatever the hook's HOME
+	// says: both are guarded there too.
+	addTree(env.AccountHome, ".config", "niwa")
+	addTree(env.AccountHome, ".claude", "sessions")
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
 	for _, f := range startupFiles {
 		addFile(h, f)
 	}
 	if c := env.ClaudeConfigDir; c != "" {
-		for _, d := range append([]string{"plugins", "shell-snapshots"}, claudeDirs...) {
+		for _, d := range append([]string{"plugins", "shell-snapshots", "sessions"}, claudeDirs...) {
 			addTree(c, d)
 		}
 		addFile(c, ".claude.json")

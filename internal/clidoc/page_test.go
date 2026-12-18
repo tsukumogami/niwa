@@ -632,3 +632,24 @@ func TestPageListsEveryDispatchRole(t *testing.T) {
 	}
 	compareSets(t, "dispatch role", DispatchRoles(), words)
 }
+
+// The session listing's session_role row names every word the field takes,
+// and no other.
+func TestPageListsEverySessionRole(t *testing.T) {
+	var row string
+	for _, l := range pageSection(t, readPage(t), "## Kinds") {
+		if strings.HasPrefix(l, "| `session_role` |") {
+			row = l
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("%s has no session_role row", pagePath)
+	}
+	parts := strings.Split(strings.TrimPrefix(row, "| `session_role` |"), "`")
+	var words []string
+	for i := 1; i < len(parts); i += 2 {
+		words = append(words, parts[i])
+	}
+	compareSets(t, "session role", SessionRoles(), words)
+}

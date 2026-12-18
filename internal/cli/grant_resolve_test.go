@@ -150,6 +150,23 @@ func TestCheckCapsTheGrantByAParentNarrowerThanTheRole(t *testing.T) {
 	}
 }
 
+// A dispatcher that rewrites its own instance copy to hold more than
+// dispatch gave it widens nothing below it: its children are capped by the
+// copy of its record at the workspace root.
+func TestCheckIgnoresADispatchersEditedInstanceCopy(t *testing.T) {
+	w := newShowWorkspace(t, policyBefore)
+	parent := w.instance(t, "ws-b")
+	writeShowRecord(t, parent, showRecord(dispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
+	writeEntry(t, w.root, dispatchB, "ws-b", noLink, noLink)
+	inst := childOf(t, w, dispatchB)
+	setPolicy(t, w, policyWidened)
+	writeInstanceCopy(t, parent, showRecord(dispatchB, authority.Autonomous, authority.LayerWorkspace,
+		authority.MergePR, authority.CloseIssue, authority.CutRelease))
+	if got, want := grantLine(t, inst), "grant: merge-pr (role coordinator)"; got != want {
+		t.Errorf("%s\nwant %s: the dispatcher's root copy holds only merge-pr", got, want)
+	}
+}
+
 func TestCheckFollowsTheParentsCurrentGrant(t *testing.T) {
 	w := newShowWorkspace(t, policyBefore)
 	parent := w.instance(t, "ws-b")

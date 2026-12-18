@@ -1,0 +1,109 @@
+package wake
+
+import (
+	"strings"
+	"testing"
+)
+
+const waitsSession = "sess-1"
+
+// waitsDocWith is a wait show v1 document whose wait is wait, verbatim.
+func waitsDocWith(wait string) []byte {
+	return []byte(`{"v":1,"session":"work-x","armed":true,"reason":"task","wait":` + wait + `,"needs":[]}`)
+}
+
+// inEffect is a wait in effect for waitsSession with the given items.
+func inEffect(items string) []byte {
+	return waitsDocWith(`{"id":"w-3f9a1c2b7d4e","source":"declared","recorded_at":"2026-12-18T10:00:00Z","harness_session":"sess-1","activity_hook":"seen","items":[` + items + `],"ended_at":null,"ended_reason":null}`)
+}
+
+func TestReadWaitsMetTimeItem(t *testing.T) {
+	a := ReadWaits(inEffect(`{"kind":"time","at":"2026-12-18T10:05:00Z","met":true}`), waitsSession)
+	if a.Kind != InEffect {
+		t.Fatalf("kind = %v (%s), want InEffect", a.Kind, a.Reason)
+	}
+	if a.WaitID != "w-3f9a1c2b7d4e" {
+		t.Errorf("wait id = %q", a.WaitID)
+	}
+	met := a.MetItems()
+	if len(met) != 1 || met[0].Kind != "time" || met[0].At != "2026-12-18T10:05:00Z" {
+		t.Fatalf("met = %+v", met)
+	}
+}
+
+func TestReadWaitsMetValues(t *testing.T) {
+	for _, tc := range []struct {
+		name, item string
+		met        bool
+	}{
+		{"time not yet", `{"kind":"time","at":"2027-01-01T00:00:00Z","met":false}`, false},
+		{"unknown", `{"kind":"time","at":"2026-12-18T10:05:00Z","met":"unknown"}`, false},
+		{"need met", `{"kind":"need","needs":["q-1"],"met":true}`, true},
+		{"session met", `{"kind":"session","sessions":["worker-a"],"met":true}`, true},
+		{"checks never met here", `{"kind":"checks","ref":"abc","checks":["build"],"met":true}`, false},
+		{"event never met here", `{"kind":"event","met":true}`, false},
+		{"met as string true", `{"kind":"time","at":"2026-12-18T10:05:00Z","met":"true"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := ReadWaits(inEffect(tc.item), waitsSession)
+			if a.Kind != InEffect {
+				t.Fatalf("kind = %v (%s), want InEffect", a.Kind, a.Reason)
+			}
+			if got := len(a.MetItems()) == 1; got != tc.met {
+				t.Errorf("met = %v, want %v", got, tc.met)
+			}
+		})
+	}
+}
+
+func TestReadWaitsNoWait(t *testing.T) {
+	for name, doc := range map[string][]byte{
+		"null wait": waitsDocWith(`null`),
+		"ended":     waitsDocWith(`{"id":"w-1","harness_session":"sess-1","activity_hook":"seen","items":[],"ended_at":"2026-12-18T10:00:00Z","ended_reason":"turn"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if a := ReadWaits(doc, waitsSession); a.Kind != NoWait {
+				t.Fatalf("kind = %v (%s), want NoWait", a.Kind, a.Reason)
+			}
+		})
+	}
+}
+
+func TestReadWaitsCantTell(t *testing.T) {
+	seen := `"activity_hook":"seen","items":[],"ended_at":null`
+	for name, doc := range map[string][]byte{
+		"empty":             nil,
+		"not json":          []byte("w-1 met"),
+		"array":             []byte(`[1]`),
+		"two values":        append(inEffect(""), []byte(" {}")...),
+		"error object":      []byte(`{"error":{"code":"no_session","message":"x"}}`),
+		"v2":                []byte(`{"v":2,"wait":null}`),
+		"no v":              []byte(`{"wait":null}`),
+		"no wait key":       []byte(`{"v":1}`),
+		"other session":     waitsDocWith(`{"id":"w-1","harness_session":"sess-2",` + seen + `}`),
+		"no harness":        waitsDocWith(`{"id":"w-1",` + seen + `}`),
+		"no id":             waitsDocWith(`{"harness_session":"sess-1",` + seen + `}`),
+		"bad id":            waitsDocWith(`{"id":"../x","harness_session":"sess-1",` + seen + `}`),
+		"unseen hook":       waitsDocWith(`{"id":"w-1","harness_session":"sess-1","activity_hook":"unseen","items":[],"ended_at":null}`),
+		"host other ender":  waitsDocWith(`{"id":"w-1","harness_session":"sess-1","activity_hook":"host","ended_by":"other","items":[],"ended_at":null}`),
+		"wait not object":   waitsDocWith(`"w-1"`),
+		"over the size cap": []byte(`{"v":1,"pad":"` + strings.Repeat("x", MaxWaitsDocument) + `","wait":null}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := ReadWaits(doc, waitsSession)
+			if a.Kind != CantTell {
+				t.Fatalf("kind = %v, want CantTell", a.Kind)
+			}
+			if a.Reason == "" {
+				t.Error("a can't-tell answer carries no reason")
+			}
+		})
+	}
+}
+
+func TestReadWaitsHostEndedByNiwa(t *testing.T) {
+	doc := waitsDocWith(`{"id":"w-1","harness_session":"sess-1","activity_hook":"host","ended_by":"niwa","items":[{"kind":"time","at":"2026-12-18T10:05:00Z","met":true}],"ended_at":null}`)
+	if a := ReadWaits(doc, waitsSession); a.Kind != InEffect || len(a.MetItems()) != 1 {
+		t.Fatalf("answer = %+v, want a wait in effect with one met item", a)
+	}
+}

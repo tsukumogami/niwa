@@ -64,6 +64,11 @@ type Policy struct {
 	// [mcp.servers], the base config's and the overlay's. A dispatch with no
 	// dispatcher holds them all unless --mcp-server narrows it.
 	MCPServers []string
+	// InstanceRoles are the machine config's [[instance_roles]] entries, each
+	// naming only roles some layer declares (ResolveInstanceRoles). They give
+	// role commands to the one session bound at an instance root
+	// (MachineRoles), never authorities.
+	InstanceRoles []InstanceRoleEntry
 }
 
 // InvalidValueError is one invalid config value: the key, the value as

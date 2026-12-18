@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A review a contained agent drafted stops at a file: posting it is a manual
   copy, and nothing ties what lands to what the developer read. On a host
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 The technical design that picks this up records three choices the
 feature's owner made: niwa hides the host's GitHub credentials from the

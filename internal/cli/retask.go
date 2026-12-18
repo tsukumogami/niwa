@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -335,6 +336,13 @@ const (
 	// refuse a kind it doesn't know. Who made the change is in the record's
 	// history.
 	retaskCallerAuthorityChange = "authority-change"
+	// retaskCallerWake is the wake pass giving a session whose koto wait has a
+	// met item its turn (wake.go). It runs the CLI's checks for a worker
+	// with a launch record, and its hooks (wake_hooks.go) read the switch
+	// and the wait again and write the session's wake record, all under the
+	// instance lock. It never stops a live idle session, and is never given
+	// --interrupt.
+	retaskCallerWake = "wake"
 )
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
@@ -355,6 +363,8 @@ func retaskLockCommand(kind string) string {
 		return "observe"
 	case retaskCallerAuthorityChange:
 		return "authority change"
+	case retaskCallerWake:
+		return "wake"
 	}
 	return verbRetask
 }
@@ -548,10 +558,13 @@ func (c retaskCaller) lockHolder() string {
 }
 
 // runsOptionChecks reports whether the caller kind runs the saved-options and
-// policy checks before the stop and the drift check after the wake: the CLI
-// and the observer, which act on a launch record's worker.
+// policy checks before the stop and the drift check after the wake: the CLI,
+// the observer, authority change and the wake pass, which act on a launch
+// record's worker. The wake pass reaches only dispatched workers, each with a
+// launch record, so its kind alone answers here; a target with no launch
+// record (a watch review) would need the view asked too.
 func runsOptionChecks(kind string) bool {
-	return kind == retaskCallerCLI || kind == retaskCallerObserve || kind == retaskCallerAuthorityChange
+	return kind == retaskCallerCLI || kind == retaskCallerObserve || kind == retaskCallerAuthorityChange || kind == retaskCallerWake
 }
 
 // retaskOutcome is how a retask ended.
@@ -936,6 +949,14 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
+		// The wake pass wakes only a stopped session: it never stops one. A
+		// live idle session may have background work a stop would kill, and
+		// stopping a session waiting on a person needs the armed observer,
+		// which a later wake step brings. Its PreStop and Accepts already
+		// refuse every live session; this guard holds whatever a hook does.
+		if c.Kind == retaskCallerWake {
+			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
+		}
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
 			return r.refuse(retaskStateUnknown, "the listing no longer matches session %s to short id %s", v.running(), v.ShortID)
@@ -1059,7 +1080,11 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	}
 	if err != nil {
 		if c.PostCommit != nil {
-			_ = c.PostCommit(ctx, snap, res)
+			// The refusal is the run's result; a hook that couldn't undo
+			// what it wrote is said on stderr, never returned in its place.
+			if perr := c.PostCommit(ctx, snap, res); perr != nil {
+				fmt.Fprintf(retaskHookErrOut, "niwa retask: session %s (caller %s): the refused run's PostCommit hook failed: %v\n", v.SessionID, c.Kind, perr)
+			}
 		}
 		return res, err
 	}
@@ -1084,12 +1109,21 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		undoNotice()
 	}
 	if c.PostCommit != nil {
-		if perr := c.PostCommit(ctx, snap, res); perr != nil && err == nil {
-			return res, perr
+		if perr := c.PostCommit(ctx, snap, res); perr != nil {
+			if err == nil {
+				return res, perr
+			}
+			// The run's own error is the one returned; the hook's is said
+			// rather than dropped.
+			fmt.Fprintf(retaskHookErrOut, "niwa retask: session %s (caller %s): the PostCommit hook failed: %v\n", v.SessionID, c.Kind, perr)
 		}
 	}
 	return res, err
 }
+
+// retaskHookErrOut is where retaskCore says a PostCommit error it doesn't
+// return, a variable so a test can read it.
+var retaskHookErrOut io.Writer = os.Stderr
 
 // retaskLedgerKind is the ledger kind of a wake for caller kind: a watch
 // continuation, the observer's wake, or a retask.
@@ -1100,6 +1134,10 @@ func retaskLedgerKind(callerKind string) string {
 	case retaskCallerObserve:
 		return workspace.LedgerKindObserve
 	}
+	// The CLI and the wake pass both write an ordinary retask entry. For a
+	// wake that is deliberate: an older niwa may refuse a kind it doesn't
+	// know, and where the wake came from is in the wake record and the wake
+	// log, not the ledger.
 	return workspace.LedgerKindRetask
 }
 

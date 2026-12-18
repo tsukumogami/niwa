@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -683,6 +684,24 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		// reaches the running session on its next call.
 		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 	}
+	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
+		// A session no dispatch started holds the machine config's roles
+		// only as the session a person bound at this instance root, by the
+		// payload's session id and the project directory Claude Code sets.
+		// MachineRoles reads the binding, instance.json and the host's
+		// identity only once the cheaper checks pass.
+		roles := authority.MachineRoles(authority.MachineRoleQuery{
+			SessionID:    g.sessionID,
+			ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+			InstanceRoot: g.found.Instance,
+			Marker:       g.marker,
+			Entries:      g.auth.policy.InstanceRoles,
+			Reads:        machineRoleReads(),
+		})
+		if len(roles) > 0 {
+			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
+		}
+	}
 	return g.binding, nil
 }
 
@@ -706,7 +725,14 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	if v := os.Getenv("NIWA_BIN"); filepath.IsAbs(v) {
 		niwaBin = v
 	}
+	niwaConfigDir := ""
+	if p, err := config.GlobalConfigPath(); err == nil {
+		niwaConfigDir = filepath.Dir(p)
+	}
+	accountHome, _ := callerplace.AccountHome()
 	return gate.PathEnv{
+		AccountHome:     accountHome,
+		NiwaConfigDir:   niwaConfigDir,
 		WorkspaceRoot:   g.root,
 		Instance:        g.found.Instance,
 		Home:            userHomeDir(),
@@ -741,7 +767,16 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		}
 		res := shellops.Classify(text, opts)
 		writes := gate.ResolveWrites(append(append([]shellops.WriteTarget(nil), res.Writes...), gate.GlobWrites(res.Commands)...), env)
+		in.Commands = res.Commands
+		in.Text = text
 		if g.policyErr != nil {
+			// The bind-root deny reads no policy, so a table that can't
+			// load still gives it, with its own rule, rather than a failure
+			// a shim may read as its own verdict.
+			bindRoot := gate.Input{Instance: in.Instance, Commands: in.Commands, Text: in.Text, Operations: res.Operations}
+			if gate.BindRootDenied(bindRoot) {
+				return gateRoute{in: bindRoot}
+			}
 			// The two commands a session needs to learn why it is
 			// blocked get through: they change nothing, and refusing them
 			// leaves the session no way to read the cause.
@@ -753,12 +788,12 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			if gate.CouldBeGated(res, tool) || len(writes) > 0 {
 				return g.policyFailure()
 			}
+			in.Commands, in.Text = nil, ""
 			return gateRoute{in: in}
 		}
 		// A re-run or dispatch keeps its target here; gateContext.decide
 		// reads its workflow only when that could change the verdict.
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
-		in.Commands = res.Commands
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input
 		// hasn't been through readGatePayload, so it's checked here too.
@@ -770,7 +805,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			if g.policyErr != nil {
 				return g.policyFailure()
 			}
-			in.Operations = []shellops.Operation{{Kind: shellops.GateWrite, Argv: []string{tool}}}
+			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
+			if gate.WakeWrite(p, env) {
+				op.Reason = gate.ReasonWakeFiles
+			}
+			in.Operations = []shellops.Operation{op}
 		}
 	case strings.HasPrefix(tool, "mcp__"):
 		if g.policyErr != nil {

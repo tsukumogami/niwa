@@ -110,6 +110,10 @@ type Input struct {
 	// for niwa's --help, -h and marked --dry-run forms. Nil trusts no niwa
 	// help form.
 	NiwaFlags FlagTable
+	// Text is the command line as the tool call gave it, before any
+	// parsing, which the bind-root word check reads (BindRootWord). Empty
+	// for a call that isn't a command line.
+	Text string
 }
 
 // Binding is what the gate needs from a session's check answer.
@@ -261,7 +265,16 @@ type item struct {
 // Failure set to FailureBind, the document a hook's shim reads as niwa
 // failing, so a dispatched session is denied and any other falls back to
 // the shim's own verdict. It is never more than a dispatched session gets.
+// A line holding niwa authority bind-root is denied first, by RuleBindRoot,
+// for every session and without the binding.
 func Decide(in Input, p Policy, bind func() (Binding, error), mode Mode) Verdict {
+	// The bind-root deny decides the call alone: nothing else on the line
+	// can make it less than deny, so its rule is the one reported, and no
+	// binding is read, so a binding that fails can't put the failure
+	// verdict in its place.
+	if it := bindRootItem(in); it != nil {
+		return finish(Verdict{Verdict: VerdictNone, Operations: opKinds(in.Operations)}, []*item{it})
+	}
 	var items []*item
 	for i := range in.Operations {
 		items = append(items, opItem(&in.Operations[i], p, in.Instance))
@@ -491,7 +504,10 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 		}
 	case op.Kind == shellops.GateWrite:
 		it.sev, it.rule, it.why = sevDeny, RuleGateWrite, reasonGateWrite
-		if op.Encloses {
+		switch {
+		case op.Reason == ReasonWakeFiles:
+			it.why = reasonWakeWrite
+		case op.Encloses:
 			it.why = reasonGateWriteEncloses
 		}
 	default:

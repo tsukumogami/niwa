@@ -40,11 +40,15 @@ const (
 	// ReasonRunLookup: a re-run or dispatch that names its run or workflow
 	// file, whose workflow the gate tried to read from GitHub and couldn't.
 	ReasonRunLookup = "run-lookup"
+	// ReasonWakeFiles marks a gate-write whose target is in the wake
+	// pass's tree, ~/.niwa/wake, so its reason names those files.
+	ReasonWakeFiles = "wake-files"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files"
+	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No workspace setting lifts gate-write, so the
 	// reason is all a session gets: it names the narrower target to use.
@@ -92,6 +96,7 @@ var knownCheckReasons = map[string]bool{
 	authority.ReasonRecordMissing:       true,
 	authority.ReasonRecordMalformed:     true,
 	authority.ReasonRecordOtherDispatch: true,
+	authority.ReasonRootCopyMissing:     true,
 }
 
 // vocab returns s when ok holds, else "unknown": a value from outside a

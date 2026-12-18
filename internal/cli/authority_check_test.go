@@ -251,25 +251,25 @@ func TestCheckRecordUnusable(t *testing.T) {
 		setup        func(t *testing.T, inst string)
 	}{
 		{"record deleted", authority.ReasonRecordMissing, func(t *testing.T, inst string) {
-			if err := os.Remove(workspace.AuthorityRecordPath(inst)); err != nil {
-				t.Fatal(err)
-			}
+			removeRecord(t, inst)
 		}},
 		{"record not JSON", authority.ReasonRecordMalformed, func(t *testing.T, inst string) {
 			writeRawRecord(t, inst, "{not json")
 		}},
 		{"record a symlink", authority.ReasonRecordMalformed, func(t *testing.T, inst string) {
-			path := workspace.AuthorityRecordPath(inst)
-			target := filepath.Join(inst, "elsewhere.json")
-			if err := os.Rename(path, target); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(target, path); err != nil {
-				t.Fatal(err)
+			// Both copies, the root copy the check decides from among them.
+			for _, path := range []string{workspace.AuthorityRecordPath(inst), workspace.AuthorityCopyPath(filepath.Dir(inst), showDispatchA)} {
+				target := path + ".elsewhere"
+				if err := os.Rename(path, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, path); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}},
 		{"record for another dispatch", authority.ReasonRecordOtherDispatch, func(t *testing.T, inst string) {
-			writeShowRecord(t, inst, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
+			writeRecordOver(t, inst, showRecord(showDispatchB, authority.Autonomous, authority.LayerWorkspace, authority.MergePR))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,9 +384,7 @@ func TestCheckPlainText(t *testing.T) {
 		t.Errorf("a bound session with no grant has no \"grant: none\" line:\n%s", r.stdout)
 	}
 
-	if err := os.Remove(workspace.AuthorityRecordPath(inst)); err != nil {
-		t.Fatal(err)
-	}
+	removeRecord(t, inst)
 	r = runAuthorityCmd(t, inst, "check", "--session", showSessionA, "-C", inst).mustSucceed(t)
 	if want := "session: dispatched, record unusable (record-missing)\ngrant: none\n"; r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
@@ -1152,8 +1150,10 @@ func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 	// Ordered against the stalled goroutine as show's watchdog test is.
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
-	prev := authorityReadRecord
-	authorityReadRecord = func(string) (authority.Record, bool, error) {
+	// The bound session's answer is read from the root copy, so that is the
+	// read that stalls.
+	prev := authorityReadCopy
+	authorityReadCopy = func(string, string) (authority.Record, bool, error) {
 		entered <- struct{}{}
 		<-release
 		return authority.Record{}, false, errors.New("released")
@@ -1161,7 +1161,7 @@ func TestCheckGivesUpUnderTheWatchdog(t *testing.T) {
 	t.Cleanup(func() {
 		<-entered
 		close(release)
-		authorityReadRecord = prev
+		authorityReadCopy = prev
 	})
 	r := runAuthorityCmd(t, inst, "check", "--json", "--session", showSessionA, "-C", inst).mustFail(t, 1)
 	if !strings.Contains(r.stderr, "gave up after") {

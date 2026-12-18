@@ -162,6 +162,9 @@ Feature: niwa authority check tells a dispatched session from any other session 
       }
       """
 
+  # The check reads the copy at the workspace root of the dispatch the mapping
+  # names; that dispatch has none, so the record is missing, whatever the
+  # instance copy names.
   Scenario: a mapping naming another dispatch than the record makes the record unusable
     Given a config repo "ws" exists with authority fixture "r8a-example"
     When I run niwa init from config repo "ws"
@@ -176,7 +179,7 @@ Feature: niwa authority check tells a dispatched session from any other session 
       {
         "schema": "niwa.authority.check/v1",
         "state": "record-unusable",
-        "reason": "record-other-dispatch",
+        "reason": "record-missing",
         "dispatch_id": "<dispatch-id>",
         "session": {
           "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",

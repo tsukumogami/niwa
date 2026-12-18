@@ -308,14 +308,22 @@ func TestDispatchBlock_UnreadableRecord(t *testing.T) {
 	_, f := authorityWorkspace(t, r8aExample, "")
 	var reqs []launchRequest
 	captureLaunchRequest(f, &reqs)
-	prev := writeAuthorityRecordFunc
-	writeAuthorityRecordFunc = func(inst string, rec authority.Record) error {
-		if err := prev(inst, rec); err != nil {
+	// Both copies are spoiled once dispatch has written them, the root copy
+	// the block is read from among them: the lineage entry is written right
+	// after the copy.
+	prev := createLineageEntryFunc
+	createLineageEntryFunc = func(root string, e lineage.Entry) error {
+		if err := prev(root, e); err != nil {
 			return err
 		}
-		return os.WriteFile(workspace.AuthorityRecordPath(inst), []byte("{broken"), 0o600)
+		for _, path := range []string{workspace.AuthorityRecordPath(filepath.Join(root, e.Instance)), workspace.AuthorityCopyPath(root, e.DispatchID)} {
+			if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	t.Cleanup(func() { writeAuthorityRecordFunc = prev })
+	t.Cleanup(func() { createLineageEntryFunc = prev })
 	dispatchRoles = []string{"coordinator"}
 	if _, stderr, err := runDispatchCmd(t, "do a thing"); err != nil {
 		t.Fatalf("dispatch: %v\n%s", err, stderr)

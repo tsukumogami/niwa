@@ -153,7 +153,65 @@ of the four launches holding `KOTO_WAKE_WATCHER=niwa`.
 
 ### Step 3: with the switch off, a due wake is held and status says so
 
-`niwa wake status`, `niwa wake log` and `niwa sessions --json` show a due wake on a host without `niwa wake on` as `held`, with who set the switch and when, and the gate refuses an agent's write to `~/.niwa/wake/on`, a wake record or the `needed` stamp.
+**Goal**: On a host where nobody has run `niwa wake on`, a person can see
+which sessions a wake is waiting for and why: each due wake is recorded
+`held` with reason `switch-off`, and `niwa wake status`, `niwa wake log` and
+`niwa sessions --json` say so. A wake that was claimed and never settled is
+found and marked lost, not skipped in silence, and the log doesn't grow by
+the same refusal on every pass.
+
+**Acceptance Criteria**:
+
+- [ ] With the switch off and a stopped dispatched worker whose stand-in
+  `waits` command reports a met `time` item, `niwa wake run` delivers no
+  turn. The wake's PreStop writes the worker's record under the instance lock
+  with `state` `held`, `reason` `switch-off`, the wait id and the met items.
+  `niwa sessions --json` shows that `wake` object, and `niwa wake log` shows
+  one `held` line with reason `switch-off`.
+- [ ] `niwa wake status` prints the switch (on or off), who set it and when
+  as the switch marker records them, and one line per dispatched session with
+  a wake record, giving its state, reason and wait id. With the switch never
+  set, it says the switch is off and names no one.
+- [ ] A `held` record never replaces a `delivered` or `sent-unconfirmed`
+  record for the same wait id, nor a `claimed` record whatever its wait id.
+  Once the switch is turned on, the next run delivers the held wake and the
+  record moves to `delivered`.
+- [ ] A run that finds the session's record `claimed`, whatever its wait id,
+  while it holds the instance lock, marks the record `spent` and logs one
+  `outcome-lost` line with the session and the record's own wait id. It sends
+  no turn, and no later run sends one for that wait id. The pass passes a `claimed` record to
+  the wake's hooks rather than skipping it before the lock.
+- [ ] `retaskCore` no longer discards an error from a caller's PostCommit
+  hook. It writes the error to stderr with the session id and the caller kind,
+  for every caller kind, and the run's result is unchanged. A wake whose
+  rollback failed leaves its claim, and the next run marks it `spent` as
+  above.
+- [ ] A `refused` or `held` line isn't written again while its session, wait
+  id and reason all match the last line logged for that session. A pass that
+  meets the same refusal again writes nothing; one where any of the three
+  changes writes a new line.
+- [ ] The gate refuses an agent's write to `~/.niwa/wake/on`, to a file
+  under `~/.niwa/wake/sessions/` and to `~/.niwa/wake/needed`, with a reason
+  naming the wake pass's files.
+- [ ] Unit tests cover: a `liveIdle` session sent through `retaskCore` with
+  caller kind `wake` is refused and nothing is stopped or sent;
+  `wakeCandidates` skips a watch-origin mapping and a session with no launch
+  record; and `runWakePass` with the switch off delivers nothing and writes
+  the `held` record.
+
+**Check**: Run the new `@critical` switch-off scenario in
+`test/functional/features/` with `make test-functional-critical`. See the
+worker's `wake` object in `niwa sessions --json` read `held` with reason
+`switch-off`, `niwa wake status` name the switch as off, and the fake
+claude's turn log hold no wake turn until `niwa wake on` runs. Then see one
+wake turn after the next run.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/wake/`, `internal/cli/wake.go`,
+`internal/cli/wake_hooks.go`, `internal/cli/retask.go`, `internal/gate/`,
+`docs/guides/session-watcher.md`, `docs/guides/program-results.md`,
+`test/functional/features/`
 
 ### Step 4: removal keeps an instance whose session waits on koto until the wait's keep date
 
@@ -169,7 +227,7 @@ A second met item on the same wait id, a session stopped by `niwa stop`, the wak
 
 ### Step 7: a session still running with a met item is held and raises the lost-wake alert after three passes
 
-The pass never stops a running session; it holds it as `running`, then marks it `running-overdue` and raises one alert per wait id through observe's alert route, with status naming what the owner can do.
+The pass never stops a running session; it holds it as `running`, then marks it `running-overdue` and raises one alert per wait id through observe's alert route, with status naming what the owner can do. The same route raises one alert for each `outcome-lost` line, the dead claim step 3 marks `spent`.
 
 ### Step 8: a niwa watch review whose wait is met gets its follow-up turn
 

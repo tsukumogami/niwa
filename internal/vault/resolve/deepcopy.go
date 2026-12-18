@@ -185,6 +185,7 @@ func deepCopySession(in config.SessionConfig) config.SessionConfig {
 			ReasonGone:    deepCopyAnswerCommand(in.Answers.ReasonGone),
 			QuestionOwner: deepCopyAnswerCommand(in.Answers.QuestionOwner),
 			Needs:         deepCopyAnswerCommand(in.Answers.Needs),
+			Waits:         deepCopyAnswerCommand(in.Answers.Waits),
 		},
 		// DisposablePattern holds only strings, so cloning the slice is a
 		// full copy.

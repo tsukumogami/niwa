@@ -250,3 +250,47 @@ func TestReleaseStoresAreProtected(t *testing.T) {
 		}
 	}
 }
+
+// TestLineageStoresAreProtected: the workspace root's lineage store and the
+// root copies of the authority records are written only by niwa. A write to
+// either, an edit tool's or a shell command's, is gate-write, which every
+// session is denied, a holder of every authority included; so is removing
+// or renaming either directory.
+func TestLineageStoresAreProtected(t *testing.T) {
+	env, inst := protectFixture(t)
+	root := env.WorkspaceRoot
+	copyPath := filepath.Join(root, ".niwa-lineage-authority", "11111111-1111-4111-8111-111111111111.json")
+	entryPath := filepath.Join(root, ".niwa-lineage", "11111111-1111-4111-8111-111111111111.json")
+	writeFile(t, copyPath, "{}\n")
+	writeFile(t, entryPath, "{}\n")
+	for _, p := range []string{
+		copyPath,
+		entryPath,
+		filepath.Join(root, ".niwa-lineage-authority"),
+		filepath.Join(root, ".niwa-lineage"),
+		filepath.Join(root, ".niwa-lineage-authority", "new.json"),
+		filepath.Join(root, ".NIWA-LINEAGE", "x.json"),
+	} {
+		if !ProtectedWrite(p, env) {
+			t.Errorf("ProtectedWrite(%s) = false, want true", p)
+		}
+	}
+	holder := bound(authority.Autonomous, "", allAuthorities...)
+	for _, cmd := range []string{
+		"echo x > ../.niwa-lineage-authority/11111111-1111-4111-8111-111111111111.json",
+		"cp payload.json ../.niwa-lineage/11111111-1111-4111-8111-111111111111.json",
+		"rm -rf ../.niwa-lineage-authority",
+		"mv ../.niwa-lineage ../old",
+	} {
+		ops := gateWrites(cmd, inst, env)
+		if len(ops) == 0 {
+			t.Errorf("%s: no gate-write", cmd)
+			continue
+		}
+		v := Decide(Input{Operations: ops, Instance: inst}, Floor(), binder(holder), "bypassPermissions")
+		wantVerdict(t, cmd, v, VerdictDeny)
+		if v.Rule != RuleGateWrite {
+			t.Errorf("%s: rule %q, want gate-write", cmd, v.Rule)
+		}
+	}
+}

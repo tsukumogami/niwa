@@ -904,6 +904,17 @@ Bash gets past it.
   authority block out of its context. Deny it by name even where a rule covers the root's other
   entries, since the directory sits beside the instances rather than inside
   `.niwa/`.
+- **The workspace root's `.niwa-lineage-authority/` and `.niwa-lineage/`.**
+  The first holds the root copy of every dispatched session's authority
+  record, the copy `niwa authority check`, the gate and the grant resolver
+  decide its grant and level from; the second is the lineage store, whose
+  entries tie a session to its dispatch and its parent ([The record and the
+  agent write deny
+  list](authority-grants.md#the-record-and-the-agent-write-deny-list)). An
+  agent that can write either can widen its own grant or what a carrier's
+  children may hold. The gate already refuses writes to both, but only for
+  what passes through it, so deny them here too. Like `.niwa-launch/`, they
+  sit beside the instances rather than inside `.niwa/`.
 - **`~/.gitconfig` and `~/.config/git/config`.** niwa reads the person's
   `credential.helper` from these two files once per pass, and that helper is
   the program its proof-remote network calls run. The read is

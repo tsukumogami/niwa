@@ -1468,6 +1468,137 @@ on a read that said nothing.
 As with the mode adapter, the wrapper is the workspace's own code, and niwa
 never calls koto itself.
 
+## Waking a session whose wait came true
+
+A dispatched worker that declared a koto wait (a time to wake at, a need to
+be settled, another session to finish) and then stopped can be given its
+next turn once an item of that wait is met, by `niwa wake run`. The pass
+reads the wait through the workspace's `[session.answers.waits]` command,
+never koto itself, and hands the session a fixed turn through `niwa
+retask`'s path.
+
+**Turning it on.** The pass is off on every host until a person runs `niwa
+wake on`. Like `niwa observe arm`, it refuses unless niwa places its caller
+as a person at a terminal, outside every agent session, and it goes on only
+once you type the code it shows. It writes `~/.niwa/wake/on`, readable by you
+only, naming your user, the principal niwa's global config declares and that
+niwa placed you as a person. A marker that doesn't record a person reads as
+off. `niwa wake off`, open to every caller, removes it.
+
+**With the switch off.** A wake that's due for a stopped session isn't sent;
+it's held. A session still running is refused with `running` before the
+switch is read, so nothing is held for it. Under the instance's lock, the
+wake still reads the stopped session's wait, and when an item is
+met it writes the session's record as `held`, with the reason `switch-off`,
+the wait id, the met items and `held_since`, the time it was first held. The
+wake log gets one `held` line, and a later pass that holds the same wait for
+the same reason adds none. A wait that isn't met, or can't be told, is refused
+as it would be with the switch on, and nothing is held. Once `niwa wake on`
+is run, the next pass sends the held wake and the record becomes `delivered`.
+A hold never replaces a record that's `delivered`, `sent-unconfirmed` or
+`spent` for the same wait, and never replaces a `claimed` record for any
+wait: the pass is refused with `switch-off`, nothing is written, and no
+`held` line is logged.
+
+`niwa wake status` prints the switch and the records:
+
+```text
+switch: off; nobody has turned the wake pass on for this host
+4b1c0000-1111-4111-8111-111111111111: held (switch-off) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z; sent once niwa wake on is run
+```
+
+With the switch on, its first line names who turned it on, the principal and
+when. A marker that doesn't record a person reads `switch: off; the marker
+can't be read as a person's` with the reason. There's one line for each
+dispatched session that has a record: its state, the reason when there is
+one, the wait id and the time of its last change.
+
+**The waits command.**
+
+```toml
+[session.answers.waits]
+command = ".niwa/answers/waits.sh"
+timeout = "5s"
+```
+
+The table takes the same keys as the other answer tables, and `final_say` is
+refused on it. Without it, the pass has nothing to read in that workspace and
+leaves its sessions alone. The request is the common fields with `question`
+set to `waits`, and `session_id` is the id the session runs under now. The
+command prints koto's `wait show` v1 document, at most 64 KiB:
+
+```json
+{"v":1,"wait":{"id":"w-3f9a1c2b7d4e","harness_session":"<session_id>",
+  "activity_hook":"seen","ended_at":null,
+  "items":[{"kind":"time","at":"2026-12-18T10:05:00Z","met":true}]}}
+```
+
+A `null` `wait`, or one with `ended_at` set, is no wait. A wait in effect
+must name the session asked in `harness_session`, carry a usable `id`, and
+have an `activity_hook` of `seen` (or `host` with `ended_by` `niwa`). A
+`time`, `need` or `session` item counts as met when koto's `met` is `true`;
+niwa takes koto's word for those and counts no other kind as met yet. A
+failed run, a run past its time, an error object, a `v` other than 1, or a
+document that breaks any rule above can't be told, and is never read as no
+wait: the session is left alone and the wake log gets a `cant-tell` line. The
+`needs.sh` wrapper above works here unchanged, since koto prints the same
+document for both reads.
+
+**What a pass does.** For every dispatched session of every registered
+workspace, the pass reads its wait. A wait in effect with a met item, whose
+record doesn't show it woken already, is handed to retask's core as caller
+`wake`. Under the instance's lock, the wake reads the switch, the session's
+state, its record and its wait again before it stops or sends anything, and
+once more just before the send, and only then claims the wait in the
+session's record. It wakes only a stopped session: one still running is left
+alone and never stopped (a live idle one is refused with `running`). A
+session whose instance lock another niwa command holds is refused, with no
+record written, and a later pass tries again. The turn reads:
+
+```text
+niwa wake: wait w-3f9a1c2b7d4e has a met item.
+Met: time 2026-12-18T10:05:00Z
+```
+
+Only values that pass a shape check reach the turn: the wait id, an RFC 3339
+time, need identities and session names; an item that fails is counted
+("1 item met") instead. A met need adds `Need <id> is settled.` and a line
+asking the session to read the answer before it goes on.
+
+**The wake record.** `~/.niwa/wake/sessions/<session id>.json`, keyed by the
+session's launch id, says which wait was woken and how: `held` while the
+switch is off, `claimed` while the wake is under way, `delivered` once the
+session took the turn, `sent-unconfirmed` when a wake ran and niwa couldn't
+confirm it was taken, and `spent` for a claim whose outcome was lost. A wait
+whose record shows `claimed`, `delivered`, `sent-unconfirmed` or `spent` is
+never woken again; a `held` one is woken once the switch is on. A wake
+refused after its claim, with nothing sent, puts the record back as it was,
+so a later pass can try. Only the wake's own steps inside retask's core write
+the record, under the instance's lock; the pass writes none. `niwa sessions
+--json` shows it as the row's `wake` object ([program-results.md](program-results.md)).
+
+**A claim whose outcome was lost.** A wake claims the wait just before it
+sends, and settles the record once the send is done. A record that still
+reads `claimed` when the next pass takes the lock means a wake stopped
+between the two (niwa was killed, say), and niwa can't tell whether the turn
+reached the session. Rather than risk a second turn, the pass hands that
+session to the wake's steps as usual, and they mark the record `spent` with
+the reason `outcome-lost`, whatever its wait id, log one `outcome-lost` line
+with the session and the record's own wait id, and send nothing that pass.
+No later pass sends that wait; the session's current wait, if it's another,
+goes ahead on the next pass.
+
+**The wake log.** `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
+`niwa.wake.log/v1` object per line: `held`, `delivered`, `sent-unconfirmed`,
+`refused` (with the reason word), `outcome-lost` and `cant-tell`, each with
+the wait id, session id and workspace. A `refused` or `held` line isn't
+written again while its wait id and reason match the last line logged for
+that session, so a session refused on every pass leaves one line, not one a
+pass.
+
+Watch reviews, sessions with a live dialog and running the pass on a timer
+come in later steps; today the pass runs when `niwa wake run` is run.
+
 ## Idle workers whose parent is gone
 
 A dispatched worker can record a question for the session that dispatched
