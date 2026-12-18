@@ -442,7 +442,7 @@ func runObserver(ctx context.Context, home, pathEnv string, log io.Writer) error
 // the watcher's one route to retask.
 func observerConfig(home, pathEnv string, log io.Writer) observe.Config {
 	host, _ := os.Hostname()
-	answers := &observerAnswers{home: home, log: log}
+	answers := &observerAnswers{home: home}
 	jobsDir := jobsDirFor(home)
 	orphan := newOrphanFacts(jobsDir)
 	return observe.Config{
