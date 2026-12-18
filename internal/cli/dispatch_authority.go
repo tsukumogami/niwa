@@ -773,7 +773,47 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	if reason == "" {
 		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
 	}
-	return holdsNone(reason)
+	none := holdsNone(reason)
+	if anchored == nil {
+		// In an instance no dispatch made, the session a person bound at
+		// its root holds the machine config's roles for it, and hands out
+		// only those; it still grants no authority.
+		none.MachineRoles = boundRootCallerRoles(grants, placed, cwdInstance)
+	}
+	return none
+}
+
+// boundRootCallerRoles is the roles the machine config gives the caller as
+// the session bound at the instance root, or none. The caller is the
+// session its variable or its record names (both, when both are set, must
+// agree), with no dispatch-mode variable and its project directory the
+// instance root.
+//
+// These are values the caller's environment gives, not the hook payload's
+// session id the gate reads, so a worker that clears its caller key and
+// dispatch mode and names the bound id could pass here; what it gains is
+// limited to handing out the roles the root's entries already give.
+func boundRootCallerRoles(grants grantResolver, caller callerSession, inst workspace.FoundInstance) []string {
+	if os.Getenv(config.DispatchModeEnv) != "" {
+		return nil
+	}
+	id := caller.Var
+	if caller.RecordID != "" && !caller.RecordElsewhere {
+		if id != "" && id != caller.RecordID {
+			return nil
+		}
+		id = caller.RecordID
+	}
+	if !workspace.ValidSessionID(id) {
+		return nil
+	}
+	return authority.MachineRoles(authority.MachineRoleQuery{
+		SessionID:    id,
+		ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+		InstanceRoot: inst.Instance,
+		Entries:      grants.policy.InstanceRoles,
+		Reads:        machineRoleReads(),
+	})
 }
 
 // callerCapAt is callerCap outside every instance, and for a stripped caller

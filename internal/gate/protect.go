@@ -23,6 +23,10 @@ type PathEnv struct {
 	PATH            []string
 	NiwaBin         string
 	Cwd             string
+	// NiwaConfigDir is the directory niwa reads its machine config from,
+	// $XDG_CONFIG_HOME/niwa when that variable is set. It is protected as a
+	// tree beside ~/.config/niwa, which stays protected either way.
+	NiwaConfigDir string
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -316,6 +320,10 @@ func newAnchors(env PathEnv) *anchors {
 	h := env.Home
 	addTree(h, ".niwa")
 	addTree(h, ".config", "niwa")
+	// The machine config niwa actually reads, which XDG_CONFIG_HOME can put
+	// outside home: its [[instance_roles]] give roles, so it is guarded
+	// wherever it is, and home's stays guarded too.
+	addTree(env.NiwaConfigDir)
 	addTree(h, ".config", "git")
 	addTree(h, ".config", "gh")
 	// home's .claude is guarded whether or not CLAUDE_CONFIG_DIR is set, and

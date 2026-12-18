@@ -679,6 +679,24 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		// reaches the running session on its next call.
 		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
 	}
+	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
+		// A session no dispatch started holds the machine config's roles
+		// only as the session a person bound at this instance root, by the
+		// payload's session id and the project directory Claude Code sets.
+		// MachineRoles reads the binding, instance.json and the host's
+		// identity only once the cheaper checks pass.
+		roles := authority.MachineRoles(authority.MachineRoleQuery{
+			SessionID:    g.sessionID,
+			ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+			InstanceRoot: g.found.Instance,
+			Marker:       g.marker,
+			Entries:      g.auth.policy.InstanceRoles,
+			Reads:        machineRoleReads(),
+		})
+		if len(roles) > 0 {
+			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
+		}
+	}
 	return g.binding, nil
 }
 
@@ -695,7 +713,12 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	if v := os.Getenv("NIWA_BIN"); filepath.IsAbs(v) {
 		niwaBin = v
 	}
+	niwaConfigDir := ""
+	if p, err := config.GlobalConfigPath(); err == nil {
+		niwaConfigDir = filepath.Dir(p)
+	}
 	return gate.PathEnv{
+		NiwaConfigDir:   niwaConfigDir,
 		WorkspaceRoot:   g.root,
 		Instance:        g.found.Instance,
 		Home:            userHomeDir(),
@@ -742,6 +765,7 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		// reads its workflow only when that could change the verdict.
 		in.Operations = append(append(append(in.Operations, res.Operations...), writes...), gate.ResolveRefs(res.Refs)...)
 		in.Commands = res.Commands
+		in.Text = text
 	case gateEditTools[tool]:
 		// The hook has already refused an unreadable path; explain's input
 		// hasn't been through readGatePayload, so it's checked here too.

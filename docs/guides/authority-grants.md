@@ -518,6 +518,58 @@ take no `--role`, and the record and its copy under the workspace root's
 `.niwa-lineage-authority/`, which a resume or reset restores, are both
 gate-write (see the protected paths in `gate-policy.md`).
 
+#### The session bound at an instance root
+
+One session no dispatch started can hold roles: the one a person bound at an
+instance root with `niwa authority bind-root`, when the machine config's
+`[[instance_roles]]` names that root (the entry, the binding and the checks
+the gate runs are in `gate-policy.md`, under roles for the session bound at
+an instance root). It holds those roles' commands, never their authorities.
+It's still an agent session, so the role cap applies when it dispatches: it
+can give a worker a machine role it holds, which the worker's launch record
+then carries, and nothing else. Any other declared role is refused with the
+line above, naming the roles it holds:
+
+```text
+niwa: error: role triage is wider than the dispatcher's roles: the dispatcher holds roles upkeep, from the machine config as the session bound at this instance root
+```
+
+It grants no more authorities than any agent session nothing identifies. A
+person at a terminal at the same root is no agent session, so it still takes
+any declared role.
+
+These sessions get nothing from the machine config, in the gate or at
+dispatch:
+
+- a second session at the same root, under any other id;
+- a session the bound session starts, a dispatched worker included;
+- a session with no `NIWA_DISPATCH_MODE` that sets `CLAUDE_PROJECT_DIR` to the
+  root but runs under another id;
+- the bound session resumed under a new id, and the session after `/clear`,
+  which Claude Code runs under a new id;
+- any session with `NIWA_DISPATCH_MODE` set, or in an instance with a launch
+  record;
+- a session whose `CLAUDE_PROJECT_DIR` is unset, or resolves anywhere but the
+  instance root (niwa never falls back to the working directory);
+- every session, when the entry's `instance_created` isn't the root's
+  `instance.json` `created` time, its `host` isn't this host, the binding's
+  host isn't this host, or the host identity can't be read.
+
+A resume under the same id keeps the roles, since the id is what was bound.
+That's the takeover limit: anything that can resume the bound session under
+its own id, as `claude --resume <id>` does, gets its roles' commands. niwa
+doesn't bound it. Clear the binding (`niwa authority bind-root --clear`) when
+the session's work is done.
+
+At dispatch, niwa reads the bound session from the caller's environment (its
+session variable or its session record, and `CLAUDE_PROJECT_DIR`), not from a
+hook payload. A worker that changes into the bound root, clears its caller
+key and dispatch mode, sets `CLAUDE_PROJECT_DIR` to the root and names the
+bound id can pass that check. What it gains is
+handing a child the roles the root's entries already give, never an
+authority; the gate, which reads the payload's session id, still gives the
+worker itself nothing.
+
 `--parent-from` only chooses which instance is the dispatcher; it never adds
 to what may be passed on. Run from outside every instance by a session whose
 own mapping names a dispatch, it's capped by both the named instance and that
