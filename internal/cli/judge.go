@@ -148,12 +148,11 @@ func (a *passActor) askQuestion(t passUnit, unit removal.Unit) removal.Verdict {
 	var preflight []removal.Check
 	listing := func(context.Context) ([]claudeSessionRow, error) { return a.claudeListing() }
 	run := preflightRun{
-		root:     a.root,
-		dirs:     []string{dir},
-		step:     removeStepDestroy,
-		list:     listing,
-		sessions: true,
-		out:      io.Discard,
+		root: a.root,
+		dirs: []string{dir},
+		step: removeStepDestroy,
+		list: listing,
+		out:  io.Discard,
 	}
 	if d, ok := a.ctx.Deadline(); ok {
 		run.deadline = d

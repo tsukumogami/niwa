@@ -1074,7 +1074,7 @@ Each unit:
 |---|---|
 | `instance` | The instance's directory name |
 | `verdict` | `keep` or `reap`. A unit the preview didn't reach is `keep`, since nothing removes it |
-| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short, or whose instance lock another command held |
+| `reached` | `false` for a unit the 30-second deadline left unjudged or cut short. A unit whose instance lock another command held is reached: it carries a `lock` check that couldn't run |
 | `removal_answer` | `removed` for a unit the rule lets go, `held` when a check found something, `could-not-check` when every keep is a check that couldn't run. The same word `niwa list --json` prints for the instance. A unit that mixes both is `held`. A unit the preview didn't reach, or one the deadline cut short, is `could-not-check`: it is never answered removable |
 | `checks` | Every check that keeps the unit, in rule order, each an object with the fields below. Empty for a unit the rule lets go |
 | `paths` | The class of every path in the unit, directories whose entries share a class collapsed into one entry: `path`, `class`, and `notice`, empty when there is none |

@@ -50,21 +50,19 @@ type preflightItem struct {
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
-	return preflightKept(preflightRun{root: workspaceRoot, dirs: instanceDirs, step: step, list: list, sessions: true})
+	return preflightKept(preflightRun{root: workspaceRoot, dirs: instanceDirs, step: step, list: list})
 }
 
 // preflightRun is what one preflight reads: the instances, the gate's step,
 // the session listing (nil leaves the session check out) and, for a caller
-// that sets them, the pass's deadline, the ids the gate is told and the
-// writer its spare lines go to.
+// that sets them, the pass's deadline and the writer the gate's spare lines
+// go to.
 type preflightRun struct {
 	root     string
 	dirs     []string
 	step     string
 	list     claudeSessionLister
-	sessions bool
 	deadline time.Time
-	ids      map[string][]string
 	out      io.Writer
 }
 
@@ -84,14 +82,8 @@ func preflightKept(r preflightRun) []destroyKept {
 	gate.deadline = r.deadline
 	if gate.active() {
 		ids := map[string][]string{}
-		if r.ids != nil {
-			for path, sids := range r.ids {
-				ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
-			}
-		} else {
-			for path, sids := range sessionIDsByInstance(workspaceRoot) {
-				ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
-			}
+		for path, sids := range sessionIDsByInstance(workspaceRoot) {
+			ids[filepath.Clean(path)] = append(ids[filepath.Clean(path)], sids...)
 		}
 		for _, d := range instanceDirs {
 			dir := filepath.Clean(d)
@@ -101,7 +93,7 @@ func preflightKept(r preflightRun) []destroyKept {
 		}
 	}
 
-	if r.sessions && r.list != nil {
+	if r.list != nil {
 		owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
 		if len(owners) > 0 {
 			rows, err := r.list(context.Background())
