@@ -572,7 +572,17 @@ files are never changed.
   variable the snapshot brings back shows in the probe's own environment
   check and fails it, with the fix "remove the export from the startup
   file the refusal names". The startup files' modification times are part
-  of the probe key, so an edit probes again.
+  of the probe key, so an edit probes again; a file they source, or an
+  export computed at run time, can change without a new probe, and a
+  token under a name and value the check doesn't match isn't caught (both
+  named under Residual risk). The snapshot directory sits in the sandbox
+  `denyRead` too, so whether Bash can source its own snapshot there
+  depends on whether Claude Code reads it inside or outside the sandbox.
+  Either outcome is safe: if Bash can't source it, the session's commands
+  run without the person's shell setup and no startup export comes back.
+  Phase 2 settles which one holds on the supported Claude Code version,
+  and the hostile run checks that git and the review's tools still run in
+  a posting session's Bash.
 - **git's config, replaced.** The session's git needs a config, so its
   global and system files (and their `include.path` targets) are
   read-denied the same way and the launch document points
@@ -621,7 +631,7 @@ files are never changed.
   settings, the sandbox runtime's version and the host's
   unprivileged-namespace setting, the hidden names and paths, the shell
   startup files' modification times, and which probed sockets exist),
-  the outcome and its time. Only a pass is cached; a change to any part
+  the outcome and its time. Only a pass (or a pass without isolation, below) is cached; a change to any part
   of the key probes again. The probe's first run after a change adds one
   short headless launch to that review's start.
 - *Fallback when processes aren't isolated.* If the probe can read
@@ -1448,7 +1458,7 @@ These remain and are stated in the guide that ships with posting:
   `~/.claude/plugins/`) is not found, and the session can read it and the
   post goes ahead. Within the covered routes, a denied path hides
   whatever it holds, prefix or not; but an old 40-hex token in a variable
-  whose name doesn't match (`GHTOKEN`), inherited from the daemon, isn't
+  whose name doesn't match (`GHTOKEN`), inherited from the daemon or exported by a startup file, isn't
   blanked and reaches the session's own Bash, and on a host without
   process isolation the same token in another process is neither hidden
   nor found; Read, Grep and Glob denies rest on Claude Code honouring its
