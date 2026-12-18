@@ -182,6 +182,9 @@ func TestCheckNotDispatched(t *testing.T) {
 		{"a hook-written mapping", authority.ReasonHookMapping, func(t *testing.T, w *showWorkspace, inst string) {
 			checkMapping(t, w.root, showSessionB, inst, "", showDispatchA)
 		}},
+		{"a niwa watch review's mapping", authority.ReasonWatchMapping, func(t *testing.T, w *showWorkspace, inst string) {
+			checkMapping(t, w.root, showSessionB, inst, workspace.MappingOriginWatch, "")
+		}},
 		{"a mapping with another origin", authority.ReasonHookMapping, func(t *testing.T, w *showWorkspace, inst string) {
 			checkMapping(t, w.root, showSessionB, inst, "developer", showDispatchA)
 		}},

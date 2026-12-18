@@ -343,6 +343,7 @@ func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority
 	}
 	return authority.BindMapping{
 		FromDispatch:  m.Origin == workspace.MappingOriginDispatch,
+		FromWatch:     m.Origin == workspace.MappingOriginWatch,
 		NamesInstance: mappingNamesInstance(m, instance),
 		DispatchID:    m.DispatchID,
 	}, true, nil

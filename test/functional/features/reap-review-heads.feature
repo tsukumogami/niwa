@@ -3,6 +3,9 @@ Feature: niwa judges a review clone against the pull-request head it recorded
   fetches the pull request's head into pr-clone. The removal rule holds the
   commits that head contains and keeps the instance for anything else in the
   clone, and for a review instance whose record is missing or unreadable.
+  The reap scenarios remove the staged record and watch mapping first, as a
+  discard that kept the instance does, since the reap keeps any instance a
+  staged review record names.
 
   Runs offline: GitHub is a local fake, the pull request's head comes from
   the local git server's bare repository, and Claude Code is a fake.
@@ -66,7 +69,8 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     Then the exit code is 0
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
-    When the noted review's session is deleted from the Agent View
+    When the noted review's staged record is gone
+    And the noted review's session is deleted from the Agent View
     And the noted review instance is aged past the backstop TTL
     And I run niwa reap from the workspace root
     Then the exit code is 0
@@ -102,6 +106,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the reviewer commits in the noted review's pr-clone
+    And the noted review's staged record is gone
     And the noted review's session is deleted from the Agent View
     And the noted review instance is aged past the backstop TTL
     And I run niwa reap from the workspace root
@@ -176,6 +181,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the noted review's review-head record is deleted
+    And the noted review's staged record is gone
     And the noted review's session is deleted from the Agent View
     And the noted review instance is aged past the backstop TTL
     And I run niwa reap from the workspace root
@@ -212,6 +218,7 @@ Feature: niwa judges a review clone against the pull-request head it recorded
     And the output contains "staged review for acme/widget#1"
     When I note the staged review of "acme/widget#1"
     When the noted review's review-head record is replaced with garbage
+    And the noted review's staged record is gone
     And the noted review's session is deleted from the Agent View
     And the noted review instance is aged past the backstop TTL
     And I run niwa reap from the workspace root

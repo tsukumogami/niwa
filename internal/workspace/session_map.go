@@ -80,11 +80,20 @@ type SessionMapping struct {
 	// on-disk instance directory. omitempty keeps it absent when unset.
 	Label string `json:"label,omitempty"`
 	// Origin records which write path produced this mapping. The dispatch
-	// command sets it to "dispatch"; hook-written and developer-written
-	// mappings leave it absent, which decodes to "". It is informational
-	// provenance only -- the reaper ignores it, so reclamation eligibility
-	// is unchanged. omitempty keeps legacy mappings byte-identical.
+	// command sets it to "dispatch" and a niwa watch pass sets it to "watch"
+	// for a staged review's session; hook-written and developer-written
+	// mappings leave it absent, which decodes to "". Every behaviour reserved
+	// for dispatched sessions is gated on the word "dispatch", so any other
+	// origin reads as not dispatched. omitempty keeps legacy mappings
+	// byte-identical.
 	Origin string `json:"origin,omitempty"`
+	// ReapKey is the reap key a niwa watch review was launched with, copied
+	// from its staged record onto its "watch" mapping, so a reader that finds
+	// the review's session through the mapping store hands the workspace's
+	// on-reap command the key the session carries. Empty on every other
+	// mapping, whose key is its dispatch id or session id. omitempty keeps
+	// those byte-identical.
+	ReapKey string `json:"reap_key,omitempty"`
 	// KeepAlive records that the dispatch armed a keep-alive self-wake on
 	// this session (the resolved opt-in AND remote control on, so the arming
 	// actually happened). Like Origin it is informational only: it powers
@@ -160,6 +169,12 @@ type SessionMapping struct {
 // and what keeps `niwa instance from-hook` from replacing the mapping, so the
 // writer and every reader use this one spelling.
 const MappingOriginDispatch = "dispatch"
+
+// MappingOriginWatch is the Origin a niwa watch pass writes for a staged
+// review's session. The mapping lets the review's session be found by its
+// session id and reap key; it never marks the session dispatched, and
+// `niwa instance from-hook` leaves it in place as it does a dispatch one.
+const MappingOriginWatch = "watch"
 
 // sessionsDirName is the directory under the config dir that holds the session
 // mapping store. It is a named constant because two places must agree on it:

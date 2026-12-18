@@ -53,8 +53,11 @@ const (
 // The reason codes for a state other than bound. They are machine-stable: a
 // reader may match on them.
 const (
-	ReasonNoMapping           = "no-mapping"
-	ReasonHookMapping         = "hook-mapping"
+	ReasonNoMapping   = "no-mapping"
+	ReasonHookMapping = "hook-mapping"
+	// ReasonWatchMapping is a session whose mapping a niwa watch pass wrote
+	// for a staged review: a review is never dispatched.
+	ReasonWatchMapping        = "watch-mapping"
 	ReasonOtherInstance       = "other-instance"
 	ReasonRecordMissing       = "record-missing"
 	ReasonRecordMalformed     = "record-malformed"

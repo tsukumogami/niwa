@@ -555,6 +555,48 @@ sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
 mode goes once the session's mode changes or the session is deleted.
 
+### What keeps a staged review
+
+A `niwa watch` review's instance is kept because its staged record names it.
+`niwa reap`, the reap's age backstop and `niwa retire` all leave it in place
+while the record is there, whether or not a session mapping names it, and
+after its Claude Code session is deleted too. `niwa watch discard <handle>`
+is the way to remove a review. `niwa reap` prints one line for each review
+it kept:
+
+```
+niwa: kept <instance>: it is the staged review for <owner>/<repo>#<n> (handle <handle>); niwa watch discard <handle> removes it
+```
+
+and `niwa retire` refuses with `not-dispatched` and the same reason.
+
+The keep fails closed in two cases, and both print the reason as a
+could-not-check keep:
+
+- A staged record that can't be read or decoded, or a record store that
+  can't be listed. niwa can't tell which review instance that record names,
+  so it keeps every review instance and every instance a `watch` mapping
+  names, and the line names the record.
+- A `watch` mapping whose staged record is missing. niwa can't tell whether
+  the review was discarded or its record lost, so it keeps the instance the
+  mapping names, and the line names the session.
+
+**The watch mapping.** Each `niwa watch` pass gives every staged review that
+has a session id and an instance on disk a mapping in `.niwa/sessions/` with
+`"origin": "watch"`, the instance path and the reap key from the staged
+record, and no dispatch id. A pass writes it right after staging, and every
+pass writes one a review is missing, paused passes included. A mapping a
+SessionStart hook wrote for the same session, with no origin, is replaced,
+and the pass names the hook's own instance it leaves unmapped. A `dispatch`
+mapping for that session is left as it is, and the pass's status line names
+the conflict. `niwa instance from-hook` stops early for a `watch` mapping as
+it does for a `dispatch` one. The mapping marks nothing as dispatched:
+`niwa authority check` answers `not-dispatched` with reason `watch-mapping`,
+the session watcher writes no marker for it, and `niwa sessions` lists the
+review once, from its staged record. The reap never settles a `watch`
+mapping; `niwa watch discard` removes it just before the staged record, and
+a pass drops one whose record and instance are both gone.
+
 ### Previewing the over command's answers
 
 With `[session.over]` configured, `niwa reap --verdict-only` asks the over
@@ -1412,7 +1454,7 @@ Every session niwa starts gets `NIWA_REAP_KEY` in its environment:
   ```
 
 - A review session `niwa watch` stages gets a key niwa mints for it, kept in the
-  staged review's own record (a review session has no session mapping), and its
+  staged review's own record and copied onto its `watch` mapping, and its
   continuation reuses it.
 
 niwa sets or writes the key only when it matches `^[A-Za-z0-9_-]{1,128}$`; a
@@ -1537,9 +1579,10 @@ succeeds takes the count back and removes the held file, and so does the on-reap
 step's removal of the mapping. A held count belongs to the mapping it was held
 for: a fresh mapping written later under the same session id, as `niwa resume`
 writes one, starts from its own count and never reads an old one. A mapping whose stored key fails the pattern gets no
-command run and one warning line, and is kept with its count as it was. A `niwa watch` review session normally has no
-mapping, so when its discard's run fails there is nothing to keep: the warning
-line is printed and the command isn't run again for that review.
+command run and one warning line, and is kept with its count as it was. A `niwa watch` review's `watch` mapping is
+removed with its staged record, before the discard's run, so when that run
+fails there is nothing to keep: the warning line is printed and the command
+isn't run again for that review.
 
 **Kept mappings.** `niwa reap` walks the stored mappings as well as the
 instances on disk. A mapping kept because its session was still running when

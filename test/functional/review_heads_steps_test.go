@@ -32,6 +32,12 @@ func registerReviewHeadSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the reviewer commits in the noted review's pr-clone$`, theReviewerCommitsInPRClone)
 	ctx.Step(`^the output names the reviewer's commit$`, theOutputNamesTheReviewersCommit)
 	ctx.Step(`^the noted review's review-head record is deleted$`, theReviewHeadRecordIsDeleted)
+	ctx.Step(`^the noted review's staged record is gone$`, theNotedReviewsStagedRecordIsGone)
+	ctx.Step(`^the noted review's session mapping is a watch mapping with its reap key$`, theNotedReviewsMappingIsWatch)
+	ctx.Step(`^the noted review's session mapping is replaced by a hook mapping$`, theNotedReviewsMappingIsAHookMapping)
+	ctx.Step(`^the noted review's staged record is replaced with garbage$`, theNotedReviewsStagedRecordIsGarbage)
+	ctx.Step(`^the noted review's staged record file is removed$`, theNotedReviewsStagedRecordFileIsRemoved)
+	ctx.Step(`^I pipe a SessionStart hook for the noted review's session$`, iPipeSessionStartForNotedReview)
 	ctx.Step(`^the noted review's review-head record is replaced with garbage$`, theReviewHeadRecordIsGarbage)
 	ctx.Step(`^the workspace's review-heads path is a regular file$`, theReviewHeadsPathIsAFile)
 	ctx.Step(`^no review instance's pr-clone holds the pull-request head of "([^"]*)"$`, noPRCloneHoldsPRHead)
@@ -40,6 +46,7 @@ func registerReviewHeadSteps(ctx *godog.ScenarioContext) {
 type notedReview struct {
 	instance string
 	session  string
+	handle   string // the staged record's handle
 	commit   string // the reviewer's commit, once made
 }
 
@@ -81,7 +88,7 @@ func iNoteTheStagedReview(ctx context.Context, request string) (context.Context,
 		if rec.InstancePath == "" || rec.SessionID == "" {
 			return ctx, fmt.Errorf("staged record for %s has instance %q session %q", request, rec.InstancePath, rec.SessionID)
 		}
-		notedReviews.Store(s, &notedReview{instance: rec.InstancePath, session: rec.SessionID})
+		notedReviews.Store(s, &notedReview{instance: rec.InstancePath, session: rec.SessionID, handle: strings.TrimSuffix(e.Name(), ".json")})
 		s.cleanups = append(s.cleanups, func() { notedReviews.Delete(s) })
 		return ctx, nil
 	}
@@ -210,6 +217,94 @@ func theReviewHeadRecordIsDeleted(ctx context.Context) error {
 		return err
 	}
 	return os.Remove(reviewHeadFile(s, n))
+}
+
+// theNotedReviewsStagedRecordIsGone removes the review's staged record and its
+// watch mapping, as a discard that kept the instance leaves it: the reap then
+// judges the instance on its review-head record and clone alone.
+func theNotedReviewsStagedRecordIsGone(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(s.workspaceRoot, ".niwa", "watch", n.handle+".json")); err != nil {
+		return err
+	}
+	err = os.Remove(filepath.Join(s.workspaceRoot, ".niwa", "sessions", n.session+".json"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func notedReviewMappingPath(s *testState, n *notedReview) string {
+	return filepath.Join(s.workspaceRoot, ".niwa", "sessions", n.session+".json")
+}
+
+func theNotedReviewsMappingIsWatch(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(notedReviewMappingPath(s, n))
+	if err != nil {
+		return fmt.Errorf("reading the review's session mapping: %w", err)
+	}
+	var m struct {
+		Origin       string `json:"origin"`
+		ReapKey      string `json:"reap_key"`
+		DispatchID   string `json:"dispatch_id"`
+		InstancePath string `json:"instance_path"`
+		Ephemeral    bool   `json:"ephemeral"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return fmt.Errorf("decoding the review's session mapping: %w", err)
+	}
+	rec, err := watch.LoadStagedRecord(s.workspaceRoot, n.handle)
+	if err != nil {
+		return err
+	}
+	if m.Origin != "watch" || m.ReapKey == "" || m.ReapKey != rec.ReapKey || m.DispatchID != "" ||
+		m.InstancePath != n.instance || m.Ephemeral {
+		return fmt.Errorf("mapping %s; want origin watch, reap key %q, the review's instance, no dispatch id, not ephemeral", data, rec.ReapKey)
+	}
+	return nil
+}
+
+func theNotedReviewsMappingIsAHookMapping(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	doc, _ := json.Marshal(map[string]any{
+		"session_id": n.session, "instance_name": filepath.Base(n.instance), "instance_path": n.instance,
+		"ephemeral": true, "created": time.Now().UTC().Format(time.RFC3339),
+	})
+	return os.WriteFile(notedReviewMappingPath(s, n), doc, 0o600)
+}
+
+func theNotedReviewsStagedRecordIsGarbage(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(s.workspaceRoot, ".niwa", "watch", n.handle+".json"), []byte("not json at all\n"), 0o600)
+}
+
+func iPipeSessionStartForNotedReview(ctx context.Context) (context.Context, error) {
+	_, n, err := noted(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	return iPipeASessionStartHookForSession(ctx, n.session)
+}
+
+func theNotedReviewsStagedRecordFileIsRemoved(ctx context.Context) error {
+	s, n, err := noted(ctx)
+	if err != nil {
+		return err
+	}
+	return os.Remove(filepath.Join(s.workspaceRoot, ".niwa", "watch", n.handle+".json"))
 }
 
 func theReviewHeadRecordIsGarbage(ctx context.Context) error {

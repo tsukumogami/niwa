@@ -84,6 +84,7 @@ var rewriteHints = map[string]string{
 var knownCheckReasons = map[string]bool{
 	authority.ReasonNoMapping:           true,
 	authority.ReasonHookMapping:         true,
+	authority.ReasonWatchMapping:        true,
 	authority.ReasonOtherInstance:       true,
 	authority.ReasonRecordMissing:       true,
 	authority.ReasonRecordMalformed:     true,
