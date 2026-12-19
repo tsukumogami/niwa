@@ -121,6 +121,10 @@ const (
 	// file (source f, . f), which may have changed directory, with no cd to
 	// a known directory since.
 	ReasonSourced = "sourced"
+	// ReasonMovedDir marks a relative write target after eval text, a trap
+	// handler or a call to a function the line defines, whose text changes
+	// directory or sources a file, with no cd to a known directory since.
+	ReasonMovedDir = "moved-dir"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
