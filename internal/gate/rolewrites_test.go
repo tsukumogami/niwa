@@ -97,7 +97,7 @@ func TestRoleWritesNotLifted(t *testing.T) {
 		{"echo x > public/dot-niwa/.niwa/workspace.toml", b, "[authority.roles.<name>] writes"},
 		{"echo x > public/niwa/.niwa/hooks/pre.sh", b, `role config-edit's writes entry "public/niwa/.niwa/**" lifts it`},
 		{"echo x > .niwa/worktrees/niwa-bbbb2222/.niwa/hooks/pre.sh", b, `role config-edit's writes entry "public/niwa/.niwa/**" lifts it`},
-		{"echo x > .niwa/worktrees/handmade/.niwa/hooks/pre.sh", b, "no role lifts it"},
+		{"echo x > .niwa/worktrees/handmade/.niwa/hooks/pre.sh", b, "no role lifts"},
 		{"echo x > public/dot-niwa/.niwa/hooks/pre.sh", holding("other", nil, b.DeclaredWrites...), `role upkeep's writes entry "public/dot-niwa/.niwa/hooks/**" lifts it`},
 		{"echo x > public/dot-niwa/.niwa/hooks/pre.sh", notDispatched(false), "[authority.roles.<name>] writes"},
 	} {

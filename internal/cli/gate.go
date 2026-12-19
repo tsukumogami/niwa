@@ -19,6 +19,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/shellops"
 	"github.com/tsukumogami/niwa/internal/workspace"
+	"github.com/tsukumogami/niwa/internal/worktree"
 )
 
 // The gate's seams. Production uses a 1.5 s watchdog, a 1 MiB payload cap
@@ -308,7 +309,7 @@ func printGateFailure(cmd *cobra.Command, call, failure string) error {
 // gateLog appends e to the verdict log when it is one the log keeps. Every
 // failure is ignored: the log never changes a verdict.
 func gateLog(e gate.LogEntry) {
-	if e.Call == "" || !gate.ShouldLog(e.Call, e.Verdict) {
+	if e.Call == "" || !gate.ShouldLog(e.Call, e.Verdict) && !roleLiftedWrite(e) {
 		return
 	}
 	path := defaultGateLogPath()
@@ -319,6 +320,14 @@ func gateLog(e gate.LogEntry) {
 		return
 	}
 	gate.AppendLog(path, e)
+}
+
+// roleLiftedWrite reports whether e is a call a role's writes entry let
+// through: the hook logs it, though it logs no other allowed call, so every
+// write to a .niwa directory a role lifted is on the record with its role
+// and entry.
+func roleLiftedWrite(e gate.LogEntry) bool {
+	return strings.HasPrefix(e.Rule, gate.RuleRolePrefix) && slices.Contains(e.Operations, shellops.GateWrite)
 }
 
 // gatePayload is the part of a PreToolUse payload the gate reads.
@@ -519,7 +528,9 @@ func gateExplain(sessionID, dir string, commands []string, tool string, input ma
 		for _, k := range v.Operations {
 			kinds[k] = true
 		}
-		if gateRank(v.Verdict) > gateRank(entry.Verdict) {
+		// The most restrictive verdict wins; at the same verdict the first
+		// that names a rule does, so a role's lift is named in the log.
+		if gateRank(v.Verdict) > gateRank(entry.Verdict) || gateRank(v.Verdict) == gateRank(entry.Verdict) && entry.Rule == "" {
 			entry.Verdict, entry.Rule, entry.Reason = v.Verdict, v.Rule, v.Reason
 		}
 	}
@@ -732,6 +743,12 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		// the policy as it stands now, so an edit to a role's commands
 		// reaches the running session on its next call.
 		g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+		g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, doc.RoleCommandRoles(), authority.SourceLaunchRecord)
+	}
+	if g.auth != nil && g.auth.err == nil {
+		// Every declared writes entry, so a refused write can name the role
+		// that would lift it.
+		g.binding.DeclaredWrites = authority.DeclaredRoleWrites(g.auth.policy)
 	}
 	if doc.State == authority.StateNotDispatched && !g.marker && g.inInst && g.auth != nil && g.auth.err == nil {
 		// A session no dispatch started holds the machine config's roles
@@ -749,6 +766,7 @@ func (g *gateContext) bind() (gate.Binding, error) {
 		})
 		if len(roles) > 0 {
 			g.binding.RoleCommands = authority.RoleCommandsFor(g.auth.policy, roles, authority.SourceMachineSetting)
+			g.binding.RoleWrites = authority.RoleWritesFor(g.auth.policy, roles, authority.SourceMachineSetting)
 		}
 	}
 	return g.binding, nil
@@ -789,6 +807,44 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 		PATH:            filepath.SplitList(os.Getenv("PATH")),
 		NiwaBin:         niwaBin,
 		Cwd:             cwd,
+		WorktreeRepo:    gateWorktreeRepo(g.found.Instance),
+	}
+}
+
+// gateWorktreeRepo maps a directory name under instance's .niwa/worktrees/
+// to the instance-relative checkout of the repository niwa's worktree record
+// names for it: an active record in the instance's .niwa/sessions/ whose
+// worktree path is that directory and passes the record checks, and whose
+// repository is a checkout two levels under the instance. The records are
+// read on first use only, when a role could lift a write.
+func gateWorktreeRepo(instance string) func(string) (string, bool) {
+	if instance == "" {
+		return nil
+	}
+	return func(name string) (string, bool) {
+		states, err := worktree.ListSessionLifecycleStates(filepath.Join(instance, ".niwa", "sessions"))
+		if err != nil {
+			return "", false
+		}
+		want := filepath.Join(instance, ".niwa", "worktrees", name)
+		for _, s := range states {
+			if s.Status != worktree.SessionStatusActive || !strings.EqualFold(filepath.Clean(s.WorktreePath), want) {
+				continue
+			}
+			if worktree.ValidateRecordFields(instance, s.WorktreePath, s.EffectiveBranchName()) != nil {
+				continue
+			}
+			repo, err := worktree.FindRepoInWorkspace(instance, s.Repo)
+			if err != nil {
+				return "", false
+			}
+			rel, err := filepath.Rel(instance, repo)
+			if err != nil {
+				return "", false
+			}
+			return rel, true
+		}
+		return "", false
 	}
 }
 
@@ -866,6 +922,8 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
 			if gate.WakeWrite(p, env) {
 				op.Reason = gate.ReasonWakeFiles
+			} else {
+				op.LiftPaths = gate.LiftPaths(p, env)
 			}
 			in.Operations = []shellops.Operation{op}
 		}
