@@ -4451,6 +4451,9 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// written and the operands are read as they would be without it. The full
 	// --target-directory is read as the option wherever it is.
 	var late []arg
+	// last is the command's last word when an option after an operand takes
+	// it as its value: for the same commands it is the destination.
+	var last *arg
 	ended := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -4482,7 +4485,13 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 				}
 				continue
 			case o.value && o.whole && (len(operands) == 0 || strings.HasPrefix(a.val, "--")):
+				// A short option after an operand isn't read here: it and
+				// its value stay operands.
 				i++
+				if len(operands) > 0 && i == len(rest)-1 {
+					last = &rest[i]
+					write(*last, false)
+				}
 				continue
 			case o.value && len(operands) == 0 && i+1 < len(rest) && strings.HasPrefix(rest[i+1].val, "-"):
 				// The next word is this option's value, not an option. One
@@ -4536,6 +4545,9 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		for _, dir := range late {
 			c.copiedContent(base, operands, dir.val, true, dir.literal, sc, via)
 		}
+		if last != nil {
+			c.copiedContent(base, append(slices.Clone(operands), *last), "", false, false, sc, via)
+		}
 	}
 }
 
@@ -4555,8 +4567,9 @@ type copyOption struct {
 
 // copyValueOptions are the options of each command that copies, moves or
 // links that take a value, beside -t and --target-directory, which all four
-// have. short are the single letters, bsd the ones only BSD's command gives a
-// value, long the long names that need one (--backup's is optional). The same
+// have. short are the single letters of GNU's command, bsd letters only BSD's
+// gives a value (its install has more, -D and -T, which GNU's has without
+// one), long the long names that need one (--backup's is optional). The same
 // letter differs by command: -g is install's group, but a cp or mv that has it
 // (--progress) gives it no value. Only readCopyOption reads this.
 var copyValueOptions = map[string]struct {
