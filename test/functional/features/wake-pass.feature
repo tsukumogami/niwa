@@ -128,3 +128,76 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     And the wake log holds 1 "delivered" line for wait "w-3f9a1c2b7d4e"
     When I run "niwa wake status" from the workspace root
     Then the output contains "switch: on, turned on by"
+
+  # A checks item names a pull request; niwa decides it from GitHub, here a
+  # fake one whose token can't read check runs, so the pass takes the Actions
+  # fallback. A second worker waits on a pull request outside the workspace:
+  # it's logged unknown and no request is made for it.
+  @critical
+  Scenario: niwa wake run wakes a stopped worker once its pull request's checks finish
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-OUTSIDE"
+    Given the retask worker dispatched so far is kept as the outside worker
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And the retask worker is stopped with its job entry kept
+    Given the outside worker is stopped with its job entry kept
+    And the outside worker's session id is written to ".niwa/answers/outside-session" in the workspace root
+    And the workspace config gains:
+      """
+      [[sources]]
+      org = "acme"
+      repos = ["app"]
+
+      [session.answers.waits]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+      """
+    And an executable ".niwa/answers/waits.sh" in the workspace root holds:
+      """
+      #!/bin/sh
+      req=$(cat)
+      sid=$(printf '%s' "$req" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')
+      if [ "$sid" = "$(head -n 1 .niwa/answers/outside-session)" ]; then
+        id=w-0a1b2c3d4e5f ref=https://github.com/other/elsewhere/pull/9
+      else
+        id=w-3f9a1c2b7d4e ref=https://github.com/acme/app/pull/7
+      fi
+      printf '{"v":1,"session":"work-x","armed":true,"reason":"task","wait":{"id":"%s","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"checks","ref":"%s","checks":["build"],"met":"unknown"}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$id" "$sid" "$ref"
+      """
+    And a fake GitHub serves pull request acme/app#7 with its build job running
+    When I run "niwa wake on" at a terminal, typing the code it shows
+    Then the exit code is 0
+    Given no koto is on PATH from here on
+
+    # The build job is still running: nothing is sent, and the outside
+    # worker's pull request is logged unknown without a request.
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And the last wake run woke the outside worker 0 times
+    And the worker has no wake record
+    And the fake GitHub got at least one request under "/repos/acme/app/actions/runs"
+    And the wake log holds 1 "unknown" line for wait "w-0a1b2c3d4e5f" with reason "repo-outside-workspace"
+    When I run "niwa wake status" from the workspace root
+    Then the output contains "checks unknown (repo-outside-workspace) for wait w-0a1b2c3d4e5f"
+
+    # The build job finishes: one turn naming the pull request.
+    Given the fake GitHub's build job has finished
+    And the wake pass's forge stamp is removed
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 1 time
+    And the last wake run woke the outside worker 0 times
+    And the worker's transcript ends with the checks wake turn for wait "w-3f9a1c2b7d4e" on "acme/app#7"
+    And niwa sessions --json shows the worker's wake state "delivered" for wait "w-3f9a1c2b7d4e"
+    And the wake log holds 1 "delivered" line for wait "w-3f9a1c2b7d4e"
+    And the wake log holds 1 "unknown" line for wait "w-0a1b2c3d4e5f" with reason "repo-outside-workspace"
+    And the fake GitHub got 2 requests under "/repos/acme/app/pulls/7"
+    And the fake GitHub got 0 requests under "/repos/other/"
