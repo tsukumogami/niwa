@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
 )
@@ -296,6 +298,59 @@ func TestDiscard_PassMovesTheFilesAndRemovesTheUnit(t *testing.T) {
 	}
 	if strings.Contains(tty.shown.String(), "files the keep record named") {
 		t.Errorf("the clear's prompt names a part the entry lacks:\n%s", tty.shown.String())
+	}
+}
+
+// kept clear treats discarded/ like files/: --due leaves it until its own
+// due date, and a named clear before then needs a person's code, typed at a
+// prompt that lists the discarded files.
+func TestDiscard_KeptClearTreatsDiscardedLikeFiles(t *testing.T) {
+	f := newKeptClearFixture(t)
+	src := t.TempDir()
+	writeTestFile(t, filepath.Join(src, "keep.csv"), "k\n")
+	writeTestFile(t, filepath.Join(src, "released.log"), "gone\n")
+	moved := f.moved.Add(time.Minute)
+	dir, err := f.ks.Move(context.Background(), removal.KeptMove{Base: removal.Base{Instance: src}, Instance: "ws-2",
+		Files: []removal.KeepFile{{Path: "keep.csv", SHA256: keptSum("k\n")}}, Review: moved.Add(time.Hour),
+		Discarded: []string{"released.log"}, Now: moved, Window: 48 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := "ws-2/" + filepath.Base(dir)
+	there := func(part string) bool {
+		_, err := os.Lstat(filepath.Join(dir, part))
+		return err == nil
+	}
+
+	// files/ is due, discarded/ isn't.
+	keptClearNow = func() time.Time { return moved.Add(2 * time.Hour) }
+	out, err := f.clear(t, "--due")
+	if err != nil || !strings.Contains(out, "removed "+entry+"/files") || there("files") || !there("discarded") {
+		t.Fatalf("clear --due with discarded/ not due: %q %v", out, err)
+	}
+	withTerminal("wrong\n")
+	if _, err := f.clear(t, entry); keptRefusalWord(err) != clidoc.ReasonNotConfirmed || !there("discarded") {
+		t.Fatalf("wrong code: %v", err)
+	}
+	tty := withTerminal("abcd2345\n")
+	out, err = f.clear(t, entry)
+	if err != nil || !strings.Contains(out, "removed "+entry+"/discarded") || there("") {
+		t.Fatalf("confirmed clear: %q %v", out, err)
+	}
+	if shown := tty.shown.String(); !strings.Contains(shown, "discarded files, due") || !strings.Contains(shown, "released.log") {
+		t.Fatalf("the prompt didn't list the discarded file: %q", shown)
+	}
+
+	// Once due, --due takes discarded/ too, with nothing typed.
+	writeTestFile(t, filepath.Join(src, "released.log"), "gone\n")
+	dir, err = f.ks.Move(context.Background(), removal.KeptMove{Base: removal.Base{Instance: src}, Instance: "ws-2",
+		Discarded: []string{"released.log"}, Now: moved.Add(time.Minute), Window: 48 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptClearNow = func() time.Time { return moved.Add(49 * time.Hour) }
+	if out, err := f.clear(t, "--due"); err != nil || !strings.Contains(out, "ws-2/"+filepath.Base(dir)+"/discarded") || there("") {
+		t.Fatalf("clear --due with discarded/ due: %q %v", out, err)
 	}
 }
 
