@@ -136,6 +136,54 @@ func (c *classifier) gitConfigPairs(inv *gitInvocation, sc *scope, depth int, ar
 }
 
 // git reads a git command.
+// gitRm records the paths git rm deletes from the work tree. --cached
+// removes them from the index only, and -n (--dry-run) removes nothing.
+// git's option parser takes options among the paths up to --, and short
+// options in clusters (-rn). A path or option known only at run time, or a
+// pathspec file, is left out as rm's is (writer), and a probe counts it.
+func (c *classifier) gitRm(args []arg, sc *scope, via string) {
+	var paths []arg
+	unknown := false
+	options := true
+	for j := 0; j < len(args); j++ {
+		a := args[j]
+		switch {
+		case !options:
+			paths = append(paths, a)
+		case !a.literal:
+			unknown = true
+		case a.val == "--":
+			options = false
+		case a.val == "--cached", a.val == "--dry-run":
+			return
+		case strings.HasPrefix(a.val, "--pathspec-from-file"):
+			unknown = true
+			if !strings.Contains(a.val, "=") {
+				j++
+			}
+		case strings.HasPrefix(a.val, "--"):
+		case strings.HasPrefix(a.val, "-") && a.val != "-":
+			if strings.Contains(a.val[1:], "n") {
+				return
+			}
+		default:
+			paths = append(paths, a)
+		}
+	}
+	for _, p := range paths {
+		if p.literal {
+			c.addWrite(p.val, sc, via)
+		} else {
+			unknown = true
+		}
+	}
+	if unknown {
+		// As for rm "$f": a target known only at run time isn't recorded,
+		// but a probe counts it (opaqueWrite).
+		c.opaqueWrite = true
+	}
+}
+
 func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via string) {
 	inv := gitInvocation{cfg: map[string]arg{}, dir: c.copy(sc), cfgUnknown: sc.cfgUnknown}
 	c.gitConfigPairs(&inv, sc, depth, argvW)
@@ -246,6 +294,8 @@ func (c *classifier) git(rest []arg, argvW []string, sc *scope, depth int, via s
 	// file names, fetch's --upload-pack gets the repository and grep -O
 	// the matches: those walk with help off (shellTextArg).
 	switch name {
+	case "rm":
+		c.gitRm(args, dsc, via)
 	case "push":
 		c.gitPush(args, &inv, argvW, dsc, via)
 	case "tag":
