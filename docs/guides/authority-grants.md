@@ -1173,8 +1173,11 @@ act on its own workers, matched against what its dispatch already recorded:
    be that process's start: on macOS the time `ps -o lstart` prints, in UTC,
    to within a second; on Linux that time or the start field of
    `/proc/<pid>/stat`. A record with no `procStart`, or one an earlier
-   process left under a pid the system has since reused, places nobody. Its
-   `sessionId` is the candidate.
+   process left under a pid the system has since reused, places nobody. When
+   the field is missing or empty, the caller's evidence ends with "its Claude
+   Code session record has no procStart field", so the refusal from stop,
+   cleanup or retire, and the attribution dispatch records, say why the
+   session wasn't placed. Its `sessionId` is the candidate.
 3. Exactly one session mapping must hold that session id. It must have
    origin `dispatch`, a dispatch id and no caller key hash. The launch record
    of that dispatch must name the same session.

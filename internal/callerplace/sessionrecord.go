@@ -216,23 +216,62 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 	if !ok {
 		return a
 	}
-	if id := recordSession(root, claudeSessionsDir(), pid, start); id != "" {
+	id, err := recordSessionRead(root, claudeSessionsDir(), pid, start)
+	if id != "" {
 		return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: fmt.Sprintf("%s%d", EvidenceSessionRecordPrefix, pid)}
 	}
+	if errors.Is(err, errNoProcStart) {
+		a.Evidence = withNoProcStart(a.Evidence)
+	}
 	return a
+}
+
+// errNoProcStart is readSessionRecord's error for a record with no
+// procStart, or an empty one.
+var errNoProcStart = errors.New("the session record has no procStart field")
+
+// EvidenceNoProcStart is the note PlaceWithSessionRecord adds to an agent's
+// evidence when the caller's Claude Code session record has no procStart.
+// Such a record places nobody, so stop, cleanup, retire and the rest refuse
+// the caller as one niwa can't place; the note says why, which would
+// otherwise be silent if Claude Code stopped writing the field.
+const EvidenceNoProcStart = "its Claude Code session record has no procStart field"
+
+// withNoProcStart is evidence with EvidenceNoProcStart after it, cut so the
+// whole stays within attribution.MaxEvidenceBytes.
+func withNoProcStart(evidence string) string {
+	const sep = "; "
+	room := attribution.MaxEvidenceBytes - len(sep) - len(EvidenceNoProcStart)
+	if len(evidence) > room {
+		evidence = strings.ToValidUTF8(evidence[:room], "")
+	}
+	if evidence == "" {
+		return EvidenceNoProcStart
+	}
+	return evidence + sep + EvidenceNoProcStart
 }
 
 // recordSession is the session the record of process pid names, when that
 // is exactly one session niwa dispatch started under root with no caller key
 // and the launch record of its dispatch names the same session; "" otherwise.
 func recordSession(root, sessionsDir string, pid int, start uint64) string {
+	sid, _ := recordSessionRead(root, sessionsDir, pid, start)
+	return sid
+}
+
+// recordSessionRead is recordSession with the error reading the record
+// gave, when it gave one.
+func recordSessionRead(root, sessionsDir string, pid int, start uint64) (string, error) {
 	sid, err := readSessionRecord(sessionsDir, pid, start)
-	if err != nil || !workspace.ValidSessionID(sid) {
-		return ""
+	if err != nil {
+		return "", err
+	}
+	if !workspace.ValidSessionID(sid) {
+		return "", nil
 	}
 	mappings, err := workspace.ListSessionMappings(root)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	var found *workspace.SessionMapping
 	for i, m := range mappings {
@@ -240,7 +279,7 @@ func recordSession(root, sessionsDir string, pid int, start uint64) string {
 			continue
 		}
 		if m.CallerKeySHA256 != "" || found != nil {
-			return ""
+			return "", nil
 		}
 		if m.Origin != workspace.MappingOriginDispatch || m.DispatchID == "" {
 			continue
@@ -248,13 +287,13 @@ func recordSession(root, sessionsDir string, pid int, start uint64) string {
 		found = &mappings[i]
 	}
 	if found == nil {
-		return ""
+		return "", nil
 	}
 	rec, err := workspace.ReadLaunchRecordChecked(root, found.DispatchID)
 	if err != nil || rec.SessionID != sid {
-		return ""
+		return "", nil
 	}
-	return sid
+	return sid, nil
 }
 
 // sessionRecordFields are the fields of the session record this reader
@@ -332,6 +371,9 @@ func readSessionRecord(sessionsDir string, pid int, start uint64) (string, error
 		}
 	}
 	var procStart string
+	if len(r.ProcStart) == 0 || string(r.ProcStart) == "null" || string(r.ProcStart) == `""` {
+		return "", fmt.Errorf("%s: %w", path, errNoProcStart)
+	}
 	if json.Unmarshal(r.ProcStart, &procStart) != nil || !procStartMatches(procStart, start) {
 		return "", fmt.Errorf("%s names no start or another process's start", path)
 	}
