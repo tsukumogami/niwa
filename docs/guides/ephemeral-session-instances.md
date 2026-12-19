@@ -1064,6 +1064,33 @@ part way leaves a half-removed instance a later pass or `niwa destroy`
 finishes ([half-made and half-removed
 instances](half-made-and-half-removed.md)).
 
+**Work in a job directory.** `niwa destroy` and `niwa cleanup` ask Claude
+Code to remove a session, and Claude Code deletes the session's job directory
+with it. So before they remove anything, both judge the job directory of every
+session they will pass to `claude rm`, by the rule the reap judges a unit by
+and with the workspace's own `job_scratch` setting: a job directory that holds
+only scratch, or doesn't exist, keeps nothing, and one that holds work or can't
+be read keeps the session, its job directory, the instance and its records. The
+refusal names the session and the directory. Push the work or copy it out, then
+run the command again. `niwa destroy --force` and `niwa cleanup
+--discard-unpushed` remove it anyway, and list that work in their output, their
+`--json` document and the removal record. `niwa destroy --keep-session` leaves
+the session and its job directory alone, so it doesn't judge the directory.
+
+Three cases keep everything without any unpushed work:
+
+- A linked worktree whose clone is in another of the directories being removed
+  (a worktree in one session's job directory of a clone in the instance, say).
+  With several sessions, each further job directory is judged alone, so niwa
+  can't read that pair together. Remove the worktree with `git worktree remove`
+  first.
+- A file the instance's keep record names with a `job:` path. These two
+  commands save no copy of a named file. Copy it somewhere else, then use the
+  flag above.
+- For `niwa destroy`, a session, a mapping or a listing that changed between
+  the judgment and the first removal. `--force` doesn't skip this one. Run the
+  command again.
+
 **A symbolic link in a job directory.** Claude Code deletes a job directory
 by its own means, which niwa can't see, so niwa can't tell whether that
 delete follows a link. The job-directory check therefore passes a link

@@ -137,7 +137,24 @@ func (r *handRefusal) headline() string {
 	if r.unlisted {
 		return fmt.Sprintf("directory %s has no instance record and holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
 	}
+	if r.heldInJobDirsOnly() {
+		return fmt.Sprintf("the job directory of a session of instance %s holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
+	}
 	return fmt.Sprintf("instance %s holds work that isn't safe to lose; %s", removal.ScrubEvidence(r.name, 80), undone)
+}
+
+// heldInJobDirsOnly reports whether every held item is in a job directory.
+func (r *handRefusal) heldInJobDirsOnly() bool {
+	held, _ := r.scan.Split()
+	if held.HasLoss() || len(r.heldWorktrees()) > 0 {
+		return false
+	}
+	for _, c := range r.heldChecks() {
+		if !jobPaths(c.Paths) {
+			return false
+		}
+	}
+	return r.hasHeld()
 }
 
 // empty reports whether nothing keeps the instance: the scan found nothing
@@ -309,6 +326,10 @@ func (r *handRefusal) nextSteps() []string {
 		out = append(out, step)
 	}
 	for _, c := range r.heldChecks() {
+		if jobPaths(c.Paths) {
+			add("job:" + string(c.Name))
+			continue
+		}
 		add("check:" + string(c.Name))
 	}
 	heldScan, _ := r.scan.Split()
@@ -339,8 +360,13 @@ const (
 )
 
 // handNextSteps is the next step for each kind of item, keyed by "check:"
-// and the check's name or "loss:" and the scan's loss kind.
+// and the check's name, "job:" and the check's name when the item is in a
+// session's job directory, or "loss:" and the scan's loss kind.
 var handNextSteps = map[string]string{
+	"job:" + string(removal.CheckRepository): "work in a repository in a session's job directory, which goes with the session: push it, or copy it out and delete the repository",
+	"job:" + string(removal.CheckOutside):    "files in a session's job directory, which goes with the session: copy them out, then delete them",
+	"job:" + string(removal.CheckNamedFiles): "files the keep record names in a session's job directory: copy them somewhere else first, since this removal deletes them and saves no copy",
+
 	"check:" + string(removal.CheckHold):       "a hold marker: remove .niwa/dispatch-retain once the instance is no longer needed",
 	"check:" + string(removal.CheckRecords):    "unreadable records: make the instance's .niwa directory readable, then run destroy again",
 	"check:" + string(removal.CheckRepository): "work in a repository (a tag, a branch, an ignored file, an index flag): push it, or for a branch a merged pull request holds, run `niwa release add`; copy out a file and delete it",
@@ -578,12 +604,11 @@ func (e *handRefusalError) RefusalRecords() []clidoc.RecordOutcome { return nil 
 // heads, the workspace's [session.removal] settings and the environment git
 // runs in, with an unreadable configuration kept as a keep (ConfigError).
 // created is the instance's creation time when it could be read; releases
-// are the ones loaded under it.
-func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string) removal.Verdict {
-	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
-	policy := removalPolicy(cfg, env)
-	policy.ConfigError = cfgErr
-	policy.Now = time.Now()
+// are the ones loaded under it. jobs is the job directory of every session
+// the command will pass to claude rm, which deletes it: each is judged too
+// (judgeWithJobDirs).
+func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceDir string, created time.Time, releases release.Set, judged []string, jobs []doomedJobDir) removal.Verdict {
+	policy := handPolicy(workspaceRoot, env)
 	policy.JudgedWorktrees = judged
 
 	unit := removal.Unit{
@@ -597,7 +622,17 @@ func handVerdict(ctx context.Context, env *removal.Env, workspaceRoot, instanceD
 
 	ctx, cancel := context.WithTimeout(ctx, passDeadline)
 	defer cancel()
-	return withStagedRemains(removal.EvaluateHand(ctx, unit, policy), instanceDir)
+	return withStagedRemains(judgeWithJobDirs(ctx, unit, policy, jobs), instanceDir)
+}
+
+// handPolicy is the rule's policy for a hand removal in the workspace at
+// workspaceRoot: reap's, with an unreadable configuration kept as a keep.
+func handPolicy(workspaceRoot string, env *removal.Env) removal.Policy {
+	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
+	policy := removalPolicy(cfg, env)
+	policy.ConfigError = cfgErr
+	policy.Now = time.Now()
+	return policy
 }
 
 // handReleased is every item a release let go for a hand removal, each once:

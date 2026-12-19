@@ -317,8 +317,8 @@ func TestDestroyPreflight_NothingNeedsItBehavesAsBefore(t *testing.T) {
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Error("a shell started for the gate with nothing declared")
 	}
-	if strings.Join(fake.removed, ",") != "11111111" || fake.listCalls != 1 {
-		t.Errorf("removed %v after %d listings, want the finished session removed after one", fake.removed, fake.listCalls)
+	if strings.Join(fake.removed, ",") != "11111111" || fake.listCalls != 2 {
+		t.Errorf("removed %v after %d listings, want the finished session removed after two: the preflight's and the one right before the first removal", fake.removed, fake.listCalls)
 	}
 }
 
