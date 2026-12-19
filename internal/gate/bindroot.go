@@ -240,8 +240,10 @@ func bindRootSpliced(text string) bool {
 // time counts the same: a process substitution or a script file the line
 // writes (sh <(printf ...), printf ... > f; sh f), and text eval runs, so
 // they are denied here rather than falling to the unresolved rule, which
-// only asks a session no dispatch started. The cost: a line that runs
-// such text naming authority is denied too. A split of the word authority
+// only asks a session no dispatch started. A command word a substitution or
+// a variable makes ($(printf ...), backticks, x=$(...); $x) counts too. The
+// cost: a line that runs such text naming authority is denied too, and so
+// is any line naming authority whose command word is a variable. A split of the word authority
 // itself isn't seen here; it falls to the unresolved rule, with the bind
 // command's own placement check behind it. A parallel line whose options
 // can't be read (a PARALLEL value the line sets, a profile, an option
@@ -263,8 +265,15 @@ func bindRootUnreadText(in Input) bool {
 		if op.Resolved() {
 			continue
 		}
+		// An operation that could only be a script run is a script entry
+		// point the policy already names; the script's own words aren't
+		// shell text the line makes.
+		if len(op.CouldBe) == 1 && op.CouldBe[0] == shellops.Script {
+			continue
+		}
 		switch op.Reason {
-		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonParallelOption:
+		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink,
+			shellops.ReasonNonLiteralWord, shellops.ReasonParallelOption:
 			return true
 		}
 	}
