@@ -64,9 +64,10 @@ const (
 	// rather than being one. No role lifts it, so the reason is all a
 	// session gets: it names the narrower target to use.
 	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no role lifts that; name the repository directory instead of . or a directory above it"
-	// reasonGateWriteSharesLine is for a write a role could lift as a call
-	// of its own, but not on this line.
-	reasonGateWriteSharesLine = "gate-write: a role lifts only a Bash call that is one simple command, after literal cd or mkdir -p, with its targets spelled out; a copy needs options first, one destination last, no -R or -a for a glob or several files, -- before a glob; make one write per Bash call, or use the Write or Edit tool"
+	// reasonGateWriteStopped follows what stopped a role's lift of a write
+	// it could lift another way. With "gate-write: " and the longest stop it
+	// must fit MaxReason.
+	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, options first, targets in the role's entries"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"

@@ -38,7 +38,7 @@ func gateWrites(cmd, dir string, env PathEnv) []shellops.Operation {
 	ws := append(append([]shellops.WriteTarget{}, r.Writes...), GlobWrites(r.Commands)...)
 	e := env
 	e.Cwd = dir
-	return ResolveWrites(ws, func() bool { return shellops.OneWrite(cmd, r) }, e)
+	return ResolveWrites(ws, func() ([]shellops.LiftTarget, string) { return shellops.LiftLine(cmd, r) }, e)
 }
 
 // TestProtectedPathWrites: AC 10. A write to the gate shim or the

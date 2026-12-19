@@ -523,8 +523,8 @@ func opItem(op *shellops.Operation, p Policy, instance string) *item {
 			it.why = reasonGateWriteSpace
 		case op.Encloses:
 			it.why = reasonGateWriteEncloses
-		case op.SharesLine:
-			it.why = reasonGateWriteSharesLine
+		case op.LiftStop != "":
+			it.why = "gate-write: " + op.LiftStop + reasonGateWriteStopped
 		case len(op.LiftPaths) > 0:
 			// Protected only by a repository's .niwa directory: a held
 			// role's writes entry naming it lets it through.
