@@ -18,7 +18,8 @@ const liveKotoBinEnv = "NIWA_LIVE_KOTO_BIN"
 // TestLiveKotoDispatcherCorrection runs the start hook's correction against
 // a real koto in a scratch KOTO_HOME: a worker whose anchor names the wrong
 // dispatcher is corrected to the one its launch record names, koto reports
-// the recorded dispatcher afterwards, and a second run writes nothing.
+// the recorded dispatcher afterwards, and a second run writes nothing. An
+// adoption or a correction by hand made after that is left alone.
 //
 // Run it with NIWA_LIVE_KOTO_BIN=<path to koto> go test ./internal/cli -run
 // TestLiveKotoDispatcherCorrection.
@@ -70,8 +71,10 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 	const (
 		dispatcherSID = "11111111-2222-4333-8444-555555555555"
 		wrongSID      = "99999999-8888-4777-8666-555555555555"
+		otherSID      = "77777777-8888-4777-8666-555555555555"
 	)
 	open(dispatcherSID)
+	open(otherSID)
 	open(wrongSID)
 	open(kotoTestSessionID, "--dispatched-by", "anchor-"+wrongSID)
 	worker := "anchor-" + kotoTestSessionID
@@ -97,5 +100,16 @@ func TestLiveKotoDispatcherCorrection(t *testing.T) {
 	}
 	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" {
 		t.Errorf("a second run wrote or reported something: %q", notice)
+	}
+
+	// A dispatcher koto changed since stands: here an adoption, then a
+	// correction by hand to a dispatcher the launch record doesn't name.
+	koto("session", "link", worker, "--adopted-by", "anchor-"+wrongSID)
+	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+wrongSID {
+		t.Errorf("after an adoption: notice %q, koto reports %+v; want the adopter kept", notice, origin(worker))
+	}
+	koto("session", "anchor", "correct", "--anchor", worker, "--old", "anchor-"+wrongSID, "--new", "anchor-"+otherSID)
+	if notice := correctKotoDispatcher(ctx, root, kotoTestSessionID, dir); notice != "" || origin(worker).Dispatcher != "anchor-"+otherSID {
+		t.Errorf("after a correction by hand: notice %q, koto reports %+v; want that dispatcher kept", notice, origin(worker))
 	}
 }
