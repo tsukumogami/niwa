@@ -60,8 +60,8 @@ adds one behaviour on that path:
   on purpose, the eight-way bound);
 - the running hold and the lost-wake alert;
 - the process-lifetime probe;
-- review sessions;
-- dialog clearing behind the arm.
+- dialog clearing behind the arm;
+- review sessions.
 
 Step 2 doesn't depend on step 1 and may land first. It's the step koto's
 release waits on, so landing it early keeps koto#1031 unblocked.
@@ -809,10 +809,159 @@ nothing. The guide's results table matches the printed lines.
 **Files**: `test/live/lifetime_live_test.go` (new),
 `docs/guides/session-watcher.md`
 
-### Step 9: a niwa watch review whose wait is met gets its follow-up turn
+### Step 9: a live session waiting on a settled need's question dialog is cleared and woken on an armed host
+
+**Goal**: A dispatched worker that asked a blocking need with
+`AskUserQuestion` keeps showing that dialog after the need is settled
+elsewhere, so it waits on a person who has already answered. On a host where
+both the wake switch and the observer's acting side (`niwa observe arm`) are
+on, the pass clears such a dialog: it stops the session through retask's
+stop, which closes the standing call as interrupted, and wakes it with the
+turn that says the need was settled. It leaves every other live session
+alone. Whether a stop still closes the call without the question being asked
+again is Claude Code behaviour nothing documents, so a probe in a local VM
+checks it first, on the pinned version. Dialog clearing ships only once that
+probe passes. A failed probe takes the clearing out, and the rest of the wake
+pass is unchanged.
+
+The probe can't run until a person runs it in a VM. A dispatched agent can't
+build one (niwa#1306), so like step 8 this step's pull request stays a draft
+until the owner has run the probe and its results are in the guide.
+
+**Acceptance Criteria**:
+
+- [ ] The clearing path. A session the listing shows live and waiting on a
+  question dialog is accepted for kind `wake` only when all of these hold,
+  read in PreStop under the instance lock and again in PreDeliver, before the
+  claim:
+  - the wake switch is on and `niwa observe arm`'s marker reads armed under
+    its strict read;
+  - every open question-tool call is an `AskUserQuestion` whose input carries
+    a `[need <identity>]` tag, and the workspace's `needs` read marks each
+    tagged need blocking;
+  - a fresh `waits` read shows a `need` item naming each of those needs as
+    met;
+  - no PermissionRequest hook in the session's `plugin_dirs` owns its
+    dialogs, read the way the observer reads it;
+  - the wait holds no unmet `task` item.
+
+  Then the wake stops the session through retask's stop and delivers the
+  same turn a stopped session gets. A permission prompt, `ExitPlanMode`, an
+  untagged dialog, a non-blocking need's dialog and an unsettled need are
+  never cleared. Any read that fails or disagrees reads as can't tell and
+  stops nothing.
+- [ ] Two new hold reasons join the closed set in `internal/clidoc/wake.go`
+  and `program-results.md`. `not-armed` is a live waiting session whose
+  dialog meets every other condition, on a host that isn't armed. `own-task`
+  is one whose wait also holds an unmet `task` item, since the stop would end
+  the background task it names. Both name the wait and its met items, send
+  nothing, and are released on a later pass once the condition goes. Every
+  other live waiting session is refused as today and holds nothing. The
+  guide's paragraph on a live session says which live session the wake now
+  stops, and on what host.
+- [ ] The dialog-clear probe, `TestDialogClearOnArmedHost` in
+  `internal/cli/dialogclear_live_test.go`, under the `live` build tag beside
+  the lifetime probe. It refuses, starting nothing, unless
+  `NIWA_LIVE_DISPOSABLE=1` is set, while `claude agents --json --all` lists
+  any session, on a Claude Code older than `retaskMinClaudeVersion`, or
+  unless the wake switch reads on and the arm reads armed. Turning both on is
+  the person's step in the VM, done before the probe, and the probe never
+  runs `niwa wake on` or `niwa observe arm` itself.
+- [ ] What it plants. The probe builds niwa from the checkout and makes a
+  workspace in its scratch directory from local bare repositories: one
+  config repository and one small code repository, with
+  `[claude] trust_instances = true` so each instance is trusted. Its
+  `[session.answers.waits]` and `[session.answers.needs]` commands are
+  stand-in scripts the probe writes. They print the documents
+  `readWaits` and the needs read accept, from per-session files the probe
+  controls, so the VM needs no koto. It dispatches six workers with
+  `niwa dispatch`, each with a fixed prompt that ends its turn on one
+  `AskUserQuestion`:
+  - `cleared`: the question carries the tag of a blocking need. Its prompt
+    also says that once told the need is settled, it reads the answer from a
+    file in its instance, writes it to a result file, and ends its turn;
+  - `untagged`: a question with no tag, its wait met;
+  - `non-blocking`: a tagged need the needs read marks non-blocking, its
+    wait met;
+  - `unsettled`: a tagged blocking need whose wait stays unmet;
+  - `hook-owned`: dispatched with `--environment` naming a plugin directory
+    the probe writes, whose one hook is a PermissionRequest hook that
+    writes a marker file and returns no decision;
+  - `own-task`: before asking, it starts a background shell that touches a
+    heartbeat file every 5 seconds, and its wait holds an unmet `task` item
+    for that task beside the met need item.
+
+  Once every worker stands on its dialog, the probe settles the needs: it
+  flips the stand-in files so the wait's need items read met and the
+  answer files hold an answer. Then it runs `niwa wake run` at once and
+  again every 120 seconds, three times at most.
+- [ ] What passes. The probe passes only if every one of these holds:
+  - within 180 seconds of the settle, `cleared`'s `AskUserQuestion` call is
+    closed as interrupted, and exactly one wake turn arrives;
+  - after that turn, `cleared` makes no new question-tool call, and its
+    result file holds the answer the probe planted;
+  - `cleared`'s session-state ledger gains exactly one entry, of kind
+    `retask`, the kind shirabe's question guard reads;
+  - `cleared`'s wake record reads `delivered` for the wait;
+  - `untagged`, `non-blocking`, `unsettled` and `hook-owned` are still live
+    and still on the same dialog, with no wake turn and no new ledger entry,
+    and `niwa wake run` reports each as not woken, with its reason;
+  - `own-task` is still on its dialog, held `own-task`, and its heartbeat
+    file is still advancing at the end.
+
+  It prints one line per worker with its outcome, the wake record's state
+  and reason, and the class read at the end. It records no transcript text,
+  prompt or answer beyond the outcome. A run where any worker didn't reach
+  its dialog, or where the listing, a transcript or a wake record couldn't
+  be read, fails as not observed, which is not a failed probe.
+- [ ] A second test in the same file, `TestPermissionRequestForAskUserQuestion`,
+  only records. It dispatches one worker whose plugin directory installs a
+  PermissionRequest hook that writes a marker, has it ask one
+  `AskUserQuestion`, and prints whether the hook fired. It never fails on
+  what it saw. Whether the dialog stays answerable while a hook holds it is
+  left to the person, who attaches with the command it prints and says so in
+  the guide's table. That result feeds the later decision on clearing in
+  place on hosts that aren't armed. Nothing in this step acts on it.
+- [ ] Both tests clean up every worker they started (`niwa destroy` on each
+  instance, then `claude stop` and `claude rm` on any session still listed)
+  and the scratch workspace, on success, on failure and on interrupt.
+- [ ] It reuses the step 8 VM unchanged except for one argument. The VM
+  script takes an optional test name after its port arguments, defaulting to
+  the lifetime probe, and prints the probe command for that test. The owner
+  runs it once with this step's branch and `TestDialogClearOnArmedHost`. The
+  steps after it are the same as step 8's: ssh in, log Claude Code in, then
+  `niwa wake on` and `niwa observe arm` in the VM, then the probe. The
+  script copies nothing from the host into the guest, and stays outside the
+  repository until niwa#1306 settles how a live test's VM is built.
+- [ ] A new subsection under "Waking a session whose wait came true" in
+  `docs/guides/session-watcher.md` says which dialog the wake clears and on
+  which host, why the probe runs only in a local VM, how to run it, and its
+  results table with the Claude Code version, plus the PermissionRequest
+  record. It names the version bump as the time to run it again, since
+  clearing rests on the stop closing the call.
+- [ ] A probe that fails on the pinned version is reported to the plan's
+  owner with its output. The clearing path then stays out of the release:
+  its code ships only behind a passing result, and the live waiting session
+  stays refused as today.
+
+**Check**: In the step 8 VM, on the Claude Code version the guide names and
+with the switch on and the host armed, run `NIWA_LIVE_DISPOSABLE=1 go test
+-tags live -count=1 -timeout 40m -run TestDialogClearOnArmedHost -v
+./internal/cli/` from the trusted scratch parent. It prints a line for each
+of the six workers, `cleared` delivered and the other five left with their
+reasons, and passes, and `claude agents --json --all` lists none of them
+afterwards. With the host disarmed, the same command refuses and starts
+nothing. On the host without `NIWA_LIVE_DISPOSABLE` it refuses and starts
+nothing. The guide's results table matches the printed lines.
+
+**Dependencies**: Step 8
+
+**Files**: `internal/cli/wake_hooks.go`, `internal/cli/wake.go`,
+`internal/cli/retask.go`, `internal/cli/retask_deliver.go`,
+`internal/clidoc/wake.go`, `internal/cli/dialogclear_live_test.go` (new),
+unit and functional tests for the clearing path,
+`docs/guides/session-watcher.md`, `docs/guides/program-results.md`
+
+### Step 10: a niwa watch review whose wait is met gets its follow-up turn
 
 Blocked until the review guard's allow list and the `review-followup` caller kind are on main: the wake runs watch's checks for the review, refuses `head-moved`, and delivers through the review path, replacing the `review-path-missing` hold.
-
-### Step 10: a live session waiting on a settled need's question dialog is cleared and woken on an armed host
-
-Blocked on its own VM probe of the dialog clear passing, after step 8: on a host where `niwa observe arm` is on, the wake stops a live waiting session through retask's stop and delivers its turn, and leaves every other live session alone.
