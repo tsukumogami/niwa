@@ -602,6 +602,11 @@ type scope struct {
 	// HOME. walkCall clears it once they are applied, so a write by what the
 	// command then runs (eval text) reaches the line.
 	prefixEnv bool
+	// parallelSet: the line wrote a PARALLEL or PARALLEL_ variable, which
+	// GNU parallel may read whether the write exported it or not (an
+	// inherited exported name stays exported). Set up the chain like
+	// ghMoved.
+	parallelSet bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -677,6 +682,17 @@ func (s *scope) noteWrite(name string) {
 			}
 		}
 	}
+	if s != nil && (name == "" || parallelVar(name)) {
+		for p := s; p != nil; p = p.up {
+			p.parallelSet = true
+		}
+	}
+}
+
+// parallelVar reports whether name is one GNU parallel reads from its
+// environment by its prefix: PARALLEL itself and every PARALLEL_ name.
+func parallelVar(name string) bool {
+	return name == "PARALLEL" || strings.HasPrefix(name, "PARALLEL_")
 }
 
 // noteEnvSource records a sourced file that only sets the environment
@@ -854,6 +870,7 @@ func (s *scope) clone() *scope {
 		stackBroken:  s.stackBroken,
 		stackWritten: s.stackWritten,
 		posFrom:      s.posFrom,
+		parallelSet:  s.parallelSet,
 		up:           s,
 	}
 	for k := range s.exported {

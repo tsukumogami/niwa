@@ -38,7 +38,7 @@ func throughParallel(in Input) bool {
 		}
 	}
 	for _, op := range in.Operations {
-		if !op.Resolved() && op.Reason == shellops.ReasonParallelOption {
+		if !op.Resolved() && shellops.ParallelReason(op.Reason) {
 			return true
 		}
 	}
@@ -278,10 +278,11 @@ func bindRootUnreadText(in Input) bool {
 		if len(op.CouldBe) == 1 && op.CouldBe[0] == shellops.Script && !authorityElsewhere(in.Commands, op.Argv) {
 			continue
 		}
-		switch op.Reason {
-		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonParallelOption:
+		switch {
+		case op.Reason == shellops.ReasonNonLiteralText, op.Reason == shellops.ReasonRunTime,
+			op.Reason == shellops.ReasonEvalSink, shellops.ParallelReason(op.Reason):
 			return true
-		case shellops.ReasonNonLiteralWord:
+		case op.Reason == shellops.ReasonNonLiteralWord:
 			if authorityAsWord(in.Commands, op.Argv) {
 				return true
 			}
