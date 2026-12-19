@@ -405,6 +405,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
+	named := s.namedFile(u)
 	discarded := map[string]bool{}
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
@@ -501,6 +502,11 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			}
 			s.classes.add(slash, ClassUnique, "")
 			return nil
+		case inNiwa && top == keepName && !isDir && d.Type().IsRegular() && s.keepNamesFiles(u):
+			// A keep record that names files goes into the kept set with
+			// them, rewritten, when the reap moves them.
+			s.classes.add(slash, ClassKept, "")
+			return nil
 		case inNiwa:
 			name, _, _ := strings.Cut(top, "/")
 			class := ClassUnique
@@ -560,6 +566,10 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			return nil
 		}
 		switch {
+		case named(slash) && d.Type().IsRegular():
+			// A file the keep record names: the named-files check judges
+			// it, and the reap moves it into the kept set.
+			s.classes.add(slash, ClassKept, "")
 		case discarded[slash] && d.Type().IsRegular():
 			// A file the person asked to discard by name. A link at the
 			// path is not d.Type().IsRegular() and falls through.
@@ -646,6 +656,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	case briefPossible(s):
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
 	}
+	named := s.namedFile(u)
 	var unique, unreadable []string
 	walkErr := filepath.WalkDir(u.JobDir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -692,6 +703,8 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			return nil
 		}
 		switch {
+		case named(name) && d.Type().IsRegular():
+			s.classes.add(name, ClassKept, "")
 		case !strings.Contains(slash, "/") && jobGenerated[slash]:
 			s.classes.add(name, ClassGenerated, "")
 		case matchAny(pats, slash, false):
