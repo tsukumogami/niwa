@@ -193,8 +193,8 @@ func TestRoleWritesCopyFormsNotNamed(t *testing.T) {
 		"cp -t {H/,s2/} a.sh",
 		// Something follows the destination.
 		"cp s1/ s2/ H/ \"$D\"",
-		"cp a.sh H/ -R",
-		"cp s1/ s2/ H/ -R",
+		"cp a.sh H/ --recursive",
+		"cp s1/ s2/ H/ --recursive",
 		"mv a.sh H/ -v",
 		"rsync s1/ H/ -a",
 		"cp a.sh -f H/",
@@ -226,8 +226,8 @@ func TestRoleWritesCopyFormsNotNamed(t *testing.T) {
 		"cp -t H/ a.sh \"$D\"",
 		"cp --target-directory=H/ *.sh a.txt",
 		// Directories install makes.
-		"install -d H/n \"$D\"",
-		"install -d H/n {a,b}",
+		"install -d \"$D\" H/n",
+		"install -d {a,b} H/n",
 		// A brace expansion in a redirect.
 		"cp a.sh H/ < {a,b}",
 	}, func(cmd string) {
@@ -246,7 +246,7 @@ func TestRoleWritesCopyFormsNotNamed(t *testing.T) {
 	})
 	// The refusal of a glob that can match an option names the fix.
 	inHooks([]string{"cp *.sh a.txt H/"}, func(cmd string) {
-		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "put -- before")
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "-- before a glob")
 	})
 }
 

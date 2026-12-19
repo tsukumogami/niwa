@@ -46,6 +46,10 @@ const (
 	// ReasonParallelConfig marks a gate-write whose target is protected
 	// only as GNU parallel's configuration, so its reason says that.
 	ReasonParallelConfig = "parallel-config"
+	// ReasonPathSpace marks an edit tool's gate-write whose path has space
+	// around it that a role could lift without it, so its reason says to
+	// remove the space.
+	ReasonPathSpace = "path-space"
 )
 
 // Fixed reasons.
@@ -62,7 +66,10 @@ const (
 	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no role lifts that; name the repository directory instead of . or a directory above it"
 	// reasonGateWriteSharesLine is for a write a role could lift as a call
 	// of its own, but not on this line.
-	reasonGateWriteSharesLine = "gate-write: a role lifts a write only where the whole Bash call is one simple command, after nothing but literal cd and mkdir -p joined by &&, and a copy of several files only where none can be a link; make one write per Bash call, or use the Write or Edit tool"
+	reasonGateWriteSharesLine = "gate-write: a role lifts only a Bash call that is one simple command, after literal cd or mkdir -p, with its targets spelled out; a copy needs options first, one destination last, no -R or -a for a glob or several files, -- before a glob; make one write per Bash call, or use the Write or Edit tool"
+	// reasonGateWriteSpace is for an edit tool's path with space around it
+	// that a role could lift without it.
+	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"
 	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
 	// entry could lift: one protected only by a .niwa directory in a
 	// repository's checkout or its niwa worktree.
