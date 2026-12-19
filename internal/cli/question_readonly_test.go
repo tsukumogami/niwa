@@ -132,8 +132,14 @@ func borrowObjects(t *testing.T, repo, mirror string) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, alt, filepath.Join(mirror, "objects")+"\n")
-	// Drop the repository's own copies, so the alternate is the only place
-	// the objects are.
+	dropOwnObjects(t, repo)
+	gitRunForCLITest(t, repo, "fsck", "--connectivity-only")
+}
+
+// dropOwnObjects deletes the repository's own objects, so what it borrows is
+// the only place they are.
+func dropOwnObjects(t *testing.T, repo string) {
+	t.Helper()
 	objects := filepath.Join(repo, ".git", "objects")
 	entries, err := os.ReadDir(objects)
 	if err != nil {
@@ -146,7 +152,50 @@ func borrowObjects(t *testing.T, repo, mirror string) {
 			}
 		}
 	}
-	gitRunForCLITest(t, repo, "fsck", "--connectivity-only")
+}
+
+// chainObjects makes repo borrow through a chain of n stores: store 1 inside
+// the instance, the rest outside it, each listing the next as its alternate
+// (store 1 also lists a file that is no directory, which git skips). The
+// repository's objects sit in store holdAt only. Git follows seven levels
+// below the repository at most, counted from 1, so a store at 7 is ignored.
+// It returns the directory of the last store, outside the instance.
+func chainObjects(t *testing.T, instanceDir, repo string, n, holdAt int) string {
+	t.Helper()
+	outside := canonicalTempDir(t)
+	stores := make([]string, n+1)
+	for k := 1; k <= n; k++ {
+		dir := filepath.Join(outside, fmt.Sprintf("store-%d.git", k))
+		if k == 1 {
+			dir = filepath.Join(instanceDir, "chain-1.git")
+		}
+		if k == holdAt {
+			gitRunForCLITest(t, filepath.Dir(dir), "clone", "-q", "--mirror", repo, dir)
+		} else {
+			gitRunForCLITest(t, filepath.Dir(dir), "init", "-q", "--bare", dir)
+		}
+		stores[k] = dir
+	}
+	for k := 1; k < n; k++ {
+		alt := filepath.Join(stores[k], "objects", "info", "alternates")
+		if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		line := filepath.Join(stores[k+1], "objects") + "\n"
+		if k == 1 {
+			notDir := filepath.Join(outside, "a-file")
+			writeTestFile(t, notDir, "not a directory\n")
+			line = notDir + "\n" + line
+		}
+		writeTestFile(t, alt, line)
+	}
+	alt := filepath.Join(repo, ".git", "objects", "info", "alternates")
+	if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, alt, filepath.Join(stores[1], "objects")+"\n")
+	dropOwnObjects(t, repo)
+	return stores[n]
 }
 
 // A repository that borrows objects, as niwa's reference clones do, is
@@ -177,6 +226,21 @@ func TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing(t *testing.T)
 			return ""
 		})
 	})
+	// An inside store chained to stores outside the instance. With the
+	// objects at the last of five, git follows the whole chain. With seven
+	// stores and the objects at the seventh, git ignores that store, and the
+	// copy must not follow it either, which it would if it borrowed the
+	// outside stores and let git count the chain again from the copy.
+	t.Run("a chain git follows to its end", func(t *testing.T) {
+		questionParity(t, true, func(t *testing.T, instanceDir, repo string) string {
+			return chainObjects(t, instanceDir, repo, 5, 5)
+		})
+	})
+	t.Run("a chain of seven, the seventh store ignored", func(t *testing.T) {
+		questionParityWith(t, true, false, func(t *testing.T, instanceDir, repo string) string {
+			return chainObjects(t, instanceDir, repo, 7, 7)
+		})
+	})
 	t.Run("inside the instance", func(t *testing.T) {
 		questionParity(t, true, func(t *testing.T, instanceDir, repo string) string {
 			borrowObjects(t, repo, filepath.Join(instanceDir, "refs-mirror.git"))
@@ -200,6 +264,13 @@ func worktreeFindingsOf(res destroyScanResult) []string {
 }
 
 func questionParity(t *testing.T, squash bool, borrow func(t *testing.T, instanceDir, repo string) (watched string)) {
+	questionParityWith(t, squash, true, borrow)
+}
+
+// questionParityWith is questionParity; destroyWrites false is for a fixture
+// whose objects git can't see, where destroy's scan reads nothing it could
+// write to.
+func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t *testing.T, instanceDir, repo string) (watched string)) {
 	srv, _ := forkForgeServer(t)
 	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
 	instanceDir, repo, other := forkFixture(t)
@@ -244,7 +315,7 @@ func questionParity(t *testing.T, squash bool, borrow func(t *testing.T, instanc
 	beforeDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
 	want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
 	afterDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
-	if reflect.DeepEqual(beforeDestroy, afterDestroy) {
+	if destroyWrites && reflect.DeepEqual(beforeDestroy, afterDestroy) {
 		t.Errorf("destroy's own scan wrote nothing here, so the fixture proves nothing about the question")
 	}
 
