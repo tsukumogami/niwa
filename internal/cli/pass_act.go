@@ -490,12 +490,17 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		// for it.
 		unit.Helpers = a.unitHelpers(t.InstancePath)
 	}
+	dirs := a.placeJobDirs(t, &unit)
+	if !a.verdictOnly && dirs.own.dir != "" {
+		dirs.ownBefore = judgeJobDir(a.ctx, unit, a.policy, dirs.own).Checks
+	}
 	var verdict removal.Verdict
 	if a.verdictOnly {
 		verdict = a.askQuestion(t, unit)
 	} else {
 		verdict = evaluateFunc(a.ctx, unit, a.unitPolicy(t.InstancePath))
 	}
+	verdict = a.withJobDirs(verdict, unit, dirs)
 	if a.verdictOnly {
 		// A verdict-only pass runs no prelude and removes nothing: staged
 		// remains of an earlier removal keep the unit, as a check that
@@ -536,7 +541,7 @@ func (a *passActor) takeUnit(t passUnit, steps unitSteps) unitTake {
 		out.trimmed = a.trimUnit(name, t.InstancePath, verdict)
 		return out
 	}
-	return a.actReap(t, unit, verdict, steps, rec, out, created)
+	return a.actReap(t, unit, dirs, verdict, steps, rec, out, created)
 }
 
 // keptUnitLines is the kept-unit lines for a keeping verdict: its first keeping
@@ -569,7 +574,7 @@ func keptUnitLines(name string, v removal.Verdict) []keptUnit {
 // removed; a write that fails keeps the unit. A step after it that keeps the
 // unit with its repositories, and so the released branches, still in place
 // takes the record back, so the log shows no removal that didn't happen.
-func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
+func (a *passActor) actReap(t passUnit, unit removal.Unit, dirs unitJobDirs, v removal.Verdict, steps unitSteps, rec *workspace.LaunchRecord, out unitTake, created time.Time) unitTake {
 	marked := unit.Marked && unit.Liveness == removal.LivenessStopped
 	// keepAs keeps the unit for an acting step's refusal, with the answer
 	// the step gives: held, or could-not-check for a check that couldn't run.
@@ -681,7 +686,12 @@ func (a *passActor) actReap(t passUnit, unit removal.Unit, v removal.Verdict, st
 	// unit with nothing removed.
 	lastCheck := a.lastSessionCheck
 	if marked {
-		lastCheck = func(t passUnit) keepWhy { return a.lastMarkedSessionCheck(t, chosen) }
+		lastCheck = func(t passUnit) keepWhy {
+			if why := a.lastMarkedSessionCheck(t, chosen); why.Reason != "" {
+				return why
+			}
+			return a.recheckJobDirs(unit, dirs, chosen, v.Released)
+		}
 	}
 	var postFlip keepWhy
 	restoreMarker, err := beginRemoval(t.InstancePath, func() error {
