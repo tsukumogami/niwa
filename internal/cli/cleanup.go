@@ -727,7 +727,7 @@ func cleanupInstance(ctx context.Context, cc *claudeCalls, c sessionCandidate, t
 	if p.removeEntry {
 		rows := []claudeSessionRow{{ID: c.ShortID, SessionID: c.SessionID}}
 		if vetErr = cleanupVetFunc(ctx, cc, rows); vetErr == nil {
-			jobs = vettedJobDirs(cc, rows)
+			jobs, vetErr = vettedJobDirs(cc, rows)
 		}
 	}
 

@@ -41,20 +41,57 @@ func (j doomedJobDir) label() string {
 	return fmt.Sprintf("session %s's job directory %s: ", j.session.ID, j.dir)
 }
 
+// listJobsRoot lists the jobs root for vettedJobDirs. A variable so a test
+// can fail this listing after the vet's own has passed.
+var listJobsRoot = os.ReadDir
+
+// jobsRootUnlistedError is a jobs root vettedJobDirs couldn't list: a check
+// that couldn't run, not something found (vetAnswer).
+type jobsRootUnlistedError struct {
+	root string
+	err  error
+}
+
+func (e *jobsRootUnlistedError) Error() string {
+	return fmt.Sprintf("the jobs root can't be listed at %s: %s", e.root, errText(e.err))
+}
+
+func (e *jobsRootUnlistedError) Unwrap() error { return e.err }
+
 // vettedJobDirs gives the job directory of each of sessions, the ones a
 // removal will pass to claude rm, leaving out a session that has none. Call
-// it only for sessions whose job-directory vet passed: the vet fails on a
-// jobs root that can't be read and on a session with more than one candidate,
-// so after it the directory judged is the one claude rm deletes. A removal
-// whose vet failed removes nothing.
-func vettedJobDirs(cc *claudeCalls, sessions []claudeSessionRow) []doomedJobDir {
+// it only for sessions whose job-directory vet passed, and treat its error
+// as a vet that failed: the removal removes nothing.
+//
+// It lists the jobs root itself, by the vet's own match, rather than ask
+// removal.JobDirFor, whose empty answer means either no directory or a root
+// it couldn't list. Reading the second as the first would leave a directory
+// claude rm deletes unjudged.
+func vettedJobDirs(cc *claudeCalls, sessions []claudeSessionRow) ([]doomedJobDir, error) {
+	if len(sessions) == 0 {
+		return nil, nil
+	}
+	entries, err := listJobsRoot(cc.jobsRoot)
+	if err != nil {
+		return nil, &jobsRootUnlistedError{root: cc.jobsRoot, err: err}
+	}
 	var out []doomedJobDir
 	for _, s := range sessions {
-		if dir := removal.JobDirFor(cc.jobsRoot, s.SessionID); dir != "" {
-			out = append(out, doomedJobDir{session: s, dir: dir})
+		var found []string
+		for _, e := range entries {
+			if name := e.Name(); len(name) >= 8 && strings.HasPrefix(s.SessionID, name) {
+				found = append(found, name)
+			}
+		}
+		switch len(found) {
+		case 0:
+		case 1:
+			out = append(out, doomedJobDir{session: s, dir: filepath.Join(cc.jobsRoot, found[0])})
+		default:
+			return nil, fmt.Errorf("more than one job directory in %s matches session %s (%s)", cc.jobsRoot, s.SessionID, strings.Join(found, ", "))
 		}
 	}
-	return out
+	return out, nil
 }
 
 // judgeJobDir judges one session's job directory without its instance: the

@@ -480,9 +480,11 @@ func vetRemedy(err error) string {
 }
 
 // vetAnswer is the removal answer a failed job-directory vet gives: held when
-// the vet found something, could-not-check when it couldn't finish.
+// the vet found something, could-not-check when it couldn't finish or the
+// jobs root couldn't be listed after it.
 func vetAnswer(err error) string {
-	if removal.VetClass(err) == removal.KeepCouldNotCheck {
+	var unlisted *jobsRootUnlistedError
+	if errors.As(err, &unlisted) || removal.VetClass(err) == removal.KeepCouldNotCheck {
 		return clidoc.AnswerCouldNotCheck
 	}
 	return clidoc.AnswerHeld

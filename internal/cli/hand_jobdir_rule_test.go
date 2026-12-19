@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -361,22 +362,93 @@ func TestAnUnreadableJobDirectoryKeepsEverything(t *testing.T) {
 			assertDestroyKept(t, root, fake, runDestroy(destroyCmd, []string{"alpha"}), ownerSID)
 		})
 	}
-	t.Run("cleanup", func(t *testing.T) {
-		f := newCleanupFixture(t)
-		f.seed(t, tgtAlpha)
-		dir := filepath.Join(f.jobs, tgtAlpha.sessionID[:8], "tmp")
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
+	for _, name := range []string{"the jobs root", "a directory in the job directory"} {
+		t.Run("cleanup, "+name, func(t *testing.T) {
+			f := newCleanupFixture(t)
+			cleanupVetFunc = vetBeforeRemoval
+			f.seed(t, tgtAlpha)
+			scratch := filepath.Join(f.jobs, tgtAlpha.sessionID[:8], "tmp")
+			if err := os.MkdirAll(scratch, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			dir := scratch
+			if name == "the jobs root" {
+				dir = f.jobs
+			}
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			if _, _, err := f.run(t, tgtAlpha.sessionID); err == nil {
+				t.Fatal("cleanup succeeded over a directory it can't read")
+			}
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
+}
+
+// failJobsRootListing makes the listing vettedJobDirs takes fail, after the
+// vet's own has passed, and returns how often it was asked.
+func failJobsRootListing(t *testing.T) *int {
+	t.Helper()
+	calls := 0
+	prev := listJobsRoot
+	listJobsRoot = func(root string) ([]os.DirEntry, error) {
+		calls++
+		return nil, &os.PathError{Op: "open", Path: root, Err: os.ErrPermission}
+	}
+	t.Cleanup(func() { listJobsRoot = prev })
+	return &calls
+}
+
+// The vet can pass and the listing after it fail. That leaves a job
+// directory nobody judged, so it keeps everything, --force and
+// --discard-unpushed included, as a check that couldn't run.
+func TestAJobsRootUnlistedAfterTheVetKeepsEverything(t *testing.T) {
+	const want = "the jobs root can't be listed at "
+	check := func(t *testing.T, calls *int, err error) {
+		t.Helper()
+		if *calls == 0 {
+			t.Fatal("the listing after the vet never ran")
 		}
-		if err := os.Chmod(dir, 0); err != nil {
-			t.Fatal(err)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v; want it to say %q", err, want)
 		}
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-		if _, _, err := f.run(t, tgtAlpha.sessionID); err == nil {
-			t.Fatal("cleanup succeeded over a directory it can't read")
-		}
-		assertCleanupKeptAll(t, f, tgtAlpha)
+	}
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("destroy, force %v", force), func(t *testing.T) {
+			root, jobDir, fake := destroyVetSetup(t, force, false, "")
+			clone := jobDirUnpushed(t, root, jobDir)
+			calls := failJobsRootListing(t)
+			err := runDestroy(destroyCmd, []string{"alpha"})
+			assertDestroyKept(t, root, fake, err, ownerSID)
+			assertJobDirWorkKept(t, clone, nil)
+			check(t, calls, err)
+		})
+	}
+	t.Run("destroy, the whole workspace", func(t *testing.T) {
+		root, jobDir, fake := destroyVetSetup(t, false, true, "testws")
+		clone := jobDirUnpushed(t, root, jobDir)
+		calls := failJobsRootListing(t)
+		err := runDestroy(destroyCmd, nil)
+		assertDestroyKept(t, root, fake, err, ownerSID)
+		assertInstancesExist(t, root, "beta")
+		assertJobDirWorkKept(t, clone, nil)
+		check(t, calls, err)
 	})
+	for _, flags := range [][]string{nil, {"--" + cleanupDiscardUnpushedFlag}} {
+		t.Run(fmt.Sprintf("cleanup %v", flags), func(t *testing.T) {
+			f := newCleanupFixture(t)
+			f.seed(t, tgtAlpha)
+			calls := failJobsRootListing(t)
+			_, _, err := f.run(t, append([]string{tgtAlpha.sessionID}, flags...)...)
+			check(t, calls, err)
+			assertCleanupKeptAll(t, f, tgtAlpha)
+		})
+	}
+	if got := vetAnswer(&jobsRootUnlistedError{err: os.ErrPermission}); got != clidoc.AnswerCouldNotCheck {
+		t.Errorf("answer = %q, want %q", got, clidoc.AnswerCouldNotCheck)
+	}
 }
 
 // linkedPair is a clone at clone, pushed, with a linked worktree at worktree

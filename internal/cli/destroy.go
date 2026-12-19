@@ -511,7 +511,7 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	if !destroyKeepSession {
 		sessions = destroySessions(ctx, workspaceRoot, []string{instanceDir}, listSessions)
 		if vetErr = vetBeforeRemoval(ctx, cc, sessions); vetErr == nil {
-			jobs = vettedJobDirs(cc, sessions)
+			jobs, vetErr = vettedJobDirs(cc, sessions)
 		}
 	}
 
@@ -1124,7 +1124,7 @@ func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (ret
 	for i, inst := range instances {
 		var jobs []doomedJobDir
 		if len(sessions) > 0 && vetErr == nil {
-			jobs = vettedJobDirs(cc, destroySessions(ctx, workspaceRoot, []string{inst}, listSessions))
+			jobs, vetErr = vettedJobDirs(cc, destroySessions(ctx, workspaceRoot, []string{inst}, listSessions))
 		}
 		findings, err := worktrees[i].scan(ctx)
 		if err != nil {
