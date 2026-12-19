@@ -201,3 +201,73 @@ Feature: niwa wake run gives a stopped dispatched worker its turn once its koto 
     And the wake log holds 1 "unknown" line for wait "w-0a1b2c3d4e5f" with reason "repo-outside-workspace"
     And the fake GitHub got 2 requests under "/repos/acme/app/pulls/7"
     And the fake GitHub got 0 requests under "/repos/other/"
+
+  # Two stopped workers wait on the same kind of wait, two time items, one
+  # passed. The worker was stopped with niwa stop, so a person stopped it on
+  # purpose and its wake is held; the second worker ended as claude stop
+  # leaves it and is woken. When the second item comes true too, neither gets
+  # another turn: one wake per wait.
+  @critical
+  Scenario: niwa wake run holds a worker stopped with niwa stop and wakes another once per wait
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given the copy-rule claude stub is on PATH
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-SECOND"
+    Given the retask worker dispatched so far is kept as the second worker
+    When I dispatch the retask worker with "niwa dispatch --detach TASK-ONE"
+    And I run "niwa stop {instance}" on the worker under a pty
+    Then the exit code is 0
+    Given the second worker is stopped with its job entry kept
+    And the workspace config gains:
+      """
+      [session.answers.waits]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+      """
+    And an executable ".niwa/answers/waits.sh" in the workspace root holds:
+      """
+      #!/bin/sh
+      req=$(cat)
+      sid=$(printf '%s' "$req" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')
+      case $(head -n 1 .niwa/answers/wait-time) in
+        past) at=2026-01-02T00:00:00Z met=true ;;
+        *) at=2999-01-01T00:00:00Z met=false ;;
+      esac
+      printf '{"v":1,"session":"work-x","armed":true,"reason":"task","wait":{"id":"w-3f9a1c2b7d4e","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2026-01-01T00:00:00Z","met":true},{"kind":"time","at":"%s","met":%s}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$sid" "$at" "$met"
+      """
+    And a file ".niwa/answers/wait-time" in the workspace root holds "future"
+    When I run "niwa wake on" at a terminal, typing the code it shows
+    Then the exit code is 0
+    Given no koto is on PATH from here on
+
+    # The first item is met for both: the worker stopped with niwa stop is
+    # held, and the second worker gets its one turn.
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And the last wake run woke the second worker 1 time
+    And niwa sessions --json shows the worker's wake state "held" with reason "stopped-on-purpose" for wait "w-3f9a1c2b7d4e"
+    And the wake log holds 1 "held" line for wait "w-3f9a1c2b7d4e"
+    And the wake log holds 1 "delivered" line for wait "w-3f9a1c2b7d4e"
+    When I run "niwa wake status" from the workspace root
+    Then the exit code is 0
+    And the output contains "held (stopped-on-purpose) for wait w-3f9a1c2b7d4e"
+    And the output contains "a person stopped it with niwa stop, and their next turn in the session releases it"
+
+    # The second item comes true as well: the same wait gets nothing more,
+    # and the held worker stays held.
+    Given the second worker is stopped with its job entry kept
+    And a file ".niwa/answers/wait-time" in the workspace root holds "past"
+    When I run niwa wake run from the workspace root
+    Then the last wake run woke the worker 0 times
+    And the last wake run woke the second worker 0 times
+    And the worker's transcript holds 0 wake turns
+    And the second worker's transcript holds 1 wake turn
+    And the wake log holds 1 "delivered" line for wait "w-3f9a1c2b7d4e"
+    And the wake log holds 1 "held" line for wait "w-3f9a1c2b7d4e"
