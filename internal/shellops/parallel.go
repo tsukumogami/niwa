@@ -21,9 +21,9 @@ type parallelLine struct {
 	why string
 	// quoted: -q or --quote was given.
 	quoted bool
-	// plus: --plus was given. header: --header was, so a {name} is a
-	// replace string.
-	plus, header bool
+	// plus: --plus was given. columns: --header or an option that splits
+	// inputs into columns was, so a {name} is a replace string.
+	plus, columns bool
 	// spread: an option changes how the inputs are dealt out (-N, -n, -X,
 	// -a and the rest), so {2} may be any of them.
 	spread bool
@@ -79,8 +79,8 @@ func (p *parallelLine) option(opt string) {
 		p.quoted = true
 	case "--plus":
 		p.plus = true
-	case "--header":
-		p.header = true
+	case "--header", "-C", "--col-sep", "--colsep", "--csv":
+		p.columns = true
 	}
 	if parallelSpread[opt] {
 		p.spread = true
@@ -92,13 +92,17 @@ var (
 	// and {/.}, alone or with an input's number ({2}, {-1/}), and {#} and
 	// {%}.
 	parallelOwn = regexp.MustCompile(`^\{(?:([-+]?[0-9]+)?(\.|//|/\.|/)?|([#%]))\}`)
-	// parallelPlus are the ones --plus adds: each starts, after any input
-	// number, with punctuation ({..}, {+/}, {%.gz}, {:-x}, {##}, {0#}),
-	// but for {choose_k} and {uniq}.
-	parallelPlus = regexp.MustCompile(`^\{(?:[-+]?[0-9]*[#%/^,:.+][^{}]*|choose_k|uniq)\}`)
-	// parallelHeader is a column's name, alone or with one of the path
-	// forms, under --header.
-	parallelHeader = regexp.MustCompile(`^\{[^{}\s]+\}`)
+	// parallelPlus are the ones --plus adds: those that start, after any
+	// input number, with punctuation ({..}, {+/}, {%.gz}, {:-x}, {##},
+	// {0#}), whose text may hold a {, and the names, {slot} and {seq} with
+	// what follows them ({slot-1}) among them.
+	parallelPlus = regexp.MustCompile(`^\{(?:[-+]?[0-9]*[#%/^,:.+][^}]*|choose_k|uniq|sshlogin|host|agrp|hgrp|(?:slot|seq)[^{}]*)\}`)
+	// parallelJQ is --plus's jq string, which ends at its own %} and may
+	// hold braces.
+	parallelJQ = regexp.MustCompile(`(?s)^\{%jq:.*?%\}`)
+	// parallelColumn is a column's name, spaces and all, alone or with one
+	// of the path forms.
+	parallelColumn = regexp.MustCompile(`^\{[^{}]+\}`)
 
 	parallelExt = regexp.MustCompile(`\.[^/.]+$`)
 )
@@ -118,7 +122,7 @@ type parallelPart struct {
 func (t parallelPart) number() bool { return t.form == "#" || t.form == "%" }
 
 // split cuts text at the replace strings parallel fills on this line: the
-// options' own, parallel's own, and those --plus and --header add. Braces
+// options' own, parallel's own, and those --plus and columns add. Braces
 // that aren't one of them ({print}, ${OUT}, a{2,3}) are the command's.
 func (p *parallelLine) split(text string) []parallelPart {
 	var parts []parallelPart
@@ -165,17 +169,30 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 			return parallelPart{rep: true, num: num, form: form}, len(m[0])
 		}
 	}
+	var more []*regexp.Regexp
 	if p.plus {
-		if m := parallelPlus.FindString(s); len(m) > n {
-			part.form, n = "?", len(m)
-		}
+		more = append(more, parallelPlus, parallelJQ)
 	}
-	if p.header {
-		if m := parallelHeader.FindString(s); len(m) > n {
+	if p.columns {
+		more = append(more, parallelColumn)
+	}
+	for _, re := range more {
+		if m := re.FindString(s); len(m) > n {
 			part.form, n = "?", len(m)
 		}
 	}
 	return part, n
+}
+
+// uncomputed reports whether parts hold a replace string whose value niwa
+// doesn't work out.
+func uncomputed(parts []parallelPart) bool {
+	for _, t := range parts {
+		if t.rep && t.form == "?" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasRep reports whether parts hold a replace string.
@@ -237,9 +254,10 @@ func parallelInputs(rest []arg) (in []parallelInputWord, sources int, known, ove
 	return in, sources, known, over
 }
 
-// parallelInputLimit bounds how many literal inputs a line is read with; a
-// line with more is unresolved.
-const parallelInputLimit = 32
+// parallelInputLimit bounds how many literal inputs, and how many
+// combinations of them, a line is read with; a line with more is
+// unresolved.
+const parallelInputLimit = 512
 
 // parallelJob is the input of one job parallel runs: one word from each
 // source, runtimeArg where niwa can't read it.
@@ -247,24 +265,53 @@ type parallelJob struct {
 	vals []arg
 	// any: vals holds one input, which any numbered string may be.
 	any bool
+	// raw, when set, is the input that stands as given for every replace
+	// string niwa doesn't compute.
+	raw *arg
 }
 
-// parallelJobs returns the jobs to read a line's command with: every
-// combination of the literal inputs, one from each source. When that is
-// more than parallelInputLimit it is one job for each input, with the rest
-// unread; when an option deals the inputs out another way, or the sources
-// can't be told apart, it is one job for each input, wherever it goes.
-func (p *parallelLine) parallelJobs(words []arg) []parallelJob {
-	inputs, sources, known, _ := parallelInputs(words)
-	var jobs []parallelJob
+// parallelJobs returns the jobs to read a line's command with, and whether
+// there are more than the gate reads, which makes the line unresolved.
+// When the command holds a replace string niwa doesn't compute (unc), each
+// job is there again with each of its literal inputs as that string's
+// value: the value is made from an input, so a target it names is seen.
+func (p *parallelLine) parallelJobs(words []arg, unc bool) (jobs []parallelJob, over bool) {
+	jobs, over = p.plainJobs(words)
+	if !unc {
+		return jobs, over
+	}
+	var raws []parallelJob
+	for _, j := range jobs {
+		for k := range j.vals {
+			if !j.vals[k].literal {
+				continue
+			}
+			if len(raws) == parallelInputLimit {
+				return append(jobs, raws...), true
+			}
+			r := j
+			r.raw = &j.vals[k]
+			raws = append(raws, r)
+		}
+	}
+	return append(jobs, raws...), over
+}
+
+// plainJobs returns every combination of the literal inputs, one from each
+// source. When that is more than parallelInputLimit it is one job for each
+// input, with the rest unread, and over is set; when an option deals the
+// inputs out another way, or the sources can't be told apart, it is one
+// job for each input, wherever it goes.
+func (p *parallelLine) plainJobs(words []arg) (jobs []parallelJob, over bool) {
+	inputs, sources, known, over := parallelInputs(words)
 	if p.spread || !known {
 		for _, in := range inputs {
 			jobs = append(jobs, parallelJob{vals: []arg{{val: in.val, literal: true}}, any: true})
 		}
-		return jobs
+		return jobs, over
 	}
 	if len(inputs) == 0 {
-		return nil
+		return nil, over
 	}
 	unread := make([]arg, sources)
 	bySource := make([][]arg, sources)
@@ -289,7 +336,7 @@ func (p *parallelLine) parallelJobs(words []arg) []parallelJob {
 			for _, in := range inputs {
 				jobs = append(jobs, parallelJob{vals: with(unread, in.src-1, arg{val: in.val, literal: true})})
 			}
-			return jobs
+			return jobs, true
 		}
 		var next []parallelJob
 		for _, j := range jobs {
@@ -299,13 +346,16 @@ func (p *parallelLine) parallelJobs(words []arg) []parallelJob {
 		}
 		jobs = next
 	}
-	return jobs
+	return jobs, over
 }
 
 // fill returns the words parallel puts in the replace string t for job j:
-// one for a numbered string, and one from each source for the rest. It
-// returns none for a value niwa doesn't compute.
+// one for a numbered string, and one from each source for the rest. For a
+// value niwa doesn't compute it returns j's raw input, or none.
 func (t parallelPart) fill(j parallelJob) []arg {
+	if t.form == "?" && j.raw != nil {
+		return []arg{*j.raw}
+	}
 	vals := j.vals
 	if t.num != 0 && !j.any {
 		n := t.num
@@ -563,13 +613,23 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 	} else if !placed {
 		c.unresolved(ReasonParallelQuoted, c.catalog(), argvW, sc, via)
 	}
+	// Jobs often come out as the same text; each text is read once.
+	seen := map[string]bool{}
 	read := func(fill func(parallelPart) string) {
-		c.shellTextArg(arg{val: joinParts(parts, fill), literal: true}, sc, depth, ViaShellText)
+		text := joinParts(parts, fill)
+		if !seen[text] {
+			seen[text] = true
+			c.shellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
+		}
 	}
 	read(func(parallelPart) string { return parallelInput })
 	// Each job's inputs are quoted into the text where the replace strings
 	// are: read the text once with each, so a writer's target is seen.
-	for _, j := range p.parallelJobs(words) {
+	jobs, over := p.parallelJobs(words, uncomputed(parts))
+	if over {
+		c.unresolved(ReasonParallelInputs, c.catalog(), argvW, sc, via)
+	}
+	for _, j := range jobs {
 		read(func(t parallelPart) string {
 			var out []string
 			for _, v := range t.fill(j) {
@@ -593,7 +653,7 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
 	var cmd []arg
 	var parts [][]parallelPart
-	replaced := false
+	replaced, unc := false, false
 	for _, a := range words {
 		if a.literal && parallelSeparator(a.val) {
 			break
@@ -602,6 +662,7 @@ func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string,
 		if a.literal {
 			if split = p.split(a.val); hasRep(split) {
 				a, replaced = runtimeArg, true
+				unc = unc || uncomputed(split)
 			}
 		}
 		cmd = append(cmd, a)
@@ -612,7 +673,11 @@ func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string,
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 		return
 	}
-	for _, j := range p.parallelJobs(words) {
+	jobs, over := p.parallelJobs(words, unc)
+	if over {
+		c.unresolved(ReasonParallelInputs, c.catalog(), argvW, sc, via)
+	}
+	for _, j := range jobs {
 		var one []arg
 		for k, split := range parts {
 			if hasRep(split) {
