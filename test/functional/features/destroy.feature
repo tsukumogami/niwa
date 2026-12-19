@@ -39,8 +39,9 @@ Feature: niwa destroy contextual mode dispatch
   # destroy places its caller before anything else, as cleanup does: a caller
   # with no terminal and no dispatched session is neither a person nor a
   # session with a dispatch subtree, so --force or not, nothing is removed.
+  # reset holds the same caller to the same rule.
   @critical
-  Scenario: destroy refuses a caller it can't place, with or without --force
+  Scenario: destroy and reset refuse a caller they can't place, with or without --force
     Given a registered workspace "myws" exists
     And an instance "myws" of workspace "myws" exists with repos ""
     When I run "niwa destroy myws" from workspace "myws" with no terminal
@@ -54,6 +55,15 @@ Feature: niwa destroy contextual mode dispatch
     When I run "niwa destroy --workspace --confirm myws" from workspace "myws" with no terminal
     Then the exit code is not 0
     And the error output contains "only a person destroys a whole workspace"
+    And the instance "myws" of workspace "myws" exists
+    When I run "niwa reset myws" from workspace "myws" with no terminal
+    Then the exit code is not 0
+    And the error output contains "niwa can't place this caller"
+    And the error output contains "nothing was reset"
+    And the instance "myws" of workspace "myws" exists
+    When I run "niwa reset --force myws" from workspace "myws" with no terminal
+    Then the exit code is not 0
+    And the error output contains "nothing was reset"
     And the instance "myws" of workspace "myws" exists
 
   @critical

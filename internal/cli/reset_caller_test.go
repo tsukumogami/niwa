@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 )
 
@@ -56,7 +57,11 @@ func runResetAs(t *testing.T, place attribution.Attribution, force bool, inst st
 	cmd.SetOut(&bytes.Buffer{})
 	cmd.SetErr(&stderr)
 	cmd.SetContext(context.Background())
-	err := runReset(cmd, []string{inst})
+	var args []string
+	if inst != "" {
+		args = []string{inst}
+	}
+	err := runReset(cmd, args)
 	return err, stderr.String()
 }
 
@@ -135,6 +140,58 @@ func TestResetRefusesCallersNiwaCantPlace(t *testing.T) {
 			assertResetCallerRefused(t, root, err, destroyOwnInst, tc.want)
 		})
 	}
+}
+
+// destroyWorkerOwn is the worker in destroyOwnInst, placed by its session.
+var destroyWorkerOwn = attribution.Attribution{Kind: attribution.Agent, Session: destroyOwnSession, Evidence: callerplace.EvidenceCallerKey}
+
+// A worker resets its own instance.
+func TestResetAWorkerResetsItsOwnInstance(t *testing.T) {
+	resetCallerFixture(t)
+	err, _ := runResetAs(t, destroyWorkerOwn, true, destroyOwnInst)
+	assertResetCallerPassed(t, err, destroyOwnInst)
+}
+
+// A worker is refused the instance of the manager that dispatched it: a
+// parent is outside its subtree.
+func TestResetRefusesAWorkerItsParentsInstance(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		root := resetCallerFixture(t)
+		parent := "mgr-" + lineageManagerA[:8]
+		release, err := takeInstanceLock(filepath.Join(root, parent), "probe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(release)
+		err, _ = runResetAs(t, destroyWorkerOwn, force, parent)
+		assertResetCallerRefused(t, root, err, parent, clidoc.ReasonSessionContext)
+	}
+}
+
+// With no argument reset takes the instance from the working directory,
+// and the caller check judges that instance: a manager inside a sibling's
+// instance is refused it, and inside its own worker's goes on.
+func TestResetNoArgumentTakesTheInstanceFromTheCwd(t *testing.T) {
+	root := resetCallerFixture(t)
+	chdirTo(t, filepath.Join(root, destroySibInst))
+	err, _ := runResetAs(t, destroyManagerA, true, "")
+	if err == nil {
+		t.Fatal("reset from a sibling's instance went on; want it refused")
+	}
+	if got, _ := refusalReasonAndDetail(err); got != clidoc.ReasonWord(clidoc.ReasonSessionContext) {
+		t.Errorf("refusal reason %q, want %q: %v", got, clidoc.ReasonSessionContext, err)
+	}
+	if strings.Contains(err.Error(), "is busy") {
+		t.Errorf("reset reached the instance lock before refusing its caller: %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(root, destroySibInst, ".niwa", "instance.json")); serr != nil {
+		t.Errorf("instance %s is gone after the refusal: %v", destroySibInst, serr)
+	}
+
+	root = resetCallerFixture(t)
+	chdirTo(t, filepath.Join(root, destroyOwnInst))
+	err, _ = runResetAs(t, destroyManagerA, true, "")
+	assertResetCallerPassed(t, err, destroyOwnInst)
 }
 
 // A person resets any instance, a sibling's included.
