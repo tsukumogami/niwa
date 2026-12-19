@@ -20,7 +20,8 @@ import (
 // the mode on, such a call runs against a private copy of the repository's
 // objects under the pass's scratch directory, which is where it writes and
 // what it freshens. The answer is the same: the copy holds every object the
-// repository does. niwa destroy, which removes what it judges, leaves the
+// repository does, its alternates inside the workspace root copied in and
+// the ones outside it (a host mirror) still alternates of the copy. niwa destroy, which removes what it judges, leaves the
 // mode off.
 func (e *Env) ReadOnlyScan() { e.readOnlyScan = true }
 
@@ -57,9 +58,6 @@ func (e *Env) scanObjectsCopy(ctx context.Context, r repoDirs, dir string) (stri
 	if err := e.Scratch.check(); err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(filepath.Join(src, "info", "alternates")); err == nil {
-		return "", errors.New("the repository borrows objects from another; a read-only scan can't copy them")
-	}
 	e.Scratch.mu.Lock()
 	e.Scratch.storeSeq++
 	n := e.Scratch.storeSeq
@@ -68,15 +66,79 @@ func (e *Env) scanObjectsCopy(ctx context.Context, r repoDirs, dir string) (stri
 	if err := os.Mkdir(dst, 0o700); err != nil {
 		return "", fmt.Errorf("creating the scratch copy of the objects: %w", err)
 	}
-	if err := copyObjects(ctx, src, dst); err != nil {
+	var borrowed []string
+	if err := e.copyWithAlternates(ctx, src, dst, 0, &borrowed); err != nil {
 		os.RemoveAll(dst)
 		return "", err
+	}
+	if len(borrowed) > 0 {
+		// What lies outside the workspace root (a host mirror, say) stays
+		// an alternate of the copy: it isn't in any instance, and git reads
+		// it, with its own alternates, as it does for the repository.
+		if err := os.MkdirAll(filepath.Join(dst, "info"), 0o700); err != nil {
+			os.RemoveAll(dst)
+			return "", err
+		}
+		data := strings.Join(borrowed, "\n") + "\n"
+		if err := os.WriteFile(filepath.Join(dst, "info", "alternates"), []byte(data), 0o600); err != nil {
+			os.RemoveAll(dst)
+			return "", err
+		}
 	}
 	if e.scanCopies == nil {
 		e.scanCopies = map[string]string{}
 	}
 	e.scanCopies[src] = dst
 	return dst, nil
+}
+
+const maxAlternateDepth = 5
+
+// copyWithAlternates copies src's objects into dst, then follows src's
+// alternates: one inside the workspace root is copied into dst too (and its
+// own alternates followed), one outside is added to borrowed. An alternate
+// that can't be read or resolved is an error, which keeps the unit.
+func (e *Env) copyWithAlternates(ctx context.Context, src, dst string, depth int, borrowed *[]string) error {
+	if depth > maxAlternateDepth {
+		return errors.New("the repository's alternates nest too deep to copy")
+	}
+	if err := copyObjects(ctx, src, dst); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(src, "info", "alternates"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading the repository's alternates: %w", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "\"") {
+			return fmt.Errorf("the repository's alternate %s is quoted; it can't be resolved", line)
+		}
+		if !filepath.IsAbs(line) {
+			line = filepath.Join(src, line)
+		}
+		alt, err := filepath.EvalSymlinks(line)
+		if err != nil {
+			return fmt.Errorf("resolving the repository's alternate %s: %w", line, err)
+		}
+		if st, err := os.Stat(alt); err != nil || !st.IsDir() {
+			return fmt.Errorf("the repository's alternate %s can't be read", alt)
+		}
+		if within(alt, canonical(e.Root)) {
+			if err := e.copyWithAlternates(ctx, alt, dst, depth+1, borrowed); err != nil {
+				return err
+			}
+			continue
+		}
+		*borrowed = append(*borrowed, alt)
+	}
+	return nil
 }
 
 // copyObjects copies the loose objects and packs under src into dst, reading
@@ -134,6 +196,9 @@ func copyFile(from, to string) (int64, error) {
 	}
 	defer in.Close()
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return 0, nil // the same object or pack, already copied
+	}
 	if err != nil {
 		return 0, err
 	}

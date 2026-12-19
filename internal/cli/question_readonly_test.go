@@ -118,7 +118,63 @@ func TestQuestionScan_WritesNothingAndAnswersAsDestroyDoes(t *testing.T) {
 		"a branch a forge pull request lookup decides":                                false,
 	}
 	for name, squash := range cases {
-		t.Run(name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) { questionParity(t, squash, nil) })
+	}
+}
+
+// borrowObjects makes repo borrow every object it has from a bare clone of
+// itself at mirror, through objects/info/alternates, and drops its own copies.
+func borrowObjects(t *testing.T, repo, mirror string) {
+	t.Helper()
+	gitRunForCLITest(t, filepath.Dir(mirror), "clone", "-q", "--mirror", repo, mirror)
+	alt := filepath.Join(repo, ".git", "objects", "info", "alternates")
+	if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, alt, filepath.Join(mirror, "objects")+"\n")
+	// Drop the repository's own copies, so the alternate is the only place
+	// the objects are.
+	objects := filepath.Join(repo, ".git", "objects")
+	entries, err := os.ReadDir(objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() != "info" {
+			if err := os.RemoveAll(filepath.Join(objects, e.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gitRunForCLITest(t, repo, "fsck", "--connectivity-only")
+}
+
+// A repository that borrows objects, as niwa's reference clones do, is
+// judged as destroy judges it and written no more than any other. An
+// alternate outside the instance (a host mirror) stays an alternate of the
+// scratch copy; one inside the instance is copied, and left as it was.
+func TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing(t *testing.T) {
+	t.Run("outside the instance", func(t *testing.T) {
+		questionParity(t, true, func(t *testing.T, instanceDir, repo string) string {
+			mirror := filepath.Join(canonicalTempDir(t), "mirror.git")
+			if strings.HasPrefix(mirror, instanceDir) {
+				t.Fatalf("the mirror %s is inside the instance", mirror)
+			}
+			borrowObjects(t, repo, mirror)
+			return mirror
+		})
+	})
+	t.Run("inside the instance", func(t *testing.T) {
+		questionParity(t, true, func(t *testing.T, instanceDir, repo string) string {
+			borrowObjects(t, repo, filepath.Join(instanceDir, "refs-mirror.git"))
+			return ""
+		})
+	})
+}
+
+func questionParity(t *testing.T, squash bool, borrow func(t *testing.T, instanceDir, repo string) (watched string)) {
+	{
+		{
 			srv, _ := forkForgeServer(t)
 			t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
 			instanceDir, repo, other := forkFixture(t)
@@ -134,12 +190,30 @@ func TestQuestionScan_WritesNothingAndAnswersAsDestroyDoes(t *testing.T) {
 			gitRunForCLITest(t, repo, "add", "l.txt")
 			gitRunForCLITest(t, repo, "commit", "-q", "-m", "local")
 			gitRunForCLITest(t, repo, "checkout", "-q", "main")
+			watched := instanceDir
+			if borrow != nil {
+				// A first scan stores the trees its merges make, so that
+				// once the objects are borrowed the later merges find
+				// them in the alternate, which git freshens.
+				warm := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
+				scanLike(t, warm, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
+				warm.Close()
+				if w := borrow(t, instanceDir, repo); w != "" {
+					watched = w
+				}
+			}
 
 			home := canonicalTempDir(t)
 			destroyEnv := removal.NewEnv(root, home, os.Getenv("PATH"))
 			defer destroyEnv.Close()
 			destroyForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+			time.Sleep(1100 * time.Millisecond)
+			beforeDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
 			want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
+			afterDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
+			if reflect.DeepEqual(beforeDestroy, afterDestroy) {
+				t.Errorf("destroy's own scan wrote nothing here, so the fixture proves nothing about the question")
+			}
 
 			questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 			defer questionEnv.Close()
@@ -178,6 +252,6 @@ func TestQuestionScan_WritesNothingAndAnswersAsDestroyDoes(t *testing.T) {
 			if strings.Contains(strings.Join(findingsOf(got), "\n"), "scratch") {
 				t.Errorf("the question's scan failed on its scratch copy: %q", findingsOf(got))
 			}
-		})
+		}
 	}
 }
