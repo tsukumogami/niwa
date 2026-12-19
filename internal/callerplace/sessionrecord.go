@@ -119,19 +119,28 @@ var unmarkedEnvs = []string{config.CallerKeyEnv, config.DispatchModeEnv}
 // file the caller's own user can write, which is why the gate protects the
 // sessions directory.
 func NearestSessionRecordID() (string, bool) {
+	sid, _, ok := NearestSessionRecord()
+	return sid, ok
+}
+
+// NearestSessionRecord is NearestSessionRecordID, and when it finds no id
+// because the record has no procStart (missing, null, empty or only
+// whitespace), noProcStart is set, so a refusal built on it can name the
+// field with EvidenceNoProcStart.
+func NearestSessionRecord() (sid string, noProcStart, ok bool) {
 	pid, ok := unmarkedAgentProcess()
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	start, ok := procStartOf(pid)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	sid, err := readSessionRecord(claudeSessionsDir(), pid, start)
 	if err != nil || !workspace.ValidSessionID(sid) {
-		return "", false
+		return "", errors.Is(err, errNoProcStart), false
 	}
-	return sid, true
+	return sid, false, true
 }
 
 // accountHome is the current account's home directory from the system's user
@@ -227,7 +236,7 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 }
 
 // errNoProcStart is readSessionRecord's error for a record with no
-// procStart, or an empty one.
+// procStart, a null one, or one that is empty or only whitespace.
 var errNoProcStart = errors.New("the session record has no procStart field")
 
 // EvidenceNoProcStart is the note PlaceWithSessionRecord adds to an agent's
@@ -371,7 +380,12 @@ func readSessionRecord(sessionsDir string, pid int, start uint64) (string, error
 		}
 	}
 	var procStart string
-	if len(r.ProcStart) == 0 || string(r.ProcStart) == "null" || string(r.ProcStart) == `""` {
+	if len(r.ProcStart) == 0 || string(r.ProcStart) == "null" {
+		return "", fmt.Errorf("%s: %w", path, errNoProcStart)
+	}
+	if json.Unmarshal(r.ProcStart, &procStart) == nil && strings.TrimSpace(procStart) == "" {
+		// An empty or whitespace-only string names no start, the same as
+		// a missing field.
 		return "", fmt.Errorf("%s: %w", path, errNoProcStart)
 	}
 	if json.Unmarshal(r.ProcStart, &procStart) != nil || !procStartMatches(procStart, start) {

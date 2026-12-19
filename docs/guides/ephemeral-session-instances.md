@@ -212,7 +212,9 @@ See [`niwa reap`](#niwa-reap) for the reclamation mechanics and the liveness rul
 the Claude Code background session that owns the instance, so the session doesn't
 stay in the Agent View pointing at a directory that no longer exists. The owner is
 the session the mapping store names for the instance. A session you started by
-hand inside an instance has no mapping, and destroy leaves it alone.
+hand inside an instance has no mapping, and destroy never removes it. While it
+runs it keeps an instance that has a mapped session, as described below; destroy
+doesn't look for one in an instance with no mapped session.
 
 - **Transcript.** destroy removes the session with `claude rm <id>`, which deletes
   the Agent View entry, the session's job entry and any worktree Claude Code
@@ -229,9 +231,12 @@ hand inside an instance has no mapping, and destroy leaves it alone.
 - **A running session stops the destroy.** Before any prompt, destroy reads
   `claude agents --json --all` once, and a mapped session whose process is still
   alive (the row carries a `pid` or `status`) keeps the instance, finished or
-  not. The workspace's pre-removal command is asked too (see
-  [The pre-removal command](#the-pre-removal-command)), and destroy lists every
-  reason it found, exits non-zero and removes nothing:
+  not. So does any other running session working inside an instance that has a
+  mapped one: Claude Code can resume a session under a new id, and the mapping
+  still names the old one. The reason names the session that is running, and
+  `niwa reap --verdict-only` gives the same one. The workspace's pre-removal
+  command is asked too (see [The pre-removal command](#the-pre-removal-command)),
+  and destroy lists every reason it found, exits non-zero and removes nothing:
 
   ```
   niwa: my-ws+fix-0123abcd is still needed:
@@ -248,6 +253,9 @@ hand inside an instance has no mapping, and destroy leaves it alone.
   ```
   kept Claude session 7a920b0c: it is still running; stop it with niwa stop 7a920b0c, then remove it with niwa cleanup 7a920b0c
   ```
+
+  That line is for the mapped session. One running under a new id is left in
+  place too, and only the overridden reason names it.
 
   The workspace's on-reap command never runs for a session that is still
   running, so destroy doesn't run it for a kept one. When the workspace declares
