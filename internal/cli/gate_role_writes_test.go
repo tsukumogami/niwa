@@ -137,7 +137,8 @@ func TestGateRoleWritesEditToolTilde(t *testing.T) {
 			for _, p := range []string{
 				"~", "~x", "~/.config/niwa/config.toml", "~/stub-bin/niwa", "~/a.sh",
 				"~root/a.sh", "~nosuchuser/a.sh", "~+/pre.sh", "~-/pre.sh",
-				" ~/.config/niwa/config.toml", " /etc/a.sh", "pre.sh ",
+				" ~/.config/niwa/config.toml", "\ufeff~/.config/niwa/config.toml",
+				" /etc/a.sh", "pre.sh ", "\ufeffpre.sh", "pre.sh\ufeff", "\u00a0pre.sh",
 			} {
 				got := explain(p)
 				if got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite {
@@ -146,6 +147,16 @@ func TestGateRoleWritesEditToolTilde(t *testing.T) {
 				if strings.Contains(got.Reason, "writes entry") || strings.Contains(got.Reason, "lifts it") || !strings.Contains(got.Reason, "no role lifts") {
 					t.Errorf("%s %q in %s: reason %q, want one saying no role lifts it", tool, p, dir, got.Reason)
 				}
+			}
+			// With the space gone a role could lift it, so the reason says
+			// to remove the space.
+			for _, p := range []string{" pre.sh", "pre.sh ", "\ufeffpre.sh"} {
+				if got := explain(p); !strings.Contains(got.Reason, "remove the space") {
+					t.Errorf("%s %q in %s: reason %q, want one saying to remove the space", tool, p, dir, got.Reason)
+				}
+			}
+			if got := explain(" ~/.config/niwa/config.toml"); strings.Contains(got.Reason, "remove the space") {
+				t.Errorf("%s: a path under the home directory offers a fix: %q", tool, got.Reason)
 			}
 		}
 	}

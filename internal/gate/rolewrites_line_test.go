@@ -165,6 +165,129 @@ func TestRoleWritesSeveralSources(t *testing.T) {
 	wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
 }
 
+// A copy is lifted only in the forms the rule names: one literal
+// destination, last or as the target directory's value, after literal
+// options the gate knows, with no brace expansion on the line.
+func TestRoleWritesCopyFormsNotNamed(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	for _, d := range []string{"s1", "s2"} {
+		writeFile(t, filepath.Join(inst, d, "lf"), "x\n")
+	}
+	for _, h := range []string{hooksRel, wtHooksRel} {
+		writeFile(t, filepath.Join(inst, filepath.FromSlash(h), "sub", "x.sh"), "x\n")
+	}
+	inHooks([]string{
+		// The destination is more than one literal word.
+		"cp -R s1/ {s2/,H/}",
+		"cp -R {s1/,s2/,H/}",
+		"cp -P s1/lf {s2/lf,H/}",
+		"rsync -a s1/ {s2/,H/}",
+		"cp s1/ s2/ {-R,H/}",
+		"cp a.sh H/{a,b}.sh",
+		"cp -R s1/ H/{x,y}/",
+		"mv s1/lf {s2/lf,H/}",
+		"ln -s s1/lf {s2/lf,H/}",
+		"install s1/lf {s2/lf,H/}",
+		"rm -f {H/a.sh,s1/lf}",
+		"cp -t {H/,s2/} a.sh",
+		// Something follows the destination.
+		"cp s1/ s2/ H/ \"$D\"",
+		"cp a.sh H/ -R",
+		"cp s1/ s2/ H/ -R",
+		"mv a.sh H/ -v",
+		"rsync s1/ H/ -a",
+		"cp a.sh -f H/",
+		"cp \"$X\" -f H/",
+		// An option the gate doesn't know, or one given by an expansion.
+		"cp --parents s1/lf H/",
+		"cp --recur a.sh H/",
+		"cp -Rq a.sh H/",
+		"cp -l a.sh H/",
+		"cp $OPTS a.sh H/",
+		"cp \"$OPT\" a.sh H/",
+		"install --strip-program=./x a.sh H/",
+		"install -S .bak a.sh H/",
+		"rsync -R s1/lf H/",
+		"rsync -K -a s1/ H/",
+		"rsync --backup-dir=b -a s1/ H/",
+		"gcp --parents s1/lf H/",
+		// Several sources, one of them a lone glob, with a recursive or
+		// link-keeping option, the target directory given first too.
+		"cp -R * H/",
+		"cp -a *.sh H/",
+		"cp --preserve=links *.sh H/",
+		"rsync -a * H/",
+		"cp -R -t H/ s1/ s2/",
+		"cp -t H/ s1/lf s2/lf",
+		"cp -t H/ -t s2/ a.sh",
+		"ln -s -t H/ a.sh b.sh",
+		// A target directory only known at run time, or no source.
+		"cp -t H/ a.sh \"$D\"",
+		"cp --target-directory=H/ *.sh a.txt",
+		// Directories install makes.
+		"install -d H/n \"$D\"",
+		"install -d H/n {a,b}",
+		// A brace expansion in a redirect.
+		"cp a.sh H/ < {a,b}",
+	}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, b)
+		wantVerdict(t, cmd, v, VerdictDeny, wantOneWrite)
+		if v.Rule == "role:upkeep" {
+			t.Errorf("%s: lifted", cmd)
+		}
+	})
+	inHooks([]string{
+		"cp -R s1/ H/*/",
+		"cp -R s1/ H/s*",
+		"cp -R s1/ H/su?",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
+	})
+	// The refusal of a glob that can match an option names the fix.
+	inHooks([]string{"cp *.sh a.txt H/"}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "put -- before")
+	})
+}
+
+// Any other writer, and any redirect, is lifted only when no target of the
+// line is a word the gate can't follow to every path it names.
+func TestRoleWritesTargetsThatExpand(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	inHooks([]string{
+		"tee H/a.sh \"$D\"",
+		"tee H/a.sh $D",
+		"tee H/a.sh {a,b}",
+		"touch \"$D\" > H/a.sh",
+		"mkdir \"$D\" > H/a.sh",
+		"chmod +x H/pre.sh \"$D\"",
+		"chmod +x H/pre.sh $D",
+		"rm H/pre.sh \"$D\"",
+		"rm $OPTS H/pre.sh",
+		"rm H/pre.sh {a,b}/c",
+		"rm H/pre.sh ~nosuchuser/a",
+		"rm H/pre.sh scratch/**/x",
+		"truncate -s 0 H/pre.sh \"$D\"",
+		"dd if=a.sh of=H/a.sh of=\"$D\"",
+		"sed -i '' s/a/b/ H/pre.sh \"$D\"",
+		"sed -i s/a/b/ H/pre.sh scratch/l*",
+		"find H \"$D\" -name x -delete",
+		"find H scratch/* -delete",
+		"echo x > H/a.sh > \"$D\"",
+		"echo x > H/a.sh 2> $D",
+		"echo x > H/a.sh > scratch/*",
+		"echo x > H/a.sh &> \"$D\"",
+		"echo x > H/a.sh 3<> \"$D\"",
+		"echo x > H/a.sh 2>&$D",
+	}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, b)
+		if v.Verdict != VerdictDeny || v.Rule == "role:upkeep" {
+			t.Errorf("%s = %+v, want deny", cmd, v)
+		}
+	})
+}
+
 // A path with a .. after a name is not lifted: what it names depends on
 // whether that name is a link.
 func TestRoleWritesDotDot(t *testing.T) {
@@ -218,6 +341,32 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"cp -R tmpl H/new",
 		"mv a.sh H/",
 		"install -m 755 a.sh H/a.sh",
+		"install -Dm755 a.sh H/n/a.sh",
+		"install -m \"$MODE\" a.sh H/a.sh",
+		"install --mode=755 -v a.sh H/a.sh",
+		"install -d H/n H/m",
+		"cp -fv -- a.sh H/a.sh",
+		"cp -a tmpl H/new",
+		"cp -R \"$SRC\" H/new",
+		"cp -t H/ a.sh",
+		"cp --target-directory=H/ a.sh b.sh",
+		"mv -n a.sh H/a.sh",
+		"ln -sf ../a.sh H/a.sh",
+		"rsync a.sh H/",
+		"rsync -av --delete tmpl/ H/new/",
+		"rsync -a --exclude '*.bak' --exclude=.x tmpl/ H/new/",
+		"rsync -t a.sh b.sh H/",
+		"gcp a.sh H/a.sh",
+		// Other writers, each target literal or a glob the gate reads.
+		"tee H/a.sh H/b.sh < a.sh",
+		"tee -a H/a.sh < \"$IN\"",
+		"chmod \"$MODE\" H/pre.sh",
+		"chmod -R u+w H/*.sh",
+		"rm -f H/a\\ b.sh 'H/c d.sh'",
+		"truncate -s 0 H/pre.sh",
+		"dd if=\"$IN\" of=H/a.sh bs=1",
+		"find H -name \\*.bak -delete",
+		"python3 gen.py \"$X\" $Y {a,b} * > H/a.sh 2> err.log",
 		// Several that can't meet.
 		"cp *.sh H/",
 		"cp * H/",
