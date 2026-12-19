@@ -104,8 +104,66 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 		". ~/.nvm/nvm.sh; nvm use > out.txt",
 		"source ~/.sdkman/bin/sdkman-init.sh; echo x > out.txt",
 		"source ~/.ghcup/env; echo x > out.txt",
+		// At the line's start, or after only cd, pushd, popd with literal
+		// words or another such source.
+		". venv/bin/activate && pip freeze > requirements.txt",
+		"source .venv/bin/activate; pytest > out.txt",
+		"cd x && . venv/bin/activate && make > log",
+		". ~/.nvm/nvm.sh && nvm use && npm ci > log",
+		"pushd x && source .venv/bin/activate && make > log",
+		"pushd x && popd && . venv/bin/activate && make > log",
+		". ~/.cargo/env && . venv/bin/activate && make > log",
+		// Names compare case-folded.
+		"source venv/BIN/Activate; echo x > out.txt",
+		"source ~/.CARGO/env; echo x > out.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	// Any other command before the source leaves it unresolved, with a
+	// hint naming the two-call split.
+	for _, c := range []string{
+		"rm -rf venv && python3 -m venv venv && . venv/bin/activate && echo x > settings.json",
+		"python3 -m venv venv && . venv/bin/activate && echo x > settings.json",
+		"cp x $D; source venv/bin/activate; echo x > settings.json",
+		"cp x venv/*/activate; source venv/bin/activate; echo x > settings.json",
+		"cp x VENV/BIN/ACTIVATE; source venv/bin/activate; echo x > settings.json",
+		"tar -xf a.tar; source venv/bin/activate; echo x > settings.json",
+		"unzip a.zip && . venv/bin/activate && echo x > settings.json",
+		"git checkout x; source venv/bin/activate; echo x > settings.json",
+		"patch -p1 < p; source venv/bin/activate; echo x > settings.json",
+		"git apply p; source venv/bin/activate; echo x > settings.json",
+		"true; source venv/bin/activate; echo x > settings.json",
+		"echo hi > /dev/null; source venv/bin/activate; echo x > settings.json",
+		"cd x > /dev/null && source venv/bin/activate && echo x > settings.json",
+		"f() { :; }; source venv/bin/activate; echo x > settings.json",
+		"X=1; source venv/bin/activate; echo x > settings.json",
+		"if true; then source venv/bin/activate; fi; echo x > settings.json",
+		"{ source venv/bin/activate; }; echo x > settings.json",
+		"sh -c 'source venv/bin/activate; echo x > settings.json'",
+	} {
+		doc := bash(t, inst, showSessionA, c, "default")
+		if doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
+			continue
+		}
+		if !strings.Contains(doc.Reason, "a sourced file may change directory") || !strings.Contains(doc.Reason, "separate Bash call") {
+			t.Errorf("%s: reason %q, want one naming the two-call split", c, doc.Reason)
+		}
+	}
+	// A name with a .. part keeps nothing: the part before it may be a link.
+	// Nor does a source after a cd to a run-time word or inside another
+	// command's shell text.
+	for _, c := range []string{
+		"cd $D && source venv/bin/activate && echo x > settings.json",
+		"find . -exec cp x {} \\; -exec sh -c '. venv/bin/activate; echo x > settings.json' \\;",
+		"source sub/../venv/bin/activate; echo x > settings.json",
+		"ln -s /x l; source l/../venv/bin/activate; echo x > settings.json",
+		"source venv/bin/../bin/activate; echo x > settings.json",
+		"source ~/.cargo/../.cargo/env; echo x > settings.json",
+	} {
+		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
+		}
 	}
 	// An activate script the line wrote is whatever the line put there, and
 	// a HOME the line wrote moves ~ off the hook's home.
@@ -348,16 +406,20 @@ func TestGateHookSourcedKeepsDirRepoRelative(t *testing.T) {
 	}
 	for _, c := range []string{
 		"source .env; echo x > notes.txt",
-		"set -a; source .env; set +a; echo x > notes.txt",
 		". scripts/env.sh && make > log.txt",
 		"source ./.env; echo x > notes.txt",
+		"source .ENV; echo x > notes.txt",
 	} {
 		wantVerdict(t, c, run(repo, c), gate.VerdictNone)
 	}
 	// From a directory inside the repository the entry still names the
 	// file at its root.
-	wantVerdict(t, "sub: source ../.env", run(filepath.Join(repo, "sub"), "source ../.env; echo x > notes.txt"), gate.VerdictNone)
+	wantVerdict(t, "sub: cd .. && source .env", run(filepath.Join(repo, "sub"), "cd .. && source .env; echo x > notes.txt"), gate.VerdictNone)
 	for _, c := range []string{
+		// Only cd, pushd, popd or another trusted source may come first.
+		"set -a; source .env; set +a; echo x > notes.txt",
+		// A name with a .. part.
+		"source sub/../.env; echo x > notes.txt",
 		// Another file of the same name.
 		"cd sub; source .env; echo x > notes.txt",
 		"source sub/.env; echo x > notes.txt",
