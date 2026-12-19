@@ -1857,12 +1857,33 @@ included. The item is met once every name it lists is complete; a name still
 running leaves it not met, logs nothing, and the next pass looks again. A name
 nothing lists, or an item that lists no names, is unknown.
 
+A worker or a template that doesn't know the names can wait on every check
+with the reserved name `*`:
+
+```json
+{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["*"]}
+```
+
+That item is met once at least one check run or status is listed at the head
+and every one of them has finished, whatever the conclusions, so a failed
+check wakes the session too. Two runs of one name both count. While anything
+listed is unfinished the item is not met, and with nothing listed it's unknown
+`check-not-listed`. `*` has to be the only name in the list: beside another
+name the item is unknown `checks-invalid`, with no request made. There's no
+way to wait on a check whose own name is `*`.
+
+A `*` item can wake a session early. A check that only starts after the others
+finish isn't listed until then, so for a moment every listed check is
+finished. The woken session should read the checks itself, and wait again if
+more have started.
+
 A token that can't read check runs gets a 403 "Resource not accessible" for
 them. The pass then falls back to the Actions runs at the head
 (`actions/runs?head_sha=`), the jobs (`filter=latest`) of the first 10 of
 those runs, and the combined status. A job matches a check by its name, and a
 named check no job lists yet, while any run at the head is still in progress,
-counts as running rather than unknown. Every list is read at most 10 pages of
+counts as running rather than unknown. A `*` item isn't met while any run at
+the head is still in progress. Every list is read at most 10 pages of
 100.
 
 A woken session's turn names the pull request, built only from the
@@ -1963,7 +1984,8 @@ The words, and what to do about each:
 | `server-error` | Nothing; GitHub failed, and the next pass tries again |
 | `timeout` | Nothing, unless it keeps happening: the forge was slow, or the waits commands used up the pass's 60 seconds |
 | `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
-| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included |
+| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included, or use `["*"]` for every check. If the item already names `*`, the head has no check yet; if it stays that way, the repository runs none on this pull request, so wait on something else |
+| `checks-invalid` | Have the worker set its wait again with `*` as the only name, or with the real names and no `*` |
 | `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
 | `spacing-unavailable` | Read the error the pass printed on stderr. Make `~/.niwa/wake/` a 0700 directory of yours that you can write, and `~/.niwa/wake/forge.json` a 0600 regular file of yours, or remove the stamp and let the next pass that reads write a new one. On a host whose files can't be locked, `checks` items aren't read at all; wait on something else there |
 
