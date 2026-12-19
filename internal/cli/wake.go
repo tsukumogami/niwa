@@ -281,6 +281,9 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 		case f.State == wake.StateSpent && f.Reason == wakeReasonOutcomeLost:
 			line += "; the wake was lost, and niwa retask delivers the lost turn"
 		}
+		if rec, err := wake.ReadRecord(home, c.SessionID); err == nil {
+			line += wakeAlertStatus(home, c.SessionID, rec)
+		}
 		fmt.Fprintln(out, line)
 	}
 	// A session whose last log line is unknown is waiting on a checks item
@@ -516,6 +519,14 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 	}
 	deliverWakes(ctx, home, checks, &wakeSlots{left: wakeDeliveriesPerPass}, due, out)
 	checks.finish()
+	// The alerts go after every delivery, outside every instance lock, and
+	// only under the pass lock, which their marks' writes need: with nothing
+	// keeping two passes apart, two could send the same alert.
+	if locked {
+		sendWakeAlerts(ctx, home, wake.HeldPassLock(home), cands, os.Stderr)
+	} else if len(wakeAlertsDue(home, cands, nil)) > 0 {
+		fmt.Fprintln(os.Stderr, "niwa wake: this host's files can't be locked, so the pass sends no alert")
+	}
 	return nil
 }
 
