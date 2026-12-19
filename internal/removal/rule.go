@@ -90,7 +90,9 @@ type Check struct {
 	// Class says whether the keep is something found or a check that
 	// couldn't run. The site that makes the keep sets it; A caller reads an
 	// unset class as held (Held), so a keep nobody classified still keeps.
-	Class KeepClass
+	Class KeepClass // Hold is the keep record's hold, set only on the hold check's keep for
+	// it, so the pass can record the unit as held.
+	Hold *KeepHold
 }
 
 // KeepClass is what kind of keep a Check is.
@@ -152,6 +154,10 @@ type Verdict struct {
 	// TrimKept is every build tree of a unit that stays that the trim
 	// leaves, with why.
 	TrimKept []TrimKept
+	// Keep is the unit's keep record as the rule read and judged it: the
+	// decoded record, each named file's resolved path, recorded hash and
+	// size, and its review day. The kept-set move works from it.
+	Keep KeepRead
 }
 
 // First returns the first keeping check, the one that decided the verdict.
@@ -346,6 +352,11 @@ type evalState struct {
 	classes  classes
 	reads    []RepoRead
 	released []release.Release
+	// keep is the one read of the unit's keep record, made on first use.
+	keep *KeepRead
+	// briefCandidates are the files the outside check counted as unique,
+	// which the brief's freshness test dates.
+	briefCandidates []string
 }
 
 // addReleased adds rs to the evaluation's released items, each item and
@@ -390,7 +401,7 @@ func Evaluate(ctx context.Context, u Unit, p Policy) Verdict {
 // EvaluateHand runs the checks a person's own removal command (destroy or
 // cleanup) shares with the rule: hold, records, repository and outside, in
 // the rule's order, over the same state Evaluate uses. It never runs the
-// liveness check, the session checks or the named-files placeholder: the
+// liveness check, the session checks or the named-files check: the
 // command decides about running sessions itself, and the unit it is given
 // carries none. The evidence of every check is the text Evaluate produces
 // for the same unit, because the same functions produce it. It reads and
@@ -421,7 +432,7 @@ func ruleChecks() map[CheckName]checkFunc {
 		CheckRecords:    checkRecords,
 		CheckRepository: checkRepositories,
 		CheckOutside:    checkOutside,
-		CheckNamedFiles: noCheckYet,
+		CheckNamedFiles: checkNamedFiles,
 	}
 }
 
@@ -452,6 +463,7 @@ func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (
 			v.Checks = append(v.Checks, c)
 		}
 	}
+	v.Keep = *s.keepRead(u)
 	v.Paths = s.classes.sorted()
 	v.Repos = s.reads
 	v.Released = s.released
@@ -461,11 +473,6 @@ func runChecks(ctx context.Context, u Unit, p Policy, only map[CheckName]bool) (
 // EvidenceStoppedUnmarked is the evidence a stopped unit with no retire mark
 // keeps with.
 const EvidenceStoppedUnmarked = "its session is stopped and it carries no retire mark"
-
-// noCheckYet is a check whose records the rule doesn't read yet. It keeps
-// nothing, which removes nothing an earlier reap would have kept: that reap
-// read none of them either.
-func noCheckYet(context.Context, Unit, Policy, *evalState) []Check { return nil }
 
 // checkLiveness keeps a unit whose session isn't proven gone, and one with a
 // live process whose working directory is inside the instance. A stopped

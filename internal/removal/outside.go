@@ -590,7 +590,9 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	if len(unique) > 0 {
 		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "files outside every repository: " + nameSome(unique)})
 	}
-	return append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
+	s.briefCandidates = append(s.briefCandidates, unique...)
+	keeps = append(keeps, checkJobDir(ctx, u, p, pats, s, skip)...)
+	return append(keeps, briefFreshness(u, s, s.briefCandidates)...)
 }
 
 // provisionedSets splits Policy.ProvisionedNames into the files and the
@@ -713,6 +715,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	if len(unique) > 0 {
 		keeps = append(keeps, Check{Paths: unique, Class: KeepHeld, Evidence: "job scratch counted as unique" + why + ": " + nameSome(unique)})
 	}
+	s.briefCandidates = append(s.briefCandidates, unique...)
 	return keeps
 }
 

@@ -157,6 +157,35 @@ type UnitRecord struct {
 	KeptReasonClass string        `json:"kept_reason_class,omitempty"`
 	Disagreement    *Disagreement `json:"disagreement"`
 	RestoredAt      *time.Time    `json:"restored_at"`
+	// Held is the keep record's hold as the last pass found it in effect,
+	// nil when the record held nothing then.
+	Held *UnitHeld `json:"held,omitempty"`
+}
+
+// UnitHeld is a keep record's hold as the unit record stores it: the
+// record's owner and reason, scrubbed, and the start of its review day, nil
+// when it gives none. Whether the review is due is worked out when the
+// record is read (Due), never stored.
+type UnitHeld struct {
+	Owner  string     `json:"owner"`
+	Reason string     `json:"reason"`
+	Review *time.Time `json:"review"`
+}
+
+// Due reports whether the hold's review day has passed at now. A hold with
+// no review day is never due.
+func (h UnitHeld) Due(now time.Time) bool {
+	return h.Review != nil && now.After(*h.Review)
+}
+
+// UnitHeldOf is the stored form of h.
+func UnitHeldOf(h KeepHold) *UnitHeld {
+	out := &UnitHeld{Owner: h.Owner, Reason: h.Reason}
+	if !h.Review.IsZero() {
+		r := h.Review.UTC()
+		out.Review = &r
+	}
+	return out
 }
 
 // UnitReadKind is what reading a unit record found.

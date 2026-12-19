@@ -181,8 +181,30 @@ func buildUnitRecord(o unitOutcome, prev *removal.UnitRecord, stopped time.Time,
 	if o.Disagreement != nil {
 		r.Disagreement = scrubDisagreement(o.Disagreement)
 	}
+	if h := keepHoldOf(o); h != nil {
+		r.Held = removal.UnitHeldOf(removal.KeepHold{
+			Owner:  removal.ScrubEvidence(h.Owner, unitReasonMax),
+			Reason: removal.ScrubEvidence(h.Reason, unitReasonMax),
+			Review: h.Review,
+		})
+	}
 	r.State = unitState(o, prev)
 	return r
+}
+
+// keepHoldOf is the keep record's hold this pass found on outcome o: the
+// one that kept it from the over question, or the rule's hold check's keep
+// for it. Nil when neither found one.
+func keepHoldOf(o unitOutcome) *removal.KeepHold {
+	if o.Over != nil && o.Over.Held != nil {
+		return o.Over.Held
+	}
+	for _, c := range o.Checks {
+		if c.Hold != nil {
+			return c.Hold
+		}
+	}
+	return nil
 }
 
 // unitState is the state word for outcome o, the unit's previous record
@@ -520,9 +542,28 @@ func unitStateLines(r removal.UnitRead, now time.Time) []string {
 	} else if u.MarkNote != "" {
 		lines = append(lines, removal.ScrubEvidence(u.MarkNote, unitEvidenceMax))
 	}
-	// The keep record's hold (a later release) prints here as
-	// "held by keep record (owner <o>): <reason>; review due <date>".
+	if h := u.Held; h != nil {
+		lines = append(lines, heldLine(*h))
+	}
 	return lines
+}
+
+// heldLine is the listing's line for a keep record's hold:
+// "held by keep record (owner <o>): <reason>; review due <date>", the owner,
+// reason and review each left out when the record gives none. Every string
+// is scrubbed again.
+func heldLine(h removal.UnitHeld) string {
+	line := removal.EvidenceKeepHold
+	if owner := removal.ScrubEvidence(h.Owner, unitReasonMax); owner != "" {
+		line += " (owner " + owner + ")"
+	}
+	if reason := removal.ScrubEvidence(h.Reason, unitReasonMax); reason != "" {
+		line += ": " + reason
+	}
+	if h.Review != nil {
+		line += "; review due " + h.Review.UTC().Format(time.DateOnly)
+	}
+	return line
 }
 
 // unitExitText is a not-over answer with no reason line: the exit status

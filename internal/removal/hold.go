@@ -17,12 +17,13 @@ const DispatchRetainMarker = ".niwa/dispatch-retain"
 // maxReasonBytes bounds how much of a hold's recorded reason is read.
 const maxReasonBytes = 1024
 
-// checkHold keeps a unit carrying the dispatch-retain marker, and a unit for
-// each keep its sessions' facts give (sessionKeeps), in that order. The
-// marker's own early returns end only the marker part: a unit with no .niwa
-// still gets its session keeps.
+// checkHold keeps a unit carrying the dispatch-retain marker, a unit for
+// each keep its sessions' facts give (sessionKeeps), and a unit its keep
+// record holds, in that order. The marker's own early returns end only the
+// marker part: a unit with no .niwa still gets its session keeps.
 func checkHold(_ context.Context, u Unit, p Policy, s *evalState) []Check {
-	return append(markerHold(s), sessionKeeps(u, p)...)
+	keeps := append(markerHold(s), sessionKeeps(u, p)...)
+	return append(keeps, keepHoldChecks(u, p, s.keepRead(u))...)
 }
 
 // markerHold keeps a unit carrying the dispatch-retain marker. The marker is

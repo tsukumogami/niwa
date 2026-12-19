@@ -1114,10 +1114,11 @@ Each check:
 | `check` | The check that keeps the unit: `liveness`, `hold`, `records`, `repository`, `outside` or `named files` |
 | `paths` | The paths it names, relative to the instance; `job:` starts a path in the unit's job directory |
 | `evidence` | What it saw, as human text. Show it to a person; never parse it |
-| `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts can have one; left out when the keep has no date |
-| `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
+| `review` | When a person should look at the keep again (RFC 3339, UTC). Only a hold check from a session's facts or from the keep record can have one; left out when the keep has no date |
+| `due` | For a hold check from a session's facts: `true` once `review` has passed, or when the keep has no date niwa can trust. For the keep record's hold: `true` once `review` has passed, `false` when the record has no review day. `false` otherwise, and always `false` on every other check, liveness and the repository checks included. A due keep still keeps |
 
-A `hold` check comes from the dispatch-retain marker or from a session mapped
+A `hold` check comes from the dispatch-retain marker, from the unit's keep
+record (`.niwa/keep.json`, see the ephemeral session instances guide), or from a session mapped
 to the unit. A session whose mode is `interactive`, set by dispatch, a person
 or an agent, keeps the unit; its `evidence` names the session id and says
 "mode interactive, set by" who, and `review` is 14 days after the mode was
@@ -1165,7 +1166,7 @@ to a person; never parse it. A field niwa doesn't know is left out.
 | `kept_by` | Every check that kept the unit, in rule order, each with the fields of a `niwa.verdicts/v1` check: `check`, `paths`, `evidence`, `review` and `due`. `due` is worked out when the listing is read. Never `null` |
 | `kept_reason` | An acting step's refusal after the rule let the unit go. Its class decides `removal_answer`: `could-not-check` for a before_remove command that never answered, `held` for any other refusal and for a record written before the class was stored |
 | `disagreement` | A refusal recorded against a valid mark: `step`, `message` and `at` |
-| `held` | Reserved for a later release; always left out |
+| `held` | Left out unless the unit's keep record (`.niwa/keep.json`) held it at the last pass. Otherwise `owner` and `reason`, the record's own text, scrubbed again on read; `review_due`, the record's review day (`YYYY-MM-DD`), left out when the record has none; and `due`, `true` once that day has started (UTC), worked out when the listing is read. A due hold still keeps |
 
 The pass writes the record only when it acts, never on `--verdict-only`, and
 only under the instance's lock. A unit it removes has no record left. A unit
