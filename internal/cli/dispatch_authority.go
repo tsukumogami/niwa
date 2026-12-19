@@ -773,7 +773,91 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 	if reason == "" {
 		reason = "this runs in an agent session with no caller key, and no session record verifies it as dispatched into this instance; " + callerWayOut
 	}
-	return holdsNone(reason)
+	none := holdsNone(reason)
+	if anchored == nil {
+		// In an instance no dispatch made, the session a person bound at
+		// its root holds the machine config's roles for it, and hands out
+		// only those; it still grants no authority.
+		none.MachineRoles = boundRootCallerRoles(grants, placed, cwdInstance)
+	}
+	return none
+}
+
+// dispatchAccountHome is the account's home from the user database, the
+// only home dispatch reads [[instance_roles]] under. A variable so a test
+// can give it a temporary home.
+var dispatchAccountHome = callerplace.AccountHome
+
+// boundRootCallerRoles is the roles the machine config gives the caller as
+// the session bound at the instance root, or none. The caller is the
+// session its nearest claude process's session record names, with no
+// dispatch-mode variable and its project directory the instance root.
+//
+// The entries come only from the account's own machine config (see
+// accountInstanceRoles), never from a config the caller's XDG_CONFIG_HOME or
+// HOME points at, so what the bound session can hand out is limited to the
+// roles that config's entries give the root.
+func boundRootCallerRoles(grants grantResolver, caller callerSession, inst workspace.FoundInstance) []string {
+	if os.Getenv(config.DispatchModeEnv) != "" {
+		return nil
+	}
+	entries := accountInstanceRoles(grants.policy)
+	if len(entries) == 0 {
+		return nil
+	}
+	// The caller is the session the nearest claude process's own session
+	// record names, found by a walk that refuses a process started with the
+	// caller key or the dispatch mode. Its variables and job record are the
+	// caller's to set, so they never choose the id; when set, they must
+	// agree with it.
+	id, ok := callerplace.NearestSessionRecordID()
+	if !ok {
+		return nil
+	}
+	if caller.Var != "" && caller.Var != id {
+		return nil
+	}
+	if caller.RecordID != "" && !caller.RecordElsewhere && caller.RecordID != id {
+		return nil
+	}
+	return authority.MachineRoles(authority.MachineRoleQuery{
+		SessionID:    id,
+		ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+		InstanceRoot: inst.Instance,
+		Entries:      entries,
+		Reads:        machineRoleReads(),
+	})
+}
+
+// accountInstanceRoles reads [[instance_roles]] from the account home's
+// .config/niwa/config.toml, the home taken from the user database, and
+// resolves them against the roles policy declares. The caller sets
+// XDG_CONFIG_HOME and HOME for its own command, and the gate guards the
+// machine config only where the hook finds it, so a config either variable
+// names elsewhere could say anything: when either names anywhere but the
+// account's home and its .config, there are no entries. Any read that fails
+// gives none.
+func accountInstanceRoles(policy authority.Policy) []authority.InstanceRoleEntry {
+	home, err := dispatchAccountHome()
+	if err != nil || !filepath.IsAbs(home) {
+		return nil
+	}
+	home = filepath.Clean(home)
+	if v := os.Getenv("HOME"); v != "" && filepath.Clean(v) != home {
+		return nil
+	}
+	configHome := filepath.Join(home, ".config")
+	if v := os.Getenv("XDG_CONFIG_HOME"); v != "" && filepath.Clean(v) != configHome {
+		return nil
+	}
+	gc, err := config.LoadGlobalConfigFrom(filepath.Join(configHome, "niwa", "config.toml"))
+	if err != nil || gc == nil {
+		return nil
+	}
+	p := policy
+	p.RoleDiagnostics = nil
+	authority.ResolveInstanceRoles(&p, gc.InstanceRoles)
+	return p.InstanceRoles
 }
 
 // callerCapAt is callerCap outside every instance, and for a stripped caller

@@ -67,6 +67,10 @@ type RepoRead struct {
 	status []statusEntry
 	index  []indexEntry
 	staged []string
+	// prints are the rule's fingerprints of the untracked and git-ignored
+	// paths it counted as unique, keyed by the path status printed. The
+	// re-read takes the same paths again.
+	prints map[string]string
 }
 
 // Linked reports whether the repository is a linked worktree's admin
@@ -93,6 +97,10 @@ type repoState struct {
 	status    []string
 	index     []string
 	staged    []string
+	prints    map[string]string
+	// unread names each loose path whose fingerprint couldn't be read;
+	// the snapshot counts each as a read that failed.
+	unread    []string
 	refs      map[string]string
 	worktrees map[string]string
 	stashes   []string
@@ -159,6 +167,7 @@ func (e *Env) takeSnapshot(ctx context.Context, v Verdict, instancePath, at stri
 			continue
 		}
 		s.repos[r.Rel] = st
+		s.failed = append(s.failed, st.unread...)
 	}
 	records, err := hashRecords(at)
 	if err != nil {
@@ -246,12 +255,27 @@ func (e *Env) readRepoState(ctx context.Context, r RepoRead, instancePath, at st
 		if warn != "" {
 			return nil, fmt.Errorf("the status read reported a problem: %s", warn)
 		}
-		st.status = statusKeys(entries)
+		if len(r.prints) > 0 {
+			paths := make([]string, 0, len(r.prints))
+			for p := range r.prints {
+				paths = append(paths, p)
+			}
+			sort.Strings(paths)
+			st.prints = fingerprintLoose(dirs.WorkTree, paths)
+			for _, p := range paths {
+				if fingerprintIsUnread(st.prints[p]) {
+					st.unread = append(st.unread, lab.loose(r.Rel, p)+": could not be read: "+st.prints[p])
+				}
+			}
+		}
 		index, err := listIndex(ctx, e, dirs, opts)
 		if err != nil {
 			return nil, err
 		}
 		st.index = indexKeys(index)
+		// The same filter the first read applied, so a tracked file whose
+		// case differs only on disk is no difference between the two.
+		st.status = statusKeys(dropCaseTwinEntries(dirs.WorkTree, entries, index, nil))
 	}
 	if r.prunable {
 		staged, err := e.readPrunedIndex(ctx, dirs.GitDir)
@@ -433,6 +457,7 @@ func (s Snapshot) RuleDifferences(v Verdict) []string {
 			continue
 		}
 		out = append(out, pathDiffs(r.Rel, statusKeys(r.status), st.status)...)
+		out = append(out, printDiffs(r.Rel, r.prints, st.prints)...)
 		out = append(out, pathDiffs(r.Rel, indexKeys(r.index), st.index)...)
 		out = append(out, pathDiffs(r.Rel, sortedCopy(r.staged), st.staged)...)
 	}
@@ -481,6 +506,7 @@ func CompareSnapshots(before, after Snapshot, lost []string) []string {
 			continue
 		}
 		out = append(out, pathDiffs(rel, b.status, a.status)...)
+		out = append(out, printDiffs(rel, b.prints, a.prints)...)
 		out = append(out, pathDiffs(rel, b.index, a.index)...)
 		out = append(out, pathDiffs(rel, b.staged, a.staged)...)
 		out = append(out, mapDiffs("ref ", rel, b.refs, a.refs, nil)...)
@@ -536,6 +562,36 @@ func pathDiffs(rel string, before, after []string) []string {
 		}
 	}
 	return dedupe(out)
+}
+
+// loose names the loose path p of the repository rel the way the status
+// differences do.
+func (l snapshotLabeler) loose(rel, p string) string {
+	p = strings.TrimSuffix(p, "/")
+	if rel == "." || rel == "" {
+		return p
+	}
+	return rel + "/" + p
+}
+
+// printDiffs names each loose path whose fingerprint changed between two
+// reads. A fingerprint that is a read's failure is left to the snapshot's
+// failed list, where it counts as could-not-check.
+func printDiffs(rel string, before, after map[string]string) []string {
+	var out []string
+	for p, b := range before {
+		a, ok := after[p]
+		if !ok || a == b || fingerprintIsUnread(a) || fingerprintIsUnread(b) {
+			continue
+		}
+		name := strings.TrimSuffix(p, "/")
+		if rel != "." && rel != "" {
+			name = rel + "/" + name
+		}
+		out = append(out, name+" (rewritten)")
+	}
+	sort.Strings(out)
+	return out
 }
 
 // mapDiffs names each key that is new, changed or gone between two maps,

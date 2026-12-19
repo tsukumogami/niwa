@@ -41,7 +41,11 @@ var watchDiscardCmd = &cobra.Command{
 	Long: `Discard every staged review from one source in this workspace. For each
 review, in the order niwa watch staged shows, discard runs the workspace's
 pre-removal check, stops the review's Claude Code session, removes it from
-the agent view, destroys its instance and deletes its staged record.
+the agent view, waits up to 10 seconds for the session's own processes (its
+hooks, proved by the session id in their environment) to leave the
+instance, destroys its instance and deletes its staged record. Discard
+never waits for or stops any other process; one in the instance keeps it,
+with a line saying why.
 
 Nothing is forced. A review the pre-removal check keeps, whose session
 Claude Code won't stop or remove, whose record holds no session id, or whose
@@ -378,6 +382,14 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		case decidedHoldsDecision:
 			return heldWhy("its session, now stopped and removed, recorded decision " + safeText(listed.ID) + "; run niwa watch decide " + row.handle + " to finish it")
 		}
+	}
+	// The session is stopped, but a hook it started can still be finishing
+	// in the instance, and the rule keeps an instance any live process sits
+	// in. Discard waits a short, fixed time for the session's own processes,
+	// proved by the session id in their environment, before it asks the
+	// rule. It stops nothing, and the rule is asked the same way after.
+	if d.src.DiscardsSession {
+		d.waitDiscardedSessionHooks(stagedLabel(rec), row.handle, rec.InstancePath, recordSessionIDs(rec))
 	}
 	// A person asked for this removal, so a review instance's pull-request
 	// clone is left out of the rule as niwa destroy leaves it out.

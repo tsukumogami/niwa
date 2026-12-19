@@ -202,7 +202,8 @@ rules, a `[gate.commands.authority]` rule, an operation such as
 `gh run rerun` or a push, and the unresolved rule decide exactly as they
 would for a session with no role.
 A session that doesn't hold the role, a session whose record can't be used,
-and a session niwa didn't dispatch get no lift. The role's commands are read
+and a session niwa didn't dispatch get no lift, except the one session bound
+at an instance root (see below). The role's commands are read
 from the current config on every call, so removing an entry takes it away
 from a running session at once. Once `niwa authority change` withholds any
 authority from a session, the session keeps its roles but none of their
@@ -297,6 +298,100 @@ config declares `upkeep`. A personal config (`~/.config/niwa/config.toml`)
 can't add roles or rules: an `authority`, `gate` or `instance_roles` key under
 its `[global]` or `[workspaces.<name>]` is ignored with a warning naming the
 key.
+
+#### Roles for the session bound at an instance root
+
+A session niwa didn't dispatch, such as a chat a person opened at an
+instance root, holds no role. The machine config can give one such session,
+and only one per instance root, the commands of roles the workspace declares.
+Two things have to agree: an `[[instance_roles]]` entry in
+`config.toml`, edited by hand, and a binding a person makes at a terminal.
+
+```toml
+# ~/.config/niwa/config.toml (or $XDG_CONFIG_HOME/niwa/config.toml)
+[[instance_roles]]
+instance         = "/home/me/ws/inst-1"
+instance_created = 2026-03-04T05:06:07Z
+host             = "0F1E2D3C-4B5A-6978-8796-A5B4C3D2E1F0"
+roles            = ["upkeep"]
+```
+
+`instance` is the instance root. `instance_created` is the `created` time in
+that root's `.niwa/instance.json`, so an instance made later at the same path
+doesn't inherit the entry. `host` is this host's identity: `gethostuuid` on
+macOS, `/etc/machine-id` on Linux. Elsewhere niwa reads no identity, and no
+entry ever matches. `roles` names roles the workspace declares; a role no
+layer declares is skipped with an `unknown-role` warning, and the entry's other
+roles stand. Anything else wrong with the table, in any entry (a missing key,
+an unknown key, a relative path, a value of the wrong type), drops the whole
+table with one `instance-roles-invalid` warning, and the rest of the policy
+loads as before. `niwa config set instance-roles` and `niwa config unset
+instance-roles` only refuse: the table is hand-edited, and every other
+`niwa config` setter keeps its entries when it rewrites the file.
+
+Then, from the instance root, at a terminal:
+
+```
+niwa authority bind-root --session 3c9e8f1a-2b4d-4e6f-8a1b-2c3d4e5f6a7b
+```
+
+It prints the id and binds it only when you type the same id back. It needs a
+terminal on standard input and output, `--session` is required (niwa never
+picks the session itself), and it refuses anywhere but an instance root. The
+binding is `.niwa/root-session.json`, schema `niwa.root-session/v1`, with the
+session id, `bound_at` and the host identity. `niwa authority bind-root
+--clear` removes it.
+
+The bound session gets its roles' commands, lifted past `ask` rules as a
+dispatched session's are, with rule `role:upkeep` and a reason naming the
+machine setting. It gets the commands only, never the roles' authorities. It
+gets them when every one of these holds: the hook payload's session id is the
+bound id, the session carries no dispatch marker (no `NIWA_DISPATCH_MODE` and
+no launch record in the instance), `CLAUDE_PROJECT_DIR` resolves to the
+instance root (an unset one never falls back to the working directory), an
+entry names that root, its `instance_created` and `host` match, and the
+binding's host is this host. niwa reads the binding, `instance.json` and the
+host identity only once the marker, project directory and entry checks pass,
+so a dispatched session, or one at a root no entry names, reads none of them.
+The binding is read only when `.niwa` is a real directory and the file is a
+regular file, not a symlink, owned by you and at most 4 KiB.
+
+The gate denies `niwa authority bind-root` to every session, whatever it
+holds, with rule `builtin:bind-root`. It looks twice. The parsed check finds
+niwa (by file name, in any case) followed by `bind-root`, or by a word that is
+or could be `authority` and then one that could be `bind-root`, so
+`niwa --instance x authority bind-root`, `env -i X=1 niwa ...`,
+`sh -c '...'`, `xargs niwa bind-root` and `niwa $X authority bind-root` are
+all denied. Any other command whose words could become a niwa line at run
+time is held to the same rule: `authority` followed by a run-time word, as
+in `x authority bind-$X` or `x authority $X`, is denied. The word check
+denies any line holding `bind-root` as a whole word in any case, which
+catches wrappers the classifier doesn't see through (`script`, `timeout`,
+`setsid`, `stdbuf`), and any line where `authority` is followed by a word
+that's only the start of it (`bind-`, `bind-ro`), as in
+`printf 'niwa authority bind-%s' root | sh`. A split shorter than that
+(`printf 'niwa authority b%s' ind-root | sh`) is caught another way: text a
+shell runs is unresolved when printf's format holds a `%` directive or an
+escape other than `\n`, or echo's words hold a backslash, and a line that
+names `authority` and runs unresolved shell text is denied by
+`builtin:bind-root`. It also denies `grep bind-root docs`, and a line that
+pipes formatted text naming `authority` into a shell; that's the cost of
+reading the line as written.
+
+bind-root stays denied while the policy can't load. None of these checks
+reads the policy, so a `[gate]` table with an error still gives
+`builtin:bind-root` for the command, rather than the failure verdict.
+
+The command doesn't rely on the gate alone. It refuses a caller it places
+as an agent, by an agent's session variables or the caller key, or by a
+`claude` or `codex` process above it, even when standard input and output
+are a terminal, as `script -q /dev/null` gives them. The
+binding, the `.niwa` directory holding it, the instance directory and the
+machine config's directory are all gate-write. So are the account home's
+`.config/niwa` and `.claude/sessions`, read from the user database as
+dispatch reads them, even when the hook's `HOME` names somewhere else. See
+[authority-grants.md](authority-grants.md) for which sessions get nothing and
+what a resumed session keeps.
 
 ### Help forms
 
@@ -450,13 +545,17 @@ instance is missed:
   store, which `niwa stop`, `niwa cleanup` and `niwa retire` walk the
   dispatch subtree from and the grant resolver reads, so a session can't
   rewrite an entry to move another dispatch's sessions into its own subtree;
-  niwa writes the entries itself), `~/.niwa/` (the verdict log included) and
-  `~/.config/niwa/`;
+  niwa writes the entries itself), `~/.niwa/` (the verdict log included),
+  `~/.config/niwa/` and, when `XDG_CONFIG_HOME` puts the machine config
+  elsewhere, `$XDG_CONFIG_HOME/niwa/` too, and `.config/niwa/` under the
+  account's home from the user database when the hook's `HOME` differs;
 - the niwa binary the hook resolves and any file named `niwa` in a directory
   on the hook's `PATH`;
 - git's and gh's configuration and hooks (`.git/config` and `.git/hooks/` in
   any repo, `~/.gitconfig`, `~/.config/git/`, `~/.config/gh/`), Claude Code's
-  shell snapshots and the shell startup files.
+  shell snapshots, Claude Code's per-process session records
+  (`sessions/` under `~/.claude/`, `CLAUDE_CONFIG_DIR` or the account home's
+  `.claude/`, which niwa places a caller by) and the shell startup files.
 
 `.niwa/dispatch-briefs/` holds the briefs `/dispatch` writes and the job
 descriptions standing sessions keep current. Nothing the gate trusts reads
@@ -465,6 +564,14 @@ under `.niwa/` (`workspace.toml`, `instance.json`, `authority.json` and the
 rest), stays protected, as does a brief that's a symlink to one of those
 files or a hard link to `workspace.toml` or `authority.json`, and a `.claude`
 or `.git` directory under it.
+
+A write under `~/.niwa/wake/` (the wake pass's switch `on`, its records under
+`sessions/` and the `needed` stamp) is `gate-write` like the rest of
+`~/.niwa/`, but its reason names the wake pass's files rather than the gate's
+own, and `niwa gate explain` shows the operation's reason as `wake-files`.
+Only niwa writes them: a session that could write the switch would turn the
+wake pass on without the person's confirmation, and one that could write a
+record could mark a wait woken or held.
 
 Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
@@ -489,6 +596,21 @@ home trees past the bound. Past that budget niwa can't tell which copy a
 file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
+
+`rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
+operand under `--read-batch`, its sources under `--remove-source-files`, the
+files `--log-file`, `--write-batch` and `--only-write-batch` name, and the
+`--backup-dir`, `--partial-dir` and `--temp-dir` directories, both as given
+and under the destination. `find` writes the paths it searches when its
+expression holds `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir`
+whose command writes the file it's given, through a wrapper or a shell's
+`-c` text too, and when it feeds `xargs` running such a command; `-fprint`,
+`-fprint0`, `-fprintf` and `-fls` write the file they name.
+
+So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
+or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
+No workspace setting lifts `gate-write`, so the reason says the path holds
+the gate's files and to name the repository directory instead.
 
 ## `niwa gate hook`
 
@@ -560,7 +682,7 @@ wants to know whether a step needs a person.
 | `results[].command` or `.tool` | What was decided |
 | `results[].operations[]` | `kind`, `resolved`, `could_be`, `via`, `argv` and, for an unresolved operation, its `reason` |
 | `results[].verdict` | `none`, `ask` or `deny` |
-| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
+| `results[].rule` | What produced it: `operation:<kind>`, `script:<file name>`, `command:<rule>`, `tool:<entry>`, `gate-write`, `builtin:bind-root`, `unresolved`, `marker` or `floor`; for a command a held role's entry let through, `role:<name>` with verdict `none` |
 | `results[].reason` | As in the hook document |
 | `results[].ask_needs_prompting_mode` | `true` on an ask a dispatched session would see turned to deny in a mode that doesn't prompt |
 | `results[].cause` | On a `policy` failure only, as in the hook document |

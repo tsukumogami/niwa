@@ -59,7 +59,8 @@ import (
 // every record niwa itself keeps. An agent that rewrites ~/.claude/sessions,
 // or plants a record there for a pid it controls, can claim any keyless
 // dispatched session in the workspace, and with it that session's dispatch
-// subtree. The gate's protected paths don't cover that directory. A caller
+// subtree. The gate's protected paths cover that directory, so an agent tool
+// call can't write it, but a process the user runs outside the gate can. A caller
 // key can't be forged that way, which is why
 // this is a fallback for keyless sessions only: a session whose mapping holds
 // a key hash is placed by its key alone, never by a record, and
@@ -87,7 +88,51 @@ var (
 	// claudeSessionsDir is Claude Code's sessions directory, "" when there
 	// is none to read.
 	claudeSessionsDir = func() string { return accountSessionsDir(accountHome, os.Getenv) }
+	// unmarkedAgentProcess is the pid of the nearest claude process above
+	// niwa, found by a walk on which no process started with any of
+	// unmarkedEnvs.
+	unmarkedAgentProcess = func() (int, bool) {
+		return nearestAgentProcess(os.Getpid(), walkReader(), os.Getppid, "claude", unmarkedEnvs...)
+	}
+	// procStartOf is the start of process pid as the walk reads it, which a
+	// session record's procStart must name.
+	procStartOf = func(pid int) (uint64, bool) {
+		info, err := walkReader()(pid)
+		if err != nil {
+			return 0, false
+		}
+		return info.Start, true
+	}
 )
+
+// unmarkedEnvs are the variables no process on the walk to the bound root
+// session's claude process may have started with: the caller key and the
+// dispatch mode, which a dispatched session's processes carry.
+var unmarkedEnvs = []string{config.CallerKeyEnv, config.DispatchModeEnv}
+
+// NearestSessionRecordID is the session id in the Claude Code session record
+// of the nearest claude process above niwa, read from the account's sessions
+// directory under the same checks as PlaceWithSessionRecord's, or none. The
+// walk to that process refuses one on the way that started with the caller
+// key or the dispatch mode. It names the session running the command
+// without any variable the caller sets choosing it; the record is still a
+// file the caller's own user can write, which is why the gate protects the
+// sessions directory.
+func NearestSessionRecordID() (string, bool) {
+	pid, ok := unmarkedAgentProcess()
+	if !ok {
+		return "", false
+	}
+	start, ok := procStartOf(pid)
+	if !ok {
+		return "", false
+	}
+	sid, err := readSessionRecord(claudeSessionsDir(), pid, start)
+	if err != nil || !workspace.ValidSessionID(sid) {
+		return "", false
+	}
+	return sid, true
+}
 
 // accountHome is the current account's home directory from the system's user
 // database. It reads no environment variable.
@@ -140,12 +185,17 @@ func accountSessionsDir(home func() (string, error), getenv func(string) string)
 
 // StubSessionRecord makes PlaceWithSessionRecord read pid as the nearest
 // claude process and sessionsDir as Claude Code's sessions directory, for
-// tests. A pid of 0 finds no claude process.
+// tests. A pid of 0 finds no claude process. The process started at the
+// time StubRecordProcStart gives, which the record's procStart must name.
 func StubSessionRecord(pid int, sessionsDir string) (restore func()) {
-	prevProc, prevDir := agentProcess, claudeSessionsDir
+	prevProc, prevUnmarked, prevDir, prevStart := agentProcess, unmarkedAgentProcess, claudeSessionsDir, procStartOf
 	agentProcess = func() (int, bool) { return pid, pid > 0 }
+	unmarkedAgentProcess = func() (int, bool) { return pid, pid > 0 }
 	claudeSessionsDir = func() string { return sessionsDir }
-	return func() { agentProcess, claudeSessionsDir = prevProc, prevDir }
+	procStartOf = func(int) (uint64, bool) { return stubProcStart, true }
+	return func() {
+		agentProcess, unmarkedAgentProcess, claudeSessionsDir, procStartOf = prevProc, prevUnmarked, prevDir, prevStart
+	}
 }
 
 // PlaceWithSessionRecord is Place, except that an agent Place can't identify
@@ -162,7 +212,11 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 	if !ok {
 		return a
 	}
-	if id := recordSession(root, claudeSessionsDir(), pid); id != "" {
+	start, ok := procStartOf(pid)
+	if !ok {
+		return a
+	}
+	if id := recordSession(root, claudeSessionsDir(), pid, start); id != "" {
 		return attribution.Attribution{Kind: attribution.Agent, Session: id, Evidence: fmt.Sprintf("%s%d", EvidenceSessionRecordPrefix, pid)}
 	}
 	return a
@@ -171,8 +225,8 @@ func PlaceWithSessionRecord(root string) attribution.Attribution {
 // recordSession is the session the record of process pid names, when that
 // is exactly one session niwa dispatch started under root with no caller key
 // and the launch record of its dispatch names the same session; "" otherwise.
-func recordSession(root, sessionsDir string, pid int) string {
-	sid, err := readSessionRecord(sessionsDir, pid)
+func recordSession(root, sessionsDir string, pid int, start uint64) string {
+	sid, err := readSessionRecord(sessionsDir, pid, start)
 	if err != nil || !workspace.ValidSessionID(sid) {
 		return ""
 	}
@@ -208,6 +262,7 @@ func recordSession(root, sessionsDir string, pid int) string {
 type sessionRecordFields struct {
 	PID       json.RawMessage `json:"pid"`
 	SessionID json.RawMessage `json:"sessionId"`
+	ProcStart json.RawMessage `json:"procStart"`
 }
 
 // readSessionRecord reads <sessionsDir>/<pid>.json and returns the session
@@ -217,8 +272,10 @@ type sessionRecordFields struct {
 // link to somewhere the caller wrote. The file is opened the same way and
 // without blocking on a FIFO, and must be a regular file owned by the
 // current user and no larger than MaxSessionRecordBytes. A pid field, when
-// present, must be pid.
-func readSessionRecord(sessionsDir string, pid int) (string, error) {
+// present, must be pid, and the procStart field must name start, the walked
+// process's start (procStartMatches): a record with no procStart, or one
+// left by an earlier process that had the same pid, places nobody.
+func readSessionRecord(sessionsDir string, pid int, start uint64) (string, error) {
 	if sessionsDir == "" || pid <= 0 {
 		return "", errors.New("no Claude Code sessions directory or process id")
 	}
@@ -274,6 +331,10 @@ func readSessionRecord(sessionsDir string, pid int) (string, error) {
 			return "", fmt.Errorf("%s names another process", path)
 		}
 	}
+	var procStart string
+	if json.Unmarshal(r.ProcStart, &procStart) != nil || !procStartMatches(procStart, start) {
+		return "", fmt.Errorf("%s names no start or another process's start", path)
+	}
 	var sid string
 	if json.Unmarshal(r.SessionID, &sid) != nil || sid == "" {
 		return "", fmt.Errorf("%s records no session id", path)
@@ -304,13 +365,13 @@ func openOwnedDir(dirfd int, path string) (int, error) {
 // nearestAgentProcess walks self's ancestors, with the ancestry walk's
 // pid-reuse checks, to the first one running binary. Every process on the
 // way, that one included, must have environment names the walk can read and
-// none named keyEnv: a process started with the caller key means the caller
-// runs in a keyed session. That is a best-effort early stop; recordSession's
+// none named in keyEnvs: a process started with the caller key means the
+// caller runs in a keyed session. That is a best-effort early stop; recordSession's
 // refusal of a mapping with a key hash is what keeps a record from placing a
 // keyed session (see the package comment). Any ancestor that
 // can't be read, or that may be a reused pid, ends it with none found, and so
 // does a parent of self that changed while the walk ran (ppid).
-func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func() int, binary, keyEnv string) (int, bool) {
+func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func() int, binary string, keyEnvs ...string) (int, bool) {
 	sig := agentSignals{binaries: map[string]bool{binary: true}, installDirs: agentInstallDirs}
 	me, err := read(self)
 	if err != nil {
@@ -323,8 +384,10 @@ func nearestAgentProcess(self int, read func(int) (ProcInfo, error), ppid func()
 			return 0, false
 		}
 		for _, n := range info.EnvNames {
-			if n == keyEnv {
-				return 0, false
+			for _, k := range keyEnvs {
+				if n == k {
+					return 0, false
+				}
 			}
 		}
 		if sig.agentBinary(info) == binary {

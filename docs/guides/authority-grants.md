@@ -525,6 +525,82 @@ take no `--role`, and the record and its copy under the workspace root's
 `.niwa-lineage-authority/`, which a resume or reset restores, are both
 gate-write (see the protected paths in `gate-policy.md`).
 
+#### The session bound at an instance root
+
+One session no dispatch started can hold roles: the one a person bound at an
+instance root with `niwa authority bind-root`, when the machine config's
+`[[instance_roles]]` names that root (the entry, the binding and the checks
+the gate runs are in `gate-policy.md`, under roles for the session bound at
+an instance root). It holds those roles' commands, never their authorities.
+It's still an agent session, so the role cap applies when it dispatches: it
+can give a worker a machine role it holds, which the worker's launch record
+then carries, and nothing else. Any other declared role is refused with the
+line above, naming the roles it holds:
+
+```text
+niwa: error: role triage is wider than the dispatcher's roles: the dispatcher holds roles upkeep, from the machine config as the session bound at this instance root
+```
+
+At dispatch, niwa reads the `[[instance_roles]]` entries only from
+`.config/niwa/config.toml` under the account's home, as the system's user
+database gives it. `XDG_CONFIG_HOME` and `HOME` are the caller's to set for
+its own command, so when either names anywhere but that home and its
+`.config`, the session holds no machine role at dispatch. The gate reads
+the config the hook's own environment names, which a tool call can't change,
+and guards that directory.
+
+It grants no more authorities than any agent session nothing identifies. A
+person at a terminal at the same root is no agent session, so it still takes
+any declared role.
+
+These sessions get nothing from the machine config, in the gate or at
+dispatch:
+
+- a second session at the same root, under any other id;
+- a session the bound session starts, a dispatched worker included;
+- a session with no `NIWA_DISPATCH_MODE` that sets `CLAUDE_PROJECT_DIR` to the
+  root but runs under another id;
+- the bound session resumed under a new id, and the session after `/clear`,
+  which Claude Code runs under a new id;
+- any session with `NIWA_DISPATCH_MODE` set, or in an instance with a launch
+  record;
+- a session whose `CLAUDE_PROJECT_DIR` is unset, or resolves anywhere but the
+  instance root (niwa never falls back to the working directory);
+- every session, when the entry's `instance_created` isn't the root's
+  `instance.json` `created` time, its `host` isn't this host, the binding's
+  host isn't this host, or the host identity can't be read.
+
+A resume under the same id keeps the roles, since the id is what was bound.
+That's the takeover limit: anything that can resume the bound session under
+its own id, as `claude --resume <id>` does, gets its roles' commands. niwa
+doesn't bound it. Clear the binding (`niwa authority bind-root --clear`) when
+the session's work is done.
+
+At dispatch there's no hook payload, so niwa places the caller the way it
+places a session dispatched before caller keys. It walks up from itself to
+the nearest `claude` process, and gives no machine role when any process on
+the way, that one included, started with `NIWA_CALLER_KEY` or
+`NIWA_DISPATCH_MODE` in its environment, or can't be read. It then reads that
+process's own Claude Code session record, `sessions/<pid>.json` under the
+account's `.claude` (from the user database, never from `HOME` or
+`CLAUDE_CONFIG_DIR` naming elsewhere), with the file checks
+[Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys)
+lists, its `procStart` included, and the session id there must be the bound
+id. The session variable and job record, when set, must agree with it,
+but they never choose it, so a worker naming the bound id in its own
+variables gets nothing. The sessions directory is gate-write.
+
+The limit is the same-user trust the session record placement has. The
+record is a file your own user can write. The gate stops an agent's tool
+call from writing it, but a process the user runs outside the gate (a
+program the agent built and started, say) could plant a record naming the
+bound id for a claude process it controls. What that buys is handing a child
+the roles the root's entries already give, never an authority. The same
+limit applies to binding: `bind-root` refuses a caller it places as an
+agent, by its variables or a `claude` or `codex` process above it, even with
+a terminal, so such a program would have to leave the agent's process tree
+and drop its variables first.
+
 `--parent-from` only chooses which instance is the dispatcher; it never adds
 to what may be passed on. Run from outside every instance by a session whose
 own mapping names a dispatch, it's capped by both the named instance and that
@@ -1071,8 +1147,12 @@ act on its own workers, matched against what its dispatch already recorded:
    directories are each opened without following a symlink and must be
    directories the user owns. The record must be a regular file owned by the
    user and at most 64 KiB, opened without following a symlink. A `pid`
-   field, when it has one, must name that process. Its `sessionId` is the
-   candidate.
+   field, when it has one, must name that process, and its `procStart` must
+   be that process's start: on macOS the time `ps -o lstart` prints, in UTC,
+   to within a second; on Linux that time or the start field of
+   `/proc/<pid>/stat`. A record with no `procStart`, or one an earlier
+   process left under a pid the system has since reused, places nobody. Its
+   `sessionId` is the candidate.
 3. Exactly one session mapping must hold that session id. It must have
    origin `dispatch`, a dispatch id and no caller key hash. The launch record
    of that dispatch must name the same session.
@@ -1106,8 +1186,11 @@ mapping holds no key hash, so it never reaches a keyed session's workers and
 never overrides a parent the lineage names. An entry an older dispatch
 wrote with a `mapped` link naming the manager's own dispatch names no other
 parent, so the record's link is followed beside it. The link holds after
-the worker ends, since its lineage entry and launch record stay, so the
-sessions it dispatched stay in the manager's subtree. It doesn't change the lineage
+the worker ends, so the sessions it dispatched stay in the manager's
+subtree, but only while its launch record does: its lineage entry stays,
+and the record stays until a reap's sweep of the launch store removes it,
+once Claude Code has deleted the worker's transcript. From then on those
+sessions are in no subtree and a person removes them. It doesn't change the lineage
 entry, the worker's authority or the cap on what it may be granted.
 
 A worker such a manager dispatched from the root before `niwa dispatch`
@@ -1133,11 +1216,13 @@ The record is a file the same user can write, as is every store niwa keeps.
 An agent that rewrites `~/.claude/sessions`, or plants a record there for a
 `claude` process it starts, can claim any keyless dispatched session in the
 workspace and act on that session's subtree. A record written anywhere else
-is never read, but the gate's protected paths (see
-[gate-policy.md](gate-policy.md)) don't cover `~/.claude/sessions` either,
-so nothing but the same-user limit below stands between an agent and that
-directory. The other commands that place their caller don't read the
-record for that reason. The match is there so a manager started before
+is never read, and the gate's protected paths (see
+[gate-policy.md](gate-policy.md)) cover `~/.claude/sessions` and
+`sessions/` under `CLAUDE_CONFIG_DIR`, so an agent's tool call can't write
+there. A process the user runs outside the gate still can, so the same-user
+limit below stands. The other commands that place their caller don't read
+the record for that reason, except dispatch placing the session bound at an
+instance root. The match is there so a manager started before
 caller keys can stop, clean up and retire its own workers without being
 dispatched again. It isn't a boundary against a same-user process set on
 getting past it (see [What placement leaves open](#what-placement-leaves-open)).

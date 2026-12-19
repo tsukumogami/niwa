@@ -863,13 +863,15 @@ column prints a reason.
 
 `wake` is the session's record under `~/.niwa/wake/sessions/`, which `niwa
 wake run` writes when it gives the session a turn for a koto wait. Its
-`state` is `claimed` while a wake is in progress, `delivered` once the
+`state` is `held` while a due wake waits for the host's switch (its `reason`
+is `switch-off`), `claimed` while a wake is in progress, `delivered` once the
 session took the turn, `sent-unconfirmed` when a wake ran and niwa couldn't
-confirm it was taken, or `unknown` when the record can't be read, and then
-the object has no other member. `wait_id` is the koto wait the record
-names: a wait whose record shows `claimed`, `delivered` or
-`sent-unconfirmed` is never woken again. A row without a record has no
-`wake` member. The read takes no lock.
+confirm it was taken, `spent` for a claim whose outcome was lost (its
+`reason` is `outcome-lost`), or `unknown` when the record can't be read, and
+then the object has no other member. `wait_id` is the koto wait the record
+names: a wait whose record shows `claimed`, `delivered`, `sent-unconfirmed`
+or `spent` is never woken again, and a `held` one is woken once the switch
+is on. A row without a record has no `wake` member. The read takes no lock.
 
 The session object's `current_name` is read from the same job entry as
 `exists`, so a session whose `exists` is `no` or `unknown` because its entry
@@ -2023,7 +2025,7 @@ the state words `niwa retask` already prints in its refusal line, unchanged.
 | `instance-shared` | cleanup | Another session that exists, or might, uses the same instance |
 | `instance-in-use` | cleanup | A live process is still using the instance |
 | `removal-gate` | cleanup | The workspace's before-removal gate refused, or its setting couldn't be read |
-| `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what the session that dispatched the worker, or a person, runs to let the work go |
+| `unpushed-work` | cleanup, destroy | The instance holds unpushed work or work the removal rule keeps it for; the refusal's `losses` lists it; for cleanup, its `detail` also names `niwa cleanup --discard-unpushed <target>` as what a session above the worker in its dispatch lineage, or a person from a terminal outside any agent session, runs to let the work go |
 | `check-failed` | cleanup, destroy | No item is held, but a check couldn't run, so the instance was kept; the refusal's `removal_answer` is `could-not-check` and its `checks` lists each check that couldn't run. Run the command again |
 | `cleanup-incomplete` | cleanup | A removal step failed partway through, or a linked worktree moved aside for Claude Code's removal of the session, by this cleanup or an earlier one, couldn't be moved or put back, or its journal can't be trusted; the refusal's `records` says what happened to each record, its `detail` names any worktree not back at both its paths, and under `--discard-unpushed`, once the instance's removal has started, its `losses` names the work the scan found |
 | `inside-instance` | retire | `niwa retire` was run from a reap's on-reap command, or with its working directory, or the working directory of a process it runs under, inside the instance it would remove |

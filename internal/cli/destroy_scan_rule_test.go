@@ -145,3 +145,35 @@ func TestDestroyScanRule_TheScansStatusAndStashCallsCarryTheHardenedFlags(t *tes
 		t.Errorf("the destroy ran no git status at all:\n%s", raw)
 	}
 }
+
+func TestDestroyScanRule_ATrackedFileRenamedInCaseOnDiskIsNotLoss(t *testing.T) {
+	root, clone := destroyScanInstance(t, func(src string) {
+		writeTestFile(t, filepath.Join(src, "Readme.md"), "readme\n")
+		passGit(t, src, "add", "Readme.md")
+	})
+	probe := filepath.Join(clone, "CaseProbe")
+	writeTestFile(t, probe, "x\n")
+	_, statErr := os.Lstat(filepath.Join(clone, "caseprobe"))
+	os.Remove(probe)
+	if statErr != nil {
+		t.Skip("the file system is case-sensitive")
+	}
+	if err := os.Rename(filepath.Join(clone, "Readme.md"), filepath.Join(clone, "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(clone, "mine.txt"), "never committed\n")
+	stderr := quietDestroyCmd()
+
+	err := runDestroy(destroyCmd, []string{"alpha"})
+	if err == nil {
+		t.Fatal("an unforced destroy went ahead with an untracked file; want it refused")
+	}
+	out := err.Error() + stderr.String()
+	if !strings.Contains(out, "mine.txt") {
+		t.Errorf("destroy output does not name mine.txt:\n%s", out)
+	}
+	if strings.Contains(out, "README.md") {
+		t.Errorf("destroy output names the case twin README.md as a loss:\n%s", out)
+	}
+	assertInstancesExist(t, root, "alpha")
+}

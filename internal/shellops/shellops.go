@@ -133,6 +133,10 @@ type Operation struct {
 	Via string
 	// Script is the matched file name, for Kind Script.
 	Script string
+	// Encloses, for Kind GateWrite, says the target holds a protected path
+	// (. at an instance root) rather than being one, so the reason can say
+	// to name a narrower directory.
+	Encloses bool
 	// Argv is the command the operation came from, after wrappers were
 	// stripped. A word only known at run time is NonLiteral.
 	Argv []string

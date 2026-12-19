@@ -89,7 +89,10 @@ func (e *Env) WorktreeStatus(ctx context.Context, w Worktree) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	return statusKeys(entries), nil
+	// A tracked file whose case differs only on disk isn't an entry. An
+	// index that can't be read drops nothing.
+	index, indexErr := listIndex(ctx, e, r, callOpts{excludesUnset: rc.excludesUnset})
+	return statusKeys(dropCaseTwinEntries(w.WorkTree, entries, index, indexErr)), nil
 }
 
 // WorktreeChanges reads the worktree w of the unit v describes, at its own

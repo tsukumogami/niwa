@@ -34,8 +34,17 @@ func writeRecord(t *testing.T, body string) string {
 	return dir
 }
 
+// recordStart is when the tests' claude process started, the start
+// StubSessionRecord gives it.
+const recordStart = stubProcStart
+
 func recordBody(pid int, session string) string {
-	return fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/w","kind":"bg"}`, pid, session)
+	return recordBodyStarted(pid, session, formatProcStart(recordStart))
+}
+
+// recordBodyStarted is a session record whose procStart is procStart.
+func recordBodyStarted(pid int, session, procStart string) string {
+	return fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/w","kind":"bg","procStart":%q}`, pid, session, procStart)
 }
 
 // recordRoot is a workspace root holding session's mapping, written by
@@ -73,15 +82,22 @@ func TestReadSessionRecord(t *testing.T) {
 		name, body, want string
 	}{
 		{"pid and session", recordBody(recordPID, recordSID), recordSID},
-		{"no pid field", fmt.Sprintf(`{"sessionId":%q}`, recordSID), recordSID},
+		{"no pid field", fmt.Sprintf(`{"sessionId":%q,"procStart":%q}`, recordSID, formatProcStart(recordStart)), recordSID},
 		{"another process's pid", recordBody(recordPID+1, recordSID), ""},
+		// The pid was reused: the record is an earlier process's, which
+		// started at another time.
+		{"another process's start", recordBodyStarted(recordPID, recordSID, formatProcStart(recordStart+60*procStartUnitsPerSecond)), ""},
+		{"a start two seconds earlier", recordBodyStarted(recordPID, recordSID, formatProcStart(recordStart-2*procStartUnitsPerSecond)), ""},
+		{"no procStart", fmt.Sprintf(`{"pid":%d,"sessionId":%q}`, recordPID, recordSID), ""},
+		{"procStart not a string", fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":7}`, recordPID, recordSID), ""},
+		{"procStart not a time", recordBodyStarted(recordPID, recordSID, "yesterday"), ""},
 		{"no session", fmt.Sprintf(`{"pid":%d}`, recordPID), ""},
 		{"session not a string", fmt.Sprintf(`{"pid":%d,"sessionId":7}`, recordPID), ""},
 		{"not JSON", "sessionId", ""},
 		{"too large", fmt.Sprintf(`{"sessionId":%q,"pad":%q}`, recordSID, strings.Repeat("x", MaxSessionRecordBytes)), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := readSessionRecord(writeRecord(t, tc.body), recordPID)
+			got, err := readSessionRecord(writeRecord(t, tc.body), recordPID, recordStart)
 			if got != tc.want || (tc.want == "") != (err != nil) {
 				t.Fatalf("readSessionRecord = %q, %v; want %q", got, err, tc.want)
 			}
@@ -99,7 +115,7 @@ func TestReadSessionRecordFollowsNoSymlink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(src, name), filepath.Join(dir, name)); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := readSessionRecord(dir, recordPID); got != "" || err == nil {
+	if got, err := readSessionRecord(dir, recordPID, recordStart); got != "" || err == nil {
 		t.Fatalf("readSessionRecord through a symlink = %q, %v; want a refusal", got, err)
 	}
 }
@@ -136,7 +152,7 @@ func TestRecordSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeRecord(t, recordBody(recordPID, recordSID))
-			if got := recordSession(tc.root(t), dir, recordPID); got != tc.want {
+			if got := recordSession(tc.root(t), dir, recordPID, recordStart); got != tc.want {
 				t.Fatalf("recordSession = %q, want %q", got, tc.want)
 			}
 		})
@@ -279,7 +295,7 @@ func TestReadSessionRecordRefusesASymlinkedDirectory(t *testing.T) {
 		if err := os.Symlink(real, filepath.Join(claude, "sessions")); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := readSessionRecord(filepath.Join(claude, "sessions"), recordPID); got != "" || err == nil {
+		if got, err := readSessionRecord(filepath.Join(claude, "sessions"), recordPID, recordStart); got != "" || err == nil {
 			t.Fatalf("readSessionRecord through a symlinked sessions dir = %q, %v; want a refusal", got, err)
 		}
 	})
@@ -288,7 +304,7 @@ func TestReadSessionRecordRefusesASymlinkedDirectory(t *testing.T) {
 		if err := os.Symlink(filepath.Dir(real), filepath.Join(top, ".claude")); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := readSessionRecord(filepath.Join(top, ".claude", "sessions"), recordPID); got != "" || err == nil {
+		if got, err := readSessionRecord(filepath.Join(top, ".claude", "sessions"), recordPID, recordStart); got != "" || err == nil {
 			t.Fatalf("readSessionRecord through a symlinked .claude dir = %q, %v; want a refusal", got, err)
 		}
 	})
