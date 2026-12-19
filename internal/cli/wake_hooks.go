@@ -112,6 +112,10 @@ type wakeRun struct {
 	// count is the session's wake count as the last limit read saw it: the
 	// record's, started again at a person's turn newer than its start.
 	count count
+	// slots are the pass's sends left, nil for no bound; slotTaken says
+	// this run took one.
+	slots     *wakeSlots
+	slotTaken bool
 }
 
 // count is a session's wake count and when it began.
@@ -332,8 +336,12 @@ func wakeCount(rec *wake.Record, person activity.Activity) count {
 // limits are the limits PreStop reads, in order: a unit marked over, a
 // session stopped on purpose, the wake limit and the quiet period. It
 // returns the hold the first one that applies gives, nil when none does, or
-// a cant-tell refusal when a read the limit needs can't tell.
+// a cant-tell refusal when a read the limit needs can't tell. The person's
+// last turn is read first, so every record the hooks write from here on,
+// whichever hold it records, carries the count started again at a turn
+// newer than the count's start.
 func (w *wakeRun) limits(s workerSnapshot, rec *wake.Record, now time.Time) (*heldFor, error) {
+	person := w.readCount(s, rec, now)
 	if w.unitOver(s, now) {
 		return &heldFor{reason: wakeReasonUnitOver, detail: "the session's unit is marked over; the removal takes it from here"}, nil
 	}
@@ -344,13 +352,13 @@ func (w *wakeRun) limits(s workerSnapshot, rec *wake.Record, now time.Time) (*he
 	if on {
 		return &heldFor{reason: wakeReasonStoppedOnPurpose, detail: "a person stopped the session with niwa stop; their next turn in it releases the hold"}, nil
 	}
-	return w.turnLimits(s, rec, now)
+	return w.turnLimits(person, now)
 }
 
-// turnLimits are the limits PreDeliver reads again: the wake limit, then the
-// quiet period, both from one read of the person's last turn.
-func (w *wakeRun) turnLimits(s workerSnapshot, rec *wake.Record, now time.Time) (*heldFor, error) {
-	person := w.readCount(s, rec, now)
+// turnLimits are the limits PreDeliver reads again: the wake limit, from
+// the run's count, then the quiet period, from person, the read of the
+// person's last turn the count was set from.
+func (w *wakeRun) turnLimits(person activity.Activity, now time.Time) (*heldFor, error) {
 	if w.count.wakes >= wakeLimit {
 		return &heldFor{reason: wakeReasonWakeLimit, detail: fmt.Sprintf("the session has been woken %d times since a person last typed in it; their next turn releases the hold", w.count.wakes)}, nil
 	}
@@ -391,7 +399,6 @@ func (w *wakeRun) preStop(_ context.Context, s workerSnapshot) error {
 	if err != nil {
 		return err
 	}
-	w.count = wakeCount(rec, activity.Activity{})
 	h, err := w.limits(s, rec, w.now())
 	if err != nil {
 		return err
@@ -410,7 +417,9 @@ var switchOffHold = heldFor{reason: wakeReasonSwitchOff, detail: "the wake pass 
 
 // preDeliver runs under the lock after the final re-read and before the
 // ledger entry: the record, the wait, the wake limit and the quiet period
-// once more, the switch, then the claim.
+// once more, the switch, a send slot, then the claim. A run that finds no
+// slot left is refused pass-full, logs deferred and claims nothing; the
+// next pass sends it first.
 func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 	rec, err := w.readRecord()
 	if err != nil {
@@ -424,7 +433,7 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 		return err
 	}
 	now := w.now().UTC()
-	h, err := w.turnLimits(s, rec, now)
+	h, err := w.turnLimits(w.readCount(s, rec, now), now)
 	if err != nil {
 		return err
 	}
@@ -433,6 +442,15 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 	}
 	if !w.switchOn() {
 		return w.hold(s, rec, met, switchOffHold)
+	}
+	if w.slots != nil {
+		if !w.slots.take() {
+			// Change-only, so a wake deferred pass after pass keeps its
+			// oldest line, the one the next pass's order reads.
+			w.logChanged(wake.Entry{At: now, Event: wake.EventDeferred, Reason: wakeReasonPassFull, Met: met})
+			return wakeRefusal(wakeReasonPassFull, "the pass has sent its %d wakes; the next pass sends this one first", wakeDeliveriesPerPass)
+		}
+		w.slotTaken = true
 	}
 	claim := wake.Record{
 		SessionID:        w.target.SessionID,
@@ -446,6 +464,7 @@ func (w *wakeRun) preDeliver(_ context.Context, s workerSnapshot) error {
 		WakesSince:       w.count.since,
 	}
 	if err := wake.WriteRecord(w.home, wake.HeldInstanceLock(s.View.InstancePath), claim); err != nil {
+		w.giveSlot()
 		return wakeRefusal(wakeReasonRecord, "the claim couldn't be written (%v)", err)
 	}
 	w.claimed, w.prior, w.met = true, rec, met
@@ -474,9 +493,13 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 		entry.Event, entry.Outcome, entry.Reason = wake.EventSentUnconfirmed, wake.StateSentUnconfirmed, res.State
 	default:
 		// Nothing was sent: the record goes back to what it was before the
-		// claim, so a later pass may try again.
+		// claim, so a later pass may try again, with the count as this run
+		// read it, and the slot it took is handed back.
+		w.giveSlot()
 		if w.prior != nil {
-			err = wake.WriteRecord(w.home, lock, *w.prior)
+			back := *w.prior
+			back.Wakes, back.WakesSince = w.count.wakes, w.count.since
+			err = wake.WriteRecord(w.home, lock, back)
 		} else {
 			err = wake.RemoveRecord(w.home, lock, w.target.SessionID)
 		}
@@ -486,6 +509,14 @@ func (w *wakeRun) postCommit(_ context.Context, s workerSnapshot, res retaskResu
 	}
 	w.log(entry)
 	return err
+}
+
+// giveSlot hands back the send slot this run took, if it took one.
+func (w *wakeRun) giveSlot() {
+	if w.slotTaken {
+		w.slots.give()
+		w.slotTaken = false
+	}
 }
 
 // settle writes the claim's outcome, counting the wake.

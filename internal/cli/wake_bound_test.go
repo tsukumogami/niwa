@@ -144,7 +144,7 @@ func deferredLines(t *testing.T, home string) []string {
 
 // Nine due wakes in nine instances: eight are sent at once and the ninth is
 // logged deferred. On the next pass it is sent first, ahead of eight newer
-// sessions whose met items are older, and the last of those is deferred.
+// sessions whose met items are older, and one of those is deferred.
 func TestWakePassSendsEightAtOnceAndDefersTheRest(t *testing.T) {
 	b := newBoundFixture(t)
 	b.gather = wakeDeliveriesPerPass
@@ -173,10 +173,69 @@ func TestWakePassSendsEightAtOnceAndDefersTheRest(t *testing.T) {
 	if got := b.state(t, boundSession(9)); got != wake.StateDelivered {
 		t.Fatalf("the deferred session is %s after the next pass, want it sent first", got)
 	}
-	if got := b.state(t, boundSession(17)); got != "none" {
-		t.Fatalf("session 17 is %s, want it deferred", got)
+	// The eight newer sessions run at once for the seven sends left, so
+	// which of them loses is best effort; exactly one does.
+	got := deferredLines(t, b.home)
+	if len(got) != 2 || got[0] != boundSession(9) || got[1] < boundSession(10) || got[1] > boundSession(17) {
+		t.Fatalf("deferred lines = %v, want session 9's and one of the newer sessions'", got)
 	}
-	if got := deferredLines(t, b.home); !reflect.DeepEqual(got, []string{boundSession(9), boundSession(17)}) {
+	if st := b.state(t, got[1]); st != "none" {
+		t.Fatalf("the deferred session %s is %s, want no record", got[1], st)
+	}
+}
+
+// Held wakes take no send: of nine due wakes, three of sessions stopped
+// with niwa stop are held under that reason and the six others are all
+// sent, with no deferred line.
+func TestWakePassHeldWakesTakeNoSend(t *testing.T) {
+	b := newBoundFixture(t)
+	held := map[string]bool{boundSession(1): true, boundSession(4): true, boundSession(7): true}
+	wakeStoppedOnPurpose = func(s workerSnapshot) (bool, error) { return held[s.View.SessionID], nil }
+	b.add(t, 1, 9, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	b.run(t)
+	if b.sent != 6 {
+		t.Fatalf("sent %d, want the six sessions not held", b.sent)
+	}
+	for n := 1; n <= 9; n++ {
+		rec, err := wake.ReadRecord(b.home, boundSession(n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, reason := wake.StateDelivered, ""
+		if held[boundSession(n)] {
+			want, reason = wake.StateHeld, wakeReasonStoppedOnPurpose
+		}
+		if rec.State != want || rec.Reason != reason {
+			t.Fatalf("session %d's record = %+v, want %s %s", n, rec, want, reason)
+		}
+	}
+	if got := deferredLines(t, b.home); len(got) != 0 {
+		t.Fatalf("deferred lines = %v", got)
+	}
+}
+
+// With the switch off, twelve due wakes are all held switch-off and none is
+// deferred: a hold takes no send.
+func TestWakePassSwitchOffHoldsEveryDueWake(t *testing.T) {
+	b := newBoundFixture(t)
+	if err := wake.TurnOff(b.home); err != nil {
+		t.Fatal(err)
+	}
+	b.add(t, 1, 12, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC), func(n int) string { return fmt.Sprintf("ws-b%d", n) })
+	b.run(t)
+	if b.sent != 0 {
+		t.Fatalf("sent %d with the switch off", b.sent)
+	}
+	for n := 1; n <= 12; n++ {
+		rec, err := wake.ReadRecord(b.home, boundSession(n))
+		if err != nil {
+			t.Fatalf("session %d: %v", n, err)
+		}
+		if rec.State != wake.StateHeld || rec.Reason != wakeReasonSwitchOff {
+			t.Fatalf("session %d's record = %+v, want held switch-off", n, rec)
+		}
+	}
+	if got := deferredLines(t, b.home); len(got) != 0 {
 		t.Fatalf("deferred lines = %v", got)
 	}
 }

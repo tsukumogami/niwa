@@ -1656,13 +1656,19 @@ can't be read beside a `niwa stop` note keeps the hold, since niwa can't see
 a turn that would release it.
 
 **Eight at once.** A pass reads every session's wait first, one at a time,
-and only then sends. It sends at most eight wakes a pass, all at the same
-time, but never two at once for sessions of one instance, so a second
-session there never meets the instance's lock. The order: a session whose
-last log line is `deferred` for the same wait goes first, oldest line
-first; then the earliest met `time` item; then waits with no met `time`
-item, by session id. Each wake past the eighth is logged `deferred` with the
-reason `pass-full`, gets a line on the pass's output, and is sent first by
+and only then acts. Every due wake goes through retask's path, so each hold
+is written under the instance's lock with its own reason. At most eight run
+at the same time, never two at once for sessions of one instance, so a
+second session there never meets the instance's lock. The pass sends at
+most eight wakes: a wake takes one of the eight just before it claims the
+wait, after every limit and the switch, so a held wake never takes one, and
+a wake that ends up sending nothing hands its back. The order decides who
+gets them first: a session whose last log line is `deferred` for the same
+wait goes before every other, oldest line first; then the earliest met
+`time` item; then waits with no met `time` item, by session id. Since the
+wakes run at the same time, the order among the later ones is best effort.
+A wake that finds the eight taken claims nothing, is logged `deferred` with
+the reason `pass-full`, gets a line on the pass's output, and goes first on
 the next pass.
 
 `niwa wake status` says what releases each hold, and shows a session whose

@@ -63,10 +63,13 @@ woken, and a later pass sends nothing more for it. A session still
 running, one whose instance lock another niwa command holds, and one whose
 wait can't be read are left as they are; a later pass tries again.
 
-The pass reads every session's wait first, then sends at most eight wakes
-at the same time, never two at once for sessions of one instance. A session
-deferred by the last pass goes first, then the earliest met time item; each
-wake past the eighth is logged deferred and sent by a later pass.
+The pass reads every session's wait first, then hands every due wake to
+retask's path, at most eight at the same time and never two at once for
+sessions of one instance, so each hold is recorded with its own reason. At
+most eight wakes are sent a pass: a wake takes a send just before it
+claims, so a held wake takes none. A session deferred by the last pass goes
+first, then the earliest met time item; a wake that finds the eight sends
+taken is logged deferred and sent first by the next pass.
 
 A due wake is held, and nothing sent, when the session's unit is marked
 over (unit-over), a person stopped it with niwa stop and hasn't had a turn
@@ -449,10 +452,13 @@ const wakeDeliveriesPerPass = 8
 // runWakePass runs one pass in two phases. First, one session at a time, it
 // reads each dispatched session's wait, and keeps each one due: a wait in
 // effect with a met item that the session's record doesn't show woken. Then
-// it puts the due wakes in order and sends the first wakeDeliveriesPerPass
-// through retaskCore at the same time, never two at once for sessions of
-// one instance; each one past them is logged deferred and the next pass
-// sends it first. The pass writes no record; the wake's hooks do, under the
+// it puts the due wakes in order and hands each to retaskCore, at most
+// wakeDeliveriesPerPass at the same time and never two at once for sessions
+// of one instance: first the sessions the last pass deferred, then the rest.
+// The hooks hold a wake under its own reason, and a wake about to send takes
+// one of the pass's wakeDeliveriesPerPass slots just before it claims; one
+// that finds none left is logged deferred and the next pass sends it first.
+// The pass writes no record; the wake's hooks do, under the
 // instance lock. It prints one line per session it acted on or couldn't
 // read.
 //
@@ -493,21 +499,47 @@ func runWakePass(ctx context.Context, home string, out io.Writer) error {
 		}
 	}
 	orderDue(home, due)
-	send := due
-	if len(send) > wakeDeliveriesPerPass {
-		send = due[:wakeDeliveriesPerPass]
-	}
-	deliverWakes(ctx, home, checks, send, out)
-	for _, d := range due[len(send):] {
-		fmt.Fprintf(out, "%s: deferred for wait %s: %s, the pass sends at most %d wakes; the next pass sends it first\n", d.c.SessionID, d.a.WaitID, wakeReasonPassFull, wakeDeliveriesPerPass)
-		// Change-only, so a wake deferred pass after pass keeps its oldest
-		// line, the one the order reads.
-		if _, err := wake.AppendLogChanged(home, wake.Entry{Event: wake.EventDeferred, WaitID: d.a.WaitID, SessionID: d.c.SessionID, Workspace: d.c.Root, Reason: wakeReasonPassFull}); err != nil {
-			fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
+	// The sessions the last pass deferred run first, apart, so they take
+	// slots before any later session can.
+	var first, rest []dueWake
+	for _, d := range due {
+		if d.deferredAt != nil {
+			first = append(first, d)
+		} else {
+			rest = append(rest, d)
 		}
 	}
+	slots := &wakeSlots{left: wakeDeliveriesPerPass}
+	deliverWakes(ctx, home, checks, slots, first, out)
+	deliverWakes(ctx, home, checks, slots, rest, out)
 	checks.finish()
 	return nil
+}
+
+// wakeSlots are the sends a pass has left. A wake takes one at the last
+// step of PreDeliver, just before its claim, so only a wake about to send
+// takes one; a held or refused wake takes none.
+type wakeSlots struct {
+	mu   sync.Mutex
+	left int
+}
+
+// take takes a slot, reporting false when none is left.
+func (s *wakeSlots) take() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.left <= 0 {
+		return false
+	}
+	s.left--
+	return true
+}
+
+// give hands back a slot a wake took and then sent nothing with.
+func (s *wakeSlots) give() {
+	s.mu.Lock()
+	s.left++
+	s.mu.Unlock()
 }
 
 // dueWake is one session the read phase found due: its view and the wait
@@ -649,36 +681,42 @@ func earlier(a, b *time.Time) (before, decided bool) {
 	return false, false
 }
 
-// deliverWakes sends the due wakes at the same time, one goroutine per
-// instance, each running its instance's wakes one after another in the
-// pass's order, so no two sessions of one instance meet its lock at once.
-func deliverWakes(ctx context.Context, home string, checks *wakeChecks, due []dueWake, out io.Writer) {
-	var order []string
-	groups := map[string][]dueWake{}
-	for _, d := range due {
-		k := d.v.InstancePath
-		if _, ok := groups[k]; !ok {
-			order = append(order, k)
-		}
-		groups[k] = append(groups[k], d)
-	}
-	var wg sync.WaitGroup
-	for _, k := range order {
-		wg.Add(1)
-		go func(group []dueWake) {
-			defer wg.Done()
-			for _, d := range group {
-				deliverWake(ctx, home, checks, d, out)
+// deliverWakes hands every due wake to retaskCore, in the pass's order,
+// with at most wakeDeliveriesPerPass in flight and never two at once for
+// sessions of one instance, so a second session there never meets the
+// instance lock. Each next wake started is the first in order whose
+// instance is free; it returns once every wake has finished.
+func deliverWakes(ctx context.Context, home string, checks *wakeChecks, slots *wakeSlots, due []dueWake, out io.Writer) {
+	pending := append([]dueWake(nil), due...)
+	busy := map[string]bool{}
+	done := make(chan string)
+	inFlight := 0
+	for len(pending) > 0 || inFlight > 0 {
+		for i := 0; i < len(pending) && inFlight < wakeDeliveriesPerPass; {
+			d := pending[i]
+			k := d.v.InstancePath
+			if busy[k] {
+				i++
+				continue
 			}
-		}(groups[k])
+			busy[k] = true
+			inFlight++
+			pending = append(pending[:i], pending[i+1:]...)
+			go func(d dueWake) {
+				deliverWake(ctx, home, checks, slots, d, out)
+				done <- d.v.InstancePath
+			}(d)
+		}
+		busy[<-done] = false
+		inFlight--
 	}
-	wg.Wait()
 }
 
 // deliverWake wakes one due session through retaskCore.
-func deliverWake(ctx context.Context, home string, checks *wakeChecks, d dueWake, out io.Writer) {
+func deliverWake(ctx context.Context, home string, checks *wakeChecks, slots *wakeSlots, d dueWake, out io.Writer) {
 	c, v, a := d.c, d.v, d.a
 	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
+	w.slots = slots
 	res, err := wakeRetaskCore(ctx, v, w.caller(a))
 	switch {
 	case err == nil && res.Outcome == retaskDelivered:
@@ -690,7 +728,11 @@ func deliverWake(ctx context.Context, home string, checks *wakeChecks, d dueWake
 	if reason == "" {
 		reason = refusalWord(err)
 	}
-	fmt.Fprintf(out, "%s: not woken for wait %s: %s\n", c.SessionID, a.WaitID, reason)
+	if reason == wakeReasonPassFull {
+		fmt.Fprintf(out, "%s: deferred for wait %s: %s, the pass sends at most %d wakes; the next pass sends it first\n", c.SessionID, a.WaitID, wakeReasonPassFull, wakeDeliveriesPerPass)
+	} else {
+		fmt.Fprintf(out, "%s: not woken for wait %s: %s\n", c.SessionID, a.WaitID, reason)
+	}
 	if w.logged == "" {
 		// The same refusal met again on a later pass isn't logged again.
 		if _, err := wake.AppendLogChanged(home, wake.Entry{Event: wake.EventRefused, WaitID: a.WaitID, SessionID: c.SessionID, Workspace: c.Root, Reason: reason}); err != nil {

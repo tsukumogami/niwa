@@ -613,3 +613,108 @@ func TestWakeHoldReasonChange(t *testing.T) {
 		t.Fatalf("log = %v", got)
 	}
 }
+
+// Every record the hooks write carries the count started again at a
+// person's turn newer than its start: the unit-over and stopped-on-purpose
+// holds, read before the turn limits, and the record put back after a wake
+// that sent nothing, as much as the held and claimed records.
+func TestWakeEveryRecordRestartsTheCountAtAPersonsTurn(t *testing.T) {
+	since := wakeTestNow.Add(-2 * time.Hour)
+	typed := wakeTestNow.Add(-time.Hour)
+	old := wake.Record{WaitID: "w-000000000000", State: wake.StateDelivered, Wakes: 5, WakesSince: &since}
+	restarted := func(t *testing.T, rec wake.Record) {
+		t.Helper()
+		if rec.Wakes != 0 || rec.WakesSince == nil || !rec.WakesSince.Equal(typed) {
+			t.Fatalf("record = %+v, want the count started again at the person's turn %v", rec, typed)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		set    func(w *wakeRun)
+		reason string
+	}{
+		{"unit-over", func(w *wakeRun) { w.unitOver = func(workerSnapshot, time.Time) bool { return true } }, wakeReasonUnitOver},
+		{"stopped-on-purpose", func(w *wakeRun) { w.onPurp = func(workerSnapshot) (bool, error) { return true, nil } }, wakeReasonStoppedOnPurpose},
+		{"switch-off", func(w *wakeRun) {
+			w.readSw = func(string) (wake.Switch, error) { return wake.Switch{}, os.ErrNotExist }
+		}, wakeReasonSwitchOff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, home := wakeTestRun(t)
+			w.person = personAt(typed)
+			tc.set(w)
+			writeTestRecord(t, home, old)
+			if got := hookReason(t, w.preStop(context.Background(), wakeTestSnapshot(stoppedWithEntry))); got != tc.reason {
+				t.Fatalf("reason = %q, want %q", got, tc.reason)
+			}
+			restarted(t, readTestRecord(t, home))
+		})
+	}
+	t.Run("put back after nothing was sent", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		w.person = personAt(typed)
+		writeTestRecord(t, home, old)
+		snap := wakeTestSnapshot(stoppedWithEntry)
+		if err := w.preDeliver(context.Background(), snap); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.postCommit(context.Background(), snap, retaskResult{Outcome: retaskRefused, State: retaskBusy}); err != nil {
+			t.Fatal(err)
+		}
+		rec := readTestRecord(t, home)
+		if rec.WaitID != old.WaitID || rec.State != wake.StateDelivered {
+			t.Fatalf("record = %+v, want the prior record back", rec)
+		}
+		restarted(t, rec)
+	})
+}
+
+// A send slot is taken at the end of PreDeliver: a run that finds none left
+// claims nothing, logs one deferred pass-full line and is refused pass-full;
+// a held run takes none; a run that sends nothing hands its slot back.
+func TestWakeSendSlots(t *testing.T) {
+	ctx := context.Background()
+	snap := wakeTestSnapshot(stoppedWithEntry)
+	t.Run("none left", func(t *testing.T) {
+		w, home := wakeTestRun(t)
+		w.slots = &wakeSlots{}
+		if got := hookReason(t, w.preDeliver(ctx, snap)); got != wakeReasonPassFull {
+			t.Fatalf("reason = %q", got)
+		}
+		if w.claimed {
+			t.Fatal("the run claimed with no slot")
+		}
+		assertNoRecord(t, home)
+		_ = w.preDeliver(ctx, snap)
+		if got := logEvents(t, home); !reflect.DeepEqual(got, []string{"deferred:pass-full"}) {
+			t.Fatalf("log = %v", got)
+		}
+	})
+	t.Run("a hold takes none", func(t *testing.T) {
+		w, _ := wakeTestRun(t)
+		w.slots = &wakeSlots{left: 1}
+		w.person = personAt(wakeTestNow.Add(-time.Minute))
+		if got := hookReason(t, w.preDeliver(ctx, snap)); got != wakeReasonQuietPeriod {
+			t.Fatalf("reason = %q", got)
+		}
+		if w.slots.left != 1 {
+			t.Fatalf("%d slots left, want the one", w.slots.left)
+		}
+	})
+	t.Run("nothing sent hands it back", func(t *testing.T) {
+		w, _ := wakeTestRun(t)
+		w.slots = &wakeSlots{left: 1}
+		if err := w.preDeliver(ctx, snap); err != nil {
+			t.Fatal(err)
+		}
+		if w.slots.left != 0 {
+			t.Fatalf("%d slots left after the claim, want 0", w.slots.left)
+		}
+		if err := w.postCommit(ctx, snap, retaskResult{Outcome: retaskRefused, State: retaskBusy}); err != nil {
+			t.Fatal(err)
+		}
+		if w.slots.left != 1 {
+			t.Fatalf("%d slots left after nothing was sent, want 1", w.slots.left)
+		}
+	})
+}
