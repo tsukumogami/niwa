@@ -48,6 +48,20 @@ var gateWriteFormsDenied = []string{
 	`sh -c 'rm "${10}"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
 	`sh -c 'shift 9; rm "$1"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
 	`sh -c 'shift; rm "$9"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	// ${!#} is the last parameter.
+	`bash -c 'rm "${!#}"' _ .niwa/x`,
+	`bash -c 'rm "${!#}"' _ a b .niwa/x`,
+	`bash -c 'shift; rm "${!#}"' _ a .niwa/x`,
+	`bash -c 'n=1; rm "${!n}"' _ .niwa/x`,
+	// A word known only at run time leaves a gap, not the loop's end.
+	`sh -c 'for f; do rm "$f"; done' _ "$X" .niwa/x`,
+	`sh -c 'for f; do rm "$f"; done' _ a "$X" b .niwa/x`,
+	// A shift the walker doesn't follow forgets every parameter.
+	`find .niwa -exec sh -c 'shift $N; rm "${11}"' sh 1 2 3 4 5 6 7 8 9 "$X" notes.txt {} +`,
+	// A function named shift isn't the builtin.
+	`sh -c 'shift() { :; }; shift; rm "$1"' _ .niwa/x`,
+	// A count past $# leaves the parameters as they are in bash.
+	`bash -c 'shift 2; rm "$1"' _ .niwa/x`,
 	// Under {} + with the match as $0, a loop with no in still writes it.
 	`find .niwa -exec sh -c 'for f; do rm "$f"; done' {} +`,
 	// A copy of the match survives read and shift.
@@ -78,6 +92,11 @@ var gateWriteFormsAllowed = []string{
 	`sh -c 'for f; do rm "$f"; done' _ 1 2 3 4 5 6 7 8 9 notes.txt`,
 	`sh -c 'shift 9; rm "$1"' _ 1 2 3 4 5 6 7 8 9 notes.txt`,
 	`find build | while read f; do g=$f; rm "$g"; done`,
+	`bash -c 'rm "${!#}"' _ .niwa/x notes.txt`,
+	`bash -c 'n=2; rm "${!n}"' _ .niwa/x notes.txt`,
+	`sh -c 'for f; do rm "$f"; done' _ "$X" notes.txt`,
+	// A later assignment that drops the match is no copy of it.
+	`find .niwa -exec sh -c 'f="$1"; f=notes.txt; shift; rm "$f"' _ {} \;`,
 	"rsync -av src/ dst/",
 	"rsync -e ssh -av src/ host:dst/",
 	"rsync -e 'ssh -p 2222' src/ host:dst/",
