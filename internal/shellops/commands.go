@@ -1,7 +1,9 @@
 package shellops
 
 import (
+	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +29,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// variable git or a shell runs as a command is read either way.
 	var assigns []string
 	env := c.copy(sc)
+	env.prefixEnv = true
 	prefixIFS := false
 	for _, a := range call.Assigns {
 		if a.Name != nil && a.Name.Value == "IFS" {
@@ -66,6 +69,10 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			delete(env.vars, a.Name.Value)
 		}
 	}
+	// The prefix assignments stop at env (see prefixEnv); a HOME or PWD
+	// that what the command runs writes (eval text, a sourced file) is the
+	// line's own.
+	env.prefixEnv = false
 	argv := c.evalArgs(call.Args, sc)
 	if len(argv) == 0 {
 		return // every word expanded to nothing ({,} in bash): no command runs
@@ -103,6 +110,13 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			if c.tripped {
 				return
 			}
+			// The alias text runs in this shell: a directory it changes,
+			// a file it sources or eval text it runs is the line's own.
+			if why := movedBy(env); why != "" {
+				sc.loseDir(why)
+			} else if !env.dirKnown {
+				sc.dirKnown = false
+			}
 			if !c.allowlistedArgv(argv, sc) {
 				sc.breakVars()
 			}
@@ -110,21 +124,42 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 	}
 	c.dispatch(argv, assigns, env, depth, via, in)
+	// eval text and a trap handler run in this shell, so the directory they
+	// leave unfollowed (ranText, trap) is the line's own.
+	if !env.dirKnown {
+		sc.dirKnown = false
+	}
+	if env.movedWhy != "" {
+		sc.loseDir(env.movedWhy)
+	}
 	// cd, alias and unalias change the line's own state, so they act on sc
 	// itself, run plainly or through builtin or command.
 	if own := builtinTarget(argv); len(own) > 0 {
+		prefixHome := false
+		for _, a := range call.Assigns {
+			if a.Name != nil && a.Name.Value == "HOME" {
+				prefixHome = true
+			}
+		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
-			c.cd(own, sc)
+			sc.moved = true
+			c.cd(own, sc, prefixHome)
 		case "pushd":
 			// pushd with no directory, or +N/-N, rotates the stack.
 			if last := own[len(own)-1]; len(own) < 2 || strings.HasPrefix(last.val, "+") || strings.HasPrefix(last.val, "-") {
-				sc.dirKnown = false
+				sc.backToUnfollowed()
 			} else {
-				c.cd(own, sc)
+				sc.moved = true
+				c.cd(own, sc, prefixHome)
 			}
 		case "popd":
-			sc.dirKnown = false
+			sc.backToUnfollowed()
+		case "source", ".":
+			// A sourced file runs in this shell and may change directory.
+			// Standard input counts too: its text is walked on a copy
+			// (stdinText), whose directory doesn't come back here.
+			sc.loseDir(ReasonSourced)
 		case "alias":
 			c.defineAliases(own, sc, depth, via)
 		case "unalias":
@@ -137,9 +172,52 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			c.shellOptions(own, sc)
 		}
 	}
+	// A call to a function the line defines runs its body in this shell,
+	// in a directory the body (walked where it is defined) may change.
+	if len(argv) > 0 && argv[0].literal {
+		// A call in a body being walked is one that body makes, read at
+		// its own calls once the line has defined what it reaches.
+		for _, f := range c.defining {
+			if c.funcCalls[f] == nil {
+				c.funcCalls[f] = map[string]bool{}
+			}
+			c.funcCalls[f][argv[0].val] = true
+		}
+		if c.funcNames[argv[0].val] {
+			sc.dirKnown = false
+			if why := c.funcMove(argv[0].val); why != "" {
+				sc.loseDir(why)
+			}
+		}
+	}
 	if !c.allowlistedArgv(argv, sc) {
 		sc.breakVars()
 	}
+}
+
+// funcMove is the reason a call to the line's function name leaves the
+// caller's directory unfollowed: that of the first function, among name and
+// every function the line defines that its body reaches through calls,
+// whose body changes directory or sources a file; "" when none does. The
+// calls are read now, at the call, so a function defined after the one
+// that calls it counts, at any depth.
+func (c *classifier) funcMove(name string) string {
+	seen := map[string]bool{name: true}
+	queue := []string{name}
+	for len(queue) > 0 {
+		f := queue[0]
+		queue = queue[1:]
+		if why := c.funcMoves[f]; why != "" {
+			return why
+		}
+		for _, g := range slices.Sorted(maps.Keys(c.funcCalls[f])) {
+			if c.funcNames[g] && !seen[g] {
+				seen[g] = true
+				queue = append(queue, g)
+			}
+		}
+	}
+	return ""
 }
 
 // shellOptions follows the two shell options the walker reads: allexport
@@ -481,6 +559,8 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			name = strings.TrimSuffix(name, "+")
 			if base != "unset" {
 				c.slotAssign(name, sc, via)
+			} else {
+				sc.noteWrite(name)
 			}
 			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
@@ -578,11 +658,45 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 	return false
 }
 
-func (c *classifier) cd(argv []arg, sc *scope) {
+// cd follows a cd, chdir or pushd into sc's directory. prefixHome says the
+// cd carries a prefix HOME assignment (HOME=/x cd), which moves a bare cd to
+// that value.
+func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 	if len(argv) < 2 {
+		// A bare cd moves to $HOME: the line's home (homeDir) with tilde
+		// expansion on. Under a prefix HOME, or a HOME the walker can't
+		// know, the directory isn't known, and a later relative write
+		// could land anywhere, so it is unresolved.
+		if home, ok := c.homeDir(sc); ok && !prefixHome {
+			// A known home is a directory the gate can see, even after the
+			// walker lost track of the one before.
+			sc.dir, sc.dirKnown, sc.sourced = home, true, ""
+			return
+		}
+		sc.dirKnown = false
+		if c.opts.HomeOf != nil {
+			c.tildeUnresolved(sc, "")
+		}
 		return
 	}
 	a := argv[len(argv)-1]
+	if a.tilde {
+		// ~- is the previous directory, which isn't followed; any other ~
+		// prefix that can't be expanded names a directory nobody knows.
+		if strings.HasPrefix(a.val, "~-") {
+			sc.backToUnfollowed()
+		} else {
+			sc.dirKnown = false
+			c.tildeUnresolved(sc, "")
+		}
+		return
+	}
+	if a.literal && a.val == "-" {
+		// cd - goes to OLDPWD, which isn't followed and which the line
+		// may have set (OLDPWD=...).
+		sc.backToUnfollowed()
+		return
+	}
 	if !a.literal || strings.HasPrefix(a.val, "-") {
 		sc.dirKnown = false
 		return
@@ -604,7 +718,11 @@ func (c *classifier) cd(argv []arg, sc *scope) {
 		sc.dirKnown = false
 		return
 	}
-	sc.dir = dir
+	// An absolute directory is known again after one that wasn't.
+	sc.dir, sc.dirKnown = dir, true
+	if path.IsAbs(a.val) {
+		sc.sourced = ""
+	}
 }
 
 func (c *classifier) defineAliases(argv []arg, sc *scope, depth int, via string) {
@@ -1330,6 +1448,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 			return
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
+		// The file runs in this shell and may write any variable, HOME and
+		// PWD among them; walkCall follows the directory it may change.
+		sc.noteWrite("")
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
 	case base == "trap":
@@ -1536,8 +1657,23 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 		}
 		parts[i] = a.val
 	}
-	// eval joins its words with spaces and runs the result as written.
-	c.classifyExact(strings.Join(parts, " "), dialectHost, c.copy(sc), depth+1, ViaShellText)
+	// eval joins its words with spaces and runs the result as written, in
+	// this shell. The text is walked on a copy, so the directory it may
+	// change isn't followed here.
+	walked := c.copy(sc)
+	c.classifyExact(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText)
+	c.ranText(sc, walked)
+}
+
+// ranText applies to sc what running text walked on the scope walked (eval
+// text, a trap handler, a function body) does to the caller's directory:
+// the directory isn't followed, and when the text changes directory or
+// sources a file a later relative write target is unresolved.
+func (c *classifier) ranText(sc, walked *scope) {
+	sc.dirKnown = false
+	if why := movedBy(walked); why != "" {
+		sc.loseDir(why)
+	}
 }
 
 // trap reads trap [-lp] [--] [handler sigspec...]: the handler is shell
@@ -1561,7 +1697,12 @@ func (c *classifier) trap(rest []arg, sc *scope, depth int) {
 	}
 	// The handler runs at the signal, with the values then, which the
 	// text may change after the trap call: walk it as a function body.
-	c.textArg(rest[0], true, c.funcScope(sc), depth, ViaExecSlot) // the shell runs the handler as written
+	hs := c.funcScope(sc)
+	c.textArg(rest[0], true, hs, depth, ViaExecSlot) // the shell runs the handler as written
+	// A DEBUG trap runs before every later command, in this shell.
+	if why := movedBy(hs); why != "" {
+		sc.loseDir(why)
+	}
 }
 
 // hash -p path name (bash) and hash name=path (zsh) bind a command name to
@@ -3248,14 +3389,26 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	// the destination, so a later write through the link writes the
 	// source, and the sources count as written, as ln's do.
 	link := base == "cp" && cpLinks(rest)
+	// write records one written operand: a literal one as a write target
+	// (and content, for tee and dd), one with a ~ prefix that can't be
+	// expanded as unresolved.
+	write := func(o arg, content bool) {
+		switch {
+		case o.tilde:
+			c.tildeUnresolved(sc, via)
+		case !o.literal:
+		case content:
+			c.addContentWrite(o.val, sc, via)
+		default:
+			c.addWrite(o.val, sc, via)
+		}
+	}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
 			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
 				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
-				if targetLit {
-					c.addWrite(target, sc, via)
-				}
+				write(rest[i+1], false)
 			}
 			if v, ok := strings.CutPrefix(a.val, "--target-directory="); ok {
 				target, targetSet, targetLit = v, true, true
@@ -3271,42 +3424,32 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 	switch base {
 	case "tee":
 		for _, o := range operands {
-			if o.literal {
-				c.addContentWrite(o.val, sc, via)
-			}
+			write(o, true)
 		}
 	case "mv", "rm", "rmdir", "ln", "link", "unlink", "truncate":
 		for _, o := range operands {
-			if o.literal {
-				c.addWrite(o.val, sc, via)
-			}
+			write(o, false)
 		}
 	case "cp", "install":
 		if link {
 			for _, o := range operands {
-				if o.literal {
-					c.addWrite(o.val, sc, via)
-				}
+				write(o, false)
 			}
 			break
 		}
 		if !targetSet && len(operands) > 0 {
-			if o := operands[len(operands)-1]; o.literal {
-				c.addWrite(o.val, sc, via)
-			}
+			write(operands[len(operands)-1], false)
 		}
 	case "chmod", "chown", "chgrp":
 		if len(operands) > 1 {
 			for _, o := range operands[1:] {
-				if o.literal {
-					c.addWrite(o.val, sc, via)
-				}
+				write(o, false)
 			}
 		}
 	case "dd":
 		for _, o := range operands {
-			if strings.HasPrefix(o.val, "of=") && o.literal {
-				c.addContentWrite(strings.TrimPrefix(o.val, "of="), sc, via)
+			if v, ok := strings.CutPrefix(o.val, "of="); ok {
+				write(arg{val: v, literal: o.literal, tilde: o.tilde}, true)
 			}
 		}
 	}
@@ -3375,6 +3518,12 @@ func (c *classifier) contentSource(s arg, sc *scope) bool {
 func (c *classifier) addWrite(p string, sc *scope, via string) {
 	if p == "" {
 		return
+	}
+	if sc != nil && sc.sourced != "" && !path.IsAbs(p) {
+		// A sourced file, eval text, a trap or a function may have moved
+		// the shell anywhere (cd ~/.claude), so a relative target names a
+		// file nobody knows.
+		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: sc.sourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
 }

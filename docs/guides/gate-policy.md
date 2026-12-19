@@ -616,6 +616,54 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+A target that starts with an unquoted `~` or `~name` is expanded the way the
+shell would before the check: `~` to `HOME`, `~+` to `PWD`, and `~name` to
+that account's home from the user database, up to the first `/`. The same
+goes for a `cd` target, and a bare `cd` moves to `HOME`, so
+`cd ~/.claude && echo x > settings.json` is checked as a write to
+`~/.claude/settings.json`. `HOME` is the hook's until the command line
+assigns, exports, reads, loops over or unsets `HOME`; from then on `~` and
+a bare `cd` use the value the line gave it. `PWD` is the directory niwa
+follows through the line's `cd`s until the line writes `PWD`. A `HOME=`
+prefix on one command changes only that command, as in the shell, except
+that `HOME=/x cd` with no directory leaves the directory unknown. A
+variable written where niwa doesn't follow the value leaves `HOME` and
+`PWD` unknown from then on: `eval` text, a trap handler, a sourced file
+(`source f`, `. f`), and a function body, which runs with the caller's
+`HOME` (`HOME=/x f`). A quoted or escaped `~`, or one that isn't the word's
+first character, isn't expanded, as in the shell.
+
+A tilde niwa can't expand (`~name` for an account the user database doesn't
+know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
+after the line wrote `PWD` or lost track of its directory) makes a
+write target, a write operand or a `cd` target unresolved, with the reason
+`tilde`; the same word anywhere else (`ls ~-`, `cat ~name/x`) is read as
+written. So is a write operand with a `~` after `NAME=` or after a `:` in
+the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
+look accounts up in `/etc/passwd` only, so an account known only to a
+directory service counts as unknown. Write the path out to get past either.
+
+A sourced file (`source f`, `. f`, standard input included) runs in the
+same shell and may change directory, so after one a relative write target
+or write operand is unresolved, with the reason `sourced`:
+`source .venv/bin/activate && cmd > out` is unresolved. Eval text, a trap
+handler, alias text, a pipeline's last command (zsh runs it in the current
+shell) and a call to a function the line defines also run in the same
+shell. When that text changes directory or sources a file, a later
+relative write target is unresolved, with the reason `moved-dir`. A
+function counts through every function the line defines that its body
+calls, at any depth, wherever on the line they are defined. A `cd` to an
+absolute directory or a known home clears either state. The gate doesn't
+follow the previous directory or the directory stack, so a `cd -`,
+`cd ~-`, `popd`, or a `pushd` with no directory or with `+N` or `-N` sets
+it again, with `sourced` when a file was sourced earlier in the line and
+`moved-dir` otherwise. Give the target as an absolute path: a separate
+command doesn't help, since only the working directory carries over to it.
+
+An edit tool's path starting with `~` is expanded the same way, and checked
+both expanded and as given against the working directory. One whose tilde
+can't be expanded is a gate write.
+
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
 files `--log-file`, `--write-batch` and `--only-write-batch` name, and the

@@ -778,6 +778,8 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		opts := policy.ShellopsOptions()
 		opts.Identify = shellops.NewFileIdentify(os.Getenv("PATH"), cwd)
 		opts.Cwd = cwd
+		opts.Home = env.Home
+		opts.HomeOf = gate.LookupHome
 		opts.Shell = os.Getenv("CLAUDE_CODE_SHELL")
 		if opts.Shell == "" {
 			opts.Shell = os.Getenv("SHELL")
@@ -827,12 +829,17 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 		if !ok {
 			return gateRoute{failure: gate.FailurePayload}
 		}
-		if gate.ProtectedWrite(p, env) {
+		// A path starting with ~ is expanded as the shell would; one whose
+		// tilde can't be expanded counts as protected. The path as given is
+		// checked too, against the working directory, since a tool may take
+		// it literally: a directory named ~ there is then where it writes.
+		expanded, known := gate.ExpandTilde(p, env)
+		if !known || gate.ProtectedWrite(expanded, env) || expanded != p && gate.ProtectedWrite(p, env) {
 			if g.policyErr != nil {
 				return g.policyFailure()
 			}
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
-			if gate.WakeWrite(p, env) {
+			if known && gate.WakeWrite(expanded, env) {
 				op.Reason = gate.ReasonWakeFiles
 			}
 			in.Operations = []shellops.Operation{op}

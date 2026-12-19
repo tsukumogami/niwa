@@ -107,6 +107,19 @@ const (
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
 	ReasonGitConfig        = "git-config"
+	// ReasonTilde marks a write target, write operand or cd target whose ~
+	// prefix can't be expanded: a name the user database doesn't know, ~-,
+	// a HOME the line set to a value the walker can't know, or a ~ after
+	// NAME= in an argument, which bash expands and zsh doesn't.
+	ReasonTilde = "tilde"
+	// ReasonSourced marks a relative write target after the line sourced a
+	// file (source f, . f), which may have changed directory, with no cd to
+	// a known directory since.
+	ReasonSourced = "sourced"
+	// ReasonMovedDir marks a relative write target after eval text, a trap
+	// handler or a call to a function the line defines, whose text changes
+	// directory or sources a file, with no cd to a known directory since.
+	ReasonMovedDir = "moved-dir"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
@@ -270,6 +283,16 @@ type Options struct {
 	// Shell is the host shell hint (CLAUDE_CODE_SHELL or $SHELL). When it
 	// names zsh, a line only bash can parse is unresolved.
 	Shell string
+	// HomeOf turns on tilde expansion: a word starting with an unquoted ~
+	// or ~name (up to the first /) expands as the shell would, ~ to Home
+	// and ~name to HomeOf(name), and a bare cd moves to Home. A tilde it
+	// can't expand (an empty Home, a name HomeOf doesn't know, ~+, ~- or a
+	// zsh directory-stack entry) leaves the word non-literal and records an
+	// unresolved operation that could be a gate-write. Nil keeps the tilde
+	// unexpanded, as a glob word.
+	HomeOf func(name string) (string, bool)
+	// Home is the home directory ~ expands to when HomeOf is set.
+	Home string
 }
 
 // Limits. They count work, not time, so a command gets the same answer on
