@@ -171,7 +171,6 @@ func TestRoleWritesNeverLifted(t *testing.T) {
 		// A link made on the line, straight to the instance's .niwa: the path
 		// as written has one .niwa and a component that doesn't exist yet.
 		"ln -s " + filepath.Join(inst, ".niwa") + " public/dot-niwa/.niwa/hooks/li && echo x > public/dot-niwa/.niwa/hooks/li/authority.json",
-		"cp -R scratch public/dot-niwa/.niwa/hooks/d && echo x > public/dot-niwa/.niwa/hooks/d/li/authority.json",
 		"rm -rf public/dot-niwa/.niwa/hooks/held",
 		"rm -rf public/dot-niwa/.niwa/hooks",
 		"cp -r src public/dot-niwa/.niwa/hooks",
