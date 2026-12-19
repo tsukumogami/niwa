@@ -105,6 +105,52 @@ func TestGateExplainRoleWrites(t *testing.T) {
 	}
 }
 
+// An edit tool's path that starts with ~ is never lifted, whatever follows
+// and wherever the session stands: the tool writes under a home directory,
+// not to a file of that name inside the lifted tree. Nor is one with space
+// around it, which a tool may trim. The reason doesn't offer an entry.
+func TestGateRoleWritesEditToolTilde(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := roleWorkspace(t, roleWritesPolicy, "config-edit")
+	roleWritesInstance(t, inst)
+
+	keys := map[string]string{"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+	for _, dir := range []string{"public/dot-niwa", ".niwa/worktrees/dot-niwa-aaaa1111"} {
+		cwd := filepath.Join(inst, filepath.FromSlash(dir), ".niwa", "hooks")
+		for tool, key := range keys {
+			explain := func(p string) gate.ExplainResult {
+				t.Helper()
+				in, _ := json.Marshal(map[string]string{key: p})
+				r := runGate(t, "", "explain", "--json", "--session", showSessionA, "-C", cwd, "--tool", tool, "--input", string(in))
+				var doc gate.ExplainDoc
+				if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || len(doc.Results) != 1 {
+					t.Fatalf("%s %q explain: %v\n%s%s", tool, p, err, r.stdout, r.stderr)
+				}
+				return doc.Results[0]
+			}
+			for _, p := range []string{"pre.sh", "a~", filepath.Join(cwd, "pre.sh")} {
+				got := explain(p)
+				if got.Verdict != gate.VerdictNone || got.Rule != "role:config-edit" {
+					t.Errorf("%s %q in %s = %+v, want none by role:config-edit", tool, p, dir, got)
+				}
+			}
+			for _, p := range []string{
+				"~", "~x", "~/.config/niwa/config.toml", "~/stub-bin/niwa", "~/a.sh",
+				"~root/a.sh", "~nosuchuser/a.sh", "~+/pre.sh", "~-/pre.sh",
+				" ~/.config/niwa/config.toml", " /etc/a.sh", "pre.sh ",
+			} {
+				got := explain(p)
+				if got.Verdict != gate.VerdictDeny || got.Rule != gate.RuleGateWrite {
+					t.Errorf("%s %q in %s = %+v, want gate-write deny", tool, p, dir, got)
+				}
+				if strings.Contains(got.Reason, "writes entry") || strings.Contains(got.Reason, "lifts it") || !strings.Contains(got.Reason, "no role lifts") {
+					t.Errorf("%s %q in %s: reason %q, want one saying no role lifts it", tool, p, dir, got.Reason)
+				}
+			}
+		}
+	}
+}
+
 // The hook, which logs no other allowed call, logs a write a role lifted,
 // naming the role and the entry.
 func TestGateHookLogsRoleLiftedWrite(t *testing.T) {
