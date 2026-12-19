@@ -41,6 +41,9 @@ writes = [
   "public/x/.niwa/WAKE/on",
   "public/x/.niwa/sessions/y",
   "public/x/.niwa/attach.state",
+  "public/x/.niwa/attach.lock",
+  "public/x/.niwa/hooks/d/.niwa/y",
+  "public/x/.niwa/.NIWA/y",
 ]
 `
 
@@ -85,6 +88,9 @@ func TestRoleWritesLoad(t *testing.T) {
 		"public/x/.niwa/WAKE/on":         "no role lifts",
 		"public/x/.niwa/sessions/y":      "no role lifts",
 		"public/x/.niwa/attach.state":    "no role lifts",
+		"public/x/.niwa/attach.lock":     "no role lifts",
+		"public/x/.niwa/hooks/d/.niwa/y": "nested .niwa",
+		"public/x/.niwa/.NIWA/y":         "nested .niwa",
 	}
 	seen := map[string]int{}
 	for _, d := range p.RoleDiagnostics {
