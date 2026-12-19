@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -133,13 +134,13 @@ func inWakeTree(cs []string) bool {
 // a protected path, and for each glob target whose expansion reaches one or
 // runs past the expansion bounds. A target's relative path resolves against
 // its own Dir (itself relative to env.Cwd when not absolute); a target whose
-// Dir is unknown is matched by pattern only. cmds are the commands of the line
-// ws came from: what else the line writes decides whether a role can lift a
-// write (lineWrites.reason).
-func ResolveWrites(ws []shellops.WriteTarget, cmds []shellops.Command, env PathEnv) []shellops.Operation {
+// Dir is unknown is matched by pattern only. oneWrite says whether a role can
+// lift a write on the line ws came from (shellops.OneWrite); it is asked at
+// most once, and only when a role could lift one of ws.
+func ResolveWrites(ws []shellops.WriteTarget, oneWrite func() bool, env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
-	line := newLineWrites(ws, cmds, env)
-	for i, w := range ws {
+	oneWrite = sync.OnceValue(oneWrite)
+	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
 		}
@@ -191,14 +192,12 @@ func ResolveWrites(ws []shellops.WriteTarget, cmds []shellops.Command, env PathE
 				lifts = LiftPaths(w.Path, e)
 			}
 		}
-		lineReason := ""
-		if lifts != nil {
-			if lineReason = line.reason(i); lineReason != "" {
-				lifts = nil
-			}
+		shares := lifts != nil && !oneWrite()
+		if shares {
+			lifts = nil
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LineReason: lineReason, LiftPaths: lifts}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, SharesLine: shares, LiftPaths: lifts}
 			if wakeHit {
 				op.Reason = ReasonWakeFiles
 			}
@@ -292,7 +291,7 @@ func GlobWrites(cmds []shellops.Command) []shellops.WriteTarget {
 			if c.Patterns[i] == "" || lastOnly && i != len(c.Argv)-1 {
 				continue
 			}
-			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via, Again: c.Again})
+			out = append(out, shellops.WriteTarget{Path: c.Patterns[i], Dir: c.Dir, Via: c.Via})
 		}
 	}
 	return out

@@ -432,7 +432,7 @@ func newInput(row compareRow, p Policy, env PathEnv) Input {
 		o.Cwd = env.Cwd
 		r := shellops.Classify(row.cmd, o)
 		ws := append(append([]shellops.WriteTarget{}, r.Writes...), GlobWrites(r.Commands)...)
-		in.Operations = append(append(append(in.Operations, r.Operations...), ResolveWrites(ws, r.Commands, env)...), ResolveRefs(r.Refs)...)
+		in.Operations = append(append(append(in.Operations, r.Operations...), ResolveWrites(ws, func() bool { return shellops.OneWrite(row.cmd, r) }, env)...), ResolveRefs(r.Refs)...)
 		in.Commands = r.Commands
 	case strings.HasPrefix(row.tool, toolPrefix):
 		in.Operations = ClassifyTool(row.tool, row.input, p)

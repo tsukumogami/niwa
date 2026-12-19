@@ -67,6 +67,24 @@ func LiftPaths(p string, env PathEnv) []string {
 	return out
 }
 
+// climbs reports whether p has a .. after a name. What that names depends on
+// whether the name is a link, which cleaning the path can't tell.
+func climbs(p string) bool {
+	named := false
+	for _, c := range strings.Split(filepath.ToSlash(p), "/") {
+		switch c {
+		case "", ".":
+		case "..":
+			if named {
+				return true
+			}
+		default:
+			named = true
+		}
+	}
+	return false
+}
+
 // neverLift reports whether the folded path cs names a component no role
 // lifts a write through.
 func neverLift(cs []string) bool {
