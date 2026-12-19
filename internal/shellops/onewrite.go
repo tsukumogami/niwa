@@ -168,13 +168,17 @@ type source struct {
 	// last component only. one: the word gives one file, whichever it is
 	// ("$SRC", ~/a.sh).
 	literal, glob, one bool
+	// option: the word is a glob that can match a file named as an option,
+	// such as -R, with no -- before it.
+	option bool
 }
 
 // copiesApart reports whether a command that copies, moves or links files
 // can't write one of them through a link it made for another. With one source
 // it can't; with several, the copy must not be recursive or keep links, and
 // each source must be a literal, no two of one name, or a glob in its last
-// component only. Any other command copies nothing.
+// component only that can't match an option. Any other command copies
+// nothing.
 func copiesApart(args []*syntax.Word) bool {
 	if len(args) == 0 {
 		return true
@@ -196,6 +200,7 @@ func copiesApart(args []*syntax.Word) bool {
 	keepsLinks, ended := base == "ln", false
 	for i := 1; i < len(args); i++ {
 		w := readSource(args[i])
+		w.option = w.glob && !ended && strings.ContainsAny(w.text[:1], "*?[-")
 		if ended || !w.literal || !strings.HasPrefix(w.text, "-") || w.text == "-" {
 			srcs = append(srcs, w)
 			continue
@@ -207,7 +212,12 @@ func copiesApart(args []*syntax.Word) bool {
 			// -t DIR: the destination isn't the last word.
 			return false
 		case base == "install" && (w.text == "-m" || w.text == "-o" || w.text == "-g"):
-			i++ // its value
+			i++ // its value, which must be one word
+			if i < len(args) {
+				if v := readSource(args[i]); !v.literal && !v.one {
+					return false
+				}
+			}
 		case strings.HasPrefix(w.text, "--"):
 			switch w.text {
 			case "--verbose", "--force", "--interactive", "--no-clobber", "--update":
@@ -222,6 +232,9 @@ func copiesApart(args []*syntax.Word) bool {
 		return true
 	}
 	// The last is the destination.
+	if srcs[len(srcs)-1].option {
+		return false
+	}
 	srcs = srcs[:len(srcs)-1]
 	if len(srcs) == 1 && (srcs[0].literal || srcs[0].one) {
 		return true
@@ -229,8 +242,11 @@ func copiesApart(args []*syntax.Word) bool {
 	if keepsLinks {
 		return false
 	}
-	seen, wide := map[string]bool{}, false
+	seen := map[string]bool{}
 	for _, s := range srcs {
+		if s.option && len(srcs) > 1 {
+			return false
+		}
 		if s.glob && (base != "mv" || len(srcs) == 1) {
 			// A copy that follows links leaves plain files, so a name two
 			// sources give is safe; a moved link is kept, so it isn't.
@@ -239,13 +255,13 @@ func copiesApart(args []*syntax.Word) bool {
 		if !s.literal {
 			return false
 		}
-		// Two names that aren't plain ASCII may be one to the file system.
+		// A name that isn't plain ASCII may be another's to the file system
+		// though the two fold apart here.
 		n := foldName(path.Base(s.text))
-		other := strings.ContainsFunc(n, func(r rune) bool { return r >= utf8.RuneSelf })
-		if seen[n] || other && wide {
+		if seen[n] || strings.ContainsFunc(n, func(r rune) bool { return r >= utf8.RuneSelf }) {
 			return false
 		}
-		seen[n], wide = true, wide || other
+		seen[n] = true
 	}
 	return true
 }
