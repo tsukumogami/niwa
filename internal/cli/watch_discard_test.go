@@ -455,25 +455,30 @@ func TestWatchDiscard_KeepsARecordWhoseInstanceAnotherCommandHolds(t *testing.T)
 	}
 }
 
-func TestWatchDiscard_ARuleKeptInstanceStillRemovesTheRecord(t *testing.T) {
-	d := newDiscardEnv(t, []stagedPassPR{{number: 1, createdAt: passT0}})
-	rec := d.recordFor(t, 1)
+// A review the removal rule keeps is left whole, and discard goes on to the
+// rest.
+func TestWatchDiscard_AReviewTheRuleKeepsIsLeftWhole(t *testing.T) {
+	d := newDiscardEnv(t, threeStagedPRs())
+	rec := d.recordFor(t, 2)
 	// A file the session wrote outside every repository, which the removal
 	// rule keeps the instance for.
 	writeTestFile(t, filepath.Join(rec.InstancePath, "agent-notes.txt"), keptRestageDraft)
 
 	out, err := runDiscard(t, "github", true, "")
-	if err != nil {
-		t.Fatalf("a rule-kept instance failed discard: %v\n%s", err, out)
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept review:\n%s", out)
 	}
-	if !strings.Contains(out, "the removal rule kept its instance") || !strings.Contains(out, "discarded 1 of 1") {
+	if !strings.Contains(out, "held: outside check: ") || !strings.Contains(out, "agent-notes.txt") || !strings.Contains(out, "discarded 2 of 3") {
 		t.Fatalf("output:\n%s", out)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatal("the rule-kept instance was destroyed")
 	}
-	if got := d.stagedNumbers(t); len(got) != 0 || !slices.Equal(d.claude.rms, []string{rec.ShortID}) {
-		t.Fatalf("staged %v, rms %v", got, d.claude.rms)
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{2}) {
+		t.Errorf("staged %v, want [2]", got)
+	}
+	if slices.Contains(d.claude.stops, rec.ShortID) || slices.Contains(d.claude.rms, rec.ShortID) {
+		t.Errorf("the kept review's session was touched: stops %v, rms %v", d.claude.stops, d.claude.rms)
 	}
 }
 
