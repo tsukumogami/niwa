@@ -634,7 +634,9 @@ protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
   lifted, nor is any output redirect on the commands above it in the table.
   `2>&1`, `<` and here documents are fine.
 - A copy with one source may name it as one quoted word, such as `"$SRC"`
-  (not for `mv`). Several sources are each a fixed word, with plain ASCII
+  (not for `mv`). A word that starts with a variable needs a `--` before it,
+  as in `cp -- "$SRC" .../hooks/pre.sh`, since the variable could hold an
+  option. Several sources are each a fixed word, with plain ASCII
   names, no two the same, or (not for `mv`) have a glob in the last component
   only; a lone glob counts as several. With several, `-r`, `-R` and `-a`
   aren't lifted, and a glob that starts with `*`, `?` or `[` needs a `--`
