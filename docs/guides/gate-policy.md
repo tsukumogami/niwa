@@ -80,6 +80,7 @@ the `~/.niwa/` protection below.
 | `[gate.release] workflows` | The workflows, by file name or display name, that count as release workflows |
 | `[gate.branches] protected` | Branches a push to which is `protected-push` |
 | `[gate.tools]` | Tool-server entries by operation, plus `forge_servers` and `read` |
+| `[gate] sourced_keeps_dir` | Files that only set the environment, so sourcing one keeps the directory a relative write is checked in (base config only) |
 
 How the entries match:
 
@@ -515,7 +516,9 @@ overlay value that would widen is dropped with a warning and the lower
 layer's value stands. The overlay's `[gate.tools] read` list is dropped with
 a warning too, since a read entry lets a call through, and so is any
 `[gate.commands.authority]` entry the base doesn't already map the same way,
-since it would let a grant decide a command an `ask` rule holds.
+since it would let a grant decide a command an `ask` rule holds. An
+overlay's `sourced_keeps_dir` is dropped with a warning for the same reason:
+the base config alone may set it (see [Protected paths](#protected-paths)).
 
 The machine config, `~/.config/niwa/config.toml`, carries one gate key, the
 exemption described below.
@@ -672,7 +675,8 @@ A tilde niwa can't expand (`~name` for an account the user database doesn't
 know, `~-`, `~1`, a `HOME` that isn't a known absolute path, or a `~+`
 after the line wrote `PWD` or lost track of its directory) makes a
 write target, a write operand or a `cd` target unresolved, with the reason
-`tilde`; the same word anywhere else (`ls ~-`, `cat ~name/x`) is read as
+`tilde`, except that a `cd ~-` goes back as `cd -` does (below); the same
+word anywhere else (`ls ~-`, `cat ~name/x`) is read as
 written. So is a write operand with a `~` after `NAME=` or after a `:` in
 the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
 look accounts up in `/etc/passwd` only, so an account known only to a
@@ -681,19 +685,50 @@ directory service counts as unknown. Write the path out to get past either.
 A sourced file (`source f`, `. f`, standard input included) runs in the
 same shell and may change directory, so after one a relative write target
 or write operand is unresolved, with the reason `sourced`:
-`source .venv/bin/activate && cmd > out` is unresolved. Eval text, a trap
-handler, alias text, a pipeline's last command (zsh runs it in the current
-shell) and a call to a function the line defines also run in the same
-shell. When that text changes directory or sources a file, a later
-relative write target is unresolved, with the reason `moved-dir`. A
-function counts through every function the line defines that its body
-calls, at any depth, wherever on the line they are defined. A `cd` to an
-absolute directory or a known home clears either state. The gate doesn't
-follow the previous directory or the directory stack, so a `cd -`,
-`cd ~-`, `popd`, or a `pushd` with no directory or with `+N` or `-N` sets
-it again, with `sourced` when a file was sourced earlier in the line and
-`moved-dir` otherwise. Give the target as an absolute path: a separate
-command doesn't help, since only the working directory carries over to it.
+`source ./setup.sh && cmd > out` is unresolved. A few files only set the
+environment, and sourcing one keeps the directory: a path whose last two
+parts are `bin/activate` (a Python virtual environment's activate script),
+and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
+`~/.ghcup/env`, with `~` the hook's home. So
+`. ./venv/bin/activate && pip freeze > requirements.txt` is checked as
+usual. The base config can list more:
+
+```toml
+[gate]
+sourced_keeps_dir = ["/opt/tools/env.sh", "~/.config/dev-env.sh"]
+```
+
+Each entry is an absolute path or a `~/` path under the hook's home,
+written out, with no glob or variable. A sourced file matches an entry when
+its name, read from the line's directory when it's relative, is the same
+path. An overlay can't set the key: its list is ignored with a warning,
+since it only ever lifts. A file the line itself wrote before sourcing it
+is unresolved whatever its name.
+
+Eval text, a trap handler, alias text, a pipeline's last command (zsh runs
+it in the current shell) and a call to a function the line defines also
+run in the same shell. When that text changes directory, the later
+relative write target is unresolved with the reason `moved-dir`, and when
+it sources a file, with `sourced`. A function counts through every
+function the line defines that its body calls, at any depth, wherever on
+the line they are defined. A `cd` to an absolute directory or a known home
+clears either state.
+
+The gate follows the previous directory and the directory stack the line
+itself builds. `cd -` and `cd ~-` go back to the directory the last `cd`,
+`pushd` or `popd` left, and `popd` to the one the line's own `pushd` left,
+so `cd build && make && cd - && echo ok > status.txt` is checked in the
+starting directory, and `cd ~/.claude; cd /tmp; cd -; echo x > settings.json`
+is a `gate-write`. A move past what the line built is unresolved, with
+`sourced` when a file was sourced earlier in the line and `moved-dir`
+otherwise: a `cd -` before any move the gate saw or after the line wrote
+`OLDPWD`, a `popd` with no `pushd` of the line's left to undo, or after a
+plain `cd`, a sourced file or other text that may move came since the
+`pushd`, a `popd` or `pushd` with an option or `+N` or `-N`, a `pushd`
+with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which go to a
+stack entry. The gate assumes every `cd` it follows succeeds and runs, as
+it does for any `cd`. Give the target as an absolute path: a separate
+command doesn't help, since it starts in the same directory.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
