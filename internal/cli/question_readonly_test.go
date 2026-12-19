@@ -172,86 +172,151 @@ func TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing(t *testing.T)
 	})
 }
 
+func worktreeFindingsOf(res destroyScanResult) []string {
+	var out []string
+	for _, r := range res.findings {
+		if r.Skipped != "" {
+			out = append(out, r.Name+"|skipped|"+r.Skipped)
+		}
+		for _, l := range r.Losses {
+			out = append(out, fmt.Sprintf("%s|%s|%s|%s", r.Name, l.Kind, l.Branch, l.Detail))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 func questionParity(t *testing.T, squash bool, borrow func(t *testing.T, instanceDir, repo string) (watched string)) {
-	{
-		{
-			srv, _ := forkForgeServer(t)
-			t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
-			instanceDir, repo, other := forkFixture(t)
-			root := filepath.Dir(instanceDir)
-			if squash {
-				gitRunForCLITest(t, other, "merge", "-q", "--squash", "origin/feat")
-				gitRunForCLITest(t, other, "commit", "-q", "-m", "squash feat")
-				gitRunForCLITest(t, other, "push", "-q", "origin", "main")
-			}
-			// A commit only the clone holds, so the scan reads more than one branch.
-			gitRunForCLITest(t, repo, "checkout", "-q", "-b", "local-only")
-			writeTestFile(t, filepath.Join(repo, "l.txt"), "local\n")
-			gitRunForCLITest(t, repo, "add", "l.txt")
-			gitRunForCLITest(t, repo, "commit", "-q", "-m", "local")
-			gitRunForCLITest(t, repo, "checkout", "-q", "main")
-			watched := instanceDir
-			if borrow != nil {
-				// A first scan stores the trees its merges make, so that
-				// once the objects are borrowed the later merges find
-				// them in the alternate, which git freshens.
-				warm := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
-				scanLike(t, warm, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
-				warm.Close()
-				if w := borrow(t, instanceDir, repo); w != "" {
-					watched = w
-				}
-			}
+	srv, _ := forkForgeServer(t)
+	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
+	instanceDir, repo, other := forkFixture(t)
+	root := filepath.Dir(instanceDir)
+	if squash {
+		gitRunForCLITest(t, other, "merge", "-q", "--squash", "origin/feat")
+		gitRunForCLITest(t, other, "commit", "-q", "-m", "squash feat")
+		gitRunForCLITest(t, other, "push", "-q", "origin", "main")
+	}
+	// A commit only the clone holds, so the scan reads more than one branch.
+	gitRunForCLITest(t, repo, "checkout", "-q", "-b", "local-only")
+	writeTestFile(t, filepath.Join(repo, "l.txt"), "local\n")
+	gitRunForCLITest(t, repo, "add", "l.txt")
+	gitRunForCLITest(t, repo, "commit", "-q", "-m", "local")
+	gitRunForCLITest(t, repo, "checkout", "-q", "main")
+	// A linked worktree holding an unpushed commit and an uncommitted file: its findings are what
+	// the question turns into scan items beside the repositories'.
+	wt := filepath.Join(instanceDir, "linked-wt")
+	gitRunForCLITest(t, repo, "worktree", "add", "-q", "-b", "wt-work", wt)
+	writeTestFile(t, filepath.Join(wt, "w.txt"), "worktree work\n")
+	gitRunForCLITest(t, wt, "add", "w.txt")
+	gitRunForCLITest(t, wt, "commit", "-q", "-m", "worktree work")
+	writeTestFile(t, filepath.Join(wt, "dirty.txt"), "not committed\n")
+	watched := instanceDir
+	if borrow != nil {
+		// A first scan stores the trees its merges make, so that
+		// once the objects are borrowed the later merges find
+		// them in the alternate, which git freshens.
+		warm := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
+		scanLike(t, warm, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
+		warm.Close()
+		if w := borrow(t, instanceDir, repo); w != "" {
+			watched = w
+		}
+	}
 
-			home := canonicalTempDir(t)
-			destroyEnv := removal.NewEnv(root, home, os.Getenv("PATH"))
-			defer destroyEnv.Close()
-			destroyForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
-			time.Sleep(1100 * time.Millisecond)
-			beforeDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
-			want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
-			afterDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
-			if reflect.DeepEqual(beforeDestroy, afterDestroy) {
-				t.Errorf("destroy's own scan wrote nothing here, so the fixture proves nothing about the question")
-			}
+	home := canonicalTempDir(t)
+	destroyEnv := removal.NewEnv(root, home, os.Getenv("PATH"))
+	defer destroyEnv.Close()
+	destroyForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+	time.Sleep(1100 * time.Millisecond)
+	beforeDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
+	want := scanLike(t, destroyEnv, root, instanceDir, destroyForge)
+	afterDestroy := [2]map[string]string{instanceSnapshot(t, instanceDir), instanceSnapshot(t, watched)}
+	if reflect.DeepEqual(beforeDestroy, afterDestroy) {
+		t.Errorf("destroy's own scan wrote nothing here, so the fixture proves nothing about the question")
+	}
 
-			questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
-			defer questionEnv.Close()
-			questionEnv.ReadOnlyScan()
-			questionForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
-			// Let a modification time tick over, so a touched file shows.
-			time.Sleep(1100 * time.Millisecond)
-			before := instanceSnapshot(t, instanceDir)
-			got := scanLike(t, questionEnv, root, instanceDir, questionForge)
-			after := instanceSnapshot(t, instanceDir)
+	questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
+	defer questionEnv.Close()
+	questionEnv.ReadOnlyScan()
+	questionForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
+	// Let a modification time tick over, so a touched file shows.
+	time.Sleep(1100 * time.Millisecond)
+	before := instanceSnapshot(t, instanceDir)
+	got := scanLike(t, questionEnv, root, instanceDir, questionForge)
+	after := instanceSnapshot(t, instanceDir)
 
-			if !reflect.DeepEqual(before, after) {
-				for k, v := range after {
-					if before[k] != v {
-						t.Errorf("the question changed %s: %q -> %q", k, before[k], v)
-					}
-				}
-				for k := range before {
-					if _, ok := after[k]; !ok {
-						t.Errorf("the question removed %s", k)
-					}
-				}
-			}
-			if !reflect.DeepEqual(findingsOf(want), findingsOf(got)) {
-				t.Errorf("the question's findings differ from destroy's:\n destroy:  %q\n question: %q", findingsOf(want), findingsOf(got))
-			}
-			if len(findingsOf(want)) == 0 {
-				t.Errorf("the fixture produced no finding; the parity check proves nothing")
-			}
-			if !reflect.DeepEqual(destroyForge.calls, questionForge.calls) {
-				t.Errorf("forge lookups differ: destroy %q, question %q", destroyForge.calls, questionForge.calls)
-			}
-			if !squash && len(destroyForge.calls) == 0 {
-				t.Errorf("the forge was never consulted")
-			}
-			if strings.Contains(strings.Join(findingsOf(got), "\n"), "scratch") {
-				t.Errorf("the question's scan failed on its scratch copy: %q", findingsOf(got))
+	if !reflect.DeepEqual(before, after) {
+		for k, v := range after {
+			if before[k] != v {
+				t.Errorf("the question changed %s: %q -> %q", k, before[k], v)
 			}
 		}
+		for k := range before {
+			if _, ok := after[k]; !ok {
+				t.Errorf("the question removed %s", k)
+			}
+		}
+	}
+	if !reflect.DeepEqual(findingsOf(want), findingsOf(got)) {
+		t.Errorf("the question's findings differ from destroy's:\n destroy:  %q\n question: %q", findingsOf(want), findingsOf(got))
+	}
+	if len(findingsOf(want)) == 0 {
+		t.Errorf("the fixture produced no finding; the parity check proves nothing")
+	}
+	if !reflect.DeepEqual(destroyForge.calls, questionForge.calls) {
+		t.Errorf("forge lookups differ: destroy %q, question %q", destroyForge.calls, questionForge.calls)
+	}
+	if !squash && len(destroyForge.calls) == 0 {
+		t.Errorf("the forge was never consulted")
+	}
+	if !reflect.DeepEqual(worktreeFindingsOf(want), worktreeFindingsOf(got)) {
+		t.Errorf("the question's worktree findings differ from destroy's:\n destroy:  %q\n question: %q", worktreeFindingsOf(want), worktreeFindingsOf(got))
+	}
+	if len(worktreeFindingsOf(want)) == 0 {
+		t.Errorf("the linked worktree gave no finding; the worktree parity check proves nothing")
+	}
+	for _, f := range append(findingsOf(got), worktreeFindingsOf(got)...) {
+		if strings.Contains(f, "scratch") {
+			t.Errorf("the question's scan failed on its scratch copy: %q", f)
+		}
+	}
+}
+
+// A copy the question can't make is a check that couldn't run: the unit is
+// kept with a could-not-check item naming why, never answered removed.
+func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
+	t.Setenv("GITHUB_TOKEN", "test-token")
+	srv, _ := forkForgeServer(t)
+	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
+	instanceDir, repo, other := forkFixture(t)
+	root := filepath.Dir(instanceDir)
+	// A squash merge, so the scan's content test runs merge-tree.
+	gitRunForCLITest(t, other, "merge", "-q", "--squash", "origin/feat")
+	gitRunForCLITest(t, other, "commit", "-q", "-m", "squash feat")
+	gitRunForCLITest(t, other, "push", "-q", "origin", "main")
+	// An alternate that doesn't resolve, which the copy can't follow.
+	alt := filepath.Join(repo, ".git", "objects", "info", "alternates")
+	if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, alt, filepath.Join(canonicalTempDir(t), "gone", "objects")+"\n")
+
+	env := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
+	defer env.Close()
+	env.ReadOnlyScan()
+	res := scanLike(t, env, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
+	if res.err != nil {
+		t.Fatalf("the scan failed as a whole: %v", res.err)
+	}
+	items := newHandRefusal(filepath.Base(instanceDir), res.scan, removal.Verdict{}).
+		withWorktrees(res.findings, res.judging.listed).questionItems()
+	found := false
+	for _, c := range items {
+		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "resolving the repository's alternate") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no could-not-check item names the failed scratch copy: %+v", items)
 	}
 }
