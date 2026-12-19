@@ -27,11 +27,13 @@ func (f *createFlowFixture) createSplit(t *testing.T, fromDir string, args ...st
 	return out.String(), errOut.String()
 }
 
-const switchNotice = "can't work in the new one until it switches"
+const switchNotice = "if this session is isolated in"
 
 // TestRunSessionCreate_NoticeInsideAnotherWorktree pins the notice a Claude
 // Code session gets when it creates a worktree from inside another: on
-// stderr, naming the new path and how to switch, with stdout unchanged.
+// stderr, saying how to leave without deleting the worktree and how to use
+// the new one, with stdout unchanged. It doesn't offer EnterWorktree with a
+// path, which fails for a session launched at an instance root (#508).
 func TestRunSessionCreate_NoticeInsideAnotherWorktree(t *testing.T) {
 	f := newCreateFlowFixture(t)
 	resetSessionCreateFlags(t)
@@ -58,10 +60,45 @@ func TestRunSessionCreate_NoticeInsideAnotherWorktree(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &second); err != nil {
 			t.Fatalf("stdout isn't one JSON object: %v\n%s", err, out)
 		}
-		for _, want := range []string{switchNotice, second.WorktreePath, "ExitWorktree", "EnterWorktree"} {
-			if !strings.Contains(errOut, want) {
-				t.Errorf("from %s: stderr lacks %q:\n%s", from, want, errOut)
+		_, note, _ := strings.Cut(errOut, "niwa: note:")
+		for _, want := range []string{switchNotice, `ExitWorktree, action "keep"`, "env -C " + shellToken(second.WorktreePath), "EnterWorktree with the name <repo>/<slug>"} {
+			if !strings.Contains(note, want) {
+				t.Errorf("from %s: the notice lacks %q:\n%s", from, want, errOut)
 			}
+		}
+		if strings.Contains(note, "EnterWorktree with the path") {
+			t.Errorf("from %s: the notice offers EnterWorktree with a path:\n%s", from, errOut)
+		}
+		if n := strings.Count(strings.TrimSpace(note), "\n"); n > 2 {
+			t.Errorf("from %s: the notice is %d lines, want at most 3:\n%s", from, n+1, errOut)
+		}
+	}
+}
+
+// TestLinkedWorktreeRoot pins which .git files make a directory a linked
+// worktree: git gives a worktree's directory a commondir file, and a
+// submodule's has none, whatever the submodule is called.
+func TestLinkedWorktreeRoot(t *testing.T) {
+	root := t.TempDir()
+	write := func(p, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitDir := filepath.Join(root, "clone", ".git")
+	write(filepath.Join(gitDir, "worktrees", "w", "commondir"), "../..\n")
+	write(filepath.Join(gitDir, "modules", "worktrees", "m", "HEAD"), "ref: refs/heads/main\n")
+	abs, rel, sub := filepath.Join(root, "abs"), filepath.Join(root, "rel"), filepath.Join(root, "clone", "m")
+	write(filepath.Join(abs, ".git"), "gitdir: "+filepath.Join(gitDir, "worktrees", "w")+"\n")
+	write(filepath.Join(rel, ".git"), "gitdir: ../clone/.git/worktrees/w\n")
+	write(filepath.Join(sub, ".git"), "gitdir: ../.git/modules/worktrees/m\n")
+	for dir, want := range map[string]string{abs: abs, rel: rel, sub: "", filepath.Join(root, "clone"): ""} {
+		if got := linkedWorktreeRoot(dir); got != want {
+			t.Errorf("linkedWorktreeRoot(%s) = %q, want %q", dir, got, want)
 		}
 	}
 }
