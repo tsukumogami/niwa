@@ -96,6 +96,10 @@ type classifier struct {
 	// funcNames the functions the line defines (settleIFS).
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
+	// funcMoves holds, for each function whose body changes directory or
+	// sources a file, the reason a call leaves the caller's directory
+	// unfollowed (movedBy).
+	funcMoves map[string]string
 	declAssoc bool // assign is reading a declare -A argument
 	// firstCalls are the calls that can be a line's First command, one per
 	// reading of the line (firstCall); inFirst is set while walkCall is in
@@ -126,6 +130,7 @@ func newClassifier(opts Options) *classifier {
 		intNames:   map[string]bool{},
 		ifsCalls:   map[string]bool{},
 		funcNames:  map[string]bool{},
+		funcMoves:  map[string]string{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -445,11 +450,24 @@ type scope struct {
 	// (the shell's $PWD) no longer names the directory the walker follows.
 	// It is set up the chain, as homeWritten is.
 	pwdWritten bool
-	// sourced: the line sourced a file, which may have changed directory,
-	// and no cd to a known directory has come since. A relative write
-	// target is then unresolved (ReasonSourced), not matched by pattern
-	// only as one after cd "$X" is.
-	sourced bool
+	// sourced: the reason a relative write target is unresolved, not
+	// matched by pattern only as one after cd "$X" is: the line sourced a
+	// file (ReasonSourced), or ran eval text, a trap handler or a function
+	// that changes directory or sources a file (ReasonMovedDir), and no cd
+	// to a known directory has come since. "" when neither holds.
+	sourced string
+	// sourcedEver: the first such reason since the line started, never
+	// cleared. cd -, cd ~-, popd and a pushd that rotates the stack go back
+	// to a directory the walker doesn't follow, which may be the one the
+	// move went to, so they set sourced from it again.
+	sourcedEver string
+	// moved: text walked in this scope changes directory or sources a file
+	// (cd, chdir, pushd, popd, source, .), and movedWhy the reason of the
+	// last move the walker didn't follow (loseDir). eval, a trap, a
+	// function definition and walkCall read them from the scope they walked
+	// text in. clone doesn't copy them: they say what that text did.
+	moved    bool
+	movedWhy string
 	// prefixEnv: this is the environment of one command while its prefix
 	// assignments (HOME=/x cmd) are applied. A HOME written by one stops
 	// here: the line's own words and later commands still see the line's
@@ -623,6 +641,7 @@ func (s *scope) clone() *scope {
 		homeWritten:   s.homeWritten,
 		pwdWritten:    s.pwdWritten,
 		sourced:       s.sourced,
+		sourcedEver:   s.sourcedEver,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -941,7 +960,18 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.funcNames[n.Value] = true
 		}
 		if cmd.Body != nil {
-			c.walkStmt(cmd.Body, c.funcScope(sc), depth, via, nil)
+			fs := c.funcScope(sc)
+			c.walkStmt(cmd.Body, fs, depth, via, nil)
+			// A call runs the body in the caller's shell, so a body
+			// that changes directory or sources a file moves the caller.
+			if why := movedBy(fs); why != "" {
+				if cmd.Name != nil {
+					c.funcMoves[cmd.Name.Value] = why
+				}
+				for _, n := range cmd.Names {
+					c.funcMoves[n.Value] = why
+				}
+			}
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
@@ -1012,6 +1042,39 @@ func (c *classifier) loop(sc *scope, body func(*scope)) {
 	sc.written = outer
 }
 
+// loseDir records a directory change the walker doesn't follow, for reason
+// (ReasonSourced or ReasonMovedDir): the directory is unknown, and a later
+// relative write target is unresolved until a cd to a known directory.
+func (s *scope) loseDir(reason string) {
+	s.dirKnown, s.sourced, s.moved, s.movedWhy = false, reason, true, reason
+	if s.sourcedEver == "" {
+		s.sourcedEver = reason
+	}
+}
+
+// backToUnfollowed is a cd -, cd ~-, popd or rotating pushd: a move to a
+// directory the walker doesn't follow, which may be one a sourced file or
+// other text moved to earlier in the line.
+func (s *scope) backToUnfollowed() {
+	s.dirKnown, s.moved = false, true
+	if s.sourcedEver != "" {
+		s.sourced, s.movedWhy = s.sourcedEver, s.sourcedEver
+	}
+}
+
+// movedBy reads the scope eval text, a trap handler or a function body was
+// walked in: the reason its run leaves the caller's directory unfollowed, or
+// "" when the text neither changes directory nor sources a file.
+func movedBy(walked *scope) string {
+	switch {
+	case walked.movedWhy != "":
+		return walked.movedWhy
+	case walked.moved:
+		return ReasonMovedDir
+	}
+	return ""
+}
+
 // forgetChanges makes dst forget what after changed relative to entry.
 func forgetChanges(dst, entry, after *scope) {
 	if after.broken {
@@ -1050,8 +1113,17 @@ func forgetChanges(dst, entry, after *scope) {
 	if after.pwdWritten {
 		dst.pwdWritten = true
 	}
-	if after.sourced {
-		dst.sourced = true
+	if after.sourced != "" {
+		dst.sourced = after.sourced
+	}
+	if after.sourcedEver != "" && dst.sourcedEver == "" {
+		dst.sourcedEver = after.sourcedEver
+	}
+	if after.moved {
+		dst.moved = true
+	}
+	if after.movedWhy != "" {
+		dst.movedWhy = after.movedWhy
 	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
