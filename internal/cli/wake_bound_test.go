@@ -215,7 +215,9 @@ func TestWakeOrderDue(t *testing.T) {
 	timed := func(sid string, at time.Time) dueWake {
 		return dueWake{c: wakeCandidate{SessionID: sid}, a: wake.Answer{WaitID: "w-1"}, metAt: &at}
 	}
-	plain := func(sid string) dueWake { return dueWake{c: wakeCandidate{SessionID: sid}, a: wake.Answer{WaitID: "w-1"}} }
+	plain := func(sid string) dueWake {
+		return dueWake{c: wakeCandidate{SessionID: sid}, a: wake.Answer{WaitID: "w-1"}}
+	}
 	due := []dueWake{
 		plain("p-b"), plain("p-a"),
 		timed("t-late", t0.Add(time.Hour)), timed("t-early", t0.Add(-time.Hour)),
