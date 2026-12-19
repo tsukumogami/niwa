@@ -358,22 +358,31 @@ finish leaves the item unknown, and an unknown item never wakes anything.
   - A pass takes a host-wide lock, `~/.niwa/wake/pass.lock`, without
     waiting. A second `niwa wake run` while one is running prints that a pass
     is already running and exits 0, having read nothing.
-  - A pass reads the forge only when the last pass that read it started 60
+  - A pass reads the forge only when the last pass that read it started 120
     seconds ago or more, by a stamp under `~/.niwa/wake/`. A pass inside that
     window still runs its waits reads and wakes, but treats every `checks`
     item as not yet read: not met, and not logged.
-  - A pass reads at most 20 pull requests. Items on further pull requests are
+  - A pass reads at most 10 pull requests. Items on further pull requests are
     unknown with reason `read-limit`.
+  - Each forge response's `X-RateLimit-Remaining`, `X-RateLimit-Limit` and
+    `X-RateLimit-Reset` are kept in the same stamp. While the last response
+    showed under 20% of the limit remaining, and its reset time hasn't
+    passed, a pass makes no forge read at all. Its `checks` items are unknown
+    with reason `rate-limited`, logged under the dedup rule. A response with
+    no such headers, or headers that don't parse, leaves the last values in
+    place.
   - A wait whose one wake is already settled costs no forge read, since the
     record is checked before the `checks` items are evaluated.
 
-  An open pull request costs three requests (the pull request, its check
-  runs and its combined status), and the fallback adds one per Actions run
-  read. Each list is capped at 10 pages. So one pass makes at most about 60
-  requests for 20 pull requests on the plain path. At one pass a minute, the
-  most the spacing allows, that's 3,600 an hour. At the daemon's two
-  minutes, it's 1,800 an hour, and only while that many pull requests have
-  waits on them. The guide states these numbers beside the token.
+  The 120 seconds, the 10 pull requests and the 20% are constants in the
+  code, with no configuration key. An open pull request costs three requests
+  (the pull request, its check runs and its combined status), and the
+  fallback adds one per Actions run read. Each list is capped at 10 pages.
+  So one pass makes at most about 30 requests for 10 pull requests on the
+  plain path. At one pass every 120 seconds, the most the spacing allows,
+  that's 900 an hour, under a fifth of the 5,000 an hour a token gets, and
+  only while that many pull requests have waits on them. The guide states
+  these numbers beside the token.
 - [ ] The turn names a finished `checks` item as `checks <owner>/<repo>#<n>`,
   built from the validated coordinates only. No check name and no other text
   from the item reaches the turn.
@@ -406,8 +415,10 @@ finish leaves the item unknown, and an unknown item never wakes anything.
   the workspace scope refusal with no request made, the per-pass cache, no
   token, a wake from a finished `checks` item, each reason word's `unknown`
   line and its dedup across two passes, the status line, the pass lock, the
-  60-second spacing, the 20-pull-request limit, and a settled wait making no
-  request, all against a fake server through `NIWA_GITHUB_API_URL`. Unit tests in `internal/wake` cover reading
+  120-second spacing, the 10-pull-request limit, the skip below 20% of the
+  rate limit (and its end at the reset time, and headers that don't parse),
+  and a settled wait making no request, all against a fake server through
+  `NIWA_GITHUB_API_URL`. Unit tests in `internal/wake` cover reading
   `ref` and `checks` and the turn label. Every test sets `GH_TOKEN` to a
   fixed fake value, so none reads the real token or reaches GitHub.
 
@@ -425,7 +436,7 @@ request outside the workspace is never woken. It leaves one `unknown` log
 line with reason `repo-outside-workspace` across both passes, `niwa wake
 status` shows that reason for it, and the fake server records no request
 for its pull request. (The scenario steps its clock or clears the spacing
-stamp between passes, so the 60-second spacing doesn't hold the second
+stamp between passes, so the 120-second spacing doesn't hold the second
 read.)
 
 **Dependencies**: Step 1
