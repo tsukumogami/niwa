@@ -14,8 +14,8 @@ var neverWriteNames = []string{".claude", ".mcp.json", ".git", ".niwa-launch", "
 
 // neverUnderNiwa are the names directly under a .niwa directory that hold
 // niwa's own state in a worktree or a repository: the wake pass's tree, the
-// session records and the attach lock.
-var neverUnderNiwa = []string{"wake", "sessions", "attach.state"}
+// session records, the attach state and the attach lock.
+var neverUnderNiwa = []string{"wake", "sessions", "attach.state", "attach.lock"}
 
 // CheckWritePattern returns why a writes entry is refused, or "" when it may
 // be used. An entry is a path relative to the instance root, its components
@@ -24,8 +24,9 @@ var neverUnderNiwa = []string{"wake", "sessions", "attach.state"}
 // a .niwa directory below the instance root with at least one component
 // after it, and every component before the first .niwa must be literal, so
 // the entry names one repository's checkout. It may not name anything on
-// the never-list or the instance's own .niwa directory, whose contents
-// nothing lifts.
+// the never-list, the instance's own .niwa directory, whose contents
+// nothing lifts, or a second .niwa component: a .niwa nested inside the
+// lifted one, which the gate never lifts.
 func CheckWritePattern(pattern string) string {
 	if pattern == "" {
 		return "the entry is empty"
@@ -65,6 +66,11 @@ func CheckWritePattern(pattern string) string {
 	for _, c := range cs[:niwa] {
 		if c == "*" || c == "**" {
 			return "every component before .niwa must be literal, so the entry names one repository's checkout; " + c + " is a wildcard"
+		}
+	}
+	for _, c := range cs[niwa+1:] {
+		if strings.EqualFold(c, ".niwa") {
+			return "the entry names a nested .niwa directory, inside the first, and no role lifts a write there"
 		}
 	}
 	for i, c := range cs {
