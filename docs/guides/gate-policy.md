@@ -861,8 +861,11 @@ like); `-fprint`, `-fprint0`, `-fprintf` and `-fls` write the file they
 name. A command given a match counts as writing it when it writes a name
 that holds the match: the word `{}` became, a variable `read` filled, a
 variable assigned a copy of any of these (`g=$f`, `f="$1"`), which stays
-the match after a `read` or `shift` until a later assignment gives it a
-value without the match, a positional parameter the gate can't follow
+the match after a `read` or `shift` until a literal value without the
+match replaces it in the same shell and scope, on a plain command that
+surely runs (one in a subshell, a pipeline, a `$( )`, a condition, an `&&`
+or `||` list, a `case` arm, a loop or a function body doesn't end the copy,
+nor does a value known only at run time), a positional parameter the gate can't follow
 (`$2` when `find` passes several names, or any of them after a `shift`
 whose count isn't a literal number), and an expansion of any of them
 such as `${1%.x}`. A write to any other name known only at run time
@@ -880,11 +883,21 @@ literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
 rm "$f"; done`). A loop with no `in` list writes each positional parameter
 a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
 Every literal word after the text is bound, past `$9` too (`${10}`), and
-`${!#}` is the last of them. A word known only at run time leaves a gap
-the loop skips. A `shift` by a literal count within the parameters moves
-them down, gaps included; a count past `$#` leaves them as they are, as
-bash does. A function the line names `shift` isn't the
-builtin, and the parameters stay as they were across a call to it. Under
+`${!#}` is the last of them. A word known only at run time that is one
+word whatever it holds (`"$X"`) leaves a gap the loop skips. One that may
+make any number of words, or none (`$X`, `"$@"`, `"${a[@]}"`, `$(cmd)`),
+leaves it and every later word without a known place, and `$#` unknown:
+reading any of them, `$#`, `$@`, `${!#}` or a loop with no `in` list is
+unresolved. `find`'s `{}` is one word before `;`, and before `+` it ends
+the words. A `shift` by a literal count within the parameters moves them
+down, gaps included; a count past `$#` leaves them as they are, as bash
+does. `builtin shift` and `command shift` move them the same way. Any
+other `shift` the gate doesn't follow leaves the parameters it had bound
+unplaced, so a later read of one is unresolved: a count that isn't a
+literal number, a `shift` that may not run or runs in a subshell (under a
+condition, in an `&&` or `||` list, a pipeline or a loop), and every
+`shift` on a line that defines a function named `shift` anywhere, in a
+subshell or another shell's text included, before or after it. Under
 `find -exec sh -c '...' {} +`, where the match is `$0` and nothing binds
 `$@`, such a loop writes the match.
 
