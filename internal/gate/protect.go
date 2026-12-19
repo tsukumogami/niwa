@@ -110,9 +110,10 @@ func pathReadings(p, cwd string) (written string, resolved []string, ok bool) {
 		p = joinRaw(cwd, p)
 	}
 	written = filepath.Clean(p)
-	resolved = []string{resolvePath(written)}
-	if r := resolveExact(p); r != resolved[0] {
-		resolved = append(resolved, r)
+	byName, exact := resolveReadings(p)
+	resolved = []string{byName}
+	if exact != byName {
+		resolved = append(resolved, exact)
 	}
 	return written, resolved, true
 }
@@ -637,11 +638,11 @@ func newAnchors(env PathEnv) *anchors {
 func withResolved(ps []string) []string {
 	out := append([]string(nil), ps...)
 	for _, p := range ps {
-		r := resolvePath(filepath.Clean(p))
+		r, e := resolveReadings(p)
 		if r != p {
 			out = append(out, r)
 		}
-		if e := resolveExact(p); e != r && e != p {
+		if e != r && e != p {
 			out = append(out, e)
 		}
 	}
@@ -888,17 +889,31 @@ func joinIf(base string, parts ...string) string {
 // past the first missing component is appended as written. A link loop or a
 // path past maxLinkHops stops resolution where it got to. A .. inside a
 // link's own target is taken off by name.
-func resolvePath(p string) string { return resolveLinks(p, true) }
+func resolvePath(p string) string {
+	r, _ := resolveLinks(p, true)
+	return r
+}
 
-// resolveExact is resolvePath for an absolute path that may hold a .., in p
-// or in a link's target: each goes up from where the links before it lead,
-// as the system's own lookup does.
-func resolveExact(p string) string { return resolveLinks(p, false) }
+// resolveReadings returns what the absolute path p resolves to with every ..
+// taken off by name, as resolvePath reads the cleaned p, and with each .. in
+// p or in a link's target going up from where the links before it lead, as
+// the system's own lookup does. The two can only differ where there is a ..,
+// so without one p is resolved once.
+func resolveReadings(p string) (byName, exact string) {
+	byName, dots := resolveLinks(filepath.Clean(p), true)
+	if !dots && !hasDotDot(p) {
+		return byName, byName
+	}
+	exact, _ = resolveLinks(p, false)
+	return byName, exact
+}
 
 // lstatLink is how resolveLinks looks at a path; a test counts its calls.
 var lstatLink = os.Lstat
 
-func resolveLinks(p string, cleanTargets bool) string {
+// resolveLinks resolves p's symlinks, taking a .. in a link's target off by
+// name with cleanTargets. dots reports that a target it followed holds one.
+func resolveLinks(p string, cleanTargets bool) (resolved string, dots bool) {
 	vol := filepath.VolumeName(p)
 	rest := strings.Split(strings.TrimPrefix(p[len(vol):], string(filepath.Separator)), string(filepath.Separator))
 	cur := vol + string(filepath.Separator)
@@ -915,7 +930,7 @@ func resolveLinks(p string, cleanTargets bool) string {
 		next := filepath.Join(cur, c)
 		info, err := lstatLink(next)
 		if err != nil {
-			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
+			return filepath.Join(append([]string{next}, rest[i+1:]...)...), dots
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
 			cur = next
@@ -924,8 +939,9 @@ func resolveLinks(p string, cleanTargets bool) string {
 		hops++
 		target, err := os.Readlink(next)
 		if err != nil || hops > maxLinkHops {
-			return filepath.Join(append([]string{next}, rest[i+1:]...)...)
+			return filepath.Join(append([]string{next}, rest[i+1:]...)...), dots
 		}
+		dots = dots || hasDotDot(target)
 		if !filepath.IsAbs(target) {
 			target = joinRaw(cur, target)
 		}
@@ -938,7 +954,7 @@ func resolveLinks(p string, cleanTargets bool) string {
 		cur = tv + string(filepath.Separator)
 		i = -1
 	}
-	return cur
+	return cur, dots
 }
 
 func hasGlob(p string) bool { return strings.ContainsAny(p, "*?[") }

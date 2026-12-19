@@ -739,9 +739,10 @@ expand to `-l`), since its sources then share an inode with the new name.
 `gcp` and `gln`, the names GNU coreutils installs under on macOS, count as
 `cp` and `ln`. Paths are compared after resolving `..` and every symlink. A
 `..` after a link is read both ways, taken off by name and going up from
-where the link leads, and either one reaching a protected path is enough. An
-existing file with more than one link is also compared by device and inode
-against the protected files that exist: the settings files, the instance's
+where the link leads, and either one reaching a protected path is enough.
+After a `cd -P` through a link, a glob, or a later `cd ..`, is read by name
+only. An existing file with more than one link is also compared by device and
+inode against the protected files that exist: the settings files, the instance's
 and workspace root's `authority.json` and `workspace.toml`, the niwa
 binaries on `PATH` and the files in the protected trees under the home
 directory, up to 2,000 files; and, on a budget of their own (100,000
