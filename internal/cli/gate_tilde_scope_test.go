@@ -116,8 +116,33 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 		// Names compare case-folded.
 		"source venv/BIN/Activate; echo x > out.txt",
 		"source ~/.CARGO/env; echo x > out.txt",
+		// A quoted word with no expansion is as literal as a plain one.
+		`cd "/tmp/x" && source .venv/bin/activate && pytest > out.txt`,
+		`source "venv/bin/activate" && pytest > out.txt`,
+		`cd '/tmp/a b' && . 'venv/bin/activate' && pytest > out.txt`,
+		`cd sub/"a b" && . ./"venv"/bin/activate && pytest > out.txt`,
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	// An expansion inside the quotes still ends the segment.
+	for _, c := range []string{
+		`cd "$D" && source venv/bin/activate && echo x > settings.json`,
+		`cd "/tmp/$D" && source venv/bin/activate && echo x > settings.json`,
+		`cd "$(pwd)" && source venv/bin/activate && echo x > settings.json`,
+		`cd $'/tmp/x' && source venv/bin/activate && echo x > settings.json`,
+		`source "$D/venv/bin/activate" && echo x > settings.json`,
+	} {
+		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
+		}
+	}
+	// A popd the gate can't follow may be joined with && already, so the
+	// hint names only the ways out that always work.
+	c := "pushd x && . venv/bin/activate && make && popd && echo ok > status.txt"
+	doc := bash(t, inst, showSessionA, c, "default")
+	if doc.Verdict == gate.VerdictNone || !strings.Contains(doc.Reason, "absolute path") ||
+		!strings.Contains(doc.Reason, "separate Bash call") || strings.Contains(doc.Reason, "&&") {
+		t.Errorf("%s: %s %q, want a reason naming an absolute path or a separate Bash call, and not &&", c, doc.Verdict, doc.Reason)
 	}
 	// Any other command before the source leaves it unresolved, with a
 	// hint naming the two-call split.
