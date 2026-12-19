@@ -106,6 +106,16 @@ func TestGateHookRelativeWriteAfterSource(t *testing.T) {
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
+	// An activate script the line wrote is whatever the line put there, and
+	// a HOME the line wrote moves ~ off the hook's home.
+	for _, c := range []string{
+		"echo 'cd ~/.claude' > venv/bin/activate; source venv/bin/activate; echo x > settings.json",
+		"HOME=/tmp/h; source ~/.cargo/env; echo x > settings.json",
+	} {
+		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want a deny or the unresolved rule's verdict", c)
+		}
+	}
 }
 
 // TestGateHookRelativeWriteAfterAMoveTheWalkerDoesntFollow pins that the

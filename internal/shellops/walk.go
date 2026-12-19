@@ -2,6 +2,7 @@ package shellops
 
 import (
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -107,18 +108,20 @@ type classifier struct {
 	// funcNames the functions the line defines (settleIFS).
 	ifsCalls  map[string]bool
 	funcNames map[string]bool
-	// funcMoves holds, for each function whose body changes directory or
-	// sources a file, the reason a call leaves the caller's directory
-	// unfollowed (movedBy).
-	funcMoves map[string]string
 	// funcCalls holds, for each function the line defines, the command
-	// names its body calls, and defining the functions whose bodies are
-	// being walked, innermost last. A call resolves moves over every
-	// function its body reaches (funcMove), so one defined later on the
-	// line still counts.
-	funcCalls map[string]map[string]bool
-	defining  []string
-	declAssoc bool // assign is reading a declare -A argument
+	// names its body calls, and funcCallers the reverse; defining holds
+	// the functions whose bodies are being walked, innermost last.
+	// funcReach holds, for each name, the reason a call to it leaves the
+	// caller's directory unfollowed: the strongest reason among the bodies
+	// it reaches through calls to functions the line defines (funcMoved,
+	// addFuncCall, defineFunc). It is kept up to date as the line is
+	// walked, so a function defined after the one that calls it counts, at
+	// any depth, and a call reads it in constant time.
+	funcCalls   map[string]map[string]bool
+	funcCallers map[string]map[string]bool
+	funcReach   map[string]string
+	defining    []string
+	declAssoc   bool // assign is reading a declare -A argument
 	// firstCalls are the calls that can be a line's First command, one per
 	// reading of the line (firstCall); inFirst is set while walkCall is in
 	// one of them and no Command has been recorded for it yet.
@@ -135,22 +138,23 @@ type classifier struct {
 
 func newClassifier(opts Options) *classifier {
 	c := &classifier{
-		opts:       opts,
-		opSeen:     map[string]bool{},
-		scripts:    map[string]bool{},
-		relWF:      map[string]bool{},
-		prot:       map[string]bool{},
-		ro:         map[string]bool{},
-		arithUses:  map[string]bool{},
-		substNames: map[string]bool{},
-		ifsNames:   map[string]bool{},
-		valueRefs:  map[string][]*nameSet{},
-		intNames:   map[string]bool{},
-		ifsCalls:   map[string]bool{},
-		funcNames:  map[string]bool{},
-		funcEmits:  map[string]string{},
-		funcMoves:  map[string]string{},
-		funcCalls:  map[string]map[string]bool{},
+		opts:        opts,
+		opSeen:      map[string]bool{},
+		scripts:     map[string]bool{},
+		relWF:       map[string]bool{},
+		prot:        map[string]bool{},
+		ro:          map[string]bool{},
+		arithUses:   map[string]bool{},
+		substNames:  map[string]bool{},
+		ifsNames:    map[string]bool{},
+		valueRefs:   map[string][]*nameSet{},
+		intNames:    map[string]bool{},
+		ifsCalls:    map[string]bool{},
+		funcNames:   map[string]bool{},
+		funcEmits:   map[string]string{},
+		funcCalls:   map[string]map[string]bool{},
+		funcCallers: map[string]map[string]bool{},
+		funcReach:   map[string]string{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -513,6 +517,18 @@ type scope struct {
 	// text in. clone doesn't copy them: they say what that text did.
 	moved    bool
 	movedWhy string
+	// old is the directory a cd - goes back to, when oldSet: a cd, pushd or
+	// popd the walker saw set it. oldWritten: the line wrote OLDPWD, or a
+	// name the walker can't name, so cd - no longer reads old; it is set up
+	// the chain, as homeWritten is.
+	old        dirState
+	oldSet     bool
+	oldWritten bool
+	// stack is the directory stack the line built with pushd, top last, and
+	// popd goes back through it. stackBroken: a plain cd or a move the
+	// walker didn't follow came since, so the stack popd reads isn't known.
+	stack       []dirState
+	stackBroken bool
 	// prefixEnv: this is the environment of one command while its prefix
 	// assignments (HOME=/x cmd) are applied. A HOME written by one stops
 	// here: the line's own words and later commands still see the line's
@@ -576,6 +592,14 @@ func (s *scope) noteWrite(name string) {
 			}
 		}
 	}
+	if s != nil && (name == "" || name == "OLDPWD") {
+		for p := s; p != nil; p = p.up {
+			p.oldWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
+	}
 }
 
 // markGHMoved sets ghMoved here and in every scope this one was copied
@@ -589,6 +613,39 @@ func (s *scope) markGHMoved() {
 type alias struct {
 	value   string
 	literal bool
+}
+
+// dirState is where a scope's directory stands: dir when known, and the
+// reason a relative write target is unresolved when it isn't (sourced).
+type dirState struct {
+	dir     string
+	known   bool
+	sourced string
+}
+
+func (s *scope) here() dirState {
+	return dirState{s.dir, s.dirKnown, s.sourced}
+}
+
+func (s *scope) goTo(d dirState) {
+	s.dir, s.dirKnown, s.sourced = d.dir, d.known, d.sourced
+}
+
+// goBack is a cd -, cd ~- or popd to d, a directory the line was in. One
+// the walker never knew (after cd "$X") is a move past what it followed.
+func (s *scope) goBack(d dirState) {
+	if !d.known && d.sourced == "" {
+		s.backToUnfollowed()
+		return
+	}
+	s.goTo(d)
+}
+
+// forgetMoves drops the previous directory and the stack: text the walker
+// doesn't follow (a sourced file, eval text, a function) may have changed
+// either.
+func (s *scope) forgetMoves() {
+	s.oldSet, s.stackBroken = false, true
 }
 
 func newScope(cwd string) *scope {
@@ -618,6 +675,9 @@ func (s *scope) childScope() *scope {
 		}
 	}
 	n.aliases = map[string]*alias{}
+	// A new process starts with an empty stack and an OLDPWD the walker
+	// doesn't follow.
+	n.oldSet, n.stack, n.stackBroken = false, nil, false
 	return n
 }
 
@@ -660,6 +720,8 @@ func (s *scope) spent() *scope {
 		ghMoved:       true,
 		homeWritten:   true,
 		pwdWritten:    true,
+		oldWritten:    true,
+		stackBroken:   true,
 		up:            s,
 	}
 }
@@ -687,7 +749,13 @@ func (s *scope) clone() *scope {
 		pwdWritten:    s.pwdWritten,
 		sourced:       s.sourced,
 		sourcedEver:   s.sourcedEver,
-		up:            s,
+		old:           s.old,
+		oldSet:        s.oldSet,
+		oldWritten:    s.oldWritten,
+		// Shared: pushd appends to a copy (see pushDir).
+		stack:       s.stack,
+		stackBroken: s.stackBroken,
+		up:          s,
 	}
 	for k := range s.exported {
 		n.exported[k] = true
@@ -801,8 +869,18 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 		bf, berr := parse(text, syntax.LangBash)
 		switch {
 		case zerr == nil && berr == nil:
+			// A write the zsh reading marks up the chain (HOME, PWD,
+			// OLDPWD, see noteWrite) reaches what follows the text, not
+			// the bash reading's start, where a ~ or cd - before the write
+			// still reads as it would.
+			hw, pw, ow := sc.homeWritten, sc.pwdWritten, sc.oldWritten
 			walk(zf, true, c.copy(sc))
+			zh, zp, zo := sc.homeWritten, sc.pwdWritten, sc.oldWritten
+			sc.homeWritten, sc.pwdWritten, sc.oldWritten = hw, pw, ow
 			walk(bf, false, sc)
+			sc.homeWritten = sc.homeWritten || zh
+			sc.pwdWritten = sc.pwdWritten || zp
+			sc.oldWritten = sc.oldWritten || zo
 		case zerr == nil:
 			walk(zf, true, sc)
 		case berr == nil:
@@ -1033,10 +1111,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	case *syntax.FuncDecl:
 		if cmd.Name != nil {
-			c.funcNames[cmd.Name.Value] = true
+			c.defineFunc(cmd.Name.Value)
 		}
 		for _, n := range cmd.Names {
-			c.funcNames[n.Value] = true
+			c.defineFunc(n.Value)
 		}
 		if cmd.Body != nil {
 			var names []string
@@ -1070,7 +1148,7 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			// that changes directory or sources a file moves the caller.
 			if why := movedBy(fs); why != "" {
 				for _, n := range names {
-					c.funcMoves[n] = why
+					c.funcMoved(n, why)
 				}
 			}
 		}
@@ -1145,18 +1223,21 @@ func (c *classifier) loop(sc *scope, body func(*scope)) {
 
 // loseDir records a directory change the walker doesn't follow, for reason
 // (ReasonSourced or ReasonMovedDir): the directory is unknown, and a later
-// relative write target is unresolved until a cd to a known directory.
+// relative write target is unresolved until a cd to a known directory. The
+// move may also have changed the previous directory and the stack.
 func (s *scope) loseDir(reason string) {
 	s.dirKnown, s.sourced, s.moved, s.movedWhy = false, reason, true, reason
 	if s.sourcedEver == "" {
 		s.sourcedEver = reason
 	}
+	s.forgetMoves()
 }
 
-// backToUnfollowed is a cd -, cd ~-, popd or rotating pushd: a move to a
-// directory the walker doesn't follow (it tracks neither the previous
-// directory nor the stack), which may be any the line was in, a protected
-// one included. A later relative write target is unresolved: for the first
+// backToUnfollowed is a move past what the line itself went through: a cd
+// - or cd ~- with no previous directory the walker saw set, a popd past the
+// stack the line built, a rotating pushd, or zsh's cd +N and -N. It goes to
+// a directory the walker doesn't know, which may be any the line was in, a
+// protected one included. A later relative write target is unresolved: for the first
 // sourced file or other unfollowed move earlier in the line when there was
 // one, for ReasonMovedDir otherwise.
 func (s *scope) backToUnfollowed() {
@@ -1190,6 +1271,17 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.dir != entry.dir || after.dirKnown != entry.dirKnown {
 		dst.dirKnown = false
+	}
+	// A pass that changes the previous directory or the stack leaves either
+	// unknown for the next pass and after the loop.
+	if after.oldSet != entry.oldSet || after.old != entry.old {
+		dst.oldSet = false
+	}
+	if after.stackBroken != entry.stackBroken || !slices.Equal(after.stack, entry.stack) {
+		dst.stackBroken = true
+	}
+	if after.oldWritten {
+		dst.oldWritten = true
 	}
 	for k, v := range after.gitCfg {
 		if ev, ok := entry.gitCfg[k]; !ok || ev != v {
@@ -1279,8 +1371,8 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.walkStmt(b.Y, last, depth, via, out)
 		// zsh runs a pipeline's last command in this shell (bash does
 		// under lastpipe), so a directory it changes may be the line's.
-		if movedBy(last) != "" {
-			sc.loseDir(ReasonMovedDir)
+		if why := movedBy(last); why != "" {
+			sc.loseDir(why)
 		}
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()

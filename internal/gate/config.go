@@ -31,7 +31,7 @@ type MachineLayer struct {
 
 // The keys each part of a [gate] table accepts.
 var (
-	gateKeys     = []string{"operations", "commands", "scripts", "release", "branches", "tools"}
+	gateKeys     = []string{"operations", "commands", "scripts", "release", "branches", "tools", "sourced_keeps_dir"}
 	commandKeys  = []string{"deny", "ask", "authority", "role_liftable"}
 	releaseKeys  = []string{"workflows"}
 	branchKeys   = []string{"protected"}
@@ -126,7 +126,34 @@ type layerDecl struct {
 	forge     *[]string
 	read      *[]ToolEntry
 	tools     map[shellops.Kind][]ToolEntry
+	keepsDir  *[]string
 	prefix    string
+}
+
+// keepsDirPaths reads [gate] sourced_keeps_dir: each entry a literal
+// absolute path or a ~/ path under the gate's home, with no glob, no
+// variable and no surrounding space, since the walker compares it with the
+// sourced file's name as written.
+func (v *validator) keepsDirPaths(m map[string]any, key string) *[]string {
+	items, ok := v.list(m, "sourced_keeps_dir", key)
+	if !ok {
+		return nil
+	}
+	out := []string{}
+	for _, s := range items {
+		rest, underHome := strings.CutPrefix(s, "~/")
+		if !underHome {
+			rest = strings.TrimPrefix(s, "/")
+		}
+		ok := (underHome || strings.HasPrefix(s, "/")) && rest != "" &&
+			s == strings.TrimSpace(s) && !strings.ContainsAny(rest, "*?[]{}$`\\\"'~")
+		if !ok {
+			v.invalid(key+" entry", s, "an absolute path or a ~/ path, written out")
+			continue
+		}
+		out = appendUnique(out, s)
+	}
+	return &out
 }
 
 // table checks that raw is a table and reports each key outside accepted as
@@ -172,6 +199,9 @@ func (v *validator) layer(raw any, prefix string, narrowing bool) *layerDecl {
 		return nil
 	}
 	d := &layerDecl{prefix: prefix}
+	if _, ok := t["sourced_keeps_dir"]; ok {
+		d.keepsDir = v.keepsDirPaths(t, prefix+"] sourced_keeps_dir")
+	}
 	if raw, ok := t["operations"]; ok {
 		d.ops = v.operations(raw, prefix+".operations]", narrowing)
 	}
@@ -464,6 +494,9 @@ func (d *layerDecl) applyBase(p *Policy) {
 	if d.liftable != nil {
 		p.RoleLiftable = *d.liftable
 	}
+	if d.keepsDir != nil {
+		p.SourcedKeepsDir = *d.keepsDir
+	}
 	for a, l := range d.scripts {
 		p.Scripts[a] = l
 	}
@@ -524,6 +557,11 @@ func (d *layerDecl) applyOverlay(p *Policy, v *validator) {
 	// read, and the authority policy's role diagnostics report it.
 	if d.liftable != nil {
 		p.OverlayRoleLiftable = true
+	}
+	// sourced_keeps_dir keeps a relative write target resolved after a
+	// source, which only widens, so it is the base config's alone.
+	if d.keepsDir != nil {
+		v.warnings = append(v.warnings, d.prefix+"] sourced_keeps_dir is ignored: only the base config may set it")
 	}
 	// An authority rule takes a command out of the ask rules and lets a
 	// grant decide it, which widens for a dispatched session, so every
