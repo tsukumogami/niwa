@@ -12,16 +12,15 @@ package cli
 //
 // It starts real `claude --bg` sessions and stops and removes them after, so
 // it runs only in a throwaway machine: it refuses, starting nothing, unless
-// NIWA_LIVE_DISPOSABLE=1 is set, and while Claude Code lists any session at
-// all. Run it inside a local VM, never on a machine whose sessions matter:
+// NIWA_LIVE_DISPOSABLE=1 is set. Run it inside the probes' VM:
 //
-//	NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=<trusted dir> \
-//	  go test -tags live -count=1 -timeout 40m \
+//	NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
 //	  -run TestBackgroundProcessLifetime -v ./internal/cli/
 //
-// A background session starts only in a directory Claude Code trusts, so
-// NIWA_LIVE_PROBE_PARENT names a trusted parent the scratch directories are
-// made under; without it they go under this package's directory.
+// The sessions run in a livegate temp root with a scripted stand-in for the
+// model (liveprobe_live_test.go). What's timed is Claude Code's own process,
+// but with no login and no network. If either changes how long Claude Code
+// keeps an idle process, this probe doesn't see it.
 
 import (
 	"context"
@@ -30,14 +29,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/testutil/livegate"
 )
 
 const (
@@ -55,11 +54,18 @@ const (
 )
 
 // lifetimeJobs are the three background jobs: each prompt does one thing and
-// ends the turn.
-var lifetimeJobs = []struct{ name, prompt string }{
-	{"idle", "Reply with the single word ok. Run no tool, and end your turn."},
-	{"shell", "Use the Bash tool with run_in_background set to true to run the command `sleep 1800`. Don't wait for it. As soon as it has started, reply with the single word ok and end your turn."},
-	{"monitor", "Use the Monitor tool to watch the command `sleep 1800`, set so the monitor isn't stopped before the command ends (persistent, if the tool has that option). Don't wait for it. As soon as it has started, reply with the single word ok and end your turn."},
+// ends the turn, and calls are the same thing for the model stand-in.
+var lifetimeJobs = []struct {
+	name, prompt string
+	calls        []livegate.Call
+}{
+	{"idle", "Reply with the single word ok. Run no tool, and end your turn.", nil},
+	{"shell", "Use the Bash tool with run_in_background set to true to run the command `sleep 1800`. Don't wait for it. As soon as it has started, reply with the single word ok and end your turn.",
+		[]livegate.Call{{Tool: "Bash", Input: map[string]any{
+			"command": "sleep 1800", "description": "Sleep in the background", "run_in_background": true}}}},
+	{"monitor", "Use the Monitor tool to watch the command `sleep 1800`, with the longest timeout the tool takes so the monitor isn't stopped before the command ends. Don't wait for it. As soon as it has started, reply with the single word ok and end your turn.",
+		[]livegate.Call{{Tool: "Monitor", Input: map[string]any{
+			"command": "sleep 1800", "description": "Watch a sleep", "timeout_ms": 1800000}}}},
 }
 
 // lifetimeSettings lets the two tool calls run without a prompt, so each turn
@@ -86,6 +92,7 @@ func (r lifetimeRead) ended() bool {
 
 type lifetimeJob struct {
 	name, prompt   string
+	token          string // finds its script with the model stand-in
 	dir            string
 	short, session string
 	reads          []lifetimeRead
@@ -94,81 +101,24 @@ type lifetimeJob struct {
 }
 
 type lifetimeProbe struct {
-	bin     string
-	env     []string
-	jobsDir string
-	root    string
+	*liveProbe
+	root string // the jobs' scratch directories
 }
 
 func TestBackgroundProcessLifetime(t *testing.T) {
-	if os.Getenv("NIWA_LIVE_DISPOSABLE") != "1" {
-		t.Fatal("refusing to start: this probe starts, stops and removes real Claude Code background sessions, so it runs only in a throwaway machine. Run it inside a local VM with NIWA_LIVE_DISPOSABLE=1; nothing was started")
-	}
-	if dl, ok := t.Deadline(); ok && time.Until(dl) < lifetimeTestBudget {
-		t.Fatalf("refusing to start: the probe needs %s and go test's -timeout leaves %s; pass -timeout 40m. Nothing was started", lifetimeTestBudget, time.Until(dl).Round(time.Second))
-	}
-	bin := lookPathIn("claude", preStubPath)
-	if bin == "" {
-		t.Fatal("refusing to start: claude isn't on the PATH the test started with; nothing was started")
-	}
-	// The person's home comes first: TestMain gave the test a throwaway one,
-	// in which claude has no login and lists no session.
-	home, err := livePersonHome()
-	if err != nil {
-		t.Fatalf("not observed, refusing to start: %v; nothing was started", err)
-	}
-	p := &lifetimeProbe{bin: bin, env: livePersonEnv()}
-
-	out, err := p.command("--version").Output()
-	ver, ok := parseClaudeVersion(string(out))
-	if err != nil || !ok {
-		t.Fatalf("refusing to start: %s --version can't be read (%v); nothing was started", bin, err)
-	}
-	if versionBefore(ver, retaskMinClaudeVersion) {
-		t.Fatalf("refusing to start: Claude Code %d.%d.%d is older than %d.%d.%d, the oldest the wake acts on; nothing was started",
-			ver[0], ver[1], ver[2], retaskMinClaudeVersion[0], retaskMinClaudeVersion[1], retaskMinClaudeVersion[2])
-	}
-	t.Logf("Claude Code version: %s", strings.TrimSpace(string(out)))
-
-	p.jobsDir = recordStoreRoot(claudeLaunchSpec().Records, home, preStubGetenv)
-	if p.jobsDir == "" {
-		t.Fatal("refusing to start: Claude Code's jobs directory can't be resolved; nothing was started")
-	}
-	rows, err := p.list()
-	if err != nil {
-		t.Fatalf("refusing to start: %v; nothing was started", err)
-	}
-	if len(rows) > 0 {
-		t.Fatalf("refusing to start: Claude Code lists %d session(s) this probe didn't start, and it never runs beside a session it could outlast; nothing was started", len(rows))
-	}
-
-	parent := os.Getenv("NIWA_LIVE_PROBE_PARENT")
-	if parent == "" {
-		if parent, err = os.Getwd(); err != nil {
-			t.Fatalf("getwd: %v", err)
-		}
-	}
-	p.root, err = os.MkdirTemp(parent, "lifetime-probe-")
-	if err != nil {
+	p := &lifetimeProbe{liveProbe: startLiveProbe(t, lifetimeTestBudget, "")}
+	p.root = filepath.Join(p.run.Root.Path, "lifetime")
+	if err := os.Mkdir(p.root, 0o700); err != nil {
 		t.Fatalf("creating the scratch directory: %v", err)
 	}
 
 	jobs := make([]*lifetimeJob, len(lifetimeJobs))
 	for i, j := range lifetimeJobs {
-		jobs[i] = &lifetimeJob{name: j.name, prompt: j.prompt, endedAt: -1}
+		prompt, token := p.script(j.prompt, j.calls...)
+		jobs[i] = &lifetimeJob{name: j.name, prompt: prompt, token: token, endedAt: -1}
 	}
-	var once sync.Once
-	cleanup := func() { once.Do(func() { p.cleanup(t, jobs) }) }
-	t.Cleanup(cleanup)
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(sigs)
-	go func() {
-		if _, ok := <-sigs; ok {
-			cleanup()
-			os.Exit(1)
-		}
-	}()
+	// livegate's teardown runs after this one, and alone on an interrupt.
+	t.Cleanup(func() { p.cleanup(t, jobs) })
 
 	for _, j := range jobs {
 		if err := p.start(j); err != nil {
@@ -195,39 +145,21 @@ func TestBackgroundProcessLifetime(t *testing.T) {
 	}
 }
 
-func (p *lifetimeProbe) command(args ...string) *exec.Cmd {
-	cmd := exec.Command(p.bin, args...)
-	cmd.Env = p.env
-	return cmd
-}
-
-// list reads Claude Code's listing with the decoder retask uses.
-func (p *lifetimeProbe) list() ([]claudeSessionRow, error) {
-	out, err := p.command("agents", "--json", "--all").Output()
-	if err != nil {
-		return nil, fmt.Errorf("claude agents --json --all: %v", err)
-	}
-	rows, err := decodeClaudeRows(out)
-	if err != nil {
-		return nil, fmt.Errorf("claude agents --json --all can't be decoded: %v", err)
-	}
-	return rows, nil
-}
-
-// start launches j in its own scratch directory and waits for the listing to
-// name it.
+// start launches j in its own scratch directory, which it marks trusted in
+// the run's own Claude Code configuration, since claude --bg refuses an
+// untrusted one, and waits for the listing to name it.
 func (p *lifetimeProbe) start(j *lifetimeJob) error {
 	j.dir = filepath.Join(p.root, j.name)
 	if err := os.Mkdir(j.dir, 0o700); err != nil {
 		return err
 	}
-	cmd := p.command("--bg", "--settings", lifetimeSettings, "--", j.prompt)
+	if o := claudetrust.Ensure(claudetrust.EnvFor(p.home), j.dir, nil, claudetrust.SourceReview); !o.Trusted {
+		return fmt.Errorf("its directory couldn't be marked trusted: %s", o.Warning)
+	}
+	cmd := p.claudeCmd("--bg", "--settings", lifetimeSettings, "--", j.prompt)
 	cmd.Dir = j.dir
 	if out, err := cmd.CombinedOutput(); err != nil {
-		if strings.Contains(string(out), "not trusted") {
-			return fmt.Errorf("claude --bg refused an untrusted directory; set NIWA_LIVE_PROBE_PARENT to a directory Claude Code trusts")
-		}
-		return fmt.Errorf("claude --bg: %v", err)
+		return fmt.Errorf("claude --bg: %v\n%s", err, out)
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -270,6 +202,11 @@ func (p *lifetimeProbe) follow(j *lifetimeJob) error {
 				return errors.New("its turn ended waiting on a person, so its prompt didn't run as given")
 			}
 			turnEnd = time.Now()
+			// A job whose tool call didn't go through has nothing running,
+			// so its time would be read for the wrong thing.
+			if err := p.scriptAnswered(j.token); err != nil {
+				return fmt.Errorf("its turn ended without doing its one action: %v", err)
+			}
 			j.reads = append(j.reads, r)
 			break
 		}
@@ -366,17 +303,17 @@ func (j *lifetimeJob) line() string {
 	return fmt.Sprintf("%s: %s; classes: %s; reads: %s", j.name, outcome, strings.Join(classes, ", "), b)
 }
 
-// cleanup stops and removes every job the probe started and its scratch
-// directories, and says when the listing still names one.
+// cleanup stops and removes every job the probe started, and says when the
+// listing still names one. livegate removes the scratch directories.
 func (p *lifetimeProbe) cleanup(t *testing.T, jobs []*lifetimeJob) {
 	for _, j := range jobs {
 		if j.short == "" {
 			continue
 		}
-		if out, err := p.command("stop", j.short).CombinedOutput(); err != nil {
+		if out, err := p.claudeCmd("stop", j.short).CombinedOutput(); err != nil {
 			t.Logf("%s: claude stop %s reported %v (tolerated)\n%s", j.name, j.short, err, out)
 		}
-		if out, err := p.command("rm", j.short).CombinedOutput(); err != nil {
+		if out, err := p.claudeCmd("rm", j.short).CombinedOutput(); err != nil {
 			t.Logf("%s: claude rm %s reported %v\n%s", j.name, j.short, err, out)
 		}
 	}
@@ -388,8 +325,5 @@ func (p *lifetimeProbe) cleanup(t *testing.T, jobs []*lifetimeJob) {
 		}
 	} else {
 		t.Logf("the listing after clean-up couldn't be read: %v", err)
-	}
-	if p.root != "" {
-		_ = os.RemoveAll(p.root)
 	}
 }

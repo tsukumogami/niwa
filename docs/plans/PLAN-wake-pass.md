@@ -748,9 +748,12 @@ code path.
   it, and `go test ./...` leaves it out.
 - [ ] It runs only in a throwaway machine. It refuses with a message, and
   starts nothing, unless `NIWA_LIVE_DISPOSABLE=1` is set. The guide says to
-  set that only inside a local VM. It also refuses while `claude agents
-  --json --all` lists any session it didn't start, so it can never stop or
-  outlast a person's session.
+  set that only inside a local VM.
+- [ ] It runs the real claude in a livegate temp root, with its own home,
+  configuration and supervisor, so it can never stop or outlast a person's
+  session. A scripted stand-in answers for the model, so it needs no Claude
+  Code login and no network. The guide says what that leaves out: whether a
+  login or a network changes how long an idle process is kept.
 - [ ] It refuses a Claude Code build older than `retaskMinClaudeVersion`,
   since the wake can't act on one. It records the version `claude --version`
   prints as the version the results are for.
@@ -777,8 +780,8 @@ code path.
   the turn's end until it did, or `still up at 20m`, and the classes read in
   between, in order, with their first times. It passes when all three jobs
   were read to the end, whatever they showed. It fails only when it couldn't
-  observe a job: it didn't start, the listing couldn't be read, or the job
-  state couldn't be decoded.
+  observe a job: it didn't start, its one tool call didn't go through, the
+  listing couldn't be read, or the job state couldn't be decoded.
 - [ ] It cleans up every job it started (`claude stop` then `claude rm`) and
   its scratch directories, on success, on failure and on interrupt.
 - [ ] A new subsection under "Waking a session whose wait came true" in
@@ -797,11 +800,11 @@ code path.
   constant is left to a later step.
 
 **Check**: In a local VM on the Claude Code version the guide names, at or
-above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1
-NIWA_LIVE_PROBE_PARENT=<trusted dir> go test -tags live -count=1 -timeout
-40m -run TestBackgroundProcessLifetime -v ./internal/cli/`. It prints a line for each of `idle`, `shell` and
-`monitor` with the process outcome and the classes read, and passes, and
-`claude agents --json --all` lists none of the three afterwards. The same
+above `retaskMinClaudeVersion`, run `NIWA_LIVE_DISPOSABLE=1 go test -tags
+live -count=1 -timeout 40m -run TestBackgroundProcessLifetime -v
+./internal/cli/`. It prints a line for each of `idle`, `shell` and
+`monitor` with the process outcome and the classes read, and passes, with
+nothing left running under its temp root. The same
 command on the host without `NIWA_LIVE_DISPOSABLE` refuses and starts
 nothing. The guide's results table matches the printed lines.
 

@@ -1872,17 +1872,22 @@ The probe starts real background sessions, then stops and removes them, so
 run it only inside a local VM, never on a machine whose sessions matter:
 
 ```sh
-NIWA_LIVE_DISPOSABLE=1 NIWA_LIVE_PROBE_PARENT=<trusted dir> \
-  go test -tags live -count=1 -timeout 40m \
+NIWA_LIVE_DISPOSABLE=1 go test -tags live -count=1 -timeout 40m \
   -run TestBackgroundProcessLifetime -v ./internal/cli/
 ```
 
-Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing. It also
-refuses while `claude agents --json --all` lists any session, so it can't
-stop or outlast one it didn't start, and on a Claude Code build older than
-the oldest one retask acts on. A background session starts only in a
-directory Claude Code trusts, so `NIWA_LIVE_PROBE_PARENT` names a trusted
-parent for its scratch directories. The probe prints the Claude Code
+Claude Code runs in a temp directory with its own home, configuration and
+supervisor, removed at the end, and a scripted stand-in answers for the
+model. So the VM needs no Claude Code login and no network, and the probe
+can't stop or outlast a session it didn't start. What it times is Claude
+Code's own process, but without a login or a network: if either changes how
+long an idle process is kept, these results don't show it.
+
+Without `NIWA_LIVE_DISPOSABLE=1` it refuses and starts nothing, and on a
+Claude Code build older than the oldest one retask acts on it starts no
+session. A job whose one tool call didn't go through, because Claude Code
+didn't offer the tool or answered with an error, is reported as not
+observed. The probe prints the Claude Code
 version and one line per job: whether its process ended and how many
 seconds after the turn, or `still up at 20m`, and the classes it read in
 order with the time each was first read. It passes once all three jobs were
