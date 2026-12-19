@@ -26,8 +26,6 @@ func TestGateParallelReplaceString(t *testing.T) {
 		"parallel --replace -k gh pr merge {} ::: 1",
 		"parallel -i -k gh pr merge {} ::: 1",
 		"parallel -k -I x gh pr merge 1 ::: a",
-		"parallel --rpl 'x s/a/b/' gh pr merge 1 ::: a",
-		"parallel --rpl='x s/a/b/' gh pr merge 1 ::: a",
 		"parallel gh pr merge ::: 12 13",
 		"parallel gh pr merge {} ::: 12 13",
 		// Options that take a value, attached or as the next word.
@@ -92,6 +90,9 @@ func TestGateParallelReplaceStringBindRoot(t *testing.T) {
 		`parallel -I "$R" gh pr view 1 ::: a`,
 		`parallel --replace="$R" gh pr view 1 ::: a`,
 		`parallel --rpl "$R" gh pr view 1 ::: a`,
+		// --rpl's value is perl parallel runs.
+		"parallel --rpl 'x s/a/b/' gh pr merge 1 ::: a",
+		"parallel --rpl='x s/a/b/' gh pr merge 1 ::: a",
 		"parallel -i gh pr view {} ::: 1",
 		"parallel --replace gh pr view {} ::: 1",
 		// An option niwa doesn't know might take the next word as its

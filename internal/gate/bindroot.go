@@ -16,6 +16,34 @@ const RuleBindRoot = "builtin:bind-root"
 // reasonBindRoot is the deny's fixed reason.
 const reasonBindRoot = "niwa authority bind-root is run by a person at a terminal, never by a session"
 
+// reasonBindRootParallel is added to the reason when parallel runs the
+// line's niwa, or its options can't be read: the bind check can't fix a
+// niwa path through parallel, so the line runs niwa itself instead.
+const reasonBindRootParallel = "; run niwa directly or through xargs, not parallel"
+
+// throughParallel reports whether a command of the line is one parallel
+// runs, the line names parallel as a word, or parallel's options couldn't
+// be read. The hint is advice only, so a line naming parallel elsewhere
+// getting it costs nothing.
+func throughParallel(in Input) bool {
+	for _, c := range in.Commands {
+		if c.Rewritable {
+			return true
+		}
+	}
+	for _, w := range bindRootTokens(in.Text) {
+		if strings.EqualFold(w, "parallel") {
+			return true
+		}
+	}
+	for _, op := range in.Operations {
+		if !op.Resolved() && op.Reason == shellops.ReasonParallelOption {
+			return true
+		}
+	}
+	return false
+}
+
 // bindRootWord is the subcommand word both checks look for.
 const bindRootWord = "bind-root"
 
@@ -27,18 +55,22 @@ func BindRootDenied(in Input) bool { return bindRootItem(in) != nil }
 // bindRootItem returns the deny item for the call when the parsed check or
 // the word check finds niwa authority bind-root in it, nil otherwise.
 func bindRootItem(in Input) *item {
+	why := reasonBindRoot
+	if throughParallel(in) {
+		why += reasonBindRootParallel
+	}
 	for i := range in.Commands {
 		if BindRootCommand(in.Commands[i]) {
-			return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
+			return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: why}
 		}
 	}
 	if BindRootWord(in.Text) || bindRootSpliced(in.Text) || bindRootUnreadText(in) {
-		return &item{sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
+		return &item{sev: sevDeny, rule: RuleBindRoot, why: why}
 	}
 	for i := range in.Commands {
 		for _, w := range in.Commands[i].Argv {
 			if w != shellops.NonLiteral && BindRootWord(w) {
-				return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: reasonBindRoot}
+				return &item{cmd: &in.Commands[i], sev: sevDeny, rule: RuleBindRoot, why: why}
 			}
 		}
 	}

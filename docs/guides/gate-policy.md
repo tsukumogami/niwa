@@ -400,8 +400,22 @@ any other wrapper, or written as a path, it isn't. A command GNU `parallel`
 runs gets no such reading: parallel's configuration files can make any of its
 words a replace string, so every word could be anything, and
 `parallel niwa authority check $Y ::: a` is denied. A `parallel` line naming
-`authority` whose options can't be read (a `PARALLEL` value the line sets, a
-`-J` profile, an option parallel doesn't have) is denied too. Any other command whose
+`authority` whose options can't be read is denied too, and the reason for
+either says to run niwa directly or through `xargs`, not `parallel`.
+parallel's options can't be read when the line sets a variable parallel
+reads its options, config or shell from (`PARALLEL`, `PARALLEL_HOME`,
+`PARALLEL_CSH`, `PARALLEL_SHELL`, `SHELL`, `XDG_CONFIG_HOME`,
+`XDG_CONFIG_DIRS`, `HOME`), names a `-J` profile, gives an option parallel
+doesn't have or a word starting with `+`, attaches anything but a number to
+`-l` or `-H` (`-l1I`), or gives an option that runs code or re-runs
+parallel: a `{= =}` string, `--rpl`, `--parens`, `--filter`, `--limit`,
+`--ssh`, an `-S` or `--sshlogin` value holding a space, `--sshloginfile`,
+the compress and decompress programs, and `--shebang`. Without `-q`
+parallel joins its command's words with spaces and runs the result in a
+shell, so the gate reads them the same way, as shell text with each replace
+string standing for one input: `parallel echo 'x;gh pr merge 1' ::: a` is
+read as running `gh pr merge`, and a word it can't read there makes the
+line unresolved. Any other command whose
 words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
