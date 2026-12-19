@@ -32,6 +32,10 @@ type PathEnv struct {
 	// session records from whatever HOME says. Its .config/niwa and
 	// .claude/sessions are protected beside Home's.
 	AccountHome string
+	// ParallelConfigDirs are the config directories GNU parallel takes from
+	// the hook's environment: $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel and
+	// each $XDG_CONFIG_DIRS entry's parallel.
+	ParallelConfigDirs []string
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
