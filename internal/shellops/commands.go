@@ -2783,13 +2783,8 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		if parallelEnvSet(sc) {
 			p.note(ReasonParallelOption)
 		}
-		if parallelPerl(rest) {
-			p.note(ReasonParallelCode)
-		}
-		if p.found {
-			if _, _, _, over := parallelInputs(rest[p.cmd:]); over {
-				p.note(ReasonParallelInputs)
-			}
+		if why := parallelPerl(rest); why != "" {
+			p.note(why)
 		}
 		// An unresolved line's command is read all the same, so a gated
 		// operation in it gets its own verdict and not only the weaker one
@@ -2849,19 +2844,24 @@ func parallelEnvSet(sc *scope) bool {
 	return false
 }
 
-// parallelPerl reports whether a word before parallel's first input
-// separator holds a {= =} string, which parallel runs as perl, or could:
-// a word niwa can't read may expand to one.
-func parallelPerl(rest []arg) bool {
+// parallelPerl returns why the words before parallel's first input
+// separator may run perl: ReasonParallelCode when one holds a {= =} string,
+// which parallel runs as perl, ReasonParallelWord when none does but niwa
+// can't read one, which may expand to such a string, or "".
+func parallelPerl(rest []arg) string {
+	why := ""
 	for _, a := range rest {
 		if a.literal && parallelSeparator(a.val) {
-			return false
+			break
 		}
-		if !a.literal || strings.Contains(a.val, "{=") {
-			return true
+		if strings.Contains(a.val, "{=") {
+			return ReasonParallelCode
+		}
+		if !a.literal {
+			why = ReasonParallelWord
 		}
 	}
-	return false
+	return why
 }
 
 // parallelSeparator reports whether w starts parallel's inputs.
