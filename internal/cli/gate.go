@@ -631,20 +631,27 @@ func newGateContext(dir, sessionID string) *gateContext {
 	return g
 }
 
-// machineConfigDangling reports whether something exists at path or at the
-// directory holding it (a symlink, say) though it can't be followed to a
-// file: the load would read it as missing and give the default, but it
-// isn't missing.
+// machineConfigDangling reports whether something exists at path or at a
+// directory above it (a symlink, say) though it can't be followed: the load
+// would read the file as missing and give the default, but it may not be.
+// The directories are checked up to the account's home, or to the
+// filesystem root for a path outside it, so a dangling ~/.config or
+// $XDG_CONFIG_HOME counts as one at the file does.
 func machineConfigDangling(path string) bool {
-	for _, p := range []string{path, filepath.Dir(path)} {
-		if _, err := os.Lstat(p); err != nil {
-			continue
+	home, _ := os.UserHomeDir()
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if home != "" && p == filepath.Clean(home) {
+			return false
 		}
-		if _, err := os.Stat(p); os.IsNotExist(err) {
-			return true
+		if _, err := os.Lstat(p); err == nil {
+			if _, err := os.Stat(p); os.IsNotExist(err) {
+				return true
+			}
+		}
+		if parent := filepath.Dir(p); parent == p {
+			return false
 		}
 	}
-	return false
 }
 
 // harnessEnvName is the variable niwa dispatch reads its harness from.
