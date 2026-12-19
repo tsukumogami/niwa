@@ -4549,29 +4549,56 @@ type copyOption struct {
 	value bool
 }
 
+// copyLongOptions are the long options of each GNU command that copies,
+// moves or links, without --help and --version. All of them are listed, the
+// ones that take no value too, since an abbreviation is read against every
+// name the command has.
+var copyLongOptions = map[string][]string{
+	"cp":      {"--archive", "--attributes-only", "--backup", "--context", "--copy-contents", "--debug", "--dereference", "--force", "--interactive", "--keep-directory-symlink", "--link", "--no-clobber", "--no-dereference", "--no-preserve", "--no-target-directory", "--one-file-system", "--parents", "--path", "--preserve", "--recursive", "--reflink", "--remove-destination", "--sparse", "--strip-trailing-slashes", "--suffix", "--symbolic-link", "--target-directory", "--update", "--verbose"},
+	"mv":      {"--backup", "--context", "--debug", "--exchange", "--force", "--interactive", "--no-clobber", "--no-copy", "--no-target-directory", "--strip-trailing-slashes", "--suffix", "--target-directory", "--update", "--verbose"},
+	"install": {"--backup", "--compare", "--context", "--debug", "--directory", "--group", "--mode", "--no-target-directory", "--owner", "--preserve-context", "--preserve-timestamps", "--strip", "--strip-program", "--suffix", "--target-directory", "--verbose"},
+	"ln":      {"--backup", "--directory", "--force", "--interactive", "--logical", "--no-dereference", "--no-target-directory", "--physical", "--relative", "--suffix", "--symbolic", "--target-directory", "--verbose"},
+}
+
+// copyLongOption is the long option of base that name, a word starting with
+// --, stands for, as getopt_long reads it: the option with exactly that name
+// (--strip, though --strip-program starts with it), else the only one name is
+// the start of. It is "" for a name that fits none or several; the command
+// stops at such a word, so nothing after it is taken for its value.
+func copyLongOption(base, name string) string {
+	found := ""
+	for _, l := range copyLongOptions[base] {
+		switch {
+		case l == name:
+			return l
+		case !strings.HasPrefix(l, name):
+		case found != "":
+			found = "several"
+		default:
+			found = l
+		}
+	}
+	if found == "several" {
+		return ""
+	}
+	return found
+}
+
 // readCopyOption reads one option word of base, a cp, install, mv or ln:
-// --target-directory or an abbreviation of it (no other long option of
-// these commands starts with --t), or a t in a group of short options, whose
-// value is the rest of the word or the next one (-rt DIR, -ftDIR). An option
-// before the t that takes a value takes the rest of the group, so the t is
-// part of that value (-St).
+// --target-directory or an abbreviation of it (copyLongOption), or a t in a
+// group of short options, whose value is the rest of the word or the next one
+// (-rt DIR, -ftDIR). An option before the t that takes a value takes the rest
+// of the group, so the t is part of that value (-St).
 func readCopyOption(base, word string) copyOption {
 	if strings.HasPrefix(word, "--") {
 		name, v, attached := strings.Cut(word, "=")
-		if len(name) > 2 && strings.HasPrefix("--target-directory", name) {
+		switch full := copyLongOption(base, name); full {
+		case "--target-directory":
 			return copyOption{target: true, attached: attached, dir: v}
-		}
-		if attached || len(name) == 2 {
-			return copyOption{}
-		}
-		long := []string{"--suffix"}
-		if base == "install" {
-			long = append(long, "--mode", "--owner", "--group", "--strip-program")
-		}
-		for _, l := range long {
-			if name != l && strings.HasPrefix(l, name) || name == "--strip-program" {
-				return copyOption{value: true}
-			}
+		case "--suffix", "--mode", "--owner", "--group":
+			return copyOption{value: !attached && name != full}
+		case "--strip-program":
+			return copyOption{value: !attached}
 		}
 		return copyOption{}
 	}
