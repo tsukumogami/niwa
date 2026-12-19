@@ -284,6 +284,41 @@ func TestWakeChecksClosedPullRequestWakes(t *testing.T) {
 	}
 }
 
+// An item naming * waits on every check: held while one is unfinished, woken
+// once none is.
+func TestWakeChecksAllChecks(t *testing.T) {
+	f := newChecksPassFixture(t)
+	f.turnOn(t)
+	f.items(t, answerTestSession, checksItem(checksTestPullRef, "*"))
+	f.forge.runs[7] = "in_progress"
+	if out := f.run(t); f.sent != 0 || strings.Contains(out, "can't read") {
+		t.Fatalf("while a check runs: sent %d, output %q", f.sent, out)
+	}
+	f.forge.runs[7] = "completed"
+	out := f.run(t)
+	if f.sent != 1 {
+		t.Fatalf("%d turns sent, want 1; output %q", f.sent, out)
+	}
+	if want := "niwa wake: wait w-1 has a met item.\nMet: checks acme/app#7"; f.prompts[0] != want {
+		t.Fatalf("turn = %q, want %q", f.prompts[0], want)
+	}
+}
+
+// * beside another name is refused before any request.
+func TestWakeChecksAllChecksMixed(t *testing.T) {
+	f := newChecksPassFixture(t)
+	f.turnOn(t)
+	f.items(t, answerTestSession, checksItem(checksTestPullRef, "*", "build"))
+	f.forge.runs[7] = "completed"
+	out := f.run(t)
+	if !strings.Contains(out, unknownLine(answerTestSession, clidoc.WakeUnknownChecksInvalid)) {
+		t.Fatalf("output = %q", out)
+	}
+	if f.sent != 0 || f.forge.total() != 0 {
+		t.Fatalf("sent %d, requests %d", f.sent, f.forge.total())
+	}
+}
+
 // A check still running isn't unknown: nothing is sent and nothing logged.
 func TestWakeChecksRunningLogsNothing(t *testing.T) {
 	f := newChecksPassFixture(t)
@@ -435,6 +470,7 @@ func TestWakeChecksEachReasonWordOnce(t *testing.T) {
 		}},
 		{clidoc.WakeUnknownCheckNotListed, []string{pull}, nil},
 		{clidoc.WakeUnknownCheckNotListed, []string{checksItem(checksTestPullRef)}, nil},
+		{clidoc.WakeUnknownChecksInvalid, []string{checksItem(checksTestPullRef, "build", "*")}, nil},
 		{clidoc.WakeUnknownReadLimit, readLimitItems(), func(t *testing.T, f *checksPassFixture) {
 			for n := 1; n <= 11; n++ {
 				f.forge.runs[n] = "in_progress"
