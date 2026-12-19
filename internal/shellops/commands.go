@@ -17,6 +17,9 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	// anything the call goes on to run (a wrapper's tail) is not.
 	c.inFirst = c.firstCalls[call]
 	defer func() { c.inFirst = false }()
+	// Only a cd, pushd or popd, or a source the source case judges, keeps
+	// the leading segment going (classifier.lead).
+	c.lead = c.lead && leadCall(call)
 	if len(call.Args) == 0 {
 		for _, a := range call.Assigns {
 			if a.Name != nil {
@@ -199,8 +202,11 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			// A sourced file runs in this shell and may change directory.
 			// Standard input counts too: its text is walked on a copy
 			// (stdinText), whose directory doesn't come back here. A file
-			// that only sets the environment keeps it (keepsDir).
-			if !c.keepsDir(own, sc) {
+			// that only sets the environment keeps it (keepsDir), when it
+			// is sourced in the line's leading segment, after nothing that
+			// could have written it.
+			if !c.lead || !c.keepsDir(own, sc) {
+				c.lead = false
 				sc.loseDir(ReasonSourced)
 			}
 		case "alias":
@@ -855,16 +861,39 @@ func stackIndex(a arg) bool {
 // environment when sourced: a toolchain's environment script.
 var homeKeepsDir = []string{".cargo/env", ".nvm/nvm.sh", ".sdkman/bin/sdkman-init.sh", ".ghcup/env"}
 
+// leadCall reports whether call may stay in the line's leading segment
+// (classifier.lead): a cd, pushd, popd, source or . whose words are all
+// plain literals, with no assignment.
+func leadCall(call *syntax.CallExpr) bool {
+	if len(call.Assigns) > 0 || len(call.Args) == 0 {
+		return false
+	}
+	for _, w := range call.Args {
+		if w.Lit() == "" {
+			return false
+		}
+	}
+	switch call.Args[0].Lit() {
+	case "cd", "pushd", "popd", "source", ".":
+		return true
+	}
+	return false
+}
+
 // keepsDir reports whether the file a source or . call (argv) names only
 // sets the environment, so the directory stays known: a virtual
 // environment's activate script (a path whose last two parts are
 // bin/activate), a toolchain environment script under the home directory
 // (homeKeepsDir), or a file the base config's [gate] sourced_keeps_dir
-// lists. The name must be literal; a relative one is read from the line's
-// directory, and ~ is the gate's own home, so a line that writes HOME
-// doesn't move it.
+// lists. The name must be literal with no .. part, since the part before
+// one may be a link; a relative one is read from the line's directory, and
+// ~ is the gate's own home, so a line that writes HOME doesn't move it.
+// Names compare case-folded, as a case-folding file system finds them.
 func (c *classifier) keepsDir(argv []arg, sc *scope) bool {
 	if len(argv) < 2 || !argv[1].literal || argv[1].tilde || argv[1].val == "" {
+		return false
+	}
+	if slices.Contains(strings.Split(argv[1].val, "/"), "..") {
 		return false
 	}
 	name := path.Clean(argv[1].val)
@@ -872,26 +901,22 @@ func (c *classifier) keepsDir(argv []arg, sc *scope) bool {
 	if c.opts.HomeOf != nil && path.IsAbs(c.opts.Home) {
 		home = path.Clean(c.opts.Home)
 	}
+	activate := strings.EqualFold(path.Base(name), "activate") && strings.EqualFold(path.Base(path.Dir(name)), "bin")
 	switch {
 	case path.IsAbs(name):
 	case sc.dirKnown && path.IsAbs(sc.dir):
 		name = path.Join(sc.dir, name)
 	default:
-		// Where the file is isn't known, so any file the line wrote may be
-		// the one sourced (wroteFile).
-		return path.Base(name) == "activate" && path.Base(path.Dir(name)) == "bin" && !c.wroteFile(name, home)
+		// Where the file is isn't known: only the activate script's name
+		// says what it is.
+		return activate
 	}
-	// A file the line wrote (cp, mv, ln, install, a redirection, any write
-	// operand) holds what the line put there, not what the name promises.
-	if c.wroteFile(name, home) {
-		return false
-	}
-	if path.Base(name) == "activate" && path.Base(path.Dir(name)) == "bin" {
+	if activate {
 		return true
 	}
 	if home != "" {
 		for _, f := range homeKeepsDir {
-			if name == path.Join(home, f) {
+			if strings.EqualFold(name, path.Join(home, f)) {
 				return true
 			}
 		}
@@ -899,59 +924,19 @@ func (c *classifier) keepsDir(argv []arg, sc *scope) bool {
 	for _, f := range c.opts.SourcedKeepsDir {
 		switch {
 		case strings.HasPrefix(f, "~/"):
-			if home != "" && name == path.Join(home, f[2:]) {
+			if home != "" && strings.EqualFold(name, path.Join(home, f[2:])) {
 				return true
 			}
 		case path.IsAbs(f):
-			if name == path.Clean(f) {
+			if strings.EqualFold(name, path.Clean(f)) {
 				return true
 			}
 		default:
 			// Relative to the repository holding the line's start
 			// directory (.env, scripts/env.sh).
-			if path.IsAbs(c.opts.RepoRoot) && name == path.Join(c.opts.RepoRoot, f) {
+			if path.IsAbs(c.opts.RepoRoot) && strings.EqualFold(name, path.Join(c.opts.RepoRoot, f)) {
 				return true
 			}
-		}
-	}
-	return false
-}
-
-// wroteFile reports whether a write target the line recorded so far may be
-// name or a directory holding it: cp -r d ~/.cargo writes ~/.cargo/env. A
-// target or a name whose place isn't known (a relative path in an unknown
-// directory, a word known only at run time, a glob, another user's ~)
-// counts, so only /dev/null and targets known to be elsewhere don't.
-func (c *classifier) wroteFile(name, home string) bool {
-	for _, w := range c.writes {
-		p := w.Path
-		if p == "/dev/null" {
-			continue
-		}
-		if strings.Contains(p, NonLiteral) || strings.ContainsAny(p, "*?[") {
-			return true
-		}
-		switch {
-		case p == "~" || strings.HasPrefix(p, "~/"):
-			if home == "" {
-				return true
-			}
-			p = path.Join(home, strings.TrimPrefix(p, "~"))
-		case strings.HasPrefix(p, "~"):
-			return true
-		}
-		if !path.IsAbs(p) {
-			if !path.IsAbs(w.Dir) {
-				return true
-			}
-			p = path.Join(w.Dir, p)
-		}
-		if !path.IsAbs(name) {
-			return true
-		}
-		p = path.Clean(p)
-		if p == name || strings.HasPrefix(name, p+"/") || p == "/" {
-			return true
 		}
 	}
 	return false

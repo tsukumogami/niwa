@@ -395,7 +395,11 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 	c := newClassifier(opts)
 	if parent != nil {
 		c.inherit(parent)
+		// Text a command runs is in the leading segment only while the
+		// command that runs it is.
+		c.lead = parent.lead
 	}
+	lead := c.lead
 	walk(c)
 	if c.tripped {
 		return c
@@ -420,6 +424,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.inherit(first)
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
+		c.lead = lead
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)

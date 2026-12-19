@@ -142,6 +142,12 @@ type classifier struct {
 	// chain.
 	chain *syntax.BinaryCmd
 	cond  int
+	// lead holds while the walk is in the line's leading segment: every
+	// command so far was a cd, pushd or popd of literal words or a trusted
+	// source (keepsDir), with no assignment or redirection, outside any
+	// compound command but an && or || list. Only a source there keeps
+	// the directory: nothing before it can have written the file.
+	lead bool
 }
 
 func newClassifier(opts Options) *classifier {
@@ -163,6 +169,7 @@ func newClassifier(opts Options) *classifier {
 		funcCalls:   map[string]map[string]bool{},
 		funcCallers: map[string]map[string]bool{},
 		funcReach:   map[string]string{},
+		lead:        true,
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -867,9 +874,15 @@ func (c *classifier) walkText(text string, d dialect, sc *scope, depth int, via 
 	// walk records which grammar the walk is in, for the expansions that
 	// differ (zsh keeps the empty words a brace expansion makes; bash drops
 	// them), and puts the outer one back after.
+	// Each reading starts in the leading segment the text started in, and
+	// what follows the text is in it only while every reading left it so.
+	startLead, endLead := c.lead, true
+	defer func() { c.lead = endLead && c.lead }()
 	walk := func(f *syntax.File, zsh bool, sc *scope) {
 		outer := c.zsh
 		c.zsh = zsh
+		c.lead = startLead
+		defer func() { endLead = endLead && c.lead }()
 		if depth == 0 && via == "" {
 			// The line itself, not text a command runs: its first call
 			// may be First. A line holding a carriage return has none:
@@ -1027,6 +1040,20 @@ type stdin struct {
 func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, in *stdin) {
 	if s == nil || !c.step() {
 		return
+	}
+	// The leading segment holds plain calls and && or || lists of them,
+	// with no redirection; anything else ends it (classifier.lead).
+	if len(s.Redirs) > 0 || s.Negated || s.Background || s.Coprocess {
+		c.lead = false
+	}
+	switch cmd := s.Cmd.(type) {
+	case *syntax.CallExpr:
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.AndStmt && cmd.Op != syntax.OrStmt {
+			c.lead = false
+		}
+	default:
+		c.lead = false
 	}
 	// Every substitution in the statement's own words (not in nested
 	// statements, which are walked structurally) runs first.

@@ -759,9 +759,25 @@ or write operand is unresolved, with the reason `sourced`:
 environment, and sourcing one keeps the directory: a path whose last two
 parts are `bin/activate` (a Python virtual environment's activate script),
 and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
-`~/.ghcup/env`, with `~` the hook's home. So
-`. ./venv/bin/activate && pip freeze > requirements.txt` is checked as
-usual. The base config can list more:
+`~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
+only in the line's leading segment: every command before it on the line is
+a `cd`, `pushd` or `popd` whose words are all literal, or another such
+source, each a plain command with no assignment or redirection, joined by
+`;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
+requirements.txt`, `cd x && . venv/bin/activate && make > log` and
+`. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
+else before it (a command that writes, a redirection, an assignment, a
+function definition or call, another program, or a compound command such
+as `if`, `{ }`, a loop or a pipeline) leaves the source unresolved, since
+the gate doesn't follow what that command may have written to the file: `rm
+-rf venv && python3 -m venv venv && . venv/bin/activate && make > log` is
+unresolved, and the hint says to run what comes before the source as a
+separate Bash call. The same holds for a source in the text a command runs
+(`sh -c '. venv/bin/activate; ...'`). A name with a `..` part keeps nothing,
+since the part before it may be a link, and names compare case-folded, as
+on a case-folding file system. A sourced file may set `HOME`, so a `~` in a
+later source can't be expanded: `. ~/.cargo/env && . ~/.nvm/nvm.sh` keeps
+no directory. The base config can list more:
 
 ```toml
 [gate]
@@ -773,16 +789,12 @@ path relative to the root of the git repository holding the command's
 starting directory, such as `.env` or `scripts/env.sh`, written out with no
 glob, no variable and no `.` or `..` part. A sourced file matches an entry
 when its name, read from the line's directory when it's relative, is the
-same path, so with `.env` listed, `source .env; echo x > notes.txt` and
-`set -a; source .env; set +a; echo x > notes.txt` are checked as usual
-anywhere in the repository, and `sub/.env` doesn't match. Outside a
+same path, so with `.env` listed, `source .env; echo x > notes.txt` is
+checked as usual anywhere in the repository, and `sub/.env` doesn't match.
+A listed file keeps the directory only in the leading segment too, so `set
+-a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
 repository a relative entry matches nothing. An overlay can't set the key:
-its list is ignored with a warning, since it only ever lifts. A file the
-line itself wrote before sourcing it is unresolved whatever its name, and
-so is one inside a directory it wrote: a redirection, `cp`, `mv`, `ln`,
-`install` or any other write operand counts, and so does a write whose
-place the gate can't tell (a relative path after a lost directory, a glob,
-a word known only at run time).
+its list is ignored with a warning, since it only ever lifts.
 
 Eval text, a trap handler, alias text, a pipeline's last command (zsh runs
 it in the current shell) and a call to a function the line defines also
