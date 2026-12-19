@@ -351,13 +351,52 @@ finish leaves the item unknown, and an unknown item never wakes anything.
   10-second timeout, all of them count against the pass's 60-second budget,
   and one pull request's answer is kept for the rest of the pass, so two
   sessions waiting on the same pull request cost one read.
+- [ ] How often the token is used is bounded on the host, not by whoever runs
+  `niwa wake run`. Nothing in niwa runs the pass on a schedule yet: until the
+  daemon of a later step runs it every two minutes, a person or their own
+  timer does. So:
+  - A pass takes a host-wide lock, `~/.niwa/wake/pass.lock`, without
+    waiting. A second `niwa wake run` while one is running prints that a pass
+    is already running and exits 0, having read nothing.
+  - A pass reads the forge only when the last pass that read it started 60
+    seconds ago or more, by a stamp under `~/.niwa/wake/`. A pass inside that
+    window still runs its waits reads and wakes, but treats every `checks`
+    item as not yet read: not met, and not logged.
+  - A pass reads at most 20 pull requests. Items on further pull requests are
+    unknown with reason `read-limit`.
+  - A wait whose one wake is already settled costs no forge read, since the
+    record is checked before the `checks` items are evaluated.
+
+  An open pull request costs three requests (the pull request, its check
+  runs and its combined status), and the fallback adds one per Actions run
+  read. Each list is capped at 10 pages. So one pass makes at most about 60
+  requests for 20 pull requests on the plain path. At one pass a minute, the
+  most the spacing allows, that's 3,600 an hour. At the daemon's two
+  minutes, it's 1,800 an hour, and only while that many pull requests have
+  waits on them. The guide states these numbers beside the token.
 - [ ] The turn names a finished `checks` item as `checks <owner>/<repo>#<n>`,
   built from the validated coordinates only. No check name and no other text
   from the item reaches the turn.
-- [ ] An unknown item adds no line to the pass's output and no log entry, and
-  it never makes the waits read can't tell. The guide says that a host with
-  no token, or a pull request outside the workspace, leaves `checks` waits
-  unwoken.
+- [ ] An unknown item is never silent, so a session can't wait forever with
+  nobody able to see why. When a pass doesn't wake a session and one of its
+  wait's `checks` items is unknown, the pass prints one line and logs one
+  `unknown` entry for that session, naming the wait id and one reason word.
+  The words are a closed set, recorded in `internal/clidoc`: `ref-invalid`,
+  `repo-outside-workspace`, `config-unreadable`, `no-token`, `rate-limited`,
+  `forbidden`, `not-found`, `server-error`, `timeout`,
+  `response-unreadable`, `check-not-listed` and `read-limit`. With several
+  unknown items, the first in the wait's order gives the reason. The entry
+  never carries the token, a response body, a header or any text from the
+  item. It goes through step 3's rule: an `unknown` entry with the same wait
+  id and reason as the last entry logged for that session isn't written
+  again, so a session stuck on one cause leaves one line. A check still
+  running isn't unknown and logs nothing. An unknown item never makes the
+  waits read can't tell.
+- [ ] `niwa wake status` shows a line for each dispatched session whose last
+  log entry is `unknown`, naming the session, the wait id and the reason, so
+  a person can see why a `checks` wait hasn't woken. The guide lists each
+  reason word with what to do about it: a ref outside the workspace, a host
+  with no token, and a rate limit among them.
 - [ ] Unit tests in `internal/github` use an `httptest` server and cover:
   an open pull request with every named check complete; one still running;
   a check named by the combined status only; a merged and a closed pull
@@ -365,8 +404,10 @@ finish leaves the item unknown, and an unknown item never wakes anything.
   run; a rate-limit 403 and a 5xx leaving it unknown; a name no source lists;
   and pagination. Unit tests in `internal/cli` cover the strict `ref` parse,
   the workspace scope refusal with no request made, the per-pass cache, no
-  token, and a wake from a finished `checks` item, all against a fake server
-  through `NIWA_GITHUB_API_URL`. Unit tests in `internal/wake` cover reading
+  token, a wake from a finished `checks` item, each reason word's `unknown`
+  line and its dedup across two passes, the status line, the pass lock, the
+  60-second spacing, the 20-pull-request limit, and a settled wait making no
+  request, all against a fake server through `NIWA_GITHUB_API_URL`. Unit tests in `internal/wake` cover reading
   `ref` and `checks` and the turn label. Every test sets `GH_TOKEN` to a
   fixed fake value, so none reads the real token or reaches GitHub.
 
@@ -379,13 +420,20 @@ check-runs read with 403 "Resource not accessible" and lists the named job
 in a run still in progress, and one `niwa wake run` sends no turn. Once the
 fake reports the job and its run completed, the next `niwa wake run` sends
 exactly one turn, which names `checks <owner>/<repo>#<n>`, and the session's
-wake record reads `delivered`.
+wake record reads `delivered`. A second worker whose item names a pull
+request outside the workspace is never woken. It leaves one `unknown` log
+line with reason `repo-outside-workspace` across both passes, `niwa wake
+status` shows that reason for it, and the fake server records no request
+for its pull request. (The scenario steps its clock or clears the spacing
+stamp between passes, so the 60-second spacing doesn't hold the second
+read.)
 
 **Dependencies**: Step 1
 
 **Files**: `internal/wake/waits.go`, `internal/wake/turn.go`,
-`internal/github/checks.go`, `internal/cli/wake.go`,
-`docs/guides/session-watcher.md`, `test/functional/features/wake-pass.feature`
+`internal/wake/log.go`, `internal/github/checks.go`, `internal/cli/wake.go`,
+`internal/clidoc/`, `docs/guides/session-watcher.md`,
+`docs/guides/program-results.md`, `test/functional/features/wake-pass.feature`
 
 ### Step 6: the pass wakes once per wait record and respects the limits
 
