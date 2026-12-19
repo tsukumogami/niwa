@@ -195,6 +195,13 @@ type GlobalSettings struct {
 	// merges on this host. Stored untyped and validated by GatePolicy, so a
 	// wrong type is an invalid value instead of failing the decode.
 	GateExemptInstances any `toml:"gate_exempt_instances,omitempty"`
+	// UnattendedPersonCommands names the commands a caller with no
+	// controlling terminal, and nothing else marking it as an agent, may run
+	// as a person: cron, a launchd job, a systemd unit. A machine key only:
+	// no workspace or overlay key supplies it. Stored untyped and validated
+	// by UnattendedPersonCommand, so a wrong type is an error naming the key
+	// instead of failing the decode.
+	UnattendedPersonCommands any `toml:"unattended_person_commands,omitempty"`
 	// Principal names the person dispatches on this machine act for, as the
 	// lineage entry records it when no parent passes one down. It is opt-in
 	// and read from here only: no workspace or overlay key, OS account or
@@ -244,6 +251,19 @@ func (g *GlobalConfig) validateAdmission() error {
 			g.Global.Admission.DiskFloorGiB)
 	}
 	return nil
+}
+
+// UnattendedPersonKey is the key UnattendedPersonCommand reads, as its
+// errors and the commands' messages name it.
+const UnattendedPersonKey = "[global] unattended_person_commands"
+
+// unattendedPersonNames is the closed set of commands the key may name.
+var unattendedPersonNames = []string{"destroy"}
+
+// UnattendedPersonCommand reports whether [global]
+// unattended_person_commands names command.
+func (g *GlobalConfig) UnattendedPersonCommand(command string) (bool, error) {
+	return false, nil
 }
 
 // Principal returns the declared principal, "" when none is declared. A

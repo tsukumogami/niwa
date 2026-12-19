@@ -397,7 +397,8 @@ func runDestroyInstance(cmd *cobra.Command, instanceDir, workspaceRoot, landingP
 	// Who runs this is settled first, before the lock, the pre-removal checks
 	// and the scan, and --force doesn't reach it: an agent session destroys
 	// only an instance whose every session is in its own dispatch subtree.
-	if err := destroyCallerRefusal(workspaceRoot, instanceDir, destroyPlace(workspaceRoot)); err != nil {
+	place := unattendedPerson(cmd.ErrOrStderr(), "destroy", instanceDir, destroyPlace(workspaceRoot))
+	if err := destroyCallerRefusal(workspaceRoot, instanceDir, place); err != nil {
 		return err
 	}
 
@@ -826,7 +827,8 @@ func runDestroyPick(cmd *cobra.Command, workspaceRoot string, instances []string
 // drops the user out of the deleted directory.
 func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr error) {
 	// Removing the workspace root is a person's, settled before any lock.
-	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy", destroyPlace(workspaceRoot)); err != nil {
+	place := unattendedPerson(cmd.ErrOrStderr(), "destroy", workspaceRoot, destroyPlace(workspaceRoot))
+	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy", place); err != nil {
 		return err
 	}
 	parent := filepath.Dir(workspaceRoot)
@@ -929,7 +931,8 @@ func runDestroyEmptyWorkspace(cmd *cobra.Command, workspaceRoot string) (retErr 
 func runDestroyWorkspace(cmd *cobra.Command, workspaceRoot, confirm string) (retErr error) {
 	// --workspace is a person's, settled before the confirmation, the scan
 	// and every instance's lock.
-	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy --workspace", destroyPlace(workspaceRoot)); err != nil {
+	place := unattendedPerson(cmd.ErrOrStderr(), "destroy", workspaceRoot, destroyPlace(workspaceRoot))
+	if err := destroyWorkspaceRefusal(workspaceRoot, "destroy --workspace", place); err != nil {
 		return err
 	}
 	workspaceName, err := loadWorkspaceName(workspaceRoot)
