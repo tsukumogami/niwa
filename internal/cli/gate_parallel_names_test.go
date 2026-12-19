@@ -257,6 +257,174 @@ func TestGateParallelUnsettledForms(t *testing.T) {
 	}
 }
 
+// TestGateParallelFormatDirectives: a format that is one directive is read
+// as the string it formats, cut where a precision cuts it, and a job's
+// number is worked out with its padding. One holding other text is
+// unresolved.
+func TestGateParallelFormatDirectives(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	none := func(lines ...string) {
+		t.Helper()
+		for _, c := range lines {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		}
+	}
+	none(
+		`parallel 'convert {} img{#:%04d}.png' ::: a.jpg`,
+		`parallel 'cp {} out/{#:%04d}.jpg' ::: a.jpg`,
+		`ls | parallel 'cp {} out/{#:%04d}.jpg'`,
+		`parallel 'echo {} > log{#:%03d}.txt' ::: a`,
+		`parallel 'echo "{#:%d}/{%:%3d}"' ::: a`,
+		`parallel 'cp {} out/{:%.5s}' ::: a`,
+		`parallel -q echo '{:%c}' '{:%.5s}' '{#:%x}' ::: 65`,
+		`parallel --plus 'cp {} out/{host:%s}/{1uniq}' ::: a`,
+		`parallel --plus echo '{1host}' '{uniq:%9s}' ::: a`,
+	)
+	for _, q := range []string{"", "-q "} {
+		wantGateWrite(t, inst,
+			"parallel "+q+"cp x '{:%.19s}' ::: .niwa/workspace.tomlxyz",
+			"parallel "+q+"cp x '.ni{#:%.0s}wa/workspace.toml' ::: a",
+			"parallel "+q+"--plus cp x '{uniq:%s}' ::: .niwa/workspace.toml",
+			"parallel "+q+"--plus cp x '{1uniq}' ::: .niwa/workspace.toml",
+			"parallel "+q+"--plus cp x '{2choose_k}' ::: a ::: .niwa/workspace.toml",
+			"parallel "+q+"--header : cp x '{f:%s}' ::: f .niwa/workspace.toml",
+		)
+		for _, c := range []string{
+			"parallel " + q + "cp x '{:.niwa/%s}' ::: workspace.toml",
+			"parallel " + q + "cp x '{:.niwa/workspace.toml}' ::: a",
+			"parallel " + q + "cp x '{:%%}' ::: a",
+			"parallel " + q + "--plus cp x '{host:.niwa/%s}' ::: workspace.toml",
+			"parallel " + q + "--plus cp x '{host:.niwa/workspace.toml}' ::: a",
+			"parallel " + q + "--header : cp x '{f:.niwa/workspace.toml}' ::: f a",
+		} {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+		}
+	}
+	for _, c := range []string{
+		`parallel --plus -q bash -c '{host:%s}' ::: a`,
+		`parallel --plus -q bash -c '{1host}' ::: a`,
+		`parallel --plus -q bash -c '{1uniq}' :::: list`,
+		`parallel --plus -q bash -c '{2choose_k}' :::: list`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+	}
+}
+
+// TestGateParallelShellBraces: the shell's own ranges and lists aren't the
+// numbered --plus strings, with --plus or without.
+func TestGateParallelShellBraces(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, o := range []string{"", "--plus "} {
+		for _, c := range []string{
+			"parallel " + o + "'for i in {1..3}; do echo $i {}; done' ::: a",
+			"parallel " + o + "'echo \"{1..3}\" {}' ::: a",
+			"parallel " + o + "'for i in {01..10..2}; do echo $i; done; echo {}' ::: a",
+			"parallel " + o + "'mkdir -p out/{1..3}/{}' ::: a",
+			"parallel " + o + "'mkdir -p out/{a,b}/{}' ::: a",
+		} {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		}
+	}
+}
+
+// TestGateParallelOptionStrings: the string an option sets may have an
+// input's number and a format too when it starts with a brace. niwa doesn't
+// work out the value of either.
+func TestGateParallelOptionStrings(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, o := range []string{"-I", "--er", "--bnr", "--bner", "--dnr", "--seqreplace", "--slotreplace"} {
+		for _, rep := range []string{"{1x}", "{x:%s}", "{-1x:%9s}"} {
+			c := "parallel " + o + " '{x}' -q bash -c '" + rep + "' ::: 'gh repo delete o/r'"
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "repo-delete")
+			c = "parallel " + o + " '{x}' -q bash -c '" + rep + "' :::: list"
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+			for _, q := range []string{"", "-q "} {
+				wantGateWrite(t, inst, "parallel "+o+" '{x}' "+q+"cp x '"+rep+"' ::: .niwa/workspace.toml")
+				c = "parallel " + o + " '{x}' " + q + "cp x 'out/" + rep + "' ::: a"
+				wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+			}
+		}
+		c := "parallel " + o + " '{x}' cp x '{x:.niwa/%s}' ::: a"
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+	}
+	// One that only starts with a brace may have the number.
+	wantGateWrite(t, inst, "parallel -I '{x' cp x '{1x' ::: .niwa/workspace.toml")
+}
+
+// TestGateParallelHeaderNames: only --header names columns. Literal :::
+// sources name them in their first words, and ${...} is the shell's unless
+// it holds one of those names.
+func TestGateParallelHeaderNames(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		`parallel -C '\t' 'mkdir -p ${OUT}/{1} && cp {2} ${OUT}/{1}/' :::: f`,
+		`parallel --colsep '\t' 'mkdir -p ${OUT}/{1} && cp {2} ${OUT}/{1}/' :::: f`,
+		`parallel --csv 'mkdir -p ${OUT}/{1} && cp {2} ${OUT}/{1}/' :::: f`,
+		`parallel -C , 'echo "${OUT}" {1}' :::: f`,
+		`parallel -C , "awk '{print}' {1}" :::: f`,
+		`parallel -C , "awk '{print \$1}' {1}" :::: f`,
+		`parallel -C , -q bash -c '{a b}' :::: f`,
+		`parallel --header : 'echo ${HOME} {a}' ::: a 1 2`,
+		`parallel --header : 'echo "${OUT}" {a}' ::: a 1 2`,
+		`parallel --header : 'echo "${OUT}" {a}' :::: f`,
+		`parallel --header : "awk '{print \$1}' {a}" ::: a 1 2`,
+		`parallel --header : 'echo "${1:-x}" {a}' ::: a 1 2`,
+		`parallel 'echo "${1:-x}" "${1%.gz}" "${1:0:3}" {}' ::: a`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+	for _, q := range []string{"", "-q "} {
+		wantGateWrite(t, inst,
+			"parallel "+q+"--header : cp x {f} ::: f .niwa/workspace.toml",
+			"parallel "+q+"--header : cp x '{b c}' ::: a 1 ::: 'b c' .niwa/workspace.toml",
+			"parallel "+q+"--header : cp x '.niwa/{f/}' ::: f a/workspace.toml",
+			// Without a name it is the text it looks like.
+			"parallel "+q+"--header : cp x '.niwa/{g}' ::: f a",
+		)
+	}
+	for _, c := range []string{
+		// The names aren't in the line.
+		`parallel --header : -q bash -c '{a}' :::: f`,
+		`parallel --header : -q bash -c '{a}'`,
+		`parallel --header : -a f -q bash -c '{a}' ::: b c`,
+		`parallel --header : -C , -q bash -c '{a}' ::: a,b c,d`,
+		`parallel --header : -q bash -c '{b}' ::: a 1 :::: f`,
+		`parallel --header : -q bash -c '{b}' ::: $N 1`,
+		// A tab splits a header into names.
+		"parallel --header : -q bash -c '{b}' ::: 'a\tb' '1\t2'",
+		// The name the source gives, in the shell's own form.
+		`parallel --header : 'echo "${a}"' ::: a 1 2`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+	}
+}
+
+// TestGateParallelBraceList: a replace string inside a brace list leaves the
+// list's other words as they are, whatever the input is.
+func TestGateParallelBraceList(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	wantGateWrite(t, inst,
+		`cat list | parallel 'rm .niwa/{workspace.toml,{}}'`,
+		`parallel 'rm .niwa/{workspace.toml,{}}' :::: list`,
+		`parallel 'rm .niwa/{{1},workspace.toml}' :::: list`,
+		`parallel 'rm .niwa/{"a b",{x{},workspace.toml}}' :::: list`,
+		`parallel 'cp x {out,.niwa}/{a,{}}' :::: list`,
+	)
+	for _, c := range []string{
+		`cat list | parallel 'echo {a,{}}'`,
+		`cat list | parallel 'rm out/{a,{}}'`,
+		`cat list | parallel 'cp {} out/{a,b}'`,
+		`cat list | parallel '{ echo a, {}; }'`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
 // TestGateParallelCombinationLimit: when the sources make more
 // combinations than the gate reads, the line is unresolved.
 func TestGateParallelCombinationLimit(t *testing.T) {
