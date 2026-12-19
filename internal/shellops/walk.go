@@ -111,6 +111,13 @@ type classifier struct {
 	// sources a file, the reason a call leaves the caller's directory
 	// unfollowed (movedBy).
 	funcMoves map[string]string
+	// funcCalls holds, for each function the line defines, the command
+	// names its body calls, and defining the functions whose bodies are
+	// being walked, innermost last. A call resolves moves over every
+	// function its body reaches (funcMove), so one defined later on the
+	// line still counts.
+	funcCalls map[string]map[string]bool
+	defining  []string
 	declAssoc bool // assign is reading a declare -A argument
 	// firstCalls are the calls that can be a line's First command, one per
 	// reading of the line (firstCall); inFirst is set while walkCall is in
@@ -143,6 +150,7 @@ func newClassifier(opts Options) *classifier {
 		funcNames:  map[string]bool{},
 		funcEmits:  map[string]string{},
 		funcMoves:  map[string]string{},
+		funcCalls:  map[string]map[string]bool{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -1043,7 +1051,10 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.curFunc = "\x00func" + strconv.Itoa(c.funcDepth)
 			c.funcEmits[c.curFunc] = ""
 			fs := c.funcScope(sc)
+			saved := c.defining
+			c.defining = append(append([]string(nil), saved...), names...)
 			c.walkStmt(cmd.Body, fs, depth, via, nil)
+			c.defining = saved
 			body := c.funcEmits[c.curFunc]
 			delete(c.funcEmits, c.curFunc)
 			c.curFunc = prev
@@ -1143,13 +1154,17 @@ func (s *scope) loseDir(reason string) {
 }
 
 // backToUnfollowed is a cd -, cd ~-, popd or rotating pushd: a move to a
-// directory the walker doesn't follow, which may be one a sourced file or
-// other text moved to earlier in the line.
+// directory the walker doesn't follow (it tracks neither the previous
+// directory nor the stack), which may be any the line was in, a protected
+// one included. A later relative write target is unresolved: for the first
+// sourced file or other unfollowed move earlier in the line when there was
+// one, for ReasonMovedDir otherwise.
 func (s *scope) backToUnfollowed() {
-	s.dirKnown, s.moved = false, true
-	if s.sourcedEver != "" {
-		s.sourced, s.movedWhy = s.sourcedEver, s.sourcedEver
+	why := s.sourcedEver
+	if why == "" {
+		why = ReasonMovedDir
 	}
+	s.loseDir(why)
 }
 
 // movedBy reads the scope eval text, a trap handler or a function body was
@@ -1260,7 +1275,13 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
 		c.captured--
 		out := c.pipeOutput(b.X, sc)
-		c.walkStmt(b.Y, c.copy(sc), depth, via, out)
+		last := c.copy(sc)
+		c.walkStmt(b.Y, last, depth, via, out)
+		// zsh runs a pipeline's last command in this shell (bash does
+		// under lastpipe), so a directory it changes may be the line's.
+		if movedBy(last) != "" {
+			sc.loseDir(ReasonMovedDir)
+		}
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
 			sc.breakVars()
 		}
