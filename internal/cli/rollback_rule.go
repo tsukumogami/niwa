@@ -148,7 +148,7 @@ func judgeByRule(workspaceRoot string, u rollbackUnit) (verdict removal.Verdict,
 		LivenessReason: u.LivenessReason,
 		JobDir:         jobDir,
 		SessionID:      u.SessionID,
-		Sessions:      sessions,
+		Sessions:       sessions,
 		Discarded:      u.Discarded,
 	}
 	// A review instance's pull-request clone is judged against the heads
