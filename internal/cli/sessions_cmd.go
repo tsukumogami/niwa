@@ -286,6 +286,11 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 	}
 	var kept []workspace.SessionMapping
 	for _, m := range mappings {
+		// A watch mapping is a review's: its row comes from the staged
+		// record, never from the mapping.
+		if m.Origin == workspace.MappingOriginWatch {
+			continue
+		}
 		if m.Origin == "" && (reviewIDs[m.SessionID] || (m.InstancePath != "" && reviewInstances[filepath.Clean(m.InstancePath)])) {
 			continue
 		}

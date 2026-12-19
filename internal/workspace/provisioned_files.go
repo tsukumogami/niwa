@@ -52,9 +52,10 @@ var provisionedRecordBound = 20 * time.Second
 // records while the bytes still match and never deletes the files
 // (carryProvisionedFiles).
 //
-// It is called right after an instance is provisioned (by watch, dispatch
-// and the session-start hook), before the command writes anything of its
-// own there and before any session works in it, when the only writers the
+// It is called once, at the end of Applier.CreateWith, which every command
+// that makes an instance goes through: right after the instance is
+// provisioned, before the command writes anything of its own there and
+// before any session works in it, when the only writers the
 // instance can have had are niwa's provisioning, its plugin pre-warm and the
 // setup scripts it ran. That moment is what makes the bytes niwa's, so it
 // must not be called later. A file written after the call is never recorded

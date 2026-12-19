@@ -122,6 +122,11 @@ const (
 // when it's left out) or off. TrimAfter is how long a build tree must go
 // without a write before the trim may remove it, "24h" when empty; a value
 // that doesn't parse or isn't positive is a configuration error.
+//
+// WaitKeep is how long after a koto wait was recorded the removal keep it
+// gives is shown due, for a wait with no time item (a wait with one is due at
+// its earliest time), "336h" when empty. Past it the keep still keeps. A value
+// that doesn't parse or isn't positive is a configuration error.
 type SessionRemovalConfig struct {
 	IgnoredFiles string              `toml:"ignored_files,omitempty"`
 	JobScratch   string              `toml:"job_scratch,omitempty"`
@@ -130,6 +135,7 @@ type SessionRemovalConfig struct {
 	ProofRemotes []string            `toml:"proof_remotes,omitempty"`
 	Trim         *bool               `toml:"trim,omitempty"`
 	TrimAfter    string              `toml:"trim_after,omitempty"`
+	WaitKeep     string              `toml:"wait_keep,omitempty"`
 }
 
 // DefaultTrimAfter is how long a build tree must go without a write before
@@ -149,6 +155,22 @@ func (s SessionRemovalConfig) TrimAfterDuration() time.Duration {
 		return d
 	}
 	return DefaultTrimAfter
+}
+
+// DefaultWaitKeep is how long after a koto wait was recorded its removal
+// keep is shown due, for a wait with no time item, when [session.removal]
+// sets no wait_keep: the 14 days niwa's own wait record and an interactive
+// mode are looked at after.
+const DefaultWaitKeep = 336 * time.Hour
+
+// WaitKeepDuration returns how long after a koto wait was recorded its keep
+// is shown due. The load refused a value that doesn't parse or isn't
+// positive, so anything else reads as the default.
+func (s SessionRemovalConfig) WaitKeepDuration() time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(s.WaitKeep)); err == nil && d > 0 {
+		return d
+	}
+	return DefaultWaitKeep
 }
 
 // DisposablePattern is one [[session.removal.disposable]] entry: a relative,
@@ -1200,6 +1222,12 @@ func validateSessionRemoval(r SessionRemovalConfig) error {
 		return fmt.Errorf("session.removal.trim_after: %q is not a duration (for example \"24h\")", r.TrimAfter)
 	}
 	if err := checkTimeout("session.removal.trim_after", r.TrimAfter); err != nil {
+		return err
+	}
+	if r.WaitKeep != "" && strings.TrimSpace(r.WaitKeep) == "" {
+		return fmt.Errorf("session.removal.wait_keep: %q is not a duration (for example \"336h\")", r.WaitKeep)
+	}
+	if err := checkTimeout("session.removal.wait_keep", r.WaitKeep); err != nil {
 		return err
 	}
 	return nil

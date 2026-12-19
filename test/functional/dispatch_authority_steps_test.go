@@ -67,6 +67,19 @@ ceiling = ["merge-pr", "close-issue", "cut-release"]
 [authority.roles.coordinator]
 authorities = ["merge-pr", "close-issue", "cut-release"]
 `,
+	// A role carrying one command and no authority, under the ask rule
+	// that covers it.
+	"role-commands": `[authority]
+level = "autonomous"
+ceiling = ["merge-pr", "close-issue", "cut-release"]
+
+[authority.roles.upkeep]
+authorities = []
+commands = ["claude plugin list"]
+
+[gate.commands]
+ask = ["claude"]
+`,
 	// Two roles for niwa authority change: reviewer grants merge-pr and
 	// closer grants close-issue.
 	"change-two-roles": `[authority]

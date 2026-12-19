@@ -146,7 +146,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		default:
 			e.Cwd = ""
 		}
-		hit, wakeHit := false, false
+		hit, wakeHit, encloses := false, false, false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -160,9 +160,10 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		} else {
 			hit = ProtectedWrite(w.Path, e)
 			wakeHit = hit && WakeWrite(w.Path, e)
+			encloses = hit && !wakeHit && enclosesProtected(w.Path, e)
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses}
 			if wakeHit {
 				op.Reason = ReasonWakeFiles
 			}
@@ -170,6 +171,63 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		}
 	}
 	return out
+}
+
+// enclosesProtected reports whether p, a path ProtectedWrite protects, is
+// protected only because it holds a protected path: an existing directory
+// that no pattern protects, inside no protected tree, holding a protected
+// directory or file below it (. at an instance or workspace root). It
+// decides only the reason's wording, never whether the write is denied.
+func enclosesProtected(p string, env PathEnv) bool {
+	if !filepath.IsAbs(p) {
+		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
+			return false
+		}
+		p = filepath.Join(env.Cwd, p)
+	}
+	p = filepath.Clean(p)
+	resolved := resolvePath(p)
+	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+		return false
+	}
+	a := newAnchors(env)
+	for _, q := range []string{p, resolved} {
+		if patternProtected(splitFold(q)) || a.inside(q) {
+			return false
+		}
+	}
+	return holdsProtected(resolved) || a.holdsBelow(p) || a.holdsBelow(resolved)
+}
+
+// inside reports whether q lies in a protected tree or is a protected file
+// or niwa directory itself.
+func (a *anchors) inside(q string) bool {
+	t := splitFold(q)
+	for _, tr := range a.trees {
+		if within(t, splitFold(tr)) {
+			return true
+		}
+	}
+	for _, f := range append(append([]string{}, a.files...), a.niwaDirs...) {
+		if ft := splitFold(f); len(ft) == len(t) && within(t, ft) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsBelow reports whether a protected tree, file or niwa directory lies
+// strictly below q.
+func (a *anchors) holdsBelow(q string) bool {
+	t := splitFold(q)
+	for _, group := range [][]string{a.trees, a.files, a.niwaDirs} {
+		for _, f := range group {
+			if ft := splitFold(f); len(ft) > len(t) && within(ft, t) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // globWriters are the write-capable commands whose operands GlobWrites

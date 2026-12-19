@@ -364,8 +364,10 @@ Files niwa wrote into the instance don't count as work. That includes every
 file provisioning leaves outside the repositories: the
 `.claude/settings.local.json` the plugin pre-warm writes at the instance
 root, and whatever the workspace's setup scripts write there. Right after
-`niwa dispatch` or the session-start hook provisions an instance, before
-anything else writes there and before a session works in it, niwa records
+any command provisions an instance (`niwa create`, `niwa init`, `niwa
+reset`, `niwa workspace make`, a `niwa resume` that restores the instance,
+`niwa dispatch`, the session-start hook and `niwa watch`), before anything
+else writes there and before a session works in it, niwa records
 each of those files in the instance's managed files with the hash of its
 bytes, its size and its modification time. The rule passes such a file only
 while it still holds those bytes, so a copy a session changed, a file added
@@ -464,6 +466,22 @@ keeps the unit for any of these:
 - **Wait record.** The session holds a wait record (`niwa wait`). The keep
   names the record's reason and is reviewed 14 days after the record was
   set.
+- **Koto wait.** When the workspace configures a waits command
+  (`[session.answers.waits]`, see [the session watcher
+  guide](session-watcher.md)), the hold check asks it about each session,
+  by the id the session runs under now, and keeps the unit while the
+  session has a koto wait in effect. The keep reads `held by session <id>:
+  waits on koto (<wait id>)`. Its look-again date is the earliest time
+  item's time when the wait has one, trusted even when it's far off;
+  otherwise it's the wait's recorded time plus `[session.removal]
+  wait_keep` (a Go duration, 336 hours by default). A time niwa can't parse
+  gives no date, due at once. A waits command that can't answer, or a
+  workspace configuration niwa can't read, keeps the unit with a
+  could-not-check keep, `session <id>: its koto wait can't be read
+  (<reason>)`, looked at again an hour after the ask. With no waits table
+  nothing is asked and nothing is kept for koto. The command is asked
+  afresh each time a unit is judged, with the pass's answer budget, never
+  from the wake pass's last read.
 - **A person's turn.** The session's transcript shows a person typed a
   prompt or answered a permission prompt within the last 72 hours. This keep
   ends with the window and is never shown due. The transcript read is
@@ -496,7 +514,9 @@ one per session in session-id order:
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: mode interactive, set by dispatch; look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waiting on a person: "needs the release token"; look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: a person was active at 2026-12-12T11:00:00Z; look again 2026-12-15T11:00:00Z
+niwa: kept test-ws-7: held: hold check: held by session 0a000000-0000-4000-8000-00000000000a: waits on koto (w-0123456789ab); look again 2026-12-26T12:00:00Z
 niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its wait record can't be read; no date to look again, due
+niwa: kept test-ws-7: could not check: hold check: session 0a000000-0000-4000-8000-00000000000a: its koto wait can't be read (the waits command timed out after 5s); look again 2026-12-18T13:00:00Z
 ```
 
 An unattributed turn also voids a removal mark as a person's turn does:
@@ -571,7 +591,63 @@ is a could-not-check item, never a removable instance. See
 a person's direct request, and removes or resets the instance whatever its
 sessions' facts say. To let the reap take a unit kept for a wait record,
 clear the record with `niwa wait clear --session <id>`. A unit kept for its
-mode goes once the session's mode changes or the session is deleted.
+mode goes once the session's mode changes or the session is deleted. A unit
+kept for a koto wait goes once the waits command no longer reports a wait in
+effect: the wait ended in koto, or the session is deleted.
+
+Every removal route, the reap, `niwa destroy`, `niwa cleanup` and the rest,
+removes the wake record (`~/.niwa/wake/sessions/<session id>.json`, see
+[the session watcher guide](session-watcher.md)) of each session mapped to
+the instance once the instance's directory is gone. It does that under the
+instance's lock, before the on-reap command runs and before the session
+records are settled. A record is never removed while the directory is still
+there, so a removal that stops part way leaves the wake in place; a failure
+to remove one is a warning and doesn't fail the removal.
+
+### What keeps a staged review
+
+A `niwa watch` review's instance is kept because its staged record names it.
+`niwa reap`, the reap's age backstop and `niwa retire` all leave it in place
+while the record is there, whether or not a session mapping names it, and
+after its Claude Code session is deleted too. `niwa watch discard <handle>`
+is the way to remove a review. `niwa reap` prints one line for each review
+it kept:
+
+```
+niwa: kept <instance>: it is the staged review for <owner>/<repo>#<n> (handle <handle>); niwa watch discard <handle> removes it
+```
+
+and `niwa retire` refuses with `not-dispatched` and the same reason.
+
+The keep fails closed in two cases, and both print the reason as a
+could-not-check keep:
+
+- A staged record that can't be read or decoded, or a record store that
+  can't be listed. niwa can't tell which review instance that record names,
+  so it keeps every review instance and every instance a `watch` mapping
+  names, and the line names the record.
+- A `watch` mapping whose staged record is missing. niwa can't tell whether
+  the review was discarded or its record lost, so it keeps the instance the
+  mapping names, and the line names the session.
+
+**The watch mapping.** Each `niwa watch` pass gives every staged review that
+has a session id and an instance on disk a mapping in `.niwa/sessions/` with
+`"origin": "watch"`, the instance path and the reap key from the staged
+record, and no dispatch id. A pass writes it right after staging, and every
+pass writes one a review is missing, paused passes included. A mapping a
+SessionStart hook wrote for the same session, with no origin, is replaced,
+and the pass names the hook's own instance it leaves unmapped. A `dispatch`
+mapping for that session is left as it is, and the pass's status line names
+the conflict. `niwa instance from-hook` stops early for a `watch` mapping as
+it does for a `dispatch` one. The mapping marks nothing as dispatched:
+`niwa authority check` answers `not-dispatched` with reason `watch-mapping`,
+the session watcher writes no marker for it, and `niwa sessions` lists the
+review once, from its staged record. Because the mapping names the review's
+session, `niwa destroy` on a review instance whose Claude Code session is
+still running refuses with the session named, as it does for a dispatched
+instance. Once the session is deleted it goes on to the review-clone checks. The reap never settles a `watch`
+mapping; `niwa watch discard` removes it just before the staged record, and
+a pass drops one whose record and instance are both gone.
 
 ### Previewing the over command's answers
 
@@ -897,7 +973,9 @@ Bash gets past it.
   person's credential helper. An agent that can write it chooses both. The
   rest of `[session.removal]` (`disposable`, `unique`, `ignored_files`, `job_scratch`)
   and each repository's `build_trees` decide which files the removal rule
-  treats as disposable rather than as work. The same file holds the
+  treats as disposable rather than as work, and its `wait_keep` dates a koto
+  wait's keep. The `[session.answers.waits]` command decides which units a
+  koto wait keeps. The same file holds the
   `[session.on_reap]` command, which a reap runs as the person after it
   removes a session's instance, and the `[session.before_remove]` command,
   whose exit status decides whether a removal goes ahead. Both run under
@@ -1454,7 +1532,7 @@ Every session niwa starts gets `NIWA_REAP_KEY` in its environment:
   ```
 
 - A review session `niwa watch` stages gets a key niwa mints for it, kept in the
-  staged review's own record (a review session has no session mapping), and its
+  staged review's own record and copied onto its `watch` mapping, and its
   continuation reuses it.
 
 niwa sets or writes the key only when it matches `^[A-Za-z0-9_-]{1,128}$`; a
@@ -1579,9 +1657,10 @@ succeeds takes the count back and removes the held file, and so does the on-reap
 step's removal of the mapping. A held count belongs to the mapping it was held
 for: a fresh mapping written later under the same session id, as `niwa resume`
 writes one, starts from its own count and never reads an old one. A mapping whose stored key fails the pattern gets no
-command run and one warning line, and is kept with its count as it was. A `niwa watch` review session normally has no
-mapping, so when its discard's run fails there is nothing to keep: the warning
-line is printed and the command isn't run again for that review.
+command run and one warning line, and is kept with its count as it was. A `niwa watch` review's `watch` mapping is
+removed with its staged record, before the discard's run, so when that run
+fails there is nothing to keep: the warning line is printed and the command
+isn't run again for that review.
 
 **Kept mappings.** `niwa reap` walks the stored mappings as well as the
 instances on disk. A mapping kept because its session was still running when

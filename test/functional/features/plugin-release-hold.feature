@@ -711,8 +711,7 @@ Feature: niwa holds each plugin marketplace release once per host
     Then the exit code is 0
     When I run "niwa create ws"
     Then the exit code is 0
-    Given the plugin pre-warm's file ".claude/settings.local.json" is removed from instance "ws"
-    And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa destroy --workspace --confirm ws" from workspace root
     Then the exit code is 0
     And the plugin store of the removed workspace root is gone, and its key directory with it unless something else is in it
@@ -729,7 +728,6 @@ Feature: niwa holds each plugin marketplace release once per host
     When I run "niwa create ws"
     Then the exit code is 0
     Given instance "ws" is moved under the sandbox home's kept/
-    And the plugin pre-warm's file ".claude/settings.local.json" is removed from instance "ws-2"
     And I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
     When I run "niwa destroy --workspace --confirm ws" from workspace root
     Then the exit code is 0

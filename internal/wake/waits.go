@@ -50,6 +50,10 @@ type Answer struct {
 	WaitID string
 	// Items are the wait's items, set for a wait in effect.
 	Items []Item
+	// RecordedAt is the wait's recorded_at as the document gives it, set for
+	// a wait in effect; empty when the key is missing or not a string. The
+	// removal keep dates a wait with no time item from it.
+	RecordedAt string
 }
 
 // MetItems are the items of a that came true.
@@ -90,6 +94,7 @@ type waitsDoc struct {
 
 type waitDoc struct {
 	ID             *string         `json:"id"`
+	RecordedAt     json.RawMessage `json:"recorded_at"`
 	HarnessSession *string         `json:"harness_session"`
 	ActivityHook   *string         `json:"activity_hook"`
 	EndedBy        *string         `json:"ended_by"`
@@ -174,6 +179,12 @@ func ReadWaits(doc []byte, sessionID string) Answer {
 		return cant("the wait's activity hook is not seen")
 	}
 	a := Answer{Kind: InEffect, WaitID: *w.ID}
+	// A recorded_at of the wrong kind is left empty rather than failing the
+	// read: only the removal keep's date reads it, and an empty one is due.
+	var recorded string
+	if json.Unmarshal(w.RecordedAt, &recorded) == nil {
+		a.RecordedAt = recorded
+	}
 	for _, it := range w.Items {
 		item := Item{Kind: it.Kind, At: it.At, Needs: it.Needs, Sessions: it.Sessions}
 		switch it.Kind {

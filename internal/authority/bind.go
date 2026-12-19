@@ -15,10 +15,12 @@ type Instance struct {
 }
 
 // BindMapping is what a session's own session mapping says, as Bind needs
-// it: whether a dispatch wrote it, whether its instance path is this very
-// instance, and the dispatch it names.
+// it: whether a dispatch wrote it, whether a niwa watch pass wrote it for a
+// staged review, whether its instance path is this very instance, and the
+// dispatch it names.
 type BindMapping struct {
 	FromDispatch  bool
+	FromWatch     bool
 	NamesInstance bool
 	DispatchID    string
 }
@@ -183,7 +185,11 @@ func bindSession(sessionID string, inst Instance, points, ndPoints []string, r B
 	}
 	// Origin first: a mapping dispatch didn't write is no binding wherever it
 	// points, so its reason is hook-mapping even when it names another
-	// instance too.
+	// instance too. A niwa watch review's mapping is no binding either, and
+	// says so with a reason of its own.
+	if m.FromWatch {
+		return bindNotDispatched(ReasonWatchMapping, inst, ndPoints, r)
+	}
 	if !m.FromDispatch {
 		return bindNotDispatched(ReasonHookMapping, inst, ndPoints, r)
 	}

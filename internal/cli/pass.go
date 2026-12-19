@@ -210,10 +210,22 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	}
 	var targets []passUnit
 	var stored []workspace.SessionMapping
+	// A staged review's instance is kept from every route below, read once:
+	// its staged record names it, or a record that can't be read or a watch
+	// mapping with no record makes niwa keep it rather than guess.
+	keeps, err := passReviewKeeps(workspaceRoot)
+	if err != nil {
+		return res, err
+	}
 	if verdictOnly {
 		units, err := selectVerdictUnits(workspaceRoot, scope.Instance)
 		if err != nil {
 			return res, err
+		}
+		for i := range units {
+			if keep, ok := keeps.keeps(units[i].InstancePath); ok {
+				units[i].never, units[i].neverHeld = keep.Reason, keep.Answer != clidoc.AnswerCouldNotCheck
+			}
 		}
 		if scope.JobsErr != nil {
 			// With no jobs root no session's liveness can be read: every
@@ -231,6 +243,9 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 			return res, err
 		}
 		for _, t := range selected {
+			if _, ok := keeps.keeps(t.InstancePath); ok {
+				continue
+			}
 			targets = append(targets, passUnit{reapTarget: t})
 		}
 		stored, err = selectStoredMappingTargets(workspaceRoot, jobsDir, now)
@@ -272,6 +287,14 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		if err != nil {
 			return res, err
 		}
+		kept := stopped[:0]
+		for _, u := range stopped {
+			if _, ok := keeps.keeps(u.InstancePath); ok {
+				continue
+			}
+			kept = append(kept, u)
+		}
+		stopped = kept
 		ledger := removal.NewLedgerStore(userHomeDir(), workspaceRoot)
 		// The units a pass reached longest ago go first, so a unit the
 		// deadline cuts off is first in line at the next pass.
@@ -479,6 +502,20 @@ func (a *passActor) backstop(now time.Time, res *passResult) error {
 		return err
 	}
 	reportSparedInstances(os.Stderr, spared)
+	// A staged review's instance is never a backstop target, however old:
+	// its staged record keeps it until niwa watch discard removes it.
+	// niwa reap prints the keep (reportReviewKeeps).
+	keeps, err := passReviewKeeps(a.root)
+	if err != nil {
+		return err
+	}
+	kept := targets[:0]
+	for _, t := range targets {
+		if _, ok := keeps.keeps(t.InstancePath); !ok {
+			kept = append(kept, t)
+		}
+	}
+	targets = kept
 	if len(targets) == 0 {
 		return nil
 	}
@@ -706,6 +743,7 @@ func removalPolicy(cfg *config.WorkspaceConfig, env *removal.Env) removal.Policy
 	r := cfg.Session.Removal
 	p.IgnoredUnique = r.IgnoredUnique()
 	p.JobScratchUnique = r.JobScratchUnique()
+	p.WaitKeep = r.WaitKeepDuration()
 	p.ProofRemotes = append([]string(nil), r.ProofRemotes...)
 	for _, d := range r.Disposable {
 		p.Disposable = append(p.Disposable, d.Pattern)

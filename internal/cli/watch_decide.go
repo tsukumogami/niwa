@@ -532,6 +532,8 @@ func classifyDecideCaller(ans decideCallerAnswer, err error, coord *watch.Eligib
 		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session a niwa launch started (%s); only the developer decides, from a terminal", ans.State)
 	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonHookMapping:
 		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a session niwa provisioned an instance for (not-dispatched, hook-mapping); run decide from a terminal")
+	case ans.State == authority.StateNotDispatched && ans.Reason == authority.ReasonWatchMapping:
+		return decideCaller{}, refuseDecide(decideNotEligible, "this runs in a niwa watch review session (not-dispatched, watch-mapping); run decide from a terminal")
 	}
 	reason := string(ans.State)
 	if ans.Reason != "" {
@@ -597,6 +599,8 @@ func realDecideCallerAuthority(root, cwd string) (decideCallerAnswer, error) {
 		return decideCallerAnswer{}, err
 	case m.Origin == workspace.MappingOriginDispatch:
 		return decideCallerAnswer{State: authority.StateBound, Detail: "a dispatch mapping names session " + c.RecordID, SessionID: c.RecordID}, nil
+	case m.Origin == workspace.MappingOriginWatch:
+		return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonWatchMapping}, nil
 	}
 	return decideCallerAnswer{State: authority.StateNotDispatched, Reason: authority.ReasonHookMapping}, nil
 }

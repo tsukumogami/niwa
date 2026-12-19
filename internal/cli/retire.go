@@ -262,6 +262,12 @@ func retireSession(ctx context.Context, c sessionCandidate, target string, wsSet
 	if err != nil {
 		return refuse(retaskStateUnknown, "the workspace's session records can't be read: %v", err)
 	}
+	// A staged review is removed only by niwa watch discard, which also
+	// settles its record and its session. Retire names what keeps it, and
+	// keeps it too when niwa can't tell whether a staged record names it.
+	if keep, kept := readReviewKeeps(root, mappings).keeps(c.InstancePath); kept {
+		return refuse(clidoc.ReasonNotDispatched, "cannot retire %s: %s; no mark was written", name, removal.ScrubEvidence(keep.Reason, unitEvidenceMax))
+	}
 	onInstance := mappingsByInstance(mappings)[filepath.Clean(c.InstancePath)]
 	m, ok := firstEphemeral(onInstance)
 	if !ok {
