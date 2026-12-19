@@ -20,7 +20,8 @@ var (
 // written and with every symlink resolved, each with a path in a niwa
 // worktree mapped to the checkout of the repository niwa's worktree record
 // names (env.WorktreeRepo). It returns nil when no role can lift the write:
-// p can't be placed against the instance root; an anchor covers it; it names
+// p can't be placed against the instance root; it has a .. after a name; an
+// anchor covers it; it names
 // a component on the never-list (any .claude, .mcp.json, .git, .niwa-launch,
 // .niwa-lineage or .niwa-lineage-authority, or a .niwa's wake, sessions,
 // attach.state or attach.lock); it is a hard link to a protected file; it is
@@ -32,17 +33,19 @@ var (
 // What is left is a write protected only by a .niwa directory below the
 // instance root.
 func LiftPaths(p string, env PathEnv) []string {
-	if p == "" || env.Instance == "" || !filepath.IsAbs(env.Instance) {
+	if p == "" || env.Instance == "" || !filepath.IsAbs(env.Instance) || climbs(p) {
 		return nil
 	}
 	if !filepath.IsAbs(p) {
 		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
 			return nil
 		}
-		p = filepath.Join(env.Cwd, p)
+		// Joined without cleaning, so a leading .. leaves the directory the
+		// working directory really is, not the one its name ends with.
+		p = env.Cwd + string(filepath.Separator) + p
 	}
-	p = filepath.Clean(p)
 	resolved := resolvePath(p)
+	p = filepath.Clean(p)
 	a := newAnchors(env)
 	var out []string
 	for _, q := range []string{p, resolved} {
@@ -62,6 +65,24 @@ func LiftPaths(p string, env PathEnv) []string {
 		return nil
 	}
 	return out
+}
+
+// climbs reports whether p has a .. after a name. What that names depends on
+// whether the name is a link, which cleaning the path can't tell.
+func climbs(p string) bool {
+	named := false
+	for _, c := range strings.Split(filepath.ToSlash(p), "/") {
+		switch c {
+		case "", ".":
+		case "..":
+			if named {
+				return true
+			}
+		default:
+			named = true
+		}
+	}
+	return false
 }
 
 // neverLift reports whether the folded path cs names a component no role

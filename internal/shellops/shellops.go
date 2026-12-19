@@ -158,6 +158,10 @@ type Operation struct {
 	// (. at an instance root) rather than being one, so the reason can say
 	// to name a narrower directory.
 	Encloses bool
+	// SharesLine, for Kind GateWrite, is set when a role could lift the
+	// write but for what else is on its line (OneWrite). The gate's write
+	// resolver sets it, and then leaves LiftPaths nil.
+	SharesLine bool
 	// LiftPaths, for Kind GateWrite, are the instance-relative paths a
 	// role's writes entry must name for the write to be lifted: the target
 	// as written and resolved, each glob match's too. Nil when no role can
