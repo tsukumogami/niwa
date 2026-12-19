@@ -397,6 +397,63 @@ func TestRoleWritesOffTheList(t *testing.T) {
 	wantVerdict(t, long, decideWrite(t, long, inst, env, b), VerdictDeny, "the role's entries")
 }
 
+// A source whose first character could turn out to be a dash, because the
+// word starts with a variable, is lifted only after --. mv's sources are
+// removed, so one the line doesn't name is never lifted.
+func TestRoleWritesDashes(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	for _, tc := range []struct {
+		stop  string
+		lines []string
+	}{
+		{"put -- before the variable", []string{
+			"cp \"-$X\" H/pre.sh",
+			"cp \"\\\n-$X\" H/pre.sh",
+			"cp \"$SRC\" H/pre.sh",
+			"cp -R \"$SRC\" H/new",
+			"cp \"${SRC}\" H/",
+			"cp \"$DIR/a.sh\" H/a.sh",
+			"install \"$SRC\" H/pre.sh",
+			"install -m 755 \"$SRC\" H/pre.sh",
+			"ln \"$SRC\" H/a.sh",
+			"ln -s \"$SRC\" H/a.sh",
+		}},
+		{"a source not spelled out", []string{
+			"cp -- \"$D\"/a.sh H/a.sh",
+			"mv \"$SRC\" H/pre.sh",
+			"mv -- \"$SRC\" H/pre.sh",
+			"cp -- \"$@\" H/",
+			"cp -- \"${a[@]}\" H/",
+			"cp -- $SRC H/",
+		}},
+	} {
+		inHooks(tc.lines, func(cmd string) {
+			wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, tc.stop, "the role's entries")
+		})
+	}
+	inHooks([]string{
+		"cp -- \"$SRC\" H/pre.sh",
+		"cp -R -- \"$SRC\" H/new",
+		"cp -- \"$DIR/a.sh\" H/a.sh",
+		"install -m 755 -- \"$SRC\" H/pre.sh",
+		"install -- \"$SRC\" H/pre.sh",
+		"ln -- \"$SRC\" H/a.sh",
+		"ln -s -- \"$SRC\" H/a.sh",
+		// Text before the variable, or before a glob's wildcard.
+		"cp \"scratch/$X\" H/a.sh",
+		"rm H/*.sh",
+		"chmod +x H/*.sh",
+		"cp scratch/*.sh H/",
+	}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, b)
+		wantVerdict(t, cmd, v, VerdictNone)
+		if v.Rule != "role:upkeep" {
+			t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
+		}
+	})
+}
+
 // A path with a .. after a name is not lifted: what it names depends on
 // whether that name is a link.
 func TestRoleWritesDotDot(t *testing.T) {
@@ -462,14 +519,11 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		// One source.
 		"cp a.sh H/",
 		"cp a.sh H/a.sh",
-		"cp \"$SRC\" H/a.sh",
-		"cp \"$DIR/a.sh\" H/a.sh",
 		"cp ~/a.sh H/a.sh",
 		"cp -R tmpl H/new",
 		"cp -fv -- a.sh H/a.sh",
 		"cp -p -f a.sh H/a.sh",
 		"cp -a tmpl H/new",
-		"cp -R \"$SRC\" H/new",
 		"mv H/pre.sh H/a.sh",
 		"mv -fv H/pre.sh H/a.sh",
 		"install a.sh H/a.sh",
@@ -489,7 +543,7 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"mv H/pre.sh H/b.sh H/n/",
 		// After cd and mkdir -p.
 		"mkdir -p H/n && cp a.sh H/n/a.sh",
-		"mkdir -p H/n 'scratch/o p' && cp \"$SRC\" H/n/a.sh",
+		"mkdir -p H/n 'scratch/o p' && cp -- \"$SRC\" H/n/a.sh",
 		"cd . && mkdir -p \"H/n\" && echo x > H/n/a.sh",
 	}, lifted)
 	// The gate records no write for these, so they pass with no role; where
