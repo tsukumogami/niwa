@@ -173,10 +173,15 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 	}
 	var more []*regexp.Regexp
 	if p.plus {
-		more = append(more, parallelPlus, parallelJQ)
+		more = append(more, parallelPlus)
 	}
 	if p.columns {
 		more = append(more, parallelColumn)
+	}
+	// A jq string is --plus's, but beside a column option a name in its
+	// text is filled all the same, so it is read whole there too.
+	if p.plus || p.columns {
+		more = append(more, parallelJQ)
 	}
 	for _, re := range more {
 		if m := re.FindString(s); len(m) > n {
@@ -367,8 +372,12 @@ func (p *parallelLine) plainJobs(words []arg) (jobs []parallelJob, over bool) {
 // fill returns the words parallel puts in the replace string t for job j:
 // one for a numbered string, and one from each source for the rest. For a
 // value niwa doesn't compute it returns j's raw input, or nil. For a number
-// no source has it returns an empty list: parallel puts nothing there.
+// no source has it returns an empty list: parallel puts nothing there. A
+// job's number and its slot are 1, as the first job's are.
 func (t parallelPart) fill(j parallelJob) []arg {
+	if t.number() {
+		return []arg{{val: "1", literal: true}}
+	}
 	if t.form == "?" && j.raw != nil {
 		return []arg{*j.raw}
 	}
@@ -650,6 +659,10 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 	}
 	for _, j := range jobs {
 		read(func(t parallelPart) string {
+			if t.number() {
+				// Unquoted: it may stand inside the text's own quotes.
+				return "1"
+			}
 			var out []string
 			vals := t.fill(j)
 			if vals == nil {

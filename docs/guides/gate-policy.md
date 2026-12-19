@@ -449,8 +449,8 @@ in the replace strings' places (or at the end), so `parallel -q cp x {1} :::
 file the input names there. A replace string whose value the gate doesn't
 work out (a column's name, most of `--plus`'s) is read with each input as
 given; a `{%jq:...%}` string, or a name that isn't a plain word (`{a b}`),
-makes the line unresolved. A number past the last source is filled with
-nothing. With `-n2`, `-N2` and the other options that give a job several
+makes the line unresolved. `{#}` and `{%}` are read as 1, the first job's
+number and slot. A number past the last source is filled with nothing. With `-n2`, `-N2` and the other options that give a job several
 inputs, each input is also read alone, so `parallel -n2 cp ::: <protected>
 out`, a copy from a protected file, is refused as a write to it: write the
 copies out, or name the target directory with `cp -t`. The gate reads up to
