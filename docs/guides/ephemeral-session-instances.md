@@ -229,7 +229,10 @@ hand inside an instance has no mapping, and destroy leaves it alone.
 - **A running session stops the destroy.** Before any prompt, destroy reads
   `claude agents --json --all` once, and a mapped session whose process is still
   alive (the row carries a `pid` or `status`) keeps the instance, finished or
-  not. The workspace's pre-removal command is asked too (see
+  not. So does any other running session working inside an instance that has a
+  mapped one: Claude Code can resume a session under a new id, and the mapping
+  still names the old one. The reason names the session that is running, and
+  `niwa reap --verdict-only` gives the same one. The workspace's pre-removal command is asked too (see
   [The pre-removal command](#the-pre-removal-command)), and destroy lists every
   reason it found, exits non-zero and removes nothing:
 

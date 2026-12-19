@@ -187,9 +187,10 @@ with the path named and removes nothing; --force doesn't skip it. Every
 claude call destroy makes runs from an empty directory under ~/.niwa.
 
 Before any prompt, destroy refuses an instance something still needs: a
-session niwa mapped to it that Claude Code lists as running, or the
-workspace's [session.before_remove] command exiting non-zero for it. It lists
-every reason, removes nothing and exits non-zero. --force <name> prints the
+session niwa mapped to it that Claude Code lists as running, any other running
+session working inside an instance that has a mapped one (a resume can give a
+session a new id), or the workspace's [session.before_remove] command exiting
+non-zero for it. It lists every reason, removes nothing and exits non-zero. --force <name> prints the
 reasons as overridden and destroys the instance anyway, leaving a running
 session in place. --workspace refuses as a whole when any instance is still
 needed.

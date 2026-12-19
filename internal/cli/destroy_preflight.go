@@ -40,8 +40,9 @@ type preflightItem struct {
 
 // destroyPreflight finds the instances among instanceDirs that something
 // still needs, before destroy prompts or removes anything. Two things keep an
-// instance: a Claude session mapped to it that Claude Code lists as running,
-// and the workspace's [session.before_remove] command, asked once per
+// instance: a Claude session Claude Code lists as running that is mapped to it
+// or, when the instance has a mapped Claude session, works inside it under any
+// id, and the workspace's [session.before_remove] command, asked once per
 // instance under step. Every reason is collected, not only the first, so a
 // refusal can say everything that stands in the way at once.
 //
@@ -115,19 +116,15 @@ func preflightKept(r preflightRun) []destroyKept {
 					})
 				}
 			} else {
-				byID := make(map[string]claudeSessionRow, len(rows))
-				for _, row := range rows {
-					if row.SessionID != "" {
-						byID[row.SessionID] = row
-					}
-				}
+				byDir := map[string][]workspace.SessionMapping{}
 				for _, m := range owners {
-					row, listed := byID[m.SessionID]
-					if !listed || !row.running() {
-						continue
-					}
 					dir := filepath.Clean(m.InstancePath)
-					items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(row, m), Answer: clidoc.AnswerHeld, Sessions: validSessions(m.SessionID)})
+					byDir[dir] = append(byDir[dir], m)
+				}
+				for dir, mapped := range byDir {
+					for _, r := range runningSessionsIn(rows, dir, mapped) {
+						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(r.Row, r.Mapping), Answer: clidoc.AnswerHeld, Sessions: validSessions(r.Mapping.SessionID)})
+					}
 				}
 			}
 		}
@@ -170,7 +167,10 @@ func runningSessionReason(row claudeSessionRow, m workspace.SessionMapping) stri
 	id := row.ID
 	if !watch.IsSafeHandle(id) {
 		// The id comes from another program's output; fall back to a prefix
-		// of the mapped id rather than print something unusable.
+		// of the session id rather than print something unusable.
+		if len(validSessions(m.SessionID)) == 0 {
+			return "a Claude session with no usable id is still running"
+		}
 		id = m.SessionID
 		if len(id) > 8 {
 			id = id[:8]
