@@ -482,6 +482,11 @@ type scope struct {
 	// (the shell's $PWD) no longer names the directory the walker follows.
 	// It is set up the chain, as homeWritten is.
 	pwdWritten bool
+	// sourced: the line sourced a file, which may have changed directory,
+	// and no cd to a known directory has come since. A relative write
+	// target is then unresolved (ReasonSourced), not matched by pattern
+	// only as one after cd "$X" is.
+	sourced bool
 	// prefixEnv: this is the environment of one command while its prefix
 	// assignments (HOME=/x cmd) are applied. A HOME written by one stops
 	// here: the line's own words and later commands still see the line's
@@ -654,6 +659,7 @@ func (s *scope) clone() *scope {
 		ghMoved:       s.ghMoved,
 		homeWritten:   s.homeWritten,
 		pwdWritten:    s.pwdWritten,
+		sourced:       s.sourced,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -1136,6 +1142,9 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.pwdWritten {
 		dst.pwdWritten = true
+	}
+	if after.sourced {
+		dst.sourced = true
 	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
