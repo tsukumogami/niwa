@@ -129,11 +129,11 @@ func TestSessionsPrintsTheCurrentNameWhenItDiffers(t *testing.T) {
 		t.Fatalf("header = %q, want a CURRENT NAME column after NAME", header)
 	}
 	alpha := rows[tgtAlpha.handle]
-	if len(alpha) != 7 || alpha[5] != tgtAlpha.sessionName || alpha[6] != curNameRenamedTo {
+	if len(alpha) != 8 || alpha[6] != tgtAlpha.sessionName || alpha[7] != curNameRenamedTo {
 		t.Errorf("renamed row = %q", alpha)
 	}
 	beta := rows[tgtBeta.handle]
-	if len(beta) != 7 || beta[5] != tgtBeta.sessionName || beta[6] != "-" {
+	if len(beta) != 8 || beta[6] != tgtBeta.sessionName || beta[7] != "-" {
 		t.Errorf("unrenamed row = %q", beta)
 	}
 	if strings.Contains(out, "codex-name") {

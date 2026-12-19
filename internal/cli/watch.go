@@ -569,6 +569,12 @@ func runWatchPass(cmd *cobra.Command, cwd, root, token string) (watchPassResult,
 	// stops before the budget, the staging switch and the continuation branch.
 	// A pause file that can't be read fails the pass rather than reading as
 	// "not paused".
+	//
+	// Before it, every staged review with a session id gets its watch
+	// mapping, so a review staged before the mapping existed, or one whose
+	// session a SessionStart hook mapped, is found by its session id from
+	// this pass on, paused or not.
+	syncReviewMappings(out, root)
 	paused, err := recordPausedPass(out, root, review, reviewErr == nil, docPlans, !docFailed)
 	if err != nil {
 		return res, fmt.Errorf("niwa watch: %w", err)
@@ -1466,6 +1472,7 @@ func pruneDecidedDocument(out io.Writer, root, h string, rec watch.StagedRecord,
 		}
 		fmt.Fprintf(out, "niwa watch: removing the record of %s (handle %s): its accepted draft's instance was removed; %s and the export stay for you to remove\n",
 			label, h, store.Decided())
+		deleteReviewMapping(out, root, rec)
 		if err := watch.DeleteStagedRecord(root, h); err != nil {
 			fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", h, err)
 		}
@@ -1505,6 +1512,7 @@ func discardDecidedDraft(out io.Writer, root, handle string, rec watch.StagedRec
 		}
 	}
 	fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n", stagedLabel(rec), handle, reason)
+	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
@@ -1564,11 +1572,12 @@ func dismissReviewHint(rec watch.StagedRecord) string {
 // reapDiscardedReview runs the workspace's on-reap command for a staged review
 // whose session is gone, once its record has been discarded.
 //
-// A review session normally has no session mapping: it is launched inside an
-// instance, which the SessionStart hook never provisions for. When one does
-// exist, the mapping is settled as a reap settles it (deleted on success,
-// kept for the next reap on failure). Otherwise the key comes from the staged
-// record, the value the review was launched with, and a failed run is warned
+// A review's watch mapping is deleted with its staged record, before this
+// runs. A mapping another path wrote for the session (a SessionStart hook's,
+// before a pass replaced it) is settled as a reap settles it (deleted on
+// success, kept for the next reap on failure). Otherwise the key comes from
+// the staged record, the value the review was launched with and the one its
+// watch mapping carried, and a failed run is warned
 // about and not repeated, since the record that would carry the retry is
 // already gone. A record whose session id was never captured names no session
 // and runs nothing.
@@ -1661,6 +1670,7 @@ func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRe
 			_ = destroyInstanceFunc(rec.InstancePath) // best-effort: a dead instance is already gone
 		}
 	}
+	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
@@ -1889,8 +1899,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)
 
-	// The review's reap key, minted here and kept in its staged record: a
-	// review session has no session mapping to recompute it from.
+	// The review's reap key, minted here and kept in its staged record, which
+	// is its source: the watch mapping written after the launch copies it
+	// from the record, never mints its own.
 	reapKey, err := newDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's reap key: %w", err)
@@ -1952,6 +1963,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 		return err
 	}
 	success = true
+	// The review's session is found by its watch mapping from here on. A
+	// write that fails is said and retried at the next pass's sync.
+	writeReviewMapping(cmd.OutOrStdout(), root, rec)
 	if err := watch.ClearLaunchFailure(root, id); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "niwa watch: warning: staged %s/%s#%d, but could not clear its earlier refused launches: %s\n",
 			pr.Owner, pr.Repo, pr.Number, watch.SanitizeErrorLine(err.Error()))
@@ -1981,13 +1995,10 @@ func provisionContainedInstance(ctx context.Context, stderr io.Writer, root, cwd
 	if err != nil {
 		return "", fmt.Errorf("provisioning contained instance: %w", err)
 	}
-	// Provisioning (its plugin pre-warm and the workspace's setup scripts)
-	// is all that has written into the instance yet, so the files it left
-	// outside the repositories are niwa's: recorded with their hashes, the
-	// removal rule doesn't keep a discarded or rolled-back session's
-	// instance on them while they still hold those bytes. A failure only
-	// warns: a file left unrecorded keeps the instance, which loses nothing.
-	recordProvisionedFiles(stderr, "watch", provRes.Path)
+	// Create recorded the files provisioning left outside the repositories as
+	// niwa's (workspace.RecordProvisionedFiles), so the removal rule doesn't
+	// keep a discarded or rolled-back session's instance on them while they
+	// still hold those bytes.
 	return provRes.Path, nil
 }
 

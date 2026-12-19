@@ -102,10 +102,14 @@ func loadWorkspaceConfig(workspaceRoot string) (*config.WorkspaceConfig, error) 
 	return res.Config, nil
 }
 
-// reapKeyFor recomputes a session's reap key from its mapping: the dispatch id
-// when the mapping has one, the session id otherwise. It is the value the
-// session was given at launch or by its SessionStart hook.
+// reapKeyFor recomputes a session's reap key from its mapping: the reap key a
+// niwa watch review's mapping carries, else the dispatch id when the mapping
+// has one, else the session id. It is the value the session was given at
+// launch or by its SessionStart hook.
 func reapKeyFor(m workspace.SessionMapping) string {
+	if m.ReapKey != "" {
+		return m.ReapKey
+	}
 	if m.DispatchID != "" {
 		return m.DispatchID
 	}

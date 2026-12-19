@@ -284,6 +284,44 @@ func writeMinimalInstanceState(dir string) error {
 	})
 }
 
+// lockedFakeProvision is a fake provisioner for tests that run dispatches
+// concurrently. It writes a minimal instance named name under root the way
+// the real provisioner builds one: under the instance's create lock, taken
+// before anything is written under .niwa/ and held until instance.json is
+// in place.
+//
+// The lock is what keeps a sibling dispatch from removing the instance.
+// Every dispatch runs a reap pass before it provisions, and that pass
+// removes a directory holding nothing but an empty .niwa/ as a half-removed
+// leftover whenever its instance lock is free. SaveState makes exactly that
+// directory before it writes its temp file, so a fake that wrote without the
+// lock could have its .niwa/ or its temp file removed under it, and the
+// dispatch failed with "writing instance state: ... no such file or
+// directory".
+func lockedFakeProvision(root, name string) (provisionResult, error) {
+	dir := filepath.Join(root, name)
+	release, err := takeInstanceLockWait(dir, "create")
+	if err != nil {
+		return provisionResult{}, err
+	}
+	defer release()
+	// The directory SaveState creates first, made here so the hook below sees
+	// the shape a sibling's pass would find.
+	if err := os.MkdirAll(filepath.Join(dir, workspace.StateDir), 0o755); err != nil {
+		return provisionResult{}, err
+	}
+	lockedFakeProvisionMidWrite(root, dir)
+	if err := writeMinimalInstanceState(dir); err != nil {
+		return provisionResult{}, err
+	}
+	return provisionResult{Name: name, Path: dir}, nil
+}
+
+// lockedFakeProvisionMidWrite runs while lockedFakeProvision holds the lock
+// and the instance holds only an empty .niwa/. A test sets it to run a
+// sibling's reap pass at that point.
+var lockedFakeProvisionMidWrite = func(root, dir string) {}
+
 // runDispatchCmd invokes runDispatch with the given prompt, capturing stdout
 // and stderr. It uses a fresh cobra.Command so the command's output streams are
 // isolated.
@@ -621,16 +659,13 @@ func TestDispatch_Concurrent_DistinctMappings(t *testing.T) {
 	destroyInstanceFunc = func(_ string) error { return nil }
 
 	// A goroutine-safe provision: each call mints a distinct instance dir under
-	// the workspace root using the unique namePrefix dispatch generated.
+	// the workspace root using the unique namePrefix dispatch generated. It
+	// holds the instance lock while it writes, as the real provisioner does,
+	// so the reap pass another dispatch runs meanwhile leaves it alone.
 	var provisionCount int64
 	provisionInstanceFunc = func(_ context.Context, r, _, namePrefix, sep string, _ int) (provisionResult, error) {
 		atomic.AddInt64(&provisionCount, 1)
-		name := "test-ws" + sep + namePrefix
-		dir := filepath.Join(r, name)
-		if err := writeMinimalInstanceState(dir); err != nil {
-			return provisionResult{}, err
-		}
-		return provisionResult{Name: name, Path: dir}, nil
+		return lockedFakeProvision(r, "test-ws"+sep+namePrefix)
 	}
 
 	// A goroutine-safe capture handing back a distinct valid UUID per call.
@@ -708,6 +743,58 @@ func TestDispatch_Concurrent_DistinctMappings(t *testing.T) {
 
 	if got := atomic.LoadInt64(&provisionCount); got != n {
 		t.Errorf("provision called %d times, want %d", got, n)
+	}
+}
+
+// TestReapBeforeDispatch_RemovesUnlockedHalfWrittenInstance is the
+// interleaving behind the concurrent test's failures, run in order. One
+// dispatch's provisioner has made its instance's .niwa/ and not yet written
+// instance.json into it; another dispatch's reap pass runs then. With the
+// instance lock free, the pass reads the empty .niwa/ as a half-removed
+// leftover and removes the directory, and the first dispatch's state write
+// fails with no such file or directory. A provisioner that writes without
+// the lock loses its instance this way.
+func TestReapBeforeDispatch_RemovesUnlockedHalfWrittenInstance(t *testing.T) {
+	root := setupDispatchWorkspace(t)
+	t.Setenv("HOME", t.TempDir())
+	dir := filepath.Join(root, "test-ws+-0a1b2c3d")
+	if err := os.MkdirAll(filepath.Join(dir, workspace.StateDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	reapBeforeDispatch(root)
+
+	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the pass left %s (stat: %v); the leftover rule should remove a directory holding only an empty .niwa/ whose lock is free", dir, err)
+	}
+}
+
+// TestLockedFakeProvision_SurvivesSiblingReapPass runs a sibling dispatch's
+// reap pass at the moment lockedFakeProvision's instance holds only an empty
+// .niwa/, the moment the pass removes an unlocked one. Held under the
+// instance lock, the directory stays and the provision finishes.
+func TestLockedFakeProvision_SurvivesSiblingReapPass(t *testing.T) {
+	root := setupDispatchWorkspace(t)
+	t.Setenv("HOME", t.TempDir())
+
+	survived := false
+	prev := lockedFakeProvisionMidWrite
+	t.Cleanup(func() { lockedFakeProvisionMidWrite = prev })
+	lockedFakeProvisionMidWrite = func(r, dir string) {
+		reapBeforeDispatch(r)
+		_, err := os.Lstat(filepath.Join(dir, workspace.StateDir))
+		survived = err == nil
+	}
+
+	res, err := lockedFakeProvision(root, "test-ws+-0a1b2c3d")
+	if err != nil {
+		t.Fatalf("provisioning: %v", err)
+	}
+	if !survived {
+		t.Fatal("a sibling's reap pass removed the instance while the fake provisioner held its lock")
+	}
+	if _, err := workspace.LoadState(res.Path); err != nil {
+		t.Fatalf("the provisioned instance's state doesn't load: %v", err)
 	}
 }
 

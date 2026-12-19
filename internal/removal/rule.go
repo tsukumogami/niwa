@@ -268,6 +268,10 @@ type Policy struct {
 	// JobScratchUnique counts job scratch in a unit with no handoff brief as
 	// unique rather than disposable ([session.removal] job_scratch).
 	JobScratchUnique bool
+	// WaitKeep is how long after a koto wait was recorded its keep is shown
+	// due, for a wait with no time item ([session.removal] wait_keep). Zero
+	// is KeepReview.
+	WaitKeep time.Duration
 	// JudgedWorktrees are the instance-relative, slash-separated paths of
 	// linked worktrees under .niwa/worktrees that the caller judges itself
 	// through the worktree verdict. The outside check then walks

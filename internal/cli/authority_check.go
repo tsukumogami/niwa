@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tsukumogami/niwa/internal/agent"
 	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/gate"
 	"github.com/tsukumogami/niwa/internal/lineage"
@@ -105,6 +107,19 @@ source. Only observed means niwa saw the link: read an absent or unknown
 source as not observed. These are delivery facts: they say where a step can
 go, never who may settle or review it, and they are local to this host.
 
+The answer names the roles the session holds and where it holds each from:
+"launch record" for a dispatched session's, "machine setting" for the
+session a person bound at the instance root with niwa authority bind-root.
+Each role lists the commands it lets past an ask rule now, or none, marked
+withheld, once niwa authority change has withheld an authority. For a
+session niwa didn't dispatch, in an instance with no dispatch marker, the
+answer also gives this host's machine identity and the instance's created
+time, the two values a machine config's [[instance_roles]] entry names,
+and, for
+a session niwa didn't dispatch whose project directory is the instance
+root, the session's own id from its Claude Code session record and whether
+the root binding names it.
+
 --json prints one ` + authority.CheckSchemaV1 + ` document. Treat an authority as
 held only when this exits 0 and prints a document with that schema, "state":
 "bound" and the authority in its grant.
@@ -129,10 +144,11 @@ a point name not matching ` + authority.NamePatternText + `.`,
 				}
 			}
 			return runUnderWatchdog(cmd, func(stdout, _ io.Writer) error {
-				doc, err := checkSession(sessionID, dir, points)
+				doc, found, err := checkSessionIn(sessionID, dir, points)
 				if err != nil {
 					return err
 				}
+				addRoleFacts(&doc, sessionID, found)
 				if !jsonOut {
 					fmt.Fprint(stdout, doc.Text())
 					return nil
@@ -166,27 +182,133 @@ a point name not matching ` + authority.NamePatternText + `.`,
 // grant is resolved through. It writes nothing. The session id is checked
 // before any path is built from it.
 func checkSession(sessionID, dir string, points []string) (authority.CheckDoc, error) {
+	doc, _, err := checkSessionIn(sessionID, dir, points)
+	return doc, err
+}
+
+// checkSessionIn is checkSession, also returning the instance it found.
+func checkSessionIn(sessionID, dir string, points []string) (authority.CheckDoc, workspace.FoundInstance, error) {
 	if !workspace.ValidSessionID(sessionID) {
-		return authority.CheckDoc{}, readError("invalid --session %s: a session id is a lowercase UUID", strconv.Quote(sessionID))
+		return authority.CheckDoc{}, workspace.FoundInstance{}, readError("invalid --session %s: a session id is a lowercase UUID", strconv.Quote(sessionID))
 	}
 	if err := checkAnchorDir(dir); err != nil {
-		return authority.CheckDoc{}, err
+		return authority.CheckDoc{}, workspace.FoundInstance{}, err
 	}
 	found, ok, err := workspace.FindInstance(dir)
 	if err != nil {
-		return authority.CheckDoc{}, readError("finding the instance containing %s: %v", strconv.Quote(dir), err)
+		return authority.CheckDoc{}, workspace.FoundInstance{}, readError("finding the instance containing %s: %v", strconv.Quote(dir), err)
 	}
 	if !ok {
-		return authority.CheckDoc{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
+		return authority.CheckDoc{}, workspace.FoundInstance{}, readError("-C %s is in no instance of a niwa workspace", strconv.Quote(dir))
 	}
 	r := newCLIBindReader()
 	doc, err := bindFound(sessionID, found, points, r)
 	if err != nil {
-		return authority.CheckDoc{}, err
+		return authority.CheckDoc{}, workspace.FoundInstance{}, err
 	}
 	addPassOn(&doc, found.WorkspaceRoot, r)
 	addGateOperations(&doc, found.Instance)
-	return doc, nil
+	return doc, found, nil
+}
+
+// addRoleFacts adds what the command shows about roles to its answer, read
+// the way the gate reads them; the gate, the observer and the reviewer read
+// the answer without these.
+//
+// A bound session gets its record's roles, each with the commands the
+// policy gives it now (none once niwa authority change has withheld an
+// authority). A session niwa didn't dispatch gets the roles the machine
+// config gives sessionID as the session bound at the instance root, decided
+// as the gate decides them for a payload naming sessionID with this
+// process's CLAUDE_PROJECT_DIR and dispatch marker. A not-dispatched answer
+// gets this host's identity and the instance's created time, when they can
+// be read, unless the instance carries the gate's dispatch marker
+// (checkDispatchMarker): an answer there, whatever session it names, is
+// read from a worker's context, and the facts are left out to keep that
+// context small. The identity isn't a secret on the host.
+// A session niwa didn't dispatch whose project directory is the instance
+// root, and whose nearest claude process's session record names it, gets
+// its own id and whether the root binding names it (rootSessionFact).
+//
+// Nothing here fails the answer: a read that fails leaves its fact out.
+func addRoleFacts(doc *authority.CheckDoc, sessionID string, found workspace.FoundInstance) {
+	r := newCLIBindReader()
+	policy, _, policyErr := r.loadPolicy(found.WorkspaceRoot)
+	switch doc.State {
+	case authority.StateBound:
+		if policyErr != nil {
+			policy = authority.Policy{}
+		}
+		doc.SetRoleCommands(policy)
+	case authority.StateNotDispatched:
+		if policyErr == nil {
+			doc.SetMachineRoles(policy, authority.MachineRoles(authority.MachineRoleQuery{
+				SessionID:    sessionID,
+				ProjectDir:   os.Getenv("CLAUDE_PROJECT_DIR"),
+				InstanceRoot: found.Instance,
+				Marker:       checkDispatchMarker(found.Instance),
+				Entries:      policy.InstanceRoles,
+				Reads:        machineRoleReads(),
+			}))
+		}
+		if id, bound, ok := rootSessionFact(found.Instance); ok {
+			doc.SetRootSession(id, bound)
+		}
+	}
+	if checkDispatchMarker(found.Instance) {
+		return
+	}
+	identity, err := machineIdentity()
+	if err != nil {
+		identity = ""
+	}
+	created, err := authority.ReadInstanceCreated(found.Instance)
+	if err != nil {
+		created = time.Time{}
+	}
+	doc.SetMachine(identity, created)
+}
+
+// checkDispatchMarker is the gate's dispatch marker for a session in
+// instance: NIWA_DISPATCH_MODE set, or an authority record in the instance.
+func checkDispatchMarker(instance string) bool {
+	if os.Getenv(config.DispatchModeEnv) != "" {
+		return true
+	}
+	_, err := os.Lstat(workspace.AuthorityRecordPath(instance))
+	return err == nil
+}
+
+// rootSessionFact is the calling session at the instance root: its own id,
+// from the Claude Code session record of the nearest claude process above
+// niwa (callerplace.NearestSessionRecordID, as dispatch places the bound
+// session), and whether the root binding passes the reader's checks, was
+// written on this host and names that id. ok is false, and there is no fact,
+// unless CLAUDE_PROJECT_DIR resolves to the instance root and a record names
+// the caller.
+func rootSessionFact(instance string) (id string, bound, ok bool) {
+	project := os.Getenv("CLAUDE_PROJECT_DIR")
+	if project == "" || !filepath.IsAbs(project) {
+		return "", false, false
+	}
+	root, err := filepath.EvalSymlinks(instance)
+	if err != nil {
+		return "", false, false
+	}
+	if p, err := filepath.EvalSymlinks(project); err != nil || p != root {
+		return "", false, false
+	}
+	id, ok = callerplace.NearestSessionRecordID()
+	if !ok || !workspace.ValidSessionID(id) {
+		return "", false, false
+	}
+	reads := machineRoleReads()
+	binding, err := reads.Binding(root)
+	if err != nil || binding.SessionID != id {
+		return id, false, true
+	}
+	host, err := reads.Identity()
+	return id, err == nil && host != "" && binding.Host == host, true
 }
 
 // addPassOn records a bound answer's live passable set (CheckDoc.SetPassOn):
@@ -343,6 +465,7 @@ func (cliBindReader) SessionMapping(root, sessionID, instance string) (authority
 	}
 	return authority.BindMapping{
 		FromDispatch:  m.Origin == workspace.MappingOriginDispatch,
+		FromWatch:     m.Origin == workspace.MappingOriginWatch,
 		NamesInstance: mappingNamesInstance(m, instance),
 		DispatchID:    m.DispatchID,
 	}, true, nil

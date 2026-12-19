@@ -653,3 +653,19 @@ func TestPageListsEverySessionRole(t *testing.T) {
 	}
 	compareSets(t, "session role", SessionRoles(), words)
 }
+
+// The page documents --session-role and its two words, and holds neither
+// stale passage, whatever its line breaks.
+func TestPageSessionRoleFilter(t *testing.T) {
+	page := strings.Join(strings.Fields(readPage(t)), " ")
+	for _, p := range StalePassagesAboutReviews {
+		if strings.Contains(page, p) {
+			t.Errorf("%s still holds %q", pagePath, p)
+		}
+	}
+	for _, w := range SessionRoles() {
+		if !strings.Contains(page, "`--session-role "+w+"`") {
+			t.Errorf("%s doesn't document --session-role %s", pagePath, w)
+		}
+	}
+}

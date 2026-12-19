@@ -106,6 +106,65 @@ Feature: niwa reap keeps a unit whose session is in use
     Then the exit code is 0
     And the unit of session "01a70000-0000-7000-8000-0000000000c3" no longer exists
 
+  # The workspace's waits command answers in koto's place, as in
+  # wake-pass.feature: a wait with a time item first, then no wait.
+  @critical
+  Scenario: an idle Codex unit whose session waits on koto is kept until the wait ends, and its wake record goes with it
+    Given a clean niwa environment
+    And a local git server is set up
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given a fake codex for dispatch with session "01a70000-0000-7000-8000-0000000000d4"
+    When I run "niwa dispatch kept-for-koto --detach --harness codex" from the workspace root
+    Then the exit code is 0
+    Given every codex session was last worked in "48h" ago
+    And the launch record of session "01a70000-0000-7000-8000-0000000000d4" has no dispatch mode
+    And the workspace config gains:
+      """
+      [session.answers.waits]
+      command = ".niwa/answers/waits.sh"
+      timeout = "5s"
+      """
+    And an executable ".niwa/answers/waits.sh" in the workspace root holds:
+      """
+      #!/bin/sh
+      req=$(cat)
+      sid=$(printf '%s' "$req" | sed -n 's/.*"session_id":"\([^"]*\)".*/\1/p')
+      case $(head -n 1 .niwa/answers/wait-state) in
+        none) printf '{"v":1,"wait":null,"needs":[]}\n' ;;
+        *) printf '{"v":1,"wait":{"id":"w-0123456789ab","source":"declared","recorded_at":"2026-01-01T00:00:00Z","harness_session":"%s","activity_hook":"seen","items":[{"kind":"time","at":"2999-01-01T00:00:00Z","met":false}],"ended_at":null,"ended_reason":null},"needs":[]}\n' "$sid" ;;
+      esac
+      """
+    And a file ".niwa/answers/wait-state" in the workspace root holds "waiting"
+    And session "01a70000-0000-7000-8000-0000000000d4" has a held wake record for wait "w-0123456789ab"
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output keeps the unit of session "01a70000-0000-7000-8000-0000000000d4" for its koto wait "w-0123456789ab", looking again "2999-01-01T00:00:00Z"
+    And session "01a70000-0000-7000-8000-0000000000d4" has a wake record
+    Given the unit and records of session "01a70000-0000-7000-8000-0000000000d4" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit of session "01a70000-0000-7000-8000-0000000000d4" still exists
+    And the unit and records of session "01a70000-0000-7000-8000-0000000000d4" are unchanged
+    And session "01a70000-0000-7000-8000-0000000000d4" has a wake record
+    And the error output has a kept-unit line for the unit of session "01a70000-0000-7000-8000-0000000000d4" naming its koto wait "w-0123456789ab" and look-again "2999-01-01T00:00:00Z"
+    # The wait ended: nothing keeps the unit, and its session's wake record
+    # is removed with it.
+    Given a file ".niwa/answers/wait-state" in the workspace root holds "none"
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output gives the unit of session "01a70000-0000-7000-8000-0000000000d4" the verdict "reap"
+    Given the unit and records of session "01a70000-0000-7000-8000-0000000000d4" are recorded
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the unit of session "01a70000-0000-7000-8000-0000000000d4" no longer exists
+    And session "01a70000-0000-7000-8000-0000000000d4" has no wake record
+
   # A stopped Claude unit stays listed in Claude Code, so it is removed only
   # once it carries a valid retire mark. These scenarios mark four of them
   # with niwa retire and check that the hold check still decides.

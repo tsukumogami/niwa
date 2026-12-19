@@ -32,6 +32,9 @@ func registerWatchSessionRolesSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^the staged record of "([^"]*)" is rewritten as it was kept before review facts$`, theStagedRecordIsRewrittenInTheOldShape)
 	ctx.Step(`^the sessions JSON has a pr-reviewer row for "([^"]*)" with:$`, theSessionsJSONHasAReviewRow)
 	ctx.Step(`^the sessions JSON has (\d+) rows? with session_role "none" and no review$`, theSessionsJSONHasRowsWithNoRole)
+	ctx.Step(`^the sessions JSON has (\d+) rows? in all$`, theSessionsJSONHasRowsInAll)
+	ctx.Step(`^the sessions table has (\d+) rows?$`, theSessionsTableHasRows)
+	ctx.Step(`^the sessions table row holding "([^"]*)" has ROLE "([^"]*)"$`, theSessionsTableRowHasRole)
 }
 
 // stagedReviewRecord is the part of a staged record the steps read.
@@ -538,6 +541,89 @@ func theSessionsJSONHasRowsWithNoRole(ctx context.Context, n int) error {
 	}
 	if count != n {
 		return fmt.Errorf("%d rows with session_role none, want %d:\n%s", count, n, s.stdout)
+	}
+	return nil
+}
+
+// theSessionsJSONHasRowsInAll counts every row of the sessions JSON.
+func theSessionsJSONHasRowsInAll(ctx context.Context, n int) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	rows, err := sessionsListRows(s)
+	if err != nil {
+		return err
+	}
+	if len(rows) != n {
+		return fmt.Errorf("%d rows, want %d:\n%s", len(rows), n, s.stdout)
+	}
+	return nil
+}
+
+// sessionsTableRows returns the rows of the text listing's session table:
+// the lines after its SESSION header. "No sessions." is no row.
+func sessionsTableRows(s *testState) ([]string, error) {
+	var rows []string
+	header := false
+	for _, l := range strings.Split(s.stdout, "\n") {
+		f := strings.Fields(l)
+		switch {
+		case len(f) == 0:
+			continue
+		case f[0] == "SESSION":
+			if len(f) < 2 || f[1] != "ROLE" {
+				return nil, fmt.Errorf("the session table's header has no ROLE after SESSION: %q", l)
+			}
+			header = true
+		case header:
+			rows = append(rows, l)
+		}
+	}
+	if !header && !strings.Contains(s.stdout, "No sessions.") {
+		return nil, fmt.Errorf("no session table in the output:\n%s", s.stdout)
+	}
+	return rows, nil
+}
+
+// theSessionsTableHasRows counts the text listing's session rows.
+func theSessionsTableHasRows(ctx context.Context, n int) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	rows, err := sessionsTableRows(s)
+	if err != nil {
+		return err
+	}
+	if len(rows) != n {
+		return fmt.Errorf("%d session rows, want %d:\n%s", len(rows), n, s.stdout)
+	}
+	return nil
+}
+
+// theSessionsTableRowHasRole finds the one session row holding text and
+// checks its ROLE cell, the column after SESSION.
+func theSessionsTableRowHasRole(ctx context.Context, text, role string) error {
+	s := getState(ctx)
+	if s == nil {
+		return fmt.Errorf("no test state")
+	}
+	rows, err := sessionsTableRows(s)
+	if err != nil {
+		return err
+	}
+	var found []string
+	for _, r := range rows {
+		if strings.Contains(r, text) {
+			found = append(found, r)
+		}
+	}
+	if len(found) != 1 {
+		return fmt.Errorf("%d session rows hold %q, want 1:\n%s", len(found), text, s.stdout)
+	}
+	if f := strings.Fields(found[0]); len(f) < 2 || f[1] != role {
+		return fmt.Errorf("row %q has ROLE %v, want %q", found[0], f, role)
 	}
 	return nil
 }

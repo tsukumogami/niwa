@@ -25,6 +25,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/keyreport"
 	"github.com/tsukumogami/niwa/internal/mirror"
 	"github.com/tsukumogami/niwa/internal/pluginrecord"
+	"github.com/tsukumogami/niwa/internal/scrub"
 	"github.com/tsukumogami/niwa/internal/secret"
 	"github.com/tsukumogami/niwa/internal/vault"
 	"github.com/tsukumogami/niwa/internal/vault/resolve"
@@ -905,6 +906,20 @@ func (a *Applier) CreateWith(ctx context.Context, cfg *config.WorkspaceConfig, c
 		}
 		a.undoClaudeTrust(trust.undos)
 		return CreateOutcome{}, fmt.Errorf("saving instance state: %w", err)
+	}
+	// Provisioning is done: the pipeline, the plugin pre-warm and the setup
+	// scripts have run, and nothing else has written into the instance yet.
+	// Every command that makes an instance comes through here (create, init,
+	// reset, workspace make, resume's restore, and the dispatch, session-start
+	// hook and watch provisioner), so this is the one place the files
+	// provisioning left outside the repositories are recorded as niwa's
+	// (RecordProvisionedFiles). The record must not move later than this: a
+	// caller writes into the instance after Create returns. A failure only
+	// warns, since a file left unrecorded keeps the instance, which loses
+	// nothing. The error's text is cleaned of controls and bidi marks before
+	// it is printed, as the warning was when each command printed its own.
+	if err := RecordProvisionedFiles(instanceRoot); err != nil {
+		a.Reporter.DeferWarn("%s; the removal rule will keep this instance on any file left unrecorded", scrub.StripControls(scrub.StripBidi(err.Error())))
 	}
 	a.discloseOverlayTrust(workspaceRoot, result.trustFromOverlay, trust.wrote, trust.root, trust.repos)
 

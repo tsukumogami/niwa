@@ -25,6 +25,7 @@ const (
 	sessionsJSONFlag      = "json"
 	sessionsWorkspaceFlag = "workspace"
 	sessionsLastMsgFlag   = "last-message"
+	sessionsRoleFlag      = "session-role"
 )
 
 // The words a niwa.session.list/v1 row's exists member takes.
@@ -42,7 +43,7 @@ func init() {
 // package variable so each test gets its own flags.
 func newSessionsCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "sessions [<target> [--workspace <root-or-name>]] [--json]",
+		Use:   "sessions [<target> [--workspace <root-or-name>] | --session-role <role>...] [--json]",
 		Short: "List the sessions of every registered workspace, or show one session's facts",
 		Long: `List every session record across the workspaces in niwa's registry.
 
@@ -65,7 +66,17 @@ Each --json row carries dispatch_role, the role niwa dispatch --dispatch-role
 was given: director, manager or worker, read from the session record dispatch
 wrote. It is none for a session dispatched without one, one niwa didn't
 dispatch and a record written before niwa recorded roles, and is never guessed
-from the session's name or its children. The text listing doesn't show it.
+from the session's name or its children.
+
+The text listing has a ROLE column: pr-reviewer for a review niwa watch
+staged, the session's dispatch_role for every other row, and a dash for a
+dispatch_role of none.
+
+--session-role pr-reviewer lists only the reviews, and --session-role none
+only every other row. The flag can be given more than once to list the rows
+of each role named; the workspaces are listed either way. Any other word, an
+empty one, or the flag with a target is a usage error. The text listing and
+--json give the same rows.
 
 A session that set a hold with niwa wait set is marked held in the text
 listing, in a HELD column that shows only when some session holds. Its --json
@@ -125,6 +136,7 @@ niwa.session.message/v1 document, or a niwa.refusal/v1 document on a refusal.`,
 	}
 	cmd.Flags().StringP(sessionsWorkspaceFlag, "w", "", "with a target, the workspace, by its root path or its registry name")
 	cmd.Flags().Bool(sessionsLastMsgFlag, false, "with a target, print the session's last message instead of its facts")
+	cmd.Flags().StringArray(sessionsRoleFlag, nil, "list only the rows of this session role, pr-reviewer or none; can be given more than once")
 	cmd.Flags().Bool(sessionsJSONFlag, false, "print a niwa.session.list/v1, niwa.session.facts/v1 or niwa.session.message/v1 document, or a niwa.refusal/v1 document on a refusal")
 	cmd.SetFlagErrorFunc(usageFlagError(verbSessions, sessionsJSONFlag))
 	return cmd
@@ -186,17 +198,25 @@ func runSessions(cmd *cobra.Command, args []string) error {
 	if lastMsg {
 		request["last_message"] = "true"
 	}
-	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, lastMsg, args, wsSet, wsValue)
+	roles, _ := cmd.Flags().GetStringArray(sessionsRoleFlag)
+	roleSet := cmd.Flags().Changed(sessionsRoleFlag)
+	if roleSet {
+		request["session_role"] = strings.Join(roles, ",")
+	}
+	err := sessionsCommand(out, cmd.ErrOrStderr(), jsonOut, lastMsg, args, wsSet, wsValue, roleSet, roles)
 	return emitRefusalIfJSON(jsonOut, out, verbSessions, request, err)
 }
 
 // sessionsCommand checks the command line and prints either the listing,
-// warnings going to errOut, or with a target that session's facts. Every
-// error it returns is the refusal runSessions reports.
-func sessionsCommand(out, errOut io.Writer, jsonOut, lastMsg bool, args []string, wsSet bool, wsValue string) error {
+// warnings going to errOut, or with a target that session's facts. roleSet
+// says --session-role was given, and roles holds every value it was given.
+// Every error it returns is the refusal runSessions reports.
+func sessionsCommand(out, errOut io.Writer, jsonOut, lastMsg bool, args []string, wsSet bool, wsValue string, roleSet bool, roles []string) error {
 	switch {
 	case len(args) > 1:
 		return &usageRefusal{err: usageError("niwa: error: %s takes at most one target, got %d arguments", verbSessions, len(args))}
+	case len(args) == 1 && roleSet:
+		return &usageRefusal{err: usageError("niwa: error: --%s applies only without a target; it filters the listing", sessionsRoleFlag)}
 	case len(args) == 1:
 		return sessionFactsCommand(out, jsonOut, lastMsg, wsSet, wsValue, args[0])
 	case lastMsg:
@@ -204,16 +224,65 @@ func sessionsCommand(out, errOut io.Writer, jsonOut, lastMsg bool, args []string
 	case wsSet:
 		return &usageRefusal{err: usageError("niwa: error: --%s applies only with a target; the listing covers every registered workspace", sessionsWorkspaceFlag)}
 	}
+	keep, err := sessionRoleFilter(roleSet, roles)
+	if err != nil {
+		return err
+	}
 	gc, err := loadRegistry()
 	if err != nil {
 		return err
 	}
 	doc := listSessions(groupRegistryRoots(gc), errOut, time.Now())
+	if keep != nil {
+		doc.Sessions = filterSessionRows(doc.Sessions, keep)
+	}
 	if jsonOut {
 		return clidoc.Encode(out, doc)
 	}
 	printSessions(out, doc)
 	return nil
+}
+
+// sessionRoleFilter checks the --session-role values. Without the flag it
+// returns nil, and the listing keeps every row. With it, it returns the set
+// of roles to keep, or a usage refusal for an empty value or any word that
+// isn't one of clidoc.SessionRoles().
+func sessionRoleFilter(roleSet bool, roles []string) (map[string]bool, error) {
+	if !roleSet {
+		return nil, nil
+	}
+	accepted := clidoc.SessionRoles()
+	// pflag reads a lone --session-role "" back as no values at all, so a
+	// flag that was given but holds nothing is the empty word.
+	if len(roles) == 0 {
+		roles = []string{""}
+	}
+	keep := map[string]bool{}
+	for _, r := range roles {
+		ok := false
+		for _, a := range accepted {
+			if r == a {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return nil, &usageRefusal{err: usageError("niwa: error: --%s takes %s, got %q", sessionsRoleFlag, strings.Join(accepted, " or "), r)}
+		}
+		keep[r] = true
+	}
+	return keep, nil
+}
+
+// filterSessionRows keeps the rows whose session_role is in keep, in order.
+func filterSessionRows(rows []sessionListRow, keep map[string]bool) []sessionListRow {
+	kept := []sessionListRow{}
+	for _, r := range rows {
+		if keep[r.SessionRole] {
+			kept = append(kept, r)
+		}
+	}
+	return kept
 }
 
 // listSessions builds the document from the registry's canonical roots. Each
@@ -286,6 +355,11 @@ func listWorkspaceSessions(root string, now time.Time) ([]sessionListRow, error)
 	}
 	var kept []workspace.SessionMapping
 	for _, m := range mappings {
+		// A watch mapping is a review's: its row comes from the staged
+		// record, never from the mapping.
+		if m.Origin == workspace.MappingOriginWatch {
+			continue
+		}
 		if m.Origin == "" && (reviewIDs[m.SessionID] || (m.InstancePath != "" && reviewInstances[filepath.Clean(m.InstancePath)])) {
 			continue
 		}
@@ -466,7 +540,7 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		}
 	}
 	tw = tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "SESSION\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME"
+	header := "SESSION\tROLE\tINSTANCE\tEXISTS\tON DISK\tCREATED\tNAME"
 	if anyRenamed {
 		header += "\tCURRENT NAME"
 	}
@@ -483,8 +557,8 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		if r.HasInstance {
 			onDisk = "yes"
 		}
-		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s",
-			sessionsDash(id), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), listNameCell(r))
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s",
+			sessionsDash(id), listRoleCell(r), sessionsDash(r.Session.InstanceName), r.Exists, onDisk, sessionsDash(r.Created), listNameCell(r))
 		if anyRenamed {
 			line += "\t" + listCurrentNameCell(r.Session)
 		}
@@ -505,6 +579,18 @@ func printSessions(out io.Writer, doc sessionListDoc) {
 		fmt.Fprintln(tw, line)
 	}
 	_ = tw.Flush()
+}
+
+// listRoleCell is the ROLE cell: pr-reviewer for a review row, the row's
+// dispatch_role for every other row, and a dash when that role is none.
+func listRoleCell(r sessionListRow) string {
+	if r.SessionRole == clidoc.SessionRolePRReviewer {
+		return clidoc.SessionRolePRReviewer
+	}
+	if r.DispatchRole == clidoc.DispatchRoleNone {
+		return "-"
+	}
+	return sessionsDash(r.DispatchRole)
 }
 
 // listNameCell is the NAME cell: a review's request and title, or the
