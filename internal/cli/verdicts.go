@@ -137,9 +137,12 @@ type verdictCheckJSON struct {
 	Paths    []string `json:"paths"`
 	Evidence string   `json:"evidence"`
 	// Items are the findings of a scan or forge check, one each, built from
-	// the scan's own results, never from the evidence text. Sessions are the
-	// ids of the sessions a session check holds. Both are left out when the
-	// check has none.
+	// the scan's own results, never from the evidence text. Items is the
+	// per-finding record (authoritative for what to act on) and Paths only
+	// the check's repository list. Sessions are the ids of the sessions a
+	// session check holds; one that isn't a valid session id is left out,
+	// though the evidence still names it. Both are left out when the check
+	// has none.
 	Items    []verdictItemJSON `json:"items,omitempty"`
 	Sessions []string          `json:"sessions,omitempty"`
 	// Answer is held for a check that found an item and could-not-check for

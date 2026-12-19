@@ -2,6 +2,7 @@ package removal
 
 import (
 	"context"
+	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestReadOnlyScan_ACopyOverTheCapRefusesTheCall(t *testing.T) {
 
 	e := NewEnv(filepath.Join(base, "ws"), t.TempDir(), os.Getenv("PATH"))
 	defer e.Close()
-	e.ReadOnlyScan()
+	e.EnableReadOnlyScan()
 	_, err = e.ScanCommand(context.Background(), repo, nil, "merge-tree", "--write-tree", "HEAD", "HEAD")
 	if err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Fatalf("merge-tree over the cap: err = %v, want a refusal naming the size", err)
@@ -100,6 +101,8 @@ func TestReadOnlyScan_TheCopySeesWhatGitSeesAtTheDepthLimit(t *testing.T) {
 		wantVisible  bool
 		wantBorrowed bool
 	}{
+		{"five stores, all outside the root", 5, false, true, true},
+		{"five stores, the first inside the root", 5, true, true, true},
 		{"six stores, all outside the root", 6, false, true, true},
 		{"seven stores, all outside the root", 7, false, false, false},
 		{"six stores, the first inside the root", 6, true, true, true},
@@ -157,7 +160,7 @@ func TestReadOnlyScan_TheCopySeesWhatGitSeesAtTheDepthLimit(t *testing.T) {
 
 			e := NewEnv(ws, t.TempDir(), os.Getenv("PATH"))
 			defer e.Close()
-			e.ReadOnlyScan()
+			e.EnableReadOnlyScan()
 			dst, err := e.scanObjectsCopy(context.Background(), scanDirs(repo), repo)
 			if err != nil {
 				t.Fatal(err)
@@ -170,5 +173,124 @@ func TestReadOnlyScan_TheCopySeesWhatGitSeesAtTheDepthLimit(t *testing.T) {
 				t.Errorf("the copy borrows stores: %v (%q), want %v", borrowed, data, tc.wantBorrowed)
 			}
 		})
+	}
+}
+
+// readOnlyChain builds a repository inside a workspace whose alternates run
+// through the stores, each linked to the next, and puts one blob of 4 KiB of
+// noise in each store. inside says which stores lie inside the workspace
+// root. It returns the workspace root, the repository and the stores.
+func readOnlyChain(t *testing.T, inside []bool) (ws, repo string, stores []string) {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws = filepath.Join(base, "ws")
+	repo = filepath.Join(ws, "repo")
+	for _, d := range []string{repo, filepath.Join(base, "outside")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(env []string, dir string, in string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdin = strings.NewReader(in)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	git(nil, repo, "", "init", "-q", "-b", "main")
+	for k, in := range inside {
+		dir := filepath.Join(base, "outside", "s"+strconv.Itoa(k)+".git")
+		if in {
+			dir = filepath.Join(ws, "s"+strconv.Itoa(k)+".git")
+		}
+		git(nil, base, "", "init", "-q", "--bare", dir)
+		noise := make([]byte, 4096)
+		if _, err := rand.Read(noise); err != nil {
+			t.Fatal(err)
+		}
+		git([]string{"GIT_DIR=" + filepath.Join(repo, ".git"), "GIT_OBJECT_DIRECTORY=" + filepath.Join(dir, "objects")},
+			repo, string(noise), "hash-object", "-w", "--stdin")
+		stores = append(stores, dir)
+	}
+	link := func(from, to string) {
+		alt := filepath.Join(from, "objects", "info", "alternates")
+		if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(alt, []byte(filepath.Join(to, "objects")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for k := 0; k+1 < len(stores); k++ {
+		link(stores[k], stores[k+1])
+	}
+	link(filepath.Join(repo, ".git"), stores[0])
+	return ws, repo, stores
+}
+
+// The cap is one counter for a repository's whole chain: three stores that
+// are each far under it but together over it refuse the call.
+func TestReadOnlyScan_TheCapCountsTheWholeChain(t *testing.T) {
+	ws, repo, stores := readOnlyChain(t, []bool{true, true, true})
+	size := func(dir string) int64 {
+		var n int64
+		filepath.WalkDir(filepath.Join(dir, "objects"), func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() && !strings.HasSuffix(p, "alternates") {
+				if fi, err := d.Info(); err == nil {
+					n += fi.Size()
+				}
+			}
+			return nil
+		})
+		return n
+	}
+	var sum, biggest int64
+	for _, st := range stores {
+		sum += size(st)
+		if n := size(st); n > biggest {
+			biggest = n
+		}
+	}
+	prev := storeCap
+	t.Cleanup(func() { storeCap = prev })
+	run := func() error {
+		e := NewEnv(ws, t.TempDir(), os.Getenv("PATH"))
+		defer e.Close()
+		e.EnableReadOnlyScan()
+		_, err := e.scanObjectsCopy(context.Background(), scanDirs(repo), repo)
+		return err
+	}
+	storeCap = sum - 1
+	if biggest >= storeCap {
+		t.Fatalf("the fixture's biggest store (%d) isn't under the cap (%d)", biggest, storeCap)
+	}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("a chain over the cap: err = %v, want a refusal naming the size", err)
+	}
+	storeCap = sum + 1024
+	if err := run(); err != nil {
+		t.Fatalf("a chain under the cap: %v", err)
+	}
+}
+
+// A host mirror whose own chain leads back into the workspace is copied
+// with that chain, so git never reads a store of the workspace in place.
+func TestReadOnlyScan_AMirrorChainedBackInsideIsCopied(t *testing.T) {
+	ws, repo, _ := readOnlyChain(t, []bool{false, true})
+	e := NewEnv(ws, t.TempDir(), os.Getenv("PATH"))
+	defer e.Close()
+	e.EnableReadOnlyScan()
+	dst, err := e.scanObjectsCopy(context.Background(), scanDirs(repo), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dst, "info", "alternates")); len(data) != 0 {
+		t.Errorf("the copy borrows %q, want no alternates", data)
 	}
 }

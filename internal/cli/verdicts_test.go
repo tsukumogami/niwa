@@ -228,6 +228,12 @@ type verdictsDocMirror struct {
 			Check    string   `json:"check"`
 			Paths    []string `json:"paths"`
 			Evidence string   `json:"evidence"`
+			Items    []struct {
+				Repo   string `json:"repo"`
+				Kind   string `json:"kind"`
+				Branch string `json:"branch"`
+			} `json:"items"`
+			Sessions []string `json:"sessions"`
 			Answer   string   `json:"answer"`
 			Review   string   `json:"review"`
 			Due      bool     `json:"due"`

@@ -259,7 +259,7 @@ func (a *passActor) setup(ctx context.Context, instances []string) {
 		if a.verdictOnly {
 			// The question writes nothing into an instance: the scan's
 			// merge-tree runs on a scratch copy of the objects.
-			a.env.ReadOnlyScan()
+			a.env.EnableReadOnlyScan()
 		}
 		a.policy = removalPolicy(a.cfg, a.env)
 		a.policy.ConfigError = a.cfgErr

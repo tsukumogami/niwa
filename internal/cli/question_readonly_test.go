@@ -321,7 +321,7 @@ func questionParityWith(t *testing.T, squash, destroyWrites bool, borrow func(t 
 
 	questionEnv := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 	defer questionEnv.Close()
-	questionEnv.ReadOnlyScan()
+	questionEnv.EnableReadOnlyScan()
 	questionForge := &countingForge{inner: newDestroyForge(resolveGitHubToken)}
 	// Let a modification time tick over, so a touched file shows.
 	time.Sleep(1100 * time.Millisecond)
@@ -382,7 +382,7 @@ func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 
 	env := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 	defer env.Close()
-	env.ReadOnlyScan()
+	env.EnableReadOnlyScan()
 	if env.Scratch == nil {
 		t.Fatal("the env has no scratch directory")
 	}

@@ -107,7 +107,7 @@ type Check struct {
 	Name  CheckName
 	Paths []string
 	// Items are the findings a scan or forge check holds, one for each,
-	// from the scan's own structs. Sessions are the ids of the sessions a
+	// from the scan's own structs; they, not Paths, say what to act on. Sessions are the ids of the sessions a
 	// session check holds. Both are additive: a check that has neither
 	// leaves them empty.
 	Items    []CheckItem

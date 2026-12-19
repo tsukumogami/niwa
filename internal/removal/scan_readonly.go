@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// ReadOnlyScan makes the scan's calls write nothing inside the workspace
+// EnableReadOnlyScan makes the scan's calls write nothing inside the workspace
 // root. Right now that is the one call that writes objects: a merge-tree
 // --write-tree, which stores the tree it merges and, when git already has
 // that tree, touches the stored file's modification time. With the mode on,
@@ -22,10 +22,12 @@ import (
 // freshens. The answer is the same: the copy holds every object the
 // repository does. Its alternates inside the root are copied in; the ones
 // outside it (a host mirror) stay alternates of the copy, so git may refresh
-// the mirror's object modification times: the guarantee is that nothing
-// inside the workspace root is written, not that nothing anywhere is. niwa
+// the mirror's object modification times (a mirror whose own chain leads back
+// inside the root is copied, so no store of the workspace is read in place):
+// the guarantee is that nothing inside the workspace root is written, not
+// that nothing anywhere is. niwa
 // destroy, which removes what it judges, leaves the mode off.
-func (e *Env) ReadOnlyScan() { e.readOnlyScan = true }
+func (e *Env) EnableReadOnlyScan() { e.readOnlyScan = true }
 
 var looseDirName = regexp.MustCompile(`^[0-9a-f]{2}$`)
 
@@ -33,7 +35,8 @@ var looseDirName = regexp.MustCompile(`^[0-9a-f]{2}$`)
 // merge-tree runs against for the repository r: a copy of the repository's
 // own, made once per pass on the first merge-tree and kept until Env.Close
 // removes the scratch directory. The cap is one byte counter across the
-// repository's own objects and every alternate copied for it. A repository over storeCap, or one whose
+// repository's own objects and every alternate copied for it, so it is per
+// chain, not per store. A repository over storeCap, or one whose
 // objects can't be read or copied, fails the call; the scan then reports the
 // repository as could-not-check, so the unit is kept. An alternate git
 // itself skips is skipped.
@@ -207,6 +210,27 @@ func unquoteC(line string) (string, bool) {
 	return string(out), true
 }
 
+// chainWithin reports whether a store under dir, to n levels, lies inside
+// root.
+func chainWithin(dir, root string, n int) (bool, error) {
+	if n == 0 {
+		return false, nil
+	}
+	kids, err := resolveAlternates(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, k := range kids {
+		if within(k, root) {
+			return true, nil
+		}
+		if in, err := chainWithin(k, root, n-1); in || err != nil {
+			return in, err
+		}
+	}
+	return false, nil
+}
+
 // alternateHeight is how many levels of alternates lie under dir, to at most
 // n, by the same rules.
 func alternateHeight(dir string, n int) (int, error) {
@@ -265,7 +289,13 @@ func (e *Env) copyWithAlternates(ctx context.Context, src, dst string, depth int
 			if err != nil {
 				return err
 			}
-			if level+h <= maxAlternateDepth {
+			// A chain that leads back inside the root is copied too, so
+			// git never reads (and freshens) a store of the workspace.
+			inside, err := chainWithin(alt, canonical(e.Root), maxAlternateDepth+2)
+			if err != nil {
+				return err
+			}
+			if !inside && level+h <= maxAlternateDepth {
 				*borrowed = append(*borrowed, alt)
 				continue
 			}

@@ -560,7 +560,9 @@ is written: the scan's merge-tree runs on a scratch copy of each repository's
 objects, so no file, ref or object under the root changes, whatever its
 modification time. A repository that borrows objects from a host mirror
 outside the root keeps that mirror as an alternate of the copy, and git may
-refresh the mirror's object modification times. A repository whose objects
+refresh the mirror's object modification times. A mirror whose own
+alternates lead back inside the root is copied instead, with that chain, so
+no store of the workspace is read in place. A repository whose objects
 can't be copied (over the size cap, or an alternate that can't be resolved)
 is a could-not-check item, never a removable instance. See
 `program-results.md` for the document.

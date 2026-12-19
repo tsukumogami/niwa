@@ -122,7 +122,7 @@ type Env struct {
 	scanStores map[string]*store
 
 	// readOnlyScan makes a scan's merge-tree write into a scratch copy of
-	// the repository's objects (see ReadOnlyScan); scanCopies are the
+	// the repository's objects (see EnableReadOnlyScan); scanCopies are the
 	// copies made, by the repository's objects directory.
 	readOnlyScan bool
 	scanCopyMu   sync.Mutex
