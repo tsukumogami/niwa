@@ -2436,9 +2436,9 @@ through: any of them on a `refused` line, and for a `niwa watch` review
 record and its `held` line too. The words in the table never appear in a
 `niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
 `switch-off`, `running`, `running-overdue`, `quiet-period`,
-`stopped-on-purpose`, `wake-limit`, `unit-over`, `head-moved` and those four
-what releases the hold or what the owner can do; for a spent `outcome-lost`
-record, that `niwa retask` delivers the lost turn. For `running-overdue`,
+`stopped-on-purpose`, `wake-limit`, `unit-over`, `head-moved`, `pull-closed`
+and those four what releases the hold or what the owner can do; for a spent
+`outcome-lost` record, that `niwa retask` delivers the lost turn. For `running-overdue`,
 `wake-limit` and `outcome-lost` it also says how the alert to a person
 stands. [The session watcher guide](session-watcher.md) says more about each.
 
@@ -2459,6 +2459,7 @@ stands. [The session watcher guide](session-watcher.md) says more about each.
 | `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
 | `pass-full` | All 8 of the pass's send slots were taken; the next pass sends this one first |
 | `head-moved` | The session is a niwa watch review, and its pull request's head is past the commit the review was dispatched for; niwa watch continues the review at the new head |
+| `pull-closed` | The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again |
 
 ## Wake alerted lines
 

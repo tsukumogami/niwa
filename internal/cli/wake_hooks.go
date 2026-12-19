@@ -55,7 +55,10 @@ const (
 	// wakeReasonHeadMoved holds a niwa watch review whose pull request's head
 	// is past the commit the review was dispatched for: niwa watch continues
 	// it at the new head.
-	wakeReasonHeadMoved    = "head-moved"
+	wakeReasonHeadMoved = "head-moved"
+	// wakeReasonPullClosed holds a niwa watch review whose pull request is
+	// merged or closed, until it is open again.
+	wakeReasonPullClosed   = "pull-closed"
 	wakeReasonAlreadyWoken = "already-woken"
 	wakeReasonOutcomeLost  = "outcome-lost"
 	wakeReasonWaitChanged  = "wait-changed"
@@ -128,7 +131,8 @@ type wakeRun struct {
 	met      []string
 	logged   string
 	// review are the checks of a niwa watch review's own path, nil for a
-	// dispatched session, and head the pass's read of its pull request's head.
+	// dispatched session, and head the pass's read of its pull request's
+	// state and head.
 	review *reviewFollowup
 	head   func() headAnswer
 	// reached says PreStop ran: a refusal without it came from retaskCore's
@@ -482,12 +486,22 @@ func (w *wakeRun) preStop(ctx context.Context, s workerSnapshot) error {
 	return nil
 }
 
-// checkHead holds a review whose pull request's head has moved past the
-// commit it was dispatched for: the turn would go to a review of an older
-// head, and niwa watch continues it at the new one. The head is the one the
-// pass read before it took the lock; one it couldn't read refuses cant-tell.
+// checkHead holds a review whose pull request is merged or closed, since a
+// review of it has nothing left to do, and one whose pull request's head has
+// moved past the commit it was dispatched for: the turn would go to a review
+// of an older head, and niwa watch continues it at the new one. niwa watch
+// keeps a closed pull request's review until its job entry is gone, so one
+// that stopped can still be due here. Both facts come from the one read the
+// pass made before it took the lock; a failed one refuses cant-tell.
 func (w *wakeRun) checkHead(s workerSnapshot, rec *wake.Record, met []string) error {
 	h := w.head()
+	if h.closed {
+		w.readCount(s, rec, w.now().UTC())
+		return w.hold(s, rec, met, heldFor{
+			reason: wakeReasonPullClosed,
+			detail: "the pull request is merged or closed, so its review has nothing left to do",
+		})
+	}
 	if h.sha == "" {
 		return wakeRefusal(wakeReasonCantTell, "the head of the review's pull request can't be read (%s)", h.reason)
 	}

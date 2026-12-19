@@ -474,7 +474,8 @@ records, and the wake builds the `workerView` each one's own path builds:
   reads the pull request's head before the lock, and if it has moved past
   that one, the wake is held `head-moved`. `niwa watch`'s own continuation
   sends the re-review turn for the new head, and the first pass after that
-  sends the wake.
+  sends the wake. The same read says whether the pull request is merged or
+  closed, which holds the wake `pull-closed`.
 
 The pieces of watch's continuation the wake reuses (the staged record read,
 the precheck, the gate) move behind functions both callers call, so a change

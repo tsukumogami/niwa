@@ -235,6 +235,34 @@ func TestWakeReviewLiveAtAMovedHead(t *testing.T) {
 	f.assertNothingSent(t)
 }
 
+// A review whose pull request is merged or closed is held pull-closed at
+// either head, once over two passes, and is woken once it is open again.
+func TestWakeReviewHeldAtAClosedPull(t *testing.T) {
+	for name, head := range map[string]string{"same head": watchCharOldSHA, "new head": watchCharHeadSHA} {
+		t.Run(name, func(t *testing.T) {
+			f := newReviewWakeFixture(t, false, nil)
+			f.turnOn(t)
+			f.setHead(head)
+			f.setClosed(true)
+			out := f.pass(t)
+			if !strings.Contains(out, "not woken for wait "+passWait+": "+wakeReasonPullClosed) {
+				t.Errorf("the pass doesn't say the review was held:\n%s", out)
+			}
+			f.pass(t)
+			f.assertHeld(t, wakeReasonPullClosed)
+			if got := logEvents(t, f.home); !slices.Equal(got, []string{"held:pull-closed"}) {
+				t.Errorf("log after two passes = %v, want one held line", got)
+			}
+			f.assertNothingSent(t)
+
+			f.setHead(watchCharOldSHA)
+			f.setClosed(false)
+			f.pass(t)
+			f.assertDelivered(t)
+		})
+	}
+}
+
 // Each refusal of the review guard holds the wake under its own word: one
 // record and one log line over two passes, nothing sent, and the wake goes on
 // the first pass after what it names is put right.
@@ -616,6 +644,26 @@ func TestWakeChecksReadHead(t *testing.T) {
 			t.Errorf("head %+v with %d more requests, want %s from the checks read", got, c.requests-asked, watchCharOldSHA)
 		}
 	})
+	t.Run("closed", func(t *testing.T) {
+		f, c, rec := newChecks(t)
+		f.setClosed(true)
+		c.readHead(context.Background(), f.root, rec)
+		if got := c.cachedHead(rec); !got.closed || c.requests != 1 {
+			t.Errorf("head %+v after %d requests, want closed after one", got, c.requests)
+		}
+	})
+	t.Run("closed, from a checks read", func(t *testing.T) {
+		f, c, rec := newChecks(t)
+		f.setClosed(true)
+		a := wake.Answer{Kind: wake.InEffect, WaitID: passWait, Items: []wake.Item{{Kind: "checks", Ref: watchCharPRURL, Checks: []string{"build"}}}}
+		if why := c.evaluate(context.Background(), f.root, &a); why != "" || !a.Items[0].Met {
+			t.Fatalf("the checks item = %+v (%s), want it met", a.Items[0], why)
+		}
+		c.readHead(context.Background(), f.root, rec)
+		if got := c.cachedHead(rec); !got.closed || c.requests != 1 {
+			t.Errorf("head %+v after %d requests, want closed from the checks read's one", got, c.requests)
+		}
+	})
 	t.Run("past the read limit", func(t *testing.T) {
 		f, c, rec := newChecks(t)
 		c.reads = wakeForgePRLimit
@@ -712,11 +760,12 @@ func TestRunsOptionChecksAsksTheViewForTheWake(t *testing.T) {
 // Status says what each of a review's own holds waits for.
 func TestWakeStatusSaysWhatReleasesAReview(t *testing.T) {
 	for reason, want := range map[string]string{
-		wakeReasonHeadMoved: "niwa watch continues it there",
-		retaskInvalidRecord: "the next niwa watch pass",
-		retaskNoSessionID:   "dismiss the review session",
-		retaskOptionsDrift:  "dismiss the review session",
-		retaskSettingsDrift: "put them back",
+		wakeReasonHeadMoved:  "niwa watch continues it there",
+		wakeReasonPullClosed: "once the pull request is open again",
+		retaskInvalidRecord:  "the next niwa watch pass",
+		retaskNoSessionID:    "dismiss the review session",
+		retaskOptionsDrift:   "dismiss the review session",
+		retaskSettingsDrift:  "put them back",
 	} {
 		got := wakeReleaseText(t.TempDir(), watchCharSessionID, reason)
 		if !strings.Contains(got, "niwa watch review") || !strings.Contains(got, want) {

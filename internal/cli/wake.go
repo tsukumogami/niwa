@@ -75,9 +75,10 @@ The pass reads niwa watch reviews too, found through their watch mappings
 and the record niwa watch staged for each. A stopped review whose wait has a
 met item gets its turn as a session does, once the checks of a review's
 follow-up pass. It is held head-moved when its pull request's head is past
-the commit it was dispatched for, since niwa watch continues it there, and
-held invalid-record, no-session-id, options-drift or settings-drift when it
-no longer matches what it was staged with; the hold goes on the first pass
+the commit it was dispatched for, since niwa watch continues it there,
+held pull-closed when its pull request is merged or closed, and held
+invalid-record, no-session-id, options-drift or settings-drift when it no
+longer matches what it was staged with; the hold goes on the first pass
 that finds it does. A pass that reads nothing from GitHub, because the last
 one did under 120 seconds ago, leaves a review for a later pass.
 
@@ -260,8 +261,9 @@ kills its background work, or end it with niwa stop); quiet-period gives
 the time the quiet period ends; stopped-on-purpose and wake-limit are
 released by a person's next turn in the session; for unit-over the
 removal takes the unit; head-moved says the session is a niwa watch review
-whose pull request has a new head, where niwa watch continues it; and
-invalid-record, no-session-id, options-drift and settings-drift say a niwa
+whose pull request has a new head, where niwa watch continues it;
+pull-closed says its pull request is merged or closed, so the review can be
+dismissed; and invalid-record, no-session-id, options-drift and settings-drift say a niwa
 watch review no longer matches what it was staged with, and what puts that
 right. A spent outcome-lost line says niwa retask delivers the lost turn.
 
@@ -388,6 +390,8 @@ func wakeReleaseText(home, sessionID, reason string) string {
 		return "; its unit is marked over, and the removal takes the unit"
 	case wakeReasonHeadMoved:
 		return "; a niwa watch review whose pull request has a new head; niwa watch continues it there, and the first pass after that sends the wake"
+	case wakeReasonPullClosed:
+		return "; a niwa watch review whose pull request is merged or closed; dismiss the review session, and the next niwa watch pass discards the review, or the wake is sent once the pull request is open again"
 	case retaskInvalidRecord:
 		return "; a niwa watch review whose staged record niwa can't check it against; a record staged before niwa kept a launch options digest gets one from the next niwa watch pass that finds the review idle, and any other is settled by dismissing the review session, so a later pass stages a fresh one"
 	case retaskNoSessionID:

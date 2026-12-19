@@ -997,8 +997,9 @@ wake sent.
 - [ ] The pull request's head is read before the instance lock, under the
   bounds, the workspace scope and the spacing a `checks` item has. A head
   newer than the dispatched commit holds the wake `head-moved`, with a
-  release line, and `niwa watch` brings that commit to the review. A head
-  that can't be read refuses `cant-tell`.
+  release line, and `niwa watch` brings that commit to the review. A merged
+  or closed pull request, told by the same request, holds it `pull-closed`
+  until it is open again. A head that can't be read refuses `cant-tell`.
 - [ ] A live idle review is held `running` like any session. A live review is
   never stopped, and its dialog never cleared. Whichever of this step and
   step 9 lands second keeps a test that a review waiting on a settled need's

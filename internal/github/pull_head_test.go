@@ -7,16 +7,19 @@ import (
 	"testing"
 )
 
-// ReadPullHead gives the head commit of an open or a closed pull request in
-// one request, and reports the rate limit as a checks read does.
+// ReadPullHead gives an open pull request's head commit, and says a closed
+// one is closed, in one request either way.
 func TestReadPullHead(t *testing.T) {
-	for _, state := range []string{"open", "closed"} {
+	for state, want := range map[string]PullState{
+		"open":   {SHA: checksHead},
+		"closed": {Closed: true},
+	} {
 		t.Run(state, func(t *testing.T) {
 			f := newChecksFake(t)
 			f.pull = jsonAnswer(`{"state":"` + state + `","head":{"sha":"` + checksHead + `"}}`)
 			got, err := f.client().ReadPullHead(context.Background(), "acme", "app", 7)
-			if err != nil || got != checksHead {
-				t.Fatalf("head = %q (err %v), want %s", got, err, checksHead)
+			if err != nil || got != want {
+				t.Fatalf("head = %+v (err %v), want %+v", got, err, want)
 			}
 			if n := f.asked("/"); n != 1 {
 				t.Errorf("%d requests, want 1", n)
@@ -26,7 +29,8 @@ func TestReadPullHead(t *testing.T) {
 }
 
 // Every failure is a ChecksError with the kind a checks read would give, and
-// an answer whose head isn't a commit id gives none.
+// an answer with no state it knows, or an open one whose head isn't a commit
+// id, gives none.
 func TestReadPullHeadFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -38,15 +42,17 @@ func TestReadPullHeadFailures(t *testing.T) {
 		{"server error", statusAnswer(http.StatusBadGateway, ""), ChecksServerError},
 		{"not JSON", jsonAnswer("<html>"), ChecksUnreadable},
 		{"no head", jsonAnswer(`{"state":"open"}`), ChecksUnreadable},
-		{"a branch name", jsonAnswer(`{"head":{"sha":"main"}}`), ChecksUnreadable},
+		{"a branch name", jsonAnswer(`{"state":"open","head":{"sha":"main"}}`), ChecksUnreadable},
+		{"no state", jsonAnswer(`{"head":{"sha":"` + checksHead + `"}}`), ChecksUnreadable},
+		{"another state", jsonAnswer(`{"state":"locked","head":{"sha":"` + checksHead + `"}}`), ChecksUnreadable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newChecksFake(t)
 			f.pull = tc.pull
 			got, err := f.client().ReadPullHead(context.Background(), "acme", "app", 7)
 			var ce *ChecksError
-			if got != "" || !errors.As(err, &ce) || ce.Kind != tc.want {
-				t.Errorf("head = %q, err = %v, want a ChecksError of kind %v", got, err, tc.want)
+			if got != (PullState{}) || !errors.As(err, &ce) || ce.Kind != tc.want {
+				t.Errorf("head = %+v, err = %v, want a ChecksError of kind %v", got, err, tc.want)
 			}
 		})
 	}

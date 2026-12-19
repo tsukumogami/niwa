@@ -124,7 +124,7 @@ type wakeChecks struct {
 	client    *github.APIClient
 
 	cache map[string]prAnswer
-	// heads are the review pull requests' head commits, as readHead read them.
+	// heads are the review pull requests' heads, as readHead read them.
 	heads map[string]headAnswer
 	reads int
 	// requests counts the GitHub requests the client made this pass; the
@@ -376,14 +376,16 @@ func (c *wakeChecks) request(ctx context.Context, do func(context.Context)) stri
 	return ""
 }
 
-// headAnswer is the head commit of one review's pull request, or the unknown
-// word of the read that failed.
+// headAnswer is one review's pull request as the pass read it: closed when
+// it is merged or closed, otherwise its head commit, or the unknown word of
+// the read that failed.
 type headAnswer struct {
+	closed bool
 	sha    string
 	reason string
 }
 
-// readHead reads the head commit of rec's pull request for the review's wake,
+// readHead reads the state and head of rec's pull request for the review's wake,
 // and keeps the answer, a failure included, for cachedHead. It asks GitHub
 // only when the pass hasn't read that pull request for a checks item already,
 // and under the same bounds. It reports false, keeping nothing, on a pass
@@ -416,19 +418,16 @@ func (c *wakeChecks) head(ctx context.Context, root, key string, rec watch.Stage
 		if ans.state == nil {
 			return headAnswer{reason: ans.reason}
 		}
-		// A closed pull request's checks read keeps no head.
-		if ans.state.HeadSHA != "" {
-			return headAnswer{sha: ans.state.HeadSHA}
-		}
+		return headAnswer{closed: ans.state.Closed, sha: ans.state.HeadSHA}
 	}
 	var got headAnswer
 	if why := c.request(ctx, func(rctx context.Context) {
-		sha, err := c.client.ReadPullHead(rctx, rec.Owner, rec.Repo, rec.Number)
+		head, err := c.client.ReadPullHead(rctx, rec.Owner, rec.Repo, rec.Number)
 		if err != nil {
 			got.reason = checksFailureWord(err)
 			return
 		}
-		got.sha = sha
+		got.closed, got.sha = head.Closed, head.SHA
 	}); why != "" {
 		return headAnswer{reason: why}
 	}
@@ -436,7 +435,7 @@ func (c *wakeChecks) head(ctx context.Context, root, key string, rec watch.Stage
 }
 
 // cachedHead is what readHead found for rec's pull request this pass, making
-// no request: the head commit, or why it isn't known.
+// no request: closed, its head commit, or why neither is known.
 func (c *wakeChecks) cachedHead(rec watch.StagedRecord) headAnswer {
 	if c == nil {
 		return headAnswer{reason: clidoc.WakeUnknownReadLimit}

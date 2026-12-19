@@ -79,6 +79,7 @@ type watchContinueFixture struct {
 
 	mu       sync.Mutex
 	head     string
+	closed   bool // the pull request reads closed
 	events   []string
 	captures int
 	wakeEnvs [][]string
@@ -208,7 +209,7 @@ func newWatchContinueFixture(t *testing.T, sandbox bool, mod func(*watchContinue
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7" {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"state":"open","head":{"sha":%q,"repo":{"clone_url":%q}}}`, f.currentHead(), watchCharCloneURL)
+			fmt.Fprintf(w, `{"state":%q,"head":{"sha":%q,"repo":{"clone_url":%q}}}`, f.prState(), f.currentHead(), watchCharCloneURL)
 			return
 		}
 		if h := f.githubHandler(); h != nil {
@@ -304,6 +305,22 @@ func (f *watchContinueFixture) setHead(sha string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.head = sha
+}
+
+func (f *watchContinueFixture) prState() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return "closed"
+	}
+	return "open"
+}
+
+// setClosed closes the PR on the GitHub fake, or opens it again.
+func (f *watchContinueFixture) setClosed(closed bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = closed
 }
 
 func (f *watchContinueFixture) githubHandler() http.HandlerFunc {

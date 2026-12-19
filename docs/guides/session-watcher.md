@@ -1710,9 +1710,12 @@ the checks a follow-up to a review goes through:
   commit the review was dispatched for. With a newer commit the wake is held
   `head-moved`, since that commit is `niwa watch`'s to bring to the review:
   it continues the review there, and the first pass after that sends the
-  wake. The head is read before the instance lock, under the same limits,
-  scope and spacing as a `checks` item, and a `checks` item on the same pull
-  request shares its read. On a pass too soon after the last GitHub read,
+  wake. A pull request that is merged or closed holds the wake `pull-closed`
+  instead, whatever its head: `niwa watch` keeps such a review until its job
+  entry is gone, and it has nothing left to do. The wake goes if the pull
+  request is opened again. State and head come from one read, made before the
+  instance lock under the same limits, scope and spacing as a `checks` item,
+  and a `checks` item on the same pull request shares it. On a pass too soon after the last GitHub read,
   the review is left for a later pass, with nothing logged. A head niwa
   can't read refuses the wake `cant-tell`.
 - A live idle review is held `running`, as any session is, and never

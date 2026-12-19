@@ -70,6 +70,7 @@ const (
 	WakeHoldUnitOver         = "unit-over"
 	WakeHoldPassFull         = "pass-full"
 	WakeHoldHeadMoved        = "head-moved"
+	WakeHoldPullClosed       = "pull-closed"
 )
 
 var wakeHoldReasons = []Reason{
@@ -88,6 +89,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
 	{WakeHoldHeadMoved, "The session is a niwa watch review, and its pull request's head is past the commit the review was dispatched for; niwa watch continues the review at the new head"},
+	{WakeHoldPullClosed, "The session is a niwa watch review, and its pull request is merged or closed; the hold ends if the pull request is opened again"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in
