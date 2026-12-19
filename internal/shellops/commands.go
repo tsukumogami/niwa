@@ -19,7 +19,8 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 	defer func() { c.inFirst = false }()
 	// Only a cd, pushd or popd, or a source the source case judges, keeps
 	// the leading segment going (classifier.lead).
-	c.lead = c.lead && leadCall(call)
+	home := c.homeReadable(sc, depth, via, call.Assigns)
+	c.lead = c.lead && (leadCall(call) || home && homeSource(call))
 	if len(call.Args) == 0 {
 		for _, a := range call.Assigns {
 			if a.Name != nil {
@@ -127,7 +128,28 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			return
 		}
 	}
+	// homeArgv are the command's words with $HOME read, where it can be.
+	homeArgv := builtinTarget(argv)
+	home = home && usesHome(call.Args...)
+	if home {
+		homeArgv = c.homeArgs(call, sc)
+	}
+	trusted := false
+	if c.lead && len(homeArgv) > 0 {
+		switch foldName(homeArgv[0].val) {
+		case "source", ".":
+			trusted = c.keepsDir(homeArgv, sc)
+		}
+	}
+	c.envSource = trusted
 	c.dispatch(argv, assigns, env, depth, via, in)
+	c.envSource = false
+	if home {
+		c.homeWrites(call, sc, depth, via)
+	} else if sc.homeAt != "" {
+		c.homeGlobs(homeArgv, sc, via)
+	}
+	c.noteHomeNames(builtinTarget(argv))
 	// eval text and a trap handler run in this shell, so the directory they
 	// leave unfollowed (ranText, trap) is the line's own.
 	if !env.dirKnown {
@@ -156,6 +178,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		// only once the one before it succeeded. A move anywhere else
 		// forgets both, for itself and what follows.
 		prev := sc.here()
+		homeAt := c.homeMove(own, homeArgv, sc)
 		mover := false
 		switch foldName(own[0].val) {
 		case "cd", "chdir", "pushd", "popd":
@@ -205,7 +228,7 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			// that only sets the environment keeps it (keepsDir), when it
 			// is sourced in the line's leading segment, after nothing that
 			// could have written it.
-			if !c.lead || !c.keepsDir(own, sc) {
+			if !trusted {
 				c.lead = false
 				sc.loseDir(ReasonSourced)
 			}
@@ -232,8 +255,11 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 				shiftPositional(sc, own[1:])
 			}
 		}
-		if mover && c.chain == nil {
-			sc.forgetMoves()
+		if mover {
+			sc.homeAt = homeAt
+			if c.chain == nil {
+				sc.forgetMoves()
+			}
 		}
 	}
 	// A call to a function the line defines runs its body in this shell,
@@ -803,6 +829,7 @@ func (c *classifier) lineDefinesShift() bool {
 // that value, and prefixOld a prefix OLDPWD assignment, which cd - reads.
 // The caller sets the previous directory afterwards.
 func (c *classifier) cd(argv []arg, sc *scope, prefixHome, prefixOld bool) {
+	sc.homeAt = "" // walkCall sets it again after a move to a $HOME directory
 	if len(argv) < 2 {
 		// A bare cd moves to $HOME: the line's home (homeDir) with tilde
 		// expansion on. Under a prefix HOME, or a HOME the walker can't
@@ -1769,8 +1796,13 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		}
 		c.scriptOperand(rest, argvW, sc, nameVia, false)
 		// The file runs in this shell and may write any variable, HOME and
-		// PWD among them; walkCall follows the directory it may change.
-		sc.noteWrite("")
+		// PWD among them; walkCall follows the directory it may change. One
+		// that only sets the environment leaves HOME.
+		if c.envSource {
+			sc.noteEnvSource()
+		} else {
+			sc.noteWrite("")
+		}
 	case base == "setopt" || base == "unsetopt" || base == "emulate" || base == "shopt" || base == "enable":
 		c.unresolved(ReasonParseOption, c.catalog(), argvW, sc, nameVia)
 	case base == "trap":
@@ -4783,6 +4815,7 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 	if phys, ok := c.physDirs[dir]; ok && dir != "" && !path.IsAbs(p) {
 		c.writes = append(c.writes, WriteTarget{Path: p, Dir: phys, Via: via})
 	}
+	c.addHomeAt(p, sc, via)
 }
 
 // addContentWrite records a file whose content the line produced. It is a
