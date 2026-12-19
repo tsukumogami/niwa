@@ -124,6 +124,9 @@ func sendWakeAlerts(ctx context.Context, home string, lock wake.PassLock, cands 
 		}
 		a, ok := observe.WakeAlert(d.kind, d.c.SessionID, d.waitID, host)
 		if !ok {
+			// Never silent: the alert is what reaches a person about a lost
+			// wake. TestWakeAlertEveryDueKindHasText keeps this unreached.
+			fmt.Fprintf(errOut, "niwa wake: no %s alert is sent for session %s: niwa has no alert text for that kind\n", d.kind, d.c.SessionID)
 			continue
 		}
 		sendCtx, cancelSend := context.WithTimeout(ctx, wakeAlertSendMax)
