@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tsukumogami/niwa/internal/authority"
@@ -55,6 +56,39 @@ func TestGateHookTildeAfterHomeSetOutOfSight(t *testing.T) {
 		"eval echo hi; echo x > notes.txt",
 		"h2() { echo x > notes.txt; }; h2",
 		`cd "$X"; cd /tmp; echo x > notes.txt`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}
+
+// TestGateHookRelativeWriteAfterSource pins that a sourced file, which may
+// change directory (cd ~/.claude), leaves a later relative write target
+// unresolved with a reason that names the way out, while an absolute target,
+// or a relative one after a cd to a known directory, is checked as usual.
+func TestGateHookRelativeWriteAfterSource(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		"source f; echo x > settings.json",
+		". f; echo x > settings.json",
+		"source .venv/bin/activate && cmd > out",
+		"source f; cp x settings.json",
+		"source f; cd sub; echo x > settings.json",
+	} {
+		doc := bash(t, inst, showSessionA, c, "default")
+		if doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
+			continue
+		}
+		if !strings.Contains(doc.Reason, "a sourced file may change directory") ||
+			!strings.Contains(doc.Reason, "run the source as its own command") {
+			t.Errorf("%s: reason %q, want one naming the sourced file and the way out", c, doc.Reason)
+		}
+	}
+	for _, c := range []string{
+		"source f; echo x > /tmp/out",
+		"source f; cd /tmp; echo x > out",
+		"source f; cat notes.txt",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
