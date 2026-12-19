@@ -21,7 +21,9 @@ import (
 // request. No error it returns carries a response body, a header, or a URL.
 
 // ChecksRequestTimeout bounds each request of a checks read when the client
-// sets no ChecksTimeout.
+// sets no ChecksTimeout. The wake pass always sets its own constant,
+// wakeForgeRequestTimeout; this default is for any other caller, and for
+// tests that build a bare client.
 const ChecksRequestTimeout = 10 * time.Second
 
 // maxChecksPage caps how much of one checks answer is read. A page of 100
@@ -243,6 +245,10 @@ func (s *PullCheckState) Evaluate(names []string) CheckOutcome {
 }
 
 // PullChecks reads the pull request owner/repo#number and answers for names.
+// It's the one-shot form, for a caller asking about one item. The wake pass
+// calls ReadPullChecks and Evaluate apart instead, so it can keep one pull
+// request's state for the pass and answer every session waiting on it, each
+// with its own names, from that one read.
 func (c *APIClient) PullChecks(ctx context.Context, owner, repo string, number int, names []string) (CheckOutcome, error) {
 	st, err := c.ReadPullChecks(ctx, owner, repo, number)
 	if err != nil {

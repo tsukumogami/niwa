@@ -1703,9 +1703,14 @@ whoever runs `niwa wake run`, by constants with no configuration key:
 An open pull request costs three requests: the pull request, its check runs
 and its combined status. The fallback adds one for the runs list and one for
 each run whose jobs are read. So one pass makes about 30 requests for 10 pull
-requests on the plain path, and at one pass every 120 seconds, the most the
-spacing allows, that's at most 900 an hour, under a fifth of the 5,000 an
-hour a token gets, and only while that many pull requests have waits on them.
+requests on the plain path, when each list fits on one page, and at one pass
+every 120 seconds, the most the spacing allows, that's about 900 an hour,
+under a fifth of the 5,000 an hour a token gets, and only while that many
+pull requests have waits on them. The fallback and lists longer than a page
+cost more: on the fallback with single-page lists, up to 14 requests a pull
+request (the pull request, the refused check-runs read, the runs list, the
+jobs of up to 10 runs, and the status). What stops a pass is still the 10 pull requests and the pass's
+60-second budget.
 
 ### When a checks item can't be read
 

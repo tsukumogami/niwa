@@ -174,6 +174,10 @@ func (c *wakeChecks) decide() {
 	c.stamp = s
 	c.mode = forgeReading
 	if s.ReadStartedAt != nil {
+		// A stamp up to one spacing in the future also holds the read: the
+		// host's clock stepped back, and reading at once would let a clock
+		// change shorten the spacing. A stamp further ahead than that is
+		// read as stale, so a wildly wrong one can't stop reads for long.
 		if d := c.start.Sub(*s.ReadStartedAt); d < wakeForgeSpacing && d > -wakeForgeSpacing {
 			c.mode = forgeSpaced
 			fmt.Fprintf(c.out, "niwa wake: checks items aren't read this pass: the last pass that read the forge started under %d seconds ago\n", int(wakeForgeSpacing/time.Second))
