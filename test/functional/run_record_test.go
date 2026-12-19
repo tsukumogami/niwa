@@ -147,6 +147,18 @@ var expectedSkips = []expectedSkip{
 		GOOS:     "linux",
 		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
 	},
+	{
+		Feature:  "features/kept-set.feature",
+		Scenario: "a reap moves a named file into a kept set on another volume",
+		GOOS:     "linux",
+		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
+	},
+	{
+		Feature:  "features/kept-set.feature",
+		Scenario: "a kept set on a volume attached read-only keeps the unit with nothing moved",
+		GOOS:     "linux",
+		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
+	},
 }
 
 // skipBecause is how a step skips its scenario: godog.ErrSkip wrapped with a

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -354,6 +355,19 @@ func (k KeptSet) Move(ctx context.Context, m KeptMove) (string, error) {
 	}
 	_ = unix.Fsync(entryFd)
 	return entryDir, nil
+}
+
+// MovedPathsBack returns each path in files that is in the unit again after
+// its move: a path that resolves, or one refused for anything but a missing
+// component. A moved path is expected to be gone.
+func MovedPathsBack(base Base, files []KeepFile) []string {
+	var back []string
+	for _, f := range files {
+		if _, err := ResolveRecorded(base, f.Path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			back = append(back, f.Path)
+		}
+	}
+	return back
 }
 
 // openKeptSources opens every file m names and checks it, holding each

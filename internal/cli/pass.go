@@ -438,6 +438,12 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 	// rule's re-read never sees one change.
 	a.recordUnits(res.Outcomes)
 
+	// The kept set's due entries: each part due is shown due once and
+	// removed at the first acting pass a day after that. It runs on every
+	// acting pass, after the units, under the kept-set lock, whatever time
+	// the pass has left; its lock wait is bounded on its own.
+	expireKeptSet(context.Background(), workspaceRoot, cfg, time.Now(), reapStderr)
+
 	// After the mapped units, the deadline decides what starts, not how long
 	// it runs. The stored mappings were settled before the units, on their
 	// own share. The launch-record sweep and the backstop start only while

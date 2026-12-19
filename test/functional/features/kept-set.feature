@@ -1,0 +1,120 @@
+Feature: niwa reap moves a unit's named files into the kept set
+  A keep record can name files a unit holds, each with its sha256. A named
+  file whose hash still matches doesn't keep the unit: the reap moves it into
+  the workspace's kept set before anything in the unit is removed. A file
+  that changed, went missing or was swapped for a link keeps the unit with
+  the file left where it was, and nothing goes into the kept set.
+
+  The suite's repositories are local bare repositories reached by file URL,
+  which the rule's git calls refuse outside the test build, so each scenario
+  admits them with NIWA_TEST_REMOVAL_FILE_REMOTES. The pre-removal command
+  runs after the rule and before the move, so a scenario uses it to change a
+  named file between the two.
+
+  Background:
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+
+      [session.over]
+      command = '"$HOME/over-command"'
+      timeout = "2s"
+
+      [session.before_remove]
+      command = '"$HOME/before-remove"'
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5"
+    When I run "niwa dispatch kept-set --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    And the dispatch session "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5" has exited
+    And the over command is a script that logs each call and exits 0
+    And the pre-removal command allows every removal
+    And a file "tools/myapp/results.txt" holding "benchmark results" is in the dispatch instance
+    And the dispatch instance carries a keep record naming its files "tools/myapp/results.txt"
+
+  @critical
+  Scenario: a reap moves a named untracked file from the main clone into the kept set
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+    And the kept set holds "tools/myapp/results.txt" from the dispatch instance with its recorded sha256
+    When I run "niwa list" from the workspace root
+    Then the exit code is 0
+    And the output contains "kept set: 1 entry, 0 due (niwa list --kept)"
+    When I run "niwa list --kept" from the workspace root
+    Then the exit code is 0
+    And the output contains "tools/myapp/results.txt"
+    And the output does not contain "benchmark results"
+    When I run "niwa list --kept --json" from the workspace root
+    Then the exit code is 0
+    And the output contains "tools/myapp/results.txt"
+    And the output contains "not-due"
+
+  @critical
+  Scenario: a named file changed since the record keeps the unit with nothing moved
+    Given the file "tools/myapp/results.txt" in the dispatch instance now holds "other results"
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the output contains "named by the keep record and changed since it was recorded"
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the file "tools/myapp/results.txt" in the dispatch instance holds "other results"
+    And the kept set holds no entry
+
+  @critical
+  Scenario: a named file deleted since the record keeps the unit with nothing moved
+    Given the file "tools/myapp/results.txt" is removed from the dispatch instance
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "named by the keep record and missing"
+    And the kept set holds no entry
+
+  @critical
+  Scenario: a named file swapped for a link before the move keeps the unit with nothing moved
+    Given the pre-removal command replaces "tools/myapp/results.txt" with a link to "elsewhere.txt" under the home directory
+    And a file "elsewhere.txt" is written under the home directory with content "not the unit's"
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "niwa: kept"
+    And the kept set holds no entry
+    And the file "elsewhere.txt" under the home directory still holds "not the unit's"
+
+  @critical
+  Scenario: a verdict-only pass writes nothing to the kept set
+    When I run "niwa reap --verdict-only" from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the file "tools/myapp/results.txt" in the dispatch instance holds "benchmark results"
+    And the kept set holds no entry
+
+  Scenario: a reap moves a named file into a kept set on another volume
+    Given the kept set of the workspace is on another volume
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance no longer exists
+    And the kept set holds "tools/myapp/results.txt" from the dispatch instance with its recorded sha256
+
+  Scenario: a kept set on a volume attached read-only keeps the unit with nothing moved
+    Given the kept set of the workspace is on another volume attached read-only
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output contains "niwa: kept"
+    And the file "tools/myapp/results.txt" in the dispatch instance holds "benchmark results"
