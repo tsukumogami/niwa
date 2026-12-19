@@ -413,7 +413,9 @@ doesn't have or a word starting with `+`, attaches anything but a number to
 parallel makes the line unresolved with a hint saying so: a `{= =}`
 string, `--filter`, `--limit`, `--ssh`, an `-S` or `--sshlogin` value
 holding a space, `--sshloginfile`, the compress and decompress programs,
-and `--shebang`. `--rpl` and `--parens`, which define replace strings, are
+and `--shebang`. A word of the command the gate can't read (`parallel echo
+$X ::: a`) may hold a `{= =}` string, so it's unresolved too, with a hint to
+write it out. `--rpl` and `--parens`, which define replace strings, are
 unresolved with a hint to use the built-in ones or `--plus`. The file a
 `--joblog` names (with or without its leading `+`), the `--results` path
 and the `--tmpdir` directory are files parallel writes, so a protected one
@@ -429,8 +431,10 @@ quoted input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running
 `gh pr merge`, and a word it can't read there makes the line unresolved. The
 replace strings are parallel's own (`{}`, `{.}`, `{/}`, `{//}`, `{/.}`, the
 same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
-replace-string options name, and the ones `--plus` and `--header` add; other
-braces (`"${OUT}/"`, `awk '{print}'`) are the command's own. The gate parses
+replace-string options name, the ones `--plus` adds, and, with `--header` or
+an option that splits inputs into columns (`-C`, `--colsep`, `--csv`), any
+name in braces; other braces (`"${OUT}/"`, `awk '{print}'`) are the
+command's own. The gate parses
 the text to see where each replace string stands. One anywhere but in an
 unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
 `parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a
@@ -442,8 +446,14 @@ Text the shell can't parse is unresolved.
 With or without `-q`, the command is also read with the literal `:::` inputs
 in the replace strings' places (or at the end), so `parallel -q cp x {1} :::
 <path>` writes `<path>` as `cp x <path>` does, and `cp x <dir>/{}` writes the
-file the input names there. The gate reads 32 literal inputs; a line with
-more is unresolved, with a hint to split it.
+file the input names there. A replace string whose value the gate doesn't
+work out (a column's name, most of `--plus`'s) is read with each input as
+given. With `-n2`, `-N2` and the other options that give a job several
+inputs, each input is also read alone, so `parallel -n2 cp ::: <protected>
+out`, a copy from a protected file, is refused as a write to it: write the
+copies out, or name the target directory with `cp -t`. The gate reads up to
+512 literal inputs, and up to 512 combinations when a line has several
+sources; a line with more is unresolved, with a hint to split it.
 
 Any other command whose words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as

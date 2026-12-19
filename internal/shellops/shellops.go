@@ -143,9 +143,12 @@ const (
 	// ReasonParallelPath marks a replace string in a path parallel writes
 	// (--results, --joblog, --tmpdir), which each job fills differently.
 	ReasonParallelPath = "parallel-output-path"
-	// ReasonParallelInputs marks a line with more literal ::: inputs than
-	// the walker reads the command with.
+	// ReasonParallelInputs marks a line with more literal ::: inputs, or
+	// more combinations of them, than the walker reads the command with.
 	ReasonParallelInputs = "parallel-inputs"
+	// ReasonParallelWord marks a word of the command the walker can't
+	// read, which may expand to a {= =} string that parallel runs as perl.
+	ReasonParallelWord = "parallel-word"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
@@ -158,7 +161,7 @@ func ParallelReason(reason string) bool {
 	switch reason {
 	case ReasonParallelOption, ReasonParallelCode, ReasonParallelReplace,
 		ReasonParallelArgSep, ReasonParallelQuoted, ReasonParallelPath,
-		ReasonParallelInputs:
+		ReasonParallelInputs, ReasonParallelWord:
 		return true
 	}
 	return false
