@@ -198,25 +198,46 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 			e.Cwd = ""
 		}
 		hit, wakeHit, parallelHit, encloses := false, false, false, false
+		var lifts []string
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
+			// Every protected match is read while a role could still lift
+			// the write; once one can't, the first protected match decides,
+			// as before.
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
+			liftable := !over
 			for _, m := range matches {
-				if hit {
+				if hit && !liftable {
 					break
 				}
-				hit = ProtectedWrite(m, e)
-				wakeHit = hit && WakeWrite(m, e)
-				parallelHit = hit && ParallelConfigWrite(m, e)
+				if !ProtectedWrite(m, e) {
+					continue
+				}
+				if !hit {
+					wakeHit = WakeWrite(m, e)
+					parallelHit = ParallelConfigWrite(m, e)
+				}
+				hit = true
+				if lp := LiftPaths(m, e); lp == nil || wakeHit {
+					liftable, lifts = false, nil
+				} else {
+					lifts = append(lifts, lp...)
+				}
+			}
+			if !liftable {
+				lifts = nil
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
 			wakeHit = hit && WakeWrite(w.Path, e)
 			parallelHit = hit && ParallelConfigWrite(w.Path, e)
 			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
+			if hit && !wakeHit && !parallelHit && !encloses {
+				lifts = LiftPaths(w.Path, e)
+			}
 		}
 		if hit {
-			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses}
+			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftPaths: lifts}
 			switch {
 			case wakeHit:
 				op.Reason = ReasonWakeFiles

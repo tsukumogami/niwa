@@ -50,16 +50,23 @@ const (
 
 // Fixed reasons.
 const (
-	reasonGateWrite = "gate-write: a write to the gate's own files"
-	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
+	reasonGateWrite = "gate-write: a write to the gate's own files, which no role lifts"
+	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes and no role lifts"
 	// reasonParallelConfig covers a target that is parallel's configuration
 	// and one that holds it. A relative path the gate can't place is matched
 	// by name, so the full path is what lets an unrelated file through.
 	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session; if this isn't parallel's configuration, write the target's full path"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
-	// rather than being one. No workspace setting lifts gate-write, so the
-	// reason is all a session gets: it names the narrower target to use.
-	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no workspace setting lifts that; name the repository directory instead of . or a directory above it"
+	// rather than being one. No role lifts it, so the reason is all a
+	// session gets: it names the narrower target to use.
+	reasonGateWriteEncloses = "gate-write: this path holds the gate's own files (.niwa, .niwa-lineage or .claude below it), and no role lifts that; name the repository directory instead of . or a directory above it"
+	// reasonGateWriteNiwa starts the reason of a gate-write a role's writes
+	// entry could lift: one protected only by a .niwa directory in a
+	// repository's checkout or its niwa worktree.
+	reasonGateWriteNiwa = "gate-write: a write under a repository's .niwa directory"
+	// reasonGateWriteLiftable is that reason when no declared entry names
+	// the target: it names the key that would.
+	reasonGateWriteLiftable = reasonGateWriteNiwa + "; a writes entry naming it in a base [authority.roles.<name>] writes list lifts it for a session holding that role"
 	reasonDispatchHarness   = "niwa dispatch with a harness other than claude, which runs no gate"
 	reasonUnlistedScript    = "a gated script the policy lists under no authority; niwa can't tell which grant it needs"
 )
