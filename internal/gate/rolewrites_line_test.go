@@ -70,6 +70,9 @@ func TestRoleWritesOneCommandOnly(t *testing.T) {
 		"f() { echo x; }; f > H/a.sh",
 		"[[ -n x ]] > H/a.sh",
 		// A command that runs another.
+		"env A=b cp a.sh H/a.sh",
+		"nohup cp a.sh H/a.sh",
+		"eval 'echo x > H/a.sh'",
 		"printf '%s\\n' a b | xargs -I{} cp -P {} H/a",
 		"sh -c 'tar -xf a.tar; > H/a.sh'",
 		"find scratch -exec cp -P {} H/a.sh ';'",
@@ -137,6 +140,8 @@ func TestRoleWritesSeveralSources(t *testing.T) {
 		"cp $SRC H/",
 		"cp \"$@\" H/",
 		"mv s1/lf s2/lf H/",
+		"mv *.sh s1/lf H/",
+		"ln -s a.sh b.sh H/",
 		"mv s1/\u00e9 s2/e\u0301 H/",
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
