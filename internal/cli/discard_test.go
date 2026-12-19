@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/hostdir"
 	"github.com/tsukumogami/niwa/internal/removal"
@@ -85,8 +86,9 @@ func TestDiscard_RefusesInsideAnInstance(t *testing.T) {
 	f := newDiscardCmdFixture(t)
 	tty := withTerminal("abcd2345\n")
 	guardGetwd = func() (string, error) { return f.inst, nil }
-	if _, err := f.discard(t, "test-ws-pass", "bench"); err == nil || err.Error() != discardInside {
-		t.Fatalf("got %v, want %q", err, discardInside)
+	want := discardInside + " (the working directory is inside instance test-ws-pass); nothing was written"
+	if _, err := f.discard(t, "test-ws-pass", "bench"); err == nil || err.Error() != want {
+		t.Fatalf("got %v, want %q", err, want)
 	}
 	if tty.shown.Len() != 0 {
 		t.Errorf("it prompted: %q", tty.shown.String())
@@ -94,12 +96,67 @@ func TestDiscard_RefusesInsideAnInstance(t *testing.T) {
 	f.nothingWritten(t)
 }
 
-func TestDiscard_RefusesWithNoTerminal(t *testing.T) {
+// A process listing that can't be read refuses too, and says that rather
+// than only that the caller is inside an instance.
+func TestDiscard_RefusalSaysTheProcessListingFailed(t *testing.T) {
 	f := newDiscardCmdFixture(t)
-	if _, err := f.discard(t, "test-ws-pass", "bench"); err == nil || err.Error() != discardNoTTY {
-		t.Fatalf("got %v, want %q", err, discardNoTTY)
+	tty := withTerminal("abcd2345\n")
+	listProcessesFunc = func(context.Context, *removal.Env) *removal.Listing {
+		return &removal.Listing{Err: errors.New("a test's listing failure")}
+	}
+	_, err := f.discard(t, "test-ws-pass", "bench")
+	if err == nil || !strings.HasPrefix(err.Error(), discardInside) || !strings.Contains(err.Error(), "the process listing can't be read: a test's listing failure") {
+		t.Fatalf("got %v, want the failed listing named", err)
+	}
+	if tty.shown.Len() != 0 {
+		t.Errorf("it prompted: %q", tty.shown.String())
 	}
 	f.nothingWritten(t)
+}
+
+// No terminal gives one message, whether the caller check finds none or the
+// terminal can't be opened for the prompt.
+func TestDiscard_RefusesWithNoTerminal(t *testing.T) {
+	for name, place := range map[string]attribution.Attribution{
+		"found by the caller check": {Kind: attribution.Unknown, Evidence: callerplace.EvidenceNoTerminal},
+		"found at the prompt":       testPerson,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiscardCmdFixture(t)
+			keptClearPlace = func(string) attribution.Attribution { return place }
+			if _, err := f.discard(t, "test-ws-pass", "bench"); err == nil || err.Error() != discardNoTTY {
+				t.Fatalf("got %v, want %q", err, discardNoTTY)
+			}
+			f.nothingWritten(t)
+		})
+	}
+}
+
+// An agent, and a caller niwa can't place, are refused before the prompt,
+// even at a terminal that would give the right code.
+func TestDiscard_RefusesACallerThatIsNotAPerson(t *testing.T) {
+	for name, tc := range map[string]struct {
+		place attribution.Attribution
+		want  string
+	}{
+		"an agent": {attribution.Attribution{Kind: attribution.Agent, Evidence: "a test agent"},
+			"niwa: cannot discard for test-ws-pass: that is a person's decision, and this runs in an agent session (a test agent); ask a person; nothing was written"},
+		"unplaced": {attribution.Attribution{Kind: attribution.Unknown, Evidence: "a test"},
+			"niwa: cannot discard for test-ws-pass: that is a person's decision, and niwa can't place this caller as a person at a terminal (a test); nothing was written"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDiscardCmdFixture(t)
+			keptClearPlace = func(string) attribution.Attribution { return tc.place }
+			tty := withTerminal("abcd2345\n")
+			if _, err := f.discard(t, "test-ws-pass", "bench"); err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+			if tty.shown.Len() != 0 {
+				t.Errorf("it prompted: %q", tty.shown.String())
+			}
+			f.nothingWritten(t)
+		})
+	}
 }
 
 // Only the code shown writes the record: not the instance's name, not yes,
@@ -125,11 +182,12 @@ func TestDiscard_WritesTheConfirmedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "niwa: recorded 2 discarded paths for test-ws-pass; they move to the kept set when the instance is removed\n"; out != want {
+	if want := "niwa: recorded 2 discarded paths for test-ws-pass; whatever is there when the instance is removed goes with it, and the files that would have kept the instance move to the kept set first\n"; out != want {
 		t.Errorf("output %q, want %q", out, want)
 	}
 	leaves := time.Now().Add(keptRestoreWindow()).UTC().Format("2006-01-02")
-	for _, want := range []string{"niwa: discard from test-ws-pass (" + f.inst + ")", "bench/ 5 B in 2 files", "bench/a.csv 2 B", "work.patch 5 B (the patch)", leaves, "abcd2345"} {
+	for _, want := range []string{"niwa: discard from test-ws-pass (" + f.inst + ")", "bench/ 5 B in 2 files", "bench/a.csv 2 B", "work.patch 5 B (the patch)", leaves, "abcd2345",
+		"not what is in them now", "later changes and files added later", "unchanged tracked files, is deleted with the instance", "if it changes, the instance is kept"} {
 		if !strings.Contains(tty.shown.String(), want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, tty.shown.String())
 		}
@@ -298,6 +356,28 @@ func TestDiscard_PassMovesTheFilesAndRemovesTheUnit(t *testing.T) {
 	}
 	if strings.Contains(tty.shown.String(), "files the keep record named") {
 		t.Errorf("the clear's prompt names a part the entry lacks:\n%s", tty.shown.String())
+	}
+}
+
+// A discard covers paths, not content, as the prompt says: a file changed
+// and a file added after the confirmation go with the instance, and the copy
+// kept is of what was there then.
+func TestDiscard_CoversWhatIsThereWhenTheUnitGoes(t *testing.T) {
+	f := newDiscardCmdFixture(t)
+	withTerminal("abcd2345\n")
+	if _, err := f.discard(t, "test-ws-pass", "bench"); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(f.inst, "bench", "a.csv"), "changed later\n")
+	writeTestFile(t, filepath.Join(f.inst, "bench", "late.csv"), "added later\n")
+	if res := f.markedPass.run(t); res.Reaped != 1 {
+		t.Fatalf("reaped %d, want 1\n%s", res.Reaped, f.stderr.String())
+	}
+	dir, _ := f.keptParts(t)
+	for name, want := range map[string]string{"a.csv": "changed later\n", "b.csv": "bb\n", "late.csv": "added later\n"} {
+		if b, err := os.ReadFile(filepath.Join(dir, "discarded", "bench", name)); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v, want %q", name, b, err, want)
+		}
 	}
 }
 

@@ -52,6 +52,7 @@ Feature: niwa discard lets a person release files that keep a unit
     And the output contains "tools/myapp/scratch.txt 14 B"
     And the output contains "notes/work.patch 13 B (the patch)"
     And the output contains "they leave the kept set after"
+    And the output contains "This covers the paths, not what is in them now"
     And the dispatch instance still exists
     And the file "tools/myapp/scratch.txt" in the dispatch instance holds "scratch output"
     When I run niwa reap from the workspace root
@@ -72,6 +73,13 @@ Feature: niwa discard lets a person release files that keep a unit
     Then the exit code is not 0
     And the error output contains "niwa: cannot discard for "
     And the error output contains ": no controlling terminal"
+    And the dispatch instance has no discard record
+
+  @critical
+  Scenario: niwa discard refuses a dispatched session, even at a terminal
+    When I discard "{instance} tools/myapp/scratch.txt" at a terminal as a dispatched session, typing any code shown
+    Then the exit code is not 0
+    And the output contains "that is a person's decision, and this runs in an agent session"
     And the dispatch instance has no discard record
 
   Scenario: the instance's name isn't the code, and nothing else typed is either

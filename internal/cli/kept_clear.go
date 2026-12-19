@@ -96,8 +96,8 @@ func keptClearRefuse(reason, format string, args ...any) error {
 	return &keptClearRefusal{reason: reason, text: "niwa: " + fmt.Sprintf(format, args...)}
 }
 
-// keptClearPlace places the caller of niwa kept clear. A variable so a test
-// can place its caller.
+// keptClearPlace places the caller of niwa kept clear and of niwa discard,
+// which ask for the same person. A variable so a test can place its caller.
 var keptClearPlace = func(root string) attribution.Attribution { return callerplace.PlaceWithSessionRecord(root) }
 
 // keptClearNow is the time a clear judges due dates by. A variable so a test

@@ -830,23 +830,38 @@ niwa discard [--workspace <root-or-name>] [--patch <file>] <instance> <path>...
 ```
 
 It deletes nothing. It writes `.niwa/discard.json`, and when a later `niwa
-reap` or `niwa retire` removes the instance, the discarded files move into the
-kept set's `discarded/` first. They stay there until the restore window ends
-and leave by the same day's notice as `files/`.
+reap` or `niwa retire` removes the instance, the discarded files that would
+have kept it move into the kept set's `discarded/` first. They stay there
+until the restore window ends and leave by the same day's notice as `files/`.
 
 A path is relative to the instance, or to the unit's job directory with a
 `job:` prefix. It names one file, or a directory and every file under it that
 would keep the unit: untracked files, loose files outside every repository,
 and tracked files changed or deleted in the work tree. `--patch` names a
 regular file in the instance that records what is being set aside, such as a
-saved diff. It moves with the discarded files.
+saved diff. It moves with the discarded files. `job:` always means the job
+directory, so a file in the instance whose own name starts with `job:` can't
+be discarded, and it keeps the unit.
+
+A discard covers paths, not what is in them when you confirm. Whatever is at
+them when the instance is removed goes with it. That includes changes made
+after the confirmation and, for a directory, files added after it. The patch
+is the exception: if it changes, the unit is kept.
+
+Not everything that goes is moved. A file you name moves, and so does each
+file under a named directory that would keep the unit. Anything else under
+that directory, such as ignored files, build output and unchanged tracked
+files, is deleted with the instance, as it would be without a discard. The
+sizes niwa shows count every file at a path, whichever way it goes.
 
 Run it from a shell outside the workspace's instances. From inside one it
-refuses. niwa shows the instance, every path with its size and the day after
-which the files leave the kept set, and asks for a code typed at the
-controlling terminal. Any other answer writes nothing, and so does a run with
-no terminal. No flag skips the code. Running it again adds paths to the ones
-already recorded.
+refuses, and so does a run where niwa can't tell, with the reason. It refuses
+an agent session, and any caller niwa can't place as a person at a terminal,
+by the check `niwa kept clear` makes for an entry not yet due. niwa then shows
+the instance, every path with its size and the day after which the moved files
+leave the kept set, and asks for a code typed at the controlling terminal. Any
+other answer writes nothing, and so does a run with no terminal. No flag skips
+the code. Running it again adds paths to the ones already recorded.
 
 These still keep the unit, whatever is discarded: an unpushed commit, a
 stash, a staged, renamed or conflicted change, a link, a file with a second

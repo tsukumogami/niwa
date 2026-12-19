@@ -220,6 +220,30 @@ func TestDiscardReleasesExactPathsAndPrefixes(t *testing.T) {
 	wantKeptNaming(t, f.evaluate(t), "bench2/x.csv")
 }
 
+// Under a discarded directory only what would keep the unit moves: an ignored
+// file and an unchanged tracked one are no reason to keep it, so they stay
+// behind and are deleted with it.
+func TestDiscardLeavesWhatWouldNotKeepTheUnit(t *testing.T) {
+	f := newDiscardFixture(t)
+	writeFile(t, filepath.Join(f.clone, ".git", "info", "exclude"), "*.log\n")
+	writeFile(t, filepath.Join(f.clone, "run.log"), "ignored\n")
+	writeFile(t, filepath.Join(f.clone, "untracked.txt"), "u\n")
+	f.discard(t, nil, "tools/app")
+	wantReleased(t, f.evaluate(t), "tools/app/untracked.txt")
+
+	listed, err := ListDiscard(f.base(), "tools/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, l := range listed {
+		names = append(names, l.Path)
+	}
+	if want := []string{"tools/app/README", "tools/app/run.log", "tools/app/untracked.txt"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("the prompt counts %q, want %q", names, want)
+	}
+}
+
 // Only a caller that makes the move releases anything: with no
 // Policy.Discards the unit keeps exactly as if there were no record.
 func TestDiscardReleasesNothingWithoutAPolicy(t *testing.T) {

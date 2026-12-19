@@ -35,6 +35,9 @@ func registerDiscardSteps(ctx *godog.ScenarioContext) {
 	ctx.Step(`^I discard "([^"]*)" from inside the dispatch instance at a terminal$`, func(ctx context.Context, args string) error {
 		return iDiscardAtATerminal(ctx, args, "", true)
 	})
+	ctx.Step(`^I discard "([^"]*)" at a terminal as a dispatched session, typing any code shown$`, func(ctx context.Context, args string) error {
+		return iDiscardAtATerminal(ctx, args, "", false, "NIWA_CALLER_KEY="+strings.Repeat("5", 64))
+	})
 	ctx.Step(`^I discard "([^"]*)" with no controlling terminal$`, iDiscardWithNoControllingTerminal)
 	ctx.Step(`^the dispatch instance has no discard record$`, theDispatchInstanceHasNoDiscardRecord)
 	ctx.Step(`^the dispatch instance carries a hand-written discard record naming "([^"]*)"$`, theDispatchInstanceCarriesAHandWrittenDiscardRecord)
@@ -71,8 +74,9 @@ var confirmPrompt = regexp.MustCompile(`type (\S+) to [^\n]*: $`)
 // controlling terminal, and answers its confirmation as a person would: it
 // waits for the prompt, then types typed, or the code the prompt shows when
 // typed is empty. inside runs it from the dispatch instance rather than the
-// workspace root. The output is what the terminal showed.
-func iDiscardAtATerminal(ctx context.Context, args, typed string, inside bool) error {
+// workspace root, and env is set for this one command. The output is what the
+// terminal showed.
+func iDiscardAtATerminal(ctx context.Context, args, typed string, inside bool, env ...string) error {
 	s, inst, argv, err := discardArgs(ctx, args)
 	if err != nil {
 		return err
@@ -92,7 +96,7 @@ func iDiscardAtATerminal(ctx context.Context, args, typed string, inside bool) e
 	runCtx, cancel := context.WithTimeout(ctx, ptyStepTimeout)
 	defer cancel()
 	cmd := scriptCommand(runCtx, "cd "+shellQuote(cwd)+" && exec "+strings.Join(quoted, " "))
-	cmd.Env = s.buildEnv()
+	cmd.Env = append(s.buildEnv(), env...)
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		return err

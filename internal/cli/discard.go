@@ -13,6 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/tsukumogami/niwa/internal/attribution"
+	"github.com/tsukumogami/niwa/internal/callerplace"
 	"github.com/tsukumogami/niwa/internal/config"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -39,24 +41,31 @@ func newDiscardCmd() *cobra.Command {
 		Short: "Say a person is done with files that keep an instance from being removed",
 		Long: `Record that a person is done with files in an instance, so they stop keeping
 it from being removed. niwa discard deletes nothing itself. When niwa reap or
-niwa retire later removes the instance, the discarded files move into the
-workspace's kept set under discarded/ and stay there until the restore window
-ends; niwa list --kept shows them.
+niwa retire later removes the instance, the discarded files that would have
+kept it move into the workspace's kept set under discarded/ and stay there
+until the restore window ends; niwa list --kept shows them.
 
 Each path is relative to the instance, or to the session's job directory with
 a job: prefix. It names one file, or a directory and every file under it that
 would keep the instance: untracked files, files outside every repository, and
 tracked files changed in the work tree. A staged change, an unpushed commit, a
 stash, a link and a file with a second hard link still keep the instance.
+Anything else under a discarded directory, such as ignored files, build output
+and unchanged tracked files, is deleted with the instance and not moved.
+
+A discard covers the paths, not what is in them now. Whatever is at them when
+the instance is removed goes with it: changes made later, and files added
+later to a directory, included.
 
 --patch names a regular file in the instance that records what is being
 discarded. It moves into the kept set with the discarded files, and the
 instance is kept if the patch changes before then.
 
 niwa discard is a person's decision. It refuses from inside any instance of
-the workspace, shows the instance, every path with its size and when the files
-leave the kept set on the controlling terminal, and asks for a code typed
-there. With no terminal it refuses. No flag skips the code.
+the workspace, from an agent session, and from a caller niwa can't place as a
+person at a terminal. It shows the instance, every path with its size and when
+the files leave the kept set on the controlling terminal, and asks for a code
+typed there. No flag skips the code.
 
 The workspace is the one the working directory is in, or the one --workspace
 names by its root path or its registry name. Running niwa discard again adds
@@ -157,8 +166,8 @@ func resolveDiscardTarget(root, arg string) (discardTarget, error) {
 // back; under the lock everything confirmed is checked again before the
 // write.
 func discardPaths(ctx context.Context, out io.Writer, root, target string, args []string, patch string) error {
-	if inside, _ := insideInstanceStrict(ctx, root); inside {
-		return errors.New("niwa: cannot discard from inside an instance; run it from a shell outside the workspace's instances")
+	if inside, why := insideInstanceStrict(ctx, root); inside {
+		return fmt.Errorf("niwa: cannot discard from inside an instance; run it from a shell outside the workspace's instances (%s); nothing was written", why)
 	}
 	t, err := resolveDiscardTarget(root, target)
 	if err != nil {
@@ -186,6 +195,17 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 			return refuse("--%s: %w", discardPatchFlag, err)
 		}
 		rec, patchSize = &removal.DiscardPatch{Path: patch, SHA256: sum}, size
+	}
+
+	// The check niwa kept clear makes before its prompt. No terminal is its
+	// own message, the one a failed open gives below.
+	switch place := keptClearPlace(root); {
+	case place.Kind == attribution.Agent:
+		return refuse("that is a person's decision, and this runs in an agent session (%s); ask a person", place.Evidence)
+	case place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal:
+		return fmt.Errorf("niwa: cannot discard for %s: %w", t.name, errNoTerminal)
+	case !place.IsPerson():
+		return refuse("that is a person's decision, and niwa can't place this caller as a person at a terminal (%s)", place.Evidence)
 	}
 
 	show, err := discardNotice(t, paths, rec, patchSize, time.Now().Add(keptRestoreWindow()))
@@ -236,7 +256,7 @@ func discardPaths(ctx context.Context, out io.Writer, root, target string, args 
 	if err := removal.WriteDiscard(ledger, t.base.Instance, next, now); err != nil {
 		return refuse("%w", err)
 	}
-	fmt.Fprintf(out, "niwa: recorded %d discarded %s for %s; they move to the kept set when the instance is removed\n",
+	fmt.Fprintf(out, "niwa: recorded %d discarded %s for %s; whatever is there when the instance is removed goes with it, and the files that would have kept the instance move to the kept set first\n",
 		len(paths), plural(len(paths), "path", "paths"), t.name)
 	return nil
 }
@@ -251,8 +271,10 @@ func checkDiscardArg(base removal.Base, p string) error {
 }
 
 // discardNotice is what the person reads before typing the code: the
-// instance, every path with its size, and when the files leave the kept set.
-// The window is read again when the instance is removed, so the date is the
+// instance, every path with its size, that the paths are confirmed and not
+// their content, what moves and what is deleted, and when the moved files
+// leave the kept set. The sizes count everything at a path, so the text says
+// which of it only goes. The window is read again when the instance is removed, so the date is the
 // one for a removal now.
 func discardNotice(t discardTarget, paths []string, patch *removal.DiscardPatch, patchSize int64, leaves time.Time) (string, error) {
 	var b strings.Builder
@@ -275,8 +297,17 @@ func discardNotice(t discardTarget, paths []string, patch *removal.DiscardPatch,
 	if patch != nil {
 		fmt.Fprintf(&b, "  %s %s (the patch)\n", keptScrub(patch.Path), formatSize(patchSize))
 	}
-	fmt.Fprintf(&b, "They move to the kept set when the instance is removed. If it is removed today, they leave the kept set after %s.\n",
-		leaves.UTC().Format("2006-01-02"))
+	fmt.Fprintf(&b, `This covers the paths, not what is in them now: whatever is there when the
+instance is removed goes with it, later changes and files added later to a
+directory included.
+Files named above, and files under a directory that would keep the instance,
+move to the kept set first. If it is removed today, they leave the kept set after %s.
+Anything else under a directory, such as ignored files, build output and
+unchanged tracked files, is deleted with the instance.
+`, leaves.UTC().Format("2006-01-02"))
+	if patch != nil {
+		b.WriteString("The patch is the exception: if it changes, the instance is kept.\n")
+	}
 	return b.String(), nil
 }
 
