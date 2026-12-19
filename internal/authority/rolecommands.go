@@ -11,12 +11,24 @@ const RoleLayerBase = "base"
 const SourceLaunchRecord = "launch record"
 
 // ResolvedRole is one declared role as policy load resolved it: its
-// authorities and its command entries, each entry split on whitespace.
+// authorities, its command entries, each entry split on whitespace, and its
+// writes entries, each a path pattern relative to the instance root.
 type ResolvedRole struct {
 	Name        string
 	Layer       string
 	Authorities []Authority
 	Commands    [][]string
+	Writes      []string
+}
+
+// RoleWrite is one writes entry of a role: a path pattern, relative to the
+// instance root, naming writes under a repository's .niwa directory that the
+// role lets past gate-write (see CheckWritePattern for what an entry may
+// name).
+type RoleWrite struct {
+	Role    string
+	Pattern string
+	Source  string
 }
 
 // RoleCommand is one command entry of a role a session holds: the exact
