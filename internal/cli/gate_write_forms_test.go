@@ -24,7 +24,8 @@ var gateWriteFormsDenied = []string{
 	"find .niwa -name '*.json' -exec touch {} +",
 	"find .niwa -name '*.json' -exec shred -u {} +",
 	"git rm .niwa/authority.json",
-	"git rm --cached -- .niwa/authority.json",
+	"git rm -rf .niwa",
+	"git rm -- .niwa/authority.json",
 	"gofmt -w .niwa/x.go",
 	"gofmt -l -w .niwa",
 	// find feeding xargs or parallel through a filter stage.
@@ -71,6 +72,11 @@ var gateWriteFormsAllowed = []string{
 	"shred -u secret.tmp",
 	"git rm notes.txt",
 	"git rm --cached build/out",
+	// --cached and a dry run leave the work tree alone.
+	"git rm --cached -- .niwa/authority.json",
+	"git rm -rn .niwa",
+	"gofmt -d .niwa/x.go",
+	"touch -r ref.txt notes.txt",
 	"gofmt -w main.go",
 	"gofmt -l .",
 	"gofmt -l .niwa",
@@ -91,6 +97,15 @@ var gateWriteFormsAllowed = []string{
 	"find .niwa -name '*.json' -print",
 	"find . -files0-from list -print",
 	"gfind . -name '*.go'",
+	`find . -name "$pat"`,
+	`find "$dir" -name '*.go'`,
+	`find -L "$dir" -name '*.go'`,
+	`find . -newermt "$d" -print`,
+	`find . -exec echo "$a" "$b" {} \;`,
+	`sh -c 'for f; do echo "$f"; done' sh .niwa/authority.json`,
+	`find .niwa | while read f; do cat "$f"; done`,
+	"find .niwa | sort | xargs cat",
+	`git rm -f "$path"`,
 	"gfind build -delete",
 }
 

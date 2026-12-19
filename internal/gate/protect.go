@@ -236,7 +236,7 @@ var globWriters = map[string]bool{
 	"rm": false, "rmdir": false, "mv": false, "unlink": false, "ln": false, "tee": false,
 	"truncate": false, "chmod": false, "chown": false, "chgrp": false,
 	"cp": true, "install": true,
-	"link": false, "gln": false, "gcp": true,
+	"link": false, "gln": false, "gcp": true, "touch": false, "shred": false,
 }
 
 // GlobWrites returns write targets for the glob operands of write-capable
