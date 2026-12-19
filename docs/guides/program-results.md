@@ -2302,3 +2302,31 @@ same word for a session whose last log line is `unknown`.
 | `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none |
 | `read-limit` | The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read |
 | `spacing-unavailable` | The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked |
+
+## Wake hold reasons
+
+A wake record's `reason`, the `reason` of a `niwa sessions --json` row's
+`wake` object, and the `reason` of a `niwa wake log` line whose `event` is
+`held`, `refused` or `deferred` is one of these words, or, on a `refused`
+line only, one of retask's [reason words](#reason-words), carried from the
+retask path the wake runs through. They never appear in a
+`niwa.refusal/v1` document. `niwa wake status` shows the same word, and for
+`quiet-period`, `stopped-on-purpose`, `wake-limit` and `unit-over` what
+releases the hold. [The session watcher guide](session-watcher.md) says
+more about each.
+
+| Word | Meaning |
+|---|---|
+| `switch-off` | The wake pass is off on this host; the first pass after a person runs niwa wake on sends the wake |
+| `running` | The session isn't stopped; the wake pass wakes only a stopped session |
+| `already-woken` | The session's wake record shows this wait woken already: claimed, delivered, sent-unconfirmed or spent |
+| `outcome-lost` | A run claimed the wait and ended before it settled; the wait is spent and gets no wake |
+| `wait-changed` | Read again under the lock, the session's wait is no longer the one the pass read |
+| `not-met` | Read again under the lock, no item of the wait is met |
+| `cant-tell` | niwa can't tell something the wake needs: the wait, the stop note, or when a person last typed in the session |
+| `record-unreadable` | The session's wake record can't be read or written |
+| `stopped-on-purpose` | A person stopped the session with niwa stop; their next turn in it releases the hold |
+| `wake-limit` | The session has been woken 10 times since a person last typed in it; their next turn releases the hold |
+| `quiet-period` | A person typed in the session within the last 15 minutes; the hold ends 15 minutes after that turn |
+| `unit-over` | The session's instance carries a valid over mark; the removal takes the unit from there |
+| `pass-full` | The pass had sent its 8 wakes; the next pass sends this one first |

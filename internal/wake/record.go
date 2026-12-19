@@ -60,6 +60,26 @@ type Record struct {
 	HeldSince        *time.Time `json:"held_since,omitempty"`
 	ClaimedAt        *time.Time `json:"claimed_at,omitempty"`
 	SettledAt        *time.Time `json:"settled_at,omitempty"`
+	// Wakes is how many wakes the session has had since a person last typed
+	// in it, and WakesSince when that count began: the first wake it counts,
+	// or the person's turn it started again at. Every record written for the
+	// session carries both forward, across wait ids; a delivered, a
+	// sent-unconfirmed and a spent wake each add one.
+	Wakes      int        `json:"wakes,omitempty"`
+	WakesSince *time.Time `json:"wakes_since,omitempty"`
+	// QuietUntil is when a wake held for a person's recent turn
+	// (quiet-period) may next be sent. Only such a hold sets it.
+	QuietUntil *time.Time `json:"quiet_until,omitempty"`
+}
+
+// AddWake is the count after one more wake at now: Wakes plus one, and
+// WakesSince set to now when no count had begun.
+func (r *Record) AddWake(now time.Time) {
+	r.Wakes++
+	if r.WakesSince == nil {
+		at := now.UTC()
+		r.WakesSince = &at
+	}
 }
 
 // Since is when the record's state began: when it settled, else when it was

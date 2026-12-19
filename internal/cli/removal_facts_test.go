@@ -228,6 +228,7 @@ var factReaders = map[string]bool{
 	"sessionModeFact":       true,
 	"sessionHold":           true,
 	"sessionActivity":       true,
+	"lastPersonTurn":        true,
 	"buildSessionFacts":     true,
 	"unitSessionFacts":      true,
 	"unitSessionFactsFunc":  true,
@@ -248,7 +249,9 @@ var factReaders = map[string]bool{
 var factReaderUses = map[string]string{
 	"removal_facts.go:unitSessionFacts:sessionModeFact":      "the removal rule's facts for the pass and the cleanups",
 	"removal_facts.go:unitSessionFacts:sessionHold":          "the removal rule's facts for the pass and the cleanups",
-	"removal_facts.go:unitSessionFacts:sessionActivity":      "the removal rule's facts for the pass and the cleanups",
+	"removal_facts.go:unitSessionFacts:lastPersonTurn":       "the removal rule's facts for the pass and the cleanups",
+	"session_activity.go:sessionActivity:lastPersonTurn":     "the activity document is the person-turn read's answer",
+	"wake_hooks.go:wakePersonTurnOf:lastPersonTurn":          "the wake pass restarts its count and holds a quiet period at a person's turn",
 	"removal_facts.go:unitSessionFactsFunc:unitSessionFacts": "the seam a test uses to cut the facts read short",
 	"pass_act.go:takeUnit:unitSessionFactsFunc":              "the reap pass judges each unit with its sessions' facts",
 	"pass_act.go:rereadFacts:unitSessionFactsFunc":           "the reap pass reads the facts again before it removes",

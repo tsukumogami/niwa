@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -23,7 +24,9 @@ const (
 )
 
 // wakeTestRun is a wakeRun whose switch is on and whose waits read answers
-// with one met time item of wakeTestWait, unless the test changes either.
+// with one met time item of wakeTestWait, unless the test changes either. No
+// limit applies: no person has typed in the session, its unit isn't marked
+// over and nobody stopped it with niwa stop.
 func wakeTestRun(t *testing.T) (*wakeRun, string) {
 	t.Helper()
 	home := t.TempDir()
@@ -33,7 +36,15 @@ func wakeTestRun(t *testing.T) (*wakeRun, string) {
 		return wake.Switch{OnBy: wake.OnBy{User: "u", Attribution: attribution.Attribution{Kind: attribution.Person}}}, nil
 	}
 	w.asks = func(observe.Marker) wake.Answer { return metTimeAnswer(wakeTestWait) }
+	noLimits(w)
 	return w, home
+}
+
+// noLimits answers w's limit reads with none applying.
+func noLimits(w *wakeRun) {
+	w.person = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
+	w.unitOver = func(workerSnapshot, time.Time) bool { return false }
+	w.onPurp = func(workerSnapshot) (bool, error) { return false, nil }
 }
 
 func metTimeAnswer(id string) wake.Answer {
@@ -318,7 +329,7 @@ func TestWakeHoldNeverReplacesAWokenRecord(t *testing.T) {
 		w, home := wakeTestRun(t)
 		writeTestRecord(t, home, wake.Record{WaitID: wakeTestWait, State: wake.StateClaimed})
 		rec := readTestRecord(t, home)
-		if got := hookReason(t, w.hold(wakeTestSnapshot(stoppedWithEntry), &rec)); got != wakeReasonAlreadyWoken {
+		if got := hookReason(t, w.hold(wakeTestSnapshot(stoppedWithEntry), &rec, []string{"time"}, switchOffHold)); got != wakeReasonAlreadyWoken {
 			t.Fatalf("reason = %q", got)
 		}
 		if got := readTestRecord(t, home).State; got != wake.StateClaimed {
@@ -343,7 +354,7 @@ func TestWakeHoldLeavesAnotherWaitsClaim(t *testing.T) {
 			var err error
 			if path == "hold" {
 				rec := other
-				err = w.hold(snap, &rec)
+				err = w.hold(snap, &rec, []string{"time"}, switchOffHold)
 			} else {
 				err = w.preDeliver(ctx, snap)
 			}

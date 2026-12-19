@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/tsukumogami/niwa/internal/activity"
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
@@ -30,10 +32,11 @@ const (
 // session with no launch record), and passCore in retaskCore's place.
 type wakePassFixture struct {
 	*answerFixture
-	cores   []string // the session ids handed to retaskCore
-	sent    int      // turns passCore would have sent
-	refusal error    // when set, passCore refuses with it and runs no hook
-	prompts []string // the turn each sent wake carried
+	cores   []string   // the session ids handed to retaskCore
+	sent    int        // turns passCore would have sent
+	refusal error      // when set, passCore refuses with it and runs no hook
+	mu      sync.Mutex // guards cores, sent and prompts: the pass delivers at once
+	prompts []string   // the turn each sent wake carried
 }
 
 const passWait = "w-1"
@@ -48,6 +51,13 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 
 	oldResolve, oldCore := wakeResolve, wakeRetaskCore
 	t.Cleanup(func() { wakeResolve, wakeRetaskCore = oldResolve, oldCore })
+	// No limit applies unless a test sets one: nobody has typed in the
+	// session, its unit isn't marked over and nobody stopped it.
+	oldPerson, oldOver, oldPurpose := wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose
+	t.Cleanup(func() { wakePersonTurn, wakeUnitOver, wakeStoppedOnPurpose = oldPerson, oldOver, oldPurpose })
+	wakePersonTurn = func(workerSnapshot, time.Time) activity.Activity { return activity.Activity{State: activity.StateNone} }
+	wakeUnitOver = func(workerSnapshot, time.Time) bool { return false }
+	wakeStoppedOnPurpose = func(workerSnapshot) (bool, error) { return false, nil }
 	wakeResolve = func(root, sid string) (workerView, error) {
 		v := workerView{SessionID: sid, InstancePath: f.inst, Root: root}
 		if sid != passNoRecordSession {
@@ -56,7 +66,9 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 		return v, nil
 	}
 	wakeRetaskCore = func(ctx context.Context, v workerView, c retaskCaller) (retaskResult, error) {
+		f.mu.Lock()
 		f.cores = append(f.cores, v.SessionID)
+		f.mu.Unlock()
 		if f.refusal != nil {
 			return retaskResult{Outcome: retaskRefused, State: retaskConcurrency}, f.refusal
 		}
@@ -72,8 +84,10 @@ func newWakePassFixture(t *testing.T) *wakePassFixture {
 			_ = c.PostCommit(ctx, snap, res)
 			return res, err
 		}
+		f.mu.Lock()
 		f.sent++
 		f.prompts = append(f.prompts, c.Prompt)
+		f.mu.Unlock()
 		res := retaskResult{Outcome: retaskDelivered}
 		return res, c.PostCommit(ctx, snap, res)
 	}

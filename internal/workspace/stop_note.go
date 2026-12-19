@@ -38,7 +38,19 @@ type StopNote struct {
 	// awaiting-input, attached or stopped.
 	PriorClass string    `json:"prior_class"`
 	WrittenAt  time.Time `json:"written_at"`
+	// By names who wrote the note: StopNoteByNiwaStop for niwa stop, or the
+	// retask caller kind (cli, watch, observe, authority-change or wake) for
+	// a note retask wrote before its own stop. A note an older niwa wrote has
+	// none, and isn't read as a person's stop.
+	By string `json:"by,omitempty"`
 }
+
+// StopNoteByNiwaStop is the By of a note niwa stop wrote: a person, or a
+// program acting for one, stopped the session on purpose.
+const StopNoteByNiwaStop = "niwa stop"
+
+// StoppedOnPurpose reports whether the note was written by niwa stop.
+func (n StopNote) StoppedOnPurpose() bool { return n.By == StopNoteByNiwaStop }
 
 // StopNoteDir is the stop note directory under root.
 func StopNoteDir(root string) string {

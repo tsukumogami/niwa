@@ -101,13 +101,19 @@ var (
 
 // answerGate asks one pass's or one act's questions. It loads each
 // workspace's configuration at most once and holds the budget every run draws
-// on. It is used from one goroutine.
+// on. Its asks are made from one goroutine; the budget and the configuration
+// cache are safe to share, since the wake pass's concurrent deliveries read
+// workspace scopes through the pass's gate.
 type answerGate struct {
 	// home locates the workspace registry: only a root registered there has
 	// its answers read.
 	home   string
 	budget time.Duration
-	used   time.Duration
+	// budgetMu guards used.
+	budgetMu sync.Mutex
+	used     time.Duration
+	// loadMu guards roots, rootsErr and configs.
+	loadMu sync.Mutex
 	// roots are the registry's workspace roots, read on first use, or why
 	// the registry couldn't be read.
 	roots    map[string]bool
@@ -150,6 +156,8 @@ var answerNow = time.Now
 // remaining is how much of the gate's budget is left, never below zero. The
 // wake pass's forge reads draw on the same budget as its waits reads.
 func (g *answerGate) remaining() time.Duration {
+	g.budgetMu.Lock()
+	defer g.budgetMu.Unlock()
 	if left := g.budget - g.used; left > 0 {
 		return left
 	}
@@ -159,7 +167,9 @@ func (g *answerGate) remaining() time.Duration {
 // spend draws d from the gate's budget.
 func (g *answerGate) spend(d time.Duration) {
 	if d > 0 {
+		g.budgetMu.Lock()
 		g.used += d
+		g.budgetMu.Unlock()
 	}
 }
 
@@ -167,6 +177,13 @@ func (g *answerGate) spend(d time.Duration) {
 // registry `niwa list` reads. A marker's workspace_root can name any path,
 // so only a registered root's configuration is read and its commands run.
 func (g *answerGate) registered(root string) (bool, error) {
+	g.loadMu.Lock()
+	defer g.loadMu.Unlock()
+	return g.registeredLocked(root)
+}
+
+// registeredLocked is registered with loadMu held.
+func (g *answerGate) registeredLocked(root string) (bool, error) {
 	if g.roots == nil && g.rootsErr == nil {
 		gc, err := config.LoadGlobalConfigFrom(globalConfigPathUnder(g.home))
 		if err != nil {
@@ -191,11 +208,13 @@ func (g *answerGate) registered(root string) (bool, error) {
 // registry that can't be read reads as a configuration that can't be read,
 // so nothing acts on a session whose workspace can't be told.
 func (g *answerGate) load(root string) answersLoad {
+	g.loadMu.Lock()
+	defer g.loadMu.Unlock()
 	if l, ok := g.configs[root]; ok {
 		return l
 	}
 	var l answersLoad
-	ok, err := g.registered(root)
+	ok, err := g.registeredLocked(root)
 	if err != nil || !ok {
 		l.err = err
 		g.configs[root] = l
@@ -465,7 +484,7 @@ func (g *answerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question s
 	secrets := g.answerSecrets(m.WorkspaceRoot, question, c)
 	redact = secretsRedactor(secrets)
 	timeout := c.TimeoutDuration()
-	if g.used+timeout > g.budget {
+	if timeout > g.remaining() {
 		if !slices.Contains(g.skipped, m.SessionID) {
 			g.skipped = append(g.skipped, m.SessionID)
 		}
@@ -496,7 +515,7 @@ func (g *answerGate) exec(v *observe.AnswerVerdict, m observe.Marker, question s
 		Stdout:  stdout,
 		Stderr:  stderr,
 	})
-	g.used += answerNow().Sub(start)
+	g.spend(answerNow().Sub(start))
 
 	var exitErr *exec.ExitError
 	switch {
@@ -800,8 +819,8 @@ func (g *answerGate) answerSecrets(root, question string, c config.SessionAnswer
 	}
 	if !s.done {
 		start := answerNow()
-		s.get(root, g.load(root).ws, c.Secrets, g.budget-g.used, "answers "+question, g.warn)
-		g.used += answerNow().Sub(start)
+		s.get(root, g.load(root).ws, c.Secrets, g.remaining(), "answers "+question, g.warn)
+		g.spend(answerNow().Sub(start))
 	}
 	return s.secrets
 }
