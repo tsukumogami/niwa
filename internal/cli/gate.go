@@ -898,8 +898,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 				return g.policyFailure()
 			}
 			op := shellops.Operation{Kind: shellops.GateWrite, Argv: []string{tool}}
-			if known && gate.WakeWrite(expanded, env) {
+			switch {
+			case known && gate.WakeWrite(expanded, env):
 				op.Reason = gate.ReasonWakeFiles
+			case known && gate.ParallelConfigWrite(expanded, env):
+				op.Reason = gate.ReasonParallelConfig
 			}
 			in.Operations = []shellops.Operation{op}
 		}
