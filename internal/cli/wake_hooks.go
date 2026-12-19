@@ -55,12 +55,17 @@ const (
 	// the wake has no path that delivers a turn to a review yet, so it names
 	// the review's wait and sends nothing.
 	wakeReasonReviewPathMissing = "review-path-missing"
-	wakeReasonAlreadyWoken      = "already-woken"
-	wakeReasonOutcomeLost       = "outcome-lost"
-	wakeReasonWaitChanged       = "wait-changed"
-	wakeReasonNotMet            = "not-met"
-	wakeReasonCantTell          = "cant-tell"
-	wakeReasonRecord            = "record-unreadable"
+	// wakeReasonNotArmed holds a live session waiting on a question dialog
+	// whose need was settled, on a host no person armed: the wake clears such
+	// a dialog only on an armed host, and retaskCore refuses the stop without
+	// the arm whatever a hook decided.
+	wakeReasonNotArmed     = "not-armed"
+	wakeReasonAlreadyWoken = "already-woken"
+	wakeReasonOutcomeLost  = "outcome-lost"
+	wakeReasonWaitChanged  = "wait-changed"
+	wakeReasonNotMet       = "not-met"
+	wakeReasonCantTell     = "cant-tell"
+	wakeReasonRecord       = "record-unreadable"
 	// wakeReasonStoppedOnPurpose holds a session a person stopped with niwa
 	// stop, until a turn in the session is newer than the stop note.
 	wakeReasonStoppedOnPurpose = "stopped-on-purpose"

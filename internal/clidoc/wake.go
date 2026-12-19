@@ -66,6 +66,7 @@ const (
 	WakeHoldUnitOver          = "unit-over"
 	WakeHoldPassFull          = "pass-full"
 	WakeHoldReviewPathMissing = "review-path-missing"
+	WakeHoldNotArmed          = "not-armed"
 )
 
 var wakeHoldReasons = []Reason{
@@ -84,6 +85,7 @@ var wakeHoldReasons = []Reason{
 	{WakeHoldUnitOver, "The session's instance carries a valid over mark; the removal takes the unit from there"},
 	{WakeHoldPassFull, "All 8 of the pass's send slots were taken; the next pass sends this one first"},
 	{WakeHoldReviewPathMissing, "The session is a niwa watch review, and the wake can't deliver a turn to a review yet; niwa watch continues the review on its own trigger"},
+	{WakeHoldNotArmed, "A session waiting on a person's answer to a question dialog whose need was settled elsewhere, on a host no person armed with niwa observe arm; the wake clears such a dialog only on an armed host, and holds it until then"},
 }
 
 // WakeHoldReasons returns every wake hold reason word with its meaning, in

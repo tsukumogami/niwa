@@ -541,11 +541,12 @@ func TestWakeRefusedAfterClaimIsLoggedOnce(t *testing.T) {
 }
 
 // The wake's caller kind is accepted for a stopped worker, and for a live
-// idle one only so its PreStop can refuse it; never for one busy or waiting.
+// idle one only so its PreStop can refuse it, and for a live waiting one so
+// it can clear a settled need's dialog; never for one busy.
 func TestWakeDelivererAccepts(t *testing.T) {
 	var d resumeWakeDeliverer
 	for state, want := range map[workerState]bool{
-		stoppedWithEntry: true, liveIdle: true, liveBusy: false, liveWaiting: false,
+		stoppedWithEntry: true, liveIdle: true, liveBusy: false, liveWaiting: true,
 	} {
 		if got := d.Accepts(state, retaskCallerWake); got != want {
 			t.Errorf("Accepts(%v, wake) = %v, want %v", state, got, want)

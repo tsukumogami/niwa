@@ -23,6 +23,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/cli/sessionattach"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/observe/sources"
 	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
@@ -340,10 +341,21 @@ const (
 	// met item its turn (wake.go). It runs the CLI's checks for a worker
 	// with a launch record, and its hooks (wake_hooks.go) read the switch
 	// and the wait again and write the session's wake record, all under the
-	// instance lock. It never stops a live idle session, and is never given
-	// --interrupt.
+	// instance lock. It never stops a live idle or busy session, and is never
+	// given --interrupt. The one live session it stops is one waiting on a
+	// person, on a host a person armed, to clear a question dialog whose need
+	// was settled elsewhere; its hooks decide which dialog that is.
 	retaskCallerWake = "wake"
 )
+
+// wakeStopArmed reports whether this host's observer is armed, under the
+// armed marker's strict read: the condition retaskCore holds the wake to,
+// whatever its hooks decided, before it stops a live waiting session. A var
+// so a test can answer it.
+var wakeStopArmed = func() bool {
+	_, err := observe.ReadArmed(userHomeDir())
+	return err == nil
+}
 
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
@@ -955,13 +967,19 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 	// --interrupt) mid-turn, and wait for the stop to settle: a wake before
 	// then starts a copy.
 	if snap.State.stopsFirst() {
-		// The wake pass wakes only a stopped session: it never stops one. A
-		// live idle session may have background work a stop would kill, and
-		// stopping a session waiting on a person needs the armed observer,
-		// which the wake doesn't consult yet. Its PreStop and Accepts already
-		// refuse every live session; this guard holds whatever a hook does.
+		// The wake pass stops one live session only: one waiting on a person,
+		// to clear a dialog whose need was settled, and only on a host a
+		// person armed. A live idle session may have background work a stop
+		// would kill, and a busy one is mid-turn. Its PreStop decides which
+		// dialog may be cleared; this guard holds the state and the arm
+		// whatever a hook does.
 		if c.Kind == retaskCallerWake {
-			return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
+			if snap.State != liveWaiting {
+				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
+			}
+			if !wakeStopArmed() {
+				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonNotArmed, Detail: "the wake pass stops a session waiting on a person only on a host a person armed with niwa observe arm"})
+			}
 		}
 		row, ok := findSessionRow(rows, v.running())
 		if !ok || row.SessionID != v.running() || row.ID != v.ShortID {
