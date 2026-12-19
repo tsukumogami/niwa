@@ -1098,7 +1098,8 @@ What each placement may do:
   to destroy (`not-dispatched`), and so is the whole workspace. A scheduled
   job with no terminal is refused too, unless the account's
   `~/.config/niwa/config.toml` lists the command in
-  `[global] unattended_person_commands = ["destroy"]`. That key lets through
+  `[global] unattended_person_commands = ["destroy", "reset"]` (`reset` is
+  accepted there too, for `niwa reset`). That key lets through
   only a caller whose one mark is that it has no terminal (no caller key, no
   agent variable, every ancestor read and none an agent). It never lets
   through an agent or a caller with an ancestor niwa couldn't read. The home

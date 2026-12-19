@@ -199,12 +199,11 @@ type GlobalSettings struct {
 	// UnattendedPersonCommands names the commands a caller with no
 	// controlling terminal, and nothing else marking it as an agent, may run
 	// as a person: cron, a launchd job, a systemd unit. niwa destroy and
-	// niwa reset read it
-	// only from the account home's .config/niwa/config.toml, never through a
-	// HOME or XDG_CONFIG_HOME that names elsewhere, and no workspace or
-	// overlay key supplies it. Stored untyped and validated
-	// by UnattendedPersonCommand, so a wrong type is an error naming the key
-	// instead of failing the decode.
+	// niwa reset read it only from the account home's
+	// .config/niwa/config.toml, never through a HOME or XDG_CONFIG_HOME that
+	// names elsewhere, and no workspace or overlay key supplies it. Stored
+	// untyped and validated by UnattendedPersonCommand, so a wrong type is an
+	// error naming the key instead of failing the decode.
 	UnattendedPersonCommands any `toml:"unattended_person_commands,omitempty"`
 	// OnGatePolicyFailure is what a workspace policy that can't load leaves a
 	// session: "reads" (the default) lets exact read-only forms through,
