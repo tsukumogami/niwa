@@ -32,9 +32,10 @@ var looseDirName = regexp.MustCompile(`^[0-9a-f]{2}$`)
 // scanObjectsCopy returns the objects directory a read-only scan's
 // merge-tree runs against for the repository r: a copy of the repository's
 // own, made once per pass on the first merge-tree and kept until Env.Close
-// removes the scratch directory. A repository over storeCap, or one with an
-// alternate that can't be resolved or read, fails the call; the scan then
-// reports the repository as could-not-check, so the unit is kept.
+// removes the scratch directory. A repository over storeCap, or one whose
+// objects can't be read or copied, fails the call; the scan then reports the
+// repository as could-not-check, so the unit is kept. An alternate git
+// itself skips is skipped.
 func (e *Env) scanObjectsCopy(ctx context.Context, r repoDirs, dir string) (string, error) {
 	cmd, err := e.gitCommand(ctx, r, callOpts{dir: dir}, "rev-parse", "--path-format=absolute", "--git-path", "objects")
 	if err != nil {
@@ -97,15 +98,20 @@ func (e *Env) scanObjectsCopy(ctx context.Context, r repoDirs, dir string) (stri
 	return dst, nil
 }
 
-const maxAlternateDepth = 5
+// maxAlternateDepth is how many levels of alternates git follows (it ignores
+// deeper ones, with a warning, and goes on).
+const maxAlternateDepth = 6
 
 // copyWithAlternates copies src's objects into dst, then follows src's
 // alternates: one inside the workspace root is copied into dst too (and its
 // own alternates followed), one outside is added to borrowed. An alternate
-// that can't be read or resolved is an error, which keeps the unit.
+// git skips (a path that doesn't exist, a line it can't unquote, a store
+// nested too deep) is skipped here too, so the copy holds what git sees in the
+// repository itself. Only a failure of the copy (an object it can't read, the
+// cap, a cancelled context) is an error, which keeps the unit.
 func (e *Env) copyWithAlternates(ctx context.Context, src, dst string, depth int, borrowed *[]string) error {
 	if depth > maxAlternateDepth {
-		return errors.New("the repository's alternates nest too deep to copy")
+		return nil // git ignores stores nested this deep, with a warning
 	}
 	if err := copyObjects(ctx, src, dst); err != nil {
 		return err
@@ -123,17 +129,29 @@ func (e *Env) copyWithAlternates(ctx context.Context, src, dst string, depth int
 			continue
 		}
 		if strings.HasPrefix(line, "\"") {
-			return fmt.Errorf("the repository's alternate %s is quoted; it can't be resolved", line)
+			// git reads a quoted line as a C-style quoted path.
+			unq, err := strconv.Unquote(line)
+			if err != nil {
+				continue // git can't unquote it and goes on without it
+			}
+			line = unq
 		}
 		if !filepath.IsAbs(line) {
 			line = filepath.Join(src, line)
 		}
 		alt, err := filepath.EvalSymlinks(line)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // git warns that it can't normalize the path and goes on
+		}
 		if err != nil {
 			return fmt.Errorf("resolving the repository's alternate %s: %w", line, err)
 		}
-		if st, err := os.Stat(alt); err != nil || !st.IsDir() {
-			return fmt.Errorf("the repository's alternate %s can't be read", alt)
+		st, err := os.Stat(alt)
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && !st.IsDir()) {
+			continue // not an object directory: git warns and goes on
+		}
+		if err != nil {
+			return fmt.Errorf("reading the repository's alternate %s: %w", alt, err)
 		}
 		if within(alt, canonical(e.Root)) {
 			if err := e.copyWithAlternates(ctx, alt, dst, depth+1, borrowed); err != nil {

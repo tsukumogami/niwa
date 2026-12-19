@@ -164,6 +164,19 @@ func TestQuestionScan_AlternatesAnswerAsDestroyDoesAndWriteNothing(t *testing.T)
 			return mirror
 		})
 	})
+	// Git warns about an alternate that doesn't exist, a line it can't
+	// unquote, and goes on with the repository's own objects. So does the copy.
+	t.Run("dangling alternates the repository doesn't need", func(t *testing.T) {
+		questionParity(t, true, func(t *testing.T, instanceDir, repo string) string {
+			gone := filepath.Join(canonicalTempDir(t), "gone", "objects")
+			alt := filepath.Join(repo, ".git", "objects", "info", "alternates")
+			if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, alt, "# a comment\n"+gone+"\n\"unterminated\n../relative-gone\n")
+			return ""
+		})
+	})
 	t.Run("inside the instance", func(t *testing.T) {
 		questionParity(t, true, func(t *testing.T, instanceDir, repo string) string {
 			borrowObjects(t, repo, filepath.Join(instanceDir, "refs-mirror.git"))
@@ -283,27 +296,28 @@ func questionParity(t *testing.T, squash bool, borrow func(t *testing.T, instanc
 }
 
 // A copy the question can't make is a check that couldn't run: the unit is
-// kept with a could-not-check item naming why, never answered removed.
+// kept with a could-not-check item naming why, never answered removed. Here
+// the scratch directory is gone, which only the copy needs.
 func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	srv, _ := forkForgeServer(t)
 	t.Setenv("NIWA_GITHUB_API_URL", srv.URL)
-	instanceDir, repo, other := forkFixture(t)
+	instanceDir, _, other := forkFixture(t)
 	root := filepath.Dir(instanceDir)
 	// A squash merge, so the scan's content test runs merge-tree.
 	gitRunForCLITest(t, other, "merge", "-q", "--squash", "origin/feat")
 	gitRunForCLITest(t, other, "commit", "-q", "-m", "squash feat")
 	gitRunForCLITest(t, other, "push", "-q", "origin", "main")
-	// An alternate that doesn't resolve, which the copy can't follow.
-	alt := filepath.Join(repo, ".git", "objects", "info", "alternates")
-	if err := os.MkdirAll(filepath.Dir(alt), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, alt, filepath.Join(canonicalTempDir(t), "gone", "objects")+"\n")
 
 	env := removal.NewEnv(root, canonicalTempDir(t), os.Getenv("PATH"))
 	defer env.Close()
 	env.ReadOnlyScan()
+	if env.Scratch == nil {
+		t.Fatal("the env has no scratch directory")
+	}
+	if err := os.RemoveAll(env.Scratch.Dir); err != nil {
+		t.Fatal(err)
+	}
 	res := scanLike(t, env, root, instanceDir, &countingForge{inner: newDestroyForge(resolveGitHubToken)})
 	if res.err != nil {
 		t.Fatalf("the scan failed as a whole: %v", res.err)
@@ -312,11 +326,11 @@ func TestQuestionScan_AFailedScratchCopyKeepsAsCouldNotCheck(t *testing.T) {
 		withWorktrees(res.findings, res.judging.listed).questionItems()
 	found := false
 	for _, c := range items {
-		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "resolving the repository's alternate") {
+		if c.Class == removal.KeepCouldNotCheck && strings.Contains(c.Evidence, "scratch") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("no could-not-check item names the failed scratch copy: %+v", items)
+		t.Errorf("no could-not-check item names the scratch failure: %+v", items)
 	}
 }
