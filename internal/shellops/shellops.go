@@ -125,6 +125,9 @@ const (
 	// handler or a call to a function the line defines, whose text changes
 	// directory or sources a file, with no cd to a known directory since.
 	ReasonMovedDir = "moved-dir"
+	// ReasonFindPathsFromFile marks a find that reads its search paths from
+	// a file (-files0-from) and writes what it matches.
+	ReasonFindPathsFromFile = "find-paths-from-file"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
