@@ -24,8 +24,9 @@ import (
 // dispatcher from KOTO_DISPATCHER_ANCHOR and KOTO_DISPATCHER_PREFIX in the
 // session's environment. niwa sets both on every dispatch, keeps them in the
 // launch record, restores them on resume and retask, and, when a session
-// starts with a launch record whose dispatcher koto doesn't have, writes
-// koto's correction.
+// starts and koto recorded another dispatcher than its launch record's as it
+// opened the anchor, writes koto's correction. A dispatcher koto changed
+// after that, as when the session takes over another's run, is left alone.
 
 // requiredKotoVersion is the first koto release that keeps a session's
 // dispatcher through launch, restart and the start hook. A dispatch onto a
@@ -218,6 +219,10 @@ type kotoOrigin struct {
 		State            string `json:"state"`
 		Dispatcher       string `json:"dispatcher"`
 		DispatcherPrefix string `json:"dispatcher_prefix"`
+		// ChangedBy is what last changed the dispatcher after the anchor
+		// was opened: "continues", "adopted" or "correction". It is empty
+		// when the one recorded at the opening stands.
+		ChangedBy string `json:"changed_by"`
 	} `json:"origin"`
 }
 
@@ -230,6 +235,14 @@ type kotoOrigin struct {
 // nothing. Otherwise it runs koto's correction with the dispatcher koto has
 // now as the old value, so a second run finds nothing to change. dir is the
 // session's working directory, where koto resolves the anchor's workspace.
+//
+// The launch record only says who dispatched the session, so it settles only
+// what koto recorded when it opened the anchor. A dispatcher koto reports as
+// changed since is newer than the launch record and is left alone, whatever
+// changed it: the session took over a run whose dispatcher it now has
+// (continues), another session adopted it (adopted), or someone corrected it
+// (correction). niwa's own correction always names the launch record's
+// dispatcher, so a correction to any other one is not niwa's to undo.
 //
 // It never fails the hook: every way it can't finish, koto missing included,
 // comes back as a notice saying the correction wasn't written. A correction
@@ -267,6 +280,9 @@ func correctKotoDispatcher(ctx context.Context, workspaceRoot, sessionID, dir st
 	var origin kotoOrigin
 	if err := json.Unmarshal(out, &origin); err != nil {
 		return notWritten(fmt.Sprintf("koto session origin %s printed no origin document", anchor))
+	}
+	if origin.Origin.ChangedBy != "" {
+		return ""
 	}
 	current := ""
 	if origin.Origin.State == "dispatched" {

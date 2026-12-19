@@ -2850,6 +2850,44 @@ launch record, or a record that names no dispatcher, makes no koto call. A
 koto that is missing, times out or refuses the correction never fails the
 hook: the hook's context says the correction was not written and why.
 
+The correction stands aside once koto has changed the dispatcher itself. The
+launch record only says who dispatched the session, so it settles only what
+koto recorded when it opened the anchor. When `koto session origin` reports a
+`changed_by`, the dispatcher was changed after that, and the hook writes
+nothing, whichever value it holds:
+
+- `continues`: the session took over another session's run, and koto moved it
+  under that session's dispatcher.
+- `adopted`: another session adopted it.
+- `correction`: someone ran `koto session anchor correct`. niwa's own
+  corrections read this way too, and they already name the launch record's
+  dispatcher.
+
+A koto that doesn't report `changed_by` gets the correction as before.
+
+niwa 0.63.0 and earlier didn't make this check, so starting a session again
+after it took over a run put its dispatcher back to the session it replaced,
+and it stopped listing the questions of the workers it took over. niwa doesn't
+repair those records: an overwritten one names the launch record's dispatcher
+with `changed_by` `correction`, the same as a correction niwa was right to
+make. Put it right by hand, from the session's instance, once niwa is
+upgraded (an older niwa undoes the repair at the next session start):
+
+```bash
+koto session origin anchor-<session id>
+koto session anchor correct --anchor anchor-<session id> \
+  --old <dispatcher it names now> --new <dispatcher it should have> \
+  --new-prefix <that dispatcher's workspace prefix>
+```
+
+The dispatcher it should have is the one the replaced session has, which
+`koto session origin anchor-<replaced session id>` prints. Pass
+`--new-prefix` when that dispatcher lives in another instance and koto uses
+its cloud backend; without it koto looks for the dispatcher in the session's
+own workspace. The prefix is the value `KOTO_DISPATCHER_PREFIX` has in the
+shells of the dispatcher's own session, where koto's start hook sets it. The
+local backend keeps no prefixes, so leave the flag out there.
+
 ### The koto wake watcher
 
 Every session niwa launches tells koto that niwa's wake pass is the one
