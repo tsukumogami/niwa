@@ -118,6 +118,36 @@ func TestBindRootRefusesAnAgentWithATerminal(t *testing.T) {
 	}
 }
 
+// TestBindRootRefusesACallerItCantPlace: a caller niwa can't place as a
+// person, because an ancestor couldn't be read, say, is refused before the
+// terminal check, even with a terminal on both streams, and nothing is
+// bound or cleared.
+func TestBindRootRefusesACallerItCantPlace(t *testing.T) {
+	for _, evidence := range []string{
+		"process 4211 couldn't be read (permission denied)",
+		"process 4211's environment couldn't be read",
+		callerplace.EvidenceNoTerminal,
+	} {
+		t.Run(evidence, func(t *testing.T) {
+			_, inst := bindRootInstance(t)
+			stubBindRootPlace(t, func(string) attribution.Attribution {
+				return attribution.Attribution{Kind: attribution.Unknown, Evidence: evidence}
+			})
+			stubBindRootTerminals(t, true, true)
+			for _, args := range [][]string{{"--session", machineTestSession}, {"--clear"}} {
+				out, err := runBindRoot(t, machineTestSession+"\n", args...)
+				if err == nil || !strings.Contains(err.Error(), "can't place") || !strings.Contains(err.Error(), evidence) {
+					t.Errorf("%v: err = %v, want the can't-place refusal naming %q\n%s", args, err, evidence, out)
+				}
+				if strings.Contains(out, "Type the session id") {
+					t.Errorf("%v: prompted a caller niwa can't place:\n%s", args, out)
+				}
+			}
+			wantNoBinding(t, inst)
+		})
+	}
+}
+
 func wantNoBinding(t *testing.T, dirs ...string) {
 	t.Helper()
 	for _, d := range dirs {
