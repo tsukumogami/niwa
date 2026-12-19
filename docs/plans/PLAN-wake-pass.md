@@ -299,7 +299,93 @@ the next `niwa reap` removes the instance, and the session's file under
 
 ### Step 5: a met checks item wakes the session once the pull request's checks finish
 
-The pass reads `checks` items through `PullChecks`, falling back to Actions runs and the commit status on a 403, and wakes on a finished check run.
+**Goal**: A stopped dispatched worker that waits on a pull request's checks
+gets its one turn once those checks have finished, with no `Monitor` or
+listener left running. koto reads every `checks` item as `unknown`, since it
+can't see CI, so the wake pass decides those items itself from GitHub. It
+reads only pull requests in the workspace's own repositories. A read it can't
+finish leaves the item unknown, and an unknown item never wakes anything.
+
+**Acceptance Criteria**:
+
+- [ ] `wake.ReadWaits` reads each item's `ref` and `checks`, as koto's `wait
+  show` v1 document gives them (`{"kind":"checks","ref":"<url>","checks":
+  ["build"],"met":"unknown"}`), into new `Item.Ref` and `Item.Checks`
+  fields. A `checks` item still reads as not met there. The read rules from
+  step 1 are unchanged, and the removal keep from step 4 still never calls
+  the forge.
+- [ ] For a wait in effect, the wake pass evaluates each `checks` item before
+  it asks whether any item is met. An item it finds finished counts as met,
+  so a wait whose only met item is a finished `checks` item is woken through
+  the same path as a met `time` item: the same record, the same one turn per
+  wait id, and the same log lines.
+- [ ] The `ref` must parse strictly as `https://github.com/<owner>/<repo>/pull/<n>`:
+  no query, no fragment, no further path, a positive number, and an owner and
+  repository that pass the coordinate checks niwa's other forge reads use. The
+  repository must also be in the session's workspace, by the same rule `niwa
+  watch` uses (`workspaceScope`): a source's listed repositories, every
+  repository of a source that lists none, and the URL of a per-repo
+  override. A bare commit, any other host or URL shape, a repository outside
+  the workspace, and a workspace configuration that can't be read all leave
+  the item unknown, with no forge call made for it.
+- [ ] A new `github.PullChecks(ctx, owner, repo, number, names)` reads the
+  pull request's state and head SHA. A merged or closed pull request has
+  finished, whatever its checks. For an open one, it reads the check runs at
+  the head with `filter=latest` and the combined commit status at the head.
+  A named check is complete when a check run of that name has completed,
+  whatever its conclusion, or the combined status has a context of that name
+  whose state isn't `pending`. Names match exactly. The item is finished when
+  every name it lists is complete. A name no source lists is unknown, and so
+  is the item.
+- [ ] When the check-runs read answers 403 with "Resource not accessible",
+  `PullChecks` falls back to the Actions runs at the head
+  (`actions/runs?head_sha=`), each run's jobs with `filter=latest`, and the
+  combined status. A job matches a check by its name. A named check that only
+  an in-progress run could still list is not complete. Any other 403 (a rate
+  limit among them), a 404, a 5xx, a timeout, a response over the size cap,
+  or one that doesn't parse leaves the item unknown for this pass. A list is
+  read at most 10 pages of 100.
+- [ ] The token is the one `resolveGitHubToken` gives, resolved at most once
+  per pass and only when a `checks` item passes the checks above. With no
+  token, every `checks` item is unknown. Each forge request has its own
+  10-second timeout, all of them count against the pass's 60-second budget,
+  and one pull request's answer is kept for the rest of the pass, so two
+  sessions waiting on the same pull request cost one read.
+- [ ] The turn names a finished `checks` item as `checks <owner>/<repo>#<n>`,
+  built from the validated coordinates only. No check name and no other text
+  from the item reaches the turn.
+- [ ] An unknown item adds no line to the pass's output and no log entry, and
+  it never makes the waits read can't tell. The guide says that a host with
+  no token, or a pull request outside the workspace, leaves `checks` waits
+  unwoken.
+- [ ] Unit tests in `internal/github` use an `httptest` server and cover:
+  an open pull request with every named check complete; one still running;
+  a check named by the combined status only; a merged and a closed pull
+  request; the 403 fallback, with a job finished and one in an in-progress
+  run; a rate-limit 403 and a 5xx leaving it unknown; a name no source lists;
+  and pagination. Unit tests in `internal/cli` cover the strict `ref` parse,
+  the workspace scope refusal with no request made, the per-pass cache, no
+  token, and a wake from a finished `checks` item, all against a fake server
+  through `NIWA_GITHUB_API_URL`. Unit tests in `internal/wake` cover reading
+  `ref` and `checks` and the turn label. Every test sets `GH_TOKEN` to a
+  fixed fake value, so none reads the real token or reaches GitHub.
+
+**Check**: Run the new `@critical` scenario in
+`test/functional/features/wake-pass.feature` with `make
+test-functional-critical`. A stopped dispatched worker's stand-in `waits`
+command reports a wait with one `checks` item for a pull request in a
+repository the workspace declares. The fake GitHub server answers the
+check-runs read with 403 "Resource not accessible" and lists the named job
+in a run still in progress, and one `niwa wake run` sends no turn. Once the
+fake reports the job and its run completed, the next `niwa wake run` sends
+exactly one turn, which names `checks <owner>/<repo>#<n>`, and the session's
+wake record reads `delivered`.
+
+**Dependencies**: Step 1
+
+**Files**: `internal/wake/waits.go`, `internal/wake/turn.go`,
+`internal/github/checks.go`, `internal/cli/wake.go`,
+`docs/guides/session-watcher.md`, `test/functional/features/wake-pass.feature`
 
 ### Step 6: the pass wakes once per wait record and respects the limits
 
