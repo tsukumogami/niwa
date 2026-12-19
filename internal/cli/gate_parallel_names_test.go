@@ -32,9 +32,9 @@ func wantGateWrite(t *testing.T, inst string, lines ...string) {
 	}
 }
 
-// TestGateParallelColumnNames: under --header or a column option a replace
-// string may be any column name, spaces included, so a command made of one
-// is known only at run time.
+// TestGateParallelColumnNames: under --header a replace string may be any
+// column name, spaces included, so a command made of one is known only at
+// run time.
 func TestGateParallelColumnNames(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
@@ -42,9 +42,7 @@ func TestGateParallelColumnNames(t *testing.T) {
 		`parallel --header : -q bash -c '{a b}' ::: 'a b' 'gh repo delete o/r'`,
 		`parallel --header : -q bash -c '{a b}' :::: list.csv`,
 		`parallel --header : -C , -q bash -c '{a b}' :::: list.csv`,
-		`parallel -C , -q bash -c '{a b}' :::: list.csv`,
-		`parallel --colsep , -q bash -c '{name}' :::: list.csv`,
-		`parallel --csv -q bash -c '{a b}' :::: list.csv`,
+		`parallel --header : --csv -q bash -c '{a b}' :::: list.csv`,
 		`parallel --header : 'bash -c {a b}' :::: list.csv`,
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
@@ -106,20 +104,19 @@ func TestGateParallelOpaqueForms(t *testing.T) {
 			"parallel " + q + `--plus cp x '{%jq:".niwa/workspace.toml"%}' ::: a`,
 			"parallel " + q + "--plus cp x '{%jq:.a%}' ::: a",
 			"parallel " + q + "--header : cp x '.niwa/{a b}' :::: list.csv",
-			"parallel " + q + "-C , cp x '.niwa/{a b}' :::: list.csv",
 		} {
 			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
 		}
 	}
 }
 
-// TestGateParallelOpaqueColumnForms: a jq string is as opaque beside the
-// column options as under --plus, with a column's name inside it or not.
+// TestGateParallelOpaqueColumnForms: a jq string is as opaque under --header
+// as under --plus, with a column's name inside it or not.
 func TestGateParallelOpaqueColumnForms(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	for _, q := range []string{"", "-q "} {
-		for _, opt := range []string{"--header :", "-C ,", "--csv"} {
+		for _, opt := range []string{"--header :", "--header : -C ,", "--header : --csv"} {
 			for _, in := range []string{"", " :::: list.csv", " ::: a"} {
 				c := "parallel " + q + opt + " cp x '.niwa/{%jq:{a}%}'" + in
 				wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
@@ -224,8 +221,8 @@ func TestGateParallelUnsettledForms(t *testing.T) {
 		// A --plus string with an input's number, without --plus.
 		"{2..}", "{2...}", "{1/..}", "{1+/}", "{-1+.}", "{2%.gz}", "{2%%.gz}", "{2#a}", "{2##a}",
 		"{2/a/b}", "{2//a/b}", "{2^a}", "{2^^a}", "{2:-x}", "{2:3}", "{2:0:3}",
-		// A format that can cut its input short, or add text of its own.
-		"{:%.5s}", "{:gh %s}", "{:gh repo delete o/r}", "{1:x%s}", "{:%s%s}", "{:%c}", "{:-%s}",
+		// A format that holds text of its own, or more than one directive.
+		"{:gh %s}", "{:gh repo delete o/r}", "{1:x%s}", "{:%s%s}", "{:-%s}",
 		"{#:x}", "{/:x}",
 	} {
 		for _, line := range []string{
@@ -244,7 +241,7 @@ func TestGateParallelUnsettledForms(t *testing.T) {
 		"parallel -q -I '{x}' bash -c '{2x}' ::: a",
 		"parallel -q -I X bash -c '{:%s}' ::: a",
 		"parallel -q --er X bash -c '{.:%s}' ::: a",
-		"parallel --header : cp x 'out/{name:%.5s}' :::: list",
+		"parallel --header : cp x 'out/{name:a%s}' :::: list",
 	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
 	}
@@ -338,7 +335,11 @@ func TestGateParallelOptionStrings(t *testing.T) {
 	for _, o := range []string{"-I", "--er", "--bnr", "--bner", "--dnr", "--seqreplace", "--slotreplace"} {
 		for _, rep := range []string{"{1x}", "{x:%s}", "{-1x:%9s}"} {
 			c := "parallel " + o + " '{x}' -q bash -c '" + rep + "' ::: 'gh repo delete o/r'"
-			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "repo-delete")
+			doc := bash(t, inst, showSessionA, c, "bypassPermissions")
+			wantVerdict(t, c, doc, gate.VerdictDeny)
+			if !slices.Contains(doc.Operations, "repo-delete") {
+				t.Errorf("%s: operations %v lack repo-delete", c, doc.Operations)
+			}
 			c = "parallel " + o + " '{x}' -q bash -c '" + rep + "' :::: list"
 			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
 			for _, q := range []string{"", "-q "} {
@@ -383,7 +384,7 @@ func TestGateParallelHeaderNames(t *testing.T) {
 			"parallel "+q+"--header : cp x '{b c}' ::: a 1 ::: 'b c' .niwa/workspace.toml",
 			"parallel "+q+"--header : cp x '.niwa/{f/}' ::: f a/workspace.toml",
 			// Without a name it is the text it looks like.
-			"parallel "+q+"--header : cp x '.niwa/{g}' ::: f a",
+			"parallel "+q+"--header : rm '.niwa/{g}' ::: f a",
 		)
 	}
 	for _, c := range []string{

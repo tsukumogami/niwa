@@ -431,16 +431,21 @@ quoted input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running
 `gh pr merge`, and a word it can't read there makes the line unresolved. The
 replace strings are parallel's own (`{}`, `{.}`, `{/}`, `{//}`, `{/.}`, the
 same with an input's number, `{#}` and `{%}`), the ones `-I` and the other
-replace-string options name, the ones `--plus` adds, and, with `--header` or
-an option that splits inputs into columns (`-C`, `--colsep`, `--csv`), any
-name in braces; other braces (`"${OUT}/"`, `awk '{print}'`) are the
-command's own. parallel's own strings can also carry a printf format
-(`{:%6s}`, `{#:%04d}`), and one that writes out the whole value is read as
-the string it formats. A format that cuts the value or adds text
-(`{:%.5s}`, `{:x%s}`), and a `--plus` string with an input's number when
-`--plus` isn't given (`{2..}`), make the line unresolved, since the gate
-can't tell what parallel puts there; the shell's ranges and lists
-(`{1..10}`, `{2,3}`) don't. The gate parses
+replace-string options name, the ones `--plus` adds, and, with `--header`,
+the columns' names. With `--header :` and only literal `:::` inputs those
+are the names the line gives; otherwise any name in braces may be one. The
+options that split inputs into columns (`-C`, `--colsep`, `--csv`) add
+numbers, not names. Any of these strings can carry a printf format, and one
+an option sets can have an input's number too when it starts with `{`
+(`-I '{x}'` gives `{1x}` and `{x:%s}`). A format that is one directive is
+read as the string it formats, cut where a precision cuts it (`{:%.5s}`),
+and a job's number is worked out (`{#:%04d}` is 0001). Two kinds make the
+line unresolved: a format holding any other text (`{:x%s}`), and a `--plus`
+string with an input's number when `--plus` isn't given (`{2..}`), which
+parallel's manual doesn't settle. Braces that are none of these are the
+command's own: `awk '{print}'`, the shell's ranges and lists (`{1..10}`,
+`{2,3}`), and, after a `$`, a name the line doesn't give a column
+(`"${OUT}/"`, `${1:-x}`). The gate parses
 the text to see where each replace string stands. One anywhere but in an
 unquoted word is unresolved: inside quotes (`parallel "echo '{}'" ::: a`,
 `parallel echo "'" {} "'" ::: a`), after a backslash, in backquotes, a
@@ -453,10 +458,12 @@ With or without `-q`, the command is also read with the literal `:::` inputs
 in the replace strings' places (or at the end), so `parallel -q cp x {1} :::
 <path>` writes `<path>` as `cp x <path>` does, and `cp x <dir>/{}` writes the
 file the input names there. A replace string whose value the gate doesn't
-work out (a column's name, most of `--plus`'s) is read with each input as
-given; a `{%jq:...%}` string, or a name that isn't a plain word (`{a b}`),
-makes the line unresolved. `{#}` and `{%}` are read as 1, the first job's
-number and slot. A number past the last source is filled with nothing. With `-n2`, `-N2` and the other options that give a job several
+work out (a column's name, most of `--plus`'s, a numbered or formatted one
+an option set) is read with each input as given; a `{%jq:...%}` string, or,
+where the gate can't read the names, one that isn't a plain word (`{a b}`),
+makes the line unresolved. A brace list with a replace string in it still
+has its other words read (`rm <dir>/{a,{}}` removes `<dir>/a`). `{#}` and `{%}` are read as the first job's
+number and slot, 1. A number past the last source is filled with nothing. With `-n2`, `-N2` and the other options that give a job several
 inputs, each input is also read alone, so `parallel -n2 cp ::: <protected>
 out`, a copy from a protected file, is refused as a write to it: write the
 copies out, or name the target directory with `cp -t`. The gate reads up to
