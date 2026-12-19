@@ -256,6 +256,22 @@ var gateWriteFormsDenied = []string{
 	`install -g -tbuild a .niwa`,
 	`ln -sS -tbuild a .niwa`,
 	`mv -fS -tbuild a .niwa`,
+	// After an operand, a BSD command has stopped reading options, so the
+	// last word is the destination though GNU reads it as an option's value.
+	`cp a --sparse .niwa`,
+	`cp a --no-preserve .niwa`,
+	`install a --strip-program .niwa`,
+	`find build | parallel cp {} --sparse .niwa`,
+	`cp a --suffix .niwa`,
+	`install a --mode .niwa`,
+	`cp a -S .niwa`,
+	`cp a -rS .niwa`,
+	`cp a --suf .niwa`,
+	`install a -m .niwa`,
+	`install a -B .niwa`,
+	`mv a --suffix .niwa`,
+	`ln a -S .niwa`,
+	`cp a -t build --suffix .niwa`,
 	// A copy of the match survives an assignment that may not run, runs
 	// elsewhere, or has no known value.
 	`find .niwa | while read f; do g=$f; [ -L "$g" ] && g=$(readlink "$g"); rm "$g"; done`,
@@ -330,6 +346,9 @@ var gateWriteFormsAllowed = []string{
 	// which -l counts as written.
 	`cp -l --no-preserve .niwa/x a build`,
 	`cp -l --sparse .niwa/x a build`,
+	`cp .niwa/x build --suffix .bak`,
+	`cp a build --sparse always`,
+	`cp --suffix .niwa a build`,
 	// The t belongs to -S's value.
 	`cp -St.niwa a b`,
 	`touch -t 202601010000 notes.txt`,
