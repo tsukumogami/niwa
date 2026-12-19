@@ -859,6 +859,16 @@ until the owner has run the probe and its results are in the guide.
   other live waiting session is refused as today and holds nothing. The
   guide's paragraph on a live session says which live session the wake now
   stops, and on what host.
+- [ ] `niwa wake status` prints a release line for both new holds, since a
+  person may be looking at a dialog that was already answered. For
+  `not-armed`, the line says the need is settled, that the dialog can be
+  answered or dismissed by hand, and that `niwa observe arm` lets the pass
+  clear it. For `own-task`, it names the task that keeps the hold and says
+  the hold is released when that task ends. A unit test pins both lines, and
+  the guide's status sentence list gains them.
+- [ ] The change that lets `retaskCore` accept a live waiting session for
+  kind `wake` lands in its own commit, apart from the wake's conditions and
+  the probe, so it can be reviewed on its own.
 - [ ] The dialog-clear probe, `TestDialogClearOnArmedHost` in
   `internal/cli/dialogclear_live_test.go`, under the `live` build tag beside
   the lifetime probe. It refuses, starting nothing, unless
