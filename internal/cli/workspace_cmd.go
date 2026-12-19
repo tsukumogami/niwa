@@ -500,9 +500,19 @@ func refuseNotARoot(folder, abs string) error {
 // snapshot lock, this refuses mid-refresh instead, so nothing is renamed or
 // locked. workspace.ClassifyCwd isn't used because it calls config.Discover.
 //
-// A stat that fails counts as nothing there, as it does in Discover.
+// A stat that fails counts as nothing there, as it does in Discover. Inside
+// an instance it passes over every directory within it, as Discover does, so
+// a repository checkout there never counts as the workspace root.
 func enclosingWorkspaceRoot(dir string) (string, error) {
+	if err := config.LinkedInstanceError(dir); err != nil {
+		return "", err
+	}
+	instance := config.EnclosingInstance(dir)
 	for {
+		if instance != "" && (dir == instance || strings.HasPrefix(dir, instance+string(filepath.Separator))) {
+			dir = filepath.Dir(dir)
+			continue
+		}
 		if present, _ := probeConfigFile(filepath.Join(dir, config.ConfigDir, config.ConfigFile)); present {
 			return dir, nil
 		}

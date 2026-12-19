@@ -16,6 +16,7 @@ import (
 
 	"github.com/tsukumogami/niwa/internal/agentplan"
 	"github.com/tsukumogami/niwa/internal/claudetrust"
+	"github.com/tsukumogami/niwa/internal/config"
 )
 
 const (
@@ -650,10 +651,20 @@ func IsWorkspaceRoot(dir string) bool {
 // DiscoverInstance walks up from startPath to find the nearest directory
 // containing .niwa/instance.json. It returns the directory containing the
 // instance state, or an error if none is found.
+//
+// Inside an instance directly under a workspace root, that instance is the
+// answer: an instance marker a repository checkout within it carries never
+// shadows it (see config.EnclosingInstance).
 func DiscoverInstance(startPath string) (string, error) {
 	absPath, err := filepath.Abs(startPath)
 	if err != nil {
 		return "", fmt.Errorf("resolving path: %w", err)
+	}
+	if err := config.LinkedInstanceError(absPath); err != nil {
+		return "", err
+	}
+	if inst := config.EnclosingInstance(absPath); inst != "" {
+		return inst, nil
 	}
 
 	dir := absPath
