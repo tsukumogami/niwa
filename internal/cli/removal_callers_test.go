@@ -38,7 +38,7 @@ var removalCallers = map[string]removalCaller{
 	"watch.go:discardDecidedDraft": {true,
 		"niwa watch's discard of a draft its decider discarded asks with step watch-discard; a kept draft keeps its instance and its record"},
 	"watch_discard.go:discardWhy": {true,
-		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or calls teardownStagedRecord; a review or document session kept before removeSession keeps its session, instance and record; a document session kept after it (a recorded or unreadable decision) keeps its instance, record and koto store, its session already stopped and removed"},
+		"niwa watch discard asks with step watch-discard after the instance lock and before it stops or removes the session or calls teardownStagedRecord; the removal rule is asked after the gate and before removeSession too; a review or document session kept before removeSession keeps its session, instance and record; a document session kept after it (a recorded or unreadable decision) keeps its instance, record and koto store, its session already stopped and removed"},
 	"destroy.go:runDestroyInstance": {true,
 		"niwa destroy asks through destroyPreflight with step destroy before any prompt; --force overrides a refusal and names it"},
 	"destroy.go:runDestroyWorkspace": {true,

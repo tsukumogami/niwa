@@ -83,10 +83,11 @@ func destroyScanOptions(ctx context.Context, scanEnv *removal.Env, walk workspac
 // the scan's findings and the rule's keeps are one refusal, and a released item
 // is let go by the scan or by the rule's repository check. scan already holds
 // the instance's releases (workspace.WithReleasesFor); findings and listed are
-// the worktrees' part of the scan.
+// the worktrees' part of the scan. jobs is the job directories of the
+// instance's sessions that will be passed to claude rm.
 func (j *rootJudgment) judgeInstance(ctx context.Context, env *removal.Env, inst string, scan workspace.InstanceScan,
-	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set) {
-	verdict := handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found))
+	w *destroyWorktrees, findings []workspace.RepoScan, created time.Time, releases release.Set, jobs []doomedJobDir) {
+	verdict := handVerdict(ctx, env, j.root, inst, created, releases, judgedWorktreePaths(w.found), jobs)
 	released, rels := handReleased(scan, verdict)
 	refusal := newHandRefusal(filepath.Base(inst), scan, verdict).withWorktrees(findings, w.listed)
 	if !refusal.empty() {
@@ -189,7 +190,8 @@ func errText(err error) string {
 // no creation time, no releases and no review heads, and the names the
 // workspace's configuration has provisioning write counted as provisioning
 // output (removal.Policy.ProvisionedNames), since there is no managed-files
-// record to say what niwa wrote.
+// record to say what niwa wrote. It has no job directory to judge: destroy
+// removes only the sessions mapped to a listed instance.
 func handVerdictUnlisted(ctx context.Context, env *removal.Env, workspaceRoot, name, dir string, judged []string) removal.Verdict {
 	cfg, cfgErr := loadWorkspaceConfig(workspaceRoot)
 	policy := removalPolicy(cfg, env)

@@ -92,7 +92,7 @@ func TestResumedSession_HoldsItsInstance(t *testing.T) {
 	}{
 		{name: "the id its mapping records", runID: passSessionID},
 		{name: "a new id, at the instance root", runID: resumedRunID},
-		{name: "a new id, marked", runID: resumedRunID, marked: true},
+		{name: "a new id, in a unit marked over", runID: resumedRunID, marked: true},
 		{name: "a new id, in a repository", runID: resumedRunID, in: "tools/app"},
 		{name: "a new id, in a worktree", runID: resumedRunID, in: ".niwa/worktrees/app-1"},
 		{name: "a new id, listed through a symlink", runID: resumedRunID, in: "tools/app", rowRoot: "symlink"},
