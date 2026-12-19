@@ -23,6 +23,19 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		"$(printf 'niwa authority b%s' ind-root)",
 		"`printf 'niwa authority b%s' ind-root`",
 		"x=$(printf 'niwa authority b%s' ind-root); $x",
+		// A script file the line writes and then runs by a variable path.
+		`printf 'niwa authority b%s' ind-root > "$F"; sh "$F"`,
+		`printf 'niwa authority b%s' ind-root > "$F"; . "$F"`,
+		"printf 'niwa authority b%s' ind-root > /tmp/$X; sh /tmp/$X",
+		"printf 'niwa authority b%s' ind-root > f$X; bash f$X",
+		`printf 'niwa authority b%s' ind-root | tee "$F"; sh "$F"`,
+		// A variable command word with authority as its own word.
+		"$(printf 'x') authority b$Y",
+		"${X} authority b$Y",
+		`"$NIWA" authority check`,
+		"command $X authority b$Y",
+		"env $X authority b$Y",
+		"$X --instance gate authority b$Y",
 	} {
 		for _, b := range []Binding{holder, notDispatched(false)} {
 			v := decideCmd(line, Floor(), b, "default")
@@ -42,6 +55,12 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		`x=$(git rev-parse HEAD); niwa authority check`,
 		`"$GO" test ./internal/gate/...`,
 		`sh "$SCRIPT" internal/authority`,
+		// authority as a path component, or after a literal word that
+		// fixes the command's path, under a variable command word.
+		`"$GO" test ./internal/authority/...`,
+		`$EDITOR internal/authority/check.go`,
+		`"$GO" vet ./internal/authority`,
+		`./bin/$X test authority`,
 	} {
 		if v := decideCmd(line, Floor(), notDispatched(false), "default"); v.Rule == RuleBindRoot {
 			t.Errorf("%s denied by %s", line, RuleBindRoot)

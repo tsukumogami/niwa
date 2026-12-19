@@ -291,6 +291,24 @@ func TestGatePolicyFailureMachineConfigUnparsed(t *testing.T) {
 			t.Errorf("dangling symlink directory: git log doc = %+v, want deny with failure policy", doc)
 		}
 	})
+	// And for one at a directory above it (~/.config, say).
+	t.Run("dangling symlink ancestor", func(t *testing.T) {
+		inst, cfg := policyFailureWorkspace(t, gateBadOperation, "")
+		up := filepath.Dir(filepath.Dir(cfg))
+		if err := os.MkdirAll(filepath.Dir(up), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(up); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(t.TempDir(), "gone"), up); err != nil {
+			t.Fatal(err)
+		}
+		doc := bash(t, inst, showSessionA, "git log", "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+			t.Errorf("dangling symlink ancestor %s: git log doc = %+v, want deny with failure policy", up, doc)
+		}
+	})
 }
 
 // TestGatePolicyFailureKeyOutsideReservedPrefixes pins the key's name: an
