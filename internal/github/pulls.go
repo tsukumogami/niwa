@@ -474,7 +474,7 @@ type PullByHead struct {
 // whole, so a branch name holding "&" or "#" is one value of the head
 // parameter and can't add or end one.
 func (c *APIClient) ListPullsByHead(ctx context.Context, repoOwner, repo, headOwner, branch string) ([]PullByHead, error) {
-	if !validAccountName(repoOwner) || !validAccountName(repo) || !validAccountName(headOwner) || !validHeadBranch(branch) {
+	if !ValidAccountName(repoOwner) || !ValidAccountName(repo) || !ValidAccountName(headOwner) || !validHeadBranch(branch) {
 		return nil, fmt.Errorf("ListPullsByHead: invalid coordinates %q/%q head %q:%q", repoOwner, repo, headOwner, branch)
 	}
 	var all []PullByHead
@@ -526,9 +526,9 @@ func (c *APIClient) ListPullsByHead(ctx context.Context, repoOwner, repo, headOw
 	}
 }
 
-// validAccountName reports whether s can be a GitHub owner or repository
+// ValidAccountName reports whether s can be a GitHub owner or repository
 // name: letters, digits, ".", "_" and "-", and not "." or "..".
-func validAccountName(s string) bool {
+func ValidAccountName(s string) bool {
 	if s == "" || s == "." || s == ".." {
 		return false
 	}
