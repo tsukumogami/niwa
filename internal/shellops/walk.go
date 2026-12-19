@@ -2789,7 +2789,13 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 			if a.s == "" && !c.zsh {
 				continue // bash drops an empty word; zsh keeps it
 			}
-			out = append(out, finishArg(a.s, a.active, info, c.zsh))
+			own := info
+			if !c.tripped && !strings.Contains(a.s, NonLiteral) {
+				// What isn't known is in another alternative: in
+				// {a,"$x"} the shell still makes the word a.
+				own.literal = true
+			}
+			out = append(out, finishArg(a.s, a.active, own, c.zsh))
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
