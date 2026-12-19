@@ -1107,7 +1107,11 @@ What each placement may do:
   all when `HOME` or `XDG_CONFIG_HOME` names a directory other than that home
   or its `.config`, since the caller sets both for its own command. Each use
   is recorded in the account home's `.niwa/unattended.log` with the command
-  and the target, the instance or the workspace root.
+  and the target, the instance or the workspace root. `niwa reset` removes
+  the instance before it makes it again, so it takes the same rule before
+  its lock and its uncommitted check, and `--force` doesn't reach it: an
+  agent resets only an instance whose every session is in its subtree, and
+  a scheduled job resets only when the key lists `reset`.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
   and a Codex worker after a resume, and, outside the commands that place

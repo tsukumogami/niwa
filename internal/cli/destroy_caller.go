@@ -87,26 +87,43 @@ func destroyInstanceSessions(root, instanceDir string) ([]destroySession, error)
 // check runs before the instance's lock, the pre-removal checks and the
 // scan, and --force doesn't reach it.
 func destroyCallerRefusal(root, instanceDir string, place attribution.Attribution) error {
+	return instanceCallerRefusal(verbDestroy, root, instanceDir, place)
+}
+
+// instanceVerb is a command that removes an instance, as its caller
+// refusals word it: niwa <cmd> <name>, "<cmd>s nothing", "nothing was
+// <past>".
+type instanceVerb struct{ cmd, past string }
+
+var (
+	verbDestroy = instanceVerb{cmd: "destroy", past: "destroyed"}
+	verbReset   = instanceVerb{cmd: "reset", past: "reset"}
+)
+
+// instanceCallerRefusal is destroyCallerRefusal for any command that removes
+// an instance, destroy and reset among them: the same rules, worded for v.
+func instanceCallerRefusal(v instanceVerb, root, instanceDir string, place attribution.Attribution) error {
 	name := filepath.Base(instanceDir)
-	run := "destroy " + name
+	run := v.cmd + " " + name
+	undone := "nothing was " + v.past
 	switch {
 	case place.IsPerson():
 		return nil
 	case place.Kind == attribution.Unknown:
-		return destroyRefuse(clidoc.ReasonCallerUnplaced, "cannot destroy %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it destroys nothing; %s%s; %s", name, place.Evidence, personRuns(run), unattendedAdds(place), destroyUndone)
+		return destroyRefuse(clidoc.ReasonCallerUnplaced, "cannot %s %s: niwa can't place this caller as a person at a terminal or as a dispatched session (%s), so it %ss nothing; %s%s; %s", v.cmd, name, place.Evidence, v.cmd, personRuns(run), unattendedAdds(place, v.cmd), undone)
 	case !place.Identified():
-		return destroyRefuse(clidoc.ReasonUnboundSession, "cannot destroy %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; %s", name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns(run), destroyUndone)
+		return destroyRefuse(clidoc.ReasonUnboundSession, "cannot %s %s: this runs in an agent session niwa can't place (%s): it carries no caller key, and niwa can't match its Claude Code session to a record niwa dispatch wrote (%s); %s, so %s; %s", v.cmd, name, place.Evidence, unplacedAgentRoute, unplacedAgentRefusedEverywhere, personRuns(run), undone)
 	}
 	sessions, err := destroyInstanceSessions(root, instanceDir)
 	if err != nil {
-		return destroyRefuse(retaskStateUnknown, "cannot destroy %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions the instance holds (%v); %s", name, err, destroyUndone)
+		return destroyRefuse(retaskStateUnknown, "cannot %s %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions the instance holds (%v); %s", v.cmd, name, err, undone)
 	}
 	if len(sessions) == 0 {
-		return destroyRefuse(clidoc.ReasonNotDispatched, "cannot destroy %s: no session mapping or lineage entry records the instance, so nothing places it in the dispatch subtree of session %s, which runs this; %s; %s", name, place.Session, personRuns(run), destroyUndone)
+		return destroyRefuse(clidoc.ReasonNotDispatched, "cannot %s %s: no session mapping or lineage entry records the instance, so nothing places it in the dispatch subtree of session %s, which runs this; %s; %s", v.cmd, name, place.Session, personRuns(run), undone)
 	}
 	links, err := callerplace.ReadLinks(root)
 	if err != nil {
-		return destroyRefuse(retaskStateUnknown, "cannot destroy %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions %s dispatched (%v); %s", name, place.Session, err, destroyUndone)
+		return destroyRefuse(retaskStateUnknown, "cannot %s %s: the session mappings or lineage entries can't be read, so niwa can't tell which sessions %s dispatched (%v); %s", v.cmd, name, place.Session, err, undone)
 	}
 	subtree := links.Subtree(place.Session)
 	dispatches := links.SubtreeDispatches(place.Session)
@@ -125,7 +142,7 @@ func destroyCallerRefusal(root, instanceDir string, place attribution.Attributio
 		if !s.mapped {
 			route = destroyEndedRoute(links, s.dispatch, run)
 		}
-		return destroyRefuse(clidoc.ReasonSessionContext, "cannot destroy %s: its %s isn't in the dispatch subtree of session %s, which runs this; %s; %s", name, label, place.Session, route, destroyUndone)
+		return destroyRefuse(clidoc.ReasonSessionContext, "cannot %s %s: its %s isn't in the dispatch subtree of session %s, which runs this; %s; %s", v.cmd, name, label, place.Session, route, undone)
 	}
 	return nil
 }
@@ -154,15 +171,15 @@ func destroyWorkspaceRefusal(root, run string, place attribution.Attribution) er
 	case !place.Identified():
 		reason = clidoc.ReasonUnboundSession
 	}
-	return destroyRefuse(reason, "cannot destroy the workspace at %s: only a person destroys a whole workspace, and niwa doesn't place this caller as one (%s); %s%s; %s", root, place.Evidence, personRuns(run), unattendedAdds(place), destroyUndone)
+	return destroyRefuse(reason, "cannot destroy the workspace at %s: only a person destroys a whole workspace, and niwa doesn't place this caller as one (%s); %s%s; %s", root, place.Evidence, personRuns(run), unattendedAdds(place, "destroy"), destroyUndone)
 }
 
-// unattendedAdds is the route a refusal adds for a caller whose only mark is
-// that it has no controlling terminal, the one placement the machine key
-// lets through, and "" for any other caller.
-func unattendedAdds(place attribution.Attribution) string {
+// unattendedAdds is the route a refusal of command adds for a caller whose
+// only mark is that it has no controlling terminal, the one placement the
+// machine key lets through, and "" for any other caller.
+func unattendedAdds(place attribution.Attribution, command string) string {
 	if place.Kind == attribution.Unknown && place.Evidence == callerplace.EvidenceNoTerminal {
-		return "; " + unattendedRoute
+		return "; " + unattendedRoute(command)
 	}
 	return ""
 }
