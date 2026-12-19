@@ -1730,7 +1730,11 @@ is held `not-armed`, and `niwa wake status` says the need is settled, that
 the dialog can be answered or dismissed by hand, and that `niwa observe arm`
 lets the pass clear it. Retask's core refuses to stop a live waiting session
 for the wake on a host not armed whatever the pass decided, and never stops
-a live idle or busy one for it.
+a live idle or busy one for it. It also reads the session's open calls from
+the transcript itself, as the observer does, and refuses unless every one is
+an `AskUserQuestion`: a permission prompt or a plan approval is refused
+`running`, and a transcript it can't read `cant-tell`. The need tags, the
+met items and the needs read stay the pass's to check.
 
 Whether a stop closes the open call without the question being asked again
 is Claude Code behaviour nothing documents. The clearing ships only behind a

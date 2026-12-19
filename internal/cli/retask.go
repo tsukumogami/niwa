@@ -357,6 +357,27 @@ var wakeStopArmed = func() bool {
 	return err == nil
 }
 
+// wakeStopDialogRefusal is retaskCore's own check of the dialog a wake would
+// clear, read fresh from the transcript at path: nil when every open call is
+// an AskUserQuestion, and otherwise the refusal. A transcript that can't be
+// read is cant-tell; no open call, or any other open call (a permission
+// prompt's tool call, ExitPlanMode), is running.
+func wakeStopDialogRefusal(path string) *retaskHookRefusal {
+	calls, err := readPendingCallsFunc(path)
+	if err != nil {
+		return &retaskHookRefusal{Reason: wakeReasonCantTell, Detail: fmt.Sprintf("the session's open dialog can't be read from its transcript (%v), so the wake pass doesn't stop it", err)}
+	}
+	if len(calls) == 0 {
+		return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: "the session is waiting on a person with no open question dialog; the wake pass doesn't stop it"}
+	}
+	for _, call := range calls {
+		if call.Name != "AskUserQuestion" {
+			return &retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the session is waiting on a %s call, not a question dialog; the wake pass never clears a permission prompt or a plan approval", safeText(call.Name))}
+		}
+	}
+	return nil
+}
+
 // observeUnstickPrompt is the observer's whole task for the session it wakes,
 // set after retask's decline block. It is fixed: no session-written text
 // reaches a wake the observer sends.
@@ -971,14 +992,21 @@ func retaskCore(ctx context.Context, v workerView, c retaskCaller) (retaskResult
 		// to clear a dialog whose need was settled, and only on a host a
 		// person armed. A live idle session may have background work a stop
 		// would kill, and a busy one is mid-turn. Its PreStop decides which
-		// dialog may be cleared; this guard holds the state and the arm
-		// whatever a hook does.
+		// question dialog may be cleared (the need tags, the met items, the
+		// needs read); this guard holds the state, the arm and the kind of
+		// dialog whatever a hook does. A permission prompt or a plan approval
+		// is never cleared, so every open call the transcript shows must be
+		// an AskUserQuestion, read as the observer reads them, and a
+		// transcript that can't be read refuses.
 		if c.Kind == retaskCallerWake {
 			if snap.State != liveWaiting {
 				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonRunning, Detail: fmt.Sprintf("the wake pass doesn't stop a %s session", snap.State)})
 			}
 			if !wakeStopArmed() {
 				return r.hookFailed(&retaskHookRefusal{Reason: wakeReasonNotArmed, Detail: "the wake pass stops a session waiting on a person only on a host a person armed with niwa observe arm"})
+			}
+			if refusal := wakeStopDialogRefusal(r.transcript); refusal != nil {
+				return r.hookFailed(refusal)
 			}
 		}
 		row, ok := findSessionRow(rows, v.running())
