@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/tsukumogami/niwa/internal/shellops"
@@ -236,12 +237,26 @@ func bindRootSpliced(text string) bool {
 // (case folded) and a shell runs text the classifier couldn't read, such as
 // printf output with a format directive (printf 'niwa authority b%s'
 // ind-root | sh). That text could finish bind-root however the line splits
-// it, and no prefix check can see every split. A parallel line whose
-// options can't be read (a PARALLEL value the line sets, a profile, an
-// option parallel's specification lacks) counts the same, since those
-// options can make any word a replace string. The cost: a line that pipes
-// formatted text naming authority into a shell is denied too, and so is a
-// parallel line naming authority whose options can't be read.
+// it, and no prefix check can see every split. A shell's text built at run
+// time counts the same: a process substitution or a script file the line
+// writes (sh <(printf ...), printf ... > f; sh f), and text eval runs, so
+// they are denied here rather than falling to the unresolved rule, which
+// only asks a session no dispatch started. A command word a substitution or
+// a variable makes ($(printf ...), backticks, x=$(...); $x) counts too, when
+// authority is a whole word of it followed by a run-time word (see
+// authorityAsWord). A run that could only be a script counts only when
+// another command writes text naming authority to a file, a pipe or a
+// substitution (see authorityElsewhere). The cost: a line that runs such
+// text naming authority is denied too, and so is a line whose command word
+// is a variable and that has authority followed by a run-time word. A
+// split of the word authority itself, authority built from a run-time
+// word's text, and a command word split on an IFS the line sets aren't
+// seen here; they fall to the unresolved rule, with the bind command's own
+// placement check behind it. A parallel line whose options can't be read
+// (a PARALLEL value the line sets, a profile, an option parallel's
+// specification lacks) counts too, since those options can make any word a
+// replace string, so a parallel line naming authority whose options can't
+// be read is denied.
 func bindRootUnreadText(in Input) bool {
 	authority := false
 	for _, w := range bindRootTokens(in.Text) {
@@ -254,8 +269,79 @@ func bindRootUnreadText(in Input) bool {
 		return false
 	}
 	for _, op := range in.Operations {
-		if !op.Resolved() && (op.Reason == shellops.ReasonNonLiteralText || op.Reason == shellops.ReasonParallelOption) {
+		if op.Resolved() {
+			continue
+		}
+		// An operation that could only be a script run could be a named
+		// script; it counts only when another command of the line writes
+		// text naming authority, which could be the script file.
+		if len(op.CouldBe) == 1 && op.CouldBe[0] == shellops.Script && !authorityElsewhere(in.Commands, op.Argv) {
+			continue
+		}
+		switch op.Reason {
+		case shellops.ReasonNonLiteralText, shellops.ReasonRunTime, shellops.ReasonEvalSink, shellops.ReasonParallelOption:
 			return true
+		case shellops.ReasonNonLiteralWord:
+			if authorityAsWord(in.Commands, op.Argv) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// authorityElsewhere reports whether a command other than the one whose
+// words are own writes text naming authority (case folded) where the line
+// could run it: an echo, print or printf, or a cat or tee of a
+// here-document or here-string, whose output goes to a file, a pipe or a
+// substitution (shellops.Command.Emits). The text is read as written, so a
+// word that expands at run time still counts. authority as prose in any
+// other command (a commit message, a grep pattern) doesn't.
+func authorityElsewhere(cmds []shellops.Command, own []string) bool {
+	for _, c := range cmds {
+		if slices.Equal(c.Argv, own) {
+			continue
+		}
+		for _, t := range bindRootTokens(c.Emits) {
+			if strings.EqualFold(t, "authority") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// authorityAsWord is the reading for a command word a substitution or a
+// variable makes: authority counts only as a whole shell word, never as a
+// path component (go test ./internal/authority/...). It holds when that
+// command's own words have authority before a literal word fixes the path
+// (its first word, unless that word is a flag, or authority itself) and a
+// later word is a run-time word or holds the bind word, since only such a
+// word could make the subcommand bind-root ($X authority b$Z, but not
+// $EDITOR authority). It holds too when another command writes text
+// holding authority among its space-separated parts where the line could
+// read it, as printf 'niwa authority b%s' does for the $(printf ...) that
+// makes the command word (see authorityElsewhere).
+func authorityAsWord(cmds []shellops.Command, argv []string) bool {
+	for i := 1; i < len(argv); i++ {
+		w := argv[i]
+		if strings.EqualFold(w, "authority") {
+			for _, later := range argv[i+1:] {
+				if later == shellops.NonLiteral || strings.Contains(strings.ToLower(later), "bind") {
+					return true
+				}
+			}
+			break
+		}
+		if i == 1 && w != shellops.NonLiteral && !strings.HasPrefix(w, "-") {
+			break
+		}
+	}
+	for _, c := range cmds {
+		for _, part := range strings.Fields(c.Emits) {
+			if strings.EqualFold(strings.Trim(part, `"'`), "authority") {
+				return true
+			}
 		}
 	}
 	return false
