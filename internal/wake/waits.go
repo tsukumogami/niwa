@@ -32,13 +32,29 @@ const (
 
 // Item is one item of a wait in effect, as niwa reads it. Met is true only
 // when the read says the item came true: koto's own met for the kinds it
-// decides (time, need, session). Every other kind reads as not met here.
+// decides (time, need, session). Every other kind reads as not met here. A
+// checks item is decided by the wake pass, which reads the pull request on
+// the forge, never here: ReadWaits leaves it not met, so a reader that never
+// goes to the forge (the removal keep) never counts one as met.
 type Item struct {
 	Kind     string
 	At       string   // a time item's RFC 3339 time
 	Needs    []string // a need item's need identities
 	Sessions []string // a session item's session names
+	Ref      string   // a checks item's pull request URL, as printed
+	Checks   []string // a checks item's check names, as printed
 	Met      bool
+	// Pull is a checks item's pull request, set only by the wake pass once
+	// it has validated Ref; zero otherwise. The turn names a checks item
+	// from Pull alone.
+	Pull PullCoords
+}
+
+// PullCoords are a pull request's validated coordinates.
+type PullCoords struct {
+	Owner  string
+	Repo   string
+	Number int
 }
 
 // Answer is a waits read.
@@ -103,11 +119,29 @@ type waitDoc struct {
 }
 
 type itemDoc struct {
-	Kind     string          `json:"kind"`
-	At       string          `json:"at"`
-	Needs    []string        `json:"needs"`
-	Sessions []string        `json:"sessions"`
-	Met      json.RawMessage `json:"met"`
+	Kind     string   `json:"kind"`
+	At       string   `json:"at"`
+	Needs    []string `json:"needs"`
+	Sessions []string `json:"sessions"`
+	// Ref and Checks are raw so a value of the wrong kind leaves the item
+	// unknown to the wake pass rather than failing the whole read.
+	Ref    json.RawMessage `json:"ref"`
+	Checks json.RawMessage `json:"checks"`
+	Met    json.RawMessage `json:"met"`
+}
+
+// checksFields are a checks item's ref and check names, or empty ones when
+// either has the wrong kind.
+func checksFields(it itemDoc) (string, []string) {
+	var ref string
+	if json.Unmarshal(it.Ref, &ref) != nil {
+		ref = ""
+	}
+	var names []string
+	if json.Unmarshal(it.Checks, &names) != nil {
+		names = nil
+	}
+	return ref, names
 }
 
 // ReadWaits reads koto's wait show v1 document, as the workspace's waits
@@ -123,7 +157,9 @@ type itemDoc struct {
 //     word niwa doesn't trust.
 //
 // A time, need or session item is met when koto's met is true; every other
-// kind, and a met of "unknown", reads as not met.
+// kind, and a met of "unknown", reads as not met. A checks item's ref and
+// checks are copied as printed, and the item is never met here, whatever its
+// met says: the wake pass decides it from the forge.
 func ReadWaits(doc []byte, sessionID string) Answer {
 	cant := func(why string) Answer { return Answer{Kind: CantTell, Reason: why} }
 	if len(doc) > MaxWaitsDocument {
@@ -187,6 +223,9 @@ func ReadWaits(doc []byte, sessionID string) Answer {
 	}
 	for _, it := range w.Items {
 		item := Item{Kind: it.Kind, At: it.At, Needs: it.Needs, Sessions: it.Sessions}
+		if it.Kind == "checks" {
+			item.Ref, item.Checks = checksFields(it)
+		}
 		switch it.Kind {
 		case "time", "need", "session":
 			item.Met = string(bytes.TrimSpace(it.Met)) == "true"

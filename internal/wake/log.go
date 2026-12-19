@@ -19,9 +19,12 @@ import (
 // LogSchema is the schema each wake log line carries.
 const LogSchema = "niwa.wake.log/v1"
 
-// The events a wake log line names. Later steps add alerted, skipped,
-// deferred and pass-gap.
+// The events a wake log line names. unknown is a session the pass didn't
+// wake while a checks item of its wait couldn't be read; its reason is one
+// of the words in internal/clidoc's WakeUnknownReasons. Later steps add
+// alerted, skipped, deferred and pass-gap.
 const (
+	EventUnknown         = "unknown"
 	EventHeld            = "held"
 	EventDelivered       = "delivered"
 	EventSentUnconfirmed = "sent-unconfirmed"
