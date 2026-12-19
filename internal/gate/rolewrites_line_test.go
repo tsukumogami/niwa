@@ -26,8 +26,8 @@ func inHooks(lines []string, check func(cmd string)) {
 	}
 }
 
-// A line that is more than one simple command, with only literal cd and
-// mkdir -p before it, lifts no write, and the reason names the fix.
+// A line that is more than one simple command, with only a literal cd before
+// it, lifts no write, and the reason names the fix.
 func TestRoleWritesOneCommandOnly(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
@@ -87,6 +87,19 @@ func TestRoleWritesOneCommandOnly(t *testing.T) {
 		"export A=b > H/a.sh",
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "gate-write", wantOneWrite, "Write or Edit tool")
+	})
+	// A directory made on the line is checked before it exists, so mkdir runs
+	// on its own, and the refusal says so.
+	inHooks([]string{
+		"mkdir -p H/n && cp a.sh H/n/a.sh",
+		"mkdir -p H/n/m && cp s1/.mcp.json H/n",
+		"mkdir -p H/n && echo x > H/n/a.sh",
+		"mkdir -p H/n 'scratch/o p' && cp -- \"$SRC\" H/n/a.sh",
+		"cd . && mkdir -p \"H/n\" && echo x > H/n/a.sh",
+		"mkdir H/n && cp a.sh H/n/a.sh",
+		"mkdir -p H/n; cp a.sh H/n/a.sh",
+	}, func(cmd string) {
+		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "more than one command (run mkdir on its own first)", "the role's entries")
 	})
 	// A function's body runs in a directory the gate doesn't know.
 	inHooks([]string{"f() { echo x > H/a.sh; }; f"}, func(cmd string) {
@@ -244,9 +257,182 @@ func TestRoleWritesCopyFormsNotNamed(t *testing.T) {
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
 	})
-	// The refusal of a glob that can match an option names the fix.
-	inHooks([]string{"cp *.sh a.txt H/"}, func(cmd string) {
-		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, "-- before a glob")
+}
+
+// A glob is never lifted, as a target or a source: the shell expands it by
+// its own rules when the line runs. The refusal names the fix.
+func TestRoleWritesGlobs(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	writeFile(t, filepath.Join(inst, "s1", ".mcp.json"), "{}\n")
+	for _, h := range []string{hooksRel, wtHooksRel} {
+		writeFile(t, filepath.Join(inst, filepath.FromSlash(h), "d", "lf"), "x\n")
+	}
+	inHooks([]string{
+		"tee H/a.sh .niwa/[!z]uthority.json < a.sh",
+		"rm -rf H/pre.sh .niw[!z]",
+		"cp s1/.mcp[!z]json H/",
+		"cp s1/.mcp[[:lower:]]json H/",
+		"rm H/*.sh",
+		"rm -f H/pre.s?",
+		"rm -- H/*.sh",
+		"tee H/*.sh <<< x",
+		"rmdir H/d*",
+		"chmod +x H/*.sh",
+		"chmod -R u+w H/*.sh",
+		"chmod 755 H/pre.sh H/*.nothing",
+		"cp *.sh H/",
+		"cp * H/",
+		"cp scratch/*.sh H/",
+		"cp -- *.sh a.txt H/",
+		"cp a*.sh b.sh H/",
+		"cp *.sh a.txt H/",
+		"cp \"$D\"/*.sh H/",
+		"mv H/*.sh H/d/",
+		"install -m 755 *.sh H/",
+		"ln -s *.sh H/",
+	}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, b)
+		wantVerdict(t, cmd, v, VerdictDeny, "a glob (name the files)", "the role's entries")
+	})
+	// A .. after the glob.
+	cmd := "tee public/dot-niwa/.niwa/d/l*/../authority.json < a.sh"
+	writeFile(t, filepath.Join(inst, "public", "dot-niwa", ".niwa", "d", "li", "x"), "x\n")
+	wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny)
+}
+
+// A copy into an existing directory is judged on each path it creates there,
+// not on the directory, so the entry hooks/** lifts a copy into hooks. A
+// source whose name the line doesn't give can't be judged that way.
+func TestRoleWritesCopyIntoDirectory(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	writeFile(t, filepath.Join(inst, "s1", ".mcp.json"), "{}\n")
+	for _, h := range []string{hooksRel, wtHooksRel} {
+		writeFile(t, filepath.Join(inst, filepath.FromSlash(h), "sub", "x.sh"), "x\n")
+	}
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/hooks/**"})
+	lifted := func(b Binding) func(cmd string) {
+		return func(cmd string) {
+			v := decideWrite(t, cmd, inst, env, b)
+			wantVerdict(t, cmd, v, VerdictNone)
+			if v.Rule != "role:upkeep" {
+				t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
+			}
+		}
+	}
+	denied := func(b Binding, wants ...string) func(cmd string) {
+		return func(cmd string) {
+			wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wants...)
+		}
+	}
+	inHooks([]string{
+		"cp a.sh H/",
+		"cp a.sh H",
+		"cp a.sh b.sh H/",
+		"cp a.sh H/sub",
+		"cp a.sh H/new/",
+		"cp -R tmpl H/",
+		"cp 'H/a b.sh' H/sub/",
+		"cp -R tmpl/ H/new",
+		"cp -R tmpl/ H/sub",
+		"cp -- \"$SRC\" H/pre.sh",
+		"install -m 755 a.sh H/",
+		"ln -s ../a.sh H/",
+		"mv H/pre.sh H/sub/",
+		"cd H && cp " + filepath.Join(inst, "a.sh") + " .",
+		"cd H && cp " + filepath.Join(inst, "a.sh") + " ./",
+		"cd H/sub && cp " + filepath.Join(inst, "a.sh") + " ..",
+	}, lifted(b))
+	inHooks([]string{
+		"cp -- \"$SRC\" H/",
+		"cp -- \"$SRC\" H",
+		"cp -- \"$SRC\" H/sub",
+		"cp -- \"$SRC\" H/new/",
+		"cp \"scratch/$X\" H/",
+		"install -m 755 -- \"$SRC\" H/",
+		"ln -s -- \"$SRC\" H/",
+	}, denied(b, "a source not spelled out (write the destination file in full)", "the role's entries"))
+	inHooks([]string{
+		// A name on the never-list.
+		"cp s1/.mcp.json H/",
+		"cp s1/.mcp.json H",
+		"cp s1/.mcp.json a.sh H/",
+		"cp s1/.mcp.json H/new/",
+		"cp -R .. H/",
+	}, denied(b, "a path outside the role's entries"))
+	inHooks([]string{
+		// What the source holds may land straight in the directory, so the
+		// entry has to name the directory too.
+		"cp -R s1/ H/",
+		"cp -R s1/. H/",
+		"cp -R ~/ H/",
+	}, denied(b, "gate-write"))
+
+	// An entry naming one file covers a copy of that name into its directory,
+	// and nothing else there.
+	one := holding("upkeep", []string{"public/dot-niwa/.niwa/hooks/pre.sh"})
+	inHooks([]string{"cp new/pre.sh H/", "cp new/pre.sh H", "cp new/pre.sh H/pre.sh"}, lifted(one))
+	inHooks([]string{"cp a.sh H/", "cp new/pre.sh a.sh H/", "cp -R pre.sh/ H/"}, denied(one))
+}
+
+// A variable is a plain $X or ${X} wherever a lifted line reads one, and a
+// printf format is literal text with only %s, %b, %q and %%: a shell may run
+// code to work out any other.
+func TestRoleWritesVariableForms(t *testing.T) {
+	env, inst := roleWritesFixture(t)
+	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
+	for stop, lines := range map[string][]string{
+		"a variable other than $X or ${X}": {
+			"echo ${X:-*(e:./s.sh:)} > H/a",
+			"echo ${X:+y} > H/a",
+			"echo \"${X:-y}\" > H/a",
+			"echo ${X/a/b} > H/a",
+			"echo ${X#a} > H/a",
+			"echo ${X:1} > H/a",
+			"echo ${#X} > H/a",
+			"echo ${X[1]} > H/a",
+			"echo $X[a] > H/a",
+			"echo \"$X[a]\" > H/a",
+			"echo $X:F:a:h > H/a",
+			"cp -- \"${a[@]}\" H/",
+			"cat ${X:-a} > H/a",
+			"cat < ${X:-a} > H/a",
+			"cat > H/a <<EOF\n${X:-y}\nEOF",
+			"tee H/a < \"${X:-a}\"",
+			"grep x ${F:-a} > H/a",
+		},
+		"a printf format other than %s, %b, %q or %%": {
+			"printf %d 'a[$(./s.sh)]' > H/a",
+			"printf '%s %d\\n' a 1 > H/a",
+			"printf '%*s' 'a[0]' x > H/a",
+			"printf '%.*s' 1 x > H/a",
+			"printf '%5s' x > H/a",
+			"printf '%1$s' x > H/a",
+			"printf '%n' X > H/a",
+			"printf '%(%s)T' 1 > H/a",
+			"printf 'x%' > H/a",
+			"printf \"$F\" x > H/a",
+			"printf $F x > H/a",
+		},
+	} {
+		inHooks(lines, func(cmd string) {
+			wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, stop, "the role's entries")
+		})
+	}
+	inHooks([]string{
+		"echo $X \"${Y}\" '$Z' > H/a",
+		"echo \"$X: done $PATH:/usr/bin $1 $@\" > H/a",
+		"echo ${X}[a] > H/a",
+		"printf '%s=%q %b%%\\n' \"$A\" ${B} c > H/a",
+		"printf 'x\\n' > H/a",
+		"cat > H/a <<EOF\n$X ${Y}\nEOF",
+		"cat > H/a <<'EOF'\n${X:-y}\nEOF",
+	}, func(cmd string) {
+		v := decideWrite(t, cmd, inst, env, b)
+		wantVerdict(t, cmd, v, VerdictNone)
+		if v.Rule != "role:upkeep" {
+			t.Errorf("%s: rule %q, want role:upkeep", cmd, v.Rule)
+		}
 	})
 }
 
@@ -424,7 +610,6 @@ func TestRoleWritesDashes(t *testing.T) {
 			"mv \"$SRC\" H/pre.sh",
 			"mv -- \"$SRC\" H/pre.sh",
 			"cp -- \"$@\" H/",
-			"cp -- \"${a[@]}\" H/",
 			"cp -- $SRC H/",
 		}},
 	} {
@@ -440,11 +625,8 @@ func TestRoleWritesDashes(t *testing.T) {
 		"install -- \"$SRC\" H/pre.sh",
 		"ln -- \"$SRC\" H/a.sh",
 		"ln -s -- \"$SRC\" H/a.sh",
-		// Text before the variable, or before a glob's wildcard.
+		// Text before the variable.
 		"cp \"scratch/$X\" H/a.sh",
-		"rm H/*.sh",
-		"chmod +x H/*.sh",
-		"cp scratch/*.sh H/",
 	}, func(cmd string) {
 		v := decideWrite(t, cmd, inst, env, b)
 		wantVerdict(t, cmd, v, VerdictNone)
@@ -474,8 +656,8 @@ func TestRoleWritesDotDot(t *testing.T) {
 	}
 }
 
-// One simple command is lifted, alone or after literal cd and mkdir -p, in
-// the checkout and in its recorded worktree.
+// One simple command is lifted, alone or after a literal cd, in the checkout
+// and in its recorded worktree.
 func TestRoleWritesOneCommandLifts(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	b := holding("upkeep", []string{"public/dot-niwa/.niwa/**"})
@@ -506,8 +688,8 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		// Each operand a path under the entries.
 		"tee H/a.sh H/b.sh < a.sh",
 		"tee -a H/a.sh < \"$IN\"",
-		"tee H/*.sh <<< x",
-		"rm H/*.sh",
+		"tee H/a.sh <<< x",
+		"rm H/pre.sh",
 		"rm -f H/a\\ b.sh 'H/c d.sh'",
 		"rm -rf H/n",
 		"rm -f -R -- H/n",
@@ -515,7 +697,7 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"chmod +x H/pre.sh",
 		"chmod 0755 H/pre.sh",
 		"chmod u=rwx,go-w H/pre.sh",
-		"chmod -R u+w H/*.sh",
+		"chmod -R u+w H/pre.sh",
 		// One source.
 		"cp a.sh H/",
 		"cp a.sh H/a.sh",
@@ -533,18 +715,11 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"ln -sf ../a.sh H/a.sh",
 		"ln -s -f -v ../a.sh H/a.sh",
 		// Several that can't meet.
-		"cp *.sh H/",
-		"cp * H/",
-		"cp -- *.sh a.txt H/",
-		"cp scratch/*.sh a.txt H/",
-		"cp a*.sh b.sh H/",
 		"cp a.sh b.sh H/",
 		"cp -p a.sh 'b c.sh' H/",
 		"mv H/pre.sh H/b.sh H/n/",
-		// After cd and mkdir -p.
-		"mkdir -p H/n && cp a.sh H/n/a.sh",
-		"mkdir -p H/n 'scratch/o p' && cp -- \"$SRC\" H/n/a.sh",
-		"cd . && mkdir -p \"H/n\" && echo x > H/n/a.sh",
+		// After cd.
+		"cd . && echo x > H/n/a.sh",
 	}, lifted)
 	// The gate records no write for these, so they pass with no role; where
 	// it does, the role lifts them.
@@ -560,7 +735,7 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"cd public/dot-niwa && cp ../../a.sh .niwa/hooks/a.sh",
 		"cd public/dot-niwa/src && echo x > ../.niwa/hooks/a.sh",
 		"cd .niwa/worktrees/dot-niwa-aaaa1111 && echo x > .niwa/hooks/a.sh",
-		"cd '" + inst + "' && cd public/dot-niwa && mkdir -p .niwa/hooks/n && cp a.sh .niwa/hooks/n/a.sh",
+		"cd '" + inst + "' && cd public/dot-niwa && cp a.sh .niwa/hooks/n/a.sh",
 	} {
 		lifted(cmd)
 	}

@@ -55,9 +55,8 @@ func decideWrite(t *testing.T, cmd, dir string, env PathEnv, b Binding) Verdict 
 }
 
 // A session holding a role whose writes entry names a repository's .niwa
-// path writes it, as written, through cd, in any case, through a glob, and
-// in that repository's niwa worktree; the verdict names the role and the
-// entry.
+// path writes it, as written, through cd, in any case, and in that
+// repository's niwa worktree; the verdict names the role and the entry.
 func TestRoleWritesLift(t *testing.T) {
 	env, inst := roleWritesFixture(t)
 	writeFile(t, filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks", "clean", "a.sh"), "#!/bin/sh\n")
@@ -68,7 +67,7 @@ func TestRoleWritesLift(t *testing.T) {
 		"echo x > PUBLIC/DOT-NIWA/.NIWA/HOOKS/pre.sh",
 		"cp a public/dot-niwa/.niwa/hooks/sub/new.sh",
 		"cd public/dot-niwa && echo x > .niwa/hooks/pre.sh",
-		"rm public/dot-niwa/.niwa/hooks/*.sh",
+		"rm public/dot-niwa/.niwa/hooks/pre.sh",
 		"echo x > .niwa/worktrees/dot-niwa-aaaa1111/.niwa/hooks/pre.sh",
 		"echo x > " + filepath.Join(inst, "public", "dot-niwa", ".niwa", "hooks", "pre.sh"),
 	} {
