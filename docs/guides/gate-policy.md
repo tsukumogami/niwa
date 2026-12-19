@@ -582,12 +582,16 @@ instance is missed:
   under the hook's `HOME` and the account home, `$XDG_CONFIG_HOME/parallel/`,
   `/parallel/` (where parallel looks when `XDG_CONFIG_HOME` is unset), and,
   when the hook's environment sets them, `$PARALLEL_HOME/` and each
-  `$XDG_CONFIG_DIRS` entry's `parallel/`. A `.parallel` directory, a
-  `.parallelrc` file and a `.config/parallel` directory are matched by name
-  too, wherever they are.
+  `$XDG_CONFIG_DIRS` entry's `parallel/`. The `will-cite` marker directly
+  inside one of these directories isn't protected. A repo's own `.parallel/`,
+  `.parallelrc` or `.config/parallel/` isn't either, since parallel doesn't
+  read it; those names are protected only in a relative path whose directory
+  the gate can't tell, which could be the home directory.
 
 GNU parallel's configuration is a person's to change, from a terminal outside
-any agent session; no workspace setting or role lifts it today. A scoped way
+any agent session; no workspace setting or role lifts it today. The refusal
+says so instead of naming the gate's own files, and `niwa gate explain` shows
+the operation's reason as `parallel-config`. A scoped way
 to lift `gate-write` for paths outside the gate's own surface is tracked in
 #1254, and these paths are covered by it only if it comes to include paths
 under the home directory. The `PARALLEL_HOME` and `XDG_CONFIG_DIRS`

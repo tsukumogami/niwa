@@ -36,6 +36,9 @@ type PathEnv struct {
 	// the hook's environment: $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel and
 	// each $XDG_CONFIG_DIRS entry's parallel.
 	ParallelConfigDirs []string
+	// noParallel leaves GNU parallel's configuration out of the protected
+	// paths, so ParallelConfigWrite can tell what else protects one.
+	noParallel bool
 }
 
 // maxRecordCopies bounds the entries read from a launch record copy
@@ -78,7 +81,8 @@ func ProtectedWrite(p string, env PathEnv) bool {
 	}
 	if !filepath.IsAbs(p) {
 		if env.Cwd == "" || !filepath.IsAbs(env.Cwd) {
-			return patternProtected(splitFold(filepath.Clean(p)))
+			cs := splitFold(filepath.Clean(p))
+			return patternProtected(cs) || !env.noParallel && parallelNamed(cs)
 		}
 		p = filepath.Join(env.Cwd, p)
 	}
@@ -94,6 +98,17 @@ func ProtectedWrite(p string, env PathEnv) bool {
 		return true
 	}
 	return a.sameFile(resolved)
+}
+
+// ParallelConfigWrite reports whether p is a path ProtectedWrite protects
+// only because it is, holds or is a hard link to GNU parallel's
+// configuration. One protected for another reason too isn't.
+func ParallelConfigWrite(p string, env PathEnv) bool {
+	if !ProtectedWrite(p, env) {
+		return false
+	}
+	env.noParallel = true
+	return !ProtectedWrite(p, env)
 }
 
 // WakeWrite reports whether p, a path ProtectedWrite protects, lies in the
@@ -150,7 +165,7 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		default:
 			e.Cwd = ""
 		}
-		hit, wakeHit, encloses := false, false, false
+		hit, wakeHit, parallelHit, encloses := false, false, false, false
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
@@ -160,16 +175,21 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 				}
 				hit = ProtectedWrite(m, e)
 				wakeHit = hit && WakeWrite(m, e)
+				parallelHit = hit && ParallelConfigWrite(m, e)
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
 			wakeHit = hit && WakeWrite(w.Path, e)
-			encloses = hit && !wakeHit && enclosesProtected(w.Path, e)
+			parallelHit = hit && ParallelConfigWrite(w.Path, e)
+			encloses = hit && !wakeHit && !parallelHit && enclosesProtected(w.Path, e)
 		}
 		if hit {
 			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses}
-			if wakeHit {
+			switch {
+			case wakeHit:
 				op.Reason = ReasonWakeFiles
+			case parallelHit:
+				op.Reason = ReasonParallelConfig
 			}
 			out = append(out, op)
 		}
@@ -328,6 +348,7 @@ var (
 	fParallelRC  = foldKey(".parallelrc")
 	fDotConfig   = foldKey(".config")
 	fParallelDir = foldKey("parallel")
+	fWillCite    = foldKey("will-cite")
 )
 
 func isClaudeDir(c string) bool {
@@ -343,6 +364,35 @@ func isSettings(c string) bool {
 	return strings.HasPrefix(c, fSettings) && strings.HasSuffix(c, fJSON)
 }
 
+// parallelNamed matches the names of GNU parallel's configuration: a
+// .parallel directory, a .parallelrc file and a .config/parallel directory.
+// It is only for a relative path whose directory niwa doesn't know, which
+// could be home; a path that can be placed is judged by the anchors, since
+// parallel reads nothing from a repo's own directory of that name.
+func parallelNamed(cs []string) bool {
+	last := len(cs) - 1
+	for i, c := range cs {
+		switch {
+		case c == fParallel, c == fDotConfig && i < last && cs[i+1] == fParallelDir:
+			dir := i
+			if c == fDotConfig {
+				dir++
+			}
+			return !parallelMarker(cs, dir+1)
+		case c == fParallelRC && i == last:
+			return true
+		}
+	}
+	return false
+}
+
+// parallelMarker reports whether cs names will-cite directly inside a config
+// directory of n components: the marker parallel --citation leaves, which is
+// no configuration.
+func parallelMarker(cs []string, n int) bool {
+	return len(cs) == n+1 && cs[n] == fWillCite
+}
+
 // patternProtected matches the protected patterns that hold anywhere: a
 // .claude directory, its settings*.json, and its hooks, skills, commands and
 // agents; every .niwa directory except the checkouts under
@@ -350,23 +400,12 @@ func isSettings(c string) bool {
 // .niwa-lineage-authority directory, where the workspace root keeps the
 // launch record copies a resume or reset restores and the gate binds from;
 // every .niwa-lineage directory, the lineage store the dispatch subtree is
-// walked from; every .mcp.json; a .git directory, its config and its hooks;
-// and GNU parallel's every .parallel directory, .parallelrc file and
-// .config/parallel directory, which parallel reads options from.
+// walked from; every .mcp.json; and a
+// .git directory, its config and its hooks.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
 	for i, c := range cs {
 		switch c {
-		case fParallel:
-			return true
-		case fParallelRC:
-			if i == last {
-				return true
-			}
-		case fDotConfig:
-			if i < last && cs[i+1] == fParallelDir {
-				return true
-			}
 		case fClaude:
 			if i == last || isClaudeDir(cs[i+1]) || i+1 == last && isSettings(cs[i+1]) {
 				return true
@@ -407,6 +446,11 @@ type anchors struct {
 	env PathEnv
 	// trees are directories whose whole contents are protected.
 	trees []string
+	// parallelTrees are GNU parallel's config directories: protected like
+	// trees, except for the will-cite marker directly inside one. The
+	// hard-link check reads them on their own budget, so a large one
+	// doesn't crowd the trees out.
+	parallelTrees []string
 	// niwaDirs are the workspace root's and the instance's .niwa
 	// directories: protected like trees, except the checkouts under their
 	// worktrees/ directory, whose contents are repo files, and the briefs
@@ -473,18 +517,25 @@ func newAnchors(env PathEnv) *anchors {
 	// are $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel, each $XDG_CONFIG_DIRS
 	// entry's parallel (the hook's environment gives ParallelConfigDirs) and
 	// ~/.parallel; with XDG_CONFIG_HOME unset it looks in /parallel.
-	addTree("/etc", "parallel")
-	addTree("/parallel")
-	for _, home := range []string{h, env.AccountHome} {
-		addTree(home, ".parallel")
-		addTree(home, ".config", "parallel")
-		addFile(home, ".parallelrc")
-	}
-	if d := env.NiwaConfigDir; d != "" {
-		addTree(filepath.Dir(d), "parallel")
-	}
-	for _, d := range env.ParallelConfigDirs {
-		addTree(d)
+	if !env.noParallel {
+		addParallel := func(base string, parts ...string) {
+			if base != "" && filepath.IsAbs(base) {
+				a.parallelTrees = append(a.parallelTrees, filepath.Join(append([]string{base}, parts...)...))
+			}
+		}
+		addParallel("/etc", "parallel")
+		addParallel("/parallel")
+		for _, home := range []string{h, env.AccountHome} {
+			addParallel(home, ".parallel")
+			addParallel(home, ".config", "parallel")
+			addFile(home, ".parallelrc")
+		}
+		if d := env.NiwaConfigDir; d != "" {
+			addParallel(filepath.Dir(d), "parallel")
+		}
+		for _, d := range env.ParallelConfigDirs {
+			addParallel(d)
+		}
 	}
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
@@ -514,6 +565,7 @@ func newAnchors(env PathEnv) *anchors {
 	// Each anchor is also kept with its symlinks resolved, so a home or
 	// temporary directory reached through a link still matches.
 	a.trees = withResolved(a.trees)
+	a.parallelTrees = withResolved(a.parallelTrees)
 	a.niwaDirs = withResolved(a.niwaDirs)
 	a.files = withResolved(a.files)
 	a.settingsDirs = withResolved(a.settingsDirs)
@@ -553,6 +605,12 @@ func (a *anchors) covers(q string) bool {
 	for _, tr := range a.trees {
 		at := splitFold(tr)
 		if within(t, at) || within(at, t) {
+			return true
+		}
+	}
+	for _, tr := range a.parallelTrees {
+		at := splitFold(tr)
+		if within(at, t) || within(t, at) && !parallelMarker(t, len(at)) {
 			return true
 		}
 	}
@@ -700,8 +758,21 @@ func (a *anchors) concreteFiles() []string {
 	for _, d := range a.pathDirs {
 		out = append(out, filepath.Join(d, "niwa"))
 	}
+	out = append(out, treeFiles(a.trees)...)
+	for _, f := range treeFiles(a.parallelTrees) {
+		if splitFold(filepath.Base(f))[0] != fWillCite {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// treeFiles lists the regular files under trees, in order, stopping after
+// maxAnchorFiles entries in all.
+func treeFiles(trees []string) []string {
+	var out []string
 	budget := maxAnchorFiles
-	for _, tr := range a.trees {
+	for _, tr := range trees {
 		_ = filepath.WalkDir(tr, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil

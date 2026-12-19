@@ -5,8 +5,33 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tsukumogami/niwa/internal/authority"
 	"github.com/tsukumogami/niwa/internal/gate"
 )
+
+// Writing a parallel config file with a file tool or from Bash gets the
+// refusal that names parallel's configuration; the citation marker and a
+// repo's own .parallel directory get none.
+func TestGateParallelConfigRefusal(t *testing.T) {
+	home := gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	write := func(p string) gate.HookDoc {
+		return hookDoc(t, inst, gatePayloadJSON(t, showSessionA, "Write", map[string]any{"file_path": p, "content": "x"}, "bypassPermissions", inst))
+	}
+	const want = "a person changes it from a terminal"
+	conf := filepath.Join(home, ".parallel", "config")
+	wantVerdict(t, "Write config", write(conf), gate.VerdictDeny, "GNU parallel's configuration", want)
+	wantVerdict(t, "echo > config", bash(t, inst, showSessionA, "echo x > "+conf, "bypassPermissions"), gate.VerdictDeny, "GNU parallel's configuration", want)
+	for _, p := range []string{filepath.Join(home, ".parallel", "will-cite"), filepath.Join(inst, "repo", ".parallel", "config")} {
+		wantVerdict(t, "Write "+p, write(p), gate.VerdictNone)
+		wantVerdict(t, "echo > "+p, bash(t, inst, showSessionA, "echo x > "+p, "bypassPermissions"), gate.VerdictNone)
+	}
+	// -J would read the marker as a profile, so a run that names one isn't
+	// let through unread.
+	for _, c := range []string{"parallel -J will-cite echo ::: a", "parallel --profile will-cite echo ::: a"} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+	}
+}
 
 // The gate takes GNU parallel's config directories from the environment it
 // runs with: $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel and each

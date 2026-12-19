@@ -43,12 +43,18 @@ const (
 	// ReasonWakeFiles marks a gate-write whose target is in the wake
 	// pass's tree, ~/.niwa/wake, so its reason names those files.
 	ReasonWakeFiles = "wake-files"
+	// ReasonParallelConfig marks a gate-write whose target is protected
+	// only as GNU parallel's configuration, so its reason says that.
+	ReasonParallelConfig = "parallel-config"
 )
 
 // Fixed reasons.
 const (
 	reasonGateWrite = "gate-write: a write to the gate's own files"
 	reasonWakeWrite = "gate-write: a write to the wake pass's files (its switch, a wake record or the needed stamp), which only niwa writes"
+	// reasonParallelConfig covers a target that is parallel's configuration
+	// and one that holds it.
+	reasonParallelConfig = "gate-write: a write to GNU parallel's configuration or a directory holding it; parallel's config shapes later parallel runs, so a person changes it from a terminal, and nothing lifts it for a session"
 	// reasonGateWriteEncloses is for a target that holds the gate's files
 	// rather than being one. No workspace setting lifts gate-write, so the
 	// reason is all a session gets: it names the narrower target to use.
