@@ -112,11 +112,37 @@ const (
 	// a value that isn't literal, or options read from elsewhere (a
 	// PARALLEL variable the line sets, or a -J profile).
 	ReasonParallelOption = "parallel-option"
+	// ReasonParallelCode marks a GNU parallel option whose value parallel
+	// runs as code (--filter, --ssh, the compress programs and the rest),
+	// --shebang, which re-runs parallel on a script, and a {= =} string,
+	// which parallel runs as perl.
+	ReasonParallelCode = "parallel-code"
+	// ReasonParallelReplace marks --rpl and --parens, which define replace
+	// strings the walker doesn't read.
+	ReasonParallelReplace = "parallel-replace"
+	// ReasonParallelArgSep marks --arg-sep and --arg-file-sep, which
+	// change the words that start parallel's inputs.
+	ReasonParallelArgSep = "parallel-separator"
+	// ReasonParallelQuoted marks a replace string inside quotes, or after
+	// a backslash, in the shell text parallel runs without -q: the input's
+	// own quoting then meets the template's.
+	ReasonParallelQuoted = "parallel-quoted-replace"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
 	ReasonUnmodelled = "unmodelled"
 )
+
+// ParallelReason reports whether reason is one a GNU parallel line is
+// unresolved for.
+func ParallelReason(reason string) bool {
+	switch reason {
+	case ReasonParallelOption, ReasonParallelCode, ReasonParallelReplace,
+		ReasonParallelArgSep, ReasonParallelQuoted:
+		return true
+	}
+	return false
+}
 
 // NonLiteral stands in Argv for a word whose value isn't known until run
 // time. A literal value never contains this byte: the parser drops NUL from

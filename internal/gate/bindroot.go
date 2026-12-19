@@ -37,7 +37,7 @@ func throughParallel(in Input) bool {
 		}
 	}
 	for _, op := range in.Operations {
-		if !op.Resolved() && op.Reason == shellops.ReasonParallelOption {
+		if !op.Resolved() && shellops.ParallelReason(op.Reason) {
 			return true
 		}
 	}
@@ -254,7 +254,7 @@ func bindRootUnreadText(in Input) bool {
 		return false
 	}
 	for _, op := range in.Operations {
-		if !op.Resolved() && (op.Reason == shellops.ReasonNonLiteralText || op.Reason == shellops.ReasonParallelOption) {
+		if !op.Resolved() && (op.Reason == shellops.ReasonNonLiteralText || shellops.ParallelReason(op.Reason)) {
 			return true
 		}
 	}

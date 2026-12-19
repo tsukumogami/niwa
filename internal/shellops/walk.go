@@ -436,6 +436,11 @@ type scope struct {
 	// counts. It is set up the chain too, so it errs toward naming no
 	// repository.
 	ghMoved bool
+	// parallelSet: the line wrote a PARALLEL or PARALLEL_ variable, which
+	// GNU parallel may read whether the write exported it or not (an
+	// inherited exported name stays exported). Set up the chain like
+	// ghMoved.
+	parallelSet bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -477,6 +482,17 @@ func (s *scope) noteWrite(name string) {
 	if s != nil && (name == "" || movesGHTarget(name)) {
 		s.markGHMoved()
 	}
+	if s != nil && (name == "" || parallelVar(name)) {
+		for p := s; p != nil; p = p.up {
+			p.parallelSet = true
+		}
+	}
+}
+
+// parallelVar reports whether name is one GNU parallel reads from its
+// environment by its prefix: PARALLEL itself and every PARALLEL_ name.
+func parallelVar(name string) bool {
+	return name == "PARALLEL" || strings.HasPrefix(name, "PARALLEL_")
 }
 
 // markGHMoved sets ghMoved here and in every scope this one was copied
@@ -582,6 +598,7 @@ func (s *scope) clone() *scope {
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
 		ghMoved:       s.ghMoved,
+		parallelSet:   s.parallelSet,
 		up:            s,
 	}
 	for k := range s.exported {

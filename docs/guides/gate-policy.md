@@ -403,19 +403,32 @@ words a replace string, so every word could be anything, and
 `authority` whose options can't be read is denied too, and the reason for
 either says to run niwa directly or through `xargs`, not `parallel`.
 parallel's options can't be read when the line sets a variable parallel
-reads its options, config or shell from (`PARALLEL`, `PARALLEL_HOME`,
-`PARALLEL_CSH`, `PARALLEL_SHELL`, `SHELL`, `XDG_CONFIG_HOME`,
-`XDG_CONFIG_DIRS`, `HOME`), names a `-J` profile, gives an option parallel
+reads its options, config or shell from (`PARALLEL` or any `PARALLEL_`
+name, exported or not, and `SHELL`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`
+and `HOME` for parallel), names a `-J` profile, gives an option parallel
 doesn't have or a word starting with `+`, attaches anything but a number to
-`-l` or `-H` (`-l1I`), or gives an option that runs code or re-runs
-parallel: a `{= =}` string, `--rpl`, `--parens`, `--filter`, `--limit`,
-`--ssh`, an `-S` or `--sshlogin` value holding a space, `--sshloginfile`,
-the compress and decompress programs, and `--shebang`. Without `-q`
+`-l` or `-H` (`-l1I`), or changes the words that start its inputs
+(`--arg-sep`, `--arg-file-sep`). An option that runs code or re-runs
+parallel makes the line unresolved with a hint saying so: a `{= =}`
+string, `--filter`, `--limit`, `--ssh`, an `-S` or `--sshlogin` value
+holding a space, `--sshloginfile`, the compress and decompress programs,
+and `--shebang`. `--rpl` and `--parens`, which define replace strings, are
+unresolved with a hint to use the built-in ones or `--plus`. The file a
+`--joblog` names (with or without its leading `+`), the `--results` path
+and the `--tmpdir` directory are files parallel writes, so a protected one
+is `gate-write`; one the gate can't read is unresolved. Without `-q`
 parallel joins its command's words with spaces and runs the result in a
-shell, so the gate reads them the same way, as shell text with each replace
-string standing for one input: `parallel echo 'x;gh pr merge 1' ::: a` is
-read as running `gh pr merge`, and a word it can't read there makes the
-line unresolved. Any other command whose
+shell, quoting each input itself, so the gate reads them the same way, as
+shell text with each unquoted replace string standing for one quoted
+input: `parallel echo 'x;gh pr merge 1' ::: a` is read as running `gh pr
+merge`, and a word it can't read there makes the line unresolved. A replace
+string the command already puts inside quotes, or after a backslash
+(`parallel "echo '{}'" ::: a`, `parallel echo "'" {} "'" ::: a`), is
+unresolved too, since the input's own quoting then meets the command's and
+the input can end it; drop the quotes around `{}`. With or without `-q`,
+each literal `:::` input is also read in the replace string's place (or at
+the end), so `parallel -q cp x {} ::: <path>` writes `<path>` as `cp x
+<path>` does. Any other command whose
 words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
