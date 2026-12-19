@@ -584,8 +584,7 @@ an entry says, and their reason says no role lifts them:
   noticed;
 - a directory holding any protected name, a symbolic link, or such a hard
   link anywhere below it, or more than 10,000 entries;
-- a glob that expands past the gate's bound, or whose protected matches
-  aren't all lifted;
+- a glob, since the shell expands it by its own rules when the line runs;
 - a path with a `..` after a name, since what it names depends on whether
   that name is a link;
 - an edit tool's path that starts with `~` or has space around it (a
@@ -608,42 +607,94 @@ protects. The program goes by its plain name (`cp`, not `/bin/cp` or `gcp`):
 
 | Command | Options | Operands |
 |---------|---------|----------|
-| `tee` | `-a` | paths, or globs |
+| `tee` | `-a` | paths |
 | `touch` | none | paths |
 | `mkdir` | `-p` | paths |
-| `rm` | `-f`, `-r`, `-R` | paths, or globs |
-| `rmdir` | none | paths, or globs |
-| `chmod` | `-R` | an octal mode, or a symbolic one starting with `u`, `g`, `o`, `a` or `+`; then paths, or globs |
+| `rm` | `-f`, `-r`, `-R` | paths |
+| `rmdir` | none | paths |
+| `chmod` | `-R` | an octal mode, or a symbolic one starting with `u`, `g`, `o`, `a` or `+`; then paths |
 | `cp` | `-p`, `-f`, `-v`, `-r`, `-R`, `-a` | sources, then the destination |
 | `mv` | `-f`, `-v` | sources, under the entries too since they're removed; then the destination |
 | `install` | `-m MODE`, `-v` | sources, then the destination |
 | `ln` | `-s`, `-f`, `-v` | one source, then the destination |
 | a redirect (`>`, `>>` or `>\|`) | | one path, with no command, or from `echo`, `printf`, `cat`, `jq`, `head`, `tail`, `cut`, `tr` or `grep` |
 
-- The call is that one command. Only `cd <literal directory>` and
-  `mkdir -p <literal paths>` may come before it, joined by `&&`:
-  `mkdir -p .../hooks/n && cp a.sh .../hooks/n/` is lifted. A second
-  statement, a pipeline, `&`, a compound command, a wrapper such as `env`, a
-  substitution or an assignment means no lift.
+- The call is that one command. Only `cd <literal directory>` may come before
+  it, joined by `&&`. A second statement, a pipeline, `&`, a compound
+  command, a wrapper such as `env`, a substitution or an assignment means no
+  lift. Run `mkdir -p` as a call of its own first.
 - Options are single letters, separate or grouped, before the operands.
   `install`'s mode is a word of its own.
 - A path is one fixed word: literal or quoted text with nothing for the shell
-  to expand, or that after a leading `~/`. A glob is unquoted, with no `**`
-  and no brace, and the role has to lift everything it matches.
+  to expand, or that after a leading `~/`. A glob isn't lifted, as a target
+  or a source: name the files. Quote a name that ends in `~`.
 - The redirect is the command's only write, so `2> err.log` beside it isn't
   lifted, nor is any output redirect on the commands above it in the table.
   `2>&1`, `<` and here documents are fine.
+- A variable on the line is a plain `$X` or `${X}`. `printf`'s format is
+  literal text whose only conversions are `%s`, `%b`, `%q` and `%%`. A shell
+  may run code to work out any other form.
 - A copy with one source may name it as one quoted word, such as `"$SRC"`
-  (not for `mv`). A word that starts with a variable needs a `--` before it,
-  as in `cp -- "$SRC" .../hooks/pre.sh`, since the variable could hold an
-  option. Several sources are each a fixed word, with plain ASCII
-  names, no two the same, or (not for `mv`) have a glob in the last component
-  only; a lone glob counts as several. With several, `-r`, `-R` and `-a`
-  aren't lifted, and a glob that starts with `*`, `?` or `[` needs a `--`
-  before the sources: `cp -- *.sh a.txt .../hooks/`.
-- A copy into a directory needs the role to lift each name it puts there,
-  where the line says what that is. The gate doesn't look at the names inside
-  a directory being copied, or at what `"$SRC"` holds.
+  (not for `mv`), when the destination is written as a file, not a directory.
+  A word that starts with a variable needs a `--` before it, since the
+  variable could hold an option. Several sources are each a fixed word, with
+  plain ASCII names, no two the same, and without `-r`, `-R` or `-a`.
+- A copy into an existing directory is judged on each path it creates there
+  (the directory, then the source's name), not on the directory itself, so
+  `hooks/**` covers a copy into `hooks`. A directory source written with a
+  trailing slash may put its contents straight there, so then the entries
+  have to name the directory too. The gate doesn't look at the names inside a
+  directory being copied, or at what `"$SRC"` holds.
+
+With the role above, each of these is lifted as a call of its own:
+
+```bash
+echo 'exit 0' > public/dot-niwa/.niwa/hooks/pre.sh
+printf '%s\n' "$LINE" >> public/dot-niwa/.niwa/hooks/pre.sh
+jq . a.json > public/dot-niwa/.niwa/hooks/a.json
+tee public/dot-niwa/.niwa/hooks/a.sh < a.sh
+touch public/dot-niwa/.niwa/hooks/a.sh
+mkdir -p public/dot-niwa/.niwa/hooks/n
+cp a.sh public/dot-niwa/.niwa/hooks/
+cp a.sh b.sh public/dot-niwa/.niwa/hooks/
+cp a.sh public/dot-niwa/.niwa/hooks/n/a.sh
+cp -R tmpl public/dot-niwa/.niwa/hooks/new
+cp -- "$SRC" public/dot-niwa/.niwa/hooks/pre.sh
+install -m 755 a.sh public/dot-niwa/.niwa/hooks/a.sh
+ln -s pre.sh public/dot-niwa/.niwa/hooks/post.sh
+mv public/dot-niwa/.niwa/hooks/pre.sh public/dot-niwa/.niwa/hooks/old.sh
+chmod +x public/dot-niwa/.niwa/hooks/pre.sh
+rm public/dot-niwa/.niwa/hooks/pre.sh
+cd public/dot-niwa && cp ../../a.sh .niwa/hooks/
+cd public/dot-niwa/.niwa/hooks && cp ../../../../a.sh .
+```
+
+And each of these is refused:
+
+```bash
+# a glob, or mkdir on the same line
+rm public/dot-niwa/.niwa/hooks/*.sh
+chmod +x public/dot-niwa/.niwa/hooks/*.sh
+cp *.sh public/dot-niwa/.niwa/hooks/
+cp "$D"/*.sh public/dot-niwa/.niwa/hooks/
+mkdir -p public/dot-niwa/.niwa/hooks/n && cp a.sh public/dot-niwa/.niwa/hooks/n/
+# a variable source with no --, into a directory, or beside another
+cp "$SRC" public/dot-niwa/.niwa/hooks/pre.sh
+cp -- "$SRC" public/dot-niwa/.niwa/hooks/
+cp -- "$A" "$B" public/dot-niwa/.niwa/hooks/
+# a variable or printf format that isn't plain
+echo "${X:-y}" > public/dot-niwa/.niwa/hooks/a.sh
+printf '%d\n' "$N" > public/dot-niwa/.niwa/hooks/a.sh
+# a name ending in ~ without quotes, and output redirected more than one way
+rm public/dot-niwa/.niwa/hooks/pre.sh public/dot-niwa/.niwa/hooks/pre.sh~
+echo x &> public/dot-niwa/.niwa/hooks/a.sh
+echo x > public/dot-niwa/.niwa/hooks/a.sh 2> err.log
+# a program or option off the list, and a move from outside the entries
+python3 gen.py > public/dot-niwa/.niwa/hooks/a.sh
+sed -i 's/a/b/' public/dot-niwa/.niwa/hooks/pre.sh
+cp -t public/dot-niwa/.niwa/hooks/ a.sh
+mv a.sh public/dot-niwa/.niwa/hooks/
+```
 
 The refusal of any other Bash write names the option, program or form that
 stopped it and gives this list, the edit tools first. A write refused for

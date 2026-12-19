@@ -20,29 +20,19 @@ type LiftTarget struct {
 	Dir string
 	// Home: the word started with an unquoted ~/.
 	Home bool
-	// Glob: Path is a glob the shell expands.
-	Glob bool
-	// Option: a match of the glob starting with - would be read as an
-	// option.
-	Option bool
-	// Into: the copy's destination is a directory, or the line makes it one.
-	Into bool
-	// Sources are what a copy puts at the target, where the line says.
-	Sources []LiftSource
-}
-
-// LiftSource is one source of a copy. A glob's Path is relative to Dir.
-type LiftSource struct {
-	Path         string
-	Dir          string
-	Glob, Option bool
+	// Names, for a copy's destination, are the names its sources get under
+	// Path when Path is a directory, "" for one the line doesn't give.
+	Names []string
+	// Contents: a source ends in a slash, so a copy into the directory Path
+	// may put what the source holds straight there.
+	Contents bool
 }
 
 // LiftLine reads text as a line a role may lift a write on: one simple
 // command from a closed list, with its redirects, or a redirect alone, after
-// any number of literal "cd DIR &&" and "mkdir -p PATH... &&" parts, as bash
-// and zsh both parse it. It returns every path that command writes, or stop,
-// the few words that say what kept the line off the list.
+// any number of literal "cd DIR &&" parts, as bash and zsh both parse it. It
+// returns every path that command writes, or stop, the few words that say
+// what kept the line off the list.
 //
 // The list is closed because the gate decides before any of a line runs, and
 // knows only some of the paths a program can write: an option or a program
@@ -58,14 +48,16 @@ func LiftLine(text string, res Result) (targets []LiftTarget, stop string) {
 	}
 	// A wrapper, a shell's -c text or xargs has the command it runs recorded
 	// beside its own.
-	ran := 0
+	ran, several := 0, stopSeveral
 	for _, c := range res.Commands {
-		if len(c.Argv) > 0 && c.Argv[0] != "cd" && c.Argv[0] != "mkdir" {
-			ran++
+		if len(c.Argv) > 0 && c.Argv[0] != "cd" {
+			if ran++; ran == 1 && c.Argv[0] == "mkdir" {
+				several = stopMkdir
+			}
 		}
 	}
 	if ran > 1 {
-		return nil, stopSeveral
+		return nil, several
 	}
 	for i, lang := range []syntax.LangVariant{syntax.LangZsh, syntax.LangBash} {
 		f, err := parse(text, lang)
@@ -73,10 +65,12 @@ func LiftLine(text string, res Result) (targets []LiftTarget, stop string) {
 			return nil, "a line niwa can't read"
 		}
 		if len(f.Stmts) != 1 {
-			return nil, stopSeveral
+			return nil, several
 		}
 		l := liftLine{dir: "."}
-		if stop := l.stmt(f.Stmts[0]); stop != "" {
+		if stop := l.stmt(f.Stmts[0]); stop == stopSeveral {
+			return nil, several
+		} else if stop != "" {
 			return nil, stop
 		}
 		if i > 0 && !reflect.DeepEqual(l.targets, targets) {
@@ -89,19 +83,22 @@ func LiftLine(text string, res Result) (targets []LiftTarget, stop string) {
 
 const (
 	stopSeveral = "more than one command"
+	stopMkdir   = "more than one command (run mkdir on its own first)"
+	stopSubst   = "a substitution"
+	stopVar     = "a variable other than $X or ${X}"
+	stopGlob    = "a glob (name the files)"
 	stopWord    = "a target not spelled out"
 	stopSource  = "a source not spelled out"
 	stopWrites  = "a second write"
 	stopForm    = "a form not on the list"
+	stopFormat  = "a printf format other than %s, %b, %q or %%"
 	stopDash    = "no -- (put -- before the variable)"
 )
 
 // liftLine reads one parse of a line.
 type liftLine struct {
-	// dir is the directory the next command runs in; made are the paths the
-	// line's mkdir -p parts make, joined to the directory they ran in.
+	// dir is the directory the next command runs in.
 	dir     string
-	made    []string
 	targets []LiftTarget
 }
 
@@ -111,16 +108,16 @@ func (l *liftLine) stmt(s *syntax.Stmt) string {
 	}
 	switch cmd := s.Cmd.(type) {
 	case nil:
-		if !plainWords(s) {
-			return "a substitution"
+		if stop := plainWords(s); stop != "" {
+			return stop
 		}
 		return l.redirect(s.Redirs)
 	case *syntax.CallExpr:
 		if len(cmd.Assigns) > 0 {
 			return "an assignment"
 		}
-		if !plainWords(s) {
-			return "a substitution"
+		if stop := plainWords(s); stop != "" {
+			return stop
 		}
 		return l.call(cmd.Args, s.Redirs)
 	case *syntax.BinaryCmd:
@@ -136,8 +133,8 @@ func foreground(s *syntax.Stmt) bool {
 	return !s.Negated && !s.Background && !s.Coprocess && !s.Disown
 }
 
-// leads reports whether s is made only of literal cd and mkdir -p commands
-// joined by &&, and follows them.
+// leads reports whether s is made only of literal cd commands joined by &&,
+// and follows them.
 func (l *liftLine) leads(s *syntax.Stmt) bool {
 	if !foreground(s) || len(s.Redirs) > 0 {
 		return false
@@ -146,38 +143,15 @@ func (l *liftLine) leads(s *syntax.Stmt) bool {
 	case *syntax.BinaryCmd:
 		return cmd.Op == syntax.AndStmt && l.leads(cmd.X) && l.leads(cmd.Y)
 	case *syntax.CallExpr:
-		if len(cmd.Assigns) > 0 {
+		if len(cmd.Assigns) > 0 || len(cmd.Args) != 2 {
 			return false
 		}
-		words := make([]string, len(cmd.Args))
-		for i, a := range cmd.Args {
-			w, ok := literalWord(a)
-			if !ok || w == "" {
-				return false
-			}
-			words[i] = w
-		}
-		var operands []string
-		switch {
-		case len(words) == 2 && words[0] == "cd":
-			operands = words[1:]
-		case len(words) > 2 && words[0] == "mkdir" && words[1] == "-p":
-			operands = words[2:]
-		default:
+		name, named := literalWord(cmd.Args[0])
+		dir, ok := literalWord(cmd.Args[1])
+		if !named || name != "cd" || !ok || dir == "" || strings.HasPrefix(dir, "-") {
 			return false
 		}
-		for _, o := range operands {
-			if strings.HasPrefix(o, "-") {
-				return false
-			}
-		}
-		if words[0] == "cd" {
-			l.dir = under(l.dir, words[1])
-			return true
-		}
-		for _, o := range operands {
-			l.made = append(l.made, under(l.dir, o))
-		}
+		l.dir = under(l.dir, dir)
 		return true
 	}
 	return false
@@ -190,23 +164,66 @@ func under(dir, p string) string {
 	return path.Join(dir, p)
 }
 
-// plainWords reports whether nothing in s runs a command or assigns a
-// variable while its words are read, here documents included.
-func plainWords(s *syntax.Stmt) bool {
-	ok := true
+// plainWords returns what stops a lift when something in s may run a command
+// or assign a variable while its words are read, here documents included: a
+// substitution, or a variable in any form but a plain $X or ${X}, since a
+// shell may run code to work out the rest of one.
+func plainWords(s *syntax.Stmt) string {
+	stop := ""
 	syntax.Walk(s, func(n syntax.Node) bool {
 		switch x := n.(type) {
 		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
-			ok = false
-		case *syntax.ParamExp:
-			// ${X@P} runs what X holds.
-			if x.Flags != nil || x.Exp != nil && (x.Exp.Op == syntax.AssignUnset || x.Exp.Op == syntax.AssignUnsetOrNull || x.Exp.Op == syntax.OtherParamOps) {
-				ok = false
+			stop = stopSubst
+		case *syntax.Word:
+			if !plainParams(x.Parts) {
+				stop = stopVar
+			}
+		case *syntax.DblQuoted:
+			if !plainParams(x.Parts) {
+				stop = stopVar
 			}
 		}
-		return ok
+		return stop == ""
 	})
-	return ok
+	return stop
+}
+
+// plainParams reports whether every variable among parts is a plain $X or
+// ${X}, and none is followed by text zsh reads as its subscript or modifier
+// ($X[1], $X:h).
+func plainParams(parts []syntax.WordPart) bool {
+	for i, p := range parts {
+		x, ok := p.(*syntax.ParamExp)
+		if !ok {
+			continue
+		}
+		if !plainParam(x) {
+			return false
+		}
+		if i+1 == len(parts) || !x.Short {
+			continue
+		}
+		l, ok := parts[i+1].(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(l.Value, "[") || len(l.Value) > 1 && l.Value[0] == ':' && (l.Value[1] == '&' || l.Value[1]|0x20 >= 'a' && l.Value[1]|0x20 <= 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// plainParam reports whether x is $X or ${X}, with nothing else between the
+// braces.
+func plainParam(x *syntax.ParamExp) bool {
+	if x.Param == nil || x.Index != nil {
+		return false
+	}
+	if x.Short {
+		return x.Param.Pos().Offset() == x.Dollar.Offset()+1 && x.End().Offset() == x.Param.End().Offset()
+	}
+	return x.Param.Pos().Offset() == x.Dollar.Offset()+2 && x.Rbrace.Offset() == x.Param.End().Offset()
 }
 
 // liftCommand is how a listed program is read.
@@ -214,8 +231,6 @@ type liftCommand struct {
 	// flags are the options it may carry: single letters, none taking a
 	// value, before its operands.
 	flags string
-	// globs: an operand may be a glob.
-	globs bool
 	// mode: the first operand is a mode (chmod). copies: the last operand is
 	// the destination of the others.
 	mode, copies bool
@@ -227,12 +242,12 @@ type liftCommand struct {
 // liftCommands are the programs a role lifts a write by, each under this
 // name only.
 var liftCommands = map[string]liftCommand{
-	"tee":     {flags: "a", globs: true},
+	"tee":     {flags: "a"},
 	"touch":   {},
 	"mkdir":   {flags: "p"},
-	"rm":      {flags: "frR", globs: true},
-	"rmdir":   {globs: true},
-	"chmod":   {flags: "R", globs: true, mode: true},
+	"rm":      {flags: "frR"},
+	"rmdir":   {},
+	"chmod":   {flags: "R", mode: true},
 	"cp":      {flags: "pfvrRa", copies: true, recursive: "rRa"},
 	"mv":      {flags: "fv", copies: true},
 	"install": {flags: "vm", copies: true, value: "m"},
@@ -250,6 +265,9 @@ var liftRedirects = map[string]bool{
 // for an option or a file.
 var chmodMode = regexp.MustCompile(`^([0-7]{1,4}|([ugoa]+[-+=]|\+)[rwxXstugo]*([-+=][rwxXstugo]*)*(,[ugoa]*([-+=][rwxXstugo]*)+)*)$`)
 
+// printfFormat is a format whose only conversions are %s, %b, %q and %%.
+var printfFormat = regexp.MustCompile(`^([^%]|%[sbq%])*$`)
+
 func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 	name := args[0].Lit()
 	if liftRedirects[name] {
@@ -257,9 +275,17 @@ func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 			if readsCode(w) {
 				return stopForm
 			}
-			// printf -v assigns a variable.
-			if v, ok := literalWord(w); name == "printf" && i == 0 && (!ok || strings.HasPrefix(v, "-")) {
+			if name != "printf" || i > 0 {
+				continue
+			}
+			// printf -v assigns a variable, and zsh works out a number an
+			// argument gives as arithmetic, which may run code.
+			v, ok := literalWord(w)
+			if ok && strings.HasPrefix(v, "-") {
 				return stopForm
+			}
+			if !ok || !printfFormat.MatchString(v) {
+				return stopFormat
 			}
 		}
 		return l.redirect(rs)
@@ -296,13 +322,13 @@ func (l *liftLine) call(args []*syntax.Word, rs []*syntax.Redirect) string {
 	}
 	for _, w := range operands {
 		s := readWord(w)
-		switch {
-		case s.fixed:
-		case s.glob && c.globs:
-		default:
+		if s.glob {
+			return stopGlob
+		}
+		if !s.fixed {
 			return stopWord
 		}
-		l.targets = append(l.targets, l.target(s, ended))
+		l.targets = append(l.targets, l.target(s))
 	}
 	return ""
 }
@@ -338,7 +364,7 @@ func (c liftCommand) options(args []*syntax.Word) (operands []*syntax.Word, seen
 		}
 	}
 	for _, w := range args[i:] {
-		if s := readWord(w); (s.fixed || s.glob) && !s.home && strings.HasPrefix(s.text, "-") {
+		if s := readWord(w); s.fixed && !s.home && strings.HasPrefix(s.text, "-") {
 			return nil, "", false, "an option after an operand"
 		}
 	}
@@ -347,80 +373,67 @@ func (c liftCommand) options(args []*syntax.Word) (operands []*syntax.Word, seen
 
 // copy reads a copy's operands: one or more sources and a destination. It
 // takes only the forms that can't write one file through a link made for
-// another: the sources are one fixed or one quoted word, or several that
-// each are a fixed word, no two of one name, or a glob in its last component
-// only that can't match an option. A glob counts as several. Several may not
-// be copied recursively or with their links kept. What mv moves is removed
-// from where it was, so its sources are targets too.
+// another: the sources are one fixed or one quoted word, or several fixed
+// words, no two of one name. Several may not be copied recursively. What mv
+// moves is removed from where it was, so its sources are targets too.
 func (l *liftLine) copy(name string, c liftCommand, operands []*syntax.Word, seen string, ended bool) string {
 	if len(operands) < 2 {
 		return stopForm
+	}
+	for _, w := range operands {
+		if readWord(w).glob {
+			return stopGlob
+		}
 	}
 	dest := readWord(operands[len(operands)-1])
 	if !dest.fixed || dest.text == "" {
 		return stopWord
 	}
-	to := l.target(dest, ended)
+	to := l.target(dest)
 	words := operands[:len(operands)-1]
 	several := len(words) > 1
 	names := map[string]bool{}
 	for _, w := range words {
 		s := readWord(w)
-		if s.one && !several && name != "mv" {
+		if s.one && !s.fixed && !several && name != "mv" {
 			// "$SRC", one file whichever it is, unless it holds an option.
 			if s.dash && !ended {
 				return stopDash
 			}
+			to.Names = append(to.Names, "")
 			continue
 		}
-		dir, last := path.Split(s.text)
-		if !s.fixed && (!s.glob || last == "" || strings.ContainsAny(dir, "*?[]")) {
+		if !s.fixed {
 			return stopSource
 		}
-		if several || s.glob {
-			if strings.ContainsAny(seen, c.recursive) && c.recursive != "" {
+		if several {
+			if strings.ContainsAny(seen, c.recursive) {
 				return "-R, -r or -a with several files"
 			}
 			// ln makes links, so it takes one source.
 			if name == "ln" {
 				return "several files to link"
 			}
-		}
-		from := l.target(s, ended)
-		if from.Option && several {
-			return "no -- before a glob"
-		}
-		if several && (!s.glob || name == "mv") {
-			// A copy that follows links leaves plain files, so a name a
-			// glob and another source give is safe; a moved link is kept.
 			// A name that isn't plain ASCII may be another's to the file
 			// system though the two fold apart here.
 			n := foldName(path.Base(s.text))
-			if s.glob || names[n] || strings.ContainsFunc(n, func(r rune) bool { return r >= utf8.RuneSelf }) {
+			if names[n] || strings.ContainsFunc(n, func(r rune) bool { return r >= utf8.RuneSelf }) {
 				return "files that may share a name"
 			}
 			names[n] = true
 		}
 		if name == "mv" {
-			l.targets = append(l.targets, from)
+			l.targets = append(l.targets, l.target(s))
 		}
-		to.Sources = append(to.Sources, LiftSource{Path: from.Path, Dir: from.Dir, Glob: from.Glob, Option: from.Option})
-	}
-	to.Into = several || strings.HasSuffix(dest.text, "/")
-	for _, m := range l.made {
-		if !dest.home && m == under(l.dir, dest.text) {
-			to.Into = true
-		}
+		to.Names = append(to.Names, path.Base(s.text))
+		to.Contents = to.Contents || strings.HasSuffix(s.text, "/")
 	}
 	l.targets = append(l.targets, to)
 	return ""
 }
 
-func (l *liftLine) target(s liftWord, ended bool) LiftTarget {
-	return LiftTarget{
-		Path: s.text, Dir: l.dir, Home: s.home, Glob: s.glob,
-		Option: s.glob && !ended && strings.ContainsAny(s.text[:1], "*?["),
-	}
+func (l *liftLine) target(s liftWord) LiftTarget {
+	return LiftTarget{Path: s.text, Dir: l.dir, Home: s.home}
 }
 
 // redirect reads the redirects of a command that writes nothing itself: just
@@ -442,10 +455,13 @@ func (l *liftLine) redirect(rs []*syntax.Redirect) string {
 			return stopForm
 		}
 		s := readWord(r.Word)
+		if s.glob {
+			return stopGlob
+		}
 		if !s.fixed || s.text == "" {
 			return stopWord
 		}
-		l.targets = append(l.targets, l.target(s, true))
+		l.targets = append(l.targets, l.target(s))
 	}
 	if n == 0 {
 		return stopForm
@@ -521,18 +537,17 @@ func literalWord(w *syntax.Word) (string, bool) {
 
 // liftWord is one word of a lifted line.
 type liftWord struct {
-	// text is the word's value where fixed or glob says it is known, after
-	// ~/ when home is set.
+	// text is the word's value where fixed says it is known, after ~/ when
+	// home is set.
 	text string
 	// fixed: the word is text, whatever the shell holds. home: it started
 	// with an unquoted ~/. escaped: a backslash quoted part of it. glob: the
-	// word is text, whose only expansion is a glob bash and zsh read alike.
-	// one: the word is one word, whatever its variables hold ("$SRC"). dash:
+	// word holds an unquoted *, ? or [, which a shell may expand. one: the word is one word, whatever its variables hold ("$SRC"). dash:
 	// that word's first character could be a dash.
 	fixed, home, escaped, glob, one, dash bool
 }
 
-// shellRead are the characters, besides a plain glob's, that a shell may
+// shellRead are the characters, besides a glob's, that a shell may
 // read as more than themselves in an unquoted word.
 const shellRead = "{}()~^#"
 
@@ -542,21 +557,16 @@ func readWord(w *syntax.Word) liftWord {
 	if len(w.Parts) == 0 {
 		return liftWord{}
 	}
+	if holdsGlob(w) {
+		return liftWord{glob: true}
+	}
 	if len(w.Parts) == 1 {
-		switch p := w.Parts[0].(type) {
-		case *syntax.Lit:
-			// zsh's ** crosses directories.
-			if strings.ContainsAny(p.Value, "*?[") && !strings.ContainsAny(p.Value, shellRead+"\\") && !strings.Contains(p.Value, "**") && !strings.HasPrefix(p.Value, "=") {
-				return liftWord{text: p.Value, glob: true}
-			}
-		case *syntax.DblQuoted:
-			if !p.Dollar && oneField(p.Parts) {
-				// A backslash may join a line starting with a dash.
-				out.one, out.dash = true, true
-				if len(p.Parts) > 0 {
-					l, ok := p.Parts[0].(*syntax.Lit)
-					out.dash = !ok || l.Value == "" || strings.ContainsAny(l.Value[:1], `-\`)
-				}
+		if p, ok := w.Parts[0].(*syntax.DblQuoted); ok && !p.Dollar && oneField(p.Parts) {
+			// A backslash may join a line starting with a dash.
+			out.one, out.dash = true, true
+			if len(p.Parts) > 0 {
+				l, ok := p.Parts[0].(*syntax.Lit)
+				out.dash = !ok || l.Value == "" || strings.ContainsAny(l.Value[:1], `-\`)
 			}
 		}
 	}
@@ -633,6 +643,24 @@ func holdsBrace(w *syntax.Word) bool {
 	return false
 }
 
+// holdsGlob reports whether w holds an unquoted *, ? or [.
+func holdsGlob(w *syntax.Word) bool {
+	for _, p := range w.Parts {
+		l, ok := p.(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		for k := 0; k < len(l.Value); k++ {
+			if l.Value[k] == '\\' {
+				k++
+			} else if strings.IndexByte("*?[", l.Value[k]) >= 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // oneField reports whether a double-quoted word made of parts is one word
 // whatever its variables hold: each is a plain $X or ${X}, and not $@.
 func oneField(parts []syntax.WordPart) bool {
@@ -640,11 +668,7 @@ func oneField(parts []syntax.WordPart) bool {
 		switch x := p.(type) {
 		case *syntax.Lit:
 		case *syntax.ParamExp:
-			if x.Param == nil || x.Param.Value == "@" || x.Index != nil {
-				return false
-			}
-			// ${X} with nothing else between the braces.
-			if !x.Short && (x.Param.Pos().Offset() != x.Dollar.Offset()+2 || x.Rbrace.Offset() != x.Param.End().Offset()) {
+			if !plainParam(x) || x.Param.Value == "@" {
 				return false
 			}
 		default:

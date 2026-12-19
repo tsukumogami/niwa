@@ -60,7 +60,7 @@ const (
 	// reasonGateWriteStopped follows what stopped a role's lift of a write
 	// it could lift another way. With "gate-write: " and the longest stop it
 	// must fit MaxReason.
-	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, options first, targets in the role's entries"
+	reasonGateWriteStopped = " stops the lift; use the Write or Edit tool, or one Bash write as its own call: tee, touch, mkdir, rm, rmdir, chmod, cp, mv, install, ln, or > from echo, printf, cat, jq, head, tail, cut, tr or grep, in the role's entries"
 	// reasonGateWriteSpace is for an edit tool's path with space around it
 	// that a role could lift without it.
 	reasonGateWriteSpace = "gate-write: the path starts or ends with a space, which a tool may trim, and no role lifts that; remove the space around it"

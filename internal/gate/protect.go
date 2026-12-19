@@ -138,14 +138,15 @@ func inWakeTree(cs []string) bool {
 // for a role's lift (shellops.LiftLine); it is asked at most once, and only
 // when a role could lift one of ws. An operation a role can lift then carries
 // the lift paths of every path the line's command writes, not only its own.
+// No role lifts a glob.
 func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget, string), env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
-	all := sync.OnceValues(func() ([]string, string) {
+	all := sync.OnceValue(func() lineLift {
 		ts, stop := line()
 		if stop != "" {
-			return nil, stop
+			return lineLift{stop: stop}
 		}
-		return lineLiftPaths(ts, env)
+		return liftLinePaths(ts, env)
 	})
 	for _, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
@@ -164,32 +165,19 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 		}
 		hit, wakeHit, encloses := false, false, false
 		var lifts []string
+		stop := ""
 		if hasGlob(w.Path) && (filepath.IsAbs(w.Path) || e.Cwd != "") {
-			// Every protected match is read while a role could still lift
-			// the write; once one can't, the first protected match decides,
-			// as before.
 			matches, over := expandGlob(w.Path, e.Cwd)
 			hit = over
-			liftable := !over
 			for _, m := range matches {
-				if hit && !liftable {
+				if hit {
 					break
 				}
-				if !ProtectedWrite(m, e) {
-					continue
+				hit = ProtectedWrite(m, e)
+				wakeHit = hit && WakeWrite(m, e)
+				if hit && !wakeHit && LiftPaths(m, e) != nil {
+					stop = stopGlob
 				}
-				if !hit {
-					wakeHit = WakeWrite(m, e)
-				}
-				hit = true
-				if lp := LiftPaths(m, e); lp == nil || wakeHit {
-					liftable, lifts = false, nil
-				} else {
-					lifts = append(lifts, lp...)
-				}
-			}
-			if !liftable {
-				lifts = nil
 			}
 		} else {
 			hit = ProtectedWrite(w.Path, e)
@@ -199,13 +187,18 @@ func ResolveWrites(ws []shellops.WriteTarget, line func() ([]shellops.LiftTarget
 				lifts = LiftPaths(w.Path, e)
 			}
 		}
-		stop := ""
 		if lifts != nil {
-			var rest []string
-			if rest, stop = all(); stop != "" {
-				lifts = nil
-			} else {
-				lifts = append(lifts, rest...)
+			l := all()
+			stop = l.stop
+			own := lifts
+			lifts = nil
+			if stop == "" {
+				for _, p := range own {
+					if !l.dirs[p] {
+						lifts = append(lifts, p)
+					}
+				}
+				lifts = append(lifts, l.paths...)
 			}
 		}
 		if hit {

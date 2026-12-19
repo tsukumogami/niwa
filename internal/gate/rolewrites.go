@@ -68,68 +68,64 @@ func LiftPaths(p string, env PathEnv) []string {
 }
 
 const (
-	stopOutside  = "a path outside the role's entries"
-	stopDashName = "a file named like an option"
+	stopOutside = "a path outside the role's entries"
+	stopUnnamed = "a source not spelled out (write the destination file in full)"
+	// stopGlob is for a glob target, which no role lifts: the shell expands
+	// it by its own rules when the line runs.
+	stopGlob = "a glob (name the files)"
 )
 
-// lineLiftPaths returns the lift paths of every path in ts, the paths a
-// line's command writes, or what stops the lift: one no role can lift, a
-// glob that matches too much or a name the program would read as an option,
-// or a directory niwa doesn't know. A copy into a directory gives the path
-// of each file there too, where the line names it.
-func lineLiftPaths(ts []shellops.LiftTarget, env PathEnv) ([]string, string) {
-	var out []string
-	add := func(p string, e PathEnv) bool {
-		lp := LiftPaths(p, e)
-		out = append(out, lp...)
-		return lp != nil
-	}
+// lineLift is what a line a role may lift a write on writes.
+type lineLift struct {
+	// paths are the lift paths of every path the line's command writes.
+	paths []string
+	// dirs are those of each existing directory it copies into, judged by
+	// the paths the copy creates there and not by its own.
+	dirs map[string]bool
+	// stop is what stops the lift, paths being nil then.
+	stop string
+}
+
+// liftLinePaths reads ts, the paths a line's command writes. What stops the
+// lift is a path no role can lift, a directory niwa doesn't know, or a copy
+// into a directory under a name the line doesn't give. A copy into an
+// existing directory writes the path of each source's name there; into any
+// other destination, the path as written, and the names under it too where
+// it has to be a directory.
+func liftLinePaths(ts []shellops.LiftTarget, env PathEnv) lineLift {
+	out := lineLift{dirs: map[string]bool{}}
 	for _, t := range ts {
 		p, e, ok := liftEnv(t, env)
 		if !ok {
-			return nil, stopOutside
+			return lineLift{stop: stopOutside}
 		}
-		if t.Glob {
-			matches, stop := liftMatches(p, t.Option, e)
-			if stop != "" {
-				return nil, stop
-			}
-			for _, m := range matches {
-				if !add(m, e) {
-					return nil, stopOutside
-				}
-			}
-			continue
+		into := len(t.Names) > 0 && isDir(p, e)
+		var writes []string
+		if !into || t.Contents {
+			writes = append(writes, p)
 		}
-		if !add(p, e) {
-			return nil, stopOutside
-		}
-		if !t.Into && !isDir(p, e) {
-			continue
-		}
-		for _, s := range t.Sources {
-			names := []string{s.Path}
-			if s.Glob {
-				matches, stop := liftMatches(s.Path, s.Option, e)
-				if stop != "" {
-					return nil, stop
-				}
-				names = names[:0]
-				for _, m := range matches {
-					// A shell's * doesn't match a leading dot.
-					if b := filepath.Base(m); !strings.HasPrefix(b, ".") || strings.HasPrefix(filepath.Base(s.Path), ".") {
-						names = append(names, m)
-					}
-				}
+		if into {
+			for _, d := range LiftPaths(p, e) {
+				out.dirs[d] = true
 			}
-			for _, n := range names {
-				if !add(strings.TrimSuffix(p, "/")+"/"+filepath.Base(n), e) {
-					return nil, stopOutside
+		}
+		if into || len(t.Names) > 1 || strings.HasSuffix(p, "/") {
+			for _, n := range t.Names {
+				if n == "" {
+					return lineLift{stop: stopUnnamed}
 				}
+				writes = append(writes, strings.TrimSuffix(p, "/")+"/"+n)
 			}
+		}
+		for _, w := range writes {
+			lp := LiftPaths(w, e)
+			if lp == nil {
+				return lineLift{stop: stopOutside}
+			}
+			out.paths = append(out.paths, lp...)
 		}
 	}
-	return out, ""
+	return out
 }
 
 // liftEnv returns t's path with ~ expanded, and env with the directory t is
@@ -148,21 +144,6 @@ func liftEnv(t shellops.LiftTarget, env PathEnv) (string, PathEnv, bool) {
 		env.Cwd = filepath.Join(env.Cwd, t.Dir)
 	}
 	return p, env, filepath.IsAbs(env.Cwd)
-}
-
-// liftMatches expands a glob. With option set, a match starting with - stops
-// the lift, since the program would read it as an option.
-func liftMatches(p string, option bool, env PathEnv) ([]string, string) {
-	matches, over := expandGlob(p, env.Cwd)
-	if over {
-		return nil, "a glob that matches too much"
-	}
-	for _, m := range matches {
-		if option && !strings.Contains(p, "/") && strings.HasPrefix(filepath.Base(m), "-") {
-			return nil, stopDashName
-		}
-	}
-	return matches, ""
 }
 
 func isDir(p string, env PathEnv) bool {
