@@ -595,10 +595,14 @@ func newGateContext(dir, sessionID string) *gateContext {
 		// The machine config is read on its own here, since the setting
 		// for this case lives there. A missing file gives the default; one
 		// that exists and can't be read or parsed closes the reads, since
-		// it may hold "closed".
+		// it may hold "closed". A dangling symlink at the path exists too,
+		// though the load reads it as missing, so the path is checked with
+		// Lstat first.
 		g.failureMode = gate.PolicyFailureClosed
-		if global, gerr := config.LoadGlobalConfig(); gerr == nil && global != nil {
-			g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+		if path, perr := config.GlobalConfigPath(); perr == nil && !machineConfigDangling(path) {
+			if global, gerr := config.LoadGlobalConfigFrom(path); gerr == nil && global != nil {
+				g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
+			}
 		}
 	} else {
 		if g.root == "" {
@@ -608,6 +612,11 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.failureMode = gate.PolicyFailureReads
 		if layers.global != nil {
 			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
+		}
+		// The layers read a dangling symlink at the machine config path as
+		// a missing file; it isn't one, and it may point at "closed".
+		if path, perr := config.GlobalConfigPath(); perr == nil && machineConfigDangling(path) {
+			g.failureMode = gate.PolicyFailureClosed
 		}
 		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}
@@ -620,6 +629,17 @@ func newGateContext(dir, sessionID string) *gateContext {
 		}
 	}
 	return g
+}
+
+// machineConfigDangling reports whether something exists at path (a
+// symlink, say) though it can't be followed to a file: the load would read
+// it as missing and give the default, but it isn't missing.
+func machineConfigDangling(path string) bool {
+	if _, err := os.Lstat(path); err != nil {
+		return false
+	}
+	_, err := os.Stat(path)
+	return os.IsNotExist(err)
 }
 
 // harnessEnvName is the variable niwa dispatch reads its harness from.

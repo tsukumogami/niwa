@@ -393,9 +393,27 @@ that's only the start of it (`bind-`, `bind-ro`), as in
 shell runs is unresolved when printf's format holds a `%` directive or an
 escape other than `\n`, or echo's words hold a backslash, and a line that
 names `authority` and runs unresolved shell text is denied by
-`builtin:bind-root`. It also denies `grep bind-root docs`, and a line that
+`builtin:bind-root`. Shell text built at run time counts the same: a process
+substitution (`sh <(printf 'niwa authority b%s' ind-root)`), a script file
+the line writes and then runs (`printf ... > f; sh f`), and text `eval`
+runs, on a line that names `authority`, are denied by `builtin:bind-root`
+for every session, not asked as the unresolved rule would ask a session no
+dispatch started. It also denies `grep bind-root docs`, and a line that
 pipes formatted text naming `authority` into a shell; that's the cost of
-reading the line as written.
+reading the line as written. A split of the word `authority` itself, with
+the subcommand word split too so no whole or leading part of it shows,
+isn't seen by any of these checks: it falls to the unresolved rule,
+which denies a dispatched session and asks one no dispatch started, and the
+command's own placement check below is the backstop.
+
+The gate reads command lines, not what an interpreter or a script file does
+with them. Inline code (`python3 -c` with a spliced `os.system`, or an
+`open()` of `.niwa/root-session.json`, `perl -e`), a pipe into an
+interpreter that runs its standard input, and `sh f.sh` are outside what it
+sees, as they are for every command it guards. So the denial above keeps a
+session from binding itself only as far as the gate can read the line; the
+command's refusal of any caller it doesn't place as a person, below, is what
+holds where the gate can't see.
 
 bind-root stays denied while the policy can't load. None of these checks
 reads the policy, so a `[gate]` table with an error still gives
@@ -404,7 +422,10 @@ reads the policy, so a `[gate]` table with an error still gives
 The command doesn't rely on the gate alone. It refuses a caller it places
 as an agent, by an agent's session variables or the caller key, or by a
 `claude` or `codex` process above it, even when standard input and output
-are a terminal, as `script -q /dev/null` gives them. The
+are a terminal, as `script -q /dev/null` gives them. It refuses a caller it
+can't place as a person too, such as one with an ancestor whose process or
+environment couldn't be read, since that ancestor could be an agent; the
+refusal names what niwa saw. The
 binding, the `.niwa` directory holding it, the instance directory and the
 machine config's directory are all gate-write. So are the account home's
 `.config/niwa` and `.claude/sessions`, read from the user database as
@@ -850,6 +871,16 @@ text is outside what the gate reads, with or without a grant.
 A session niwa didn't dispatch gets `none` when every operation in
 `could_be` gets `none` for it, and ask otherwise.
 
+Formatted text piped to a shell is unresolved too, and could be any gated
+operation: `printf '%s\n' 'echo hi' | sh` and `echo -e 'ls\nls' | bash`,
+where printf's format holds a `%` directive or an escape other than `\n`,
+or echo's words hold a backslash. No workspace config lifts it. A role's
+command entry never answers the unresolved rule, and a grant can't decide a
+line that could be anything, so a dispatched session is denied it whatever
+it holds. Write the line literally instead, as `sh -c 'echo hi'`, or put it
+in a script file and run that (a file `[gate.scripts]` lists is decided by
+its entry).
+
 ### Re-runs
 
 The release list names workflows by file or by display name, so the gate
@@ -1067,7 +1098,12 @@ diagnostics still get through. Any other value is invalid: it fails the
 policy itself, naming the key, and the reads stay closed. It's a machine key
 because the workspace config is the thing that failed to load. When the
 machine config is missing, the default applies; one that exists but can't be
-read or parsed closes the reads, since it may hold `"closed"`. The key's name
+read or parsed closes the reads, since it may hold `"closed"`, and so does a
+dangling symlink at its path. A misspelt key is ignored like any other
+unknown `[global]` key, so the default stays without a word: to confirm the
+setting took, run `niwa gate explain` on a read such as `git log` for a
+dispatched session while the policy can't load, and check that its verdict
+is the one the setting gives. The key's name
 starts with neither `gate_` nor `authority_`, so a niwa older than the
 setting ignores it and keeps its own closed behaviour. An older niwa that
 rewrites the machine config (`niwa config set`) drops keys it doesn't know,
