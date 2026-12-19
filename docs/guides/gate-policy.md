@@ -715,20 +715,26 @@ the line they are defined. A `cd` to an absolute directory or a known home
 clears either state.
 
 The gate follows the previous directory and the directory stack the line
-itself builds. `cd -` and `cd ~-` go back to the directory the last `cd`,
-`pushd` or `popd` left, and `popd` to the one the line's own `pushd` left,
-so `cd build && make && cd - && echo ok > status.txt` is checked in the
-starting directory, and `cd ~/.claude; cd /tmp; cd -; echo x > settings.json`
-is a `gate-write`. A move past what the line built is unresolved, with
-`sourced` when a file was sourced earlier in the line and `moved-dir`
-otherwise: a `cd -` before any move the gate saw or after the line wrote
-`OLDPWD`, a `popd` with no `pushd` of the line's left to undo, or after a
-plain `cd`, a sourced file or other text that may move came since the
-`pushd`, a `popd` or `pushd` with an option or `+N` or `-N`, a `pushd`
-with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which go to a
-stack entry. The gate assumes every `cd` it follows succeeds and runs, as
-it does for any `cd`. Give the target as an absolute path: a separate
-command doesn't help, since it starts in the same directory.
+itself builds, through moves known to have succeeded. A `cd` that fails
+leaves `OLDPWD` and the stack as they were, so a move counts only when the
+command after it runs only once it succeeded: it's joined to that command
+by `&&`, or `set -e` (or `set -o errexit`), written literally, is on and
+the move isn't in a condition, on the left of `||`, or negated. `cd -` and
+`cd ~-` then go back to the directory the last `cd`, `pushd` or `popd`
+left, and `popd` to the one the line's own `pushd` left, so
+`cd build && make && cd - && echo ok > status.txt` is checked in the
+starting directory, and
+`cd ~/.claude && cd /tmp && cd - && echo x > settings.json` is a
+`gate-write`. Anything else is unresolved, with `sourced` when a file was
+sourced earlier in the line and `moved-dir` otherwise: a `cd -` or `popd`
+when it, or any move since the one it goes back past, may have failed
+(`cd /tmp; cd -; echo x > notes.txt`), a `cd -` before any move the gate saw
+or after the line wrote `OLDPWD`, a `popd` with no `pushd` of the line's
+left to undo, or after a plain `cd`, a sourced file or other text that may
+move came since the `pushd`, a `popd` or `pushd` with an option or `+N` or
+`-N`, a `pushd` with no directory, and zsh's `cd +N`, `cd -N` and
+`chdir +N`, which go to a stack entry. Give the target as an absolute path:
+a separate command doesn't help, since it starts in the same directory.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
