@@ -778,7 +778,14 @@ func callerCap(grants grantResolver, caller callerSession, parent *authority.Rec
 		// In an instance no dispatch made, the session a person bound at
 		// its root holds the machine config's roles for it, and hands out
 		// only those; it still grants no authority.
-		none.MachineRoles = boundRootCallerRoles(grants, placed, cwdInstance)
+		var noProcStart bool
+		none.MachineRoles, noProcStart = boundRootCallerRoles(grants, placed, cwdInstance)
+		if noProcStart {
+			// The machine config gives this root roles, and the session
+			// record that would name the bound session has no procStart:
+			// say so, or the refusal is silent about why.
+			none.Stripped += "; " + callerplace.EvidenceNoProcStart
+		}
 	}
 	return none
 }
@@ -796,29 +803,31 @@ var dispatchAccountHome = callerplace.AccountHome
 // The entries come only from the account's own machine config (see
 // accountInstanceRoles), never from a config the caller's XDG_CONFIG_HOME or
 // HOME points at, so what the bound session can hand out is limited to the
-// roles that config's entries give the root.
-func boundRootCallerRoles(grants grantResolver, caller callerSession, inst workspace.FoundInstance) []string {
+// roles that config's entries give the root. noProcStart is set when the
+// config gives entries and the session record has no procStart, so the
+// caller can't be named.
+func boundRootCallerRoles(grants grantResolver, caller callerSession, inst workspace.FoundInstance) (roles []string, noProcStart bool) {
 	if os.Getenv(config.DispatchModeEnv) != "" {
-		return nil
+		return nil, false
 	}
 	entries := accountInstanceRoles(grants.policy)
 	if len(entries) == 0 {
-		return nil
+		return nil, false
 	}
 	// The caller is the session the nearest claude process's own session
 	// record names, found by a walk that refuses a process started with the
 	// caller key or the dispatch mode. Its variables and job record are the
 	// caller's to set, so they never choose the id; when set, they must
 	// agree with it.
-	id, ok := callerplace.NearestSessionRecordID()
+	id, noProcStart, ok := callerplace.NearestSessionRecord()
 	if !ok {
-		return nil
+		return nil, noProcStart
 	}
 	if caller.Var != "" && caller.Var != id {
-		return nil
+		return nil, false
 	}
 	if caller.RecordID != "" && !caller.RecordElsewhere && caller.RecordID != id {
-		return nil
+		return nil, false
 	}
 	return authority.MachineRoles(authority.MachineRoleQuery{
 		SessionID:    id,
@@ -826,7 +835,7 @@ func boundRootCallerRoles(grants grantResolver, caller callerSession, inst works
 		InstanceRoot: inst.Instance,
 		Entries:      entries,
 		Reads:        machineRoleReads(),
-	})
+	}), false
 }
 
 // accountInstanceRoles reads [[instance_roles]] from the account home's
