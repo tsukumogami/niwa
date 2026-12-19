@@ -698,12 +698,21 @@ usual. The base config can list more:
 sourced_keeps_dir = ["/opt/tools/env.sh", "~/.config/dev-env.sh"]
 ```
 
-Each entry is an absolute path or a `~/` path under the hook's home,
-written out, with no glob or variable. A sourced file matches an entry when
-its name, read from the line's directory when it's relative, is the same
-path. An overlay can't set the key: its list is ignored with a warning,
-since it only ever lifts. A file the line itself wrote before sourcing it
-is unresolved whatever its name.
+Each entry is an absolute path, a `~/` path under the hook's home, or a
+path relative to the root of the git repository holding the command's
+starting directory, such as `.env` or `scripts/env.sh`, written out with no
+glob, no variable and no `.` or `..` part. A sourced file matches an entry
+when its name, read from the line's directory when it's relative, is the
+same path, so with `.env` listed, `source .env; echo x > notes.txt` and
+`set -a; source .env; set +a; echo x > notes.txt` are checked as usual
+anywhere in the repository, and `sub/.env` doesn't match. Outside a
+repository a relative entry matches nothing. An overlay can't set the key:
+its list is ignored with a warning, since it only ever lifts. A file the
+line itself wrote before sourcing it is unresolved whatever its name, and
+so is one inside a directory it wrote: a redirection, `cp`, `mv`, `ln`,
+`install` or any other write operand counts, and so does a write whose
+place the gate can't tell (a relative path after a lost directory, a glob,
+a word known only at run time).
 
 Eval text, a trap handler, alias text, a pipeline's last command (zsh runs
 it in the current shell) and a call to a function the line defines also
@@ -716,25 +725,34 @@ clears either state.
 
 The gate follows the previous directory and the directory stack the line
 itself builds, through moves known to have succeeded. A `cd` that fails
-leaves `OLDPWD` and the stack as they were, so a move counts only when the
-command after it runs only once it succeeded: it's joined to that command
-by `&&`, or `set -e` (or `set -o errexit`), written literally, is on and
-the move isn't in a condition, on the left of `||`, or negated. `cd -` and
-`cd ~-` then go back to the directory the last `cd`, `pushd` or `popd`
-left, and `popd` to the one the line's own `pushd` left, so
-`cd build && make && cd - && echo ok > status.txt` is checked in the
+leaves `OLDPWD` and the stack as they were, so `cd -`, `cd ~-` and `popd`
+are followed only within one list of plain commands joined by `&&` alone:
+the move they go back to and every move after it sit on their left in that
+list, which has no `||`, no pipe, no group or subshell, no negated command
+and isn't itself in a condition (an `if` or `while` condition, the left of
+`&&` or `||`, a `!`). Each command there runs only once the one before it
+succeeded. `cd -` and `cd ~-` then go back to the directory the list's last
+`cd`, `pushd` or `popd` left, and `popd` to the one the list's own `pushd`
+left, so `cd build && make && cd - && echo ok > status.txt` and
+`pushd x && make && popd && echo done > status.txt` are checked in the
 starting directory, and
 `cd ~/.claude && cd /tmp && cd - && echo x > settings.json` is a
-`gate-write`. Anything else is unresolved, with `sourced` when a file was
-sourced earlier in the line and `moved-dir` otherwise: a `cd -` or `popd`
-when it, or any move since the one it goes back past, may have failed
-(`cd /tmp; cd -; echo x > notes.txt`), a `cd -` before any move the gate saw
-or after the line wrote `OLDPWD`, a `popd` with no `pushd` of the line's
-left to undo, or after a plain `cd`, a sourced file or other text that may
-move came since the `pushd`, a `popd` or `pushd` with an option or `+N` or
-`-N`, a `pushd` with no directory, and zsh's `cd +N`, `cd -N` and
-`chdir +N`, which go to a stack entry. Give the target as an absolute path:
-a separate command doesn't help, since it starts in the same directory.
+`gate-write`. `set -e` doesn't count: `set -e; cd build; make; cd -; echo
+ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
+the list runs (eval text, alias text, a trap) isn't part of the list.
+
+Anything else is unresolved, with `sourced` when a file was sourced earlier
+in the line and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+outside its list (`cd /tmp; cd -; echo x > notes.txt`,
+`cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
+wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
+plain `cd`, a sourced file or other text that may move came since the
+`pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
+whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
+`pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
+go to a stack entry. Give the target as an absolute path, or join the moves
+and the `cd -` or `popd` with `&&`: a separate command doesn't help, since
+it starts in the same directory.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
