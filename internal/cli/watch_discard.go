@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,20 +41,27 @@ var watchDiscardCmd = &cobra.Command{
 	Short: "Discard every staged review from one source",
 	Long: `Discard every staged review from one source in this workspace. For each
 review, in the order niwa watch staged shows, discard runs the workspace's
-pre-removal check, stops the review's Claude Code session, removes it from
-the agent view, waits up to 10 seconds for the session's own processes (its
+pre-removal check, asks niwa's removal rule about the instance and the
+session's job directory, stops the review's Claude Code session, removes it
+from the agent view, waits up to 10 seconds for the session's own processes (its
 hooks, proved by the session id in their environment) to leave the
 instance, destroys its instance and deletes its staged record. Discard
 never waits for or stops any other process; one in the instance keeps it,
 with a line saying why.
 
-Nothing is forced. A review the pre-removal check keeps, whose session
-Claude Code won't stop or remove, whose record holds no session id, or whose
-instance another niwa command is acting on is reported with the reason and
-stays staged, and discard goes on to the rest. It exits 1 if any review was
-kept. claude rm is never asked to discard unpushed work. When niwa's removal
-rule keeps an instance, the session is already gone, so the record is still
-deleted and the review is reported as removed with its instance kept.
+Nothing is forced. A review the pre-removal check or the removal rule keeps,
+whose session Claude Code won't stop or remove, whose record holds no
+session id, whose instance can't be destroyed, or whose instance another
+niwa command is acting on is reported with the reason and stays staged, and
+discard goes on to the rest. It exits 1 if any review was kept. claude rm is
+never asked to discard unpushed work.
+
+The rule is asked before the session is touched, so unpushed work in the
+instance or in the session's job directory keeps the whole review. It is
+asked again after the stop, and once more when the session is gone. If only
+that last time keeps the instance, for a process still running in it, say,
+the record is still deleted and the review is reported as removed with its
+instance kept.
 
 Discard lists the reviews and asks once at a terminal, naming any that hold
 a review draft or whose session is waiting on a person. --yes skips the
@@ -312,8 +320,8 @@ type discarder struct {
 	gate   *removalGate
 	onReap *onReapStep
 
-	// leftStopped is each session discard couldn't remove from the agent
-	// view once it was stopped, by short id and review.
+	// leftStopped is each session discard stopped, or found stopped, and
+	// didn't remove from the agent view, by short id and review.
 	leftStopped []string
 	// writable is each directory niwa's check refused for group or other
 	// write, in the order met.
@@ -322,8 +330,9 @@ type discarder struct {
 
 // discard removes one staged review or document session, in order: the
 // instance lock, a document record's checks (not decided, its own koto
-// store), the session id, the pre-removal check, claude stop and claude rm,
-// for a document the decision read on the stopped session, then the teardown
+// store), the session id, the pre-removal check, the removal rule without its
+// liveness check, claude stop and claude rm (with the rule asked again between
+// them), for a document the decision read on the stopped session, then the teardown
 // a pass gives a request whose session is gone, and for a document the koto
 // store's removal. It returns why the request was kept, or "" once its
 // record is gone. A document kept at the decision read has already lost its
@@ -367,6 +376,12 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 		return keepWhy{Reason: reason, Answer: gateAnswerOf(d.gate)}
 	}
 	if d.src.DiscardsSession {
+		// claude rm deletes the session's job directory, which the rule
+		// judges with the instance, so the rule is asked before the session
+		// is touched. A review it keeps is left whole.
+		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
+			return why
+		}
 		if why := d.removeSession(rec); why.Reason != "" {
 			return why
 		}
@@ -387,29 +402,20 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	// in the instance, and the rule keeps an instance any live process sits
 	// in. Discard waits a short, fixed time for the session's own processes,
 	// proved by the session id in their environment, before it asks the
-	// rule. It stops nothing, and the rule is asked the same way after.
+	// whole rule. It stops nothing, and the rule is asked the same way after.
 	if d.src.DiscardsSession {
 		d.waitDiscardedSessionHooks(stagedLabel(rec), row.handle, rec.InstancePath, recordSessionIDs(rec))
 	}
 	// A person asked for this removal, so a review instance's pull-request
 	// clone is left out of the rule as niwa destroy leaves it out.
-	//
-	// The review's draft is the review flow's output, at the one path niwa
-	// names in the review's prompt. The person asked to discard the review,
-	// the list above names a draft that holds anything, and the line below
-	// names the draft once it is removed, with --yes too. So a regular file
-	// at that path goes with the instance. A link there, or anything else
-	// that isn't a regular file, is judged like any other file and keeps the
-	// instance. A document session has no review draft, so its record never
-	// names one. An empty draft goes too: the list doesn't name it, but it
-	// holds nothing to lose.
-	var discarded []string
-	draft := !rec.IsDocument() && reviewDraftFile(rec)
-	if draft {
-		discarded = []string{watch.DefaultDraftRelPath}
+	discarded := discardedDraft(rec)
+	removed, err := teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard",
+		stagedTeardown{Discarded: discarded, KeepOnDestroyError: true})
+	if err != nil {
+		return failedWhy("its session is gone, but its instance couldn't be destroyed, so its record stays: " + removal.ScrubEvidence(err.Error(), 400))
 	}
-	if teardownStagedRecord(d.out, d.root, row.handle, rec, "discarded by niwa watch discard", discarded) {
-		if draft {
+	if removed {
+		if len(discarded) > 0 {
 			fmt.Fprintf(d.out, "niwa watch: removed review draft %s with the instance of %s (handle %s)\n", watch.DefaultDraftRelPath, stagedLabel(rec), row.handle)
 		}
 		reapDiscardedReview(d.onReap, d.root, rec)
@@ -427,10 +433,73 @@ func (d *discarder) discardWhy(row discardRow) keepWhy {
 	return keepWhy{}
 }
 
+// discardedDraft is the review's draft as a path the person discards with the
+// instance, or nil when there is none.
+//
+// The draft is the review flow's output, at the one path niwa names in the
+// review's prompt. The person asked to discard the review, discard's list
+// names a draft that holds anything, and discard names the draft once it is
+// removed, with --yes too. So a regular file at that path goes with the
+// instance. A link there, or anything else that isn't a regular file, is
+// judged like any other file and keeps the instance. A document session has no
+// review draft, so its record never names one. An empty draft goes too: the
+// list doesn't name it, but it holds nothing to lose.
+func discardedDraft(rec watch.StagedRecord) []string {
+	if rec.IsDocument() || !reviewDraftFile(rec) {
+		return nil
+	}
+	return []string{watch.DefaultDraftRelPath}
+}
+
+// keptBeforeRemoval asks the removal rule about the review, its session's job
+// directory included, while nothing has been removed yet. It returns why the
+// rule keeps the review, or why it couldn't be asked, which keeps too.
+//
+// Only the liveness check is left out: discard is about to stop the session,
+// so the session and its processes in the instance would keep every review
+// that is still running. The whole rule is asked again once they are gone.
+//
+// The rule has nothing to judge once the instance is gone, as when another
+// command removed it while discard waited for an answer. A job directory still
+// there would then go to claude rm unjudged, so it keeps the review.
+func (d *discarder) keptBeforeRemoval(rec watch.StagedRecord) keepWhy {
+	if _, err := os.Lstat(rec.InstancePath); errors.Is(err, fs.ErrNotExist) {
+		jobsRoot, err := passJobsRoot()
+		if err != nil {
+			return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(jobsRootReason(err), 400))
+		}
+		if jobDirFor(jobsRoot, rec.SessionID) != "" {
+			return failedWhy("its instance is gone, so the removal rule can't judge its session's job directory, which claude rm would delete")
+		}
+	}
+	verdict, unasked := judgeByRule(d.root, rollbackUnit{
+		InstancePath: rec.InstancePath,
+		Liveness:     removal.LivenessGone,
+		SessionID:    rec.SessionID,
+		Discarded:    discardedDraft(rec),
+	})
+	if unasked != "" {
+		return failedWhy("the removal rule couldn't be asked: " + removal.ScrubEvidence(unasked, 400))
+	}
+	verdict.Checks = slices.DeleteFunc(verdict.Checks, func(c removal.Check) bool { return c.Name == removal.CheckLiveness })
+	if len(verdict.Checks) == 0 {
+		return keepWhy{}
+	}
+	var lines []string
+	for _, k := range keptUnitLines("", verdict) {
+		lines = append(lines, keptCheckLine(k.Check))
+	}
+	// A verdict that keeps for liveness alone was handled above, so the kind
+	// is Keep, or KeepAndTrim, whose trim discard never runs.
+	return keepWhy{Reason: strings.Join(lines, "; "), Answer: verdictAnswer(verdict)}
+}
+
 // removeSession stops the review's Claude Code session when it is running and
 // removes it from the agent view, never with the option that discards unpushed
-// work. A session Claude Code no longer lists has nothing left to stop or
-// remove. It returns why the session was kept, or "".
+// work. A session that was running could have written work since the rule was
+// asked, so the rule is asked again between the two. A session Claude Code no
+// longer lists has nothing left to stop or remove. It returns why the session
+// was kept, or "".
 func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 	rows, err := listClaudeSessionsFunc(d.ctx)
 	if err != nil {
@@ -454,12 +523,16 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 		case waitGone:
 			return keepWhy{}
 		}
+		if why := d.keptBeforeRemoval(rec); why.Reason != "" {
+			d.noteLeftStopped(rec)
+			return why
+		}
 	}
 	out, err := removeClaudeSessionFunc(withRemovalSession(d.ctx, rec.SessionID), rec.ShortID)
 	if err == nil {
 		return keepWhy{}
 	}
-	d.leftStopped = append(d.leftStopped, safeText(rec.ShortID)+" ("+safeText(watch.RequestIdentity(rec))+")")
+	d.noteLeftStopped(rec)
 	var ve *removal.VetError
 	if !errors.As(err, &ve) {
 		return heldWhy("claude rm refused it: " + removal.ScrubEvidence(firstLine(out, err), 400))
@@ -475,6 +548,11 @@ func (d *discarder) removeSession(rec watch.StagedRecord) keepWhy {
 		return keepWhy{Reason: reason, Answer: vetAnswer(err)}
 	}
 	return keepWhy{Reason: reason + vetRemedy(err), Answer: vetAnswer(err)}
+}
+
+// noteLeftStopped records a session discard leaves stopped, for report.
+func (d *discarder) noteLeftStopped(rec watch.StagedRecord) {
+	d.leftStopped = append(d.leftStopped, safeText(rec.ShortID)+" ("+safeText(watch.RequestIdentity(rec))+")")
 }
 
 // report prints, after discard's summary, the sessions it left stopped and

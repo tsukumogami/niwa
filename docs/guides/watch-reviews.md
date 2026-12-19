@@ -566,18 +566,30 @@ For each review, in that order, discard:
 1. takes the review instance's lock, so it never races a resume, destroy or
    reap acting on the instance;
 2. runs the workspace's pre-removal command (`[session.before_remove]`);
-3. stops the review's Claude Code session if it's running, then removes it
-   from the agent view with `claude rm`, never with the option that throws
-   away unpushed work;
-4. waits, for at most 10 seconds, for the stopped session's own processes
+3. asks niwa's removal rule about the instance and the session's job
+   directory, which `claude rm` deletes. Only the check for live processes
+   is left out, since the session may still be running;
+4. stops the review's Claude Code session if it's running and asks the rule
+   again, in case the session wrote something before it stopped;
+5. removes the session from the agent view with `claude rm`, never with the
+   option that throws away unpushed work;
+6. waits, for at most 10 seconds, for the stopped session's own processes
    to leave the instance (see below);
-5. destroys the instance and deletes the staged record, as a pass does for
-   a review whose session is gone.
+7. asks the whole rule once more, destroys the instance and deletes the
+   staged record, as a pass does for a review whose session is gone.
 
 Nothing is forced. A review is kept, with its record, and reported with the
 reason when another niwa command holds its instance, its record holds no
-session id, the pre-removal command refuses it, or Claude Code won't stop or
-remove its session; discard goes on to the rest and exits 1 at the end.
+session id, the pre-removal command refuses it, the removal rule keeps it or
+can't be asked, or Claude Code won't stop or remove its session; discard goes
+on to the rest and exits 1 at the end. So a commit nobody pushed, in the
+instance or in the session's job directory, keeps the whole review. One kept
+at step 3 hasn't been touched: its session is still running.
+
+When the instance can't be destroyed, discard reports the error, keeps the
+staged record and the session's mapping, and exits 1. The session is already
+gone by then.
+
 Before anything is removed, each record's handle must be a safe handle and
 its instance must be one of the workspace's instances, so a hand-edited
 record can't point discard at another directory; a record that fails either
@@ -666,10 +678,10 @@ unchanged, and asked the same way after the wait:
 niwa watch: staged review for acme/api#12 (handle watch_acme_api_12): discard didn't wait for pid 4182 in the instance: niwa can't tie it to the review's session: its environment holds no Claude Code session id
 ```
 
-When niwa's removal rule keeps an instance, the session is already gone, so
-the record is still deleted and the review counts as discarded; the line
-says the rule kept its instance, and the instance waits for the normal
-lifecycle to reap it.
+When only that last time keeps the instance, for a process still running in
+it, say, the session is already gone, so the record is still deleted and the
+review counts as discarded; the line says the rule kept its instance, and the
+instance waits for the normal lifecycle to reap it.
 
 A discarded pull request stays recorded at the head it was staged against,
 so the next pass doesn't stage it again. Once it gets a new head, a pass
@@ -1351,8 +1363,9 @@ no open time, so they rank after the ready pull requests that have one.
 `niwa watch discard --source documents` discards every undecided document
 session the way it discards reviews, and removes each one's koto store with
 its record. It leaves a decided one untouched, and the next pass cleans it
-up by its outcome. A session's decision can only be read once the session
-has stopped, so discard stops and removes the session first. If the store
+up by its outcome. The removal rule is asked first here too, so a session it
+keeps is left whole. A session's decision can only be read once the session
+has stopped, so discard stops and removes the session next. If the store
 then holds a decision the session recorded before discard stopped it, or
 can't be read, discard keeps the record, the instance and the koto store
 without the session, and `niwa watch decide <handle>` finishes a recorded

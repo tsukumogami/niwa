@@ -1700,7 +1700,9 @@ func discardStagedRecord(out io.Writer, root, handle string, rec watch.StagedRec
 	if rec.InstancePath != "" && !gate.ask(rec.InstancePath, recordSessionIDs(rec)) {
 		return false
 	}
-	return teardownStagedRecord(out, root, handle, rec, reason, nil)
+	// A destroy that fails is left as it is here: the record still goes.
+	removed, _ := teardownStagedRecord(out, root, handle, rec, reason, stagedTeardown{})
+	return removed
 }
 
 // recordSessionIDs is the session ids the pre-removal command is told about
@@ -1712,21 +1714,31 @@ func recordSessionIDs(rec watch.StagedRecord) []string {
 	return nil
 }
 
+// stagedTeardown is what niwa watch discard asks of teardownStagedRecord
+// beyond what a pass does. The zero value is a pass's.
+type stagedTeardown struct {
+	// Discarded are the instance-relative paths of files a person asked to
+	// discard with the instance (removal.Unit.Discarded).
+	Discarded []string
+	// KeepOnDestroyError keeps the session mapping and the record when the
+	// instance can't be destroyed, and returns the error. Without it the
+	// error is dropped and both are deleted.
+	KeepOnDestroyError bool
+}
+
 // teardownStagedRecord is discardStagedRecord after the pre-removal command
 // allowed it: the removal rule, the instance's destroy and the record's
 // deletion. niwa watch discard asks the pre-removal command itself, before it
 // touches the Claude Code session, and then calls this, so the command runs
-// once per record. Its result is discardStagedRecord's.
-//
-// discarded are the instance-relative paths of files a person asked to
-// discard with the instance (removal.Unit.Discarded); only niwa watch
-// discard passes any.
-func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, discarded []string) bool {
+// once per record. removed is discardStagedRecord's result. err is a failed
+// destroy that left the mapping and the record in place, which only
+// opts.KeepOnDestroyError asks for.
+func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRecord, reason string, opts stagedTeardown) (removed bool, err error) {
 	isLive := rec.InstancePath != "" && stagedInstanceLiveFunc(defaultJobsDir(), rec.InstancePath)
 	kept := false
 	if rec.InstancePath != "" {
 		ids := recordSessionIDs(rec)
-		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, Discarded: discarded}
+		u := rollbackUnit{InstancePath: rec.InstancePath, Liveness: removal.LivenessGone, Discarded: opts.Discarded}
 		if isLive {
 			u.Liveness = removal.LivenessLive
 		}
@@ -1743,14 +1755,19 @@ func teardownStagedRecord(out io.Writer, root, handle string, rec watch.StagedRe
 		fmt.Fprintf(out, "niwa watch: discarding %s (handle %s): %s\n",
 			stagedLabel(rec), handle, reason)
 		if rec.InstancePath != "" {
-			_ = destroyInstanceFunc(rec.InstancePath) // best-effort: a dead instance is already gone
+			err := destroyInstanceFunc(rec.InstancePath)
+			// An instance that is already gone is what the destroy was for,
+			// whatever the destroy says about it.
+			if _, statErr := os.Lstat(rec.InstancePath); err != nil && opts.KeepOnDestroyError && !errors.Is(statErr, fs.ErrNotExist) {
+				return false, err
+			}
 		}
 	}
 	deleteReviewMapping(out, root, rec)
 	if err := watch.DeleteStagedRecord(root, handle); err != nil {
 		fmt.Fprintf(out, "niwa watch: warning: could not delete staged record %s: %v\n", handle, err)
 	}
-	return !kept
+	return !kept, nil
 }
 
 // currentHeads fetches the current head SHA of every previously-handled, in-scope

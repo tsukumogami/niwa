@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/tsukumogami/niwa/internal/removal"
 	"github.com/tsukumogami/niwa/internal/watch"
 	"github.com/tsukumogami/niwa/internal/workspace"
 )
@@ -106,10 +111,180 @@ func TestWatchDiscard_UnpushedWorkInTheJobDirectoryKeepsTheWholeReview(t *testin
 	if len(d.claude.stops) != 0 {
 		t.Errorf("claude stop ran for %v", d.claude.stops)
 	}
-	for _, want := range []string{"held: repository check: ", "scratch", "discarded 0 of 1 staged reviews from github"} {
+	for _, want := range []string{"repository check: job:scratch: ", "discarded 0 of 1 staged reviews from github"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
 	assertReviewWhole(t, d, rec, jobDir, out)
+}
+
+// TestWatchDiscard_WorkWrittenBeforeTheStopKeepsTheSession: the rule passes
+// the review, and the session commits work in its job directory before it
+// stops. The rule is asked again before claude rm, so the work stays.
+func TestWatchDiscard_WorkWrittenBeforeTheStopKeepsTheSession(t *testing.T) {
+	d, rec, jobDir := judgeFirstReview(t)
+	repo := filepath.Join(jobDir, "scratch")
+	stop := stopSessionFunc
+	stopSessionFunc = func(ctx context.Context, short string) error {
+		unpushedRepo(t, repo)
+		return stop(ctx, short)
+	}
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil {
+		t.Errorf("discard exited 0 with a kept review:\n%s", out)
+	}
+	if !slices.Equal(d.claude.stops, []string{rec.ShortID}) {
+		t.Errorf("claude stop ran for %v, want [%s]", d.claude.stops, rec.ShortID)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		t.Errorf("the work is gone: %v", err)
+	}
+	for _, want := range []string{"repository check: job:scratch: ", "left stopped, still listed in claude agents: " + rec.ShortID} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	assertReviewWhole(t, d, rec, jobDir, out)
+}
+
+// TestWatchDiscard_ARuleThatCantBeAskedKeepsTheWholeReview: a removal rule
+// niwa can't ask keeps the review as could-not-check, before anything is
+// stopped or deleted.
+func TestWatchDiscard_ARuleThatCantBeAskedKeepsTheWholeReview(t *testing.T) {
+	cases := map[string]struct {
+		arrange func(t *testing.T, d *discardEnv)
+		want    string
+	}{
+		"jobs root": {
+			arrange: func(t *testing.T, _ *discardEnv) {
+				prev := passHomeDir
+				passHomeDir = func() (string, error) { return "", errors.New("no home") }
+				t.Cleanup(func() { passHomeDir = prev })
+			},
+			want: "the removal rule couldn't be asked: the jobs root can't be resolved",
+		},
+		"session facts": {
+			arrange: func(t *testing.T, _ *discardEnv) {
+				prev := unitSessionFactsFunc
+				unitSessionFactsFunc = func(context.Context, string, string, string, time.Time) ([]removal.SessionFacts, bool) {
+					return nil, false
+				}
+				t.Cleanup(func() { unitSessionFactsFunc = prev })
+			},
+			want: "the removal rule couldn't be asked: its sessions' facts could not be read",
+		},
+		"removal settings": {
+			arrange: func(t *testing.T, d *discardEnv) {
+				path := filepath.Join(d.root, ".niwa", "workspace.toml")
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeTestFile(t, path, string(data)+"\n[session.removal]\nkept_set_max_gib = -1\n")
+			},
+			// The pre-removal check reads the same file first and refuses it.
+			want: "session.removal.kept_set_max_gib: -1 is negative",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			d, rec, jobDir := judgeFirstReview(t)
+			c.arrange(t, d)
+
+			out, err := runDiscard(t, "github", true, "")
+			if err == nil {
+				t.Errorf("discard exited 0 with a kept review:\n%s", out)
+			}
+			for _, want := range []string{"could not check: ", c.want} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if len(d.claude.stops) != 0 {
+				t.Errorf("claude stop ran for %v", d.claude.stops)
+			}
+			assertReviewWhole(t, d, rec, jobDir, out)
+		})
+	}
+}
+
+// TestWatchDiscard_AnInstanceRemovedMeanwhileKeepsTheJobDirectory: another
+// command removes the instance after discard listed the review. The rule then
+// has no instance to judge, and the job directory stays.
+func TestWatchDiscard_AnInstanceRemovedMeanwhileKeepsTheJobDirectory(t *testing.T) {
+	d, rec, jobDir := judgeFirstReview(t)
+	repo := filepath.Join(jobDir, "scratch")
+	unpushedRepo(t, repo)
+	if err := os.RemoveAll(rec.InstancePath); err != nil {
+		t.Fatal(err)
+	}
+	src, ok := watch.LookupSource("github")
+	if !ok {
+		t.Fatal("the github source isn't registered")
+	}
+	var out bytes.Buffer
+	disc := &discarder{
+		ctx: context.Background(), out: &out, root: d.root, src: src,
+		gate:   newRemovalGate(d.root, removeStepWatchDiscard, &out),
+		onReap: newOnReapStep(d.root, &out),
+	}
+
+	why := disc.discardWhy(discardRow{handle: rec.Handle, rec: rec})
+	if !strings.Contains(why.Reason, "its instance is gone") {
+		t.Errorf("reason = %q, want the missing instance\n%s", why.Reason, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+		t.Errorf("the work is gone: %v", err)
+	}
+	if len(d.claude.stops) != 0 {
+		t.Errorf("claude stop ran for %v", d.claude.stops)
+	}
+	assertReviewWhole(t, d, rec, jobDir, out.String())
+}
+
+// TestWatchDiscard_AFailedDestroyKeepsTheRecord: a destroy that fails is
+// reported, discard exits 1, and the mapping and the record stay.
+func TestWatchDiscard_AFailedDestroyKeepsTheRecord(t *testing.T) {
+	d, rec, _ := judgeFirstReview(t)
+	writeTestFile(t, filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath), keptRestageDraft)
+	destroyInstanceFunc = func(string) error { return errors.New("directory not empty") } // newDiscardEnv restores the original
+
+	out, err := runDiscard(t, "github", true, "")
+	if err == nil {
+		t.Errorf("discard exited 0 after a failed destroy:\n%s", out)
+	}
+	for _, want := range []string{
+		"could not check: its session is gone, but its instance couldn't be destroyed, so its record stays: directory not empty",
+		"discarded 0 of 1 staged reviews from github",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "removed review draft") {
+		t.Errorf("a draft still in the instance was reported removed:\n%s", out)
+	}
+	assertRecordAndMapping(t, d, rec)
+}
+
+// TestWatchDiscard_ADestroyErrorOnAnInstanceThatIsGoneStillDiscards: the
+// destroy complains, but the instance is gone, so nothing is left to keep.
+func TestWatchDiscard_ADestroyErrorOnAnInstanceThatIsGoneStillDiscards(t *testing.T) {
+	d, _, _ := judgeFirstReview(t)
+	destroyInstanceFunc = func(path string) error { // newDiscardEnv restores the original
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+		return errors.New("a late complaint")
+	}
+
+	out, err := runDiscard(t, "github", true, "")
+	if err != nil {
+		t.Fatalf("discard: %v\n%s", err, out)
+	}
+	if got := d.stagedNumbers(t); len(got) != 0 {
+		t.Errorf("staged records %v, want none", got)
+	}
 }
