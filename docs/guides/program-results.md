@@ -2222,3 +2222,30 @@ program must not parse it or branch on it. It's the last error line git
 printed, with the user information cut from every URL in it, escape sequences
 and format characters removed, and cut to 300 bytes. It's left out when that
 leaves nothing, or leaves a line that still holds a control character.
+
+## Wake unknown reasons
+
+A line of `niwa wake log` whose `event` is `unknown` names a dispatched
+session the wake pass didn't wake while a `checks` item of its koto wait
+couldn't be decided. Its `reason` is one of these words; with several
+unknown items, the first in the wait's order gives it. They aren't refusal
+reasons and never appear in a `niwa.refusal/v1` document, though
+`config-unreadable` is spelt the same as one. `niwa wake status` shows the
+same word for a session whose last log line is `unknown`.
+[The session watcher guide](session-watcher.md) says what to do about each.
+
+| Word | Meaning |
+|---|---|
+| `ref-invalid` | The item's ref isn't exactly `https://github.com/<owner>/<repo>/pull/<n>` |
+| `repo-outside-workspace` | The pull request's repository isn't one the session's workspace declares |
+| `config-unreadable` | The session's workspace configuration can't be read, so its repositories can't be told |
+| `no-token` | No GitHub token could be found on the host |
+| `rate-limited` | The forge's rate limit was reached, or the last answer left under 20% of it before its reset |
+| `forbidden` | The forge refused the read: a 401, a 403 that isn't a rate limit, or another 4xx |
+| `not-found` | The forge answered 404 or 422 for the pull request or its head |
+| `server-error` | The forge answered 5xx, or the request failed before an answer |
+| `timeout` | A request passed its 10 seconds, or the pass's 60-second budget was spent |
+| `response-unreadable` | An answer was over 8 MiB, didn't parse, or lacked what the read needs |
+| `check-not-listed` | A check the item names isn't listed by the check runs, the jobs or the combined status, or the item names none |
+| `read-limit` | The pass had already read 10 pull requests or made its 30 GitHub requests, or ran out of requests part way through this pull request's read |
+| `spacing-unavailable` | The pass couldn't keep its forge reads spaced, so it made no GitHub request: the forge stamp is there and can't be read, it can't be written, or this host's files can't be locked |

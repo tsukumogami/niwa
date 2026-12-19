@@ -2381,10 +2381,8 @@ func checkSandboxCapability(ctx context.Context) error {
 }
 
 // workspaceScope builds the workspace-membership matcher from the discovered
-// workspace config: sources with an explicit repo list contribute exact
-// owner/repo keys, sources without one contribute their whole org, and per-repo
-// overrides with a URL contribute the parsed owner/repo. It also returns the
-// config's [watch] table, which says which sources the pass runs.
+// workspace config (scopeFromConfig). It also returns the config's [watch]
+// table, which says which sources the pass runs.
 func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, error) {
 	configPath, _, err := config.Discover(cwd)
 	if err != nil {
@@ -2394,8 +2392,15 @@ func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, erro
 	if err != nil {
 		return nil, config.WatchConfig{}, err
 	}
-	cfg := res.Config
+	return scopeFromConfig(res.Config), res.Config.Watch, nil
+}
 
+// scopeFromConfig is the workspace-membership matcher of cfg: sources with an
+// explicit repo list contribute exact owner/repo keys, sources without one
+// contribute their whole org, and per-repo overrides with a URL contribute
+// the parsed owner/repo. niwa watch and the wake pass's checks items share
+// this rule.
+func scopeFromConfig(cfg *config.WorkspaceConfig) *watch.WorkspaceScope {
 	var exact, orgs []string
 	for _, s := range cfg.Sources {
 		if s.Org == "" {
@@ -2414,7 +2419,7 @@ func workspaceScope(cwd string) (*watch.WorkspaceScope, config.WatchConfig, erro
 			exact = append(exact, owner+"/"+repo)
 		}
 	}
-	return watch.NewWorkspaceScope(exact, orgs), cfg.Watch, nil
+	return watch.NewWorkspaceScope(exact, orgs)
 }
 
 // ownerRepoFromGitURL parses "owner/repo" from a git remote URL of the form

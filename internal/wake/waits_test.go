@@ -70,6 +70,39 @@ func TestReadWaitsMetValues(t *testing.T) {
 	}
 }
 
+// A checks item's ref and check names are read as printed, and the item is
+// never met here, whatever koto's met says.
+func TestReadWaitsChecksItem(t *testing.T) {
+	for _, met := range []string{`"unknown"`, `true`, `false`} {
+		a := ReadWaits(inEffect(`{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["build","lint"],"met":`+met+`}`), waitsSession)
+		if a.Kind != InEffect || len(a.Items) != 1 {
+			t.Fatalf("met %s: answer = %+v", met, a)
+		}
+		it := a.Items[0]
+		if it.Kind != "checks" || it.Ref != "https://github.com/acme/app/pull/7" || len(it.Checks) != 2 || it.Checks[0] != "build" || it.Checks[1] != "lint" {
+			t.Errorf("met %s: item = %+v", met, it)
+		}
+		if it.Met || len(a.MetItems()) != 0 {
+			t.Errorf("met %s: a checks item reads as met", met)
+		}
+		if it.Pull != (PullCoords{}) {
+			t.Errorf("met %s: the read set the pull coordinates %+v", met, it.Pull)
+		}
+	}
+}
+
+// A ref or a checks list of the wrong kind leaves the fields empty and the
+// wait in effect: an unknown item never makes the read can't tell.
+func TestReadWaitsChecksItemOfTheWrongKind(t *testing.T) {
+	a := ReadWaits(inEffect(`{"kind":"checks","ref":7,"checks":"build","met":"unknown"}`), waitsSession)
+	if a.Kind != InEffect || len(a.Items) != 1 {
+		t.Fatalf("answer = %+v, want a wait in effect", a)
+	}
+	if it := a.Items[0]; it.Ref != "" || it.Checks != nil || it.Met {
+		t.Fatalf("item = %+v", it)
+	}
+}
+
 func TestReadWaitsNoWait(t *testing.T) {
 	for name, doc := range map[string][]byte{
 		"null wait": waitsDocWith(`null`),

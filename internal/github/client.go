@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 )
 
 // Repo represents a GitHub repository with metadata used for classification.
@@ -29,6 +30,17 @@ type APIClient struct {
 	HTTPClient *http.Client
 	Token      string
 	BaseURL    string
+	// ChecksTimeout bounds each request of a checks read (ReadPullChecks);
+	// zero is ChecksRequestTimeout.
+	ChecksTimeout time.Duration
+	// OnRateLimit, when set, is told the rate-limit headers of every checks
+	// response that carries usable ones.
+	OnRateLimit func(RateLimit)
+	// BeforeChecksRequest, when set, is asked before each request of a
+	// checks read, every page and the fallback's included. Returning false
+	// refuses that request: it isn't made, and the read fails with
+	// ChecksBudgetSpent. A caller counts its own requests through it.
+	BeforeChecksRequest func() bool
 }
 
 // NewAPIClient creates a new GitHub API client. If token is empty, requests

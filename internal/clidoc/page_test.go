@@ -27,6 +27,9 @@ const (
 	unitStateSection   = "## Unit states"
 	overStateSection   = "## Over states"
 	exitCodeSection    = "## Exit codes"
+	// wakeUnknownSection is read apart from the reason words, since
+	// config-unreadable is both a refusal word and an unknown reason.
+	wakeUnknownSection = "## Wake unknown reasons"
 )
 
 // pageExitRow matches an exit code table row, whose first cell is the code.
@@ -220,6 +223,26 @@ func TestTheMeaningCheckReportsADifference(t *testing.T) {
 	})
 	if normalizeMeaning(rows["busy"]) == normalizeMeaning(ReasonMeaning("busy")) {
 		t.Error("a differing row normalizes to the package's meaning")
+	}
+}
+
+// The wake log's unknown reasons are the page's "Wake unknown reasons"
+// table, word for word and meaning for meaning.
+func TestPageListsEveryWakeUnknownReason(t *testing.T) {
+	lines := pageSection(t, readPage(t), wakeUnknownSection)
+	var pkg []string
+	for _, r := range WakeUnknownReasons() {
+		pkg = append(pkg, r.Word)
+	}
+	compareSets(t, "wake unknown reason", pkg, tableWords(lines))
+	if len(pkg) != 13 {
+		t.Errorf("%d wake unknown reasons, want the 13 the wake pass gives", len(pkg))
+	}
+	onPage := pageRowMeanings(lines)
+	for _, r := range WakeUnknownReasons() {
+		if row, ok := onPage[r.Word]; ok && normalizeMeaning(row) != normalizeMeaning(r.Meaning) {
+			t.Errorf("wake unknown reason %q means %q in internal/clidoc but %q on %s", r.Word, normalizeMeaning(r.Meaning), normalizeMeaning(row), pagePath)
+		}
 	}
 }
 

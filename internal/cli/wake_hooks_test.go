@@ -27,7 +27,7 @@ const (
 func wakeTestRun(t *testing.T) (*wakeRun, string) {
 	t.Helper()
 	home := t.TempDir()
-	w := newWakeRun(home, wakeTarget{Root: "/w", SessionID: wakeTestSession, DispatchID: "d-1", WaitID: wakeTestWait})
+	w := newWakeRun(home, wakeTarget{Root: "/w", SessionID: wakeTestSession, DispatchID: "d-1", WaitID: wakeTestWait}, nil)
 	w.now = func() time.Time { return time.Date(2026, 12, 18, 10, 6, 0, 0, time.UTC) }
 	w.readSw = func(string) (wake.Switch, error) {
 		return wake.Switch{OnBy: wake.OnBy{User: "u", Attribution: attribution.Attribution{Kind: attribution.Person}}}, nil

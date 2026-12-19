@@ -1537,7 +1537,10 @@ A `null` `wait`, or one with `ended_at` set, is no wait. A wait in effect
 must name the session asked in `harness_session`, carry a usable `id`, and
 have an `activity_hook` of `seen` (or `host` with `ended_by` `niwa`). A
 `time`, `need` or `session` item counts as met when koto's `met` is `true`;
-niwa takes koto's word for those and counts no other kind as met yet. A
+niwa takes koto's word for those. koto can't see CI, so it reads every
+`checks` item as `unknown`, and the pass decides those itself from GitHub
+(see [a checks item](#a-checks-item) below). niwa counts no other kind as
+met yet. A
 failed run, a run past its time, an error object, a `v` other than 1, or a
 document that breaks any rule above can't be told, and is never read as no
 wait: the session is left alone and the wake log gets a `cant-tell` line. The
@@ -1564,6 +1567,13 @@ Only values that pass a shape check reach the turn: the wait id, an RFC 3339
 time, need identities and session names; an item that fails is counted
 ("1 item met") instead. A met need adds `Need <id> is settled.` and a line
 asking the session to read the answer before it goes on.
+
+Only one pass runs on a host at a time. A pass takes `~/.niwa/wake/pass.lock`
+without waiting before it reads anything, and a `niwa wake run` started while
+another pass holds it prints `niwa wake: a pass is already running; nothing
+was read` and exits 0. On a host whose files can't be locked, a pass runs
+without the lock: it reads waits and wakes sessions, but makes no GitHub
+request, so its `checks` items are unknown `spacing-unavailable`.
 
 **The wake record.** `~/.niwa/wake/sessions/<session id>.json`, keyed by the
 session's launch id, says which wait was woken and how: `held` while the
@@ -1601,14 +1611,164 @@ goes ahead on the next pass.
 
 **The wake log.** `niwa wake log` prints `~/.niwa/wake/log.jsonl`, one
 `niwa.wake.log/v1` object per line: `held`, `delivered`, `sent-unconfirmed`,
-`refused` (with the reason word), `outcome-lost` and `cant-tell`, each with
-the wait id, session id and workspace. A `refused` or `held` line isn't
-written again while its wait id and reason match the last line logged for
-that session, so a session refused on every pass leaves one line, not one a
-pass.
+`refused` (with the reason word), `outcome-lost`, `cant-tell` and `unknown`
+(with the reason word of a `checks` item that couldn't be read), each with
+the wait id, session id and workspace. A `refused`, `held` or `unknown` line
+isn't written again while its wait id and reason match the last line logged
+for that session, so a session refused on every pass leaves one line, not one
+a pass.
 
 Watch reviews, sessions with a live dialog and running the pass on a timer
 come in later steps; today the pass runs when `niwa wake run` is run.
+
+### A checks item
+
+A worker that waits on a pull request's CI declares a `checks` item, which
+koto's document carries as:
+
+```json
+{"kind":"checks","ref":"https://github.com/acme/app/pull/7","checks":["build"],"met":"unknown"}
+```
+
+The pass decides it before it asks whether any item is met, so a wait whose
+only met item is a finished `checks` item is woken the same way as a met
+`time` item: the same record, one turn per wait id, and the same log lines.
+The removal keep reads the same document but never goes to the forge, and
+counts a `checks` item as not met.
+
+The `ref` must be exactly `https://github.com/<owner>/<repo>/pull/<n>`: the
+host `github.com` in lowercase with no user or port, no query, no fragment, no
+trailing slash or further path, no escapes, and a number with no leading zero.
+The owner and repository take the coordinate checks niwa's other forge reads
+use. The repository must also be one the session's workspace declares, by the
+rule `niwa watch` uses: a `[[sources]]` table's listed repositories, every
+repository of a source that lists none, and the URL of a `[repos.<name>]`
+override. A bare commit, another host or URL shape, a repository outside the
+workspace and a workspace configuration that can't be read leave the item
+unknown with no request made.
+
+For a pull request in the workspace the pass reads its state and head commit.
+A merged or closed pull request has finished, whatever its checks. For an open
+one it reads the check runs at the head (`filter=latest`) and the combined
+commit status at the head. A named check is complete when a check run of that
+name has completed, whatever its conclusion, or when the combined status has a
+context of that name whose state isn't `pending`. Names match exactly, case
+included. The item is met once every name it lists is complete; a name still
+running leaves it not met, logs nothing, and the next pass looks again. A name
+nothing lists, or an item that lists no names, is unknown.
+
+A token that can't read check runs gets a 403 "Resource not accessible" for
+them. The pass then falls back to the Actions runs at the head
+(`actions/runs?head_sha=`), the jobs (`filter=latest`) of the first 10 of
+those runs, and the combined status. A job matches a check by its name, and a
+named check no job lists yet, while any run at the head is still in progress,
+counts as running rather than unknown. Every list is read at most 10 pages of
+100.
+
+A woken session's turn names the pull request, built only from the
+coordinates the pass checked; no check name or other text from the item
+reaches it:
+
+```text
+niwa wake: wait w-3f9a1c2b7d4e has a met item.
+Met: checks acme/app#7
+```
+
+### The token and the forge's limits
+
+The pass reads GitHub with the token `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth
+token` gives, in that order, resolved at most once a pass and only once a
+`checks` item has passed the checks above. With none, every `checks` item is
+unknown `no-token`. How often the token is used is bounded on the host, not by
+whoever runs `niwa wake run`, by constants with no configuration key:
+
+- The pass reads the forge only when the last pass that read it started 120
+  seconds ago or more, by the stamp `~/.niwa/wake/forge.json`. A pass inside
+  that window still reads waits and wakes sessions for other items, but
+  treats every `checks` item as not yet read: not met and not logged. It
+  prints `niwa wake: checks items aren't read this pass` with the reason.
+- The spacing fails closed. Only a stamp that doesn't exist yet reads as no
+  stamp. A pass whose stamp is there and can't be read (it isn't a private
+  regular file of yours, it's over 16 KiB, it doesn't parse, or it carries
+  another schema), whose stamp can't be written before its first request,
+  or that runs without the pass lock because the host's files can't be
+  locked, makes no GitHub request that pass. It still reads waits and wakes
+  sessions for other items, and its `checks` items are unknown
+  `spacing-unavailable`. It prints `niwa wake: checks items aren't read this
+  pass` with the reason, and the stamp's error on stderr.
+- A pass reads at most 10 pull requests. Items on further pull requests are
+  unknown `read-limit`. Two sessions on one pull request cost one read: a
+  pull request's answer is kept for the rest of the pass, and answers from
+  it for free.
+- A pass makes at most 30 GitHub requests, every one counted: the pull
+  request, its check runs, its combined status, the fallback's runs list and
+  each jobs read, and every page of each. The client asks before each
+  request and makes none past the 30th. Once they're spent, items on pull
+  requests the pass hasn't read are unknown `read-limit`, and so is an item
+  whose pull request's read ran out part way: a read that didn't finish
+  never answers.
+- The stamp also keeps the `X-RateLimit-Remaining`, `X-RateLimit-Limit` and
+  `X-RateLimit-Reset` headers of the last forge answer that carried them.
+  While that answer showed under 20% of the limit left and its reset hasn't
+  passed, a pass makes no forge read, and its `checks` items are unknown
+  `rate-limited`. An answer with no such headers, or ones that don't parse,
+  leaves the last values in place, and a reset more than two hours off is
+  ignored.
+- Each request has its own 10-second timeout, and every request counts against
+  the pass's 60-second budget, which its waits reads draw on too.
+- A wait whose one wake is already settled costs no read: the record is
+  checked before its `checks` items.
+
+A pass makes at most 30 GitHub requests, so at one pass every 120 seconds,
+the most the spacing allows, the token is used at most 900 times an hour,
+under a fifth of the 5,000 an hour it gets.
+
+### When a checks item can't be read
+
+An unknown item never wakes anything, and it's never silent. When a pass
+doesn't wake a session and a `checks` item of its wait is unknown, the pass
+prints one line and logs one `unknown` entry naming the session, the wait id
+and one reason word; with several unknown items the first in the wait's order
+gives the reason. A session with a met item is woken as usual and logs no
+`unknown` line. The entry never carries the token, a response body, a header
+or any text from the item. As with `refused` and `held`, an `unknown` entry
+whose wait id and reason match the last line logged for that session isn't
+written again, so a session stuck on one cause leaves one line. An unknown
+item never makes the waits read can't tell.
+
+```text
+4b1c0000-1111-4111-8111-111111111111: wait w-3f9a1c2b7d4e has a checks item niwa can't read: repo-outside-workspace
+```
+
+`niwa wake status` shows a line for each dispatched session whose last log
+line is `unknown`, with the reason and the time of that line. It names the last
+reason seen: a session whose item has since gone back to running keeps the
+line until its next logged entry.
+
+```text
+4b1c0000-1111-4111-8111-111111111111: checks unknown (repo-outside-workspace) for wait w-3f9a1c2b7d4e since 2026-12-18T10:06:12Z
+```
+
+The words, and what to do about each:
+
+| Reason | What to do |
+|---|---|
+| `ref-invalid` | Have the worker set its wait with the pull request's own URL, `https://github.com/<owner>/<repo>/pull/<n>`, nothing after the number |
+| `repo-outside-workspace` | Wait on a pull request in one of the workspace's repositories, or add the repository to the workspace's `[[sources]]` or as a `[repos.<name>]` override |
+| `config-unreadable` | Fix the workspace's `.niwa/workspace.toml` so it loads; `niwa apply` names the error |
+| `no-token` | Set `GH_TOKEN` or `GITHUB_TOKEN` where the pass runs, or log in with `gh auth login` |
+| `rate-limited` | Nothing; the pass reads again once the rate limit's reset passes. If it keeps happening, something else on the host is spending the same token |
+| `forbidden` | Give the token read access to the repository's pull requests, checks and Actions |
+| `not-found` | Check the pull request exists and the token can see the repository; GitHub answers 404 for a private repository the token can't read |
+| `server-error` | Nothing; GitHub failed, and the next pass tries again |
+| `timeout` | Nothing, unless it keeps happening: the forge was slow, or the waits commands used up the pass's 60 seconds |
+| `response-unreadable` | Check `NIWA_GITHUB_API_URL` isn't pointing somewhere that isn't GitHub's API |
+| `check-not-listed` | Fix the check names in the wait to match the check runs, jobs or status contexts exactly, case included |
+| `read-limit` | Nothing; more pull requests have waits on them than one pass reads in 10 pull requests or 30 requests, and the item is read on a pass with fewer |
+| `spacing-unavailable` | Read the error the pass printed on stderr. Make `~/.niwa/wake/` a 0700 directory of yours that you can write, and `~/.niwa/wake/forge.json` a 0600 regular file of yours, or remove the stamp and let the next pass that reads write a new one. On a host whose files can't be locked, `checks` items aren't read at all; wait on something else there |
+
+[program-results.md](program-results.md#wake-unknown-reasons) lists the same
+words for programs.
 
 ## Idle workers whose parent is gone
 

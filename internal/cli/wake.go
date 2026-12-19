@@ -17,6 +17,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/attribution"
 	"github.com/tsukumogami/niwa/internal/clidoc"
 	"github.com/tsukumogami/niwa/internal/config"
+	"github.com/tsukumogami/niwa/internal/filelock"
 	"github.com/tsukumogami/niwa/internal/observe"
 	"github.com/tsukumogami/niwa/internal/wake"
 	"github.com/tsukumogami/niwa/internal/workspace"
@@ -66,7 +67,23 @@ due wake is recorded held, with reason switch-off, and nothing is sent; the
 first pass after niwa wake on sends it. A wake a run claimed and never
 settled, because the run died, is marked spent and logged outcome-lost, and
 is never sent. Each outcome is a line of niwa wake log; a refusal or hold
-met again with the same wait and reason isn't logged again.`,
+met again with the same wait and reason isn't logged again.
+
+A checks item, which koto reads as unknown, is decided here from GitHub:
+it is met once every check it names has finished on its pull request, or
+the pull request is merged or closed. Only a ref of exactly
+https://github.com/<owner>/<repo>/pull/<n> in a repository the workspace
+declares is read, with the token GITHUB_TOKEN, GH_TOKEN or gh auth token
+gives. The forge is read only when the last pass that read it started 120
+seconds ago or more, for at most 10 pull requests and 30 GitHub requests a
+pass, with 10 seconds a request, and not at all while its last answer left
+under 20% of the rate limit before the reset. A pass that can't keep that
+spacing, because ~/.niwa/wake/forge.json can't be read or written or this
+host's files can't be locked, reads nothing from GitHub. An item that can't
+be read is logged unknown, with a reason, and wakes nothing.
+
+Only one pass runs on a host at a time: a pass started while another holds
+~/.niwa/wake/pass.lock says so, reads nothing and exits 0.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -145,7 +162,13 @@ var wakeLogCmd = &cobra.Command{
 	Short: "Print the wake log",
 	Long: `Print the wake log, ~/.niwa/wake/log.jsonl: one niwa.wake.log/v1 JSON
 object per line, oldest first, with at, event, wait_id, session_id,
-workspace, reason, met and outcome.`,
+workspace, reason, met and outcome.
+
+The events are held, delivered, sent-unconfirmed, refused, outcome-lost,
+cant-tell and unknown. An unknown line is a session the pass didn't wake
+while a checks item of its wait couldn't be read; its reason is one word,
+such as repo-outside-workspace, no-token or rate-limited, and the same
+wait and reason aren't logged again.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -175,7 +198,11 @@ its state (held, claimed, delivered, sent-unconfirmed, spent, or unknown
 when the record can't be read), the reason, the wait and since when.
 
 A held wake with reason switch-off is sent by the first pass after a
-person runs niwa wake on.`,
+person runs niwa wake on.
+
+Then one line for each dispatched session whose last wake log line is
+unknown: a checks item of its wait niwa couldn't read, the reason word,
+the wait and since when.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -225,6 +252,26 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 			line += "; sent once niwa wake on is run"
 		}
 		fmt.Fprintln(out, line)
+	}
+	// A session whose last log line is unknown is waiting on a checks item
+	// niwa can't read: say which wait and why, so it doesn't wait unseen.
+	entries, err := wake.ReadLog(home)
+	if err != nil {
+		fmt.Fprintf(errOut, "niwa wake: the wake log can't be read, so no checks item's state is shown: %s\n", safeText(err.Error()))
+		return nil
+	}
+	last := map[string]wake.Entry{}
+	for _, e := range entries {
+		if e.SessionID != "" {
+			last[e.SessionID] = e
+		}
+	}
+	for _, c := range cands {
+		e, ok := last[c.SessionID]
+		if !ok || e.Event != wake.EventUnknown || !wake.ValidWaitID(e.WaitID) {
+			continue
+		}
+		fmt.Fprintf(out, "%s: checks unknown (%s) for wait %s since %s\n", c.SessionID, safeText(e.Reason), e.WaitID, e.At.UTC().Format(time.RFC3339))
 	}
 	return nil
 }
@@ -338,20 +385,45 @@ func wakeCandidates(home string, errOut io.Writer) ([]wakeCandidate, error) {
 // show woken, one wake through retaskCore. The pass writes no record; the
 // wake's hooks do, under the instance lock. It prints one line per session it
 // acted on or couldn't read.
+//
+// The pass first takes the host-wide pass lock without waiting: a second
+// pass while one runs reads nothing and returns nil. A host whose files
+// can't be locked runs without it, reading waits and waking sessions for
+// other items, but with nothing to keep two passes apart it can't keep the
+// forge reads spaced, so it reads no checks item from GitHub.
 func runWakePass(ctx context.Context, home string, out io.Writer) error {
+	if err := wake.EnsureTree(home); err != nil {
+		return err
+	}
+	locked := false
+	release, err := wakeTryPassLock(wake.PassLockPath(home), "niwa wake run")
+	switch {
+	case errors.Is(err, filelock.ErrLockHeld):
+		fmt.Fprintln(out, "niwa wake: a pass is already running; nothing was read")
+		return nil
+	case errors.Is(err, filelock.ErrLockUnsupported):
+	case err != nil:
+		return fmt.Errorf("taking the wake pass lock: %w", err)
+	default:
+		locked = true
+		defer release()
+	}
 	cands, err := wakeCandidates(home, os.Stderr)
 	if err != nil {
 		return err
 	}
 	gate := newAnswerGate(home, wakePassBudget)
+	checks := newWakeChecks(home, gate, out, os.Stderr)
+	checks.unlocked = !locked
 	for _, c := range cands {
-		wakeOne(ctx, home, gate, c, out)
+		wakeOne(ctx, home, gate, checks, c, out)
 	}
+	checks.finish()
 	return nil
 }
 
 // wakeOne reads one session's wait and, when it is due, wakes it.
-func wakeOne(ctx context.Context, home string, gate *answerGate, c wakeCandidate, out io.Writer) {
+func wakeOne(ctx context.Context, home string, gate *answerGate, checks *wakeChecks, c wakeCandidate, out io.Writer) {
 	// A workspace with no waits table has nothing for the pass to read.
 	if !gate.waitsConnected(c.Root) {
 		return
@@ -376,16 +448,30 @@ func wakeOne(ctx context.Context, home string, gate *answerGate, c wakeCandidate
 		fmt.Fprintf(out, "%s: can't tell its wait: %s\n", c.SessionID, a.Reason)
 		logWake(home, wake.Entry{Event: wake.EventCantTell, SessionID: c.SessionID, Workspace: c.Root, Reason: a.Reason})
 		return
-	case a.Kind == wake.NoWait, len(a.MetItems()) == 0:
+	case a.Kind == wake.NoWait:
 		return
 	}
 	// A wait whose one wake is settled gets nothing more; the hooks check
-	// this again under the lock. A claim isn't skipped here: under the lock
-	// the hooks find it was left by a claimer that died, and mark it spent.
+	// this again under the lock. It is checked before the checks items, so
+	// a settled wait costs no forge read. A claim isn't skipped here: under
+	// the lock the hooks find it was left by a claimer that died, and mark
+	// it spent.
 	if rec, err := wake.ReadRecord(home, c.SessionID); err == nil && rec.WaitID == a.WaitID && wake.Settled(rec.State) {
 		return
 	}
-	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID})
+	unknown := checks.evaluate(ctx, c.Root, &a)
+	if len(a.MetItems()) == 0 {
+		// An unknown item is never silent, and never wakes anything. The
+		// same wait and reason met again on a later pass isn't logged again.
+		if unknown != "" {
+			fmt.Fprintf(out, "%s: wait %s has a checks item niwa can't read: %s\n", c.SessionID, a.WaitID, unknown)
+			if _, err := wake.AppendLogChanged(home, wake.Entry{Event: wake.EventUnknown, WaitID: a.WaitID, SessionID: c.SessionID, Workspace: c.Root, Reason: unknown}); err != nil {
+				fmt.Fprintf(os.Stderr, "niwa wake: %v\n", err)
+			}
+		}
+		return
+	}
+	w := newWakeRun(home, wakeTarget{Root: c.Root, SessionID: c.SessionID, DispatchID: v.Record.DispatchID, WaitID: a.WaitID}, checks)
 	res, err := wakeRetaskCore(ctx, v, w.caller(a))
 	switch {
 	case err == nil && res.Outcome == retaskDelivered:

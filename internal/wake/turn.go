@@ -65,8 +65,33 @@ func itemLabel(it Item) (string, bool) {
 		return namedLabel("need", it.Needs)
 	case "session":
 		return namedLabel("session", it.Sessions)
+	case "checks":
+		// Only the coordinates the wake pass validated reach the turn,
+		// checked again here; never the ref or a check name as printed.
+		p := it.Pull
+		if !accountShape(p.Owner) || !accountShape(p.Repo) || p.Number <= 0 {
+			return "", false
+		}
+		return fmt.Sprintf("checks %s/%s#%d", p.Owner, p.Repo, p.Number), true
 	}
 	return "", false
+}
+
+// accountShape reports whether s has the shape of a GitHub owner or
+// repository name: letters, digits, ".", "_" and "-", at most 100 of them,
+// and not "." or "..".
+func accountShape(s string) bool {
+	if s == "" || s == "." || s == ".." || len(s) > 100 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func namedLabel(kind string, names []string) (string, bool) {
