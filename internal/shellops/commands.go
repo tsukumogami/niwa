@@ -137,11 +137,21 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
 		case "shift":
-			// shift moves every positional parameter down.
-			shiftPositional(sc, own[1:])
+			// shift moves every positional parameter down. A function the
+			// line names shift runs instead of the builtin, unless builtin
+			// or command reaches past it, and leaves them as they are (see
+			// the break below).
+			if !c.shiftIsFunc(argv) {
+				shiftPositional(sc, own[1:])
+			}
 		}
 	}
-	if !c.allowlistedArgv(argv, sc) {
+	switch {
+	case c.shiftIsFunc(argv):
+		// The function may assign any variable, but the caller's
+		// positional parameters come back as they were when it returns.
+		sc.breakKeepingPositional()
+	case !c.allowlistedArgv(argv, sc):
 		sc.breakVars()
 	}
 }
@@ -586,10 +596,20 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
 	case "shift":
 		// shift changes only the positional parameters, which
-		// shiftPositional moves or forgets.
+		// shiftPositional moves or forgets; a function named shift may do
+		// anything.
+		if c.shiftIsFunc(argv) {
+			return false
+		}
 		return len(argv) == 1 || (len(argv) == 2 && argv[1].literal)
 	}
 	return false
+}
+
+// shiftIsFunc reports a call of shift, written plainly, on a line that
+// defines a function named shift: the function runs, not the builtin.
+func (c *classifier) shiftIsFunc(argv []arg) bool {
+	return len(argv) > 0 && argv[0].literal && foldName(argv[0].val) == "shift" && c.funcNames["shift"]
 }
 
 func (c *classifier) cd(argv []arg, sc *scope) {
@@ -2963,14 +2983,13 @@ func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 // bindPositional binds a shell's positional parameters to the words after
 // its -c text: $0 to the first, $1, $2 and on to the next, every one of
 // them, and $@ and $* to the matched file when any of them holds it, or to
-// the one word there is. When every word is literal, $# holds their count,
-// so shift can move them (shiftPositional). A word only known at run time
-// binds nothing.
+// the one word there is. $# holds the word count, literal or not, so shift
+// can move them (shiftPositional) and a loop over them can skip a gap. A
+// word only known at run time binds nothing.
 func bindPositional(sc *scope, words []arg) {
-	match, all := false, true
+	match := false
 	for k, w := range words {
 		if !w.literal {
-			all = false
 			continue
 		}
 		if strings.Contains(w.val, findMatch) && k > 0 {
@@ -2986,16 +3005,18 @@ func bindPositional(sc *scope, words []arg) {
 		sc.setVar("@", words[1].val)
 		sc.setVar("*", words[1].val)
 	}
-	if all && len(words) > 0 {
+	if len(words) > 0 {
 		sc.setVar("#", strconv.Itoa(len(words)-1))
 	}
 }
 
 // shiftPositional is shift with its operands rest: when $# is known and the
 // count is a literal number no larger, each positional parameter moves down
-// by it, and $@ and $* are rebound as bindPositional binds them. Otherwise
-// the walker doesn't follow the move, so none of them is known afterwards
-// (in a probe each then stands for the matched file, see probeParam).
+// by it, and $@ and $* are rebound as bindPositional binds them. A known
+// count larger than $# leaves them as they are, as bash does (POSIX sh
+// exits there instead). Otherwise the walker doesn't follow the move, so
+// none of them is known afterwards (in a probe each then stands for the
+// matched file, see probeParam).
 func shiftPositional(sc *scope, rest []arg) {
 	n, ok := 1, len(rest) == 0
 	if len(rest) == 1 && rest[0].literal {
@@ -3008,16 +3029,11 @@ func shiftPositional(sc *scope, rest []arg) {
 			count = c
 		}
 	}
-	if !ok || count < n {
-		for k := 1; ; k++ {
-			if _, bound := sc.lookup(strconv.Itoa(k)); !bound && k > 9 {
-				break
-			}
-			sc.unsetVar(strconv.Itoa(k))
-		}
-		sc.unsetVar("@")
-		sc.unsetVar("*")
-		sc.unsetVar("#")
+	if ok && count >= 0 && n > count {
+		return
+	}
+	if !ok || count < 0 {
+		forgetPositional(sc, count)
 		return
 	}
 	words := []arg{{val: "", literal: true}} // $0 stays
@@ -3028,13 +3044,23 @@ func shiftPositional(sc *scope, rest []arg) {
 		v, bound := sc.lookup(strconv.Itoa(k))
 		words = append(words, arg{val: v, literal: bound})
 	}
-	for k := 1; k <= count; k++ {
+	forgetPositional(sc, count)
+	bindPositional(sc, words)
+}
+
+// forgetPositional unsets every positional parameter: $1 up to count (or
+// $9 when count is smaller or unknown) and on while one is bound, then $@,
+// $* and $#.
+func forgetPositional(sc *scope, count int) {
+	for k := 1; ; k++ {
+		if _, bound := sc.lookup(strconv.Itoa(k)); !bound && k > count && k > 9 {
+			break
+		}
 		sc.unsetVar(strconv.Itoa(k))
 	}
 	sc.unsetVar("@")
 	sc.unsetVar("*")
 	sc.unsetVar("#")
-	bindPositional(sc, words)
 }
 
 // addLiteralWrites records each literal path in ps as a write target.
