@@ -482,18 +482,36 @@ func TestDiscardRereadSeesAChangeStagedSince(t *testing.T) {
 	}
 }
 
-// undiscarded leaves out only the status entries the rule released.
+// undiscarded leaves out only the status entries the rule released, and only
+// while each is still what the rule released.
 func TestDiscardReleaseUndiscarded(t *testing.T) {
+	inst := t.TempDir()
+	writeFile(t, filepath.Join(inst, "w", "a b.txt"), "a\n")
+	writeFile(t, filepath.Join(inst, "w", "out", "x"), "x\n")
 	status := []string{"untracked a b.txt", "untracked out/", "changed gone.txt", "changed kept.txt"}
-	if got := (DiscardRelease{}).undiscarded("w", status); !reflect.DeepEqual(got, status) {
+	if got := (DiscardRelease{}).undiscarded(inst, "w", status); !reflect.DeepEqual(got, status) {
 		t.Fatalf("with no record %q", got)
 	}
 	d := DiscardRelease{Record: &DiscardRecord{}, Files: []string{"w/a b.txt", "w/out/x"}, Deleted: []string{"w/gone.txt"}, dirs: []string{"w/out"}}
-	if got := d.undiscarded("w", status); !reflect.DeepEqual(got, []string{"changed kept.txt"}) {
+	if got := d.undiscarded(inst, "w", status); !reflect.DeepEqual(got, []string{"changed kept.txt"}) {
 		t.Fatalf("left %q", got)
 	}
-	if got := d.undiscarded("other", status); !reflect.DeepEqual(got, status) {
+	if got := d.undiscarded(inst, "other", status); !reflect.DeepEqual(got, status) {
 		t.Fatalf("in another worktree %q", got)
+	}
+
+	// Staged, renamed or unmerged since the rule's read: the move would take
+	// the work tree's file and lose the index's.
+	since := []string{"staged a b.txt", "renamed a b.txt", "unmerged a b.txt"}
+	if got := d.undiscarded(inst, "w", since); !reflect.DeepEqual(got, since) {
+		t.Fatalf("staged since: left %q", got)
+	}
+	// A file added to a released directory, and a deleted file written again,
+	// aren't among the files the move takes.
+	writeFile(t, filepath.Join(inst, "w", "out", "new"), "new\n")
+	writeFile(t, filepath.Join(inst, "w", "gone.txt"), "back\n")
+	if got, want := d.undiscarded(inst, "w", status), []string{"untracked out/", "changed gone.txt", "changed kept.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("added since: left %q, want %q", got, want)
 	}
 }
 

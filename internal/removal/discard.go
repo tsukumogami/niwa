@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -130,32 +131,58 @@ type DiscardRelease struct {
 	dirs []string
 }
 
-// covers reports whether the rule released what a git status entry names: a
-// file, a deletion, or an untracked directory git lists as one entry.
-func (d DiscardRelease) covers(p string) bool {
+// covers reports whether the rule released what a git status entry names in
+// the instance at instancePath, as it is there now: a file the move takes, a
+// deletion that is still one, or an untracked directory git lists as one
+// entry that holds nothing but files the move takes.
+func (d DiscardRelease) covers(instancePath, p string) bool {
 	p = strings.TrimSuffix(p, "/")
-	for _, list := range [][]string{d.Files, d.Deleted, d.dirs} {
-		for _, f := range list {
-			if f == p {
-				return true
-			}
-		}
+	if slices.Contains(d.Files, p) {
+		return true
 	}
-	return false
+	at := filepath.Join(instancePath, filepath.FromSlash(p))
+	if slices.Contains(d.Deleted, p) {
+		_, err := os.Lstat(at)
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if !slices.Contains(d.dirs, p) {
+		return false
+	}
+	err := filepath.WalkDir(at, func(f string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(at, f)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(d.Files, path.Join(p, filepath.ToSlash(rel))) {
+			return errors.New("not released")
+		}
+		return nil
+	})
+	return err == nil
 }
 
 // undiscarded returns the entries of status, git status's "<kind> <path>"
-// lines in the worktree at rel, that the rule didn't release.
-func (d DiscardRelease) undiscarded(rel string, status []string) []string {
+// lines in the worktree at rel of the instance at instancePath, that the
+// rule didn't release. Only a change in the work tree alone and an untracked
+// path are ever released, so an entry of another kind, a file staged since
+// the rule's read among them, always stays.
+func (d DiscardRelease) undiscarded(instancePath, rel string, status []string) []string {
 	if d.Record == nil {
 		return status
 	}
 	var out []string
 	for _, key := range status {
-		_, p, _ := strings.Cut(key, " ")
-		if !d.covers(path.Join(filepath.ToSlash(rel), p)) {
-			out = append(out, key)
+		kind, p, _ := strings.Cut(key, " ")
+		if (kind == "changed" || kind == "untracked") && d.covers(instancePath, path.Join(filepath.ToSlash(rel), p)) {
+			continue
 		}
+		out = append(out, key)
 	}
 	return out
 }

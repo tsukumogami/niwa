@@ -145,5 +145,5 @@ func (e *Env) WorktreeChanges(ctx context.Context, v Verdict, snap Snapshot, ins
 	if err != nil {
 		return fail(out, w.Rel+": "+err.Error())
 	}
-	return append(out, pathDiffs(w.Rel, nil, v.Discard.undiscarded(w.Rel, status))...), nil
+	return append(out, pathDiffs(w.Rel, nil, v.Discard.undiscarded(instancePath, w.Rel, status))...), nil
 }
