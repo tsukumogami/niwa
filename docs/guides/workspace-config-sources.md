@@ -443,13 +443,22 @@ source carries a `.niwa/workspace.toml`. A `.niwa/instance.json` or
 `.niwa/worktrees` directory such a checkout carries is ignored the same
 way: the instance and its worktrees are the instance's own. The
 instance is the outermost directory directly under a workspace root
-that holds `.niwa/instance.json`, the same rule the gate uses. Outside
-every instance nothing changes, and a standalone clone of the
-configuration repository is still its own workspace.
+that holds `.niwa/instance.json`. Outside every instance nothing
+changes, and a standalone clone of the configuration repository is
+still its own workspace.
 
-No command takes a flag to apply configuration from a checkout before
-it merges. A configuration change goes live through the source the
-workspace names and the next `niwa apply`.
+These commands read the working directory as it's spelled, while the
+gate resolves symlinks first. A directory that reaches an instance
+through a link from somewhere other than that instance's own root (a
+link to an instance placed under another directory, or one from the
+root into a directory inside an instance) is refused with a message
+naming the instance; run the command from the instance's real path. A
+workspace root or an instance reached through a link to the real one
+works as before, and so does a link inside an instance that points out
+of every instance.
+
+Configuration changes take effect through the workspace's source and
+the next `niwa apply`.
 
 A source given as a local path (or a `file://` URL) is cloned at its
 checked-out `HEAD` on each refresh, so whatever is committed there is

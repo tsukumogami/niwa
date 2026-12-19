@@ -31,10 +31,15 @@ const (
 // group clone, a .niwa/worktrees checkout, or any directory below one) whose
 // source carries a .niwa/workspace.toml is never taken as the workspace.
 // Outside every instance the innermost .niwa/workspace.toml wins, as before.
+// A directory that reaches an instance through a link the walk doesn't see
+// is refused (LinkedInstanceError).
 func Discover(startDir string) (configPath string, configDir string, err error) {
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
 		return "", "", fmt.Errorf("resolving start directory: %w", err)
+	}
+	if err := LinkedInstanceError(dir); err != nil {
+		return "", "", err
 	}
 	instance := EnclosingInstance(dir)
 
@@ -68,12 +73,16 @@ func Discover(startDir string) (configPath string, configDir string, err error) 
 const instanceStateFile = "instance.json"
 
 // EnclosingInstance returns the outermost instance directory dir lies in or
-// is, or "" when it lies in none. It mirrors the gate's workspace.FindInstance
-// rule with stat calls only: an instance is a directory with a valid name,
-// holding .niwa/instance.json and no .niwa/workspace.toml, directly under a
-// directory holding .niwa/workspace.toml (or the .niwa.prev an interrupted
-// refresh leaves). The outermost wins, so markers a repository checkout
-// inside the instance carries never shadow the instance itself.
+// is, or "" when it lies in none. An instance is a directory with a valid
+// name, holding .niwa/instance.json and no .niwa/workspace.toml, directly
+// under a directory holding .niwa/workspace.toml (or the .niwa.prev an
+// interrupted refresh leaves). The outermost wins, so markers a repository
+// checkout inside the instance carries never shadow the instance itself.
+//
+// It walks dir as spelled, with stat calls only, so a symlink in dir is not
+// resolved. The gate's workspace.FindInstance applies the same rule to the
+// resolved path; LinkedInstanceError refuses a directory where the two
+// would disagree.
 func EnclosingInstance(dir string) string {
 	found := ""
 	for d := filepath.Clean(dir); ; {
@@ -86,6 +95,35 @@ func EnclosingInstance(dir string) string {
 		}
 		d = parent
 	}
+}
+
+// LinkedInstanceError returns an error when dir, an absolute path, reaches
+// an instance through a symlink in a way the walk of dir as spelled doesn't
+// see: its resolved path lies in an instance, and either dir as spelled lies
+// in none, or the instance it lies in, or that instance's workspace root,
+// resolves somewhere else. Binding such a directory would take one
+// workspace's configuration for another workspace's instance, so discovery
+// refuses it. A root or an instance spelled through a link to the real one
+// passes, and so does a link inside an instance that points out of every
+// instance. It returns nil when dir can't be resolved.
+func LinkedInstanceError(dir string) error {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil
+	}
+	real := EnclosingInstance(resolved)
+	if real == "" {
+		return nil
+	}
+	spelled := EnclosingInstance(dir)
+	if spelled != "" {
+		inst, err1 := filepath.EvalSymlinks(spelled)
+		root, err2 := filepath.EvalSymlinks(filepath.Dir(spelled))
+		if err1 == nil && err2 == nil && inst == real && root == filepath.Dir(real) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s reaches instance %s through a link; run from its real path", dir, real)
 }
 
 func isInstanceUnder(root, dir string) bool {

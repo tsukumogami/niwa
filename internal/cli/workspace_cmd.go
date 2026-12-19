@@ -504,6 +504,9 @@ func refuseNotARoot(folder, abs string) error {
 // an instance it passes over every directory within it, as Discover does, so
 // a repository checkout there never counts as the workspace root.
 func enclosingWorkspaceRoot(dir string) (string, error) {
+	if err := config.LinkedInstanceError(dir); err != nil {
+		return "", err
+	}
 	instance := config.EnclosingInstance(dir)
 	for {
 		if instance != "" && (dir == instance || strings.HasPrefix(dir, instance+string(filepath.Separator))) {

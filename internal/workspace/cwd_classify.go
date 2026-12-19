@@ -176,6 +176,11 @@ func ClassifyCwd(cwd string) (CwdClassification, error) {
 	if err != nil {
 		return CwdClassification{}, fmt.Errorf("resolving cwd: %w", err)
 	}
+	// A cwd that reaches an instance through a link the walks below don't
+	// see would get a class from one workspace and an instance from another.
+	if err := config.LinkedInstanceError(abs); err != nil {
+		return CwdClassification{}, err
+	}
 
 	// Inside a worktree? This is the most specific case and must be checked
 	// before the inside-instance fallback: a worktree lives under an

@@ -660,6 +660,9 @@ func DiscoverInstance(startPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolving path: %w", err)
 	}
+	if err := config.LinkedInstanceError(absPath); err != nil {
+		return "", err
+	}
 	if inst := config.EnclosingInstance(absPath); inst != "" {
 		return inst, nil
 	}
