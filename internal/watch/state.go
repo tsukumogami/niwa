@@ -352,6 +352,14 @@ type StagedRecord struct {
 	// loads from the instance root changed. Empty in a record written before the
 	// field existed; such a record is never continued.
 	SettingsDigest string `json:"settings_digest,omitempty"`
+	// LaunchOptionsDigest is LaunchOptionsDigest of the options Claude Code
+	// saved for the review's session, read right after the stage captured its
+	// ids. A follow-up through niwa retask refuses when the options saved at
+	// the time digest to anything else. Empty in a record written before the
+	// field existed, or when the stage couldn't read the saved options; the
+	// next pass that finds the saved options passing CheckReviewSavedOptions
+	// records it, and until then a follow-up refuses the review.
+	LaunchOptionsDigest string `json:"launch_options_digest,omitempty"`
 	// Kind is what the record stages: empty for a review (every record written
 	// before the field existed is one) and RecordKindDocument for a watched
 	// document's session. A document record carries Owner and Repo, no Number,

@@ -619,12 +619,14 @@ func checkDiscardedFiles(u Unit, p Policy, s *evalState) []Check {
 	if r == nil {
 		return nil
 	}
-	kept := s.namedFile(u)
+	// Both records write their paths the same way, so one's path is looked up
+	// in the other as it stands.
+	kept := s.namedFiles(u)
 	var keeps []Check
 	keep := func(path, evidence string) {
 		keeps = append(keeps, Check{Paths: []string{path}, Class: KeepHeld, Evidence: evidence + ": " + path})
 	}
-	if patch := r.rec.Patch; patch != nil && !kept(patch.Path) {
+	if patch := r.rec.Patch; patch != nil && !kept[patch.Path] {
 		n, err := verifyNamed(r.base, patch.Path, patch.SHA256)
 		switch {
 		case err == nil:
@@ -637,7 +639,7 @@ func checkDiscardedFiles(u Unit, p Policy, s *evalState) []Check {
 	}
 	for _, d := range r.rec.Paths {
 		at := strings.TrimSuffix(d.Path, "/")
-		if kept(at) || (r.rec.Patch != nil && at == r.rec.Patch.Path) {
+		if kept[at] || (r.rec.Patch != nil && at == r.rec.Patch.Path) {
 			continue
 		}
 		resolved, err := ResolveRecorded(r.base, at)

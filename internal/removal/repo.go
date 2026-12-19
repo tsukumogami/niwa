@@ -55,7 +55,6 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 		disposable:    append(append([]string(nil), ShippedDisposable...), p.Disposable...),
 		unique:        p.Unique,
 		generated:     gen,
-		named:         s.namedFile(u),
 		discards:      s.discards(u, p),
 		proof:         proof,
 	}
@@ -76,6 +75,17 @@ func checkRepositories(ctx context.Context, u Unit, p Policy, s *evalState) []Ch
 	// instance by: a clone's own path, and for a linked worktree the path of
 	// the clone whose common directory it shares.
 	inInstance := func(r foundRepo) bool { return r.Base == f.roots[0].given || r.Base == f.roots[0].real }
+	// Both an instance directory called "job:repo" and the job directory's
+	// repo give "job:repo" as Rel, so where the repository was found decides
+	// which of the record's names its files are asked about.
+	named := s.namedFiles(u)
+	rp.named = func(r foundRepo, rel string) bool {
+		if inInstance(r) {
+			return named.inInstance(rel)
+		}
+		rel, ok := strings.CutPrefix(rel, jobPrefix)
+		return ok && named.inJobDir(rel)
+	}
 	cloneRel := map[string]string{}
 	for _, r := range f.repos {
 		if inInstance(r) && !r.Linked && r.Common != "" {
@@ -339,9 +349,10 @@ type repoPolicy struct {
 	// generated reports whether a path, relative to the instance, is a
 	// file niwa wrote and still holds what niwa wrote.
 	generated func(rel string) bool
-	// named reports whether a path, relative to the instance, is a file the
-	// unit's keep record names.
-	named func(rel string) bool
+	// named reports whether the unit's keep record names the file at rel in
+	// repository r. rel is r.Rel joined with the file's path in r: relative
+	// to the instance, or "job:"-prefixed when r is in the job directory.
+	named func(r foundRepo, rel string) bool
 	// discards releases the unique paths the unit's discard record covers,
 	// by their path relative to the instance. Nil releases nothing.
 	discards *discardReleaser
@@ -872,7 +883,7 @@ func (t repoTarget) classifyLoose(p string, isDir, ignored bool, rp repoPolicy) 
 		if r := filepath.ToSlash(t.Rel); r != "." && r != "" {
 			instRel = r + "/" + p
 		}
-		if rp.named(instRel) {
+		if rp.named(t.repo, instRel) {
 			return ClassKept, "", at
 		}
 	}

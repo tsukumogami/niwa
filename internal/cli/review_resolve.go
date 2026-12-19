@@ -23,6 +23,9 @@ type reviewMatch struct {
 // --json its reason is the document's.
 type reviewNameRefusal struct {
 	reason string
+	// detail is the refusal's text after the name, for a command that words
+	// the refusal its own way (niwa retask, which exits 1).
+	detail string
 	err    error
 }
 
@@ -81,10 +84,12 @@ func resolveReview(roots []string, verb, name string) (m reviewMatch, found bool
 	for _, c := range matches {
 		names = append(names, reviewCandidateLine(c))
 	}
+	detail := fmt.Sprintf("it names %d reviews: %s; name one by its session id, or run this with --workspace where the command takes it",
+		len(matches), strings.Join(names, "; "))
 	return reviewMatch{}, false, &reviewNameRefusal{
 		reason: retaskAmbiguousTarget,
-		err: fmt.Errorf("niwa: error: cannot %s %q: it names %d reviews: %s; name one by its session id, or run this with --workspace where the command takes it",
-			verb, name, len(matches), strings.Join(names, "; ")),
+		detail: detail,
+		err:    fmt.Errorf("niwa: error: cannot %s %q: %s", verb, name, detail),
 	}
 }
 

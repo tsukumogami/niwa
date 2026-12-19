@@ -330,6 +330,12 @@ asks for yours. When GitHub's compare fails, so the pass can't tell which
 way the head moved, it prints an `unconfirmed-head` line, leaves the
 session alone and asks again on the next pass.
 
+Just before the wake the pass reads the review's draft, so it can later
+tell the resumed turn's draft from the one it was given. When the draft is
+there but can't be read, it prints a `draft-unreadable` line, writes
+nothing to the staged record, sends no prompt and tries again on the next
+pass.
+
 A review whose session ids weren't captured at staging can't be continued.
 Its PR waits until you dismiss the session, and then a later pass stages a
 fresh review. If a wake ran but couldn't be confirmed, the review is
@@ -475,7 +481,10 @@ printing: escape sequences, control characters other than newline and tab,
 bidi marks and zero-width characters are removed. It reads only a regular
 file inside the review's instance, with no link followed anywhere in its
 path, and at most its first 1 MiB. A review with no draft yet says so and
-exits 1.
+exits 1. A draft that is there but can't be read is refused with
+`draft-unreadable` and exits 8, printing none of it, so it's never taken for
+no draft or an empty one; `niwa sessions --json` marks the same review with
+`draft_unreadable`.
 
 Like the list, it reads only niwa's records and the draft file: no network
 call, no koto call and no lock. `--json` prints one `niwa.watch.draft/v1`

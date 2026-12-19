@@ -453,7 +453,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	pats := append(append([]string(nil), ShippedDisposable...), p.Disposable...)
 	gen := s.generated(u.InstancePath)
-	named := s.namedFile(u)
+	named := s.namedFiles(u)
 	discarded := map[string]bool{}
 	for _, d := range u.Discarded {
 		discarded[path.Clean(d)] = true
@@ -651,7 +651,7 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			return nil
 		}
 		switch {
-		case named(slash) && d.Type().IsRegular():
+		case named.inInstance(slash) && d.Type().IsRegular():
 			// A file the keep record names: the named-files check judges
 			// it, and the reap moves it into the kept set.
 			s.classes.add(slash, ClassKept, "")
@@ -740,7 +740,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 	case briefPossible(s):
 		scratchUnique, why = true, " (a handoff brief may be present: "+keepRecord+")"
 	}
-	named := s.namedFile(u)
+	named := s.namedFiles(u)
 	discards := s.discards(u, p)
 	var unique, matched, unreadable []string
 	walkErr := filepath.WalkDir(u.JobDir, func(path string, d fs.DirEntry, err error) error {
@@ -801,7 +801,7 @@ func checkJobDir(ctx context.Context, u Unit, p Policy, pats []string, s *evalSt
 			return nil
 		}
 		switch {
-		case named(name) && d.Type().IsRegular():
+		case named.inJobDir(slash) && d.Type().IsRegular():
 			s.classes.add(name, ClassKept, "")
 		case !strings.Contains(slash, "/") && jobGenerated[slash]:
 			s.classes.add(name, ClassGenerated, "")
