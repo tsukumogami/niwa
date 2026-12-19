@@ -500,8 +500,12 @@ an entry says, and their reason says no role lifts them:
   files, the niwa binaries on `PATH`;
 - any `.claude`, `.mcp.json`, `.git` (its config and hooks), `.niwa-launch`,
   `.niwa-lineage` or `.niwa-lineage-authority` component, and a `.niwa`'s
-  `wake`, `sessions` or `attach.state`, at any depth, in the path as written
-  or resolved;
+  `wake`, `sessions`, `attach.state` or `attach.lock`, at any depth, in the
+  path as written or resolved;
+- any `.niwa` component after the first, in the path as written or resolved
+  (a worktree's path mapped to its checkout first): a `.niwa` nested inside
+  the lifted one, such as `public/dot-niwa/.niwa/hooks/d/.niwa/x`, is never
+  lifted, and an entry that names one is refused at load;
 - a file that is a hard link to a protected file;
 - a directory holding any protected name, a symbolic link, or such a hard
   link anywhere below it, or more than 10,000 entries;
@@ -510,8 +514,13 @@ an entry says, and their reason says no role lifts them:
 - a write the gate can't place against the instance root.
 
 The path is checked both as written and with every symlink resolved, and
-both must be named by the session's entries, so a symlink in the checkout
-can't carry a lifted write somewhere else. A refused write names what would
+both must be named by the session's entries, so a symlink already in the
+checkout can't carry a lifted write somewhere else. A link the same command
+line creates, copies or moves in doesn't exist when the gate decides, so the
+gate can't resolve it: a later write through it on that line is checked only
+as written. That is why a nested `.niwa` is never lifted, since a path
+through such a link reaches the instance's own files only by naming a
+second `.niwa`. A refused write names what would
 lift it: the declared role whose entry names it, or the base
 `[authority.roles.<name>] writes` key when no entry does, or that no role
 lifts it.
