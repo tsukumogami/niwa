@@ -35,7 +35,8 @@ func newKeptCmd() *cobra.Command {
 		Use:   "kept",
 		Short: "Act on the workspace's kept set",
 		Long: `Act on the workspace's kept set, the files reaped units named in their keep
-records, held at ~/.niwa/w-<key>/kept-files/. niwa list --kept shows it.`,
+records and the ones a person discarded with niwa discard, held at
+~/.niwa/w-<key>/kept-files/. niwa list --kept shows it.`,
 	}
 	cmd.AddCommand(newKeptClearCmd())
 	return cmd
@@ -60,9 +61,10 @@ can't be read is never removed. Each removal is written to the kept set's
 removal log, ~/.niwa/w-<key>/kept-files.log.
 
 Removing a named entry before its due date deletes files before the date the
-keep record asked for, so it is a person's decision: niwa asks for a code
-typed at the controlling terminal, refuses an agent session, and refuses
-when there is no terminal. No flag skips the confirmation. --due needs none.
+keep record asked for, or before the restore window of discarded files ends,
+so it is a person's decision: niwa asks for a code typed at the controlling
+terminal, refuses an agent session, and refuses when there is no terminal. No
+flag skips the confirmation. --due needs none.
 
 niwa kept clear refuses inside an instance of the workspace, so a session
 can't clear what its own unit kept. It runs under the kept set's lock.
@@ -246,9 +248,22 @@ func confirmKeptClear(root string, ks removal.KeptSet, names []string, now time.
 	var b strings.Builder
 	for _, n := range early {
 		e := byName[n]
-		fmt.Fprintf(&b, "niwa: %s is not due until %s; removing it deletes:\n", keptScrub(n), e.Files.Due.UTC().Format(time.RFC3339))
-		for _, f := range append(append([]removal.KeptEntryFile{}, e.Files.Files...), e.Discarded.Files...) {
-			fmt.Fprintf(&b, "  %s %s\n", keptScrub(f.Path), formatSize(f.Bytes))
+		last := e.Files.Due
+		if e.Discarded.Present && (!e.Files.Present || e.Discarded.Due.After(last)) {
+			last = e.Discarded.Due
+		}
+		fmt.Fprintf(&b, "niwa: %s is not due until %s; removing it deletes:\n", keptScrub(n), last.UTC().Format(time.RFC3339))
+		for _, part := range []struct {
+			what string
+			p    removal.KeptPart
+		}{{"files the keep record named", e.Files}, {"discarded files", e.Discarded}} {
+			if !part.p.Present {
+				continue
+			}
+			fmt.Fprintf(&b, "  %s, due %s:\n", part.what, part.p.Due.UTC().Format(time.RFC3339))
+			for _, f := range part.p.Files {
+				fmt.Fprintf(&b, "    %s %s\n", keptScrub(f.Path), formatSize(f.Bytes))
+			}
 		}
 	}
 	switch err := confirmOnTerminal(b.String(), "remove "+fmt.Sprint(len(early))+" kept-set "+plural(len(early), "entry", "entries")+" before "+plural(len(early), "its", "their")+" due date"); {

@@ -364,11 +364,13 @@ func (s *evalState) namedFile(u Unit) func(string) bool {
 // set already holds for this instance with the recorded hash (p.KeptHolds)
 // was moved by an earlier pass whose removal didn't finish, and keeps
 // nothing either, so this pass can finish it. A path that failed to resolve
-// for any other reason than a missing file is the records check's.
+// for any other reason than a missing file is the records check's. The files
+// a discard record names are judged here too, by checkDiscardedFiles.
 func checkNamedFiles(_ context.Context, u Unit, p Policy, s *evalState) []Check {
+	discarded := checkDiscardedFiles(u, p, s)
 	k := s.keepRead(u)
 	if k.Err != nil {
-		return nil
+		return discarded
 	}
 	base := Base{Instance: u.InstancePath, JobDir: u.JobDir}
 	var order []string
@@ -395,7 +397,7 @@ func checkNamedFiles(_ context.Context, u Unit, p Policy, s *evalState) []Check 
 				continue
 			}
 		}
-		ev := namedEvidence(err)
+		ev := namedEvidence(byKeepRecord, err)
 		if _, ok := byEvidence[ev]; !ok {
 			order = append(order, ev)
 		}
@@ -406,5 +408,5 @@ func checkNamedFiles(_ context.Context, u Unit, p Policy, s *evalState) []Check 
 		paths := byEvidence[ev]
 		keeps = append(keeps, Check{Paths: paths, Class: KeepHeld, Evidence: ev + ": " + nameSome(paths)})
 	}
-	return keeps
+	return append(keeps, discarded...)
 }

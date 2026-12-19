@@ -1,0 +1,632 @@
+package removal
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The discard record: <instance>/.niwa/discard.json, written only by niwa
+// discard after a person typed a code at their terminal. It names paths the
+// person is done with, and is the one record that turns unique files into
+// ones the rule lets go.
+//
+// The record sits where the unit's agent can write, so it counts only when
+// its bytes match the ledger entry niwa saved for them. One that doesn't, or
+// that fails any other reader check, is read as absent: it releases nothing
+// and keeps nothing. One that names a path through a link, or with "..",
+// keeps the unit with that path named, whoever wrote it.
+//
+// A released file is never deleted by the reap. It goes into the unit's
+// kept-set entry under discarded/ before the instance is removed, and a
+// caller that makes no such move (Policy.Discards nil) releases nothing.
+
+// DiscardSchema is the discard record's schema name.
+const DiscardSchema = "niwa.discard/v1"
+
+// DiscardName is the discard record's name under .niwa.
+const DiscardName = "discard.json"
+
+// DiscardRecordPath is the discard record's path relative to the instance.
+const DiscardRecordPath = niwaDirName + "/" + DiscardName
+
+// DiscardRecord is discard.json.
+type DiscardRecord struct {
+	Schema   string        `json:"schema"`
+	Instance string        `json:"instance"`
+	Paths    []DiscardPath `json:"paths"`
+	Patch    *DiscardPatch `json:"patch,omitempty"`
+}
+
+// DiscardPath is one discarded path: a file or a directory, relative to the
+// instance or, with a "job:" prefix, to the unit's job directory, with the
+// name of the person who confirmed it and when.
+type DiscardPath struct {
+	Path      string    `json:"path"`
+	Owner     string    `json:"owner"`
+	WrittenAt time.Time `json:"written_at"`
+}
+
+// DiscardPatch is the patch file given with a discard: a regular file in the
+// instance and the SHA-256 it had then.
+type DiscardPatch struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+// Covers reports whether p, a path as the rule names it, is one of the
+// record's paths, sits under one, or is the patch given with them.
+func (r *DiscardRecord) Covers(p string) bool {
+	if r == nil {
+		return false
+	}
+	p = strings.TrimSuffix(p, "/")
+	if r.Patch != nil && p == r.Patch.Path {
+		return true
+	}
+	for _, d := range r.Paths {
+		at := strings.TrimSuffix(d.Path, "/")
+		if p == at || strings.HasPrefix(p, at+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscardRead is what reading a unit's discard record found.
+type DiscardRead struct {
+	// Present says something is at .niwa/discard.json, readable or not.
+	Present bool
+	// Record is the record when it counts: it passed every reader check and
+	// matches its ledger entry. Nil otherwise, and Reason says why.
+	Record *DiscardRecord
+	Reason string
+	// BadPaths are the paths of a record that decodes but names one
+	// ResolveRecorded refuses for anything but a missing file. The unit
+	// keeps for each.
+	BadPaths []DiscardBadPath
+}
+
+// DiscardBadPath is a path in a discard record that was refused, and why.
+type DiscardBadPath struct {
+	Path string
+	Err  error
+}
+
+// DiscardPolicy is what the rule needs to release discarded paths. Only a
+// caller that moves them into the kept set before it removes anything sets
+// it.
+type DiscardPolicy struct {
+	// Ledger vouches for the record.
+	Ledger LedgerStore
+	// PatchHeld reports whether the workspace's kept set already holds the
+	// unit's patch: moved there by an earlier pass whose removal didn't
+	// finish. Nil holds none, and a missing patch keeps the unit.
+	PatchHeld func(u Unit, patch DiscardPatch) bool
+}
+
+// DiscardRelease is what a verdict released on the unit's discard record.
+type DiscardRelease struct {
+	// Record is the record that counted, nil when none did.
+	Record *DiscardRecord
+	// Files are the regular files to move under discarded/, in path order:
+	// every unique file the record covers, every file it names exactly, and
+	// its patch.
+	Files []string
+	// Deleted are the tracked files the record covers that are already gone
+	// from their work tree. There is nothing to move: their content is in
+	// the repository.
+	Deleted []string
+	// dirs are the directories released whole. Their files are in Files.
+	dirs []string
+}
+
+// covers reports whether the rule released what a git status entry names: a
+// file, a deletion, or an untracked directory git lists as one entry.
+func (d DiscardRelease) covers(p string) bool {
+	p = strings.TrimSuffix(p, "/")
+	for _, list := range [][]string{d.Files, d.Deleted, d.dirs} {
+		for _, f := range list {
+			if f == p {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// undiscarded returns the entries of status, git status's "<kind> <path>"
+// lines in the worktree at rel, that the rule didn't release.
+func (d DiscardRelease) undiscarded(rel string, status []string) []string {
+	if d.Record == nil {
+		return status
+	}
+	var out []string
+	for _, key := range status {
+		_, p, _ := strings.Cut(key, " ")
+		if !d.covers(path.Join(filepath.ToSlash(rel), p)) {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// ReadDiscard reads the instance's discard record through the shared reader:
+// opened without following a link, a regular file the user owns, at most 64
+// KiB, decoded strictly with DiscardSchema, naming this instance, every path
+// resolved with ResolveRecorded, and its bytes matched with the ledger
+// entry.
+func ReadDiscard(ledger LedgerStore, base Base) DiscardRead {
+	d := openNiwaDir(base.Instance)
+	defer d.close()
+	return readDiscardAt(&d, base, &ledger)
+}
+
+// readDiscardAt is ReadDiscard relative to the .niwa the caller opened. With
+// no ledger nothing vouches for the record, so it never counts; its paths
+// are checked all the same.
+func readDiscardAt(d *niwaDir, base Base, ledger *LedgerStore) DiscardRead {
+	if d.absent || d.usable() != nil {
+		// A .niwa the rule can't use keeps through the records check.
+		return DiscardRead{}
+	}
+	present, err := d.present(DiscardName)
+	if !present {
+		return DiscardRead{}
+	}
+	out := DiscardRead{Present: true}
+	if err != nil {
+		out.Reason = errText(err)
+		return out
+	}
+	b, err := d.read(DiscardName, maxRecordBytes)
+	if err != nil {
+		out.Reason = errText(err)
+		return out
+	}
+	var r DiscardRecord
+	if err := decodeRecord(b, DiscardSchema, &r); err != nil {
+		out.Reason = err.Error()
+		return out
+	}
+	paths := make([]string, 0, len(r.Paths)+1)
+	for _, p := range r.Paths {
+		paths = append(paths, p.Path)
+	}
+	if r.Patch != nil {
+		paths = append(paths, r.Patch.Path)
+	}
+	for _, p := range paths {
+		if _, err := ResolveRecorded(base, p); err != nil && !errors.Is(err, fs.ErrNotExist) && !jobDirGone(base, p) {
+			out.BadPaths = append(out.BadPaths, DiscardBadPath{Path: p, Err: err})
+		}
+	}
+	if len(out.BadPaths) > 0 {
+		out.Reason = "it names a path that could not be read"
+		return out
+	}
+	if err := r.check(filepath.Base(base.Instance)); err != nil {
+		out.Reason = err.Error()
+		return out
+	}
+	if ledger == nil {
+		out.Reason = ReasonNotWrittenByNiwa
+		return out
+	}
+	if _, err := ledger.Verify(base.Instance, DiscardName, b); err != nil {
+		out.Reason = ReasonNotWrittenByNiwa
+		return out
+	}
+	out.Record = &r
+	return out
+}
+
+// jobDirGone reports whether p names a file in a job directory that no
+// longer exists, as after the session was deleted: the file is gone with it,
+// like any other missing path. A path that isn't clean is never gone.
+func jobDirGone(base Base, p string) bool {
+	rel, ok := strings.CutPrefix(p, jobPrefix)
+	if !ok || base.JobDir == "" || !fs.ValidPath(strings.TrimSuffix(rel, "/")) || strings.ContainsAny(rel, "\x00\\") {
+		return false
+	}
+	_, err := os.Lstat(base.JobDir)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// check refuses a decoded record niwa wouldn't have written for the instance
+// named name.
+func (r *DiscardRecord) check(name string) error {
+	if r.Instance != name {
+		return errors.New("it names another instance")
+	}
+	if len(r.Paths) == 0 {
+		return errors.New("it names no path")
+	}
+	for _, p := range r.Paths {
+		if p.WrittenAt.IsZero() {
+			return errors.New("a path carries no written_at")
+		}
+		if err := CheckDiscardPath(p.Path); err != nil {
+			return err
+		}
+	}
+	if r.Patch != nil {
+		if strings.HasPrefix(r.Patch.Path, jobPrefix) {
+			return errors.New("its patch is not in the instance")
+		}
+		if sum, err := hex.DecodeString(r.Patch.SHA256); err != nil || len(sum) != 32 {
+			return errors.New("its patch carries no SHA-256")
+		}
+		return CheckDiscardPath(r.Patch.Path)
+	}
+	return nil
+}
+
+// CheckDiscardPath refuses a path no discard may name whatever is there: a
+// git directory or anything in one, and the files niwa and Claude Code keep
+// for the unit, which a removal still reads. It doesn't look at the disk.
+func CheckDiscardPath(p string) error {
+	rel, isJob := strings.CutPrefix(strings.TrimSuffix(p, "/"), jobPrefix)
+	for _, part := range strings.Split(rel, "/") {
+		if strings.EqualFold(part, ".git") {
+			return fmt.Errorf("%q is in a git directory", p)
+		}
+	}
+	top, rest, _ := strings.Cut(rel, "/")
+	if isJob {
+		if rest == "" && jobGenerated[top] {
+			return fmt.Errorf("%q is Claude Code's own file", p)
+		}
+		return nil
+	}
+	if top != niwaDirName {
+		return nil
+	}
+	name, _, _ := strings.Cut(rest, "/")
+	if name == "" || name == keepName || name == pidsDirName || niwaGeneratedName(name) || dispatchCapture(name) {
+		return fmt.Errorf("%q is niwa's own", p)
+	}
+	return nil
+}
+
+// NewDiscardPaths adds paths, confirmed by owner at at, to the ones have
+// holds. A path already there takes the newer name and time.
+func NewDiscardPaths(have []DiscardPath, paths []string, owner string, at time.Time) []DiscardPath {
+	out := append([]DiscardPath(nil), have...)
+	for _, p := range paths {
+		entry := DiscardPath{Path: p, Owner: owner, WrittenAt: at.UTC()}
+		found := false
+		for i := range out {
+			if out[i].Path == p {
+				out[i], found = entry, true
+				break
+			}
+		}
+		if !found {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// WriteDiscard writes r to the instance's .niwa/discard.json through the
+// ledger, so its entry is saved before the record is in place. A record its
+// own reader wouldn't take is refused before anything is written. The caller
+// holds the instance's lock.
+func WriteDiscard(ledger LedgerStore, instancePath string, r DiscardRecord, at time.Time) error {
+	r.Schema, r.Instance = DiscardSchema, filepath.Base(instancePath)
+	if err := r.check(r.Instance); err != nil {
+		return fmt.Errorf("the discard record: %w", err)
+	}
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if int64(len(b)) > maxRecordBytes {
+		return fmt.Errorf("the discard record would be %s, over the %s niwa reads back; name a directory instead of its files",
+			FormatBytes(int64(len(b))), FormatBytes(maxRecordBytes))
+	}
+	return ledger.WriteRecord(instancePath, DiscardName, b, WriterDiscard, at)
+}
+
+// DiscardFile is one file a discard path covers on disk.
+type DiscardFile struct {
+	Path  string
+	Bytes int64
+}
+
+// ListDiscard returns what is at p: the file itself, or every file under the
+// directory, in path order, links and special files included with their own
+// size. It follows no link and doesn't look inside a git directory.
+func ListDiscard(base Base, p string) ([]DiscardFile, error) {
+	resolved, err := ResolveRecorded(base, p)
+	if err != nil {
+		return nil, err
+	}
+	p = strings.TrimSuffix(p, "/")
+	var out []DiscardFile
+	err = filepath.WalkDir(resolved, func(at string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(resolved, at)
+		if err != nil {
+			return err
+		}
+		name := p
+		if rel != "." {
+			name += "/" + filepath.ToSlash(rel)
+		}
+		out = append(out, DiscardFile{Path: name, Bytes: info.Size()})
+		return nil
+	})
+	return out, err
+}
+
+// HashDiscardPatch opens the patch at p in the instance through the
+// named-file open, so anything but a regular file with one link is refused,
+// and returns its SHA-256 and size.
+func HashDiscardPatch(instance, p string) (string, int64, error) {
+	if strings.HasPrefix(p, jobPrefix) {
+		return "", 0, fmt.Errorf("%q: the patch must be a file in the instance", p)
+	}
+	base := Base{Instance: instance}
+	if _, err := ResolveRecorded(base, p); err != nil {
+		return "", 0, err
+	}
+	n, err := openNamed(base, p)
+	if err != nil {
+		return "", 0, fmt.Errorf("%q: %w", p, err)
+	}
+	defer n.close()
+	sum, size, err := n.hash()
+	if err != nil {
+		return "", 0, fmt.Errorf("%q: %w", p, err)
+	}
+	return sum, size, nil
+}
+
+// discardReleaser releases the paths a unit's discard record covers as the
+// checks meet them, and keeps what it released. The repository reads run a
+// few at a time, so it is safe for concurrent use. A nil one releases
+// nothing.
+type discardReleaser struct {
+	base Base
+	rec  *DiscardRecord
+
+	mu      sync.Mutex
+	files   map[string]bool
+	deleted map[string]bool
+	dirs    map[string]bool
+}
+
+// discardRead is the evaluation's one read of the discard record, made on
+// first use.
+func (s *evalState) discardRead(u Unit, p Policy) *DiscardRead {
+	if s.discard == nil {
+		base := Base{Instance: u.InstancePath, JobDir: u.JobDir}
+		var ledger *LedgerStore
+		if p.Discards != nil {
+			ledger = &p.Discards.Ledger
+		}
+		r := readDiscardAt(&s.niwa, base, ledger)
+		s.discard = &r
+		if r.Record != nil {
+			s.releaser = &discardReleaser{base: base, rec: r.Record,
+				files: map[string]bool{}, deleted: map[string]bool{}, dirs: map[string]bool{}}
+		}
+	}
+	return s.discard
+}
+
+// discards returns the evaluation's releaser, nil when no discard record
+// counts.
+func (s *evalState) discards(u Unit, p Policy) *discardReleaser {
+	s.discardRead(u, p)
+	return s.releaser
+}
+
+// movable reports whether the move could take the file at p.
+func (r *discardReleaser) movable(p string) bool {
+	n, err := openNamed(r.base, p)
+	if err != nil {
+		return false
+	}
+	n.close()
+	return true
+}
+
+func (r *discardReleaser) add(set map[string]bool, paths ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range paths {
+		set[p] = true
+	}
+}
+
+// loose releases the unique file or directory at p.
+func (r *discardReleaser) loose(p string, isDir bool) bool {
+	if isDir {
+		return r.dir(p)
+	}
+	return r.file(p)
+}
+
+// file releases the unique file at p when the record covers it and the move
+// can take it. Anything else there (a link, a file with a second link, a
+// device) stays unique.
+func (r *discardReleaser) file(p string) bool {
+	if r == nil || !r.rec.Covers(p) || !r.movable(p) {
+		return false
+	}
+	r.add(r.files, p)
+	return true
+}
+
+// dir releases the unique directory at p, whole or not at all: the record
+// covers the directory itself, and everything in it is a directory or a file
+// the move can take. One holding a git directory stays unique.
+func (r *discardReleaser) dir(p string) bool {
+	p = strings.TrimSuffix(p, "/")
+	if r == nil || !r.rec.Covers(p) {
+		return false
+	}
+	root, err := ResolveRecorded(r.base, p)
+	if err != nil {
+		return false
+	}
+	var files []string
+	err = filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == ".git" {
+			return errors.New("a git directory")
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, at)
+		if err != nil {
+			return err
+		}
+		name := path.Join(p, filepath.ToSlash(rel))
+		if !r.movable(name) {
+			return errors.New("not a file the move can take")
+		}
+		files = append(files, name)
+		return nil
+	})
+	if err != nil {
+		return false
+	}
+	r.add(r.files, files...)
+	r.add(r.dirs, p)
+	return true
+}
+
+// tracked releases a modified tracked file when the change is only in the
+// work tree. A staged change stays unique: the move takes the file, not the
+// version in the index. A deletion has nothing to move and loses nothing the
+// repository doesn't hold; it is also how a file an earlier pass moved reads
+// when that pass's removal didn't finish.
+func (r *discardReleaser) tracked(p string, en statusEntry) bool {
+	if r == nil || en.Kind != "changed" || !r.rec.Covers(p) {
+		return false
+	}
+	switch en.XY {
+	case ".M":
+		return r.file(p)
+	case ".D":
+		if _, err := ResolveRecorded(r.base, p); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		r.add(r.deleted, p)
+		return true
+	}
+	return false
+}
+
+// release is what the evaluation released, for the verdict.
+func (r *discardReleaser) release() DiscardRelease {
+	if r == nil {
+		return DiscardRelease{}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return DiscardRelease{Record: r.rec, Files: sortedSet(r.files), Deleted: sortedSet(r.deleted), dirs: sortedSet(r.dirs)}
+}
+
+func sortedSet(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// discardRecordChecks are the records check's keeps for the discard record:
+// each path it names that ResolveRecorded refuses for any reason but a
+// missing file keeps the unit, with the path named.
+func discardRecordChecks(d *DiscardRead) []Check {
+	var keeps []Check
+	for _, b := range d.BadPaths {
+		keeps = append(keeps, Check{Paths: []string{b.Path}, Class: KeepCouldNotCheck,
+			Evidence: "discard record could not be read: " + b.Err.Error()})
+	}
+	return keeps
+}
+
+// checkDiscardedFiles judges what a discard record that counts names
+// exactly. A file it names is moved whatever class the rule gave it, since
+// the person was told it would be; one the move can't take keeps the unit.
+// The patch must still have the hash recorded for it, or be in the kept set
+// already. A path that is gone or is a directory is nothing here: what is
+// under a directory was released file by file. A file the keep record names
+// too goes with the keep record's.
+func checkDiscardedFiles(u Unit, p Policy, s *evalState) []Check {
+	r := s.discards(u, p)
+	if r == nil {
+		return nil
+	}
+	kept := s.namedFile(u)
+	var keeps []Check
+	keep := func(path, evidence string) {
+		keeps = append(keeps, Check{Paths: []string{path}, Class: KeepHeld, Evidence: evidence + ": " + path})
+	}
+	if patch := r.rec.Patch; patch != nil && !kept(patch.Path) {
+		n, err := verifyNamed(r.base, patch.Path, patch.SHA256)
+		switch {
+		case err == nil:
+			n.close()
+			r.add(r.files, patch.Path)
+		case isNamedMissing(err) && p.Discards.PatchHeld != nil && p.Discards.PatchHeld(u, *patch):
+		default:
+			keep(patch.Path, namedEvidence(byDiscardPatch, err))
+		}
+	}
+	for _, d := range r.rec.Paths {
+		at := strings.TrimSuffix(d.Path, "/")
+		if kept(at) || (r.rec.Patch != nil && at == r.rec.Patch.Path) {
+			continue
+		}
+		resolved, err := ResolveRecorded(r.base, at)
+		if err != nil {
+			continue
+		}
+		if info, err := os.Lstat(resolved); err != nil || info.IsDir() {
+			continue
+		}
+		n, err := openNamed(r.base, at)
+		switch {
+		case err == nil:
+			n.close()
+			r.add(r.files, at)
+		case isNamedMissing(err):
+		default:
+			keep(at, namedEvidence(byDiscardRecord, err))
+		}
+	}
+	return keeps
+}

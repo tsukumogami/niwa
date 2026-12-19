@@ -29,6 +29,10 @@ const (
 	// once its hash matches the record's; the reap then moves it into the
 	// kept set before the instance goes.
 	ClassKept Class = "kept"
+	// ClassDiscarded is a path niwa discard released that would be unique
+	// without it. It keeps nothing, and the reap moves it into the kept set
+	// before the instance goes.
+	ClassDiscarded Class = "discarded"
 	// ClassUnique is anything else. It keeps the unit.
 	ClassUnique Class = "unique"
 )
