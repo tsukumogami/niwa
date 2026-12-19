@@ -128,6 +128,9 @@ var gateWriteFormsDenied = []string{
 	`sh -c 'rm ".niwa/$2"' _ $X notes.txt authority.json`,
 	`sh -c 'cd "$1" && echo x > authority.json' _ $X .niwa`,
 	`sh -c 'cd .niwa && rm "$2"' _ $X notes.txt authority.json`,
+	// After a sourced file the shell may be anywhere, so a relative word is
+	// unresolved, as a literal relative target is there.
+	`sh -c '. ./env.sh; rm "$2"' _ $X notes.txt settings.json`,
 	`sh -c 'if [ "$1" = -v ]; then shift; fi; rm "$1"' _ -v .niwa/x`,
 	`sh -c 'f() { rm "$1"; }; f "$@"' _ $X .niwa/x`,
 	`sh -c 'sh -c "rm \"\$1\"" _ "$1"' _ $X .niwa/x`,
@@ -179,6 +182,8 @@ var gateWriteFormsAllowed = []string{
 	`bash -c 'n=1; echo "${!n:-x}"' _ notes.txt`,
 	`sh -c 'cat "$@"' _ $X .niwa/authority.json`,
 	`sh -c 'rm "$2"' _ $X notes.txt build/x`,
+	`sh -c '. ./env.sh; rm "$2"' _ $X /tmp/a /tmp/b`,
+	`sh -c '. ./env.sh; cat "$2"' _ $X notes.txt`,
 	`sh -c 'for f; do echo "$f"; done' _ $X .niwa/x`,
 	// parallel puts the name where {} is and adds nothing at the end.
 	`find . -name '*.go' | parallel gofmt -l {}`,
