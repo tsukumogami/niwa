@@ -128,6 +128,11 @@ const (
 	// ReasonFindPathsFromFile marks a find that reads its search paths from
 	// a file (-files0-from) and writes what it matches.
 	ReasonFindPathsFromFile = "find-paths-from-file"
+	// ReasonMovedJoined marks a relative write target after a cd -, popd or
+	// other stack move the walker can't follow though it is already joined
+	// to its list by &&: a file sourced since the pushd may have changed
+	// the stack, say. Joining it, ReasonMovedDir's way out, wouldn't help.
+	ReasonMovedJoined = "moved-joined"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.

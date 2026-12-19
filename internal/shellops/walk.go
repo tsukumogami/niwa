@@ -164,7 +164,8 @@ type classifier struct {
 	chain *syntax.BinaryCmd
 	cond  int
 	// lead holds while the walk is in the line's leading segment: every
-	// command so far was a cd, pushd or popd of literal words or a trusted
+	// command so far was a cd, pushd or popd of literal words, quoted or
+	// not (quotedLit), or a trusted
 	// source (keepsDir), with no assignment or redirection, outside any
 	// compound command but an && or || list. Only a source there keeps
 	// the directory: nothing before it can have written the file.
@@ -695,7 +696,7 @@ func (s *scope) goTo(d dirState) {
 // the walker never knew (after cd "$X") is a move past what it followed.
 func (s *scope) goBack(d dirState) {
 	if !d.known && d.sourced == "" {
-		s.backToUnfollowed()
+		s.backToUnfollowed(true)
 		return
 	}
 	s.goTo(d)
@@ -1501,10 +1502,16 @@ func (s *scope) loseDir(reason string) {
 // a directory the walker doesn't know, which may be any the line was in, a
 // protected one included. A later relative write target is unresolved: for the first
 // sourced file or other unfollowed move earlier in the line when there was
-// one, for ReasonMovedDir otherwise.
-func (s *scope) backToUnfollowed() {
+// one, and otherwise for ReasonMovedJoined when the move follows another on
+// one list of plain commands joined by && (classifier.chain, oldSet), or
+// ReasonMovedDir.
+func (s *scope) backToUnfollowed(joined bool) {
 	why := s.sourcedEver
-	if why == "" {
+	switch {
+	case why != "":
+	case joined:
+		why = ReasonMovedJoined
+	default:
 		why = ReasonMovedDir
 	}
 	s.loseDir(why)

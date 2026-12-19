@@ -794,8 +794,9 @@ parts are `bin/activate` (a Python virtual environment's activate script),
 and `~/.cargo/env`, `~/.nvm/nvm.sh`, `~/.sdkman/bin/sdkman-init.sh` and
 `~/.ghcup/env`, with `~` the hook's home. Such a file keeps the directory
 only in the line's leading segment: every command before it on the line is
-a `cd`, `pushd` or `popd` whose words are all literal, or another such
-source, each a plain command with no assignment or redirection, joined by
+a `cd`, `pushd` or `popd` whose words are all literal, quoted or not, or
+another such source, each a plain command with no assignment or redirection,
+joined by
 `;`, `&&` or `||`. So `. ./venv/bin/activate && pip freeze >
 requirements.txt`, `cd x && . venv/bin/activate && make > log` and
 `. ~/.nvm/nvm.sh && nvm use && npm ci > log` are checked as usual. Anything
@@ -823,7 +824,9 @@ starting directory, such as `.env` or `scripts/env.sh`, written out with no
 glob, no variable and no `.` or `..` part. A sourced file matches an entry
 when its name, read from the line's directory when it's relative, is the
 same path, so with `.env` listed, `source .env; echo x > notes.txt` is
-checked as usual anywhere in the repository, and `sub/.env` doesn't match.
+checked as usual only where the line's directory is the repository's root;
+from `sub/`, `source ../.env` has a `..` part and `source .env` names
+`sub/.env`, and neither matches.
 A listed file keeps the directory only in the leading segment too, so `set
 -a; source .env; set +a; echo x > notes.txt` is unresolved. Outside a
 repository a relative entry matches nothing. An overlay can't set the key:
@@ -856,8 +859,9 @@ starting directory, and
 ok > status.txt` is unresolved, and the hint names the `&&` rewrite. Text
 the list runs (eval text, alias text, a trap) isn't part of the list.
 
-Anything else is unresolved, with `sourced` when a file was sourced earlier
-in the line and `moved-dir` otherwise: a `cd -` or `popd` whose move is
+Anything else is unresolved, with `sourced` when a file that may move was
+sourced earlier in the line, `moved-joined` when the `cd -` or `popd` is
+already joined by `&&` to an earlier move, and `moved-dir` otherwise: a `cd -` or `popd` whose move is
 outside its list (`cd /tmp; cd -; echo x > notes.txt`,
 `cd build && make; cd - && echo ok > status.txt`), a `cd -` after the line
 wrote `OLDPWD`, a `popd` with no `pushd` of its list to undo, or after a
@@ -865,9 +869,11 @@ plain `cd`, a sourced file or other text that may move came since the
 `pushd`, a `popd` after the line wrote `DIRSTACK` (or zsh's `dirstack`),
 whole or one element, a `popd` or `pushd` with an option or `+N` or `-N`, a
 `pushd` with no directory, and zsh's `cd +N`, `cd -N` and `chdir +N`, which
-go to a stack entry. Give the target as an absolute path, or join the moves
-and the `cd -` or `popd` with `&&`: a separate command doesn't help, since
-it starts in the same directory.
+go to a stack entry. Give the target as an absolute path, or, for
+`moved-dir`, join the moves and the `cd -` or `popd` with `&&`. For
+`moved-joined` that's already done (`pushd x && . venv/bin/activate && make
+&& popd && echo ok > status.txt`, where the sourced file may have changed
+the stack), so the hint names the absolute path or a separate Bash call.
 
 An edit tool's path starting with `~` is expanded the same way, and checked
 both expanded and as given against the working directory. One whose tilde
