@@ -74,7 +74,8 @@ func destroyFrom(t *testing.T, root string) (string, error) {
 }
 
 // A session Claude Code resumed after it stopped runs again while its job
-// state still says stopped. The question and an unforced destroy both hold
+// state still says stopped. The reap leaves its instance, and the question and
+// an unforced destroy both hold
 // its instance and both name it, whether the listing has the id its mapping
 // records or the new one the resume gave it, wherever in the instance it
 // works, and however the paths to the instance are spelled. Nothing here
@@ -129,6 +130,14 @@ func TestResumedSession_HoldsItsInstance(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(stderr, "Claude session "+tc.runID[:8]) {
 				t.Errorf("destroy's refusal (%v) doesn't name the session %s:\n%s", err, tc.runID[:8], stderr)
+			}
+
+			// The reap is ready to take a unit whose work is over; it makes
+			// the same reading of the listing.
+			f.setOver(t, 0)
+			f.run(t)
+			if _, serr := os.Stat(f.inst); serr != nil {
+				t.Errorf("the reap removed a running session's instance: %v\n%s", serr, f.stderr.String())
 			}
 		})
 	}

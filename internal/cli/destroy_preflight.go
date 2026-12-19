@@ -50,7 +50,9 @@ type preflightItem struct {
 // has a mapped Claude session: an instance nobody mapped a session to has no
 // owner the listing could report. A listing that fails is itself a reason for
 // each instance that has a mapped session, since niwa can't then tell whether
-// that session is running.
+// that session is running. So is a mapping, or a running session's directory,
+// whose path can't be resolved and might be the instance's: an unplaced path
+// never reads as no session.
 //
 // It prints nothing; the caller reports the result.
 func destroyPreflight(workspaceRoot string, instanceDirs []string, step string, list claudeSessionLister) []destroyKept {
@@ -98,7 +100,18 @@ func preflightKept(r preflightRun) []destroyKept {
 	}
 
 	if r.list != nil {
-		owners := owningClaudeMappings(workspace.NewReporter(io.Discard), workspaceRoot, instanceDirs)
+		mappings, err := workspace.ListSessionMappings(workspaceRoot)
+		for _, d := range instanceDirs {
+			dir := filepath.Clean(d)
+			why := unplacedMapping(mappings, dir)
+			if err != nil {
+				why = fmt.Sprintf("could not read the session store to check whether a session runs in it (%v)", err)
+			}
+			if why != "" {
+				items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
+			}
+		}
+		owners := claudeOwners(mappings, instanceDirs)
 		if len(owners) > 0 {
 			rows, err := r.list(context.Background())
 			if err != nil {
@@ -124,6 +137,9 @@ func preflightKept(r preflightRun) []destroyKept {
 				for dir, mapped := range byDir {
 					for _, r := range runningSessionsIn(rows, dir, mapped) {
 						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: runningSessionReason(r.Row, r.Mapping), Answer: clidoc.AnswerHeld, Sessions: validSessions(r.Mapping.SessionID)})
+					}
+					if why := unplacedRunningSession(rows, dir); why != "" {
+						items[dir] = append(items[dir], preflightItem{Check: removal.CheckSession, Reason: why, Answer: clidoc.AnswerCouldNotCheck})
 					}
 				}
 			}

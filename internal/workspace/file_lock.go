@@ -66,21 +66,21 @@ func ApplyLockPath(home, workspaceRoot string) string {
 // and either would give the lock file a new inode under a holder, so a second
 // taker would lock a different file. The file name is a hash of the instance
 // path after CanonicalPath, so the same instance named through a symlinked
-// root, a trailing slash or a ".." step maps to one lock. The name is "i-"
+// root, another letter case, a trailing slash or a ".." step maps to one lock. The name is "i-"
 // and the hash alone, so it carries no component of the path.
 func InstanceLockPath(home, instancePath string) string {
 	sum := sha256.Sum256([]byte(CanonicalPath(instancePath)))
 	return filepath.Join(home, ".niwa", "locks", "i-"+hex.EncodeToString(sum[:])[:32]+".lock")
 }
 
-// CanonicalPath returns p made absolute, cleaned and with every symlink along
-// it resolved; see filelock.CanonicalPath.
+// CanonicalPath returns p made absolute, cleaned, with every symlink along it
+// resolved and in its on-disk letter case; see filelock.CanonicalPath.
 func CanonicalPath(p string) string {
 	return filelock.CanonicalPath(p)
 }
 
-// OnDiskPath returns CanonicalPath in the letter case the file system stores;
-// see filelock.OnDiskPath.
-func OnDiskPath(p string) string {
-	return filelock.OnDiskPath(p)
+// ResolvePath is CanonicalPath with an error for a path that is missing or
+// can't be read; see filelock.ResolvePath.
+func ResolvePath(p string) (string, error) {
+	return filelock.ResolvePath(p)
 }

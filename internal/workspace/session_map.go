@@ -162,6 +162,23 @@ type SessionMapping struct {
 	// before dispatch minted keys byte-identical; such a session carries no
 	// key.
 	CallerKeySHA256 string `json:"caller_key_sha256,omitempty"`
+
+	// PathUnread is why InstancePath couldn't be resolved, "" when it could
+	// be or names nothing on disk. The readers below set it and it is never
+	// written. A mapping with it set can't be matched to an instance, so
+	// MayName says which instances it might still name.
+	PathUnread string `json:"-"`
+}
+
+// MayName reports whether m's path couldn't be resolved and m might still
+// name the instance directory called name: its recorded path ends in that
+// name, or its instance name is that name. Nothing may be read from m about
+// such an instance, its session's state included; a removal keeps it.
+func (m SessionMapping) MayName(name string) bool {
+	if m.PathUnread == "" {
+		return false
+	}
+	return strings.EqualFold(filepath.Base(filepath.Clean(m.InstancePath)), name) || strings.EqualFold(m.InstanceName, name)
 }
 
 // MappingOriginDispatch is the Origin `niwa dispatch` writes. A mapping with
@@ -289,33 +306,73 @@ func ReadSessionMapping(workspaceRoot, sessionID string) (SessionMapping, error)
 	if err := json.Unmarshal(data, &m); err != nil {
 		return SessionMapping{}, fmt.Errorf("parsing session mapping %s: %w", sessionID, err)
 	}
-	m.InstancePath = underRoot(workspaceRoot, m.InstancePath)
+	m.placeUnder(workspaceRoot)
 	return m, nil
 }
 
-// underRoot returns a recorded instance path as a child of workspaceRoot when
-// the directory it was recorded in is that root under another spelling (a
-// symlink, another case where the file system finds either), and unchanged
-// otherwise. A mapping keeps the spelling of the command that wrote it, while
-// its readers match it against instances listed under the root as they were
-// given it; unmatched, an instance reads as one no session owns.
-func underRoot(workspaceRoot, instancePath string) string {
-	if instancePath == "" || !filepath.IsAbs(instancePath) {
-		return instancePath
-	}
-	parent, root := filepath.Dir(filepath.Clean(instancePath)), filepath.Clean(workspaceRoot)
-	if parent == root {
-		return instancePath
-	}
-	a, err := os.Stat(parent)
+// placeUnder respells m's instance path under workspaceRoot (PathUnderRoot)
+// and records why when it couldn't be resolved.
+func (m *SessionMapping) placeUnder(workspaceRoot string) {
+	p, err := PathUnderRoot(workspaceRoot, m.InstancePath)
+	m.InstancePath = p
 	if err != nil {
-		return instancePath
+		m.PathUnread = err.Error()
 	}
-	b, err := os.Stat(root)
-	if err != nil || !os.SameFile(a, b) {
-		return instancePath
+}
+
+// PathUnderRoot returns a recorded instance path spelled as a child of
+// workspaceRoot when it names one, whichever spelling it was recorded under (a
+// symlink, another letter case where the file system finds either), and
+// unchanged otherwise. A record keeps the spelling of the command that wrote
+// it, while its readers match it against instances listed under the root as
+// they were given it; unmatched, an instance reads as one no session owns. The
+// two directories are compared by file identity, never by text.
+//
+// A path that names nothing on disk is no error: the instance is gone. Any
+// other failure to resolve it is one, returned with the path unchanged, since
+// the path may name an instance that is still there.
+func PathUnderRoot(workspaceRoot, instancePath string) (string, error) {
+	if instancePath == "" || !filepath.IsAbs(instancePath) {
+		return instancePath, nil
 	}
-	return filepath.Join(root, filepath.Base(instancePath))
+	root, clean := filepath.Clean(workspaceRoot), filepath.Clean(instancePath)
+	if filepath.Dir(clean) == root {
+		return childOnDisk(root, filepath.Base(clean)), nil
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return instancePath, err
+	}
+	// The recorded parent first: it still names the root once the instance
+	// is removed. Then the path's own target, for a record that reached the
+	// instance through a link of its own.
+	if info, err := os.Stat(filepath.Dir(clean)); err == nil && os.SameFile(info, rootInfo) {
+		return childOnDisk(root, filepath.Base(clean)), nil
+	} else if err != nil && !os.IsNotExist(err) {
+		return instancePath, err
+	}
+	real, err := filepath.EvalSymlinks(clean)
+	if os.IsNotExist(err) {
+		return instancePath, nil
+	}
+	if err != nil {
+		return instancePath, err
+	}
+	if info, err := os.Stat(filepath.Dir(real)); err != nil {
+		return instancePath, err
+	} else if os.SameFile(info, rootInfo) {
+		return childOnDisk(root, filepath.Base(real)), nil
+	}
+	return instancePath, nil
+}
+
+// childOnDisk is root's child name in the letter case the directory is stored
+// under, and as given when there is none or it is a link to another name.
+func childOnDisk(root, name string) string {
+	if stored := filepath.Base(CanonicalPath(filepath.Join(root, name))); strings.EqualFold(stored, name) {
+		name = stored
+	}
+	return filepath.Join(root, name)
 }
 
 // ListSessionMappings returns every session mapping recorded under the
@@ -352,7 +409,7 @@ func ListSessionMappings(workspaceRoot string) ([]SessionMapping, error) {
 		if err := json.Unmarshal(data, &m); err != nil {
 			continue
 		}
-		m.InstancePath = underRoot(workspaceRoot, m.InstancePath)
+		m.placeUnder(workspaceRoot)
 		out = append(out, m)
 	}
 

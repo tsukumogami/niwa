@@ -11,17 +11,32 @@ import (
 	"time"
 )
 
-// sessionChild starts /bin/sleep in its own temporary directory with env as
-// its whole environment, and returns it as the host's process listing sees
-// it. os/exec returns from Start only once the child has run exec, so the
+// sleeperVar set to 1 makes this test binary sleep instead of running tests.
+const sleeperVar = "NIWA_TEST_SLEEPER"
+
+func init() {
+	if os.Getenv(sleeperVar) == "1" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+}
+
+// sessionChild starts this test binary as a sleeper in its own temporary
+// directory, with env and sleeperVar as its whole environment, and returns it
+// as the host's process listing sees it. It isn't /bin/sleep, because macOS
+// shows no environment for a program of its own. os/exec returns from Start only once the child has run exec, so the
 // environment read afterwards is the child's own.
 func sessionChild(t *testing.T, env []string) Process {
 	t.Helper()
 	e := hostEnv(t)
 	dir := t.TempDir()
-	cmd := exec.Command("/bin/sleep", "60")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self)
 	cmd.Dir = dir
-	cmd.Env = env
+	cmd.Env = append([]string{sleeperVar + "=1"}, env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +148,7 @@ func TestJudgeOwnership(t *testing.T) {
 		{"another user", processIdentity{uids: []uint32{me, 0, me}, env: []string{SessionEnvVar + "=s1"}}, NotOwned, "runs as user 0"},
 		{"no user read", processIdentity{env: []string{SessionEnvVar + "=s1"}}, NotOwned, "can't be read"},
 		{"no id", processIdentity{uids: []uint32{me}, env: []string{"A=1"}}, NotOwned, "no Claude Code session id"},
+		{"no environment shown", processIdentity{uids: []uint32{me}}, NotOwned, "reads empty"},
 		{"another id", processIdentity{uids: []uint32{me}, env: []string{SessionEnvVar + "=s2"}}, NotOwned, "another Claude Code session"},
 		{"two values", processIdentity{uids: []uint32{me}, env: []string{SessionEnvVar + "=s1", SessionEnvVar + "=s2"}}, NotOwned, "more than one"},
 		{"same value twice", processIdentity{uids: []uint32{me}, env: []string{SessionEnvVar + "=s1", SessionEnvVar + "=s1"}}, NotOwned, "more than one"},
