@@ -596,8 +596,11 @@ Removing, renaming or replacing a directory that holds any of these counts as
 a write to them. The check covers the Edit, Write, MultiEdit and NotebookEdit
 tools and, in Bash, redirect targets, the destination of write-capable
 commands (`tee`, `cp`, `install`, `ln`, `chmod`, `chown`, `truncate`,
-`dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir` and
-`ln` and `link`, and of a `cp` that makes hard links (`-l` or `l` among
+`dd of=`, `sed -i`, `perl -i`) and every operand of `mv`, `rm`, `rmdir`,
+`ln`, `link`, `touch` and `shred`, of `gofmt -w`, and of `git rm` unless it
+has `--cached` or `-n` (`--dry-run`), which leave the work tree alone; a word
+of `gofmt`'s known only at run time may be `-w`, so its literal operands
+count then. The same goes for a `cp` that makes hard links (`-l` or `l` among
 combined short options such as `-al`, anywhere before a `--`, `--link` or
 an abbreviation of it, or any non-literal argument before a `--`, which may
 expand to `-l`), since its sources then share an inode with the new name.
@@ -620,11 +623,41 @@ write.
 operand under `--read-batch`, its sources under `--remove-source-files`, the
 files `--log-file`, `--write-batch` and `--only-write-batch` name, and the
 `--backup-dir`, `--partial-dir` and `--temp-dir` directories, both as given
-and under the destination. `find` writes the paths it searches when its
-expression holds `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir`
-whose command writes the file it's given, through a wrapper or a shell's
-`-c` text too, and when it feeds `xargs` running such a command; `-fprint`,
-`-fprint0`, `-fprintf` and `-fls` write the file they name.
+and under the destination. Its remote shell (`-e`, `--rsh`) and
+`--rsync-path` are read as shell text, however `-e` is written: `-e cmd`,
+`-ecmd`, or in a group of short options (`-ave cmd`).
+
+`find` (and `gfind`) writes the paths it searches when its expression holds
+`-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir` whose command writes
+the file it's given, through a wrapper or a shell's `-c` text too, and when
+it feeds `xargs`, `parallel` or a loop (`while read f; do ...; done`) that
+writes the names it reads, through filter stages between them (`sort`,
+`uniq`, `grep`, `head`, `tail`, `tee`, `cat`, `sed`, `cut`, `tr` and the
+like); `-fprint`, `-fprint0`, `-fprintf` and `-fls` write the file they
+name. A command given a match counts as writing it when it writes a name
+that holds the match: the word `{}` became, a variable `read` filled, a
+variable assigned a copy of any of these (`g=$f`, `f="$1"`), which stays
+the match after a `read` or `shift`, a positional parameter the gate can't
+follow (`$2` when `find` passes several names, or any of them after a
+`shift` whose count isn't a literal number within the parameters a `-c`
+text binds), and an expansion of any of them such as `${1%.x}`. A write to any other name known only at run time (`> "$OUT"`)
+isn't a write of the match. A word of the expression known only at run
+time, other than the value of a primary such as `-name`, may be `-delete`,
+so the literal paths count as written then (`find .niwa $X`); so does a
+run-time word among the paths after a literal one. A path `find` searches
+that is known only at run time (`find "$D" -delete`) isn't a write target,
+as `rm "$f"`'s operand isn't. When `find` writes and reads its paths from a
+file (`-files0-from`), the command is unresolved, with the reason
+`find-paths-from-file`; write the search path on the line instead.
+
+A `for` loop whose body writes the loop variable writes its items: a
+literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
+rm "$f"; done`). A loop with no `in` list writes each positional parameter
+a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
+Every word after the text is bound, past `$9` too (`${10}`), and a `shift`
+by a literal count moves them down. Under `find -exec sh -c '...' {} +`,
+where the match is `$0` and nothing binds `$@`, such a loop writes the
+match.
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.

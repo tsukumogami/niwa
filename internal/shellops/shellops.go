@@ -107,6 +107,9 @@ const (
 	ReasonDialect          = "dialect"
 	ReasonSedExec          = "sed-exec"
 	ReasonGitConfig        = "git-config"
+	// ReasonFindPathsFromFile marks a find that reads its search paths from
+	// a file (-files0-from) and writes what it matches.
+	ReasonFindPathsFromFile = "find-paths-from-file"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.

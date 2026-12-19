@@ -1,0 +1,164 @@
+package cli
+
+import (
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+)
+
+// gateWriteFormsDenied write, or may write, a protected path at the
+// instance root (.niwa/authority.json, .niwa/workspace.toml or the .niwa
+// tree), each by a form the gate must read as a write or as unresolved.
+var gateWriteFormsDenied = []string{
+	// rsync's remote-shell slot, attached or clustered.
+	"rsync -e'rm .niwa/authority.json' a b:c",
+	`rsync -e"rm .niwa/authority.json" a b:c`,
+	"rsync -ae 'rm .niwa/authority.json' a b:c",
+	"rsync -avze 'rm .niwa/authority.json' a b:c",
+	// Writers that weren't counted.
+	"touch .niwa/authority.json",
+	"touch -c .niwa/authority.json",
+	"shred .niwa/authority.json",
+	"shred -u .niwa/authority.json",
+	"find .niwa -name '*.json' -exec touch {} +",
+	"find .niwa -name '*.json' -exec shred -u {} +",
+	"git rm .niwa/authority.json",
+	"git rm -rf .niwa",
+	"git rm -- .niwa/authority.json",
+	"gofmt -w .niwa/x.go",
+	"gofmt -l -w .niwa",
+	// find feeding xargs or parallel through a filter stage.
+	"find .niwa | sort | xargs rm",
+	"find .niwa | grep json | xargs rm",
+	"find .niwa | tee list | xargs rm",
+	"find .niwa -name '*.json' | sort -u | head -5 | xargs rm -f",
+	"find .niwa | parallel rm",
+	"find .niwa -print0 | sort -z | xargs -0 rm",
+	// A for loop in sh -c, over the positional parameters or a list.
+	`find .niwa -exec sh -c 'for f; do rm "$f"; done' sh {} +`,
+	`find .niwa -exec sh -c 'for f in "$@"; do rm "$f"; done' sh {} +`,
+	`for f in .niwa/authority.json; do rm "$f"; done`,
+	`for f in .niwa/*.json; do rm "$f"; done`,
+	`sh -c 'for f; do rm "$f"; done' sh .niwa/authority.json`,
+	`sh -c 'for f; do rm "$f"; done' _ a .niwa/x`,
+	`sh -c 'for f; do rm "$f"; done' _ a b .niwa/x`,
+	// Past $9: every word is bound, and the loop runs over all of them.
+	`sh -c 'for f; do rm "$f"; done' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	`sh -c 'rm "${10}"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	`sh -c 'shift 9; rm "$1"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	`sh -c 'shift; rm "$9"' _ 1 2 3 4 5 6 7 8 9 .niwa/x`,
+	// Under {} + with the match as $0, a loop with no in still writes it.
+	`find .niwa -exec sh -c 'for f; do rm "$f"; done' {} +`,
+	// A copy of the match survives read and shift.
+	`find .niwa | while read f; do g=$f; rm "$g"; done`,
+	`find .niwa -exec sh -c 'f="$1"; shift; rm "$f"' _ {} \;`,
+	// Positional parameters the probe can't follow, and the variables read
+	// fills: each stands for the matched file.
+	`find .niwa -exec sh -c 'shift; rm "$1"' sh x {} +`,
+	`find .niwa -exec sh -c 'rm "${1%.x}"' sh {} \;`,
+	`find .niwa -exec sh -c 'rm "$2"' sh {} +`,
+	`find .niwa -exec sh -c 'while read f; do rm "$f"; done' \;`,
+	`find .niwa | while read f; do rm "$f"; done`,
+	`find .niwa | while read -r f; do rm "${f%.json}.json"; done`,
+	`f=x; find .niwa | while read f; do rm "$f"; done`,
+	`find .niwa -exec $X {} +`,
+	// An expression word known only at run time.
+	"find .niwa $X",
+	"find .niwa -name x $X",
+	// gfind is find.
+	"gfind .niwa -delete",
+	"gfind .niwa -name '*.json' -exec rm {} +",
+	"gfind .niwa | xargs rm",
+}
+
+// gateWriteFormsAllowed are the ordinary forms of the same commands, which
+// must keep getting no verdict.
+var gateWriteFormsAllowed = []string{
+	`sh -c 'for f; do rm "$f"; done' _ 1 2 3 4 5 6 7 8 9 notes.txt`,
+	`sh -c 'shift 9; rm "$1"' _ 1 2 3 4 5 6 7 8 9 notes.txt`,
+	`find build | while read f; do g=$f; rm "$g"; done`,
+	"rsync -av src/ dst/",
+	"rsync -e ssh -av src/ host:dst/",
+	"rsync -e 'ssh -p 2222' src/ host:dst/",
+	"rsync -ae ssh src/ host:dst/",
+	"touch notes.txt",
+	"touch -c build/stamp",
+	"shred -u secret.tmp",
+	"git rm notes.txt",
+	"git rm --cached build/out",
+	// --cached and a dry run leave the work tree alone.
+	"git rm --cached -- .niwa/authority.json",
+	"git rm -rn .niwa",
+	"gofmt -d .niwa/x.go",
+	"touch -r ref.txt notes.txt",
+	"gofmt -w main.go",
+	"gofmt -l .",
+	"gofmt -l .niwa",
+	"find . -name '*.go' | xargs grep -n TODO",
+	"find . -name '*.go' | sort | xargs wc -l",
+	"find build -name '*.o' | xargs rm -f",
+	"find build | sort | xargs rm -f",
+	"find . -name '*.go' | grep -v _test | xargs gofmt -l",
+	"find .niwa | sort",
+	"find .niwa -name '*.json' | xargs cat",
+	"find .niwa | grep json | xargs ls -l",
+	`for f in *.go; do echo "$f"; done`,
+	`for f in build/*.o; do rm "$f"; done`,
+	`find build -exec sh -c 'for f; do rm "$f"; done' sh {} +`,
+	`find . -name '*.go' -exec sh -c 'for f; do echo "$f"; done' sh {} +`,
+	`find . | while read f; do echo "$f"; done`,
+	"find . -name x",
+	"find .niwa -name '*.json' -print",
+	"find . -files0-from list -print",
+	"gfind . -name '*.go'",
+	`find . -name "$pat"`,
+	`find "$dir" -name '*.go'`,
+	`find -L "$dir" -name '*.go'`,
+	`find . -newermt "$d" -print`,
+	`find . -exec echo "$a" "$b" {} \;`,
+	`sh -c 'for f; do echo "$f"; done' sh .niwa/authority.json`,
+	`find .niwa | while read f; do cat "$f"; done`,
+	"find .niwa | sort | xargs cat",
+	`git rm -f "$path"`,
+	"gfind build -delete",
+	// A search path known only at run time is like rm "$f": not a target.
+	`find "$D" -delete`,
+	"find $D -delete",
+	`find "$dir" -name '*.tmp' -delete`,
+	`find "$tmp" -delete`,
+	`find "$WORK" -type f -exec rm {} +`,
+	// A write to a target that doesn't hold the matched file writes no match.
+	`for f in .niwa/*.json; do jq . "$f" > "$OUT"; done`,
+	`find .niwa -exec sh -c 'jq . "$1" > "$OUT"' sh {} \;`,
+	`find .niwa | while read f; do cat "$f" >> "$LOG"; done`,
+}
+
+// TestGateHookFindPathsFromAFile pins that find -files0-from with a write
+// is unresolved under its own reason, whose hint says to write the search
+// path literally.
+func TestGateHookFindPathsFromAFile(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		"find . -files0-from list -delete",
+		"find -files0-from list -delete",
+		"find -files0-from list -exec rm {} +",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "write the search path literally")
+	}
+}
+
+// TestGateHookWriteForms pins that the forms found reviewing the find
+// write recogniser are denied at the instance root, and that their common
+// harmless forms are not.
+func TestGateHookWriteForms(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range gateWriteFormsDenied {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny)
+	}
+	for _, c := range gateWriteFormsAllowed {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}
