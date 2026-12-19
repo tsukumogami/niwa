@@ -86,16 +86,22 @@ func prewarmedReview(t *testing.T) (*discardEnv, watch.StagedRecord) {
 	return d, rec
 }
 
-// assertDiscardKept runs discard and checks the instance was kept, with the
-// kept line naming want.
+// assertDiscardKept runs discard and checks the whole review was kept, its
+// session and record included, with the kept line naming want.
 func assertDiscardKept(t *testing.T, d *discardEnv, rec watch.StagedRecord, want string) string {
 	t.Helper()
 	out, err := runDiscard(t, "github", true, "")
-	if err != nil {
-		t.Fatalf("discard: %v\n%s", err, out)
+	if err == nil {
+		t.Fatalf("discard exited 0 with a kept review:\n%s", out)
 	}
-	if !strings.Contains(out, "the removal rule kept its instance") {
-		t.Fatalf("the rule didn't keep the instance:\n%s", out)
+	if !strings.Contains(out, "discarded 0 of 1 staged reviews from github") {
+		t.Fatalf("the rule didn't keep the review:\n%s", out)
+	}
+	if len(d.claude.stops) != 0 || len(d.claude.rms) != 0 {
+		t.Errorf("the kept review's session was touched: stops %v, rms %v", d.claude.stops, d.claude.rms)
+	}
+	if got := d.stagedNumbers(t); !slices.Equal(got, []int{rec.Number}) {
+		t.Errorf("staged records %v, want [%d]", got, rec.Number)
 	}
 	if slices.Contains(*d.destroyed, rec.InstancePath) {
 		t.Fatalf("the kept instance was destroyed:\n%s", out)
