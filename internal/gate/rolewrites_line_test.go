@@ -9,7 +9,7 @@ import (
 
 const (
 	wantSameLine = "isn't lifted by a role; run it as a separate Bash call"
-	wantUnlisted = "can't list every path"
+	wantUnlisted = "a command niwa can't list every path of"
 	hooksRel     = "public/dot-niwa/.niwa/hooks"
 )
 
@@ -32,7 +32,7 @@ func TestRoleWritesSameLine(t *testing.T) {
 		"cp -P scratch/lf H/a && echo x > H/A",
 		"for f in scratch/lf x; do cp -P $f H/a; done",
 		"printf '%s\\n' scratch/lf x | xargs -I{} cp -P {} H/a",
-		"ls() { cp -P $1 H/a; }; ls scratch/lf; ls x",
+		"ls() { cp -P $1 " + hooks + "/a; }; ls scratch/lf; ls x",
 		// The same directory under another name: an existing link, and the
 		// instance root with its own links resolved.
 		"cp -P scratch/lf H/alias/e && echo x > H/e",
