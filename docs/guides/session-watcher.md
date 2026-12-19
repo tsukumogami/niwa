@@ -1697,10 +1697,13 @@ or whose instance isn't the record's, is skipped with a line and never
 reaches retask's core. The wake can't deliver a turn to a review yet, so a
 review whose wait has a met item is held `review-path-missing`, with the
 wait id, the met items and `held_since`, and sends nothing. It's handed to
-retask's core like any session. Retask's core has no review guard yet,
-so this hold is the only check on a review; once that guard lands, it
-comes first and the wake makes no call of its own. The hold comes right
-after the wait is read, before the running hold, the limits and the
+retask's core like any session, and the core's review guard runs first,
+before the instance lock: a staged record with no session id is refused
+`no-session-id`, one with no launch options digest or settings digest
+`invalid-record`, saved options that don't match the record's launch options
+digest `options-drift`, and instance settings that don't match its settings
+digest `settings-drift`, each with nothing sent. The wake makes no review call
+of its own. The hold comes after the guard, right after the wait is read, before the running hold, the limits and the
 switch: a stopped review and a live idle one are both held
 `review-path-missing`, and a review busy mid-turn is still refused `busy`.
 A wait that isn't met, has changed or can't be told is refused as usual.
