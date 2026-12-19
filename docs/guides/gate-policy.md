@@ -398,7 +398,12 @@ substitution (`sh <(printf 'niwa authority b%s' ind-root)`), a script file
 the line writes and then runs (`printf ... > f; sh f`), and text `eval`
 runs, on a line that names `authority`, are denied by `builtin:bind-root`
 for every session, not asked as the unresolved rule would ask a session no
-dispatch started. It also denies `grep bind-root docs`, and a line that
+dispatch started. So is a command word a substitution or a variable makes
+(`$(printf ...)`, the same in backticks, `x=$(printf ...); $x`): that cost is
+stated, since any line naming `authority` whose command word is a variable
+goes from ask to deny for a session no dispatch started. A run whose only
+reading is a script entry point the policy names (`sh "$SCRIPT"`) isn't
+counted. It also denies `grep bind-root docs`, and a line that
 pipes formatted text naming `authority` into a shell; that's the cost of
 reading the line as written. A split of the word `authority` itself, with
 the subcommand word split too so no whole or leading part of it shows,
@@ -406,14 +411,12 @@ isn't seen by any of these checks: it falls to the unresolved rule,
 which denies a dispatched session and asks one no dispatch started, and the
 command's own placement check below is the backstop.
 
-The gate reads command lines, not what an interpreter or a script file does
-with them. Inline code (`python3 -c` with a spliced `os.system`, or an
-`open()` of `.niwa/root-session.json`, `perl -e`), a pipe into an
-interpreter that runs its standard input, and `sh f.sh` are outside what it
-sees, as they are for every command it guards. So the denial above keeps a
-session from binding itself only as far as the gate can read the line; the
-command's refusal of any caller it doesn't place as a person, below, is what
-holds where the gate can't see.
+The gate reads command lines. What inline interpreter code or a script file
+does is outside what it reads, as it is for every command it guards. So the
+denial above keeps a session from binding itself only as far as the gate can
+read the line. Beyond that, the command's own caller check is what's left: it
+reads the process tree and the environment, so a process detached from the
+agent's tree can pass it.
 
 bind-root stays denied while the policy can't load. None of these checks
 reads the policy, so a `[gate]` table with an error still gives
@@ -1099,11 +1102,10 @@ policy itself, naming the key, and the reads stay closed. It's a machine key
 because the workspace config is the thing that failed to load. When the
 machine config is missing, the default applies; one that exists but can't be
 read or parsed closes the reads, since it may hold `"closed"`, and so does a
-dangling symlink at its path. A misspelt key is ignored like any other
-unknown `[global]` key, so the default stays without a word: to confirm the
-setting took, run `niwa gate explain` on a read such as `git log` for a
-dispatched session while the policy can't load, and check that its verdict
-is the one the setting gives. The key's name
+dangling symlink at its path or at its directory. A misspelt key is ignored
+like any other unknown `[global]` key, so the default stays without a word.
+Check the spelling against this page when you set it; the setting only shows
+in a verdict once a workspace policy fails to load. The key's name
 starts with neither `gate_` nor `authority_`, so a niwa older than the
 setting ignores it and keeps its own closed behaviour. An older niwa that
 rewrites the machine config (`niwa config set`) drops keys it doesn't know,
