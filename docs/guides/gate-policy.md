@@ -652,15 +652,29 @@ counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
 A target that starts with an unquoted `~` or `~name` is expanded the way the
-shell would before the check: `~` to `HOME` and `~name` to that account's
-home from the user database, up to the first `/`. The same goes for a `cd`
-target, and a bare `cd` moves to `HOME`, so `cd ~/.claude && echo x >
-settings.json` is checked as a write to `~/.claude/settings.json`. An edit
-tool's path starting with `~` is expanded the same way. A quoted or escaped
-`~`, or one that isn't the word's first character, isn't expanded, as in the
-shell. A tilde niwa can't expand (`~name` for an account that doesn't exist,
-`~+`, `~-`, `~1`, or a `HOME` that isn't an absolute path) makes a Bash
-command unresolved, and makes an edit tool's write a gate write.
+shell would before the check: `~` to `HOME`, `~+` to the current directory
+and `~name` to that account's home from the user database, up to the first
+`/`. The same goes for a `cd` target, and a bare `cd` moves to `HOME`, so
+`cd ~/.claude && echo x > settings.json` is checked as a write to
+`~/.claude/settings.json`. `HOME` is the hook's until the command line
+assigns, exports, reads or loops over `HOME`; from then on `~` and a bare
+`cd` use the value the line gave it. A `HOME=` prefix on one command
+changes only that command, as in the shell, except that `HOME=/x cd` with
+no directory leaves the directory unknown. A quoted or escaped `~`, or one
+that isn't the word's first character, isn't expanded, as in the shell.
+
+A tilde niwa can't expand (`~name` for an account the user database doesn't
+know, `~-`, `~1`, or a `HOME` that isn't a known absolute path) makes a
+write target, a write operand or a `cd` target unresolved, with the reason
+`tilde`; the same word anywhere else (`ls ~-`, `cat ~name/x`) is read as
+written. So is a write operand with a `~` after `NAME=` or after a `:` in
+the value (`dd of=~/x`), which bash expands and zsh doesn't. Release builds
+look accounts up in `/etc/passwd` only, so an account known only to a
+directory service counts as unknown. Write the path out to get past either.
+
+An edit tool's path starting with `~` is expanded the same way, and checked
+both expanded and as given against the working directory. One whose tilde
+can't be expanded is a gate write.
 
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the

@@ -80,14 +80,22 @@ func TestTildeNotExpanded(t *testing.T) {
 	}
 }
 
-// TestTildeUnknownIsUnresolved pins the tildes that can't be expanded: an
-// unknown name, ~+, ~-, ~N, a quoted character in the prefix, a prefix
-// running into another part, and an empty Home.
+// TestTildeUnknownIsUnresolved pins the tildes that can't be expanded, as a
+// write target: an unknown name, ~-, ~N, a quoted character in the prefix, a
+// prefix running into another part, and an empty Home. ~+ is the current
+// directory, and the same words outside a write are read as written.
 func TestTildeUnknownIsUnresolved(t *testing.T) {
+	if r := Classify("echo x >~+/a", tildeOptions()); r.Unresolved() || !writePaths(r)["/work/a"] {
+		t.Errorf("echo x >~+/a: unresolved=%v writes %+v, want a write to /work/a", r.Unresolved(), r.Writes)
+	}
+	for _, cmd := range []string{"echo ~nobody/a", "cat ~-/a", "ls ~1"} {
+		if r := Classify(cmd, tildeOptions()); r.Unresolved() {
+			t.Errorf("%s: unresolved, want the word read as written", cmd)
+		}
+	}
 	for _, cmd := range []string{
 		"echo x >~nobody/a",
 		"cp x ~nobody/a",
-		"echo x >~+/a",
 		"echo x >~-/a",
 		"echo x >~1/a",
 		`echo x >~ro\ot/a`,

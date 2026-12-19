@@ -112,6 +112,11 @@ const (
 	// a value that isn't literal, or options read from elsewhere (a
 	// PARALLEL variable the line sets, or a -J profile).
 	ReasonParallelOption = "parallel-option"
+	// ReasonTilde marks a write target, write operand or cd target whose ~
+	// prefix can't be expanded: a name the user database doesn't know, ~-,
+	// a HOME the line set to a value the walker can't know, or a ~ after
+	// NAME= in an argument, which bash expands and zsh doesn't.
+	ReasonTilde = "tilde"
 	// ReasonUnmodelled marks a shell feature the classifier doesn't model:
 	// a builtin, a special variable, an option of a modelled program or a
 	// syntax node. Unresolved is the default for any of them.
