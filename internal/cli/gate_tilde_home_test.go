@@ -73,8 +73,8 @@ func TestGateHookTildeAfterAssignmentLikeArgument(t *testing.T) {
 
 // TestGateHookUnexpandableTildeOnlyAtWrites pins that a ~ prefix the gate
 // can't expand is unresolved only where it names a write target, a write
-// operand or a cd target, with a reason of its own, and that ~+ is the
-// current directory.
+// operand or a cd target, with a reason of its own, and that ~+ is PWD,
+// the directory the walker follows while the line hasn't written PWD.
 func TestGateHookUnexpandableTildeOnlyAtWrites(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
