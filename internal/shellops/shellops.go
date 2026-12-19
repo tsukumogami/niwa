@@ -373,7 +373,10 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		return c
 	}
 	c.settleIFS()
-	if c.ifsSet || c.gitCfgSet {
+	// A function named shift anywhere on the line may run in place of any
+	// shift on it, before its definition included: the second walk follows
+	// no shift (shiftFunc).
+	if c.ifsSet || c.gitCfgSet || c.shiftDefined && !c.shiftFunc {
 		// The text may assign IFS, or sets git configuration a function
 		// body may run under: walk it again with no unquoted expansion
 		// resolving, or with function bodies' git configuration unknown,
@@ -392,6 +395,7 @@ func run(opts Options, parent *classifier, walk func(c *classifier)) *classifier
 		c.inherit(first)
 		c.ifsTaint = first.ifsTaint || first.ifsSet
 		c.funcCfgUnknown = first.funcCfgUnknown || first.gitCfgSet
+		c.shiftFunc = first.shiftFunc || first.shiftDefined
 		walk(c)
 		for _, o := range first.ops {
 			c.addOp(o)
@@ -413,11 +417,13 @@ func (c *classifier) inherit(from *classifier) {
 	c.steps, c.expanded = from.steps, from.expanded
 	c.ifsTaint, c.funcCfgUnknown = from.ifsTaint, from.funcCfgUnknown
 	c.noHelp = from.noHelp
+	c.shiftFunc = from.shiftFunc
 }
 
 // absorb takes back a sub-call's step and expansion counts and its limit.
 func (c *classifier) absorb(sub *classifier) {
 	c.steps, c.expanded = sub.steps, sub.expanded
+	c.shiftDefined = c.shiftDefined || sub.shiftDefined
 	if sub.tripped {
 		c.tripped = true
 	}
