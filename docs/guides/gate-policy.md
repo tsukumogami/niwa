@@ -400,10 +400,16 @@ for every session, not asked as the unresolved rule would ask a session no
 dispatch started. A run that could only be a script file (`sh f`,
 `sh "$F"`, `. "$F"`) is denied the same way only when another command of the
 line writes text naming `authority` where the line could run it: the words
-of an `echo`, `print` or `printf`, or a here-document or here-string a `cat`
-or `tee` copies, with that output going to a file, a pipe or a substitution
-(`printf ... > f; sh f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, or a
-`cat > "$F" <<EOF` whose body names `authority`). That text is read as
+of an `echo`, `print` or `printf` (after any `command`, `builtin` or `exec`
+in front of it), or a here-document or here-string any command reads when
+that command has an output redirect or an operand (`cat > "$F" <<EOF`,
+`tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with that output going to
+a file, another descriptor, a pipe or a substitution (`printf ... > f; sh
+f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`). The
+output counts as going there when the redirect is on the writer itself, on
+a `{ ...; }`, `( ... )`, `if`, `for`, `while` or `case` around it, on a
+call to a function whose body writes it, or on a bare `exec >"$F"` earlier
+in the same list. That text is read as
 written, so a word in it that expands at run time still counts. `authority`
 in any other command is prose and doesn't count: `git commit -m "fix
 authority check"; "$GO" test ./...`, `echo authority; sh "$SCRIPT"` and
@@ -419,9 +425,14 @@ verdicts. `authority` as a path component doesn't count either, so `"$GO"
 test ./internal/authority/...` and `$EDITOR internal/authority/check.go`
 keep theirs, and so does `./bin/$X test authority`, whose command word has
 a literal file name. That cost is stated: a line whose command word is a
-variable and that has `authority` followed by a run-time word, and a line
-that writes text naming `authority` to a file or a pipe and runs a script,
-go from ask to deny for a session no dispatch started. It also denies
+variable and that has `authority` followed by a run-time word goes from ask
+to deny for a session no dispatch started, and a line that writes text
+naming `authority` to a file or a pipe and runs a script goes from none to
+deny, since such a line passed with no verdict before. That includes a
+harmless line such as `echo "see authority docs" > notes.txt; sh
+"$SCRIPT"`: it's denied because the gate can't tell the script from the
+file just written. Split it into two Bash calls, or run the script by a
+literal path. It also denies
 `grep bind-root docs`, and a line that pipes formatted text naming
 `authority` into a shell; that's the cost of reading the line as written.
 
@@ -432,7 +443,13 @@ isn't seen. Nor is `authority` built from a run-time word's source text
 line sets (`IFS=/; Y=niwa/authority/b$Z; $Y`, or `IFS=:` before a
 `$(printf ...)`). These fall to the unresolved rule, which denies a
 dispatched session and asks one no dispatch started, so a person still
-answers; the command's own placement check below is the backstop.
+answers. A split word written into a script file by a writer the gate
+doesn't read (`printf -v`, `sed`, `base64 -d`, `rev`, a split `$'...'`)
+and then run as `sh "$F"` is different: the script run alone gives a
+session no dispatch started no verdict at all, not an ask. A writer named by
+a variable (`$ECHO`) gets the unresolved rule's ask for its command word,
+but not the bind deny. The command's own placement check below is the
+backstop for all of these.
 
 The gate reads command lines. What inline interpreter code or a script file
 does is outside what it reads, as it is for every command it guards. So the
