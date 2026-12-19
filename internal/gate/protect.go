@@ -321,6 +321,13 @@ var (
 	fSettings = foldKey("settings")
 	fJSON     = foldKey(".json")
 	fNiwaBin  = foldKey("niwa")
+	// GNU parallel's config names: it reads options from config and
+	// profiles in ~/.parallel and $XDG_CONFIG_HOME/parallel, and from
+	// ~/.parallelrc.
+	fParallel    = foldKey(".parallel")
+	fParallelRC  = foldKey(".parallelrc")
+	fDotConfig   = foldKey(".config")
+	fParallelDir = foldKey("parallel")
 )
 
 func isClaudeDir(c string) bool {
@@ -343,12 +350,23 @@ func isSettings(c string) bool {
 // .niwa-lineage-authority directory, where the workspace root keeps the
 // launch record copies a resume or reset restores and the gate binds from;
 // every .niwa-lineage directory, the lineage store the dispatch subtree is
-// walked from; every .mcp.json; and a
-// .git directory, its config and its hooks.
+// walked from; every .mcp.json; a .git directory, its config and its hooks;
+// and GNU parallel's every .parallel directory, .parallelrc file and
+// .config/parallel directory, which parallel reads options from.
 func patternProtected(cs []string) bool {
 	last := len(cs) - 1
 	for i, c := range cs {
 		switch c {
+		case fParallel:
+			return true
+		case fParallelRC:
+			if i == last {
+				return true
+			}
+		case fDotConfig:
+			if i < last && cs[i+1] == fParallelDir {
+				return true
+			}
 		case fClaude:
 			if i == last || isClaudeDir(cs[i+1]) || i+1 == last && isSettings(cs[i+1]) {
 				return true
@@ -447,6 +465,27 @@ func newAnchors(env PathEnv) *anchors {
 	// says: both are guarded there too.
 	addTree(env.AccountHome, ".config", "niwa")
 	addTree(env.AccountHome, ".claude", "sessions")
+	// GNU parallel prepends the options in /etc/parallel/config, in config
+	// in each of its config directories and in ~/.parallelrc to every run,
+	// and -J reads a profile from those directories: words there that
+	// aren't options are put before the command's words, and an -I or
+	// --rpl there rewrites them. Its config directories
+	// are $PARALLEL_HOME, $XDG_CONFIG_HOME/parallel, each $XDG_CONFIG_DIRS
+	// entry's parallel (the hook's environment gives ParallelConfigDirs) and
+	// ~/.parallel; with XDG_CONFIG_HOME unset it looks in /parallel.
+	addTree("/etc", "parallel")
+	addTree("/parallel")
+	for _, home := range []string{h, env.AccountHome} {
+		addTree(home, ".parallel")
+		addTree(home, ".config", "parallel")
+		addFile(home, ".parallelrc")
+	}
+	if d := env.NiwaConfigDir; d != "" {
+		addTree(filepath.Dir(d), "parallel")
+	}
+	for _, d := range env.ParallelConfigDirs {
+		addTree(d)
+	}
 	addFile(h, ".gitconfig")
 	addFile(h, ".claude.json")
 	for _, f := range startupFiles {

@@ -768,6 +768,29 @@ func (g *gateContext) policyFailure() gateRoute {
 	return gateRoute{failure: gate.FailurePolicy, cause: g.policyErr.Error()}
 }
 
+// parallelConfigDirs are the config directories GNU parallel would take
+// from the hook's environment, which is the session's: $PARALLEL_HOME,
+// $XDG_CONFIG_HOME/parallel and each $XDG_CONFIG_DIRS entry's parallel.
+// Relative and empty values are skipped.
+func parallelConfigDirs() []string {
+	var out []string
+	add := func(p string) {
+		if filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	add(os.Getenv("PARALLEL_HOME"))
+	if x := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+		add(filepath.Join(x, "parallel"))
+	}
+	for _, d := range filepath.SplitList(os.Getenv("XDG_CONFIG_DIRS")) {
+		if filepath.IsAbs(d) {
+			add(filepath.Join(d, "parallel"))
+		}
+	}
+	return out
+}
+
 // pathEnv is what the protected-path resolver needs about this host.
 func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	niwaBin, _ := os.Executable()
@@ -780,15 +803,16 @@ func (g *gateContext) pathEnv(cwd string) gate.PathEnv {
 	}
 	accountHome, _ := callerplace.AccountHome()
 	return gate.PathEnv{
-		AccountHome:     accountHome,
-		NiwaConfigDir:   niwaConfigDir,
-		WorkspaceRoot:   g.root,
-		Instance:        g.found.Instance,
-		Home:            userHomeDir(),
-		ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"),
-		PATH:            filepath.SplitList(os.Getenv("PATH")),
-		NiwaBin:         niwaBin,
-		Cwd:             cwd,
+		ParallelConfigDirs: parallelConfigDirs(),
+		AccountHome:        accountHome,
+		NiwaConfigDir:      niwaConfigDir,
+		WorkspaceRoot:      g.root,
+		Instance:           g.found.Instance,
+		Home:               userHomeDir(),
+		ClaudeConfigDir:    os.Getenv("CLAUDE_CONFIG_DIR"),
+		PATH:               filepath.SplitList(os.Getenv("PATH")),
+		NiwaBin:            niwaBin,
+		Cwd:                cwd,
 	}
 }
 
