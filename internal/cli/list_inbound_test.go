@@ -149,6 +149,8 @@ func listLines(out string) (names, resumes []string) {
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case line == "":
+		case strings.HasPrefix(line, "kept set: "):
+			// The kept-set line every human listing ends with.
 		case strings.HasPrefix(line, "  resume: "):
 			resumes = append(resumes, line)
 		default:

@@ -81,6 +81,9 @@ type unitOutcome struct {
 	// Released is what a release let go when the pass removed the unit;
 	// empty for a unit it kept.
 	Released []release.Release
+	// KeptEntry is the kept-set entry the reap moved the unit's named files
+	// into, empty when it moved none.
+	KeptEntry string
 }
 
 // notReached reports whether the pass didn't reach the unit, or was cut
@@ -400,10 +403,12 @@ func disagreementReason(d removal.Disagreement) string {
 // undone (restore_until) and the kept-set entry holding what the reap set
 // aside (kept_entry). It runs after the instance is gone, with the record
 // when the unit has one. It writes nothing yet: the kept set and the restore
-// window come later.
-func stampReaped(kind string, rec *workspace.LaunchRecord) {
+// window come later. keptEntry is the kept-set entry the move made, empty
+// when the unit's keep record named no files.
+func stampReaped(kind string, rec *workspace.LaunchRecord, keptEntry string) {
 	_ = kind
 	_ = rec
+	_ = keptEntry
 }
 
 // retireResult is what reapOneUnit did with its unit: removed, or kept with
