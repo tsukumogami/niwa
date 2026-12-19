@@ -390,7 +390,11 @@ literal `authority`, means the line can't be `bind-root`, so
 `niwa sessions $X` aren't denied by it. The known words are read from niwa's
 own command tree, names and aliases both. A known word after a word that could
 be a flag fixes nothing, since it could be that flag's value:
-`niwa --instance gate authority $Y` is still denied. Any other command whose
+`niwa --instance gate authority $Y` is still denied. A literal `niwa` behind a
+wrapper the gate doesn't read through is read the same way from there, when no
+`authority` comes before it and nothing after it holds shell syntax or another
+`niwa`, so `timeout 30 niwa authority check --session "$SID"` isn't denied by
+it. Any other command whose
 words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
