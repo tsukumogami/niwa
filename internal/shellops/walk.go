@@ -31,7 +31,18 @@ type classifier struct {
 	ops     []Operation
 	opSeen  map[string]bool
 	cmds    []Command
-	writes  []WriteTarget
+	// captured counts the pipes' left sides, substitutions, compound
+	// commands with an output redirect and lists after a bare exec with
+	// one, that the walk is inside: a command's output there is read by the
+	// line (Emits).
+	captured int
+	// funcEmits is the text each defined function's body writes, kept for
+	// a call whose output is redirected; curFunc is the key the body being
+	// walked collects under, and funcDepth numbers those keys.
+	funcEmits map[string]string
+	curFunc   string
+	funcDepth int
+	writes    []WriteTarget
 	// contentWrites are the files whose content the line produced: a
 	// redirection, tee, dd of=, an in-place edit, or a cp, install, mv or
 	// ln from such a file. writes also holds files the line only touched
@@ -126,6 +137,7 @@ func newClassifier(opts Options) *classifier {
 		intNames:   map[string]bool{},
 		ifsCalls:   map[string]bool{},
 		funcNames:  map[string]bool{},
+		funcEmits:  map[string]string{},
 	}
 	for _, s := range opts.Scripts {
 		c.scripts[foldName(s)] = true
@@ -228,6 +240,31 @@ func (c *classifier) grow(cur, n int) bool {
 		c.tripped = true
 	}
 	return !c.tripped
+}
+
+// joinEmits adds the text b writes to the text a already holds, for a
+// command's Emits or a function body's kept text. Text a already holds
+// isn't added again, so a body calling the same function twice, level on
+// level, keeps it once instead of doubling it. Added text is charged to
+// the expansion budget (see grow): past it the walk stops and the line is
+// unresolved for the limit, rather than read with its text cut short.
+func (c *classifier) joinEmits(a, b string) string {
+	// Held as whole space-separated text, so b's words stay words: b is
+	// never taken as held because it sits inside a longer word of a.
+	holds := func(x, y string) bool { return strings.Contains(" "+x+" ", " "+y+" ") }
+	switch {
+	case b == "" || holds(a, b):
+		return a
+	case a == "" || holds(b, a):
+		if !c.grow(len(a), len(b)-len(a)) {
+			return a
+		}
+		return b
+	}
+	if !c.grow(len(a), len(b)+1) {
+		return a
+	}
+	return a + " " + b
 }
 
 // nameSet is the set of names one assigned text mentions. One set is shared
@@ -768,11 +805,18 @@ func hasEdgeBrace(f *syntax.File) bool {
 }
 
 func (c *classifier) walkStmts(stmts []*syntax.Stmt, sc *scope, depth int, via string) {
+	execs := 0
+	defer func() { c.captured -= execs }()
 	for _, s := range stmts {
 		if c.tripped {
 			return
 		}
 		c.walkStmt(s, sc, depth, via, nil)
+		if execRedirect(s) {
+			// exec >f sends every later command's output to f.
+			c.captured++
+			execs++
+		}
 	}
 }
 
@@ -853,10 +897,37 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		}
 	}
 
+	// A compound command whose output is redirected sends everything its
+	// body writes there.
+	if _, simple := s.Cmd.(*syntax.CallExpr); !simple && stdoutRedirected(s.Redirs) {
+		c.captured++
+		defer func() { c.captured-- }()
+	}
 	switch cmd := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
+		n := len(c.cmds)
 		c.walkCall(cmd, sc, depth, via, in)
+		if len(c.cmds) > n && len(cmd.Args) > 0 {
+			cm := &c.cmds[n]
+			cm.Emits = emitted(s, cmd, c.captured > 0)
+			// A function's body was walked where it was defined; when
+			// the call's output goes to a file or a pipe, what the body
+			// writes goes there too.
+			if body := c.funcEmits[cmd.Args[0].Lit()]; body != "" && (c.captured > 0 || stdoutRedirected(s.Redirs)) {
+				cm.Emits = c.joinEmits(cm.Emits, body)
+			}
+		}
+		if c.curFunc != "" {
+			// Inside a function body, a writer's text is kept as if its
+			// output were redirected, for a call that redirects it.
+			e := emitted(s, cmd, true)
+			if len(cmd.Args) > 0 {
+				// A function it calls writes for it too.
+				e = c.joinEmits(e, c.funcEmits[cmd.Args[0].Lit()])
+			}
+			c.funcEmits[c.curFunc] = c.joinEmits(c.funcEmits[c.curFunc], e)
+		}
 	case *syntax.BinaryCmd:
 		c.walkBinary(cmd, sc, depth, via, in)
 	case *syntax.Block:
@@ -913,7 +984,29 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			c.funcNames[n.Value] = true
 		}
 		if cmd.Body != nil {
+			var names []string
+			if cmd.Name != nil {
+				names = append(names, cmd.Name.Value)
+			}
+			for _, n := range cmd.Names {
+				names = append(names, n.Value)
+			}
+			prev := c.curFunc
+			c.funcDepth++
+			c.curFunc = "\x00func" + strconv.Itoa(c.funcDepth)
+			c.funcEmits[c.curFunc] = ""
 			c.walkStmt(cmd.Body, c.funcScope(sc), depth, via, nil)
+			body := c.funcEmits[c.curFunc]
+			delete(c.funcEmits, c.curFunc)
+			c.curFunc = prev
+			c.funcDepth--
+			for _, n := range names {
+				c.funcEmits[n] = body
+			}
+			if prev != "" {
+				// A function defined inside another writes for it too.
+				c.funcEmits[prev] = c.joinEmits(c.funcEmits[prev], body)
+			}
 		}
 	case *syntax.TryClause:
 		if cmd.Try != nil {
@@ -1053,7 +1146,9 @@ func (c *classifier) funcScope(sc *scope) *scope {
 func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via string, in *stdin) {
 	switch b.Op {
 	case syntax.Pipe, syntax.PipeAll:
+		c.captured++
 		c.walkStmt(b.X, c.copy(sc), depth, via, in)
+		c.captured--
 		out := c.pipeOutput(b.X, sc)
 		c.walkStmt(b.Y, c.copy(sc), depth, via, out)
 		if !c.allowlisted(b.X, sc) || !c.allowlisted(b.Y, sc) {
@@ -1063,6 +1158,97 @@ func (c *classifier) walkBinary(b *syntax.BinaryCmd, sc *scope, depth int, via s
 		c.walkStmt(b.X, sc, depth, via, in)
 		c.walkStmt(b.Y, sc, depth, via, nil)
 	}
+}
+
+// emitted is Command.Emits for the simple command call of statement s:
+// the source text an echo, print or printf writes (after any command,
+// builtin or exec prefix), or the here-document and here-string bodies any
+// command reads, when that output goes to a file, a pipe or a substitution
+// (captured, or an output redirect of s), or "" otherwise. A command
+// reading a body counts as writing it out too when it has an operand,
+// which could name the file it writes (tee "$F", dd of="$F",
+// cp /dev/stdin "$F").
+func emitted(s *syntax.Stmt, call *syntax.CallExpr, captured bool) string {
+	args := call.Args
+	for len(args) > 0 && prefixWords[args[0].Lit()] {
+		args = args[1:]
+		for len(args) > 0 && strings.HasPrefix(args[0].Lit(), "-") {
+			args = args[1:]
+		}
+	}
+	if len(args) == 0 {
+		return ""
+	}
+	name := args[0].Lit()
+	if name == "" {
+		return ""
+	}
+	out := captured || stdoutRedirected(s.Redirs)
+	var words []syntax.Node
+	switch foldName(path.Base(name)) {
+	case "echo", "print", "printf":
+		for _, a := range args[1:] {
+			words = append(words, a)
+		}
+	}
+	bodies := false
+	for _, r := range s.Redirs {
+		switch {
+		case (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && r.Hdoc != nil:
+			words, bodies = append(words, r.Hdoc), true
+		case r.Op == syntax.WordHdoc && r.Word != nil:
+			words, bodies = append(words, r.Word), true
+		}
+	}
+	if bodies {
+		for _, a := range args[1:] {
+			if !strings.HasPrefix(a.Lit(), "-") {
+				out = true
+				break
+			}
+		}
+	}
+	if !out || len(words) == 0 {
+		return ""
+	}
+	p := syntax.NewPrinter()
+	var b strings.Builder
+	for i, w := range words {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		// Writing to a strings.Builder can't fail.
+		_ = p.Print(&b, w)
+	}
+	return b.String()
+}
+
+// prefixWords run the words after them (and their options) as the command.
+var prefixWords = map[string]bool{"command": true, "builtin": true, "exec": true, "nocorrect": true, "noglob": true}
+
+// stdoutRedirected reports whether rs send standard output anywhere but
+// the terminal: to a file (>, >>, >|, &>, <>) or to another descriptor
+// (>&3).
+func stdoutRedirected(rs []*syntax.Redirect) bool {
+	for _, r := range rs {
+		if r.N != nil && r.N.Value != "1" {
+			continue
+		}
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll,
+			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob, syntax.DplOut:
+			return true
+		}
+	}
+	return false
+}
+
+// execRedirect reports whether s is a bare exec whose redirects send
+// standard output elsewhere: every command after it in the list writes
+// there.
+func execRedirect(s *syntax.Stmt) bool {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	return ok && len(call.Args) == 1 && call.Args[0].Lit() == "exec" && stdoutRedirected(s.Redirs)
 }
 
 // pipeOutput is what the left side of a pipeline writes, when it is literal
@@ -1160,10 +1346,14 @@ func (c *classifier) sweep(s *syntax.Stmt, sc *scope, depth int, via string) {
 		case *syntax.Stmt:
 			return x == s
 		case *syntax.CmdSubst:
+			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.captured--
 			return false
 		case *syntax.ProcSubst:
+			c.captured++
 			c.walkStmts(x.Stmts, c.copy(sc), depth, via)
+			c.captured--
 			return false
 		case *syntax.ParamExp:
 			// zsh flags that evaluate text: (e) expands the value again,

@@ -147,6 +147,14 @@ var expectedSkips = []expectedSkip{
 		GOOS:     "linux",
 		Reason:   "no hdiutil on this host, so no other filesystem can be attached without root",
 	},
+	// macOS has no network namespaces; the Linux job runs the offline reads
+	// in one, through sudo where an unprivileged one is refused.
+	{
+		Feature:  "features/watch-session-roles.feature",
+		Scenario: "the listing, the review listing and the draft read the same with no network",
+		GOOS:     "darwin",
+		Reason:   "network namespaces exist only on linux",
+	},
 }
 
 // skipBecause is how a step skips its scenario: godog.ErrSkip wrapped with a

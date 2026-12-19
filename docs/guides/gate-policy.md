@@ -441,9 +441,76 @@ that's only the start of it (`bind-`, `bind-ro`), as in
 shell runs is unresolved when printf's format holds a `%` directive or an
 escape other than `\n`, or echo's words hold a backslash, and a line that
 names `authority` and runs unresolved shell text is denied by
-`builtin:bind-root`. It also denies `grep bind-root docs`, and a line that
-pipes formatted text naming `authority` into a shell; that's the cost of
-reading the line as written.
+`builtin:bind-root`. Shell text built at run time counts the same: a process
+substitution (`sh <(printf 'niwa authority b%s' ind-root)`) and text `eval`
+runs, on a line that names `authority`, are denied by `builtin:bind-root`
+for every session, not asked as the unresolved rule would ask a session no
+dispatch started. A run that could only be a script file (`sh f`,
+`sh "$F"`, `. "$F"`) is denied the same way only when another command of the
+line writes text naming `authority` where the line could run it: the words
+of an `echo`, `print` or `printf` (after any `command`, `builtin`, `exec`,
+`nocorrect` or `noglob` in front of it), or a here-document or here-string any command reads when
+that command has an output redirect or an operand (`cat > "$F" <<EOF`,
+`tee "$F"`, `dd of="$F"`, `cp /dev/stdin "$F"`), with that output going to
+a file, another descriptor, a pipe or a substitution (`printf ... > f; sh
+f`, `echo "niwa authority b$Y" > "$F"; sh "$F"`, `echo ... >&3 3>"$F"`).
+Standard error is another descriptor, so `>&2` counts: `echo "authority
+check failed" >&2; sh "$SCRIPT"` is denied, and so is a message naming
+`authority` sent with `>&2` on a line whose command word is a variable. The
+output counts as going there when the redirect is on the writer itself, on
+a `{ ...; }`, `( ... )`, `if`, `for`, `while` or `case` around it, on a
+call to a function whose body writes it, or on a bare `exec >"$F"` earlier
+in the same list. That text is read as
+written, so a word in it that expands at run time still counts. `authority`
+in any other command is prose and doesn't count: `git commit -m "fix
+authority check"; "$GO" test ./...`, `echo authority; sh "$SCRIPT"` and
+`gh pr view 1 --json title | grep authority; sh "$SCRIPT"` keep their
+verdicts. A command word a substitution or a variable makes (`$(printf
+...)`, the same in backticks, `x=$(printf ...); $x`, `$X authority b$Z`) is
+denied when `authority` is a whole word of that command before a literal
+word fixes its path and a later word of it is a run-time word or holds
+`bind`, or when another command writes text holding `authority` as a
+space-separated part, as the `printf` format does. So `$GREP authority
+docs`, `$EDITOR authority` and `"$NIWA" authority check` keep their
+verdicts. `authority` as a path component doesn't count either, so `"$GO"
+test ./internal/authority/...` and `$EDITOR internal/authority/check.go`
+keep theirs, and so does `./bin/$X test authority`, whose command word has
+a literal file name. That cost is stated: a line whose command word is a
+variable and that has `authority` followed by a run-time word goes from ask
+to deny for a session no dispatch started, and a line that writes text
+naming `authority` and runs a script goes from none to deny, since such a
+line passed with no verdict before. Writes text here means any of the
+forms above: to a file, a pipe, a substitution, standard error (`>&2`) or
+another descriptor, or a here-document or here-string read by a command
+with an operand. That includes harmless lines such as `echo "see authority
+docs" > notes.txt; sh "$SCRIPT"` and `echo "authority check failed" >&2; sh
+"$SCRIPT"`: they're denied because the gate can't tell the script from the
+text just written. Split such a line into two Bash calls, or run the script
+by a literal path. It also denies
+`grep bind-root docs`, and a line that pipes formatted text naming
+`authority` into a shell; that's the cost of reading the line as written.
+
+These checks don't see every split. A split of the word `authority` itself,
+with the subcommand word split too so no whole or leading part of it shows,
+isn't seen. Nor is `authority` built from a run-time word's source text
+(`$X "$Y"authority b$Z`), or a command word the shell splits on an `IFS` the
+line sets (`IFS=/; Y=niwa/authority/b$Z; $Y`, or `IFS=:` before a
+`$(printf ...)`). These fall to the unresolved rule, which denies a
+dispatched session and asks one no dispatch started, so a person still
+answers. A split word written into a script file by a writer the gate
+doesn't read (`printf -v`, `sed`, `base64 -d`, `rev`, a split `$'...'`)
+and then run as `sh "$F"` is different: the script run alone gives a
+session no dispatch started no verdict at all, not an ask. A writer named by
+a variable (`$ECHO`) gets the unresolved rule's ask for its command word,
+but not the bind deny. The command's own placement check below is the
+backstop for all of these.
+
+The gate reads command lines. What inline interpreter code or a script file
+does is outside what it reads, as it is for every command it guards. So the
+denial above keeps a session from binding itself only as far as the gate can
+read the line. Beyond that, the command's own caller check is what's left: it
+reads the process tree and the environment, so a process detached from the
+agent's tree can pass it.
 
 bind-root stays denied while the policy can't load. None of these checks
 reads the policy, so a `[gate]` table with an error still gives
@@ -452,7 +519,10 @@ reads the policy, so a `[gate]` table with an error still gives
 The command doesn't rely on the gate alone. It refuses a caller it places
 as an agent, by an agent's session variables or the caller key, or by a
 `claude` or `codex` process above it, even when standard input and output
-are a terminal, as `script -q /dev/null` gives them. The
+are a terminal, as `script -q /dev/null` gives them. It refuses a caller it
+can't place as a person too, such as one with an ancestor whose process or
+environment couldn't be read, since that ancestor could be an agent; the
+refusal names what niwa saw. The
 binding, the `.niwa` directory holding it, the instance directory and the
 machine config's directory are all gate-write. So are the account home's
 `.config/niwa` and `.claude/sessions`, read from the user database as
@@ -898,6 +968,16 @@ text is outside what the gate reads, with or without a grant.
 A session niwa didn't dispatch gets `none` when every operation in
 `could_be` gets `none` for it, and ask otherwise.
 
+Formatted text piped to a shell is unresolved too, and could be any gated
+operation: `printf '%s\n' 'echo hi' | sh` and `echo -e 'ls\nls' | bash`,
+where printf's format holds a `%` directive or an escape other than `\n`,
+or echo's words hold a backslash. No workspace config lifts it. A role's
+command entry never answers the unresolved rule, and a grant can't decide a
+line that could be anything, so a dispatched session is denied it whatever
+it holds. Write the line literally instead, as `sh -c 'echo hi'`, or put it
+in a script file and run that (a file `[gate.scripts]` lists is decided by
+its entry).
+
 ### Re-runs
 
 The release list names workflows by file or by display name, so the gate
@@ -1115,7 +1195,12 @@ diagnostics still get through. Any other value is invalid: it fails the
 policy itself, naming the key, and the reads stay closed. It's a machine key
 because the workspace config is the thing that failed to load. When the
 machine config is missing, the default applies; one that exists but can't be
-read or parsed closes the reads, since it may hold `"closed"`. The key's name
+read or parsed closes the reads, since it may hold `"closed"`, and so does a
+dangling symlink at its path or at any directory above it up to the home
+directory. A misspelt key is ignored
+like any other unknown `[global]` key, so the default stays without a word.
+Check the spelling against this page when you set it; the setting only shows
+in a verdict once a workspace policy fails to load. The key's name
 starts with neither `gate_` nor `authority_`, so a niwa older than the
 setting ignores it and keeps its own closed behaviour. An older niwa that
 rewrites the machine config (`niwa config set`) drops keys it doesn't know,

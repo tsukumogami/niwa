@@ -428,9 +428,13 @@ func checkRoles(p Policy, roles []string, source string, withheld bool) []CheckR
 
 // SetMachine records this host's identity and the instance's created time,
 // either of which may be unknown ("" and the zero time). With neither the
-// answer carries no machine object. Only a not-dispatched answer takes it:
-// a bound or record-unusable answer is a dispatched worker's, which writes
-// no [[instance_roles]] entry, so the host identity never reaches one.
+// answer carries no machine object. Only a not-dispatched answer takes it,
+// so a bound or record-unusable answer, a dispatched worker's, never
+// carries the host identity. That alone doesn't keep it from a dispatched
+// instance: a session there with no mapping still answers not-dispatched,
+// and only the caller's check of the instance's dispatch marker
+// (checkDispatchMarker in internal/cli) keeps the identity out of that
+// answer.
 func (d *CheckDoc) SetMachine(identity string, created time.Time) {
 	if d.State != StateNotDispatched {
 		d.Machine = nil

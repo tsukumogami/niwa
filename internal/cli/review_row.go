@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 	"time"
 
 	"github.com/tsukumogami/niwa/internal/clidoc"
@@ -45,35 +44,19 @@ func setStagedReviewFacts(rec *watch.StagedRecord, title, head string) {
 // reviewDraftInfo is what a no-follow look at a review's draft file found.
 type reviewDraftInfo struct {
 	// Present is true when the draft is a regular file larger than zero
-	// bytes; a link, a directory, an empty file or no file is no draft.
+	// bytes beneath the review's instance, with no link at any component; a
+	// link, a FIFO, a directory, an empty file, a path outside the instance
+	// or no file is no draft.
 	Present bool
 	ModTime time.Time
 }
 
-// reviewDraftPath is rec's draft file, or "" when the record names none niwa
-// would read.
-func reviewDraftPath(rec watch.StagedRecord) string {
-	path := rec.DraftPath
-	if path == "" && rec.InstancePath != "" {
-		path = filepath.Join(rec.InstancePath, watch.DefaultDraftRelPath)
-	}
-	if path == "" || !filepath.IsAbs(path) {
-		return ""
-	}
-	return path
-}
-
-// readReviewDraft looks at rec's draft file without following a link.
+// readReviewDraft looks at rec's draft file through the same open niwa watch
+// draft reads it with (openReviewDraft), reading none of its bytes, so the
+// listing's has_draft and the command never disagree about a draft.
 func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
-	path := reviewDraftPath(rec)
-	if path == "" {
-		return reviewDraftInfo{}
-	}
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-		return reviewDraftInfo{}
-	}
-	return reviewDraftInfo{Present: true, ModTime: fi.ModTime()}
+	d := openReviewDraft(rec, false)
+	return reviewDraftInfo{Present: d.Present, ModTime: d.ModTime}
 }
 
 // reviewDraftDigestLimit bounds how much of a draft is hashed. A draft is a
@@ -82,22 +65,15 @@ func readReviewDraft(rec watch.StagedRecord) reviewDraftInfo {
 const reviewDraftDigestLimit = 8 << 20
 
 // reviewDraftDigest is the SHA-256 (hex) of rec's draft file's bytes, read
-// without following a link, or "" when there is no draft: no file, a link, a
-// file that isn't regular or is empty, or one that can't be read.
+// through the same no-follow open as has_draft (openReviewDraftFile), or ""
+// when there is no draft: no file, a link at any part of its path, a file
+// that isn't regular or is empty, or one that can't be read.
 func reviewDraftDigest(rec watch.StagedRecord) string {
-	path := reviewDraftPath(rec)
-	if path == "" {
-		return ""
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
+	f, _, ok := openReviewDraftFile(rec)
+	if !ok {
 		return ""
 	}
 	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-		return ""
-	}
 	h := sha256.New()
 	if _, err := io.Copy(h, io.LimitReader(f, reviewDraftDigestLimit)); err != nil {
 		return ""
