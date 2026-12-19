@@ -115,6 +115,14 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 	}
 	c.dispatch(argv, assigns, env, depth, via, in)
+	// eval text and a trap handler run in this shell, so the directory they
+	// leave unfollowed (ranText, trap) is the line's own.
+	if !env.dirKnown {
+		sc.dirKnown = false
+	}
+	if env.movedWhy != "" {
+		sc.loseDir(env.movedWhy)
+	}
 	// cd, alias and unalias change the line's own state, so they act on sc
 	// itself, run plainly or through builtin or command.
 	if own := builtinTarget(argv); len(own) > 0 {
@@ -126,22 +134,23 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 		}
 		switch foldName(own[0].val) {
 		case "cd", "chdir":
+			sc.moved = true
 			c.cd(own, sc, prefixHome)
 		case "pushd":
 			// pushd with no directory, or +N/-N, rotates the stack.
 			if last := own[len(own)-1]; len(own) < 2 || strings.HasPrefix(last.val, "+") || strings.HasPrefix(last.val, "-") {
-				sc.dirKnown = false
+				sc.backToUnfollowed()
 			} else {
+				sc.moved = true
 				c.cd(own, sc, prefixHome)
 			}
 		case "popd":
-			sc.dirKnown = false
+			sc.backToUnfollowed()
 		case "source", ".":
 			// A sourced file runs in this shell and may change directory.
-			// Text read from standard input is walked itself.
-			if len(own) < 2 || !isStdinPath(own[1]) {
-				sc.dirKnown, sc.sourced = false, true
-			}
+			// Standard input counts too: its text is walked on a copy
+			// (stdinText), whose directory doesn't come back here.
+			sc.loseDir(ReasonSourced)
 		case "alias":
 			c.defineAliases(own, sc, depth, via)
 		case "unalias":
@@ -152,6 +161,14 @@ func (c *classifier) walkCall(call *syntax.CallExpr, sc *scope, depth int, via s
 			}
 		case "set", "setopt", "unsetopt":
 			c.shellOptions(own, sc)
+		}
+	}
+	// A call to a function the line defines runs its body in this shell,
+	// in a directory the body (walked where it is defined) may change.
+	if len(argv) > 0 && argv[0].literal && c.funcNames[argv[0].val] {
+		sc.dirKnown = false
+		if why := c.funcMoves[argv[0].val]; why != "" {
+			sc.loseDir(why)
 		}
 	}
 	if !c.allowlistedArgv(argv, sc) {
@@ -609,7 +626,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 		if home, ok := c.homeDir(sc); ok && !prefixHome {
 			// A known home is a directory the gate can see, even after the
 			// walker lost track of the one before.
-			sc.dir, sc.dirKnown, sc.sourced = home, true, false
+			sc.dir, sc.dirKnown, sc.sourced = home, true, ""
 			return
 		}
 		sc.dirKnown = false
@@ -622,10 +639,18 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 	if a.tilde {
 		// ~- is the previous directory, which isn't followed; any other ~
 		// prefix that can't be expanded names a directory nobody knows.
-		sc.dirKnown = false
-		if !strings.HasPrefix(a.val, "~-") {
+		if strings.HasPrefix(a.val, "~-") {
+			sc.backToUnfollowed()
+		} else {
+			sc.dirKnown = false
 			c.tildeUnresolved(sc, "")
 		}
+		return
+	}
+	if a.literal && a.val == "-" {
+		// cd - goes to OLDPWD, which isn't followed and which the line
+		// may have set (OLDPWD=...).
+		sc.backToUnfollowed()
 		return
 	}
 	if !a.literal || strings.HasPrefix(a.val, "-") {
@@ -652,7 +677,7 @@ func (c *classifier) cd(argv []arg, sc *scope, prefixHome bool) {
 	// An absolute directory is known again after one that wasn't.
 	sc.dir, sc.dirKnown = dir, true
 	if path.IsAbs(a.val) {
-		sc.sourced = false
+		sc.sourced = ""
 	}
 }
 
@@ -1588,8 +1613,23 @@ func (c *classifier) eval(rest []arg, sc *scope, depth int, via string) {
 		}
 		parts[i] = a.val
 	}
-	// eval joins its words with spaces and runs the result as written.
-	c.classifyExact(strings.Join(parts, " "), dialectHost, c.copy(sc), depth+1, ViaShellText)
+	// eval joins its words with spaces and runs the result as written, in
+	// this shell. The text is walked on a copy, so the directory it may
+	// change isn't followed here.
+	walked := c.copy(sc)
+	c.classifyExact(strings.Join(parts, " "), dialectHost, walked, depth+1, ViaShellText)
+	c.ranText(sc, walked)
+}
+
+// ranText applies to sc what running text walked on the scope walked (eval
+// text, a trap handler, a function body) does to the caller's directory:
+// the directory isn't followed, and when the text changes directory or
+// sources a file a later relative write target is unresolved.
+func (c *classifier) ranText(sc, walked *scope) {
+	sc.dirKnown = false
+	if why := movedBy(walked); why != "" {
+		sc.loseDir(why)
+	}
 }
 
 // trap reads trap [-lp] [--] [handler sigspec...]: the handler is shell
@@ -1613,7 +1653,12 @@ func (c *classifier) trap(rest []arg, sc *scope, depth int) {
 	}
 	// The handler runs at the signal, with the values then, which the
 	// text may change after the trap call: walk it as a function body.
-	c.textArg(rest[0], true, c.funcScope(sc), depth, ViaExecSlot) // the shell runs the handler as written
+	hs := c.funcScope(sc)
+	c.textArg(rest[0], true, hs, depth, ViaExecSlot) // the shell runs the handler as written
+	// A DEBUG trap runs before every later command, in this shell.
+	if why := movedBy(hs); why != "" {
+		sc.loseDir(why)
+	}
 }
 
 // hash -p path name (bash) and hash name=path (zsh) bind a command name to
@@ -3430,10 +3475,11 @@ func (c *classifier) addWrite(p string, sc *scope, via string) {
 	if p == "" {
 		return
 	}
-	if sc != nil && sc.sourced && !path.IsAbs(p) {
-		// The sourced file may have moved the shell anywhere (cd
-		// ~/.claude), so a relative target names a file nobody knows.
-		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonSourced, Dir: sc.dirOrEmpty(), Via: via})
+	if sc != nil && sc.sourced != "" && !path.IsAbs(p) {
+		// A sourced file, eval text, a trap or a function may have moved
+		// the shell anywhere (cd ~/.claude), so a relative target names a
+		// file nobody knows.
+		c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: sc.sourced, Dir: sc.dirOrEmpty(), Via: via})
 	}
 	c.writes = append(c.writes, WriteTarget{Path: p, Dir: sc.dirOrEmpty(), Via: via})
 }
