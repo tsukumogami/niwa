@@ -81,7 +81,7 @@ error and nothing to standard output.
 |---|---|
 | 0 | Success, including work already done: a stop of a session that was already stopped, a cleanup that found nothing left to remove |
 | 1 | A refusal; standard output holds a `niwa.refusal/v1` document |
-| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
+| 2 | A usage error on `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa sessions`, `niwa workspace list`, `niwa workspace check`, `niwa workspace make`, `niwa workspace retry`, `niwa watch decide` (where a verb other than `accept` or `discard`, or a handle niwa doesn't mint, is one too), `niwa watch draft` (where a name no review has, or one more than one review has, is one too, with the reason `unknown-target` or `ambiguous-target`), `niwa release add`, `niwa release list`, `niwa release withdraw`, `niwa release log`, `niwa authority change` and `niwa worktree destroy`, and `--json` given to `niwa destroy` with `--workspace` or at the root of a workspace with no instance: a missing, empty or extra argument, an argument that starts with a dash, an unknown flag or a flag whose value is missing or empty. Under `--json` standard output holds a refusal whose reason is `usage`, except for a flag error where `--json` comes after the flag that failed (below), and except for `niwa workspace make` and `niwa workspace retry`, whose standard output stays empty on every usage error |
 | 7 | `niwa workspace make` and `niwa workspace retry` only: the workspace was made, or the retry ran, but at least one repository isn't cloned. The last line is the command's result, which names each repository's outcome |
 
 Exit 7 is the lowest value no niwa command already uses. 3 to 6 mean other
@@ -195,6 +195,7 @@ marked unverified.
 | `niwa.retire/v1` | `niwa retire --json` |
 | `niwa.watch.schedule.status/v1` | `niwa watch schedule status --json` |
 | `niwa.watch.staged/v1` | `niwa watch staged --json` |
+| `niwa.watch.draft/v1` | `niwa watch draft --json` |
 | `niwa.instance.statepath/v1` | `niwa instance state-path --json` |
 | `niwa.watch.decide/v1` | `niwa watch decide --json` |
 | `niwa.release.add/v1` | `niwa release add --json` |
@@ -366,10 +367,25 @@ a flag error give `usage`; an error with no word of its own gives `failed`.
 `niwa sessions <target>` prints one session's facts; `--workspace` names the
 workspace, and without it the target is looked up in the workspace the
 working directory is in. The target takes the same six identifiers as
-`niwa stop`. Only a session `niwa dispatch` started has facts: any other, a
-`niwa watch` review session included, refuses with `not-dispatched`. The read
-takes no lock and writes nothing, and a state record it can't read never stops
-it. The text form shows the same facts and never prints the state record.
+`niwa stop`. Only a session `niwa dispatch` started, or a review `niwa watch`
+staged, has facts: any other refuses with `not-dispatched`. The read takes no
+lock and writes nothing, and a state record it can't read never stops it. The
+text form shows the same facts and never prints the state record.
+
+A staged review is looked up first, by its handle, its session id or its
+short id, in the workspace `--workspace` names, or without it in every
+registered workspace and the working directory's; a name that matches
+reviews in more than one of them refuses with `ambiguous-target`. A review's
+document is built from its staged record: `session` is the identity its
+listing row carries, `mode` is the mode `niwa watch` recorded (`auto` with
+`set_by` `watch`, or `not-recorded` for a record written before niwa
+recorded it), `wait` is `null`, and `activity` is read from its transcript
+as above, or `unknown` with `no-transcript` when the record holds no session
+id. `--last-message` reads a review's transcript the same way, and a review
+whose record holds no session id refuses with `no-transcript`. Every other
+command that takes a session target, `niwa mode set` and
+`niwa authority change` among them, still refuses a review with
+`not-dispatched`.
 
 A refusal prints `niwa.refusal/v1`, and `request` holds the target as you gave
 it. An unknown or ambiguous target gives `unknown-target` or
@@ -1363,6 +1379,48 @@ through the same sanitizer as the pass's lines; don't treat them as trusted.
 The list prints no refusal document: outside a workspace it prints an error
 line on standard error and exits 1, and with nothing staged it prints an
 empty `sessions` (or `nothing staged` without `--json`) and exits 0.
+
+### niwa.watch.draft/v1
+
+`niwa watch draft <name> --json` prints one staged review's draft. The name
+is the review's handle, its session id or its short id, looked up in every
+registered workspace.
+
+| Field | Value |
+|---|---|
+| `schema` | `niwa.watch.draft/v1` |
+| `request` | The pull request, `owner/repo#number`; empty when the record's owner, repository or number doesn't have GitHub's shape |
+| `url` | The pull request's URL, built from the same three values, never copied from the record; empty when `request` is |
+| `title` | The pull request's title, as the review's listing row shows it |
+| `drafted_commit` | The head commit the draft was written for |
+| `head_commit` | The pull request's head commit as of the last watch pass |
+| `state` | `fresh`, `stale` or `halted`, as the review's listing row shows it |
+| `has_draft` | `true` when the draft is a regular file holding at least one byte |
+| `text` | The draft, cleaned; empty when `has_draft` is `false` |
+| `cut` | `true` when the draft is larger than 1 MiB and `text` holds only its first 1 MiB; left out otherwise |
+
+Every field but `text` and `cut` carries the value the review's row in
+`niwa sessions --json` carries, read the same way, so the two never
+disagree.
+
+The draft was written by a session that read pull-request author content, so
+`text` is cleaned before it is printed: escape sequences, control characters
+other than newline and tab, carriage returns, bidi marks and zero-width
+characters are removed. Treat it as untrusted display text all the same.
+Only a regular file inside the review's instance is read, with no link
+followed at any part of its path. A link, a directory, a FIFO, an empty file
+or a path outside the instance reads as no draft.
+
+The text form prints the draft. When `drafted_commit` and `head_commit`
+differ, a line beginning `draft is out of date:` that names both commits
+comes first. With no draft it prints a line saying so on standard error.
+
+With no draft, both forms exit 1, and `--json` prints this document with an
+empty `text` and `has_draft` `false`, not a refusal. A name that matches no
+review gives `unknown-target`, and one that matches reviews in more than one
+workspace gives `ambiguous-target`, naming each with its workspace; both
+exit 2. The command reads niwa's staged records and the draft file only: no
+network, no token, no koto call and no lock.
 
 ### niwa.release.add/v1
 

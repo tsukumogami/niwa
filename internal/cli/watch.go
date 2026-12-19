@@ -292,6 +292,10 @@ niwa watch staged lists the staged reviews, ready before draft and oldest
 first, with each one's state as the last pass found it. It reads only the
 staged records: no network call, no token and no lock.
 
+niwa watch draft <handle> prints the draft a staged review wrote, cleaned,
+without opening its instance; the review's session id or short id names it
+too. It reads the same way: no network call and no koto call.
+
 It is a stateless single-shot verb -- no daemon, no resident process. A staged
 session you no longer want is dismissed from the Claude Code agents view.
 See docs/guides/watch-reviews.md.`,

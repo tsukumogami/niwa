@@ -452,6 +452,37 @@ it prints `nothing staged`. `--json` prints the same rows as one
 `niwa.watch.staged/v1` document; see
 [program results](program-results.md#niwawatchstagedv1).
 
+## Reading a review's draft
+
+`niwa watch draft` prints what a staged review drafted, without opening its
+instance or attaching to its session:
+
+```
+$ niwa watch draft watch_acme_widgets_45
+draft is out of date: it was written for 1f3c9a0e..., and the pull request's head is now 8d27b4c1... as of the last watch pass
+The retry loop in fetch.go never backs off...
+```
+
+Name the review by its handle, its Claude Code session id or its short id.
+Every registered workspace is searched, so it works from anywhere. A name
+that matches reviews in two workspaces is refused with `ambiguous-target`,
+naming both; pass the session id instead, since it names one session.
+
+The out-of-date line comes first when the last pass saw the pull request's
+head move past the commit the draft was written for. The draft was written
+by a session that read the pull request's own text, so niwa cleans it before
+printing: escape sequences, control characters other than newline and tab,
+bidi marks and zero-width characters are removed. It reads only a regular
+file inside the review's instance, with no link followed anywhere in its
+path, and at most its first 1 MiB. A review with no draft yet says so and
+exits 1.
+
+Like the list, it reads only niwa's records and the draft file: no network
+call, no koto call and no lock. `--json` prints one `niwa.watch.draft/v1`
+document; see [program results](program-results.md#niwawatchdraftv1).
+`niwa sessions <handle>` shows the review's mode and when a person last
+typed in it, and `niwa sessions <handle> --last-message` its last reply.
+
 ## Pausing staging
 
 `niwa watch pause` stops new staging in the workspace until

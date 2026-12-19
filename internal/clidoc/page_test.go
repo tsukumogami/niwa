@@ -274,6 +274,36 @@ func TestPageListsEveryOverField(t *testing.T) {
 	compareSets(t, "over field", jsonFields(reflect.TypeOf(VerdictOver{})), onPage)
 }
 
+// The niwa.watch.draft/v1 section's table lists the document's JSON fields,
+// no more and no fewer, in the struct's order.
+func TestPageListsEveryWatchDraftField(t *testing.T) {
+	lines := strings.Split(readPage(t), "\n")
+	start := -1
+	for i, l := range lines {
+		if l == "### "+KindWatchDraft {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the reference page has no %s section", KindWatchDraft)
+	}
+	var onPage []string
+	for _, l := range lines[start:] {
+		if strings.HasPrefix(l, "#") {
+			break
+		}
+		if m := regexp.MustCompile("^\\| `([a-z_]+)` \\|").FindStringSubmatch(l); m != nil {
+			onPage = append(onPage, m[1])
+		}
+	}
+	want := jsonFields(reflect.TypeOf(WatchDraft{}))
+	compareSets(t, "watch draft field", want, onPage)
+	if strings.Join(want, " ") != strings.Join(onPage, " ") {
+		t.Errorf("the page lists the fields as %v, want the document's order %v", onPage, want)
+	}
+}
+
 // jsonFields is the JSON name of every field of the struct type t.
 func jsonFields(t reflect.Type) []string {
 	var out []string

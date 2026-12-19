@@ -275,6 +275,7 @@ var factReaderUses = map[string]string{
 	"session_facts.go:buildSessionFacts:sessionHold":         "the facts document niwa session facts prints",
 	"session_facts.go:buildSessionFacts:sessionActivity":     "the facts document niwa session facts prints",
 	"session_facts.go:sessionFactsCommand:buildSessionFacts": "niwa session facts",
+	"session_facts.go:reviewFactsCommand:sessionActivity":    "the facts document niwa sessions <target> prints for a staged review",
 	"sessions_cmd.go:listWorkspaceSessions:sessionHold":      "niwa sessions rows",
 	"sessions_cmd.go:listWorkspaceSessions:sessionModeFact":  "niwa sessions rows",
 	"sessions_cmd.go:listWorkspaceSessions:sessionActivity":  "niwa sessions rows",
