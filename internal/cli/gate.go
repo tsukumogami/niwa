@@ -862,9 +862,11 @@ func (g *gateContext) route(tool string, input map[string]any, cwd string) gateR
 			return gateRoute{failure: gate.FailurePayload}
 		}
 		// A path starting with ~ is expanded as the shell would; one whose
-		// tilde can't be expanded counts as protected.
+		// tilde can't be expanded counts as protected. The path as given is
+		// checked too, against the working directory, since a tool may take
+		// it literally: a directory named ~ there is then where it writes.
 		expanded, known := gate.ExpandTilde(p, env)
-		if !known || gate.ProtectedWrite(expanded, env) {
+		if !known || gate.ProtectedWrite(expanded, env) || expanded != p && gate.ProtectedWrite(p, env) {
 			if g.policyErr != nil {
 				return g.policyFailure()
 			}

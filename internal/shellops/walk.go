@@ -473,6 +473,15 @@ type scope struct {
 	// counts. It is set up the chain too, so it errs toward naming no
 	// repository.
 	ghMoved bool
+	// homeWritten: the line wrote HOME, or a name the walker can't name, so
+	// a bare ~ or cd reads HOME's value in this scope (homeDir) rather than
+	// Options.Home. Like ghMoved it is set up the chain, so a write in a
+	// function body or a subshell errs toward a home that isn't known.
+	homeWritten bool
+	// prefixEnv: this is the environment of one command, built from its
+	// prefix assignments (HOME=/x cmd). A HOME written here stops here: the
+	// line's own words and later commands still see the line's HOME.
+	prefixEnv bool
 	// up is the scope this one was copied from. An alias defined here
 	// (in eval text, a function body, a subshell) may reach later
 	// commands there, so defineAliases marks it unknown up the chain.
@@ -513,6 +522,14 @@ func (s *scope) unsetVar(name string) {
 func (s *scope) noteWrite(name string) {
 	if s != nil && (name == "" || movesGHTarget(name)) {
 		s.markGHMoved()
+	}
+	if s != nil && (name == "" || name == "HOME") {
+		for p := s; p != nil; p = p.up {
+			p.homeWritten = true
+			if p.prefixEnv {
+				break
+			}
+		}
 	}
 }
 
@@ -596,6 +613,7 @@ func (s *scope) spent() *scope {
 		exported:      map[string]bool{},
 		lookupUnknown: true,
 		ghMoved:       true,
+		homeWritten:   true,
 		up:            s,
 	}
 }
@@ -619,6 +637,7 @@ func (s *scope) clone() *scope {
 		allexport:     s.allexport,
 		lookupUnknown: s.lookupUnknown,
 		ghMoved:       s.ghMoved,
+		homeWritten:   s.homeWritten,
 		up:            s,
 	}
 	for k := range s.exported {
@@ -831,7 +850,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 			syntax.RdrInOut, syntax.AppClob, syntax.RdrAllClob, syntax.AppAllClob:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
-				if info.literal && v != "" {
+				if info.tilde {
+					c.tildeUnresolved(sc, pickVia(via, info.via))
+				} else if info.literal && v != "" {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
 			}
@@ -856,7 +877,9 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 		case syntax.DplOut:
 			if r.Word != nil {
 				v, info := c.wordValue(r.Word, sc)
-				if info.literal && v != "" && v != "-" && !isDigits(v) {
+				if info.tilde {
+					c.tildeUnresolved(sc, pickVia(via, info.via))
+				} else if info.literal && v != "" && v != "-" && !isDigits(v) {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
 				}
 			}
@@ -1091,6 +1114,9 @@ func forgetChanges(dst, entry, after *scope) {
 	}
 	if after.ghMoved {
 		dst.ghMoved = true
+	}
+	if after.homeWritten {
+		dst.homeWritten = true
 	}
 	for k, v := range after.aliases {
 		if ev, ok := entry.aliases[k]; !ok || ev != v {
@@ -2064,6 +2090,7 @@ type arg struct {
 	val     string
 	literal bool
 	glob    bool // an unquoted glob, brace or tilde expansion
+	tilde   bool // see wordInfo.tilde
 	via     string
 	// base is the file-name part (after the last /) and baseLit whether it
 	// is literal even when the directory part isn't.
@@ -2090,6 +2117,11 @@ type wordInfo struct {
 	// procSubst: the word holds a process substitution, <(...) or >(...),
 	// which names a pipe carrying text the line makes.
 	procSubst bool
+	// tilde: the word starts with a ~ prefix tilde expansion couldn't
+	// expand, or is an argument with a ~ after NAME= (assignTilde). Where
+	// the word is a write target, write operand or cd target, that is
+	// unresolved (tildeUnresolved); anywhere else it is read as written.
+	tilde bool
 }
 
 // evalArgs evaluates a command's words. A word with an unquoted brace
@@ -2100,6 +2132,9 @@ func (c *classifier) evalArgs(words []*syntax.Word, sc *scope) []arg {
 	out := make([]arg, 0, len(words))
 	for _, w := range words {
 		v, active, info := c.wordParts(w, sc)
+		if c.opts.HomeOf != nil && assignTilde(v, active) {
+			info.tilde = true
+		}
 		// An unquoted expansion that comes out empty makes no word, in
 		// bash and zsh alike: `x=; $x gh pr merge 1` runs gh.
 		if v == "" && !info.fixed {
@@ -2178,7 +2213,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 		}
 	case hasBraceExpansion(v, active):
 		info.literal = false
-		out = append(out, arg{val: v, glob: true, via: info.via})
+		out = append(out, arg{val: v, glob: true, tilde: info.tilde, via: info.via})
 	default:
 		out = append(out, finishArg(v, active, info, c.zsh))
 	}
@@ -2187,7 +2222,7 @@ func (c *classifier) appendExpanded(out []arg, v string, active []bool, info wor
 
 func finishArg(v string, active []bool, info wordInfo, zsh bool) arg {
 	info.glob = info.glob || scanGlob(v, active, zsh)
-	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, via: info.via, procSubst: info.procSubst}
+	a := arg{val: v, literal: info.literal && !info.glob, glob: info.glob, tilde: info.tilde, via: info.via, procSubst: info.procSubst}
 	if info.glob {
 		a.qual, a.hasQual = qualifierText(v, active)
 	}
@@ -2207,18 +2242,19 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 		info.glob = true
 	}
 	a := finishArg(v, active, info, c.zsh)
-	return a.val, wordInfo{literal: a.literal, glob: a.glob, via: a.via, base: a.base, baseLit: a.baseLit}
+	return a.val, wordInfo{literal: a.literal, glob: a.glob, tilde: a.tilde, via: a.via, base: a.base, baseLit: a.baseLit}
 }
 
 // tildePrefix expands the tilde prefix that starts s, a word's first literal
 // part with its active mask, and returns the home it names and the length
 // of the prefix (the ~ and the name after it, up to the first /). only says
 // the part is the word's only one, so a prefix with no / ends at the word's
-// end. It reports false when tilde expansion is off (Options.HomeOf nil) or
-// the prefix can't be expanded: a quoted or escaped character in it, a
-// prefix running into a later part, ~+, ~- or ~N, a name HomeOf doesn't
-// know, or a home that isn't an absolute path.
-func (c *classifier) tildePrefix(s string, mask []bool, only bool) (string, int, bool) {
+// end. A bare ~ is the line's home (homeDir) and ~+ the current directory
+// when it is known. It reports false when tilde expansion is off
+// (Options.HomeOf nil) or the prefix can't be expanded: a quoted or escaped
+// character in it, a prefix running into a later part, ~-, ~N, a name HomeOf
+// doesn't know, or a home that isn't known or isn't an absolute path.
+func (c *classifier) tildePrefix(s string, mask []bool, only bool, sc *scope) (string, int, bool) {
 	if c.opts.HomeOf == nil {
 		return "", 0, false
 	}
@@ -2238,7 +2274,16 @@ func (c *classifier) tildePrefix(s string, mask []bool, only bool) (string, int,
 	var home string
 	switch {
 	case name == "":
-		home = c.opts.Home
+		h, ok := c.homeDir(sc)
+		if !ok {
+			return "", 0, false
+		}
+		home = h
+	case name == "+":
+		if sc == nil || !sc.dirKnown {
+			return "", 0, false
+		}
+		home = sc.dir
 	case validLoginName(name):
 		h, ok := c.opts.HomeOf(name)
 		if !ok {
@@ -2257,6 +2302,55 @@ func (c *classifier) tildePrefix(s string, mask []bool, only bool) (string, int,
 		home = ""
 	}
 	return home, n, true
+}
+
+// homeDir is the directory a bare ~ or cd names in sc: Options.Home until
+// the line writes HOME, then HOME's value in sc when it is a known absolute
+// path. ok is false when tilde expansion is off or the home isn't known.
+func (c *classifier) homeDir(sc *scope) (string, bool) {
+	if c.opts.HomeOf == nil {
+		return "", false
+	}
+	home := c.opts.Home
+	if sc != nil && sc.homeWritten {
+		v, ok := sc.lookup("HOME")
+		if !ok {
+			return "", false
+		}
+		home = v
+	}
+	if !path.IsAbs(home) {
+		return "", false
+	}
+	return path.Clean(home), true
+}
+
+// tildeUnresolved records a write target, write operand or cd target whose
+// ~ prefix can't be expanded (arg.tilde).
+func (c *classifier) tildeUnresolved(sc *scope, via string) {
+	c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonTilde, Dir: sc.dirOrEmpty(), Via: via})
+}
+
+// assignTilde reports whether v, an argument word with its active mask,
+// reads as NAME=value with an active ~ right after the = or after an active
+// : in the value. bash expands such a ~ in any argument and zsh doesn't
+// (without magic_equal_subst), so the word's value isn't one both agree on.
+func assignTilde(v string, active []bool) bool {
+	eq := strings.IndexByte(v, '=')
+	if eq < 1 || !isName(v[:eq]) {
+		return false
+	}
+	for i := 0; i <= eq; i++ {
+		if !active[i] {
+			return false
+		}
+	}
+	for i := eq + 1; i < len(v); i++ {
+		if v[i] == '~' && active[i] && (v[i-1] == '=' || v[i-1] == ':' && active[i-1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // validLoginName reports whether name can be a login name after ~: a letter,
@@ -2310,7 +2404,7 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			c.grow(0, len(x.Value))
 			s, mask := unescapeUnquoted(x.Value)
 			if i == 0 && len(mask) > 0 && mask[0] && s[0] == '~' {
-				if home, n, ok := c.tildePrefix(s, mask, len(w.Parts) == 1); ok {
+				if home, n, ok := c.tildePrefix(s, mask, len(w.Parts) == 1, sc); ok {
 					// The expanded home is text, never syntax: a glob
 					// character in it doesn't expand.
 					c.grow(0, len(home))
@@ -2319,7 +2413,9 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 					active = append(active, mask[n:]...)
 					continue
 				} else if c.opts.HomeOf != nil {
-					c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonNonLiteralWord, Dir: sc.dirOrEmpty()})
+					// Unresolved only where the word is a write target,
+					// write operand or cd target (tildeUnresolved).
+					info.tilde = true
 				}
 				info.glob = true // tilde expansion
 			}
