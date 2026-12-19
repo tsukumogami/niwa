@@ -2,6 +2,7 @@ package shellops
 
 import (
 	"path"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -1379,7 +1380,7 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 	case isPlainWrapper(base):
 		c.wrapper(base, rest, sc, depth, nameVia, in)
 	case producers[base]:
-		c.producer(base, rest, argvW, sc, depth, nameVia)
+		c.producer(base, rest, argvW, sc, depth, nameVia, in)
 	case remotes[base]:
 		c.remote(base, rest, argvW, sc, depth, nameVia)
 	case shellTextWrappers[base]:
@@ -1390,6 +1391,9 @@ func (c *classifier) dispatch(argv []arg, assigns []string, sc *scope, depth int
 		c.sed(rest, argvW, sc, nameVia)
 	case execSlotPrograms[base] != "":
 		c.execSlots(execSlotPrograms[base], rest, sc, depth, nameVia)
+		if execSlotPrograms[base] == "rsync" {
+			c.rsyncWrites(rest, sc, nameVia)
+		}
 	case base == "niwa", base == "curl", base == "wget", base == "nc", base == "ncat", base == "netcat", base == "claude", base == "codex":
 		// Decided by command rules on Commands.
 	case packageRunners[base]:
@@ -1699,7 +1703,11 @@ func (c *classifier) shell(base string, rest []arg, argvW []string, sc *scope, d
 			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 			return
 		}
-		c.classifyExact(text.val, d, c.child(sc), depth+1, ViaShellText) // -c text runs as written
+		cs := c.child(sc)
+		if c.probing {
+			bindPositional(cs, rest[i+1:])
+		}
+		c.classifyExact(text.val, d, cs, depth+1, ViaShellText) // -c text runs as written
 		return
 	}
 	if i < len(rest) && !stdinFlag && !isStdinPath(rest[i]) {
@@ -2144,7 +2152,7 @@ func xargsOptions(rest []arg) (int, xargsReplace, bool) {
 
 // producer handles xargs, find -exec, fd -x and parallel, whose command gets
 // words at run time.
-func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope, depth int, via string) {
+func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope, depth int, via string, in *stdin) {
 	switch base {
 	case "xargs":
 		i, rep, ok := xargsOptions(rest)
@@ -2156,45 +2164,94 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			return
 		}
 		cmd := append([]arg(nil), rest[i:]...)
+		probe := append([]arg(nil), cmd...)
 		if !rep.set {
-			c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, &stdin{literal: false})
-			return
-		}
-		// With a replace string the input goes into the words that hold
-		// it, and nothing is added at the end.
-		if !rep.literal {
-			c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
-			return
-		}
-		for k := range cmd {
-			if (rep.whole && cmd[k].val == rep.s) || (!rep.whole && strings.Contains(cmd[k].val, rep.s)) {
-				cmd[k] = runtimeArg
+			cmd, probe = append(cmd, runtimeArg), append(probe, matchArg)
+		} else {
+			// With a replace string the input goes into the words that
+			// hold it, and nothing is added at the end.
+			if !rep.literal {
+				c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
+				return
+			}
+			for k := range cmd {
+				if (rep.whole && cmd[k].val == rep.s) || (!rep.whole && strings.Contains(cmd[k].val, rep.s)) {
+					cmd[k], probe[k] = runtimeArg, matchArg
+				}
 			}
 		}
 		c.dispatch(cmd, nil, sc, depth, via, &stdin{literal: false})
+		// The names a find on the left of the pipe prints are under the
+		// paths it searches, so a command that writes the names it reads
+		// writes those paths.
+		if in != nil && len(in.findPaths) > 0 && c.matchWritten(probe, sc, depth, via) {
+			c.addLiteralWrites(in.findPaths, sc, via)
+		}
 	case "find":
+		// -delete, and an -exec, -execdir, -ok or -okdir whose command
+		// writes the file it's given, act on what find matches, which is
+		// anywhere under the paths it searches: those paths are write
+		// targets. A match's own name is only known at run time.
+		writes := false
 		for i := 0; i < len(rest); i++ {
-			v := rest[i].val
-			if v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir" {
+			v, lit := rest[i].val, rest[i].literal
+			switch {
+			case lit && v == "-delete":
+				writes = true
+			case lit && (v == "-fprint" || v == "-fprint0" || v == "-fprintf" || v == "-fls"):
+				// These write the file they name, -fprintf with content
+				// of the caller's choosing.
+				if i+1 < len(rest) {
+					i++
+					if rest[i].literal {
+						c.addContentWrite(rest[i].val, sc, via)
+					}
+				}
+				if v == "-fprintf" {
+					i++
+				}
+			case lit && (v == "-exec" || v == "-execdir" || v == "-ok" || v == "-okdir"):
 				j := i + 1
-				var cmd []arg
+				var cmd, probe []arg
+				// short is the first word that might end the command once
+				// the line runs: a run-time word (it may be ;), or a + after
+				// one (it may be {}). The long reading is classified, and
+				// the scan for find's own primaries restarts there too.
+				short := -1
 				for ; j < len(rest); j++ {
-					if rest[j].val == ";" || rest[j].val == "+" {
+					// find ends the command at a ; or at a + right after
+					// {}; a + anywhere else is one of its words.
+					if rest[j].literal && (rest[j].val == ";" || rest[j].val == "+" && j > i+1 && rest[j-1].literal && rest[j-1].val == "{}") {
 						break
 					}
-					if strings.Contains(rest[j].val, "{}") {
-						cmd = append(cmd, runtimeArg)
+					if short < 0 && (!rest[j].literal || rest[j].val == "+" && j > i+1 && !rest[j-1].literal) {
+						short = j
+					}
+					if !strings.Contains(rest[j].val, "{}") {
+						cmd, probe = append(cmd, rest[j]), append(probe, rest[j])
+						continue
+					}
+					cmd = append(cmd, runtimeArg)
+					if rest[j].literal && j > i+1 {
+						probe = append(probe, arg{val: strings.ReplaceAll(rest[j].val, "{}", findMatch), literal: true})
 					} else {
-						cmd = append(cmd, rest[j])
+						probe = append(probe, runtimeArg)
 					}
 				}
 				if len(cmd) > 0 {
 					c.dispatch(cmd, nil, sc, depth, via, nil)
+					if c.matchWritten(probe, sc, depth, via) {
+						writes = true
+					}
 				}
 				i = j
+				if short >= 0 {
+					i = short
+				}
 			}
-			// -delete, -fprint, -fprintf and -fls write the files find
-			// matches: not literal targets.
+		}
+		if writes {
+			c.addLiteralWrites(findPaths(rest), sc, via)
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -2242,6 +2299,322 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		}
 		c.dispatch(append(cmd, runtimeArg), nil, sc, depth, via, nil)
 	}
+}
+
+// findPaths returns the paths find searches: the words after its leading
+// options (-H, -L, -P, BSD's -E, -X, -s, -x and -d, GNU's -D <debug> and
+// -O<level>, and BSD's -f, which names one attached or as the next word and
+// may end a group such as -xf; any group of the flag letters counts) up to
+// the first word of
+// its expression, a word starting with - or (, ! or ,. With none, find
+// searches the current directory.
+func findPaths(rest []arg) []arg {
+	var paths []arg
+	i := 0
+leading:
+	for ; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			break
+		}
+		switch v := a.val; {
+		case findFlagGroup(v) || strings.HasPrefix(v, "-O"):
+		case v == "-D" && i+1 < len(rest):
+			i++
+		case findFlagF(v) >= 0:
+			// BSD's f, alone or ending a flag group, names a path:
+			// attached (-f<path>, -xf<path>) or the next word.
+			if p := v[findFlagF(v)+1:]; p != "" {
+				paths = append(paths, arg{val: p, literal: true})
+				if findFPrimaries[v] {
+					// The same word is a GNU primary (-follow, -fls x),
+					// and GNU find then searches the current directory.
+					paths = append(paths, arg{val: ".", literal: true})
+				}
+			} else if i+1 < len(rest) {
+				i++
+				paths = append(paths, rest[i])
+			}
+		case v == "--":
+			i++
+			break leading
+		default:
+			break leading
+		}
+	}
+	for ; i < len(rest); i++ {
+		a := rest[i]
+		if a.literal && (strings.HasPrefix(a.val, "-") || a.val == "(" || a.val == "!" || a.val == ",") {
+			break
+		}
+		paths = append(paths, a)
+	}
+	if len(paths) == 0 {
+		paths = []arg{{val: ".", literal: true}}
+	}
+	return paths
+}
+
+// findFlagGroup reports a word of find's leading flags, alone or grouped
+// in one word: -L, -HL, -sx.
+func findFlagGroup(v string) bool {
+	if len(v) < 2 || v[0] != '-' {
+		return false
+	}
+	for i := 1; i < len(v); i++ {
+		if strings.IndexByte("HLPEXsxd", v[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// findFPrimaries are GNU find primaries that BSD find reads as -f with an
+// attached path when one comes first; GNU find reads them as its expression
+// and searches the current directory.
+var findFPrimaries = map[string]bool{
+	"-false": true, "-follow": true, "-fstype": true, "-fls": true,
+	"-fprint": true, "-fprint0": true, "-fprintf": true,
+}
+
+// findFlagF returns the index of BSD find's f in a leading word made of
+// flag letters and then f, with or without a path after it (-f, -xf,
+// -f<path>, -sxf<path>), or -1 for any other word.
+func findFlagF(v string) int {
+	if len(v) < 2 || v[0] != '-' {
+		return -1
+	}
+	for i := 1; i < len(v); i++ {
+		switch {
+		case v[i] == 'f':
+			return i
+		case strings.IndexByte("HLPEXsxd", v[i]) < 0:
+			return -1
+		}
+	}
+	return -1
+}
+
+// findMatch stands for a file find matches, or a name xargs reads from a
+// find, in matchWritten's probe. It is literal there, so a writer the
+// probe reaches records it as it would any literal target.
+const findMatch = "niwa-find-match-1d3f7a"
+
+// matchArg is the probe's word for a matched file.
+var matchArg = arg{val: findMatch, literal: true, base: findMatch, baseLit: true}
+
+// matchWritten reports whether cmd writes the matched file it is given:
+// cmd, with matchArg where find or xargs puts a run-time name, walked by the
+// normal classifier in a probe whose operations are dropped and whose write
+// targets are read only for this question. A writer named directly, one
+// reached through a wrapper (env, sudo, nice, timeout, command, busybox), a
+// shell's -c text reading its positional parameters, rsync and sed -i all
+// count the same way.
+func (c *classifier) matchWritten(cmd []arg, sc *scope, depth int, via string) bool {
+	if c.tripped || len(cmd) == 0 {
+		return false
+	}
+	sub := run(c.opts, c, func(sub *classifier) {
+		sub.probing = true
+		sub.dispatch(cmd, nil, sub.copy(sc), depth, via, nil)
+	})
+	c.absorb(sub)
+	for _, w := range sub.writes {
+		if strings.Contains(w.Path, findMatch) {
+			return true
+		}
+	}
+	return false
+}
+
+// bindPositional binds a shell's positional parameters, in the probe, to
+// the words after its -c text: $0 to the first, $1 to $9 to the next, and
+// $@ and $* to the matched file when any of them holds it, or to the one
+// word there is. A word only known at run time binds nothing.
+func bindPositional(sc *scope, words []arg) {
+	match := false
+	for k, w := range words {
+		if !w.literal {
+			continue
+		}
+		if strings.Contains(w.val, findMatch) && k > 0 {
+			match = true
+		}
+		if k <= 9 {
+			sc.setVar(strconv.Itoa(k), w.val)
+		}
+	}
+	switch {
+	case match:
+		sc.setVar("@", findMatch)
+		sc.setVar("*", findMatch)
+	case len(words) == 2 && words[1].literal:
+		sc.setVar("@", words[1].val)
+		sc.setVar("*", words[1].val)
+	}
+}
+
+// addLiteralWrites records each literal path in ps as a write target.
+func (c *classifier) addLiteralWrites(ps []arg, sc *scope, via string) {
+	for _, p := range ps {
+		if p.literal {
+			c.addWrite(p.val, sc, via)
+		}
+	}
+}
+
+// rsyncValue are rsync's long options that take a value, as --opt=value or
+// as the next word.
+var rsyncValue = opts("--rsh", "--rsync-path", "--filter", "--exclude", "--include",
+	"--exclude-from", "--include-from", "--files-from", "--temp-dir", "--partial-dir",
+	"--backup-dir", "--suffix", "--chmod", "--chown", "--block-size", "--bwlimit",
+	"--log-file", "--log-file-format", "--log-format", "--password-file", "--remote-option",
+	"--compare-dest", "--copy-dest", "--link-dest", "--timeout", "--contimeout", "--port",
+	"--address", "--sockopts", "--out-format", "--max-size", "--min-size", "--max-delete",
+	"--modify-window", "--iconv", "--compress-level", "--zl", "--compress-choice", "--zc",
+	"--checksum-choice", "--cc", "--skip-compress", "--usermap", "--groupmap", "--info",
+	"--debug", "--protocol", "--outbuf", "--stop-after", "--stop-at", "--write-batch",
+	"--read-batch", "--only-write-batch", "--early-input", "--max-alloc", "--checksum-seed",
+	"--copy-as", "--stderr", "--write-devices-to")
+
+// rsyncShortValue are the letters of rsync's short options that take a
+// value: the rest of the word, or the next word when the letter ends its
+// cluster (-T dir, -avT dir, -ve ssh).
+const rsyncShortValue = "eTfBM@"
+
+// rsyncWrites records rsync's write targets. Its last operand, which it
+// writes whether it names a file or a directory, or with --read-batch its
+// only one. With --remove-source-files, the sources it deletes once copied.
+// The files its options name for writing: --log-file, and --write-batch or
+// --only-write-batch with the script beside it; and the directories
+// --backup-dir, --partial-dir and --temp-dir name, both as given and under
+// the destination, which is where rsync resolves a relative one. A remote
+// path (host:path, rsync://) is another machine's, and isn't one.
+//
+// An option or a word only known at run time after the first operand may
+// take the word after it as its value, which moves the last operand off the
+// real destination, so then every literal operand after the first is
+// recorded.
+func (c *classifier) rsyncWrites(rest []arg, sc *scope, via string) {
+	var operands, files, dirs []arg
+	removeSources, readBatch, options, loose := false, false, true, false
+	value := func(name string, v arg) {
+		switch name {
+		case "--remove-source-files", "--remove-sent-files":
+			removeSources = true
+		case "--read-batch":
+			readBatch = true
+		case "--log-file":
+			files = append(files, v)
+		case "--write-batch", "--only-write-batch":
+			files = append(files, v, arg{val: v.val + ".sh", literal: v.literal})
+		case "--backup-dir", "--partial-dir", "--temp-dir", "-T":
+			dirs = append(dirs, v)
+		}
+	}
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		if !a.literal {
+			if len(operands) > 0 {
+				loose = true
+			}
+			operands = append(operands, a)
+			continue
+		}
+		if options && a.val == "--" {
+			options = false
+			continue
+		}
+		if !options || !strings.HasPrefix(a.val, "-") || a.val == "-" {
+			operands = append(operands, a)
+			continue
+		}
+		if len(operands) > 0 {
+			loose = true
+		}
+		next := func() arg {
+			if i+1 < len(rest) {
+				i++
+				return rest[i]
+			}
+			return arg{}
+		}
+		if strings.HasPrefix(a.val, "--") {
+			name, v, hasValue := strings.Cut(a.val, "=")
+			switch {
+			case hasValue:
+				value(name, arg{val: v, literal: true})
+			case rsyncValue[name]:
+				value(name, next())
+			default:
+				value(name, arg{})
+			}
+			continue
+		}
+		letters := a.val[1:]
+		for j := 0; j < len(letters); j++ {
+			if strings.IndexByte(rsyncShortValue, letters[j]) < 0 {
+				continue
+			}
+			v := arg{val: letters[j+1:], literal: true}
+			if j == len(letters)-1 {
+				v = next()
+			}
+			value("-"+letters[j:j+1], v)
+			break
+		}
+	}
+	for _, f := range files {
+		if f.literal {
+			c.addWrite(f.val, sc, via)
+		}
+	}
+	dest := ""
+	if len(operands) >= 2 || readBatch && len(operands) == 1 {
+		last := -1
+		for k := len(operands) - 1; k >= 0; k-- {
+			if operands[k].literal {
+				last = k
+				break
+			}
+		}
+		for k, o := range operands {
+			if !o.literal || rsyncRemote(o.val) {
+				continue
+			}
+			if k == last || removeSources || loose && k >= 1 || readBatch {
+				c.addWrite(o.val, sc, via)
+				if p := strings.TrimLeft(o.val, ":"); p != o.val {
+					// An empty host: the path is this machine's, read
+					// with the colon or without it.
+					c.addWrite(p, sc, via)
+				}
+			}
+			if k == last {
+				dest = o.val
+			}
+		}
+	}
+	for _, d := range dirs {
+		if !d.literal || d.val == "" {
+			continue
+		}
+		c.addWrite(d.val, sc, via)
+		if dest != "" && !path.IsAbs(d.val) {
+			c.addWrite(path.Join(dest, d.val), sc, via)
+		}
+	}
+}
+
+// rsyncRemote reports an rsync path on another machine: rsync:// or a
+// colon after a host and before any slash (host:path, host::module). A
+// path that starts with the colon names no host, so it is local.
+func rsyncRemote(p string) bool {
+	if strings.HasPrefix(p, "rsync://") {
+		return true
+	}
+	i := strings.IndexByte(p, ':')
+	return i > 0 && !strings.Contains(p[:i], "/")
 }
 
 // remote reads the words a command runs on another machine or in a
@@ -3328,7 +3701,7 @@ func sedSkipAddress(t string) string {
 // execSlotPrograms maps each program with an option that runs a string to
 // the row execSlots reads it by: the vi family shares vim's, for one.
 var execSlotPrograms = map[string]string{
-	"tar": "tar", "gtar": "tar", "bsdtar": "tar", "rsync": "rsync", "rg": "rg",
+	"tar": "tar", "gtar": "tar", "bsdtar": "tar", "rsync": "rsync", "openrsync": "rsync", "rsync.samba": "rsync", "rg": "rg",
 	"vim": "vim", "vi": "vim", "nvim": "vim", "ex": "vim", "view": "vim", "vimdiff": "vim",
 	"rvim": "vim", "rview": "vim", "gvim": "vim", "evim": "vim", "nvi": "vim",
 	"gdb": "gdb", "lldb": "gdb", "sqlite3": "sqlite3", "emacs": "emacs",
