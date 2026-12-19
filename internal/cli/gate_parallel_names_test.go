@@ -168,6 +168,92 @@ func TestGateParallelMissingInput(t *testing.T) {
 	wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
 }
 
+// TestGateParallelFormatStrings: parallel formats any of its own replace
+// strings with {<string>:<printf format>}, with no option, so one is a
+// replace string like the string it holds.
+func TestGateParallelFormatStrings(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		`parallel bash -c '{:%s}' ::: 'gh repo delete o/r'`,
+		`parallel -q bash -c '{1:%s}' ::: 'gh repo delete o/r'`,
+		`parallel bash -c '{:%s}' :::: list`,
+		`parallel -q bash -c '{-1:%-6s}' :::: list`,
+		`parallel 'echo "{:%s}"' ::: a`,
+		`parallel --plus bash -c '{:%s}' :::: list`,
+		`parallel --plus bash -c '{..:%s}' :::: list`,
+		`parallel --header : -q bash -c '{name:%s}' :::: list`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+	}
+	for _, q := range []string{"", "-q "} {
+		wantGateWrite(t, inst,
+			"parallel "+q+"cp x '{:%s}' ::: .niwa/workspace.toml",
+			"parallel "+q+"cp x '{1:%6s}' ::: .niwa/workspace.toml",
+			"parallel "+q+"rm '{2:%s}' ::: a ::: .niwa/workspace.toml",
+			"parallel "+q+"cp x '.niwa/{/:%s}' ::: a/workspace.toml",
+			"parallel "+q+"cp x '{.:%s}.toml' ::: .niwa/workspace.x",
+			"parallel "+q+"cp x '{//:%s}/workspace.toml' ::: .niwa/a",
+			"parallel "+q+"cp x '.niwa/{#:%04d}' ::: a",
+			"parallel "+q+"-I '{}' cp x '{:%s}' ::: .niwa/workspace.toml",
+		)
+	}
+	wantGateWrite(t, inst, `parallel 'echo a > {:%s}' ::: .niwa/workspace.toml`)
+	for _, c := range []string{
+		`parallel echo '{:%6s}' ::: a`,
+		`parallel -q echo '{:%6s}' ::: a`,
+		`parallel echo '{#:%04d}' '{%:%02d}' '{/:%12s}' '{2:%8.2f}' ::: a ::: 1`,
+		`parallel 'echo "{#:%04d}"' ::: a`,
+		`parallel cp {} 'out/{#:%04d}.txt' ::: a b`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
+// TestGateParallelUnsettledForms: a brace form parallel's manual doesn't
+// show to be inactive could be filled with anything, so the line is
+// unresolved; one the manual shows to be inactive, or the shell's own, is
+// the command's text.
+func TestGateParallelUnsettledForms(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, rep := range []string{
+		// A --plus string with an input's number, without --plus.
+		"{2..}", "{2...}", "{1/..}", "{1+/}", "{-1+.}", "{2%.gz}", "{2%%.gz}", "{2#a}", "{2##a}",
+		"{2/a/b}", "{2//a/b}", "{2^a}", "{2^^a}", "{2:-x}", "{2:3}", "{2:0:3}",
+		// A format that can cut its input short, or add text of its own.
+		"{:%.5s}", "{:gh %s}", "{:gh repo delete o/r}", "{1:x%s}", "{:%s%s}", "{:%c}", "{:-%s}",
+		"{#:x}", "{/:x}",
+	} {
+		for _, line := range []string{
+			"parallel bash -c '" + rep + "' ::: a",
+			"parallel -q bash -c '" + rep + "' ::: a",
+			"parallel -q cp x 'out/" + rep + "' ::: a",
+			"parallel 'echo a > " + rep + "' ::: a",
+		} {
+			wantVerdict(t, line, bash(t, inst, showSessionA, line, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+		}
+	}
+	for _, c := range []string{
+		// The string -I or another option sets may have the number and
+		// the format too, and the one it replaces may still be formatted.
+		"parallel -q -I '{x}' bash -c '{x:%s}' ::: a",
+		"parallel -q -I '{x}' bash -c '{2x}' ::: a",
+		"parallel -q -I X bash -c '{:%s}' ::: a",
+		"parallel -q --er X bash -c '{.:%s}' ::: a",
+		"parallel --header : cp x 'out/{name:%.5s}' :::: list",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+	}
+	for _, c := range []string{
+		"parallel -q echo '{..}' '{:0}' '{:-a}' '{:0:5}' '{0#}' '{##}' '{name}' ::: a",
+		"parallel 'echo x{1..10} a{2,3}' ::: a",
+		"parallel -q echo 'x{1..10..2}' '{1.1}' ::: a",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+	}
+}
+
 // TestGateParallelCombinationLimit: when the sources make more
 // combinations than the gate reads, the line is unresolved.
 func TestGateParallelCombinationLimit(t *testing.T) {
