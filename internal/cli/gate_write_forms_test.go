@@ -204,6 +204,7 @@ var gateWriteFormsDenied = []string{
 	`cp -rS -tbuild a .niwa`,
 	`cp --suf -tbuild a .niwa`,
 	`install -Bt a .niwa`,
+	`install -B -tbuild a .niwa`,
 	`cp a -tbuild .niwa`,
 	`cp a --target=build .niwa`,
 	// A copy of the match survives an assignment that may not run, runs

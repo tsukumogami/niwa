@@ -851,6 +851,14 @@ and under the destination. Its remote shell (`-e`, `--rsh`) and
 `--rsync-path` are read as shell text, however `-e` is written: `-e cmd`,
 `-ecmd`, or in a group of short options (`-ave cmd`).
 
+`cp`, `mv`, `install` and `ln` write the directory their target option names:
+`-t DIR` or `-tDIR`, alone or at the end of a group of short options
+(`cp -rt DIR a`, `mv -ftDIR a`), and `--target-directory` or an abbreviation
+of it (`--target=DIR`). With that option, `cp` and `install` don't count
+their last operand as the destination. When `-t` or an abbreviation comes after an operand
+(`cp a -tDIR`), both its directory and the last operand count, since not
+every version of these commands reads options there.
+
 `find` (and `gfind`) writes the paths it searches when its expression holds
 `-delete`, or an `-exec`, `-execdir`, `-ok` or `-okdir` whose command writes
 the file it's given, through a wrapper or a shell's `-c` text too, and when

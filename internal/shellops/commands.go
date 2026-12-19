@@ -4445,21 +4445,51 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			c.addWrite(o.val, sc, via)
 		}
 	}
+	copies := base == "cp" || base == "install" || base == "mv" || base == "ln"
+	// late are the target directories named after an operand. GNU reads the
+	// option there; a BSD command, or POSIXLY_CORRECT, reads the word as one
+	// more operand and still writes the last one. So the directory counts as
+	// written and the operands are read as they would be without it. The full
+	// --target-directory is read as the option wherever it is.
+	var late []arg
+	ended := false
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
-		if a.literal && strings.HasPrefix(a.val, "-") && a.val != "-" && len(operands) == 0 || a.literal && strings.HasPrefix(a.val, "--") {
-			if (a.val == "-t" || a.val == "--target-directory") && i+1 < len(rest) {
-				target, targetSet, targetLit = rest[i+1].val, true, rest[i+1].literal
-				write(rest[i+1], false)
+		if copies && !ended && a.literal && a.val == "--" {
+			ended = true
+			continue
+		}
+		option := !ended && a.literal && strings.HasPrefix(a.val, "-") && a.val != "-"
+		if copies && option {
+			o := readCopyOption(base, a.val)
+			dir := arg{val: o.dir, literal: true}
+			if o.target && !o.attached {
+				if i+1 < len(rest) {
+					dir = rest[i+1]
+				} else {
+					o.target = false
+				}
 			}
-			if v, ok := strings.CutPrefix(a.val, "--target-directory="); ok {
-				target, targetSet, targetLit = v, true, true
-				c.addWrite(target, sc, via)
+			name, _, _ := strings.Cut(a.val, "=")
+			switch {
+			case o.target && len(operands) > 0 && name != "--target-directory":
+				write(dir, false)
+				late = append(late, dir)
+			case o.target:
+				write(dir, false)
+				target, targetSet, targetLit = dir.val, true, dir.literal
+				if !o.attached {
+					i++
+				}
+				continue
+			case o.value && len(operands) == 0 && i+1 < len(rest) && strings.HasPrefix(rest[i+1].val, "-"):
+				// The next word is this option's value, not an option. One
+				// that doesn't look like an option is left as an operand.
+				i++
+				continue
 			}
-			if v, ok := strings.CutPrefix(a.val, "-t"); ok && v != "" && (base == "cp" || base == "install" || base == "mv" || base == "ln") {
-				target, targetSet, targetLit = v, true, true
-				c.addWrite(target, sc, via)
-			}
+		}
+		if option && (len(operands) == 0 || strings.HasPrefix(a.val, "--")) {
 			if valueOpts[a.val] {
 				i++
 			}
@@ -4499,10 +4529,68 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 			}
 		}
 	}
-	switch base {
-	case "cp", "install", "mv", "ln":
+	if copies {
 		c.copiedContent(base, operands, target, targetSet, targetLit, sc, via)
+		for _, dir := range late {
+			c.copiedContent(base, operands, dir.val, true, dir.literal, sc, via)
+		}
 	}
+}
+
+// copyOption is what one option word of a cp, install, mv or ln says about
+// its target directory.
+type copyOption struct {
+	// target: the word names the target directory, in dir when attached,
+	// else in the next word.
+	target, attached bool
+	dir              string
+	// value: the word ends with another option whose value is the next word.
+	// The options writer's valueOpts holds whole aren't reported.
+	value bool
+}
+
+// readCopyOption reads one option word of base, a cp, install, mv or ln:
+// --target-directory or an abbreviation of it (no other long option of
+// these commands starts with --t), or a t in a group of short options, whose
+// value is the rest of the word or the next one (-rt DIR, -ftDIR). An option
+// before the t that takes a value takes the rest of the group, so the t is
+// part of that value (-St).
+func readCopyOption(base, word string) copyOption {
+	if strings.HasPrefix(word, "--") {
+		name, v, attached := strings.Cut(word, "=")
+		if len(name) > 2 && strings.HasPrefix("--target-directory", name) {
+			return copyOption{target: true, attached: attached, dir: v}
+		}
+		if attached || len(name) == 2 {
+			return copyOption{}
+		}
+		long := []string{"--suffix"}
+		if base == "install" {
+			long = append(long, "--mode", "--owner", "--group", "--strip-program")
+		}
+		for _, l := range long {
+			if name != l && strings.HasPrefix(l, name) || name == "--strip-program" {
+				return copyOption{value: true}
+			}
+		}
+		return copyOption{}
+	}
+	valued := "Smog"
+	if base == "install" {
+		// BSD install's -B, -f and -M take a value too.
+		valued += "BfM"
+	}
+	for k := 1; k < len(word); k++ {
+		if word[k] == 't' {
+			v := word[k+1:]
+			return copyOption{target: true, attached: v != "", dir: v}
+		}
+		if strings.IndexByte(valued, word[k]) >= 0 {
+			whole := len(word) == 2 && strings.IndexByte("Smog", word[k]) >= 0
+			return copyOption{value: k == len(word)-1 && !whole}
+		}
+	}
+	return copyOption{}
 }
 
 // copiedContent records the destinations of a cp, install, mv or ln whose
