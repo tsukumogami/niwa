@@ -346,6 +346,12 @@ func runReap(cmd *cobra.Command, args []string) error {
 	if n := res.Reaped; n > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Reaped %d orphaned ephemeral instance(s)\n", n)
 	}
+	// The staged reviews the pass kept, named here rather than in the pass,
+	// so the reap that runs under a dispatch, a create or a watch pass
+	// doesn't repeat them every time.
+	if keeps, err := passReviewKeeps(class.WorkspaceRoot); err == nil {
+		reportReviewKeeps(cmd.ErrOrStderr(), class.WorkspaceRoot, keeps)
+	}
 	// The pass's counts, with what the unit records say is stopped and not
 	// retired: one line on standard error, every run.
 	fmt.Fprintln(cmd.ErrOrStderr(), countPass(class.WorkspaceRoot, res).reapLine())
@@ -790,6 +796,13 @@ func selectStoredMappingTargets(workspaceRoot, jobsDir string, now time.Time) ([
 
 	var out []workspace.SessionMapping
 	for _, m := range mappings {
+		// A niwa watch review's mapping is settled by niwa watch discard,
+		// which runs the on-reap command and deletes it with the staged
+		// record; the watch pass drops one whose record and instance are
+		// both gone.
+		if m.Origin == workspace.MappingOriginWatch {
+			continue
+		}
 		if m.InstancePath != "" {
 			path := filepath.Clean(m.InstancePath)
 			if onDisk[path] {

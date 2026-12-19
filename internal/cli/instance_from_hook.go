@@ -283,8 +283,17 @@ func runInstanceHookStart(cmd *cobra.Command, payload instanceHookPayload, jobsD
 	// A dispatched session's start is also where koto's dispatcher record is
 	// put back to the one its launch record names (correctKotoDispatcher);
 	// its notice rides the same payload.
-	if m, err := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID); err == nil && m.Origin == workspace.MappingOriginDispatch {
-		return writeHookMirrorNotices(cmd, workspaceRoot, hookKotoNotice(workspaceRoot, payload))
+	//
+	// A niwa watch review's mapping ends the hook the same way: the review
+	// already has its instance, and the mapping is how reap and discard find
+	// its session. A review has no launch record, so no koto correction runs.
+	if m, err := workspace.ReadSessionMapping(workspaceRoot, payload.SessionID); err == nil {
+		switch m.Origin {
+		case workspace.MappingOriginDispatch:
+			return writeHookMirrorNotices(cmd, workspaceRoot, hookKotoNotice(workspaceRoot, payload))
+		case workspace.MappingOriginWatch:
+			return writeHookMirrorNotices(cmd, workspaceRoot)
+		}
 	}
 
 	if !sessionStartGuardPasses(workspaceRoot, payload.Cwd, payload.SessionID, jobsDir) {
