@@ -54,6 +54,14 @@ var policyFailureReads = []string{
 	"gh repo view",
 	"niwa authority check --json",
 	"ls",
+	"git log 2>/dev/null",
+	"git log --oneline -3 >/dev/null",
+	"git status --short 2>/dev/null",
+	"gh pr view 12 --json state 2>/dev/null",
+	"git --no-pager log --oneline -3",
+	"git --no-pager diff --stat",
+	"git -P log",
+	"git --no-pager log 2>/dev/null",
 }
 
 // policyFailureRefused are the commands that still get the policy failure:
@@ -112,6 +120,18 @@ var policyFailureRefused = []string{
 	"./git log",
 	"niwa list",
 	"niwa authority check --json; gh pr merge 1",
+	"git log 2>/tmp/x",
+	"git log >/dev/nullx",
+	"git log 2>/dev/null >/tmp/x",
+	"git log >/dev/null/../../tmp/x",
+	"git --no-pager -c core.pager=x log",
+	"git --no-pager -C /tmp log",
+	"git --no-pager --exec-path=/tmp log",
+	"git --no-pager push",
+	"git --no-pager diff --output=/tmp/x",
+	"git --no-pager --no-pager log",
+	"git -C . log",
+	"git log --no-pager",
 }
 
 // TestGatePolicyFailureReads pins #1134's acceptance: with the policy
@@ -155,7 +175,7 @@ func TestGatePolicyFailureReadsLoadError(t *testing.T) {
 // while the policy can't load: by the edit tools, a redirect, or a command
 // that writes its operand.
 func TestGatePolicyFailureMachineConfigStaysClosed(t *testing.T) {
-	inst, cfg := policyFailureWorkspace(t, gateBadOperation, "[global]\ngate_policy_failure = \"reads\"\n")
+	inst, cfg := policyFailureWorkspace(t, gateBadOperation, "[global]\non_gate_policy_failure = \"reads\"\n")
 	ws := filepath.Join(filepath.Dir(inst), ".niwa", "workspace.toml")
 	for _, c := range []string{
 		"echo x >> " + cfg,
@@ -184,7 +204,7 @@ func TestGatePolicyFailureMachineConfigStaysClosed(t *testing.T) {
 // earlier behaviour: every read that could be gated fails again, and only
 // the two diagnostics get through.
 func TestGatePolicyFailureClosed(t *testing.T) {
-	inst, _ := policyFailureWorkspace(t, gateBadOperation, "[global]\ngate_policy_failure = \"closed\"\n")
+	inst, _ := policyFailureWorkspace(t, gateBadOperation, "[global]\non_gate_policy_failure = \"closed\"\n")
 	for _, c := range []string{"git log --oneline -3", "gh pr view 12", "git status", "niwa authority check --json"} {
 		doc := bash(t, inst, showSessionA, c, "default")
 		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
@@ -204,7 +224,7 @@ func TestGatePolicyFailureClosed(t *testing.T) {
 // and a merge is decided rather than failed.
 func TestGatePolicyFailureKeyLoads(t *testing.T) {
 	for _, v := range []string{"reads", "closed"} {
-		inst, _ := policyFailureWorkspace(t, "", "[global]\ngate_policy_failure = \""+v+"\"\n")
+		inst, _ := policyFailureWorkspace(t, "", "[global]\non_gate_policy_failure = \""+v+"\"\n")
 		doc := bash(t, inst, showSessionA, "gh pr merge 12", "default")
 		if doc.Failure != "" {
 			t.Errorf("%s: gh pr merge doc = %+v, want a decision, not a failure", v, doc)
@@ -220,10 +240,39 @@ func TestGatePolicyFailureKeyLoads(t *testing.T) {
 // closed is itself a policy failure naming the key, and that a policy
 // failing on it keeps the reads closed.
 func TestGatePolicyFailureBadValue(t *testing.T) {
-	inst, _ := policyFailureWorkspace(t, "", "[global]\ngate_policy_failure = \"open\"\n")
+	inst, _ := policyFailureWorkspace(t, "", "[global]\non_gate_policy_failure = \"open\"\n")
 	doc := bash(t, inst, showSessionA, "git log", "default")
-	if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy || !strings.Contains(doc.Cause, "gate_policy_failure") {
-		t.Errorf("git log: doc = %+v, want deny with failure policy naming gate_policy_failure", doc)
+	if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy || !strings.Contains(doc.Cause, "on_gate_policy_failure") {
+		t.Errorf("git log: doc = %+v, want deny with failure policy naming on_gate_policy_failure", doc)
+	}
+}
+
+// TestGatePolicyFailureMachineConfigUnparsed pins that a machine config
+// that exists but doesn't parse closes the reads: only a missing file
+// keeps the default.
+func TestGatePolicyFailureMachineConfigUnparsed(t *testing.T) {
+	for _, v := range []string{"reads", "closed"} {
+		inst, _ := policyFailureWorkspace(t, gateBadOperation, "[global]\non_gate_policy_failure = \""+v+"\"\nbroken = \n")
+		doc := bash(t, inst, showSessionA, "git log", "default")
+		if doc.Verdict != gate.VerdictDeny || doc.Failure != gate.FailurePolicy {
+			t.Errorf("%s with a syntax error: git log doc = %+v, want deny with failure policy", v, doc)
+		}
+	}
+}
+
+// TestGatePolicyFailureKeyOutsideReservedPrefixes pins the key's name: an
+// older niwa refuses an unknown [global] key starting gate_ or authority_,
+// and that refusal fails every policy on the host. Any other unknown key it
+// ignores, keeping its own closed behaviour.
+func TestGatePolicyFailureKeyOutsideReservedPrefixes(t *testing.T) {
+	name := strings.TrimPrefix(gate.MachinePolicyFailureKey, "[global] ")
+	if name == gate.MachinePolicyFailureKey {
+		t.Fatalf("key %q isn't under [global]", gate.MachinePolicyFailureKey)
+	}
+	for _, p := range []string{"gate_", "authority_"} {
+		if strings.HasPrefix(name, p) {
+			t.Errorf("key %q starts with %s, which an older niwa refuses", name, p)
+		}
 	}
 }
 
