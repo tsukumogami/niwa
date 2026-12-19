@@ -1,6 +1,7 @@
 package shellops
 
 import (
+	"math"
 	"path"
 	"regexp"
 	"strconv"
@@ -109,7 +110,8 @@ var (
 
 // parallelPart is a piece of parallel's command: text it leaves alone, or
 // a replace string (rep set), with the input's number (0 for none) and the
-// form of what fills it.
+// form of what fills it. For one --plus or columns add, text is the string
+// itself.
 type parallelPart struct {
 	text string
 	rep  bool
@@ -161,10 +163,10 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 	if m := parallelOwn.FindStringSubmatch(s); m != nil && len(m[0]) > n {
 		form := m[2] + m[3]
 		if m[1] != "" || !p.moved[form] {
-			// A number too long to read is no input's: nothing fills it.
+			// Zero, or a number too long to read, is no input's.
 			num, err := strconv.Atoi(m[1])
 			if m[1] != "" && (err != nil || num == 0) {
-				form = "?"
+				num = math.MaxInt
 			}
 			return parallelPart{rep: true, num: num, form: form}, len(m[0])
 		}
@@ -178,10 +180,23 @@ func (p *parallelLine) repAt(s string) (parallelPart, int) {
 	}
 	for _, re := range more {
 		if m := re.FindString(s); len(m) > n {
-			part.form, n = "?", len(m)
+			part.form, part.text, n = "?", m, len(m)
 		}
 	}
 	return part, n
+}
+
+// opaque reports whether parts hold a replace string that says nothing
+// about its value: a jq program, which can make any text, or a name that
+// isn't a plain word.
+func opaque(parts []parallelPart) bool {
+	for _, t := range parts {
+		if t.rep && t.form == "?" && t.text != "" &&
+			(strings.HasPrefix(t.text, "{%jq:") || strings.ContainsAny(t.text[1:], " \t\n;|&$`<>()'\"\\{")) {
+			return true
+		}
+	}
+	return false
 }
 
 // uncomputed reports whether parts hold a replace string whose value niwa
@@ -351,7 +366,8 @@ func (p *parallelLine) plainJobs(words []arg) (jobs []parallelJob, over bool) {
 
 // fill returns the words parallel puts in the replace string t for job j:
 // one for a numbered string, and one from each source for the rest. For a
-// value niwa doesn't compute it returns j's raw input, or none.
+// value niwa doesn't compute it returns j's raw input, or nil. For a number
+// no source has it returns an empty list: parallel puts nothing there.
 func (t parallelPart) fill(j parallelJob) []arg {
 	if t.form == "?" && j.raw != nil {
 		return []arg{*j.raw}
@@ -363,7 +379,7 @@ func (t parallelPart) fill(j parallelJob) []arg {
 			n += len(vals) + 1
 		}
 		if n < 1 || n > len(vals) {
-			return nil
+			return []arg{}
 		}
 		vals = vals[n-1 : n]
 	}
@@ -408,7 +424,7 @@ func fillWord(split []parallelPart, j parallelJob) []arg {
 	for _, t := range split {
 		vals := []arg{{val: t.text, literal: true}}
 		if t.rep {
-			if vals = t.fill(j); len(vals) == 0 {
+			if vals = t.fill(j); vals == nil {
 				vals = []arg{runtimeArg}
 			}
 		}
@@ -613,6 +629,9 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 	} else if !placed {
 		c.unresolved(ReasonParallelQuoted, c.catalog(), argvW, sc, via)
 	}
+	if opaque(parts) {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+	}
 	// Jobs often come out as the same text; each text is read once.
 	seen := map[string]bool{}
 	read := func(fill func(parallelPart) string) {
@@ -632,15 +651,16 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 	for _, j := range jobs {
 		read(func(t parallelPart) string {
 			var out []string
-			for _, v := range t.fill(j) {
+			vals := t.fill(j)
+			if vals == nil {
+				return parallelInput
+			}
+			for _, v := range vals {
 				if v.literal {
 					out = append(out, shellQuoteWord(v.val))
 				} else {
 					out = append(out, parallelInput)
 				}
-			}
-			if len(out) == 0 {
-				return parallelInput
 			}
 			return strings.Join(out, " ")
 		})
@@ -653,7 +673,7 @@ func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []str
 func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
 	var cmd []arg
 	var parts [][]parallelPart
-	replaced, unc := false, false
+	replaced, unc, hidden := false, false, false
 	for _, a := range words {
 		if a.literal && parallelSeparator(a.val) {
 			break
@@ -663,6 +683,7 @@ func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string,
 			if split = p.split(a.val); hasRep(split) {
 				a, replaced = runtimeArg, true
 				unc = unc || uncomputed(split)
+				hidden = hidden || opaque(split)
 			}
 		}
 		cmd = append(cmd, a)
@@ -672,6 +693,9 @@ func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string,
 		// parallel reads whole commands from stdin.
 		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
 		return
+	}
+	if hidden {
+		c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
 	}
 	jobs, over := p.parallelJobs(words, unc)
 	if over {
