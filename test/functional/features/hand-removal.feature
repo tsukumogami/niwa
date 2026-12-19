@@ -135,6 +135,46 @@ Feature: niwa destroy refuses what niwa reap keeps
     And the error output has the noted check line in a kept-unit line
 
   @hand-removal
+  Scenario: destroy refuses an instance holding a hand-made skill under .codex/skills and reap keeps it with the same outside check
+    Given a clean niwa environment
+    And a local git server is set up
+    And a source repo "myapp" exists with a commit
+    And a config repo "myws" exists with body:
+      """
+      [workspace]
+      name = "myws"
+
+      [groups.tools]
+
+      [repos.myapp]
+      url = "{repo:myapp}"
+      group = "tools"
+      """
+    When I run niwa init from config repo "myws"
+    Then the exit code is 0
+    Given I set env "NIWA_TEST_REMOVAL_FILE_REMOTES" to "1"
+    And a fake claude for dispatch with session "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b5"
+    When I run "niwa dispatch codex-skill-work --detach" from the workspace root
+    Then the exit code is 0
+    And a dispatch instance was created with a well-formed instance file
+    When a file ".codex/skills/mine/SKILL.md" is written in the dispatch instance with content "mine"
+    And the dispatch instance's contents are recorded
+    And the dispatch session "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b5" is deleted from the Agent View
+    And I destroy the dispatch instance from the workspace root with ""
+    Then the exit code is 1
+    And the error output contains ".codex/skills/mine/SKILL.md"
+    And the error output contains "nothing was destroyed"
+    And the error output contains "outside check: "
+    And the error output does not contain "--force"
+    And the dispatch instance still exists
+    And the dispatch instance's contents are unchanged
+    When I note the "outside" check line of the error output
+    When I run niwa reap from the workspace root
+    Then the exit code is 0
+    And the dispatch instance still exists
+    And the error output has the noted check line in a kept-unit line
+
+  @hand-removal
   Scenario: destroy refuses an instance holding a skip-worktree edit and reap keeps it with the same repository check
     Given a clean niwa environment
     And a local git server is set up
