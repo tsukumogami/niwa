@@ -9,112 +9,251 @@ import (
 	"github.com/tsukumogami/niwa/internal/gate"
 )
 
-// TestGateHookHomeVariableReadsAsTilde pins that $HOME and ${HOME}, unquoted
-// or in double quotes, expand from the hook's HOME wherever a leading ~ does,
-// so each line gets the verdict and reason its ~ spelling gets.
-func TestGateHookHomeVariableReadsAsTilde(t *testing.T) {
+// TestGateHookHomeVariableWrites pins that a path on the line itself that is
+// written with $HOME (a redirect target, a writer's operand, a directory cd
+// or pushd goes to) is denied where it is a protected one.
+func TestGateHookHomeVariableWrites(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
-	for _, tc := range []struct{ line, verdict string }{
-		{"echo x > H/.claude/settings.json", gate.VerdictDeny},
-		{"echo x >> H/.claude/settings.json", gate.VerdictDeny},
-		{"cp x H/.claude/settings.json", gate.VerdictDeny},
-		{"tee H/.claude/settings.json < x", gate.VerdictDeny},
-		{"rm -rf H/.claude", gate.VerdictDeny},
-		{"cd H/.claude; echo x > settings.json", gate.VerdictDeny},
-		{"cd H/.claude && echo x > settings.json", gate.VerdictDeny},
-		{"cd H && echo x > .claude/settings.json", gate.VerdictDeny},
-		{"pushd H/.claude && echo x > settings.json", gate.VerdictDeny},
-		{"cd H/.claude && cd /tmp && cd - && echo x > settings.json", gate.VerdictDeny},
-		{"X=H/.claude; echo x > $X/settings.json", gate.VerdictDeny},
-		{"HOME=/tmp/elsewhere echo x > H/.claude/settings.json", gate.VerdictDeny},
-		{"echo x > H/notes.txt", gate.VerdictNone},
-		{"cat H/.claude/settings.json", gate.VerdictNone},
-		{"cd H/src && make > log", gate.VerdictNone},
-		{". H/.cargo/env && cargo build > log.txt", gate.VerdictNone},
+	for _, line := range []string{
+		"echo x > H/.claude/settings.json",
+		"echo x >> H/.claude/settings.json",
+		"echo x >& H/.claude/settings.json",
+		"> H/.claude/settings.json",
+		"{ echo x; } > H/.claude/settings.json",
+		"(echo x > H/.claude/settings.json)",
+		"if true; then echo x > H/.claude/settings.json; fi",
+		"true && echo x > H/.claude/settings.json",
+		"x=1 tee H/.claude/settings.json < x",
+		"D=.claude; echo x > H/$D/settings.json",
+		"cp x H/.claude/settings.json",
+		"cp -t H/.claude settings.json",
+		"mv x H/.claude/settings.json",
+		"ln -sf x H/.claude/settings.json",
+		"install x H/.claude/settings.json",
+		"tee H/.claude/settings.json < x",
+		"echo x | tee -a notes.txt H/.claude/settings.json",
+		"command tee H/.claude/settings.json < x",
+		"dd if=x of=H/.claude/settings.json",
+		"truncate -s 0 H/.claude/settings.json",
+		"chmod 644 H/.claude/settings.json",
+		"rm -rf H/.claude",
+		"rm -f H/.claude/{a,settings.json}",
+		"sed -i.bak s/a/b/ H/.claude/settings.json",
+		"perl -pi -e s/a/b/ H/.claude/settings.json",
+		"rsync -a x H/.claude/settings.json",
+		"find H/.claude -name settings.json -delete",
+		"cd H/.claude; echo x > settings.json",
+		"cd H/.claude && echo x > settings.json",
+		"cd H/.claude && cp x settings.json",
+		"cd H/ && cd .claude && echo x > settings.json",
+		"cd H/ && echo x > .claude/settings.json",
+		"pushd H/.claude && echo x > settings.json",
+		"(cd H/.claude && echo x > settings.json)",
+		"cd H/.claude && cd /tmp && cd - && echo x > settings.json",
 	} {
-		tilde := strings.ReplaceAll(tc.line, "H/", "~/")
-		tilde = strings.ReplaceAll(tilde, "cd H ", "cd ~ ")
-		want := bash(t, inst, showSessionA, tilde, "default")
-		wantVerdict(t, tilde, want, tc.verdict)
 		for _, spelling := range []string{`$HOME`, `${HOME}`, `"$HOME"`, `"${HOME}"`} {
-			c := strings.ReplaceAll(tc.line, "H/", spelling+"/")
-			c = strings.ReplaceAll(c, "cd H ", "cd "+spelling+" ")
-			got := bash(t, inst, showSessionA, c, "default")
-			wantVerdict(t, c, got, tc.verdict)
-			if got.Reason != want.Reason {
-				t.Errorf("%s: reason %q, want %q as for %s", c, got.Reason, want.Reason, tilde)
-			}
+			c := strings.ReplaceAll(line, "H/", spelling+"/")
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny)
 		}
 	}
-	// The whole path in double quotes.
-	for _, c := range []string{
-		`echo x > "$HOME/.claude/settings.json"`,
-		`cd "${HOME}/.claude" && echo x > settings.json`,
+	// The whole path in double quotes, with the reason its ~ form gets.
+	for c, tilde := range map[string]string{
+		`echo x > "$HOME/.claude/settings.json"`:         `echo x > ~/.claude/settings.json`,
+		`cp x "${HOME}/.claude/settings.json"`:           `cp x ~/.claude/settings.json`,
+		`cd "$HOME/.claude" && echo x > settings.json`:   `cd ~/.claude && echo x > settings.json`,
+		`cd "$HOME" && echo x > .claude/settings.json`:   `cd ~ && echo x > .claude/settings.json`,
+		`pushd "$HOME/.claude"; cp x ./settings.json`:    `pushd ~/.claude; cp x ./settings.json`,
+		`cp --target-directory="$HOME/.claude" settings`: `cp --target-directory=` + os.Getenv("HOME") + `/.claude settings`,
 	} {
-		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny)
-	}
-	trusted := `. "$HOME/.cargo/env" && cargo build > log.txt`
-	wantVerdict(t, trusted, bash(t, inst, showSessionA, trusted, "default"), gate.VerdictNone)
-	// The first source may set HOME, and a command before a source may have
-	// written its file: both keep no directory, as with ~.
-	for _, c := range []string{
-		`. "$HOME/.cargo/env" && . "$HOME/.nvm/nvm.sh" && make > log`,
-		`cp x "$HOME/.cargo/env" && . "$HOME/.cargo/env" && make > log`,
-		`. "$HOME/$X/env" && make > log`,
-	} {
-		if doc := bash(t, inst, showSessionA, c, "default"); !strings.Contains(doc.Reason, "sourced") {
-			t.Errorf("%s: verdict %q (reason %q), want the sourced reason", c, doc.Verdict, doc.Reason)
+		doc := bash(t, inst, showSessionA, c, "default")
+		wantVerdict(t, c, doc, gate.VerdictDeny, "gate-write")
+		if want := bash(t, inst, showSessionA, tilde, "default"); doc.Reason != want.Reason {
+			t.Errorf("%s: reason %q, want %q as for %s", c, doc.Reason, want.Reason, tilde)
 		}
 	}
-	// Single quotes and a backslash name no variable.
+	// A path nothing protects, a command that writes nothing there, and a $
+	// that names no plain variable.
 	for _, c := range []string{
-		`echo x > '$HOME/.claude/settings.json'`,
-		`echo x > \$HOME/.claude/settings.json`,
+		"echo x > $HOME/notes.txt",
+		"cp x \"$HOME/notes.txt\"",
+		"cat $HOME/.claude/settings.json",
+		"cp $HOME/.claude/settings.json /tmp/x",
+		"cd $HOME/src && make > log",
+		"cd $HOME/.claude; cd /tmp; echo x > settings.json",
+		"cd \"$HOME/.claude\"; cd \"$X\"; echo x > settings.json",
+		"echo x > ${HOME:-/x}/.claude/settings.json",
 	} {
-		if doc := bash(t, inst, showSessionA, c, "default"); strings.Contains(doc.Reason, "~") {
-			t.Errorf("%s: reason %q, want the $ read as text", c, doc.Reason)
-		}
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
 }
 
-// TestGateHookHomeVariableFollowsTheLinesHome pins that $HOME is the value
-// the line gave HOME once the line writes it, and that one the gate can't
-// know leaves a write target, write operand or cd target unresolved, as a ~
-// there is.
-func TestGateHookHomeVariableFollowsTheLinesHome(t *testing.T) {
+// TestGateHookHomeVariableInText pins that text a shell or another program
+// runs is read with $HOME left unknown: filling it in would lose the denials
+// an unknown word gets.
+func TestGateHookHomeVariableInText(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		`export "HOME=gh pr merge 1"; eval "$HOME"`,
+		`export 'HOME=gh pr merge 1'; eval $HOME`,
+		`command export "HOME=gh pr merge 1"; eval "$HOME"`,
+		`builtin export "HOME=gh pr merge 1"; eval "$HOME"`,
+		`declare "HOME=gh pr merge 1"; eval "$HOME"`,
+		`typeset "HOME=gh pr merge 1"; eval "$HOME"`,
+		`X="$HOME"; HOME="gh pr merge 1"; eval "$X"`,
+		`HOME="gh pr merge 1" eval "$HOME"`,
+		`eval "$HOME"`,
+		`bash -c "$HOME"`,
+		`sh -c "$HOME/x"`,
+		`echo "$HOME" | sh`,
+		`bash <<< "$HOME"`,
+		"bash -s <<EOF\n$HOME\nEOF",
+		`GIT_SSH_COMMAND="$HOME/x" git fetch`,
+		`EDITOR="$HOME/x" git commit`,
+		`trap "$HOME" EXIT`,
+		`docker exec c sh -c "$HOME"`,
+		`ssh h "$HOME"`,
+		`sudo sh -c "$HOME"`,
+		`env bash -c "$HOME"`,
+		`xargs sh -c "$HOME"`,
+	} {
+		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want a deny or the unresolved rule's verdict", c)
+		}
+	}
+	for _, c := range []string{
+		`trap 'rm -rf "$HOME/x"' EXIT`,
+		`trap 'rm -rf "$HOME/.claude"' EXIT`,
+		`eval 'echo x > "$HOME/.claude/settings.json"'`,
+		`bash -c 'echo x > "$HOME/.claude/settings.json"'`,
+		`f() { echo x > "$HOME/.claude/settings.json"; }; f`,
+		`ssh h 'rm -rf $HOME/.claude'`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}
+
+// TestGateHookHomeVariableAfterHomeChanges pins that once the line may have
+// changed HOME, $HOME is any other variable: a path with one is never
+// refused for it, and one set to literal text is that text.
+func TestGateHookHomeVariableAfterHomeChanges(t *testing.T) {
 	gateTestEnv(t)
 	_, inst := gateWorkspace(t, authority.Autonomous)
 	h := os.Getenv("HOME")
 	if h == "" {
 		t.Fatal("HOME is empty under gateTestEnv")
 	}
-	wantVerdict(t, "assigned", bash(t, inst, showSessionA, "HOME="+h+"/.claude; echo x > $HOME/settings.json", "default"), gate.VerdictDeny)
-	wantVerdict(t, "from itself", bash(t, inst, showSessionA, "HOME=$HOME/.claude; echo x > $HOME/settings.json", "default"), gate.VerdictDeny)
-	wantVerdict(t, "elsewhere", bash(t, inst, showSessionA, "HOME=/tmp/elsewhere; echo x > $HOME/.claude.txt", "default"), gate.VerdictNone)
-	for _, c := range []string{
-		"read HOME; echo x > $HOME/settings.json",
-		"read HOME; echo x > \"$HOME/settings.json\"",
-		"read HOME; cp x ${HOME}/settings.json",
-		"read HOME; cd $HOME; echo x > /tmp/out",
-		"HOME=$(pwd); echo x > $HOME/settings.json",
-		"for HOME in " + h + "/.claude; do echo x > $HOME/settings.json; done",
-		"unset HOME; echo x > $HOME/.claude/settings.json",
-		"eval 'HOME=" + h + "/.claude'; echo x > $HOME/settings.json",
-		"source f; echo x > $HOME/settings.json",
-		"f() { echo x > $HOME/settings.json; }; HOME=" + h + "/.claude f",
+	for _, set := range []string{
+		"read HOME;",
+		"read -r x HOME < f;",
+		"unset HOME;",
+		"HOME=$(pwd);",
+		"HOME=$(mktemp -d);",
+		"HOME=$HOME/.claude;",
+		"HOME=$X;",
+		"HOME+=/x;",
+		"export HOME=$(mktemp -d);",
+		"export HOME=$(mktemp -d) &&",
+		"export \"HOME=$(mktemp -d)\";",
+		"export \"HOME=/tmp/x\";",
+		"command export \"HOME=/tmp/x\";",
+		"builtin export \"HOME=/tmp/x\";",
+		"declare HOME=$X;",
+		"readonly HOME=$X;",
+		"printf -v HOME %s x;",
+		"getopts a HOME;",
+		"for HOME in " + h + " " + h + "/.claude; do :; done;",
+		": ${HOME:=/x};",
+		"eval 'HOME=/tmp/x';",
+		"eval HOME=/tmp/x;",
+		"f() { HOME=/tmp/x; }; f;",
+		"trap 'HOME=/tmp/x' DEBUG;",
+		"if true; then HOME=$X; fi;",
 	} {
-		doc := bash(t, inst, showSessionA, c, "default")
-		if doc.Verdict == gate.VerdictNone {
-			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
-			continue
-		}
-		if !strings.Contains(doc.Reason, "~ prefix or $HOME") {
-			t.Errorf("%s: reason %q, want one naming $HOME", c, doc.Reason)
+		for _, use := range []string{
+			`echo x > "$HOME/.claude/settings.json"`,
+			`cp x $HOME/.claude/settings.json`,
+			`cd "$HOME/.claude" && echo x > /tmp/out`,
+		} {
+			c := set + " " + use
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 		}
 	}
-	// Outside a write or a cd, an unknown HOME changes nothing.
-	for _, c := range []string{"read HOME; echo $HOME", "read HOME; ls \"$HOME\""} {
+	for _, c := range []string{
+		`export HOME=$(mktemp -d) && cd "$HOME" && git init`,
+		`export HOME=$(mktemp -d) && mkdir -p "$HOME/.config" && echo x > "$HOME/.config/a"`,
+		`source f; echo x > "$HOME/.claude/settings.json"`,
+		`HOME=/tmp/elsewhere echo x > "$HOME/.claude/settings.json"`,
+		`HOME=$X cp x "$HOME/.claude/settings.json"`,
+		`HOME=/tmp/elsewhere; echo x > $HOME/.claude.txt`,
+		"read HOME; echo $HOME",
+	} {
 		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 	}
+	// Literal text is read as any variable's is.
+	for _, c := range []string{
+		"HOME=" + h + "/.claude; echo x > $HOME/settings.json",
+		"HOME=" + h + "/.claude; cd $HOME; echo x > settings.json",
+		"HOME=/tmp/elsewhere; echo x > $HOME/.claude/settings.json",
+		"declare HOME=/tmp/elsewhere; cp x \"$HOME/.claude/settings.json\"",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
+	}
+}
+
+// TestGateHookTrustedSourceKeepsHome pins that a file the gate trusts to set
+// only the environment leaves HOME known after it, for ~ and $HOME alike,
+// and that any other sourced file doesn't.
+func TestGateHookTrustedSourceKeepsHome(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	spell := func(line string) []string {
+		return []string{line, strings.ReplaceAll(line, "~/", "$HOME/"), strings.ReplaceAll(line, "~/", `"$HOME"/`)}
+	}
+	for _, line := range []string{
+		". ~/.cargo/env && cd ~/dev/x && cargo test",
+		"source .venv/bin/activate && python x.py > ~/out.txt",
+		". ~/.cargo/env && cargo build > log.txt",
+		". ~/.cargo/env && . ~/.nvm/nvm.sh && make > log",
+		"cd sub && . ~/.cargo/env && make > log",
+	} {
+		for _, c := range spell(line) {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+		}
+	}
+	for _, c := range []string{
+		`. "$HOME/.cargo/env" && cd "$HOME/dev/x" && cargo test`,
+		`source .venv/bin/activate && python x.py > "$HOME/out.txt"`,
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+	for _, line := range []string{
+		". ~/.cargo/env && echo x > ~/.claude/settings.json",
+		"source .venv/bin/activate && cp x ~/.claude/settings.json",
+		". ~/.cargo/env && cd ~/.claude && echo x > settings.json",
+	} {
+		for _, c := range spell(line) {
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "gate-write")
+		}
+	}
+	// A file that isn't trusted, one the line may have written first, and a
+	// $HOME the line may have changed.
+	for _, c := range []string{
+		". ~/env && echo x > ~/out.txt",
+		`. "$HOME/env" && make > log`,
+		`cp x "$HOME/.cargo/env" && . "$HOME/.cargo/env" && make > log`,
+		`. "$HOME/$X/env" && make > log`,
+		`HOME=/tmp/h; . "$HOME/.cargo/env" && make > log`,
+		`HOME=/tmp/h . "$HOME/.cargo/env" && make > log`,
+		`sh -c '. "$HOME/.cargo/env"; make > log'`,
+		// cd "$HOME/x" ends the leading segment, as any variable does.
+		`cd "$HOME/x" && . venv/bin/activate && make > log`,
+	} {
+		if doc := bash(t, inst, showSessionA, c, "default"); doc.Verdict == gate.VerdictNone {
+			t.Errorf("%s: verdict none, want the unresolved rule's verdict", c)
+		}
+	}
+	c := `. ~/env && echo x > "$HOME/.claude/settings.json"`
+	wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
 }
