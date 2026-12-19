@@ -205,12 +205,17 @@ when, and one line for each dispatched session that has a wake record:
 its state (held, claimed, delivered, sent-unconfirmed, spent, or unknown
 when the record can't be read), the reason, the wait and since when.
 
-A held wake with reason switch-off is sent by the first pass after a
-person runs niwa wake on.
+A held line says what releases the hold: switch-off is sent by the first
+pass after a person runs niwa wake on; quiet-period gives the time the
+quiet period ends; stopped-on-purpose and wake-limit are released by a
+person's next turn in the session; and for unit-over the removal takes
+the unit.
 
 Then one line for each dispatched session whose last wake log line is
 unknown: a checks item of its wait niwa couldn't read, the reason word,
-the wait and since when.`,
+the wait and since when. And one line for each whose last wake log line
+is refused or deferred and newer than its wake record, or that has no
+record: the event, the reason word, the wait and when.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		home, err := observeHome()
@@ -256,8 +261,8 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 		if f.Since != "" {
 			line += " since " + f.Since
 		}
-		if f.State == wake.StateHeld && f.Reason == wakeReasonSwitchOff {
-			line += "; sent once niwa wake on is run"
+		if f.State == wake.StateHeld {
+			line += wakeReleaseText(home, c.SessionID, f.Reason)
 		}
 		fmt.Fprintln(out, line)
 	}
@@ -265,7 +270,7 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 	// niwa can't read: say which wait and why, so it doesn't wait unseen.
 	entries, err := wake.ReadLog(home)
 	if err != nil {
-		fmt.Fprintf(errOut, "niwa wake: the wake log can't be read, so no checks item's state is shown: %s\n", safeText(err.Error()))
+		fmt.Fprintf(errOut, "niwa wake: the wake log can't be read, so no checks item's state, refusal or deferral is shown: %s\n", safeText(err.Error()))
 		return nil
 	}
 	last := map[string]wake.Entry{}
@@ -276,12 +281,54 @@ func printWakeStatus(home string, out, errOut io.Writer) error {
 	}
 	for _, c := range cands {
 		e, ok := last[c.SessionID]
-		if !ok || e.Event != wake.EventUnknown || !wake.ValidWaitID(e.WaitID) {
+		if !ok || !wake.ValidWaitID(e.WaitID) {
 			continue
 		}
-		fmt.Fprintf(out, "%s: checks unknown (%s) for wait %s since %s\n", c.SessionID, safeText(e.Reason), e.WaitID, e.At.UTC().Format(time.RFC3339))
+		switch e.Event {
+		case wake.EventUnknown:
+			fmt.Fprintf(out, "%s: checks unknown (%s) for wait %s since %s\n", c.SessionID, safeText(e.Reason), e.WaitID, e.At.UTC().Format(time.RFC3339))
+		case wake.EventRefused, wake.EventDeferred:
+			// A refusal or deferral the record already shows past, because
+			// the record was written after it, is not news.
+			if newerThanRecord(home, c.SessionID, e.At) {
+				fmt.Fprintf(out, "%s: %s (%s) for wait %s at %s\n", c.SessionID, e.Event, safeText(e.Reason), e.WaitID, e.At.UTC().Format(time.RFC3339))
+			}
+		}
 	}
 	return nil
+}
+
+// wakeReleaseText is what releases a held wake, as the end of its status
+// line: empty for a reason no person's act releases.
+func wakeReleaseText(home, sessionID, reason string) string {
+	switch reason {
+	case wakeReasonSwitchOff:
+		return "; sent once niwa wake on is run"
+	case wakeReasonQuietPeriod:
+		if r, err := wake.ReadRecord(home, sessionID); err == nil && r.QuietUntil != nil {
+			return "; quiet until " + r.QuietUntil.UTC().Format(time.RFC3339) + ", 15 minutes after a person's last turn in it"
+		}
+		return "; quiet until 15 minutes after a person's last turn in it"
+	case wakeReasonStoppedOnPurpose:
+		return "; a person stopped it with niwa stop, and their next turn in the session releases it"
+	case wakeReasonWakeLimit:
+		return fmt.Sprintf("; woken %d times since a person last typed in it, and their next turn in the session releases it", wakeLimit)
+	case wakeReasonUnitOver:
+		return "; its unit is marked over, and the removal takes the unit"
+	}
+	return ""
+}
+
+// newerThanRecord reports whether at is after the time the session's wake
+// record says, or the session has no record. A record that can't be read
+// shows nothing past, so the line is shown.
+func newerThanRecord(home, sessionID string, at time.Time) bool {
+	r, err := wake.ReadRecord(home, sessionID)
+	if err != nil {
+		return true
+	}
+	since := r.Since()
+	return since == nil || at.After(*since)
 }
 
 // wakeOnPlace places the caller of niwa wake on, as observe arm does. A
