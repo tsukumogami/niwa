@@ -271,6 +271,8 @@ func runSessionCreate(cmd *cobra.Command, args []string) error {
 		printWorktreeContentFiles(cmd, written)
 	}
 
+	noticeWorktreeSwitch(cmd.ErrOrStderr(), worktreePath)
+
 	if err := validateLandingPath(worktreePath); err != nil {
 		return err
 	}
