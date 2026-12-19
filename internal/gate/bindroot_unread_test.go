@@ -29,10 +29,16 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		"printf 'niwa authority b%s' ind-root > /tmp/$X; sh /tmp/$X",
 		"printf 'niwa authority b%s' ind-root > f$X; bash f$X",
 		`printf 'niwa authority b%s' ind-root | tee "$F"; sh "$F"`,
-		// A variable command word with authority as its own word.
+		// A writer whose text isn't all literal, to a file a shell then runs.
+		`echo "niwa authority b$Y" > "$F"; sh "$F"`,
+		`printf "niwa authority b%s$Z" ind-root > "$F"; sh "$F"`,
+		"cat > \"$F\" <<EOF\nniwa authority b${Y}\nEOF\nsh \"$F\"",
+		"tee \"$F\" <<< \"niwa authority b$Y\"; sh \"$F\"",
+		// A variable command word with authority as its own word, and a
+		// later word that isn't literal or names the bind word.
 		"$(printf 'x') authority b$Y",
 		"${X} authority b$Y",
-		`"$NIWA" authority check`,
+		"$X authority bind-root",
 		"command $X authority b$Y",
 		"env $X authority b$Y",
 		"$X --instance gate authority b$Y",
@@ -61,6 +67,17 @@ func TestBindRootUnreadRunTimeText(t *testing.T) {
 		`$EDITOR internal/authority/check.go`,
 		`"$GO" vet ./internal/authority`,
 		`./bin/$X test authority`,
+		// authority as prose in a command that writes no text a shell
+		// could run, or in a writer whose output goes nowhere but the
+		// terminal.
+		`git commit -m "fix authority check"; "$GO" test ./...`,
+		`$GREP authority docs`,
+		`$EDITOR authority`,
+		`echo authority; sh "$SCRIPT"`,
+		`gh pr view 1 --json title | grep authority; sh "$SCRIPT"`,
+		// A quoted variable command word is one word, and a literal word
+		// after authority fixes the subcommand.
+		`"$NIWA" authority check`,
 	} {
 		if v := decideCmd(line, Floor(), notDispatched(false), "default"); v.Rule == RuleBindRoot {
 			t.Errorf("%s denied by %s", line, RuleBindRoot)
