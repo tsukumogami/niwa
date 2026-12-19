@@ -143,6 +143,19 @@ func TestRoleWritesSeveralSources(t *testing.T) {
 		"mv *.sh s1/lf H/",
 		"ln -s a.sh b.sh H/",
 		"mv s1/\u00e9 s2/e\u0301 H/",
+		// Names the file system may hold as one, though they fold apart.
+		"mv s1/\u017f s2/s H/",
+		"mv s1/\ufb01 s2/fi H/",
+		// A glob that can match a file named as an option.
+		"cp -* s1/ s2/ H/",
+		"cp [-]R s1/ s2/ H/",
+		"cp ?R s1/ s2/ H/",
+		"cp * s2/lf H/",
+		"cp s1/l* s2/l* * H/",
+		"cp {-R,s1/} s2/ H/",
+		"cp *.sh a.txt H/",
+		"cp * -- s1/l* s2/l* H/",
+		"install -m * s2/lf H/",
 	}, func(cmd string) {
 		wantVerdict(t, cmd, decideWrite(t, cmd, inst, env, b), VerdictDeny, wantOneWrite)
 	})
@@ -207,6 +220,10 @@ func TestRoleWritesOneCommandLifts(t *testing.T) {
 		"install -m 755 a.sh H/a.sh",
 		// Several that can't meet.
 		"cp *.sh H/",
+		"cp * H/",
+		"cp -- *.sh a.txt H/",
+		"cp scratch/*.sh a.txt H/",
+		"cp a*.sh b.sh H/",
 		"cp a.sh b.sh H/",
 		"cp -p a.sh 'b c.sh' H/",
 		"mv a.sh b.sh H/",
