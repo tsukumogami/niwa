@@ -740,6 +740,19 @@ niwa setting turns it off. To read another repo from such a session:
 - or read it from a session that isn't isolated in a worktree, such as one at
   the instance root.
 
+To work in another repo, leave the current worktree first, with `ExitWorktree`
+and the action `keep`; `remove` deletes the worktree. Then:
+
+- to edit files, call `EnterWorktree` with the name `<repo>/<slug>`. That makes
+  a worktree of its own, so there's no need to run `niwa worktree create`;
+- to use a worktree `niwa worktree create` has already made, run commands in it
+  with `env -C <path> <command>`, or start another session there.
+
+Don't count on `EnterWorktree` with the path of a niwa worktree, the one just
+left included. From a session launched at an instance root, as every dispatched
+worker is, Claude Code refuses it because that directory isn't a git
+repository (#508).
+
 ### Session-start context
 
 A session at an instance root starts with three facts about where it is,
@@ -956,9 +969,8 @@ files it wrote, and (with shell integration active) navigates your shell into
 the worktree.
 
 A Claude Code session that runs this from inside another worktree also gets a
-note on stderr: it can't work in the new worktree until it leaves the current
-one with `ExitWorktree` and calls `EnterWorktree` with the new path, which
-Claude Code may ask a person to approve. Stdout is the same either way. See
+note on stderr, for the case where the session is isolated in that worktree:
+how to leave it, and how to use the new one. Stdout is the same either way. See
 [Claude Code's own isolation checks](#claude-codes-own-isolation-checks).
 
 If content installation fails after the worktree is created, niwa reports the
