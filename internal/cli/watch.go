@@ -1899,8 +1899,9 @@ func stageReview(cmd *cobra.Command, root, cwd, token string, client *github.API
 
 	prompt := watch.BuildReviewPrompt(pr, watch.DefaultCloneRelDir, watch.DefaultContextRelDir, watch.DefaultDraftRelPath)
 
-	// The review's reap key, minted here and kept in its staged record: a
-	// review session has no session mapping to recompute it from.
+	// The review's reap key, minted here and kept in its staged record, which
+	// is its source: the watch mapping written after the launch copies it
+	// from the record, never mints its own.
 	reapKey, err := newDispatchID(dispatchRandReader)
 	if err != nil {
 		return fmt.Errorf("generating the review's reap key: %w", err)

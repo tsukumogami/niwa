@@ -366,9 +366,9 @@ func noPRCloneHoldsPRHead(ctx context.Context, ownerRepo string) error {
 }
 
 // theNotedReviewInstanceIsAged backdates the instance directory past the
-// dispatch backstop's TTL. A review instance has no session mapping, so reap
-// reaches it through the backstop, which spares an instance younger than the
-// TTL.
+// dispatch backstop's TTL. Once its staged record and watch mapping are gone,
+// reap reaches a review instance only through the backstop, which spares an
+// instance younger than the TTL.
 func theNotedReviewInstanceIsAged(ctx context.Context) error {
 	_, n, err := noted(ctx)
 	if err != nil {

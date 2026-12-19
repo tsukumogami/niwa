@@ -417,7 +417,8 @@ contradicts, or a transcript that is missing, isn't a
 regular file, isn't the caller's or can't be read `no-transcript`, and one whose last 8 MiB hold
 no message from the session `no-message`. The target refusals are the ones
 `niwa sessions <target>` gives, and `--last-message` without a target gives
-`usage`.
+`usage`. So does `--session-role` with a target, since it filters only the
+listing.
 
 ### niwa.mode/v1
 
@@ -776,6 +777,15 @@ state and counts. Add the counts up per distinct real path, not per row.
 | `workspaces` | One entry per workspace, roots that resolve to the same real path merged |
 | `sessions` | One row per session record, ordered by workspace root and then session id, then one row per review `niwa watch` staged, ordered by handle |
 
+`--session-role pr-reviewer` keeps only the rows whose `session_role` is
+`pr-reviewer`, the reviews, and `--session-role none` keeps only the others.
+The flag can be given more than once, and then keeps the rows of every role
+it names, each row once. `workspaces` is the same with or without it. Any
+other word, an empty one, or the flag with a target is a usage error, exit 2:
+no rows are printed, and under `--json` the refusal's reason is `usage`. The
+text listing and `--json` give the same rows. A workspace where no review was
+ever staged lists no row under `--session-role pr-reviewer` and exits 0.
+
 Each `workspaces` entry:
 
 | Field | Value |
@@ -872,13 +882,18 @@ from its `session_name`; a row whose name hasn't changed, or that has no
 
 `dispatch_role` is the role `niwa dispatch --dispatch-role` was given, read
 from the session record dispatch wrote: `director`, `manager` or `worker`.
-`none` means the session was dispatched without the flag, niwa didn't
-dispatch it (a `niwa watch` review or a session the SessionStart hook gave an
-instance), its session record was written before niwa recorded roles, or the
-record holds a value that isn't one of the three. The role is never guessed
-from the session's name, its `current_name` or the sessions it dispatched,
-and nothing changes it after launch: a rename leaves it as it is, and `niwa
-resume` keeps the one in the launch record. The text listing doesn't show it.
+`none` means the session was dispatched without the flag, the SessionStart
+hook gave it an instance rather than `niwa dispatch`, its session record was
+written before niwa recorded roles, or the record holds a value that isn't
+one of the three. A review row's `dispatch_role` is `none` too; its
+`session_role` is what says it's a review. The role is never guessed from
+the session's name, its `current_name` or the sessions it dispatched, and
+nothing changes it after launch: a rename leaves it as it is, and `niwa
+resume` keeps the one in the launch record.
+
+The text listing has a ROLE column after SESSION. It reads `pr-reviewer` on a
+review row and the row's `dispatch_role` on every other row, with a dash for
+`none`.
 
 ### niwa.workspace.check/v1
 

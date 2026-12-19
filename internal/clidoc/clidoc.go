@@ -162,6 +162,15 @@ func SessionRoles() []string {
 	return []string{SessionRolePRReviewer, SessionRoleNone}
 }
 
+// StalePassagesAboutReviews are two passages written before reviews were
+// listed, which read as if a review were a session record niwa didn't
+// dispatch. The page test checks the guide for them and a test in
+// internal/cli checks the niwa sessions help, so neither comes back.
+var StalePassagesAboutReviews = []string{
+	"niwa didn't dispatch it (a `niwa watch` review",
+	"niwa watch reviews among them, show a dash",
+}
+
 // The words a review row's need takes, and the reasons an unavailable need
 // gives.
 const (
@@ -174,13 +183,6 @@ const (
 	// reason this niwa doesn't know, so the row says the reason is unknown
 	// rather than print the record's word or none.
 	ReviewNeedReasonUnknown = "unknown"
-)
-
-// The words a review row's state takes.
-const (
-	ReviewStateFresh  = "fresh"
-	ReviewStateStale  = "stale"
-	ReviewStateHalted = "halted"
 )
 
 // Review is the review object of a niwa.session.list/v1 row whose
