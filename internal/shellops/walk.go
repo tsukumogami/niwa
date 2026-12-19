@@ -25,16 +25,16 @@ const (
 type classifier struct {
 	opts Options
 	zsh  bool // the walk is in zsh's grammar
-	// probing: the walk is matchWritten's probe, where a shell's -c text
-	// sees its positional parameters bound to the words after it.
+	// probing: the walk is a probe (probeWrites), where a shell's -c text
+	// sees its positional parameters bound to the words after it, and a
+	// positional parameter nothing binds, or a variable read fills, stands
+	// for the matched file.
 	probing bool
-	// opaqueWrite: a redirect or a write-capable command was given a target
-	// known only at run time. A probe (probeWrites) reads it: the target may
-	// be the matched file.
-	opaqueWrite bool
-	ops         []Operation
-	opSeen      map[string]bool
-	cmds        []Command
+	// probeRead are the names read filled in a probe.
+	probeRead map[string]bool
+	ops       []Operation
+	opSeen    map[string]bool
+	cmds      []Command
 	// captured counts the pipes' left sides, substitutions, compound
 	// commands with an output redirect and lists after a bare exec with
 	// one, that the walk is inside: a command's output there is read by the
@@ -837,8 +837,6 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
-				} else if !info.literal {
-					c.opaqueWrite = true
 				}
 			}
 			if r.Op == syntax.RdrInOut && stdinFd {
@@ -864,8 +862,6 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 				v, info := c.wordValue(r.Word, sc)
 				if info.literal && v != "" && v != "-" && !isDigits(v) {
 					c.addContentWrite(v, sc, pickVia(via, info.via))
-				} else if !info.literal {
-					c.opaqueWrite = true
 				}
 			}
 		case syntax.Hdoc, syntax.DashHdoc:
@@ -1049,8 +1045,8 @@ func (c *classifier) walkStmt(s *syntax.Stmt, sc *scope, depth int, via string, 
 // forItemWrites records the items of a for loop whose body writes the
 // loop variable's value: for f in .niwa/*; do rm "$f"; done writes what the
 // glob matches. The body is probed with the variable standing for a matched
-// file. A loop with no in iterates the positional parameters, known when a
-// shell's -c text binds them (bindPositional). A literal item is a write
+// file. A loop with no in iterates the positional parameters, each one a
+// shell's -c text binds (bindPositional). A literal item is a write
 // target, and a glob item is one for the gate to expand.
 func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, via string) {
 	wi, ok := cmd.Loop.(*syntax.WordIter)
@@ -1060,8 +1056,16 @@ func (c *classifier) forItemWrites(cmd *syntax.ForClause, sc *scope, depth int, 
 	var items []arg
 	if wi.InPos.IsValid() {
 		items = c.evalArgs(wi.Items, sc)
-	} else if v, ok := sc.lookup("@"); ok {
-		items = []arg{{val: v, literal: true}}
+	} else {
+		// $1 to $9 as bound, and $@ when it holds the match.
+		for k := 1; k <= 9; k++ {
+			if v, ok := sc.lookup(strconv.Itoa(k)); ok {
+				items = append(items, arg{val: v, literal: true})
+			}
+		}
+		if v, ok := sc.lookup("@"); ok && strings.Contains(v, findMatch) {
+			items = append(items, arg{val: v, literal: true})
+		}
 	}
 	if len(items) == 0 {
 		return
@@ -2521,12 +2525,43 @@ func (c *classifier) dblValue(parts []syntax.WordPart, sc *scope) (string, wordI
 // distribute the value, so it doesn't stand for one word: they are
 // non-literal (zshPrefixed), like any other expansion with an operator.
 func (c *classifier) paramValue(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if c.probing {
+		if v, ok := c.probeParam(p, sc); ok {
+			return v, true
+		}
+	}
 	if p.Param == nil || p.Excl || p.Length || p.Width || p.IsSet || p.Flags != nil ||
 		p.Index != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || p.Exp != nil || len(p.Modifiers) > 0 ||
 		zshPrefixed(p) {
 		return "", false
 	}
 	return sc.lookup(p.Param.Value)
+}
+
+// probeParam is what a parameter stands for in a probe (probeWrites): a
+// positional parameter nothing binds ($2 under find -exec ... {} +, $1
+// after shift) or a variable read filled is the matched file, and so is
+// any expansion of one, or of a variable holding the match, that still
+// names a file (${1%.x}, ${f#./}). A length, a set test or a list of names
+// is no file.
+func (c *classifier) probeParam(p *syntax.ParamExp, sc *scope) (string, bool) {
+	if p.Param == nil || p.Excl || p.Length || p.IsSet || p.Names != 0 {
+		return "", false
+	}
+	name := p.Param.Value
+	v, ok := sc.lookup(name)
+	switch {
+	case c.probeRead[name], !ok && positionalName(name):
+		return findMatch, true
+	case ok && strings.Contains(v, findMatch):
+		return v, true
+	}
+	return "", false
+}
+
+// positionalName reports $1, $2, ..., $@ and $*.
+func positionalName(name string) bool {
+	return name == "@" || name == "*" || name != "0" && name != "" && isDigits(name)
 }
 
 // zshPrefixed reports zsh's ${=a}, ${~a} and ${^a} prefixes, a nested

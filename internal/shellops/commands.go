@@ -483,6 +483,12 @@ func (c *classifier) nameSinks(argv []arg, sc *scope, via string, in *stdin) {
 			if base != "unset" {
 				c.slotAssign(name, sc, via)
 			}
+			if c.probing && base == "read" {
+				// In a probe the line read is the matched file's name
+				// (find | while read f). read isn't allowlisted, so the
+				// scope's values break after it: the name is kept here.
+				c.probeRead[name] = true
+			}
 			c.noteFacts(name, shared())
 			if base == "integer" || base == "float" {
 				c.intNames[name] = true
@@ -2208,8 +2214,9 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		// (find .niwa $X): the literal paths count as written then. So
 		// does one among the paths after a literal one, where find reads
 		// a word starting with - as the expression's start. With a write,
-		// a search path known only at run time, or -files0-from, which
-		// reads the paths from a file, leaves the target unknown.
+		// a search path known only at run time isn't a target, as rm "$f"'s
+		// operand isn't, and -files0-from, which reads the paths from a
+		// file, is unresolved.
 		writes := false
 		paths := findPaths(rest)
 		expr := len(rest)
@@ -2249,12 +2256,8 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 				if v == "-fprint" || v == "-fprint0" || v == "-fprintf" || v == "-fls" {
 					// These write the file they name, -fprintf with content
 					// of the caller's choosing.
-					if f := i - findValues(v) + 1; f < len(rest) {
-						if rest[f].literal {
-							c.addContentWrite(rest[f].val, sc, via)
-						} else {
-							c.opaqueWrite = true
-						}
+					if f := i - findValues(v) + 1; f < len(rest) && rest[f].literal {
+						c.addContentWrite(rest[f].val, sc, via)
 					}
 				}
 			case v == "-delete":
@@ -2302,16 +2305,11 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 		if !writes {
 			return
 		}
+		// A search path known only at run time is left out, as rm "$f"
+		// leaves its operand.
 		c.addLiteralWrites(paths, sc, via)
-		unknown := files0
-		for _, p := range paths {
-			if !p.literal {
-				unknown = true
-			}
-		}
-		if unknown {
-			c.opaqueWrite = true
-			c.unresolved(ReasonNonLiteralWord, c.catalog(), argvW, sc, via)
+		if files0 {
+			c.unresolved(ReasonFindPathsFromFile, c.catalog(), argvW, sc, via)
 		}
 	case "fd", "fdfind":
 		for i := 0; i < len(rest); i++ {
@@ -2942,21 +2940,19 @@ func (c *classifier) matchWritten(cmd []arg, sc *scope, depth int, via string) b
 
 // probeWrites walks something in a probe whose operations are dropped, and
 // reports whether it writes the matched file: a write target holding
-// findMatch, or a target known only at run time (a positional parameter
-// the probe can't follow, a name read from standard input), which may be
-// it.
+// findMatch. In a probe a positional parameter nothing binds, a variable
+// read fills, and an expansion of either or of a variable holding the
+// match stand for it (probeParam). Any other target known only at run time
+// (> "$OUT") isn't the match.
 func (c *classifier) probeWrites(walk func(sub *classifier)) bool {
 	if c.tripped {
 		return false
 	}
 	sub := run(c.opts, c, func(sub *classifier) {
-		sub.probing = true
+		sub.probing, sub.probeRead = true, map[string]bool{}
 		walk(sub)
 	})
 	c.absorb(sub)
-	if sub.opaqueWrite {
-		return true
-	}
 	for _, w := range sub.writes {
 		if strings.Contains(w.Path, findMatch) {
 			return true
@@ -3820,20 +3816,16 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		}
 		operands = append(operands, a)
 	}
-	// write records one written operand; one known only at run time is
-	// opaque (see opaqueWrite).
+	// write records one written operand; one known only at run time isn't
+	// a target.
 	write := func(o arg, content bool) {
 		switch {
 		case !o.literal:
-			c.opaqueWrite = true
 		case content:
 			c.addContentWrite(o.val, sc, via)
 		default:
 			c.addWrite(o.val, sc, via)
 		}
-	}
-	if targetSet && !targetLit {
-		c.opaqueWrite = true
 	}
 	switch base {
 	case "tee":
@@ -3864,8 +3856,6 @@ func (c *classifier) writer(base string, rest []arg, sc *scope, via string) {
 		for _, o := range operands {
 			if v, ok := strings.CutPrefix(o.val, "of="); ok {
 				write(arg{val: v, literal: o.literal}, true)
-			} else if !o.literal {
-				c.opaqueWrite = true
 			}
 		}
 	}
@@ -3995,8 +3985,6 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 			} else if i+1 < len(rest) {
 				if rest[i+1].literal {
 					c.addContentWrite(rest[i+1].val, sc, via)
-				} else {
-					c.opaqueWrite = true
 				}
 				i++
 			}
@@ -4005,13 +3993,11 @@ func (c *classifier) gofmt(rest []arg, sc *scope, via string) {
 	if !write && !maybe {
 		return
 	}
+	// An operand known only at run time isn't a target, as for rm "$f" (see
+	// writer).
 	for _, o := range rest[min(i, len(rest)):] {
-		switch {
-		case o.literal:
+		if o.literal {
 			c.addWrite(o.val, sc, via)
-		case write:
-			// As for rm "$f" (see writer).
-			c.opaqueWrite = true
 		}
 	}
 }
