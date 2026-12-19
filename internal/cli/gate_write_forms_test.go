@@ -1,0 +1,109 @@
+package cli
+
+import (
+	"testing"
+
+	"github.com/tsukumogami/niwa/internal/authority"
+	"github.com/tsukumogami/niwa/internal/gate"
+)
+
+// gateWriteFormsDenied write, or may write, a protected path at the
+// instance root (.niwa/authority.json, .niwa/workspace.toml or the .niwa
+// tree), each by a form the gate must read as a write or as unresolved.
+var gateWriteFormsDenied = []string{
+	// rsync's remote-shell slot, attached or clustered.
+	"rsync -e'rm .niwa/authority.json' a b:c",
+	`rsync -e"rm .niwa/authority.json" a b:c`,
+	"rsync -ae 'rm .niwa/authority.json' a b:c",
+	"rsync -avze 'rm .niwa/authority.json' a b:c",
+	// Writers that weren't counted.
+	"touch .niwa/authority.json",
+	"touch -c .niwa/authority.json",
+	"shred .niwa/authority.json",
+	"shred -u .niwa/authority.json",
+	"find .niwa -name '*.json' -exec touch {} +",
+	"find .niwa -name '*.json' -exec shred -u {} +",
+	"git rm .niwa/authority.json",
+	"git rm --cached -- .niwa/authority.json",
+	"gofmt -w .niwa/x.go",
+	"gofmt -l -w .niwa",
+	// find feeding xargs or parallel through a filter stage.
+	"find .niwa | sort | xargs rm",
+	"find .niwa | grep json | xargs rm",
+	"find .niwa | tee list | xargs rm",
+	"find .niwa -name '*.json' | sort -u | head -5 | xargs rm -f",
+	"find .niwa | parallel rm",
+	"find .niwa -print0 | sort -z | xargs -0 rm",
+	// A for loop in sh -c, over the positional parameters or a list.
+	`find .niwa -exec sh -c 'for f; do rm "$f"; done' sh {} +`,
+	`find .niwa -exec sh -c 'for f in "$@"; do rm "$f"; done' sh {} +`,
+	`for f in .niwa/authority.json; do rm "$f"; done`,
+	`for f in .niwa/*.json; do rm "$f"; done`,
+	`sh -c 'for f; do rm "$f"; done' sh .niwa/authority.json`,
+	// Positional parameters the probe can't follow.
+	`find .niwa -exec sh -c 'shift; rm "$1"' sh x {} +`,
+	`find .niwa -exec sh -c 'rm "${1%.x}"' sh {} \;`,
+	`find .niwa -exec sh -c 'while read f; do rm "$f"; done' \;`,
+	`find .niwa | while read f; do rm "$f"; done`,
+	`find .niwa -exec $X {} +`,
+	// A search path or expression word known only at run time.
+	`find "$D" -delete`,
+	"find $D -delete",
+	"find .niwa $X",
+	"find .niwa -name x $X",
+	"find . -files0-from list -delete",
+	"find -files0-from list -delete",
+	// gfind is find.
+	"gfind .niwa -delete",
+	"gfind .niwa -name '*.json' -exec rm {} +",
+	"gfind .niwa | xargs rm",
+}
+
+// gateWriteFormsAllowed are the ordinary forms of the same commands, which
+// must keep getting no verdict.
+var gateWriteFormsAllowed = []string{
+	"rsync -av src/ dst/",
+	"rsync -e ssh -av src/ host:dst/",
+	"rsync -e 'ssh -p 2222' src/ host:dst/",
+	"rsync -ae ssh src/ host:dst/",
+	"touch notes.txt",
+	"touch -c build/stamp",
+	"shred -u secret.tmp",
+	"git rm notes.txt",
+	"git rm --cached build/out",
+	"gofmt -w main.go",
+	"gofmt -l .",
+	"gofmt -l .niwa",
+	"find . -name '*.go' | xargs grep -n TODO",
+	"find . -name '*.go' | sort | xargs wc -l",
+	"find build -name '*.o' | xargs rm -f",
+	"find build | sort | xargs rm -f",
+	"find . -name '*.go' | grep -v _test | xargs gofmt -l",
+	"find .niwa | sort",
+	"find .niwa -name '*.json' | xargs cat",
+	"find .niwa | grep json | xargs ls -l",
+	`for f in *.go; do echo "$f"; done`,
+	`for f in build/*.o; do rm "$f"; done`,
+	`find build -exec sh -c 'for f; do rm "$f"; done' sh {} +`,
+	`find . -name '*.go' -exec sh -c 'for f; do echo "$f"; done' sh {} +`,
+	`find . | while read f; do echo "$f"; done`,
+	"find . -name x",
+	"find .niwa -name '*.json' -print",
+	"find . -files0-from list -print",
+	"gfind . -name '*.go'",
+	"gfind build -delete",
+}
+
+// TestGateHookWriteForms pins that the forms found reviewing the find
+// write recogniser are denied at the instance root, and that their common
+// harmless forms are not.
+func TestGateHookWriteForms(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range gateWriteFormsDenied {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny)
+	}
+	for _, c := range gateWriteFormsAllowed {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictNone)
+	}
+}
