@@ -125,7 +125,7 @@ a stall past 1.5 s, or an internal error) it prints verdict deny with
 that stopped the policy loading. While the policy can't load, niwa version
 and niwa gate explain still get none, so a blocked session can read why, and
 so do a fixed set of exact read-only git, gh and niwa forms unless the
-machine config sets [global] gate_policy_failure = "closed".
+machine config sets [global] on_gate_policy_failure = "closed".
 
 Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
@@ -562,7 +562,7 @@ type gateContext struct {
 
 	policy    gate.Policy
 	policyErr error
-	// failureMode is [global] gate_policy_failure as it applies while
+	// failureMode is [global] on_gate_policy_failure as it applies while
 	// the policy can't load: gate.PolicyFailureReads or Closed.
 	failureMode    string
 	auth           *loadedAuthorityPolicy
@@ -593,11 +593,12 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.auth = &loadedAuthorityPolicy{err: err}
 		g.defaultHarness = env
 		// The machine config is read on its own here, since the setting
-		// for this case lives there; one that can't load either leaves
-		// the default.
-		g.failureMode = gate.PolicyFailureReads
+		// for this case lives there. A missing file gives the default; one
+		// that exists and can't be read or parsed closes the reads, since
+		// it may hold "closed".
+		g.failureMode = gate.PolicyFailureClosed
 		if global, gerr := config.LoadGlobalConfig(); gerr == nil && global != nil {
-			g.failureMode = gate.PolicyFailureMode(global.Global.GatePolicyFailure)
+			g.failureMode = gate.PolicyFailureMode(global.Global.OnGatePolicyFailure)
 		}
 	} else {
 		if g.root == "" {
@@ -606,7 +607,7 @@ func newGateContext(dir, sessionID string) *gateContext {
 		g.policy, _, g.policyErr = config.GatePolicy(layers.cfg, layers.overlay, layers.global)
 		g.failureMode = gate.PolicyFailureReads
 		if layers.global != nil {
-			g.failureMode = gate.PolicyFailureMode(layers.global.Global.GatePolicyFailure)
+			g.failureMode = gate.PolicyFailureMode(layers.global.Global.OnGatePolicyFailure)
 		}
 		ap, warnings, aerr := config.AuthorityPolicy(layers.cfg, layers.overlay, layers.global)
 		g.auth = &loadedAuthorityPolicy{policy: ap, warnings: warnings, err: aerr}

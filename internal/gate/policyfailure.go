@@ -6,7 +6,7 @@ import (
 	"github.com/tsukumogami/niwa/internal/shellops"
 )
 
-// The values of [global] gate_policy_failure, the machine setting for what
+// The values of [global] on_gate_policy_failure, the machine setting for what
 // a policy that can't load leaves a session. PolicyFailureReads, the
 // default, lets the exact read-only forms PolicyFailureRead names through;
 // PolicyFailureClosed fails every command that could be gated, as the gate
@@ -17,7 +17,7 @@ const (
 )
 
 // MachinePolicyFailureKey names the setting the way messages print it.
-const MachinePolicyFailureKey = "[global] gate_policy_failure"
+const MachinePolicyFailureKey = "[global] on_gate_policy_failure"
 
 // policyFailureMode reads the setting's raw value: absent is reads, and
 // ok is false for any value other than the two, which reads as closed.
@@ -52,7 +52,9 @@ type policyFailureReadable struct {
 // The forms a session keeps while the policy can't load. Each is read-only
 // as written: no flag here writes a file, runs a program or opens a
 // browser. Program options before the subcommand (git -c, -C, --exec-path,
-// -p, gh -R before the subcommand) aren't accepted at all.
+// -p, gh -R before the subcommand) aren't accepted, except git's
+// --no-pager. git -C stays out: it points git at another repository,
+// whose config can name programs git runs (core.fsmonitor, diff.external).
 var policyFailureReadables = map[string][]policyFailureReadable{
 	"git": {
 		{words: []string{"log"},
@@ -109,11 +111,17 @@ var ghReadValued = []string{"--repo", "-R", "--json", "--jq", "-q", "--template"
 // assignment, wrapper, or word known only at run time. Requiring the first
 // command keeps an earlier statement on the line from changing which
 // program the word names (PATH=...; git log). A niwa form also matches
-// niwaBin, the path NIWA_BIN names. The caller still checks the line's
-// write targets.
+// niwaBin, the path NIWA_BIN names. The one write target allowed is the
+// literal path /dev/null (git log 2>/dev/null): writing it changes no file.
+// The caller still checks the line's write targets.
 func PolicyFailureRead(res shellops.Result, niwaBin string) bool {
-	if len(res.Operations) > 0 || len(res.Refs) > 0 || len(res.Writes) > 0 {
+	if len(res.Operations) > 0 || len(res.Refs) > 0 {
 		return false
+	}
+	for _, w := range res.Writes {
+		if w.Path != "/dev/null" {
+			return false
+		}
 	}
 	for _, c := range res.Commands {
 		if !CouldBeGated(shellops.Result{Commands: []shellops.Command{c}}, "Bash") {
@@ -140,12 +148,17 @@ func policyFailureReadCommand(c shellops.Command, niwaBin string) bool {
 			return false
 		}
 	}
-	prog := c.Argv[0]
+	prog, args := c.Argv[0], c.Argv[1:]
 	if niwaBin != "" && prog == niwaBin {
 		prog = "niwa"
 	}
+	// git's --no-pager (or -P) is the one program option a form may carry:
+	// it only stops git starting a pager. One is accepted, first.
+	if prog == "git" && (args[0] == "--no-pager" || args[0] == "-P") {
+		args = args[1:]
+	}
 	for _, f := range policyFailureReadables[prog] {
-		if f.matches(c.Argv[1:]) {
+		if f.matches(args) {
 			return true
 		}
 	}
