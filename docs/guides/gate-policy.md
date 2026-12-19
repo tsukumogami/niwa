@@ -755,7 +755,9 @@ is a plain command word. A merge found through an assignment, shell text, an
 exec slot or a non-literal directory isn't lifted. It never changes a close,
 a release, a command rule or any other operation, and it never applies to a
 dispatched session. It's a machine key on purpose: it widens, so neither a
-workspace nor an overlay can set it. Any other `gate_` key under `[global]`
+workspace nor an overlay can set it. The one other machine gate key is
+`gate_policy_failure` (see [While the policy can't
+load](#while-the-policy-cant-load)); any other `gate_` key under `[global]`
 is invalid.
 
 ### The ask rule
@@ -970,15 +972,15 @@ verdict.
 
 ### While the policy can't load
 
-A dispatched session sees every call that could be gated denied, `git
-status`, `gh issue list`, `find` and `python3` among them, until the policy
-loads again. The gate can't tell those apart from gated calls without the
-policy: a `[gate.commands]` rule can gate any command, `git` and `gh` carry
-recognised operations under most subcommands, and an interpreter or `find
--exec` can run anything. So it doesn't guess which ones the broken table
-meant to leave alone.
+A dispatched session sees every call that could be gated denied until the
+policy loads again, apart from a fixed set of reads. Without the policy the
+gate can't tell most calls apart: a `[gate.commands]` rule can gate any
+command, `git` and `gh` carry recognised operations under most subcommands,
+and an interpreter or `find -exec` can run anything. So it doesn't guess
+which ones the broken table meant to leave alone, and the reads it does let
+through are written into niwa, not read from the config.
 
-Two commands get through anyway, so a blocked session can read why:
+Two commands always get through, so a blocked session can read why:
 `niwa version` and `niwa gate explain ...`. Each must be the line's first
 command, with nothing run before it, no assignment prefix, every word
 literal, and the command word either the bare `niwa` or the `NIWA_BIN` the
@@ -986,6 +988,66 @@ gate itself runs as. Filters after it that couldn't be gated themselves are
 fine (`| jq .results`, `2>&1 | head`); a line that writes a file, or that
 runs anything gateable before or after, still fails. `explain` reports the
 same failure with its `cause` on each result.
+
+With the machine setting at its default, these read-only forms get through
+as well:
+
+| Program | Forms |
+|---|---|
+| `git` | `log`, `show`, `diff`, `status`, `rev-parse`, `ls-files`, `describe`, `merge-base`, `rev-list`, `branch --show-current` |
+| `gh` | `pr view`, `pr list`, `pr checks`, `pr diff`, `pr status`, `issue view`, `issue list`, `run view`, `run list`, `repo view` |
+| `niwa` | `authority check`, `authority show` |
+
+Each form takes only the flags niwa lists for it: output and selection flags
+such as `--oneline`, `-n 5`, `--format=...`, `--stat`, `--json`, `--jq`,
+`--template`, `--repo`, `--state` and `--log-failed`. A value given as the
+next word must not start with `-`. Operands (revisions, paths, numbers) are
+free, and so is anything after a lone `--`. The same rules as the two
+diagnostics hold: the form must be the line's first command, the program word
+the bare `git`, `gh` or `niwa` (or `NIWA_BIN`), with no assignment prefix, no
+wrapper, every word literal and no write target. Later commands on the line
+must be ones that couldn't be gated (`| head`, `| jq`).
+
+So these still fail while the policy can't load:
+
+- any other subcommand: `git push`, `git commit`, `git config`, `gh pr merge`,
+  `gh api`, `gh alias`, `niwa list`, `niwa apply`;
+- a program option before the subcommand: `git -c core.pager=x log`,
+  `git -C dir log`, `git --exec-path=... log`, `git -p log`;
+- a flag the form doesn't list, which covers every flag that writes a file,
+  runs a program or opens a browser: `git diff --output=...`, `git log
+  --output=...`, `--ext-diff`, `--textconv`, `--no-index`, `gh ... --web`,
+  `gh pr checks --watch`;
+- an assignment prefix (`GIT_DIR=x git log`, `GH_HOST=x gh pr view 1`), a
+  wrapper (`env`, `command`, `xargs`), a path as the program word
+  (`/usr/bin/git`), a shell or interpreter (`sh -c 'git log'`, `python3`);
+- a read after anything else on the line (`ls; git log`, `PATH=/tmp; git
+  log`), since an earlier statement could change which program the word
+  names;
+- any write target, a redirect included (`git log > file`), so the gate's own
+  files, `workspace.toml` and the machine config stay closed;
+- every edit tool call to a protected path and every `mcp__` call.
+
+`[global] gate_policy_failure` in the machine config sets this:
+
+```toml
+# ~/.config/niwa/config.toml
+[global]
+gate_policy_failure = "closed"
+```
+
+`"reads"`, the default, lets the forms above through. `"closed"` fails every
+call that could be gated, as niwa did before the setting existed; the two
+diagnostics still get through. Any other value is invalid: it fails the
+policy itself, naming the key, and the reads stay closed. It's a machine key
+because the workspace config is the thing that failed to load. When the
+machine config can't load either, the default applies. A niwa older than the
+setting reads it as an unknown `gate_` key and fails every policy on the
+host, so set it only once every niwa the host runs knows it.
+
+A policy failure's reason names the fix: `the gate failed (policy); the
+workspace config didn't load (see cause), ...`, followed by `niwa apply` and
+`niwa gate explain '<command>'`.
 
 To recover, read the cause from the denial or from `~/.niwa/gate.log` (every
 policy line carries it), fix the config it names, and run `niwa apply` from

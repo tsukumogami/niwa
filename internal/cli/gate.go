@@ -123,7 +123,9 @@ load for a call that could be gated, a binding the call needed that failed,
 a stall past 1.5 s, or an internal error) it prints verdict deny with
 "failure" set, for every session. A policy failure carries "cause", the error
 that stopped the policy loading. While the policy can't load, niwa version
-and niwa gate explain still get none, so a blocked session can read why.
+and niwa gate explain still get none, so a blocked session can read why, and
+so do a fixed set of exact read-only git, gh and niwa forms unless the
+machine config sets [global] gate_policy_failure = "closed".
 
 Ask and deny verdicts are appended to ~/.niwa/gate.log.
 
