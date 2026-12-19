@@ -113,6 +113,41 @@ func TestGateParallelOpaqueForms(t *testing.T) {
 	}
 }
 
+// TestGateParallelOpaqueColumnForms: a jq string is as opaque beside the
+// column options as under --plus, with a column's name inside it or not.
+func TestGateParallelOpaqueColumnForms(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, q := range []string{"", "-q "} {
+		for _, opt := range []string{"--header :", "-C ,", "--csv"} {
+			for _, in := range []string{"", " :::: list.csv", " ::: a"} {
+				c := "parallel " + q + opt + " cp x '.niwa/{%jq:{a}%}'" + in
+				wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictDeny, "unresolved")
+			}
+		}
+	}
+}
+
+// TestGateParallelJobNumber: the first job's number and slot are 1, so a
+// target built from one is a path the gate can read.
+func TestGateParallelJobNumber(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, q := range []string{"", "-q "} {
+		for _, rep := range []string{"{#}", "{%}"} {
+			wantGateWrite(t, inst,
+				"parallel "+q+"cp x .niwa/"+rep+" ::: a",
+				"parallel "+q+"cp x .niwa/"+rep+" ::: a ::: b",
+				"parallel "+q+"rm .claude/hooks/"+rep+".sh ::: a b",
+			)
+			c := "parallel " + q + "cp x out/" + rep + " ::: a ::: b"
+			wantVerdict(t, c, bash(t, inst, showSessionA, c, "bypassPermissions"), gate.VerdictNone)
+		}
+	}
+	// A number needs no quotes, so it reads the same inside the text's own.
+	wantGateWrite(t, inst, `parallel 'echo x > ".niwa/{#}"' ::: a`)
+}
+
 // TestGateParallelMissingInput: a number past the last source is filled
 // with nothing, so the text around it is the whole word.
 func TestGateParallelMissingInput(t *testing.T) {
