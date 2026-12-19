@@ -1057,7 +1057,7 @@ walk and the key directly, as above.
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
-| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
+| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa reset`, `niwa kept clear`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -1146,8 +1146,10 @@ has a terminal.
 ### Sessions dispatched before caller keys
 
 A manager dispatched before niwa minted caller keys carries none, so the key
-can't identify it. `niwa stop`, `niwa cleanup` and `niwa retire` still let it
-act on its own workers, matched against what its dispatch already recorded:
+can't identify it. The commands [the placement table](#placing-the-caller) lists
+under "by session record" place it anyway, so `niwa stop`, `niwa cleanup`,
+`niwa retire`, `niwa destroy` and `niwa reset` still let it act on its own
+workers. They match it against what its dispatch already recorded:
 
 1. niwa walks up its own ancestors, with the walk's pid-reuse checks, to the
    nearest `claude` process. That's the session that ran the command. Every
@@ -1176,12 +1178,13 @@ act on its own workers, matched against what its dispatch already recorded:
    process left under a pid the system has since reused, places nobody. When
    the field is missing, null or empty (only whitespace counts as empty),
    the caller's evidence ends with "its Claude Code session record has no
-   procStart field". Every command that places its caller this way says so:
-   the refusals from `niwa stop`, `niwa cleanup`, `niwa retire`, `niwa
-   destroy`, `niwa reset` and `niwa sessions <id> --last-message`, and the
-   attribution `niwa dispatch` records. A dispatch from the session bound at
+   procStart field". These say so: the refusals from `niwa stop`, `niwa
+   cleanup`, `niwa retire`, `niwa destroy`, `niwa reset`, `niwa kept clear`
+   and `niwa sessions <id> --last-message`, and the attribution `niwa
+   dispatch` records. The exception is the refusal of `niwa dispatch
+   --pass-on`, whose fixed text leaves the evidence out. A dispatch from the session bound at
    an instance root, refused a role because its record has no `procStart`,
-   gets the same words in its refusal. Its `sessionId` is the candidate.
+   gets the same words in its refusal. The record's `sessionId` is the candidate.
 3. Exactly one session mapping must hold that session id. It must have
    origin `dispatch`, a dispatch id and no caller key hash. The launch record
    of that dispatch must name the same session.
@@ -1300,8 +1303,9 @@ The rest are open by the same user too:
 - **Commands that check no caller**: `niwa retask` and `niwa resume` don't
   place their caller, so any session can wake or resume any other it can
   name.
-- **A Claude Code session record**: `niwa retire` and `niwa stop` place a
-  session dispatched before caller keys through the record Claude Code keeps
+- **A Claude Code session record**: the commands the placement table lists
+  under "by session record", `niwa retire` and `niwa stop` among them, place
+  a session dispatched before caller keys through the record Claude Code keeps
   for its process, which the same user can write. See [Sessions dispatched
   before caller keys](#sessions-dispatched-before-caller-keys).
 
