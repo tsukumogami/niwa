@@ -69,6 +69,8 @@ Of the stopped units, niwa skips:
 
 - a unit carrying a valid mark, one niwa wrote that nothing has voided since;
 - a unit the dispatch-retain marker, `.niwa/dispatch-retain`, holds;
+- a unit its keep record, `.niwa/keep.json`, holds, until a session mapped to
+  it works after the record was written. `niwa list` shows the hold;
 - a unit whose instance lock another niwa command holds. The pass takes the
   lock without waiting and asks again next time.
 

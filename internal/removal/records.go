@@ -392,7 +392,7 @@ func checkRecords(_ context.Context, u Unit, _ Policy, s *evalState) []Check {
 	if err := s.niwa.checkDir("pids"); err != nil {
 		return append(keeps, Check{Paths: []string{niwaDirName + "/pids"}, Class: readClass(err), Evidence: "records could not be read: " + errText(err)})
 	}
-	return keeps
+	return append(keeps, keepRecordChecks(s.keepRead(u))...)
 }
 
 // EvidenceNoLaunchRecord is the evidence a marked unit with no launch record

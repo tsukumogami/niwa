@@ -586,6 +586,43 @@ records are settled. A record is never removed while the directory is still
 there, so a removal that stops part way leaves the wake in place; a failure
 to remove one is a warning and doesn't fail the removal.
 
+### The keep record
+
+A unit can carry a keep record at `.niwa/keep.json`, a `niwa.keep/v1`
+document that says who wants the unit kept, why, and what it protects. niwa
+reads it with the same strict reader as its other records: a regular file the
+user owns, not a link, no larger than 1 MiB, schema first, no unknown members
+and nothing after the object. The record must name this instance, carry a
+`written_at` time, use only the `protects` values `instance`, `build_tree` and
+`files`, and give any `review` day as `YYYY-MM-DD`. A record that fails any of
+that keeps the unit under the records check, with the record and the reason
+named, and holds nothing else.
+
+A record whose `protects` names `instance`, or that has neither `protects` nor
+`files`, holds the unit. The hold check keeps it with `held by keep record
+(owner <owner>): <reason>`, the over command isn't asked about it, and
+`niwa list` prints the same line with `review due <day>` when the record has a
+review day. Past that day the hold still keeps; it's shown as due. The hold
+ends once a session mapped to the unit works after `written_at`, the same
+signal that voids a mark. An ended hold doesn't let the unit go: the record
+itself is still a file outside every repository and keeps the unit there, and
+each file the record names still keeps it.
+
+A record whose `protects` names `build_tree` keeps the trim out of every build
+tree in the unit, and so does a record that can't be read. Each entry in
+`files` is resolved on every read, relative to the instance or, with a `job:`
+prefix, to the unit's job directory, refusing `..`, links and a change of
+device on the way. A file that exists keeps the unit as named by the keep
+record; one that's missing keeps it too, and one whose path can't be resolved
+keeps it as could-not-check with the path named. Nothing in this release
+removes a named file.
+
+A record can carry `brief.written_at`, the time a hand-off brief was written.
+Job scratch and loose files outside every repository changed after that time
+are named `newer than the brief`. Older ones stay as they were: while a keep
+record is present job scratch is classed unique whatever
+`[session.removal] job_scratch` says, and loose files are unique as always.
+
 ### What keeps a staged review
 
 A `niwa watch` review's instance is kept because its staged record names it.

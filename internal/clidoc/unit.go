@@ -71,8 +71,8 @@ type Unit struct {
 	KeptBy       []UnitKeep        `json:"kept_by"`
 	KeptReason   string            `json:"kept_reason,omitempty"`
 	Disagreement *UnitDisagreement `json:"disagreement,omitempty"`
-	// Held is reserved for a keep record's hold, which a later release adds;
-	// it is always left out in this one.
+	// Held is the keep record's hold as the last pass found it in effect,
+	// left out when the record held nothing then.
 	Held *UnitHeld `json:"held,omitempty"`
 }
 
@@ -95,10 +95,12 @@ type UnitDisagreement struct {
 	At      string `json:"at,omitempty"`
 }
 
-// UnitHeld is a keep record's hold on a unit. Reserved: nothing fills it in
-// this release.
+// UnitHeld is a keep record's hold on a unit: its owner and reason, the day
+// its review falls due (YYYY-MM-DD, left out when the record gives none),
+// and whether that day has come, worked out when the listing is read.
 type UnitHeld struct {
 	Owner     string `json:"owner"`
 	Reason    string `json:"reason"`
 	ReviewDue string `json:"review_due,omitempty"`
+	Due       bool   `json:"due"`
 }

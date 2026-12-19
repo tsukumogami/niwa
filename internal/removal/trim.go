@@ -48,11 +48,16 @@ func judgeTrim(ctx context.Context, u Unit, p Policy, v *Verdict) {
 	if v.Kind != Keep || !p.Trim || !trimLiveness(u.Liveness) {
 		return
 	}
+	protected := keepProtectsTrees(v.Keep)
 	for _, pc := range v.Paths {
 		if pc.Class != ClassBuildTree || strings.HasPrefix(pc.Path, jobPrefix) {
 			continue
 		}
 		tree := dirPath(pc.Path)
+		if protected != "" {
+			v.TrimKept = append(v.TrimKept, TrimKept{Tree: tree, Reason: protected})
+			continue
+		}
 		if why := idleTree(ctx, u.InstancePath, tree, p); why != "" {
 			v.TrimKept = append(v.TrimKept, TrimKept{Tree: tree, Reason: why})
 			continue
@@ -63,6 +68,32 @@ func judgeTrim(ctx context.Context, u Unit, p Policy, v *Verdict) {
 	if len(v.Trim) > 0 {
 		v.Kind = KeepAndTrim
 	}
+}
+
+// The reasons the trim leaves every build tree of a unit for its keep
+// record.
+const (
+	// TrimKeptProtected is a keep record whose protects lists build_tree.
+	TrimKeptProtected = "protected by the keep record (build_tree)"
+	// TrimKeptKeepUnreadable is a keep record that doesn't count, which may
+	// have protected the trees.
+	TrimKeptKeepUnreadable = "the keep record could not be read"
+)
+
+// keepProtectsTrees is why the unit's keep record keeps the trim out of all
+// its build trees, or "" when it doesn't: the record protects build_tree,
+// or it is there and doesn't count, so the trim can't tell that it
+// doesn't.
+func keepProtectsTrees(k KeepRead) string {
+	switch {
+	case !k.Present:
+		return ""
+	case k.Err != nil:
+		return TrimKeptKeepUnreadable
+	case k.Record.ProtectsBuildTrees():
+		return TrimKeptProtected
+	}
+	return ""
 }
 
 // idleTree returns why the build tree at rel, relative to the instance,

@@ -69,6 +69,9 @@ type unitOver struct {
 	// NoRecord is set when the instance's lock was held or the instance is
 	// gone: nothing was read, and nothing is recorded for the unit.
 	NoRecord bool
+	// Held is the keep record's hold that kept the unit from being asked,
+	// nil when none did.
+	Held *removal.KeepHold
 }
 
 // reach is how far a pass got with one unit.
@@ -185,8 +188,8 @@ func (a *passActor) askStoppedUnits(seam *overSeam, units []stoppedUnit) []unitO
 
 // askStoppedUnit asks one stopped unit under its instance's lock, taken
 // without blocking: a held lock asks nothing and removes nothing. A unit
-// held by the dispatch-retain marker, or carrying a valid mark, isn't
-// asked. A voided mark, or one that doesn't count, is asked over. A nil
+// held by the dispatch-retain marker or by its keep record, or carrying a
+// valid mark, isn't asked. A voided mark, or one that doesn't count, is asked over. A nil
 // seam asks nothing and records no command.
 func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 	rec := unitOver{Name: u.Name, InstancePath: u.InstancePath, Exit: -1, StoppedSince: u.LastActivity}
@@ -212,6 +215,13 @@ func (a *passActor) askStoppedUnit(seam *overSeam, u stoppedUnit) unitOver {
 	facts, read := unitSessionFactsFunc(a.ctx, a.root, u.InstancePath, a.jobsDir, a.now)
 	if !read {
 		rec.Skipped, rec.Reach = "the pass's time ran out", reachCut
+		return rec
+	}
+	// A unit its keep record holds isn't asked: the hold keeps it whatever
+	// the answer, until a session works after the record was written.
+	// The listing prints the hold's own line, so the skip says only why.
+	if h, _, held := removal.KeepRecordHold(u.InstancePath, jobDirFor(a.jobsDir, u.SessionID), facts); held {
+		rec.Skipped, rec.Held = "its keep record holds it", &h
 		return rec
 	}
 	void := &removal.VoidInput{

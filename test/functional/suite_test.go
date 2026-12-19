@@ -819,6 +819,9 @@ func initializeScenario(ctx *godog.ScenarioContext, binPath string) {
 	// --- the over command's contract, answered by stub commands ---
 	registerOverCommandSteps(ctx)
 
+	// --- the keep record: holds, named files and the brief's time ---
+	registerKeepRecordSteps(ctx)
+
 	// --- registry entries a destroy or config unset registry leaves ---
 	registerDestroyRegistrySteps(ctx)
 }
