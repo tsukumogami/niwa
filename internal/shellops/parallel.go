@@ -1,0 +1,602 @@
+package shellops
+
+import (
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// parallelLine is what parallelOptions reads from a GNU parallel line.
+type parallelLine struct {
+	// cmd is the index of the command's first word. It means something
+	// only when found is set: an option niwa can't read may take the next
+	// word or leave it, so the command can't be told after one.
+	cmd   int
+	found bool
+	// why is the first reason the line is unresolved for, or "". The
+	// command is read all the same when found is set.
+	why string
+	// quoted: -q or --quote was given.
+	quoted bool
+	// plus: --plus was given. header: --header was, so a {name} is a
+	// replace string.
+	plus, header bool
+	// spread: an option changes how the inputs are dealt out (-N, -n, -X,
+	// -a and the rest), so {2} may be any of them.
+	spread bool
+	// reps are the replace strings the options set, and moved the forms
+	// whose own string they take the place of (-I X leaves {} alone).
+	reps  []parallelRep
+	moved map[string]bool
+	// writes are the files the options have parallel write.
+	writes []arg
+}
+
+// parallelRep is a replace string and what fills it (see parallelForm).
+type parallelRep struct{ text, form string }
+
+// note records why the line is unresolved, keeping the first reason.
+func (p *parallelLine) note(reason string) {
+	if p.why == "" {
+		p.why = reason
+	}
+}
+
+// parallelForm says what each replace-string option's string is filled
+// with, written as the inside of parallel's own string: "" is the input,
+// "." the input without its extension, "/" its base name, "//" its
+// directory, "/." its base name without the extension, "#" the job number
+// and "%" the job slot. "?" is something niwa doesn't compute.
+var parallelForm = map[string]string{
+	"-I": "", "-i": "", "--replace": "",
+	"-U": ".", "--extensionreplace": ".", "--er": ".",
+	"--basenamereplace": "/", "--bnr": "/",
+	"--basenameextensionreplace": "/.", "--bner": "/.",
+	"--dirnamereplace": "//", "--dnr": "//",
+	"--seqreplace": "#", "--slotreplace": "%",
+	"--rpl": "?",
+}
+
+// parallelSpread are the options that change which input a numbered
+// replace string is: they give a job several inputs, split one into
+// columns, or add an input source ahead of the ::: ones.
+var parallelSpread = map[string]bool{
+	"-N": true, "--max-replace-args": true, "--maxreplaceargs": true,
+	"-n": true, "--max-args": true, "--maxargs": true,
+	"-L": true, "-l": true, "--max-lines": true, "--maxlines": true,
+	"-X": true, "-m": true, "--xargs": true,
+	"-C": true, "--col-sep": true, "--colsep": true, "--csv": true,
+	"-a": true, "--arg-file": true, "--argfile": true,
+}
+
+// option records what giving opt changes besides its value.
+func (p *parallelLine) option(opt string) {
+	switch opt {
+	case "-q", "--quote":
+		p.quoted = true
+	case "--plus":
+		p.plus = true
+	case "--header":
+		p.header = true
+	}
+	if parallelSpread[opt] {
+		p.spread = true
+	}
+}
+
+var (
+	// parallelOwn are parallel's own replace strings: {}, {.}, {/}, {//}
+	// and {/.}, alone or with an input's number ({2}, {-1/}), and {#} and
+	// {%}.
+	parallelOwn = regexp.MustCompile(`^\{(?:([-+]?[0-9]+)?(\.|//|/\.|/)?|([#%]))\}`)
+	// parallelPlus are the ones --plus adds: each starts, after any input
+	// number, with punctuation ({..}, {+/}, {%.gz}, {:-x}, {##}, {0#}),
+	// but for {choose_k} and {uniq}.
+	parallelPlus = regexp.MustCompile(`^\{(?:[-+]?[0-9]*[#%/^,:.+][^{}]*|choose_k|uniq)\}`)
+	// parallelHeader is a column's name, alone or with one of the path
+	// forms, under --header.
+	parallelHeader = regexp.MustCompile(`^\{[^{}\s]+\}`)
+
+	parallelExt = regexp.MustCompile(`\.[^/.]+$`)
+)
+
+// parallelPart is a piece of parallel's command: text it leaves alone, or
+// a replace string (rep set), with the input's number (0 for none) and the
+// form of what fills it.
+type parallelPart struct {
+	text string
+	rep  bool
+	num  int
+	form string
+}
+
+// number reports whether parallel fills the part with a number (the job's
+// or its slot's) rather than with anything from the input.
+func (t parallelPart) number() bool { return t.form == "#" || t.form == "%" }
+
+// split cuts text at the replace strings parallel fills on this line: the
+// options' own, parallel's own, and those --plus and --header add. Braces
+// that aren't one of them ({print}, ${OUT}, a{2,3}) are the command's.
+func (p *parallelLine) split(text string) []parallelPart {
+	var parts []parallelPart
+	lit := 0
+	for i := 0; i < len(text); {
+		part, n := p.repAt(text[i:])
+		if n == 0 {
+			i++
+			continue
+		}
+		if lit < i {
+			parts = append(parts, parallelPart{text: text[lit:i]})
+		}
+		parts = append(parts, part)
+		i += n
+		lit = i
+	}
+	if lit < len(text) {
+		parts = append(parts, parallelPart{text: text[lit:]})
+	}
+	return parts
+}
+
+// repAt returns the replace string s starts with, the longest when several
+// match, and its length; 0 when s starts with none.
+func (p *parallelLine) repAt(s string) (parallelPart, int) {
+	part, n := parallelPart{rep: true}, 0
+	for _, r := range p.reps {
+		if len(r.text) > n && strings.HasPrefix(s, r.text) {
+			part.form, n = r.form, len(r.text)
+		}
+	}
+	if s[0] != '{' {
+		return part, n
+	}
+	if m := parallelOwn.FindStringSubmatch(s); m != nil && len(m[0]) > n {
+		form := m[2] + m[3]
+		if m[1] != "" || !p.moved[form] {
+			// A number too long to read is no input's: nothing fills it.
+			num, err := strconv.Atoi(m[1])
+			if m[1] != "" && (err != nil || num == 0) {
+				form = "?"
+			}
+			return parallelPart{rep: true, num: num, form: form}, len(m[0])
+		}
+	}
+	if p.plus {
+		if m := parallelPlus.FindString(s); len(m) > n {
+			part.form, n = "?", len(m)
+		}
+	}
+	if p.header {
+		if m := parallelHeader.FindString(s); len(m) > n {
+			part.form, n = "?", len(m)
+		}
+	}
+	return part, n
+}
+
+// hasRep reports whether parts hold a replace string.
+func hasRep(parts []parallelPart) bool {
+	for _, t := range parts {
+		if t.rep {
+			return true
+		}
+	}
+	return false
+}
+
+// joinParts writes parts out, each replace string as fill gives it.
+func joinParts(parts []parallelPart, fill func(parallelPart) string) string {
+	var b strings.Builder
+	for _, t := range parts {
+		if t.rep {
+			b.WriteString(fill(t))
+		} else {
+			b.WriteString(t.text)
+		}
+	}
+	return b.String()
+}
+
+// parallelInputWord is a literal ::: input, and the number of its source.
+type parallelInputWord struct {
+	val string
+	src int
+}
+
+// parallelInputs reads the literal values of parallel's ::: input groups
+// (not the :::: files, whose lines it can't read), up to
+// parallelInputLimit. sources is how many input sources the line names:
+// each ::: group is one, and each file after a :::: is one. known is
+// false when a word niwa can't read is among them, since it may expand to
+// several. over is whether there are more literal inputs than the limit.
+func parallelInputs(rest []arg) (in []parallelInputWord, sources int, known, over bool) {
+	known = true
+	sep := ""
+	for _, a := range rest {
+		switch {
+		case a.literal && parallelSeparator(a.val):
+			sep = a.val
+			if sep == ":::" || sep == ":::+" {
+				sources++
+			}
+		case sep == "":
+		case !a.literal:
+			known = false
+		case sep == "::::" || sep == "::::+":
+			sources++
+		case len(in) == parallelInputLimit:
+			over = true
+		default:
+			in = append(in, parallelInputWord{val: a.val, src: sources})
+		}
+	}
+	return in, sources, known, over
+}
+
+// parallelInputLimit bounds how many literal inputs a line is read with; a
+// line with more is unresolved.
+const parallelInputLimit = 32
+
+// parallelJob is the input of one job parallel runs: one word from each
+// source, runtimeArg where niwa can't read it.
+type parallelJob struct {
+	vals []arg
+	// any: vals holds one input, which any numbered string may be.
+	any bool
+}
+
+// parallelJobs returns the jobs to read a line's command with: every
+// combination of the literal inputs, one from each source. When that is
+// more than parallelInputLimit it is one job for each input, with the rest
+// unread; when an option deals the inputs out another way, or the sources
+// can't be told apart, it is one job for each input, wherever it goes.
+func (p *parallelLine) parallelJobs(words []arg) []parallelJob {
+	inputs, sources, known, _ := parallelInputs(words)
+	var jobs []parallelJob
+	if p.spread || !known {
+		for _, in := range inputs {
+			jobs = append(jobs, parallelJob{vals: []arg{{val: in.val, literal: true}}, any: true})
+		}
+		return jobs
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	unread := make([]arg, sources)
+	bySource := make([][]arg, sources)
+	for i := range unread {
+		unread[i] = runtimeArg
+	}
+	for _, in := range inputs {
+		bySource[in.src-1] = append(bySource[in.src-1], arg{val: in.val, literal: true})
+	}
+	with := func(vals []arg, src int, v arg) []arg {
+		vals = append([]arg(nil), vals...)
+		vals[src] = v
+		return vals
+	}
+	jobs = []parallelJob{{vals: unread}}
+	for src, vals := range bySource {
+		if len(vals) == 0 {
+			continue
+		}
+		if len(jobs)*len(vals) > parallelInputLimit {
+			jobs = nil
+			for _, in := range inputs {
+				jobs = append(jobs, parallelJob{vals: with(unread, in.src-1, arg{val: in.val, literal: true})})
+			}
+			return jobs
+		}
+		var next []parallelJob
+		for _, j := range jobs {
+			for _, v := range vals {
+				next = append(next, parallelJob{vals: with(j.vals, src, v)})
+			}
+		}
+		jobs = next
+	}
+	return jobs
+}
+
+// fill returns the words parallel puts in the replace string t for job j:
+// one for a numbered string, and one from each source for the rest. It
+// returns none for a value niwa doesn't compute.
+func (t parallelPart) fill(j parallelJob) []arg {
+	vals := j.vals
+	if t.num != 0 && !j.any {
+		n := t.num
+		if n < 0 {
+			n += len(vals) + 1
+		}
+		if n < 1 || n > len(vals) {
+			return nil
+		}
+		vals = vals[n-1 : n]
+	}
+	var out []arg
+	for _, a := range vals {
+		if a.literal {
+			v, ok := t.value(a.val)
+			if !ok {
+				return nil
+			}
+			a.val = v
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// value is what t's form makes of the input in, or false for a form niwa
+// doesn't compute.
+func (t parallelPart) value(in string) (string, bool) {
+	base := in[strings.LastIndex(in, "/")+1:]
+	switch t.form {
+	case "":
+		return in, true
+	case ".":
+		return parallelExt.ReplaceAllString(in, ""), true
+	case "/":
+		return base, true
+	case "/.":
+		return parallelExt.ReplaceAllString(base, ""), true
+	case "//":
+		return path.Dir(in), true
+	}
+	return "", false
+}
+
+// fillWord returns the words split becomes for job j: a string filled with
+// several inputs ends one word and starts the next. A word with a part
+// niwa can't read is runtimeArg.
+func fillWord(split []parallelPart, j parallelJob) []arg {
+	out := []arg{{literal: true}}
+	for _, t := range split {
+		vals := []arg{{val: t.text, literal: true}}
+		if t.rep {
+			if vals = t.fill(j); len(vals) == 0 {
+				vals = []arg{runtimeArg}
+			}
+		}
+		for k, v := range vals {
+			if k > 0 {
+				out = append(out, arg{literal: true})
+			}
+			last := &out[len(out)-1]
+			if !v.literal || !last.literal {
+				*last = runtimeArg
+				continue
+			}
+			last.val += v.val
+		}
+	}
+	return out
+}
+
+// parallelMarker stands for an input in the text parallelPlaced parses: a
+// plain word, so a quoted input can take its place wherever it's found.
+const parallelMarker = "__niwa_parallel_input__"
+
+// parallelPlaced reports whether each of the n markers in text stands in
+// an unquoted word, where the quotes parallel puts around an input are the
+// shell's to read. Anywhere else they aren't: inside the text's own
+// quotes, after a backslash, in a here-document or a comment, in backquotes
+// (whose end is looked for before the quotes are read), or in a parameter
+// or arithmetic expansion. parsed is false when neither shell grammar
+// reads text.
+func parallelPlaced(text string, n int) (placed, parsed bool) {
+	for _, lang := range []syntax.LangVariant{syntax.LangBash, syntax.LangZsh} {
+		f, err := parse(text, lang)
+		if err != nil {
+			continue
+		}
+		parsed = true
+		if unquotedMarkers(f) != n {
+			return false, true
+		}
+	}
+	return parsed, parsed
+}
+
+// unquotedMarkers counts the markers in f's unquoted words. It counts only
+// those it finds there, so a marker in a node it doesn't know (a name, a
+// comment) is left out, and the caller's count doesn't match.
+func unquotedMarkers(f *syntax.File) int {
+	// quoted is set inside double quotes, until a command substitution
+	// starts the reading afresh. dead is set for good.
+	type context struct{ quoted, dead bool }
+	stack := []context{{}}
+	dead := map[syntax.Node]bool{}
+	found := 0
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		ctx := stack[len(stack)-1]
+		if dead[n] {
+			ctx.dead = true
+		}
+		switch n := n.(type) {
+		case *syntax.DblQuoted:
+			ctx.quoted = true
+		case *syntax.CmdSubst:
+			ctx.quoted = false
+			ctx.dead = ctx.dead || n.Backquotes
+		case *syntax.ProcSubst:
+			ctx.quoted = false
+		case *syntax.ParamExp, *syntax.ArithmExp, *syntax.ArithmCmd,
+			*syntax.LetClause, *syntax.CStyleLoop, *syntax.ExtGlob:
+			ctx.dead = true
+		case *syntax.Assign:
+			if n.Index != nil {
+				dead[n.Index] = true
+			}
+		case *syntax.ArrayElem:
+			if n.Index != nil {
+				dead[n.Index] = true
+			}
+		case *syntax.Redirect:
+			if n.Hdoc != nil {
+				dead[n.Word], dead[n.Hdoc] = true, true
+			}
+		case *syntax.Word:
+			if ctx.quoted || ctx.dead {
+				break
+			}
+			for _, part := range n.Parts {
+				if lit, ok := part.(*syntax.Lit); ok {
+					found += unescapedMarkers(lit.Value)
+				}
+			}
+		}
+		stack = append(stack, ctx)
+		return true
+	})
+	return found
+}
+
+// unescapedMarkers counts the markers in s that no backslash escapes.
+func unescapedMarkers(s string) int {
+	count := 0
+	for {
+		i := strings.Index(s, parallelMarker)
+		if i < 0 {
+			return count
+		}
+		if before := s[:i]; (len(before)-len(strings.TrimRight(before, `\`)))%2 == 0 {
+			count++
+		}
+		s = s[i+len(parallelMarker):]
+	}
+}
+
+// parallelInput is the word parallel's input is read as where it fills a
+// replace string, or is added at the end: parallel quotes each input, so it
+// is one word whose value is known only at run time.
+const parallelInput = `"$__niwa_parallel_input"`
+
+// parallelShellText reads the command parallel runs without -q: its words
+// joined with spaces, every replace string filled with parallelInput (or
+// parallelInput added at the end when there are none), read as the shell
+// text parallel gives the shell, and again with each literal input. Text
+// where an input's own quoting meets the command's is unresolved, and is
+// still read.
+func (c *classifier) parallelShellText(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
+	var raw []string
+	for _, a := range words {
+		if a.literal && parallelSeparator(a.val) {
+			break
+		}
+		if !a.literal {
+			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
+			return
+		}
+		raw = append(raw, a.val)
+	}
+	if len(raw) == 0 {
+		// parallel reads whole commands from stdin.
+		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+		return
+	}
+	parts := p.split(strings.Join(raw, " "))
+	if !hasRep(parts) {
+		parts = append(parts, parallelPart{text: " "}, parallelPart{rep: true})
+	}
+	// A job or slot number needs no quoting, so it may stand anywhere.
+	markers := 0
+	marked := joinParts(parts, func(t parallelPart) string {
+		if t.number() {
+			return "1"
+		}
+		markers++
+		return parallelMarker
+	})
+	if placed, parsed := parallelPlaced(marked, markers); !parsed {
+		c.unresolved(ReasonUnparseable, c.catalog(), argvW, sc, via)
+	} else if !placed {
+		c.unresolved(ReasonParallelQuoted, c.catalog(), argvW, sc, via)
+	}
+	read := func(fill func(parallelPart) string) {
+		c.shellTextArg(arg{val: joinParts(parts, fill), literal: true}, sc, depth, ViaShellText)
+	}
+	read(func(parallelPart) string { return parallelInput })
+	// Each job's inputs are quoted into the text where the replace strings
+	// are: read the text once with each, so a writer's target is seen.
+	for _, j := range p.parallelJobs(words) {
+		read(func(t parallelPart) string {
+			var out []string
+			for _, v := range t.fill(j) {
+				if v.literal {
+					out = append(out, shellQuoteWord(v.val))
+				} else {
+					out = append(out, parallelInput)
+				}
+			}
+			if len(out) == 0 {
+				return parallelInput
+			}
+			return strings.Join(out, " ")
+		})
+	}
+}
+
+// parallelWords reads the command parallel runs under -q, where each word
+// stays one argument: once with every word holding a replace string known
+// only at run time, and once with each job's literal inputs in place.
+func (c *classifier) parallelWords(words []arg, p *parallelLine, argvW []string, sc *scope, depth int, via string) {
+	var cmd []arg
+	var parts [][]parallelPart
+	replaced := false
+	for _, a := range words {
+		if a.literal && parallelSeparator(a.val) {
+			break
+		}
+		var split []parallelPart
+		if a.literal {
+			if split = p.split(a.val); hasRep(split) {
+				a, replaced = runtimeArg, true
+			}
+		}
+		cmd = append(cmd, a)
+		parts = append(parts, split)
+	}
+	if len(cmd) == 0 {
+		// parallel reads whole commands from stdin.
+		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
+		return
+	}
+	for _, j := range p.parallelJobs(words) {
+		var one []arg
+		for k, split := range parts {
+			if hasRep(split) {
+				one = append(one, fillWord(split, j)...)
+			} else {
+				one = append(one, cmd[k])
+			}
+		}
+		if !replaced {
+			one = append(one, j.vals...)
+		}
+		c.dispatch(one, nil, sc, depth, via, nil)
+	}
+	if len(cmd) == 1 && cmd[0].literal && strings.ContainsAny(cmd[0].val, " ;|&") {
+		c.shellTextArg(cmd[0], sc, depth, ViaShellText)
+		return
+	}
+	// With a replace string in the command the input goes into the words
+	// that hold it, and nothing is added at the end.
+	if !replaced {
+		cmd = append(cmd, runtimeArg)
+	}
+	c.dispatch(cmd, nil, sc, depth, via, nil)
+}
+
+// shellQuoteWord quotes s as one shell word, as parallel quotes an input.
+func shellQuoteWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

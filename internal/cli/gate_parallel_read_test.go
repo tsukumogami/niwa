@@ -144,6 +144,12 @@ func TestGateParallelReadsEveryLiteralInput(t *testing.T) {
 		"parallel cp x .niwa/{/.}.toml ::: a/workspace.x",
 		"parallel --er X cp x X ::: .niwa/workspace.toml.bak",
 		"parallel -N2 cp {1} {2} ::: a .niwa/workspace.toml",
+		"parallel cp x {1}/{2} ::: out .niwa ::: a workspace.toml",
+		"parallel cp ::: a ::: .niwa/workspace.toml",
+		"parallel -q cp ::: a ::: .niwa/workspace.toml",
+		"parallel -n2 cp ::: a .niwa/workspace.toml",
+		"parallel -X cp ::: a .niwa/workspace.toml",
+		"parallel -qm cp ::: a .niwa/workspace.toml",
 	} {
 		doc := bash(t, inst, showSessionA, c, "bypassPermissions")
 		if doc.Verdict != gate.VerdictDeny || !slices.Contains(doc.Operations, "gate-write") {
@@ -154,8 +160,6 @@ func TestGateParallelReadsEveryLiteralInput(t *testing.T) {
 	// writes nothing gated.
 	for _, c := range []string{
 		"parallel cp x out/{/} ::: .niwa/workspace.toml",
-		// {1} is a line of the file there, which no literal input fills.
-		"parallel cp {2} {1} :::: list ::: .niwa/workspace.toml",
 		"parallel cp {1} {2} ::: .niwa/workspace.toml ::: out",
 		"parallel -q cp {1} {2} ::: .niwa/workspace.toml ::: out",
 	} {

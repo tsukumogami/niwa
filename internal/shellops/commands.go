@@ -2635,98 +2635,47 @@ func (c *classifier) producer(base string, rest []arg, argvW []string, sc *scope
 			}
 		}
 	case "parallel":
-		i, reps, quoted, writes, why := parallelOptions(rest)
+		p := parallelOptions(rest)
 		// parallel reads options from $PARALLEL too, before its own, and
 		// from config files under $PARALLEL_HOME, the XDG directories and
 		// $HOME, runs the command through $PARALLEL_CSH's shell, and reads
 		// more PARALLEL_ variables; a value the line sets can't be read
 		// with the rest. A {= =} string is perl code parallel runs.
-		if why == "" && parallelEnvSet(sc) {
-			why = ReasonParallelOption
+		if parallelEnvSet(sc) {
+			p.note(ReasonParallelOption)
 		}
-		if why == "" && parallelPerl(rest) {
-			why = ReasonParallelCode
+		if parallelPerl(rest) {
+			p.note(ReasonParallelCode)
 		}
-		if why != "" {
-			c.unresolved(why, c.catalog(), argvW, sc, via)
-			return
+		if p.found {
+			if _, _, _, over := parallelInputs(rest[p.cmd:]); over {
+				p.note(ReasonParallelInputs)
+			}
+		}
+		// An unresolved line's command is read all the same, so a gated
+		// operation in it gets its own verdict and not only the weaker one
+		// an unresolved line can get.
+		if p.why != "" {
+			c.unresolved(p.why, c.catalog(), argvW, sc, via)
 		}
 		// The job log, the results and the temporary directory are files
 		// parallel writes.
-		c.addLiteralWrites(writes, sc, via)
-		inputs := parallelInputs(rest[i:])
+		c.addLiteralWrites(p.writes, sc, via)
+		if !p.found {
+			return
+		}
 		// Its configuration files can also make any word of the command a
 		// replace string, so every command it runs is marked Rewritable.
 		prev := c.rewritable
 		c.rewritable = true
 		defer func() { c.rewritable = prev }()
-		if !quoted {
-			// Without -q parallel joins the command's words with spaces
-			// and runs the result in a shell.
-			c.parallelShellText(rest[i:], reps, inputs, argvW, sc, depth, via)
+		if p.quoted {
+			c.parallelWords(rest[p.cmd:], &p, argvW, sc, depth, via)
 			return
 		}
-		var cmd []arg
-		// whole marks the words that are a replace string and nothing
-		// else, which a literal input fills exactly.
-		var whole []bool
-		replaced := false
-		for ; i < len(rest); i++ {
-			if parallelSeparator(rest[i].val) {
-				break
-			}
-			// A word holding a replace string is filled in at run time.
-			// parallel's own strings ({}, {.}, {/}, {1}, {= perl =} and
-			// the --plus ones) are all in braces, so any word with a { and
-			// a later } counts too.
-			a := rest[i]
-			isWhole := a.literal && (a.val == "{}" || slices.Contains(reps, a.val))
-			if open := strings.Index(a.val, "{"); open >= 0 && strings.Contains(a.val[open:], "}") {
-				a, replaced = runtimeArg, true
-			}
-			for _, r := range reps {
-				if a.literal && strings.Contains(a.val, r) {
-					a, replaced = runtimeArg, true
-					break
-				}
-			}
-			cmd = append(cmd, a)
-			whole = append(whole, isWhole)
-		}
-		if len(cmd) > 0 {
-			// Each literal input is a word the command gets: read the
-			// command once with each, so a writer's target is seen.
-			for _, in := range inputs {
-				one := slices.Clone(cmd)
-				filled := false
-				for k := range one {
-					if whole[k] {
-						one[k], filled = arg{val: in, literal: true}, true
-					}
-				}
-				if !replaced {
-					one, filled = append(one, arg{val: in, literal: true}), true
-				}
-				if filled {
-					c.dispatch(one, nil, sc, depth, via, nil)
-				}
-			}
-		}
-		if len(cmd) == 0 {
-			// parallel reads whole commands from stdin.
-			c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
-			return
-		}
-		if len(cmd) == 1 && cmd[0].literal && strings.ContainsAny(cmd[0].val, " ;|&") {
-			c.shellTextArg(cmd[0], sc, depth, ViaShellText)
-			return
-		}
-		// With a replace string in the command the input goes into the
-		// words that hold it, and nothing is added at the end.
-		if !replaced {
-			cmd = append(cmd, runtimeArg)
-		}
-		c.dispatch(cmd, nil, sc, depth, via, nil)
+		// Without -q parallel joins the command's words with spaces and
+		// runs the result in a shell.
+		c.parallelShellText(rest[p.cmd:], &p, argvW, sc, depth, via)
 	}
 }
 
@@ -2774,155 +2723,6 @@ func parallelPerl(rest []arg) bool {
 // parallelSeparator reports whether w starts parallel's inputs.
 func parallelSeparator(w string) bool {
 	return w == ":::" || w == "::::" || w == ":::+" || w == "::::+"
-}
-
-// parallelInput is the word parallel's input is read as where it fills a
-// replace string, or is added at the end: parallel quotes each input, so it
-// is one word whose value is known only at run time.
-const parallelInput = `"$__niwa_parallel_input"`
-
-// parallelShellText reads the command parallel runs without -q: its words
-// joined with spaces, every replace string and parallel's own {...}
-// strings filled with parallelInput (or parallelInput added at the end when
-// there are none), read as the shell text parallel gives the shell. A word
-// niwa can't read, or a {...} holding a space or shell syntax, makes the
-// line unresolved.
-func (c *classifier) parallelShellText(words []arg, reps, inputs []string, argvW []string, sc *scope, depth int, via string) {
-	var raw []string
-	for _, a := range words {
-		if a.literal && parallelSeparator(a.val) {
-			break
-		}
-		raw = append(raw, a.val)
-	}
-	if parallelQuotedReplace(strings.Join(raw, " "), reps) {
-		// parallel quotes the input for the shell itself; inside the
-		// template's own quotes, or after a backslash, that quoting meets
-		// the template's and the input can end it.
-		c.unresolved(ReasonParallelQuoted, c.catalog(), argvW, sc, via)
-		return
-	}
-	var parts []string
-	replaced := false
-	for _, a := range words {
-		if a.literal && parallelSeparator(a.val) {
-			break
-		}
-		if !a.literal {
-			c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-			return
-		}
-		v := a.val
-		for _, r := range reps {
-			if strings.Contains(v, r) {
-				v, replaced = strings.ReplaceAll(v, r, parallelInput), true
-			}
-		}
-		var b strings.Builder
-		for {
-			open := strings.Index(v, "{")
-			if open < 0 {
-				break
-			}
-			end := strings.Index(v[open:], "}")
-			if end < 0 {
-				break
-			}
-			if strings.ContainsAny(v[open+1:open+end], " \t\n;|&$`<>()'\"\\{") {
-				c.unresolved(ReasonNonLiteralText, c.catalog(), argvW, sc, via)
-				return
-			}
-			b.WriteString(v[:open])
-			b.WriteString(parallelInput)
-			v, replaced = v[open+end+1:], true
-		}
-		b.WriteString(v)
-		parts = append(parts, b.String())
-	}
-	if len(parts) == 0 {
-		// parallel reads whole commands from stdin.
-		c.unresolved(ReasonRunTime, c.catalog(), argvW, sc, via)
-		return
-	}
-	if !replaced {
-		parts = append(parts, parallelInput)
-	}
-	text := strings.Join(parts, " ")
-	c.shellTextArg(arg{val: text, literal: true}, sc, depth, ViaShellText)
-	// Each literal input is quoted into the text where the replace strings
-	// are: read the text once with each, so a writer's target is seen.
-	for _, in := range inputs {
-		c.shellTextArg(arg{val: strings.ReplaceAll(text, parallelInput, shellQuoteWord(in)), literal: true}, sc, depth, ViaShellText)
-	}
-}
-
-// shellQuoteWord quotes s as one shell word, as parallel quotes an input.
-func shellQuoteWord(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// parallelInputs are the literal values of parallel's ::: input groups
-// (not the :::: files, whose lines it can't read), up to a bound: the
-// words the command is filled with. A word niwa can't read is left out,
-// since the command is read with a run-time word already.
-func parallelInputs(rest []arg) []string {
-	var out []string
-	in := false
-	for _, a := range rest {
-		if a.literal && parallelSeparator(a.val) {
-			in = a.val == ":::" || a.val == ":::+"
-			continue
-		}
-		if in && a.literal {
-			out = append(out, a.val)
-			if len(out) == parallelInputLimit {
-				break
-			}
-		}
-	}
-	return out
-}
-
-// parallelInputLimit bounds how many inputs a line is read with.
-const parallelInputLimit = 32
-
-// parallelQuotedReplace reports whether text, parallel's command joined as
-// the shell gets it, holds a replace string (one of reps, or a {...}
-// string) inside single or double quotes or right after a backslash.
-func parallelQuotedReplace(text string, reps []string) bool {
-	isRep := func(s string) bool {
-		if s[0] == '{' && strings.Contains(s[1:], "}") {
-			return true
-		}
-		for _, r := range reps {
-			if r != "" && strings.HasPrefix(s, r) {
-				return true
-			}
-		}
-		return false
-	}
-	single, double, esc := false, false, false
-	for i := 0; i < len(text); i++ {
-		if (single || double || esc) && isRep(text[i:]) {
-			return true
-		}
-		ch := text[i]
-		switch {
-		case esc:
-			esc = false
-		case single:
-			single = ch != '\''
-		case ch == '\\':
-			esc = true
-		case double:
-			double = ch != '"'
-		case ch == '\'':
-			single = true
-		case ch == '"':
-			double = true
-		}
-	}
-	return false
 }
 
 // parallelArg is how a GNU parallel option takes its value.
@@ -3117,24 +2917,27 @@ var (
 // word, as the option takes it; a short group (-kj4, -kI x) ends at its
 // first letter that takes a value. A replace string is -I's or -i's value,
 // --replace's, the other replacement options' (--er, --bnr and the rest)
-// and the tag that starts --rpl's value. It reports false, so the line is
-// unresolved, for an option it doesn't know, an abbreviated long name, a
-// value it can't read as a literal, a profile (-J, --profile), and an
-// optional value left off when the next word doesn't start with -, since
-// parallel may take that word as the value and the program can't be told.
-// A required value is the next word whatever it starts with (-D -j), and a
-// lone - is a string option's optional value (-i -). It also reports false
-// for a word starting with +, which parallel reads as a long option; a
-// number option whose attached value isn't wholly a number, since parallel
-// reads the rest as more options; an option whose value parallel runs as
-// code (parallelCode) or that re-runs it (--shebang); and an -S or
-// --sshlogin value holding a space, which names an ssh command. quoted is
-// whether -q or --quote was given.
-func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
-	quoted := false
-	var reps []string
-	var writes []arg
-	bad := ""
+// and the tag that starts --rpl's value. The command isn't found, and the
+// line is unresolved, for an option it doesn't know, an abbreviated long
+// name, a value it can't read as a literal, and an optional value left off
+// when the next word doesn't start with -, since parallel may take that
+// word as the value and the program can't be told. A required value is the
+// next word whatever it starts with (-D -j), and a lone - is a string
+// option's optional value (-i -). Nor is it found after a word starting
+// with +, which parallel reads as a long option, or a number option whose
+// attached value isn't wholly a number, since parallel reads the rest as
+// more options. The line is unresolved with the command still found for a
+// profile (-J, --profile); an option whose value parallel runs as code
+// (parallelCode) or that re-runs it (--shebang); an -S or --sshlogin value
+// holding a space, which names an ssh command; --rpl and --parens; the
+// separator options; and a { in a path parallel writes.
+func parallelOptions(rest []arg) parallelLine {
+	p := parallelLine{moved: map[string]bool{}}
+	// lost is p for a line whose command can't be found.
+	lost := func() parallelLine {
+		p.note(ReasonParallelOption)
+		return p
+	}
 	addRep := func(opt, val string) {
 		if parallelWrites[opt] {
 			// --joblog +f appends to f, and - is standard output.
@@ -3144,7 +2947,7 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 			switch {
 			case strings.Contains(val, "{"):
 				// A replace string in the path is filled per job.
-				bad = ReasonParallelOption
+				p.note(ReasonParallelPath)
 			case val != "" && val != "-":
 				if parallelIntoDir(opt, val) {
 					// parallel writes into the directory, not over it, so
@@ -3152,7 +2955,7 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 					// holds a protected one isn't written.
 					val = path.Join(val, parallelDirEntry)
 				}
-				writes = append(writes, arg{val: val, literal: true})
+				p.writes = append(p.writes, arg{val: val, literal: true})
 			}
 			return
 		}
@@ -3163,7 +2966,12 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 			val, _, _ = strings.Cut(strings.TrimSpace(val), " ")
 		}
 		if val != "" {
-			reps = append(reps, val)
+			form := parallelForm[opt]
+			p.reps = append(p.reps, parallelRep{text: val, form: form})
+			if form != "?" {
+				// The option's string takes the place of parallel's own.
+				p.moved[form] = true
+			}
 		}
 	}
 	// take reads the value of opt, which has nothing attached, from the
@@ -3201,44 +3009,45 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 	for i < len(rest) {
 		v := rest[i].val
 		if rest[i].literal && strings.HasPrefix(v, "+") {
-			return 0, nil, false, nil, ReasonParallelOption
+			return lost()
 		}
 		if !rest[i].literal || !strings.HasPrefix(v, "-") || v == "-" {
 			break
 		}
 		if v == "--" {
-			return i + 1, reps, quoted, writes, bad
+			i++
+			break
 		}
 		if strings.HasPrefix(v, "--") {
 			name, val, eq := strings.Cut(v, "=")
 			kind, ok := parallelLong[name]
 			switch {
-			case !ok || (eq && kind == parallelFlag) || parallelElsewhere[name]:
-				return 0, nil, false, nil, ReasonParallelOption
+			case !ok || (eq && kind == parallelFlag):
+				return lost()
+			case parallelElsewhere[name]:
+				p.note(ReasonParallelOption)
 			case parallelCode[name]:
-				return 0, nil, false, nil, ReasonParallelCode
+				p.note(ReasonParallelCode)
 			case parallelRpl[name]:
-				return 0, nil, false, nil, ReasonParallelReplace
+				p.note(ReasonParallelReplace)
 			case parallelSepOption[name]:
-				return 0, nil, false, nil, ReasonParallelArgSep
+				p.note(ReasonParallelArgSep)
 			}
-			if name == "--quote" {
-				quoted = true
-			}
+			p.option(name)
 			if eq {
 				if sshCommand(name, val) {
-					return 0, nil, false, nil, ReasonParallelCode
+					p.note(ReasonParallelCode)
 				}
 				addRep(name, val)
 				i++
 				continue
 			}
 			if kind == parallelValue && i+1 < len(rest) && sshCommand(name, rest[i+1].val) {
-				return 0, nil, false, nil, ReasonParallelCode
+				p.note(ReasonParallelCode)
 			}
 			n, ok := take(i, name, kind)
 			if !ok {
-				return 0, nil, false, nil, ReasonParallelOption
+				return lost()
 			}
 			i += n
 			continue
@@ -3247,12 +3056,13 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 		for k := 1; k < len(v); k++ {
 			opt := "-" + string(v[k])
 			kind, ok := parallelShort[v[k]]
-			if !ok || parallelElsewhere[opt] {
-				return 0, nil, false, nil, ReasonParallelOption
+			if !ok {
+				return lost()
 			}
-			if v[k] == 'q' {
-				quoted = true
+			if parallelElsewhere[opt] {
+				p.note(ReasonParallelOption)
 			}
+			p.option(opt)
 			if kind == parallelFlag {
 				continue
 			}
@@ -3261,30 +3071,28 @@ func parallelOptions(rest []arg) (int, []string, bool, []arg, string) {
 				// parallel takes the number off the front and reads
 				// the rest of the word as more options.
 				if frac && !parallelFloat.MatchString(attached) || !frac && !parallelInt.MatchString(attached) {
-					return 0, nil, false, nil, ReasonParallelOption
+					return lost()
 				}
 			}
 			if attached != "" {
 				if sshCommand(opt, attached) {
-					return 0, nil, false, nil, ReasonParallelCode
+					p.note(ReasonParallelCode)
 				}
 				addRep(opt, attached)
 			} else {
 				if kind == parallelValue && i+1 < len(rest) && sshCommand(opt, rest[i+1].val) {
-					return 0, nil, false, nil, ReasonParallelCode
+					p.note(ReasonParallelCode)
 				}
 				if step, ok = take(i, opt, kind); !ok {
-					return 0, nil, false, nil, ReasonParallelOption
+					return lost()
 				}
 			}
 			break
 		}
 		i += step
 	}
-	if bad != "" {
-		return 0, nil, false, nil, bad
-	}
-	return i, reps, quoted, writes, ""
+	p.cmd, p.found = i, true
+	return p
 }
 
 // findPaths returns the paths find searches: the words after its leading
