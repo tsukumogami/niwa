@@ -1057,7 +1057,7 @@ walk and the key directly, as above.
 | Placement | When |
 |-----------|------|
 | identified agent | `NIWA_CALLER_KEY` is set and its hash matches exactly one mapping a dispatch wrote. The caller is that session |
-| identified agent, by session record | `niwa retire`, `niwa stop` and `niwa destroy` only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
+| identified agent, by session record | `niwa retire`, `niwa stop`, `niwa cleanup`, `niwa destroy`, `niwa sessions --last-message`, and `niwa dispatch` (for the session it records as the worker's dispatcher and for `--pass-on`) only: no caller key is set, the caller is otherwise an unidentified agent, and the Claude Code session record of the nearest `claude` process above niwa names a session that exactly one dispatch-written mapping holds with no key hash, whose dispatch's launch record names the same session. See [Sessions dispatched before caller keys](#sessions-dispatched-before-caller-keys) |
 | unidentified agent | `NIWA_CALLER_KEY` is set but identifies no session, an agent variable is set in the caller's own environment, or the walk finds an agent ancestor or one that started with an agent variable set |
 | unknown | Nothing marks an agent, but an ancestor couldn't be read or the process has no controlling terminal |
 | person | Nothing marks an agent, every ancestor was read, and the process has a controlling terminal |
@@ -1098,9 +1098,9 @@ What each placement may do:
   to destroy (`not-dispatched`), and so is the whole workspace.
 - An unidentified agent acts on nothing and is refused with
   `unbound-session`. That covers an interactive chat at the workspace root
-  and a Codex worker after a resume, and, outside `niwa retire`,
-  `niwa stop` and `niwa destroy`, a session dispatched before caller keys
-  existed. Dispatching the session again gives it a key.
+  and a Codex worker after a resume, and, outside the commands that place
+  by session record (the table above names them), a session dispatched
+  before caller keys existed. Dispatching the session again gives it a key.
 - An unknown caller acts on nothing and is refused with `caller-unplaced`.
 
 `niwa wait set` is the exception: adding a hold is the safe direction, so it
