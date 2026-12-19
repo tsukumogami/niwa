@@ -225,6 +225,11 @@ func runPass(ctx context.Context, workspaceRoot string, mode passMode, scope pas
 		for i := range units {
 			if keep, ok := keeps.keeps(units[i].InstancePath); ok {
 				units[i].never, units[i].neverHeld = keep.Reason, keep.Answer != clidoc.AnswerCouldNotCheck
+				// A staged review's keep is a liveness keep the question
+				// adds, not a selection class it judges as destroy does:
+				// the unit's missing or non-ephemeral mapping doesn't
+				// override it.
+				units[i].asDestroy = false
 			}
 		}
 		if scope.JobsErr != nil {

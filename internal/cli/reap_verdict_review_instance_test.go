@@ -70,7 +70,7 @@ func TestReapVerdictOnly_AReviewInstanceIsListedAndNothingIsRemoved(t *testing.T
 	for _, c := range u.Checks {
 		checks = append(checks, c.Check+"="+strings.Join(c.Paths, ","))
 	}
-	if got, want := strings.Join(checks, " "), "repository=pr-clone outside=agent-notes.txt,watch-review-draft.md scan=pr-clone"; got != want {
+	if got, want := strings.Join(checks, " "), "liveness= repository=pr-clone outside=agent-notes.txt,watch-review-draft.md scan=pr-clone"; got != want {
 		t.Errorf("checks %q, want %q", got, want)
 	}
 	classes := map[string]string{}
