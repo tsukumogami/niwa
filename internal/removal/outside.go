@@ -14,12 +14,16 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tsukumogami/niwa/internal/agent"
+	"github.com/tsukumogami/niwa/internal/agentplan"
+	"github.com/tsukumogami/niwa/internal/workspace"
 )
 
 // stateTempPrefix starts the name of the temp file the instance marker is
 // written through before it is renamed over instance.json
-// (workspace.StateTempPrefix; this package can't import workspace, so each
-// package's tests pin the same literal). A temp file a kill left behind is niwa's own, so it never holds an
+// (workspace.StateTempPrefix; this package keeps its own copy of the literal
+// and each package's tests pin it). A temp file a kill left behind is niwa's own, so it never holds an
 // instance on "files outside every repository".
 const stateTempPrefix = "instance.json.tmp-"
 
@@ -66,10 +70,59 @@ func dispatchCapture(name string) bool {
 	return ok && program != "" && !strings.ContainsAny(program, "./") && (stream == "out" || stream == "err")
 }
 
-// rootGeneratedDirs are the plugin trees niwa delivers at the instance root
-// for an agent that reads skills from a directory.
-var rootGeneratedDirs = map[string]bool{
-	".codex/skills": true,
+// niwaDelivery is niwa's own plugin as apply delivers it into the Codex
+// skills directory of the instance: the delivery path relative to the
+// instance, the owner line its copy's sentinel carries, and the tree a link
+// there must lead to. Nothing else under .codex/skills is niwa's; a person
+// can put their own skills beside it.
+func niwaDelivery(instance string) (rel, owner, tree string, ok bool) {
+	tree = workspace.NiwaPluginTreeRoot(instance)
+	plan, err := agentplan.For(agent.AgentCodex).NiwaPluginPlan(agentplan.NiwaPluginInputs{Dir: instance, Source: tree})
+	if err != nil || len(plan.Entries) != 1 {
+		return "", "", "", false
+	}
+	r, err := filepath.Rel(instance, plan.Entries[0].Path)
+	if err != nil {
+		return "", "", "", false
+	}
+	return filepath.ToSlash(r), plan.Entries[0].Owner, tree, true
+}
+
+// niwaDeliveryIsNiwas reports whether the entry at p, the delivery path, is
+// what apply places there: a real directory carrying the owner sentinel
+// (the check dispatch's Codex check and apply itself use), or a link that
+// resolves to niwa's own extracted tree in this instance. Only that is
+// generated; the walk never skips a directory it can't vouch for.
+func niwaDeliveryIsNiwas(instance, p, owner, tree string, d fs.DirEntry) bool {
+	if d.IsDir() {
+		return workspace.DeliveredTreeCopyIsNiwas(p, owner)
+	}
+	if d.Type()&fs.ModeSymlink == 0 {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	inst, err := filepath.EvalSymlinks(instance)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(instance), tree)
+	if err != nil {
+		return false
+	}
+	return resolved == filepath.Join(inst, rel)
+}
+
+// provisionedClaudeFiles are the files niwa writes inside the provisioned
+// .claude directory, read where the instance has no managed-files record.
+// The directory is walked, not skipped: a person's own skills, commands,
+// agents or hooks there are not niwa's.
+var provisionedClaudeFiles = map[string]bool{
+	".claude/settings.json":              true,
+	".claude/settings.local.json":        true,
+	".claude/rules/workspace-imports.md": true,
 }
 
 // maxIgnoreBytes bounds the instance-root .gitignore niwa writes.
@@ -411,6 +464,8 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 	}
 	provFiles, provDirs := provisionedSets(p.ProvisionedNames, !s.managedFiles(u.InstancePath).recorded)
 
+	delRel, delOwner, delTree, _ := niwaDelivery(u.InstancePath)
+
 	// A non-nil list, even an empty one, marks a hand caller that judged the
 	// worktrees itself; nil is reap, which counts .niwa/worktrees whole.
 	handJudged := p.JudgedWorktrees != nil
@@ -514,6 +569,11 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			return nil
 		case inNiwa:
 			name, _, _ := strings.Cut(top, "/")
+			// A whole entry directly under .niwa is classed by its name and
+			// not read inside: .niwa is niwa's own directory, holding its
+			// state, extracted trees and records, and nothing in the
+			// instance's layout invites a person to put work there.
+			// Everything else under .niwa is unique.
 			class := ClassUnique
 			if niwaGeneratedName(name) || dispatchCapture(name) {
 				class = ClassGenerated
@@ -528,9 +588,15 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 			s.classes.add(slash, class, "")
 			return nil
 		}
-		if rootGeneratedDirs[slash] && isDir {
-			s.classes.add(dirPath(slash), ClassGenerated, "")
-			return filepath.SkipDir
+		if delRel != "" && slash == delRel && niwaDeliveryIsNiwas(u.InstancePath, path, delOwner, delTree, d) {
+			// Niwa's own delivery, vouched for by its sentinel or by the
+			// link's target, and nothing else under .codex/skills.
+			if isDir {
+				s.classes.add(dirPath(slash), ClassGenerated, "")
+				return filepath.SkipDir
+			}
+			s.classes.add(slash, ClassGenerated, "")
+			return nil
 		}
 		// A directory with no managed-files record: the names the workspace
 		// configuration has provisioning write. A regular file counts, and
@@ -539,14 +605,20 @@ func checkOutside(ctx context.Context, u Unit, p Policy, s *evalState) []Check {
 		// where provisioning writes a file, is not provisioning output and
 		// is unique, named, whatever it holds.
 		if provDirs[slash] && isDir {
-			s.classes.add(dirPath(slash), ClassGenerated, "")
-			return filepath.SkipDir
+			// No record says what niwa wrote under it, so the directory is
+			// walked and only the files niwa is known to write count.
+			return nil
+		}
+		if !isDir && d.Type().IsRegular() && provisionedClaudeFiles[slash] && provDirs[".claude"] {
+			s.classes.add(slash, ClassGenerated, "")
+			return nil
 		}
 		if provFiles[slash] && !isDir && d.Type().IsRegular() {
 			s.classes.add(slash, ClassGenerated, "")
 			return nil
 		}
-		if provFiles[slash] || provDirs[slash] {
+		if provFiles[slash] || (provDirs[slash] && !isDir) {
+			// A file or link where provisioning writes a directory is not its output.
 			unique = append(unique, slash)
 			if isDir {
 				s.classes.add(dirPath(slash), ClassUnique, "")
