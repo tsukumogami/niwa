@@ -636,9 +636,11 @@ writes the names it reads, through filter stages between them (`sort`,
 like); `-fprint`, `-fprint0`, `-fprintf` and `-fls` write the file they
 name. A command given a match counts as writing it when it writes a name
 that holds the match: the word `{}` became, a variable `read` filled, a
-positional parameter the gate can't follow (after `shift`, or `$2` when
-`find` passes several names), and an expansion of any of them such as
-`${1%.x}`. A write to any other name known only at run time (`> "$OUT"`)
+variable assigned a copy of any of these (`g=$f`, `f="$1"`), which stays
+the match after a `read` or `shift`, a positional parameter the gate can't
+follow (`$2` when `find` passes several names, or any of them after a
+`shift` whose count isn't a literal number within the parameters a `-c`
+text binds), and an expansion of any of them such as `${1%.x}`. A write to any other name known only at run time (`> "$OUT"`)
 isn't a write of the match. A word of the expression known only at run
 time, other than the value of a primary such as `-name`, may be `-delete`,
 so the literal paths count as written then (`find .niwa $X`); so does a
@@ -652,6 +654,10 @@ A `for` loop whose body writes the loop variable writes its items: a
 literal one, and a glob, which the gate expands (`for f in .niwa/*.json; do
 rm "$f"; done`). A loop with no `in` list writes each positional parameter
 a shell's `-c` text binds (`sh -c 'for f; do rm "$f"; done' sh a .niwa/x`).
+Every word after the text is bound, past `$9` too (`${10}`), and a `shift`
+by a literal count moves them down. Under `find -exec sh -c '...' {} +`,
+where the match is `$0` and nothing binds `$@`, such a loop writes the
+match.
 
 So `find . -name '*.pyc' -delete` or `rsync -a src/ .` run from an instance
 or workspace root is `gate-write`, as `rm -rf .` is, since `.` holds `.niwa/`.
