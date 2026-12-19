@@ -287,7 +287,7 @@ liveness read produced in the same call:
 | reap-backstop (`pass_act.go`) | always false: the backstop takes only instances no mapping names, and reads two of the facts through `guardLiveness` |
 | retire (`reapOneUnit`) | `sessionsEnded`: true for a unit whose session reads gone, false for a marked unit let go as `LivenessStopped` |
 | cleanup (`cleanup.go`) | always false: the gate is asked at line 538, before the process listing at line 551 |
-| destroy, destroy-workspace (`destroy_preflight.go`) | always false: the preflight reads only whether Claude lists a mapped session as running |
+| destroy, destroy-workspace (`destroy_preflight.go`) | always false: the preflight reads only whether Claude lists a session as running, the mapped one or another working in an instance that has a mapped one |
 | worktree-sweep (`reap_worktrees.go`), watch-discard (`watch_discard.go`, `watch_open.go`, and the two `watch.go` callers, including the rollback through `discardStagedRecord`) | always false |
 
 A unit with no mapped session gets false. So does any unit where one
