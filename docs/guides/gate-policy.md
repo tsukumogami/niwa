@@ -381,7 +381,17 @@ niwa (by file name, in any case) followed by `bind-root`, or by a word that is
 or could be `authority` and then one that could be `bind-root`, so
 `niwa --instance x authority bind-root`, `env -i X=1 niwa ...`,
 `sh -c '...'`, `xargs niwa bind-root` and `niwa $X authority bind-root` are
-all denied. Any other command whose words could become a niwa line at run
+all denied. That search stops once a literal word fixes the subcommand path
+somewhere else, since cobra picks the subcommand at the first word that isn't
+a flag. A known top-level subcommand other than `authority` as niwa's first
+word, or a known `authority` subcommand other than `bind-root` right after a
+literal `authority`, means the line can't be `bind-root`, so
+`niwa authority check --session "$SID"`, `niwa gate explain -C $I` and
+`niwa sessions $X` aren't denied by it. The known words are read from niwa's
+own command tree, names and aliases both. A known word after a word that could
+be a flag fixes nothing, since it could be that flag's value:
+`niwa --instance gate authority $Y` is still denied. Any other command whose
+words could become a niwa line at run
 time is held to the same rule: `authority` followed by a run-time word, as
 in `x authority bind-$X` or `x authority $X`, is denied. The word check
 denies any line holding `bind-root` as a whole word in any case, which

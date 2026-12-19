@@ -56,6 +56,16 @@ func bindRootItem(in Input) *item {
 // so niwa --instance x authority bind-root and niwa $X authority bind-root
 // are both found.
 //
+// That holds only until a literal word fixes the path, since cobra resolves
+// the subcommand at the first non-flag word. A literal top-level subcommand
+// other than authority as niwa's first word, or a literal authority
+// subcommand other than bind-root right after a literal authority, fixes it
+// away from bind-root, so niwa authority check --session "$SID" and niwa
+// gate explain -C $I are not found. The subcommand words come from
+// NiwaCommandWords, the cobra tree; a known word after a word that could be
+// a flag (niwa --instance gate authority $Y) fixes nothing, as it could be
+// the flag's value, and with no tree no word fixes the path.
+//
 // For any other command, whose words may become a niwa line at run time
 // (built and piped to a shell, or run by a wrapper), it holds when a word
 // that is authority, or a glob matching it, is followed by a run-time word
@@ -77,11 +87,32 @@ func BindRootCommand(cmd shellops.Command) bool {
 		}
 		return true
 	}
+	words := niwaWords()
+	// authorityAtPath is a literal authority as niwa's first word, which
+	// fixes the path at authority.
+	authorityAtPath := false
 	authority := false
 	for i := 1; i < len(cmd.Argv); i++ {
 		w := cmd.Argv[i]
 		if isNiwa && w != shellops.NonLiteral && strings.EqualFold(w, bindRootWord) {
 			return true
+		}
+		// A literal word cobra resolves as a subcommand fixes the path when
+		// nothing before it could be a flag taking it as a value: niwa's
+		// first word, or authority's first word after a literal authority.
+		// A path fixed at another top-level command, or at an authority
+		// subcommand other than bind-root, can't become bind-root, since
+		// cobra resolves the subcommand at the first non-flag word.
+		if isNiwa && w != shellops.NonLiteral {
+			lw := strings.ToLower(w)
+			switch {
+			case i == 1 && words.top[lw]:
+				return false
+			case i == 1 && words.authority[lw]:
+				authorityAtPath = true
+			case i == 2 && authorityAtPath && words.authoritySubs[lw]:
+				return false
+			}
 		}
 		if authority && w == shellops.NonLiteral && could(i, bindRootWord) {
 			return true
