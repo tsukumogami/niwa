@@ -136,7 +136,8 @@ func inWakeTree(cs []string) bool {
 // Dir is unknown is matched by pattern only.
 func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation {
 	var out []shellops.Operation
-	for _, w := range ws {
+	written := writtenPaths(ws, env)
+	for i, w := range ws {
 		if w.Path == "" || w.Path == shellops.NonLiteral {
 			continue
 		}
@@ -188,6 +189,9 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 				lifts = LiftPaths(w.Path, e)
 			}
 		}
+		if lifts != nil && insideWritten(i, written) {
+			lifts = nil
+		}
 		if hit {
 			op := shellops.Operation{Kind: shellops.GateWrite, Dir: w.Dir, Via: w.Via, Encloses: encloses, LiftPaths: lifts}
 			if wakeHit {
@@ -197,6 +201,63 @@ func ResolveWrites(ws []shellops.WriteTarget, env PathEnv) []shellops.Operation 
 		}
 	}
 	return out
+}
+
+// writtenPaths returns each write target's absolute, cleaned, case-folded
+// path, or "" for one the gate can't place; a glob target gives the
+// directory before its first glob component.
+func writtenPaths(ws []shellops.WriteTarget, env PathEnv) []string {
+	out := make([]string, len(ws))
+	for i, w := range ws {
+		if w.Path == "" || w.Path == shellops.NonLiteral {
+			continue
+		}
+		p := w.Path
+		if !filepath.IsAbs(p) {
+			cwd := env.Cwd
+			switch {
+			case w.Dir == "":
+				cwd = ""
+			case filepath.IsAbs(w.Dir):
+				cwd = w.Dir
+			case cwd != "":
+				cwd = filepath.Join(cwd, w.Dir)
+			}
+			if cwd == "" || !filepath.IsAbs(cwd) {
+				continue
+			}
+			p = filepath.Join(cwd, p)
+		}
+		p = filepath.Clean(p)
+		if hasGlob(p) {
+			cs := strings.Split(p, string(filepath.Separator))
+			for j, c := range cs {
+				if hasGlob(c) {
+					p = strings.Join(cs[:j], string(filepath.Separator))
+					break
+				}
+			}
+		}
+		out[i] = strings.Join(foldAll(strings.Split(p, string(filepath.Separator))), "/")
+	}
+	return out
+}
+
+// insideWritten reports whether write target i lies strictly inside a path
+// another write target on the same line names. That write may put a
+// symbolic link there (ln, cp or mv of a tree holding one) after the gate
+// decides, so target i's path can't be resolved now and no role lifts it.
+func insideWritten(i int, written []string) bool {
+	p := written[i]
+	if p == "" {
+		return false
+	}
+	for j, q := range written {
+		if j != i && q != "" && strings.HasPrefix(p, strings.TrimSuffix(q, "/")+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // enclosesProtected reports whether p, a path ProtectedWrite protects, is
