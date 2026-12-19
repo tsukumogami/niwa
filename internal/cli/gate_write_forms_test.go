@@ -41,19 +41,21 @@ var gateWriteFormsDenied = []string{
 	`for f in .niwa/authority.json; do rm "$f"; done`,
 	`for f in .niwa/*.json; do rm "$f"; done`,
 	`sh -c 'for f; do rm "$f"; done' sh .niwa/authority.json`,
-	// Positional parameters the probe can't follow.
+	`sh -c 'for f; do rm "$f"; done' _ a .niwa/x`,
+	`sh -c 'for f; do rm "$f"; done' _ a b .niwa/x`,
+	// Positional parameters the probe can't follow, and the variables read
+	// fills: each stands for the matched file.
 	`find .niwa -exec sh -c 'shift; rm "$1"' sh x {} +`,
 	`find .niwa -exec sh -c 'rm "${1%.x}"' sh {} \;`,
+	`find .niwa -exec sh -c 'rm "$2"' sh {} +`,
 	`find .niwa -exec sh -c 'while read f; do rm "$f"; done' \;`,
 	`find .niwa | while read f; do rm "$f"; done`,
+	`find .niwa | while read -r f; do rm "${f%.json}.json"; done`,
+	`f=x; find .niwa | while read f; do rm "$f"; done`,
 	`find .niwa -exec $X {} +`,
-	// A search path or expression word known only at run time.
-	`find "$D" -delete`,
-	"find $D -delete",
+	// An expression word known only at run time.
 	"find .niwa $X",
 	"find .niwa -name x $X",
-	"find . -files0-from list -delete",
-	"find -files0-from list -delete",
 	// gfind is find.
 	"gfind .niwa -delete",
 	"gfind .niwa -name '*.json' -exec rm {} +",
@@ -107,6 +109,31 @@ var gateWriteFormsAllowed = []string{
 	"find .niwa | sort | xargs cat",
 	`git rm -f "$path"`,
 	"gfind build -delete",
+	// A search path known only at run time is like rm "$f": not a target.
+	`find "$D" -delete`,
+	"find $D -delete",
+	`find "$dir" -name '*.tmp' -delete`,
+	`find "$tmp" -delete`,
+	`find "$WORK" -type f -exec rm {} +`,
+	// A write to a target that doesn't hold the matched file writes no match.
+	`for f in .niwa/*.json; do jq . "$f" > "$OUT"; done`,
+	`find .niwa -exec sh -c 'jq . "$1" > "$OUT"' sh {} \;`,
+	`find .niwa | while read f; do cat "$f" >> "$LOG"; done`,
+}
+
+// TestGateHookFindPathsFromAFile pins that find -files0-from with a write
+// is unresolved under its own reason, whose hint says to write the search
+// path literally.
+func TestGateHookFindPathsFromAFile(t *testing.T) {
+	gateTestEnv(t)
+	_, inst := gateWorkspace(t, authority.Autonomous)
+	for _, c := range []string{
+		"find . -files0-from list -delete",
+		"find -files0-from list -delete",
+		"find -files0-from list -exec rm {} +",
+	} {
+		wantVerdict(t, c, bash(t, inst, showSessionA, c, "default"), gate.VerdictDeny, "write the search path literally")
+	}
 }
 
 // TestGateHookWriteForms pins that the forms found reviewing the find
