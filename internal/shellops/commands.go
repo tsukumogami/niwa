@@ -581,6 +581,13 @@ func (c *classifier) allowlistedArgv(argv []arg, sc *scope) bool {
 
 func (c *classifier) cd(argv []arg, sc *scope) {
 	if len(argv) < 2 {
+		// A bare cd moves to $HOME. With tilde expansion on, that is
+		// Home; otherwise the directory is no longer known.
+		if c.opts.HomeOf != nil && path.IsAbs(c.opts.Home) {
+			sc.dir = path.Clean(c.opts.Home)
+		} else {
+			sc.dirKnown = false
+		}
 		return
 	}
 	a := argv[len(argv)-1]

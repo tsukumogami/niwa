@@ -2210,6 +2210,74 @@ func (c *classifier) wordValue(w *syntax.Word, sc *scope) (string, wordInfo) {
 	return a.val, wordInfo{literal: a.literal, glob: a.glob, via: a.via, base: a.base, baseLit: a.baseLit}
 }
 
+// tildePrefix expands the tilde prefix that starts s, a word's first literal
+// part with its active mask, and returns the home it names and the length
+// of the prefix (the ~ and the name after it, up to the first /). only says
+// the part is the word's only one, so a prefix with no / ends at the word's
+// end. It reports false when tilde expansion is off (Options.HomeOf nil) or
+// the prefix can't be expanded: a quoted or escaped character in it, a
+// prefix running into a later part, ~+, ~- or ~N, a name HomeOf doesn't
+// know, or a home that isn't an absolute path.
+func (c *classifier) tildePrefix(s string, mask []bool, only bool) (string, int, bool) {
+	if c.opts.HomeOf == nil {
+		return "", 0, false
+	}
+	n := strings.IndexByte(s, '/')
+	if n < 0 {
+		if !only {
+			return "", 0, false
+		}
+		n = len(s)
+	}
+	for _, m := range mask[:n] {
+		if !m {
+			return "", 0, false
+		}
+	}
+	name := s[1:n]
+	var home string
+	switch {
+	case name == "":
+		home = c.opts.Home
+	case validLoginName(name):
+		h, ok := c.opts.HomeOf(name)
+		if !ok {
+			return "", 0, false
+		}
+		home = h
+	default:
+		return "", 0, false
+	}
+	if !path.IsAbs(home) {
+		return "", 0, false
+	}
+	home = path.Clean(home)
+	if home == "/" && n < len(s) {
+		// ~/x with a home of / is /x, not //x.
+		home = ""
+	}
+	return home, n, true
+}
+
+// validLoginName reports whether name can be a login name after ~: a letter,
+// digit or underscore first (so ~+, ~- and a leading - are out), then
+// letters, digits, ., _ and -, and not all digits (zsh reads ~N as a
+// directory-stack entry).
+func validLoginName(name string) bool {
+	if name == "" || isDigits(name) {
+		return false
+	}
+	for i, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		case (r == '.' || r == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // wordParts concatenates a word's parts. active marks the bytes the shell
 // still reads as syntax (unquoted, unescaped), where a glob or brace
 // character expands; info.glob is set only for an extended glob.
@@ -2241,11 +2309,22 @@ func (c *classifier) wordParts(w *syntax.Word, sc *scope) (string, []bool, wordI
 			// a long literal can be copied far past its own size.
 			c.grow(0, len(x.Value))
 			s, mask := unescapeUnquoted(x.Value)
-			b.WriteString(s)
-			active = append(active, mask...)
 			if i == 0 && len(mask) > 0 && mask[0] && s[0] == '~' {
+				if home, n, ok := c.tildePrefix(s, mask, len(w.Parts) == 1); ok {
+					// The expanded home is text, never syntax: a glob
+					// character in it doesn't expand.
+					c.grow(0, len(home))
+					write(home, false)
+					b.WriteString(s[n:])
+					active = append(active, mask[n:]...)
+					continue
+				} else if c.opts.HomeOf != nil {
+					c.addOp(Operation{Kind: Unresolved, CouldBe: []Kind{GateWrite}, Reason: ReasonNonLiteralWord, Dir: sc.dirOrEmpty()})
+				}
 				info.glob = true // tilde expansion
 			}
+			b.WriteString(s)
+			active = append(active, mask...)
 		case *syntax.SglQuoted:
 			c.grow(0, len(x.Value))
 			if x.Dollar {

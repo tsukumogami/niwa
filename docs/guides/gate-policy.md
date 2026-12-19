@@ -721,6 +721,17 @@ file shares its inode with, so any existing file with more than one link
 counts as protected. A non-literal target (`> "$F"`) isn't treated as a gate
 write.
 
+A target that starts with an unquoted `~` or `~name` is expanded the way the
+shell would before the check: `~` to `HOME` and `~name` to that account's
+home from the user database, up to the first `/`. The same goes for a `cd`
+target, and a bare `cd` moves to `HOME`, so `cd ~/.claude && echo x >
+settings.json` is checked as a write to `~/.claude/settings.json`. An edit
+tool's path starting with `~` is expanded the same way. A quoted or escaped
+`~`, or one that isn't the word's first character, isn't expanded, as in the
+shell. A tilde niwa can't expand (`~name` for an account that doesn't exist,
+`~+`, `~-`, `~1`, or a `HOME` that isn't an absolute path) makes a Bash
+command unresolved, and makes an edit tool's write a gate write.
+
 `rsync` (and `openrsync` and `rsync.samba`) writes its destination, its only
 operand under `--read-batch`, its sources under `--remove-source-files`, the
 files `--log-file`, `--write-batch` and `--only-write-batch` name, and the

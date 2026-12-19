@@ -288,6 +288,16 @@ type Options struct {
 	// Shell is the host shell hint (CLAUDE_CODE_SHELL or $SHELL). When it
 	// names zsh, a line only bash can parse is unresolved.
 	Shell string
+	// HomeOf turns on tilde expansion: a word starting with an unquoted ~
+	// or ~name (up to the first /) expands as the shell would, ~ to Home
+	// and ~name to HomeOf(name), and a bare cd moves to Home. A tilde it
+	// can't expand (an empty Home, a name HomeOf doesn't know, ~+, ~- or a
+	// zsh directory-stack entry) leaves the word non-literal and records an
+	// unresolved operation that could be a gate-write. Nil keeps the tilde
+	// unexpanded, as a glob word.
+	HomeOf func(name string) (string, bool)
+	// Home is the home directory ~ expands to when HomeOf is set.
+	Home string
 }
 
 // Limits. They count work, not time, so a command gets the same answer on
